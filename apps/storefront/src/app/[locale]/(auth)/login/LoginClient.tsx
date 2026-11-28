@@ -1,16 +1,24 @@
 "use client"
 
 import React, { useState } from "react"
+import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
-type AuthStage = "credentials" | "challenge"
+type AuthStage = "credentials" | "challenge" | "enrollment"
 
 export function LoginClient() {
   const [stage, setStage] = useState<AuthStage>("credentials")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
+  const [csrfToken, setCsrfToken] = useState("")
   const [mfaMethod, setMfaMethod] = useState<"totp" | "recovery_code">("totp")
   const [mfaCode, setMfaCode] = useState("")
+  const [enrollAction, setEnrollAction] = useState<"start" | "resume" | "reset_pending">("start")
+  const [enrollPassword, setEnrollPassword] = useState("")
+  const [enrollSeed, setEnrollSeed] = useState("")
+  const [showEnrollSeed, setShowEnrollSeed] = useState(false)
+  const [enrollVerifyReady, setEnrollVerifyReady] = useState(false)
+  const [enrollCode, setEnrollCode] = useState("")
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState("")
   const [statusMessage, setStatusMessage] = useState("")
@@ -44,10 +52,13 @@ export function LoginClient() {
       }
 
       if (response.status === 202) {
-        const nextStep = payload?.status ?? payload?.next_step
-        if (nextStep === "mfa_enrollment_required" || payload?.enrollment_required) {
-          setStatusMessage("MFA ilk kurulumu için /personal ekranına yönlendiriliyorsunuz…")
-          window.location.assign("/personal")
+        const nextCsrf = typeof payload?.csrf_token === "string" ? payload.csrf_token : ""
+        setCsrfToken(nextCsrf)
+        if (payload?.enrollment_required === true || payload?.status === "mfa_enrollment_required") {
+          setStage("enrollment")
+          setEnrollSeed("")
+          setEnrollVerifyReady(false)
+          setStatusMessage("Hesabınız için iki faktörlü doğrulama (MFA) ilk kurulumu gerekiyor.")
           return
         }
         setStage("challenge")
@@ -82,7 +93,10 @@ export function LoginClient() {
       const response = await fetch("/personal/challenge", {
         method: "POST",
         credentials: "same-origin",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          "x-csrf-token": csrfToken,
+        },
         body: JSON.stringify({ method: mfaMethod, code: mfaCode.trim() }),
       })
 
@@ -97,6 +111,109 @@ export function LoginClient() {
       } else {
         setErrorMessage("Doğrulama tamamlanamadı. Lütfen tekrar giriş yapın.")
       }
+      setStatusMessage("")
+    } catch {
+      setErrorMessage("Bağlantı kurulamadı. Lütfen tekrar deneyin.")
+      setStatusMessage("")
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleEnrollStart = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (submitting) return
+    setSubmitting(true)
+    setErrorMessage("")
+    setStatusMessage("MFA kurulum adımı başlatılıyor…")
+
+    try {
+      const response = await fetch("/personal/mfa/enroll", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "content-type": "application/json",
+          "x-csrf-token": csrfToken,
+        },
+        body: JSON.stringify({
+          action: enrollAction,
+          email: email.trim(),
+          password: enrollPassword,
+        }),
+      })
+
+      let payload: Record<string, unknown> | null = null
+      try {
+        payload = (await response.json()) as Record<string, unknown>
+      } catch {
+        payload = null
+      }
+
+      if (!response.ok) {
+        setErrorMessage(
+          typeof payload?.message === "string"
+            ? payload.message
+            : "MFA kurulumu başlatılamadı. Bilgilerinizi kontrol edin."
+        )
+        setStatusMessage("")
+        return
+      }
+
+      if (enrollAction === "reset_pending") {
+        setEnrollSeed("")
+        setEnrollVerifyReady(false)
+        setStatusMessage("Bekleyen TOTP kurulumu sıfırlandı. Şimdi Yeni TOTP kurulumu başlatabilirsiniz.")
+        return
+      }
+
+      const seedValue =
+        typeof payload?.otpauth_url === "string"
+          ? payload.otpauth_url
+          : typeof payload?.secret === "string"
+            ? payload.secret
+            : ""
+      setEnrollSeed(seedValue)
+      setEnrollVerifyReady(true)
+      setStatusMessage(
+        enrollAction === "resume"
+          ? "Mevcut kurulum anahtarınızdaki 6 haneli doğrulama kodunu girin."
+          : "Kurulum anahtarını kimlik doğrulama uygulamanıza ekleyin ve üretilen 6 haneli kodu girin."
+      )
+    } catch {
+      setErrorMessage("Bağlantı kurulamadı. Lütfen tekrar deneyin.")
+      setStatusMessage("")
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleEnrollVerify = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (submitting) return
+    setSubmitting(true)
+    setErrorMessage("")
+    setStatusMessage("Kurulum doğrulanıyor…")
+
+    try {
+      const response = await fetch("/personal/mfa/enroll", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "content-type": "application/json",
+          "x-csrf-token": csrfToken,
+        },
+        body: JSON.stringify({ action: "verify", code: enrollCode.trim() }),
+      })
+
+      if (response.ok) {
+        setEnrollSeed("")
+        setEnrollVerifyReady(false)
+        setStatusMessage("MFA kurulumu tamamlandı. /personal çalışma alanına yönlendiriliyorsunuz…")
+        window.location.assign("/personal")
+        return
+      }
+
+      setErrorMessage("Doğrulama kodu geçersiz. Lütfen 6 haneli kodu kontrol edin.")
       setStatusMessage("")
     } catch {
       setErrorMessage("Bağlantı kurulamadı. Lütfen tekrar deneyin.")
@@ -149,7 +266,7 @@ export function LoginClient() {
         </div>
 
         <div className="relative z-10 mt-10 pt-6 border-t border-white/15 flex items-center justify-between text-xs text-blue-100/90">
-          <span>256-bit TLS Korumalı Oturum</span>
+          <span>DoğruAdres Kapalı B4B Oturumu</span>
           <span>© 2026 DoğruAdres</span>
         </div>
       </aside>
@@ -162,12 +279,18 @@ export function LoginClient() {
               Kurumsal B4B Oturumu
             </span>
             <h2 className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-              {stage === "credentials" ? "Giriş Yap" : "İki Faktörlü Doğrulama"}
+              {stage === "credentials"
+                ? "Giriş Yap"
+                : stage === "challenge"
+                  ? "İki Faktörlü Doğrulama"
+                  : "MFA İlk Kurulumu"}
             </h2>
             <p className="mt-2 text-sm text-slate-600">
               {stage === "credentials"
                 ? "Oturum açtıktan sonra tek giriş kapınız olan Kişisel Çalışma Alanına (/personal) yönlendirileceksiniz."
-                : "Kimlik doğrulama uygulamanızdaki 6 haneli kodu veya kurtarma kodunuzu girin."}
+                : stage === "challenge"
+                  ? "Kimlik doğrulama uygulamanızdaki 6 haneli kodu veya kurtarma kodunuzu girin."
+                  : "Kurulumu tamamlamak için mevcut parolanızı yeniden doğrulayın."}
             </p>
           </div>
 
@@ -190,7 +313,7 @@ export function LoginClient() {
             </div>
           )}
 
-          {stage === "credentials" ? (
+          {stage === "credentials" && (
             <form onSubmit={handleLoginSubmit} className="space-y-5" data-testid="login-form">
               <div>
                 <label
@@ -220,12 +343,12 @@ export function LoginClient() {
                   >
                     Parola
                   </label>
-                  <a
+                  <LocalizedClientLink
                     href="/forgot-password"
                     className="text-xs font-semibold text-[#0e66c2] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] rounded-xs px-1"
                   >
                     Parolamı Unuttum
-                  </a>
+                  </LocalizedClientLink>
                 </div>
                 <div className="relative">
                   <input
@@ -260,7 +383,9 @@ export function LoginClient() {
                 {submitting ? "Giriş Yapılıyor…" : "Giriş Yap"}
               </button>
             </form>
-          ) : (
+          )}
+
+          {stage === "challenge" && (
             <form onSubmit={handleChallengeSubmit} className="space-y-5" data-testid="mfa-challenge-form">
               <div>
                 <label
@@ -314,6 +439,7 @@ export function LoginClient() {
                   onClick={() => {
                     setStage("credentials")
                     setMfaCode("")
+                    setCsrfToken("")
                     setErrorMessage("")
                   }}
                   className="w-full h-11 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2]"
@@ -322,6 +448,119 @@ export function LoginClient() {
                 </button>
               </div>
             </form>
+          )}
+
+          {stage === "enrollment" && (
+            <div className="space-y-6" data-testid="mfa-enrollment-panel">
+              <form onSubmit={handleEnrollStart} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="enroll-action"
+                    className="block text-sm font-medium text-slate-700 mb-1.5"
+                  >
+                    Kurulum İşlemi
+                  </label>
+                  <select
+                    id="enroll-action"
+                    value={enrollAction}
+                    onChange={(e) =>
+                      setEnrollAction(e.target.value as "start" | "resume" | "reset_pending")
+                    }
+                    className="w-full h-12 px-3.5 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2]"
+                  >
+                    <option value="start">Yeni TOTP kurulumu</option>
+                    <option value="resume">Yarım kalan TOTP kurulumuna devam</option>
+                    <option value="reset_pending">Bekleyen kurulumu sıfırla</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="enroll-password"
+                    className="block text-sm font-medium text-slate-700 mb-1.5"
+                  >
+                    Parolanızı Yeniden Girin
+                  </label>
+                  <input
+                    id="enroll-password"
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={enrollPassword}
+                    onChange={(e) => setEnrollPassword(e.target.value)}
+                    className="w-full h-12 px-3.5 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2]"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full h-12 rounded-lg bg-[#0e66c2] hover:bg-[#0b57a4] disabled:opacity-60 text-white font-semibold text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2]"
+                >
+                  Kurulum Kodu Oluştur
+                </button>
+              </form>
+
+              {enrollSeed && (
+                <div className="space-y-2">
+                  <label
+                    htmlFor="enroll-seed"
+                    className="block text-sm font-medium text-slate-700"
+                  >
+                    Tek Seferlik Kurulum Anahtarı
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="enroll-seed"
+                      type={showEnrollSeed ? "text" : "password"}
+                      readOnly
+                      value={enrollSeed}
+                      autoComplete="off"
+                      className="flex-1 h-11 px-3 rounded-lg border border-slate-300 bg-slate-50 text-xs font-mono text-slate-800"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEnrollSeed((p) => !p)}
+                      className="h-11 px-3 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                    >
+                      {showEnrollSeed ? "Gizle" : "Göster"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {enrollVerifyReady && (
+                <form onSubmit={handleEnrollVerify} className="space-y-4 pt-4 border-t border-slate-200">
+                  <div>
+                    <label
+                      htmlFor="enroll-code"
+                      className="block text-sm font-medium text-slate-700 mb-1.5"
+                    >
+                      Kimlik Doğrulama Uygulamasındaki 6 Haneli Kod
+                    </label>
+                    <input
+                      id="enroll-code"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      autoComplete="one-time-code"
+                      required
+                      value={enrollCode}
+                      onChange={(e) => setEnrollCode(e.target.value)}
+                      placeholder="123456"
+                      className="w-full h-12 px-3.5 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2]"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="w-full h-12 rounded-lg bg-[#0e66c2] hover:bg-[#0b57a4] disabled:opacity-60 text-white font-semibold text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2]"
+                  >
+                    Kurulumu Doğrula ve Oturumu Aç
+                  </button>
+                </form>
+              )}
+            </div>
           )}
 
           <div className="mt-8 pt-6 border-t border-slate-200 text-center text-sm text-slate-600">
