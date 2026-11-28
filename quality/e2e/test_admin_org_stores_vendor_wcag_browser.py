@@ -215,6 +215,9 @@ class AdminOrgStoresAndVendorWcagChromiumTest(unittest.TestCase):
         dialog = self.page.locator('[role="dialog"][aria-modal="true"]')
         dialog.wait_for(state="visible", timeout=5000)
         self.assertEqual(dialog.get_attribute("aria-labelledby"), "review-modal-title")
+        self.page.wait_for_function(
+            '() => { const d = document.querySelector(\'[role="dialog"]\'); return !!d && d.contains(document.activeElement); }'
+        )
 
         self.page.keyboard.press("Escape")
         dialog.wait_for(state="hidden", timeout=5000)
@@ -249,7 +252,7 @@ class AdminOrgStoresAndVendorWcagChromiumTest(unittest.TestCase):
         self.page.keyboard.press("Space")
         self.assertTrue(marketing_cb.is_checked())
 
-        self.page.locator('button[type="submit"]').click()
+        self.page.locator("#vendor-wcag-root button").first.click()
         self.page.locator('[role="status"]').wait_for(state="visible", timeout=5000)
         self.assertEqual(self.page.evaluate("window.__daVendorPosts"), 1)
         self.assertEqual(self.errors, [])
