@@ -167,10 +167,10 @@ export function LoginClient() {
       }
 
       const seedValue =
-        typeof payload?.otpauth_url === "string"
-          ? payload.otpauth_url
-          : typeof payload?.secret === "string"
-            ? payload.secret
+        typeof payload?.secret === "string"
+          ? payload.secret
+          : typeof payload?.otpauth_url === "string"
+            ? payload.otpauth_url
             : ""
       setEnrollSeed(seedValue)
       setEnrollVerifyReady(true)
