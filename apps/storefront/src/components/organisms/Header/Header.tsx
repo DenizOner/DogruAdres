@@ -5,7 +5,6 @@ import { CartDropdown, MobileNavbar, Navbar } from "@/components/cells"
 import { UserDropdown } from "@/components/cells/UserDropdown/UserDropdown"
 import CountrySelector from "@/components/molecules/CountrySelector/CountrySelector"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
-import { MessageButton } from "@/components/molecules/MessageButton/MessageButton"
 import { listCategories } from "@/lib/data/categories"
 import { listRegions } from "@/lib/data/regions"
 import { retrieveCustomer } from "@/lib/data/customer"
@@ -84,7 +83,6 @@ export const Header = async ({}: { locale: string }) => {
           <CountrySelector regions={regions} />
           {isLoggedIn ? (
             <>
-              <MessageButton />
               <UserDropdown isLoggedIn={isLoggedIn} />
               <CartDropdown />
             </>

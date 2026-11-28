@@ -1,29 +1,16 @@
 "use client"
 
-import { Inbox } from "@talkjs/react"
-import { useCallback } from "react"
-import Talk from "talkjs"
-
+/** External TalkJS inbox removed by Product Owner decision (#161, #211). */
 export const UserMessagesSection = () => {
-  const syncConversation = useCallback((session: Talk.Session) => {
-    const conversation = session.getOrCreateConversation(
-      "my_conversations" + session.me.id
-    )
-    conversation.setParticipant(session.me)
-    return conversation
-  }, [])
-
   return (
-    <div className="max-w-full h-[655px]">
-      <Inbox
-        loadingComponent={
-          <div className="h-96 w-full flex items-center justify-center" data-testid="user-messages-loading">
-            Loading..
-          </div>
-        }
-        syncConversation={syncConversation}
-        className="h-full max-w-[760px] w-full"
-      />
-    </div>
+    <section
+      className="border rounded-sm p-6 bg-component-secondary"
+      data-testid="user-messages-disabled"
+    >
+      <h1 className="heading-md text-primary mb-2">Mesajlar</h1>
+      <p className="label-md text-secondary">
+        Harici mesajlaşma servisi DoğruAdres platformunda devre dışıdır.
+      </p>
+    </section>
   )
 }
