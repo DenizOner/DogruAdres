@@ -8,8 +8,9 @@
 // any protected resource. Middleware redirect shortcuts a round-trip for expired tokens,
 // but cannot bypass the backend authorization layer.
 //
-// Source evidence: packages/api/src/middlewares/authenticate.ts uses the official
-// Medusa SDK JWT authentication middleware, which performs full cryptographic verification.
+// Source evidence: packages/api/src/api/middlewares.ts imports `authenticate` from
+// `@medusajs/medusa` — the official Medusa SDK JWT authentication middleware —
+// which performs full cryptographic signature + claims verification on every request.
 
 const decodeJwt = (token: string) => {
   try {
