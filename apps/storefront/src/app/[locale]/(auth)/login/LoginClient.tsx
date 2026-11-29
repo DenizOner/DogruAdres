@@ -416,12 +416,12 @@ export function LoginClient() {
                   id="mfa-code"
                   name="code"
                   type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
+                  inputMode={mfaMethod === "recovery_code" ? "text" : "numeric"}
+                  autoComplete={mfaMethod === "recovery_code" ? "off" : "one-time-code"}
                   required
                   value={mfaCode}
                   onChange={(e) => setMfaCode(e.target.value)}
-                  placeholder="123456"
+                  placeholder={mfaMethod === "recovery_code" ? "ABCD-EFGH" : "123456"}
                   className="w-full h-12 px-3.5 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
                 />
               </div>
