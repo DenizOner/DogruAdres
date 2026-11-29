@@ -1,4 +1,5 @@
 import { Card } from "@/components/atoms"
+import { getSafeTrackingUrl } from "@/lib/helpers/tracking-url"
 import type { HttpTypes } from "@medusajs/types"
 
 export const OrderTrack = ({ order }: { order: HttpTypes.StoreOrder }) => {
@@ -23,15 +24,26 @@ export const OrderTrack = ({ order }: { order: HttpTypes.StoreOrder }) => {
     <div>
       <h2 className="text-primary label-lg uppercase">Order Tracking</h2>
       <ul className="mt-4">
-        {labels.map((item) => (
-          <li key={item.id}>
-            <a href={item.tracking_number} target="_blank">
-              <Card className="px-4 hover:bg-secondary/30">
-                {item.tracking_number}
-              </Card>
-            </a>
-          </li>
-        ))}
+        {labels.map((item) => {
+          const safeUrl = getSafeTrackingUrl(item.tracking_number)
+          return (
+            <li key={item.id}>
+              {safeUrl ? (
+                <a
+                  href={safeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Card className="px-4 hover:bg-secondary/30">
+                    {item.tracking_number}
+                  </Card>
+                </a>
+              ) : (
+                <Card className="px-4">{item.tracking_number}</Card>
+              )}
+            </li>
+          )
+        })}
       </ul>
     </div>
   )
