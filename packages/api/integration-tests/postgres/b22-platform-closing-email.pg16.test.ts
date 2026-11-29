@@ -922,7 +922,7 @@ async function main(){
           "select attempt from da_store_platform_closing_email_link "+
           "where seller_id=$1 and person_id=$2 order by attempt",
           [mailSeller,owner])
-        assert.deepEqual(linkAttempts.map(x=>x.attempt),[1,2],
+        assert.deepEqual(linkAttempts.map((x:{attempt:number})=>x.attempt),[1,2],
           "Both genuine attempts must have distinct native link records")
         // Existing authorized visit's DB state transition is reproduced
         // only in this disposable PG16 fixture. The separate HTTPS Owner
@@ -1411,7 +1411,7 @@ async function main(){
           assert.equal(observed.dataMessages,beforeNativeAckData+1)
           blockedBinding=q("update da_login_binding set revoked_at=null "+
             "where person_id=$1 and actor_id=$2 returning actor_id",
-            [owner,raceMemberActor]).then(x=>x)
+            [owner,raceMemberActor]).then((x:unknown[])=>x)
           void blockedBinding?.catch(()=>{})
           await assertRealPgLockWait("update da_login_binding")
           // A brand-new Foundation binding is blocked by the locked Person
@@ -1420,16 +1420,16 @@ async function main(){
             "(person_id,actor_type,actor_id,auth_identity_id,verified_at) "+
             "values ($1,'customer',$2,$3,clock_timestamp()) returning person_id",
             [owner,"cus_b22_mail_phantom_after_data","auth_b22_mail_phantom_after_data"])
-            .then(x=>x)
+            .then((x:unknown[])=>x)
           void blockedInsert?.catch(()=>{})
           await assertRealPgLockWait("insert into da_login_binding")
           blockedProof=q("update auth_verification set deleted_at=clock_timestamp() "+
-            "where id=$1 returning id",[proofId]).then(x=>x)
+            "where id=$1 returning id",[proofId]).then((x:unknown[])=>x)
           void blockedProof?.catch(()=>{})
           await assertRealPgLockWait("update auth_verification")
           blockedActorEmail=q('update public."user" set email=$2 '+
             'where id=$1 returning id',[syntheticActor,"new-b22@example.invalid"])
-            .then(x=>x)
+            .then((x:unknown[])=>x)
           void blockedActorEmail?.catch(()=>{})
           await assertRealPgLockWait('update public."user"')
           // P1 regression: no global table lock may stall a DIFFERENT
@@ -1565,7 +1565,7 @@ async function main(){
         assert.equal(observed.dataMessages,liveOriginData+1)
         const task=q("update da_organization_seller_ownership "+
           "set revoked_at=clock_timestamp() where seller_id=$1 "+
-          "and revoked_at is null returning id",[liveOriginSeller]).then(x=>x)
+          "and revoked_at is null returning id",[liveOriginSeller]).then((x:unknown[])=>x)
         pendingOriginRevoke=task
         void task.catch(()=>{})
         await assertRealPgLockWait("update da_organization_seller_ownership")
@@ -1688,7 +1688,7 @@ async function main(){
         // Attach .then now, before asking pg_stat_activity for the real wait.
         const executingRevoke=q("update da_organization_membership "+
           "set status='revoked',revoked_at=clock_timestamp() "+
-          "where person_id=$1 returning id",[owner]).then(rows=>rows)
+          "where person_id=$1 returning id",[owner]).then((rows:unknown[])=>rows)
         blockedRevoke=executingRevoke
         void executingRevoke.catch(()=>{}) // observed/rethrown after gate release
         await assertRealPgLockWait("update da_organization_membership")

@@ -640,7 +640,7 @@ export default async function({container}:any){
       // creation method without bypassing real visitor MFA credentials.
       concurrentSession=foundation.openPersonalSession(
         binding[0].auth_identity_id,"mfa_enroll"
-      ).then(value=>({value}),error=>({error:String(error)}))
+      ).then((value:unknown)=>({value}),(error:unknown)=>({error:String(error)}))
       await until(async()=>{
         const rows=await q(`select count(*)::int n from pg_stat_activity
           where datname=current_database() and wait_event_type='Lock'
@@ -2031,7 +2031,7 @@ export default async function({container}:any){
     const largeMemberships=await foundation.createMemberships([
       {organization_id:largeMemberOrg.id,person_id:A.person,role:"owner",
        status:"active",protected_owner:true},
-      ...syntheticPeople.map(person=>({
+      ...syntheticPeople.map((person:{id:string})=>({
         organization_id:largeMemberOrg.id,person_id:person.id,
         role:"member",status:"active",protected_owner:false
       }))

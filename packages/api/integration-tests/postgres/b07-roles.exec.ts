@@ -53,7 +53,7 @@ export default async function({container}:ExecArgs){
   const actors:any[]=[]
   for(const label of ['A','B']){const rows=await q("select u.id actor,b.person_id person,b.auth_identity_id identity from public.user u join da_login_binding b on b.actor_id=u.id and b.actor_type='user' where u.email=$1 and b.verified_at is not null",[process.env['B07_EMAIL_'+label]]);assert.equal(rows.length,1);actors.push(rows[0])}
   const orgs=await f.createOrganizations([{name:'B07 Org1',status:'active'},{name:'B07 Org2',status:'active'}])
-  const members=await f.createMemberships(orgs.flatMap(o=>actors.map((a,i)=>({organization_id:o.id,person_id:a.person,role:i===0?'owner' as const:'member' as const,status:'active' as const,protected_owner:i===0}))))
+  const members=await f.createMemberships(orgs.flatMap(o=>actors.map((a:{person:string},i:number)=>({organization_id:o.id,person_id:a.person,role:i===0?'owner' as const:'member' as const,status:'active' as const,protected_owner:i===0}))))
   const [owner1,b1,owner2,b2]=members
   const cert=join(temp,'ca.pem'),key=join(temp,'key.pem')
   assert.equal(spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=B07 task CA','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1','-addext','basicConstraints=critical,CA:TRUE'],{stdio:'ignore'}).status,0)
