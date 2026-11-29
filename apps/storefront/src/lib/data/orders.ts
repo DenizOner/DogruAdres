@@ -143,16 +143,25 @@ export const retriveReturnMethods = async (order_id: string) => {
     .catch(() => []);
 };
 
+/** Storefront order list item with Mercur seller and order-group fields. */
+export type StorefrontListOrder = HttpTypes.StoreOrder & {
+  seller: { id: string; name: string };
+  order_group: { id: string; created_at: string; display_id: number };
+};
+
 export const listOrders = async (
   limit: number = 10,
   offset: number = 0,
   filters?: Record<string, unknown>
-) => {
+): Promise<StorefrontListOrder[]> => {
   const next = {
     ...(await getCacheOptions('orders'))
   };
 
-  return (
+  // The Mercur SDK `orders.query` builder requires `as never` for the extended
+  // fields parameter — SDK builder pattern, not a runtime type bypass.
+  // Explicit Promise return type above ensures callers receive a typed array.
+  const result = await (
     sdk.store.orders.query({
       limit,
       offset,
@@ -166,16 +175,11 @@ export const listOrders = async (
         cache: 'no-cache'
       }
     } as never) as unknown as Promise<{
-      orders: Array<
-        HttpTypes.StoreOrder & {
-          seller: { id: string; name: string };
-          order_group: { id: string; created_at: string; display_id: number };
-        }
-      >;
+      orders: StorefrontListOrder[];
     }>
-  )
-    .then(({ orders }) => orders.filter(order => order.order_group))
-    .catch(err => medusaError(err));
+  ).catch(err => medusaError(err));
+
+  return (result as { orders: StorefrontListOrder[] }).orders.filter(order => order.order_group);
 };
 
 export const createTransferRequest = async (
