@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { FieldError, FormProvider, useForm, useFormContext } from 'react-hook-form';
 
+import { Button } from '@/components/atoms';
 import { LabeledInput } from '@/components/cells';
 import LocalizedClientLink from '@/components/molecules/LocalizedLink/LocalizedLink';
 import { sendResetPasswordEmail } from '@/lib/data/customer';
@@ -161,14 +162,14 @@ const Form = () => {
             </div>
 
             <div className="pt-2 space-y-3">
-              <button
+              <Button
                 type="submit"
                 disabled={isSubmitting}
                 data-testid="forgot-password-submit-button"
                 className="w-full rounded-lg bg-[#0e66c2] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#0b57a4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
               >
                 {isSubmitting ? 'Gönderiliyor…' : 'Sıfırlama Bağlantısı Gönder'}
-              </button>
+              </Button>
 
               <LocalizedClientLink
                 href="/login"

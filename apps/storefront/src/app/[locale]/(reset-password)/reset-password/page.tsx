@@ -1,3 +1,4 @@
+import { Card } from "@/components/atoms"
 import { ProfilePasswordForm } from "@/components/molecules/ProfilePasswordForm/ProfilePasswordForm"
 import type { Metadata } from "next"
 
@@ -60,9 +61,9 @@ export default async function ResetPasswordPage({
 
       {/* Sağ Panel: Yeni Şifre Formu */}
       <section className="lg:w-7/12 flex-1 bg-slate-50/60 flex items-center justify-center p-6 sm:p-10 lg:p-16">
-        <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-8 sm:p-10">
+        <Card className="w-full max-w-md p-8 sm:p-10 bg-white rounded-2xl shadow-sm border border-slate-200">
           <ProfilePasswordForm token={token} />
-        </div>
+        </Card>
       </section>
     </main>
   )
