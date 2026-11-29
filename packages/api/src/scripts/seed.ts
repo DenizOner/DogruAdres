@@ -261,7 +261,8 @@ export default async function seedDemoData({ container }: ExecArgs) {
   const salesChannelModuleService = container.resolve(Modules.SALES_CHANNEL);
   const storeModuleService = container.resolve(Modules.STORE);
 
-  const countries = ["gb", "de", "dk", "se", "fr", "es", "it"];
+  // DoğruAdres operates in Turkey; seed data uses Turkish region and TRY currency.
+  const countries = ["tr"];
 
   logger.info("Seeding store data...");
   const [store] = await storeModuleService.listStores();
@@ -289,11 +290,8 @@ export default async function seedDemoData({ container }: ExecArgs) {
       store_id: store.id,
       supported_currencies: [
         {
-          currency_code: "eur",
+          currency_code: "try",
           is_default: true,
-        },
-        {
-          currency_code: "usd",
         },
       ],
     },
@@ -336,8 +334,8 @@ export default async function seedDemoData({ container }: ExecArgs) {
       input: {
         regions: [
           {
-            name: "Europe",
-            currency_code: "eur",
+            name: "Türkiye",
+            currency_code: "try",
             countries: unassignedCountries,
             payment_providers: ["pp_system_default"],
           },
@@ -350,8 +348,8 @@ export default async function seedDemoData({ container }: ExecArgs) {
       input: {
         regions: [
           {
-            name: "Europe",
-            currency_code: "eur",
+            name: "Türkiye",
+            currency_code: "try",
             countries,
             payment_providers: ["pp_system_default"],
           },
@@ -619,9 +617,9 @@ export default async function seedDemoData({ container }: ExecArgs) {
 
   const SELLER_PASSWORD = resolveDemoSellerPassword();
   const SELLER_CONFIGS = [
-    { name: "Sole Society", email: "seller@mercur.dev", first_name: "Demo", last_name: "Seller", city: "Berlin", country_code: "DE", address_1: "Alexanderplatz 1" },
-    { name: "Kickz Corner", email: "kickz@mercur.dev", first_name: "Kai", last_name: "Corner", city: "Amsterdam", country_code: "NL", address_1: "Damrak 12" },
-    { name: "Trailhead Outfitters", email: "trailhead@mercur.dev", first_name: "Tara", last_name: "Head", city: "Munich", country_code: "DE", address_1: "Marienplatz 3" },
+    { name: "Sole Society", email: "seller@mercur.dev", first_name: "Demo", last_name: "Seller", city: "İstanbul", country_code: "TR", address_1: "Bağcılar Caddesi 1" },
+    { name: "Kickz Corner", email: "kickz@mercur.dev", first_name: "Kai", last_name: "Corner", city: "Ankara", country_code: "TR", address_1: "Kızılay Meydanı 12" },
+    { name: "Trailhead Outfitters", email: "trailhead@mercur.dev", first_name: "Tara", last_name: "Head", city: "İzmir", country_code: "TR", address_1: "Kordon Bulvarı 3" },
   ];
 
   // DiceBear renders a crisp initials avatar per seller name; Picsum returns a
@@ -857,7 +855,7 @@ export default async function seedDemoData({ container }: ExecArgs) {
           data: [
             {
               fulfillment_set_id: fulfillmentSetId,
-              name: `${sellerConfig.name} Europe`,
+              name: `${sellerConfig.name} Türkiye`,
               geo_zones: countries.map((country_code) => ({
                 country_code,
                 type: "country" as const,
@@ -892,9 +890,8 @@ export default async function seedDemoData({ container }: ExecArgs) {
           code: "standard",
         },
         prices: [
-          { currency_code: "usd", amount: 10 },
-          { currency_code: "eur", amount: 10 },
-          { region_id: region.id, amount: 10 },
+          { currency_code: "try", amount: 300 },
+          { region_id: region.id, amount: 300 },
         ],
         rules: [
           { attribute: "enabled_in_store", value: "true", operator: "eq" },
@@ -915,9 +912,8 @@ export default async function seedDemoData({ container }: ExecArgs) {
           code: "express",
         },
         prices: [
-          { currency_code: "usd", amount: 10 },
-          { currency_code: "eur", amount: 10 },
-          { region_id: region.id, amount: 10 },
+          { currency_code: "try", amount: 300 },
+          { region_id: region.id, amount: 300 },
         ],
         rules: [
           { attribute: "enabled_in_store", value: "true", operator: "eq" },
@@ -1109,8 +1105,8 @@ export default async function seedDemoData({ container }: ExecArgs) {
         const offerCount = randInt(1, 2);
         for (let o = 0; o < offerCount; o++) {
           const jitter = 1 + (rand() * 0.3 - 0.15); // ±15%
-          const eur = Math.max(1, Math.round(basePrice * jitter));
-          const usd = Math.round(eur * 1.08);
+          // TRY prices: seed catalog prices are in approximate TRY values.
+          const tryAmount = Math.max(1, Math.round(basePrice * jitter));
           const sku = `OFFER-${seller.id.slice(-4)}-${variant.sku}-${o + 1}`;
           offers.push({
             seller_id: seller.id,
@@ -1130,8 +1126,7 @@ export default async function seedDemoData({ container }: ExecArgs) {
               },
             ],
             prices: [
-              { amount: eur, currency_code: "eur" },
-              { amount: usd, currency_code: "usd" },
+              { amount: tryAmount, currency_code: "try" },
             ],
           });
         }
