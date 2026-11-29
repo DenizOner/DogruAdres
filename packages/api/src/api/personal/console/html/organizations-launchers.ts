@@ -1,18 +1,24 @@
 // Kişisel konsol HTML parçası: organizations-launchers.ts
-export const htmlOrganizationsLaunchers: string = `  <section id="organization-draft-panel">
-    <h2 id="organization-draft-title" tabindex="-1">Yeni Şirket Oluştur — özel başvuru taslağı</h2>
-    <p>Gerçek kişi ticari işletmesi ve tüzel şirket aynı başvuru yolunu kullanır. Bu aşama yalnız taslaktır: vergi levhası henüz yüklenmez, başvuru gönderilmez ve işletme/Owner/alışveriş yetkisi oluşmaz.</p>
-    <form id="organization-draft-form">
-      <fieldset><legend>Faaliyet alanları (bir veya birkaçını seçin)</legend>
-        <label><input type="checkbox" name="declared_activities" value="service_repair"> Servis ve Onarım</label>
-        <label><input type="checkbox" name="declared_activities" value="retail_store"> Perakende Mağazası</label>
-        <label><input type="checkbox" name="declared_activities" value="wholesale_distribution"> Toptancı / Distribütör</label>
-        <label><input type="checkbox" name="declared_activities" value="manufacturing"> Üretici</label>
-        <label><input type="checkbox" name="declared_activities" value="fleet_operations"> Filo / Kurumsal Araç İşletmecisi</label>
-        <label><input type="checkbox" name="declared_activities" value="insurance_claims"> Sigorta / Hasar Yönetimi</label>
+export const htmlOrganizationsLaunchers: string = `  <section id="organization-draft-panel" class="da-card">
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/></svg>
+      <h2 id="organization-draft-title" tabindex="-1" class="da-card-header-title">Yeni Şirket Oluştur — özel başvuru taslağı</h2>
+    </div>
+    <p class="da-muted-note">Gerçek kişi ticari işletmesi ve tüzel şirket aynı başvuru yolunu kullanır. Bu aşama yalnız taslaktır: vergi levhası henüz yüklenmez, başvuru gönderilmez ve işletme/Owner/alışveriş yetkisi oluşmaz.</p>
+    <form id="organization-draft-form" class="da-form">
+      <fieldset class="da-fieldset">
+        <legend class="da-fieldset-legend">Faaliyet alanları (bir veya birkaçını seçin)</legend>
+        <div class="da-checkbox-grid">
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="service_repair"> Servis ve Onarım</label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="retail_store"> Perakende Mağazası</label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="wholesale_distribution"> Toptancı / Distribütör</label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="manufacturing"> Üretici</label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="fleet_operations"> Filo / Kurumsal Araç İşletmecisi</label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="insurance_claims"> Sigorta / Hasar Yönetimi</label>
+        </div>
       </fieldset>
-      <label>Ana faaliyet (işaretlediğiniz faaliyetlerden biri)
-        <select name="primary_activity" required>
+      <label class="da-label">Ana faaliyet (işaretlediğiniz faaliyetlerden biri)
+        <select name="primary_activity" required class="da-input">
           <option value="">Ana faaliyeti seçin</option>
           <option value="service_repair">Servis ve Onarım</option>
           <option value="retail_store">Perakende Mağazası</option>
@@ -22,91 +28,137 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
           <option value="insurance_claims">Sigorta / Hasar Yönetimi</option>
         </select>
       </label>
-      <p>Faaliyet seçimleri beyan niteliğindedir; doğrulanmadan indirim veya ticari yetki vermez.</p>
-      <label>İşletme türü
-        <select name="business_kind" required>
+      <p class="da-hint">Faaliyet seçimleri beyan niteliğindedir; doğrulanmadan indirim veya ticari yetki vermez.</p>
+      <label class="da-label">İşletme türü
+        <select name="business_kind" required class="da-input">
           <option value="individual_business">Gerçek kişi ticari işletmesi</option>
           <option value="legal_company">Tüzel şirket</option>
         </select>
       </label>
-      <label>Resmî ticari unvan (taslak)<input name="legal_name" minlength="2" maxlength="200" required></label>
-      <label>İşletmenin sabit hattı (zorunlu; doğrulanmış değildir)<input name="landline_phone" type="tel" autocomplete="off" minlength="7" maxlength="40" required></label>
-      <label>Vergi Kimlik Numarası (VKN 10 hane / Şahıs işletmesi için TCKN 11 hane)<input name="tax_identifier" pattern="[0-9]{10,11}" maxlength="11" minlength="10" autocomplete="off" placeholder="10 veya 11 haneli vergi kimliği (başvuru gönderimi için zorunlu)"></label>
-      <button type="submit">Taslağı kaydet</button>
+      <label class="da-label">Resmî ticari unvan (taslak)<input class="da-input" name="legal_name" minlength="2" maxlength="200" required></label>
+      <label class="da-label">İşletmenin sabit hattı (zorunlu; doğrulanmış değildir)<input class="da-input" name="landline_phone" type="tel" autocomplete="off" minlength="7" maxlength="40" required></label>
+      <label class="da-label">Vergi Kimlik Numarası (VKN 10 hane / Şahıs işletmesi için TCKN 11 hane)<input class="da-input" name="tax_identifier" pattern="[0-9]{10,11}" maxlength="11" minlength="10" autocomplete="off" placeholder="10 veya 11 haneli vergi kimliği (başvuru gönderimi için zorunlu)"></label>
+      <button type="submit" class="da-btn da-btn-primary">Taslağı kaydet</button>
     </form>
     <div id="organization-document-section" hidden>
-      <h3>Vergi levhası (başvuru belgesi)</h3>
-      <p>PDF, JPEG veya PNG biçiminde, en fazla 10 MiB. İlk yüklemede virüs taraması ve güvenli önizleme hazırlanır; kontrol başarısızsa belge kabul edilmez. Dosya özel alanda saklanır; başvuru gönderilmeden işletme yetkisi verilmez.</p>
-      <div id="organization-document-dropzone" role="group" aria-label="Vergi levhası dosyası bırakma alanı">
-        <p>PDF, JPEG veya PNG dosyasını buraya sürükleyip bırakın ya da dosya seçicisini kullanın.</p>
-        <label>Belge dosyası seçin
-          <input type="file" id="organization-document-file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png">
-        </label>
-        <button type="button" id="organization-document-upload">Belgeyi yükle</button>
+      <div class="da-card da-card-inset" style="margin-top:1rem">
+        <div class="da-card-header">
+          <svg class="da-card-header-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+          <h3 class="da-card-header-title">Vergi levhası (başvuru belgesi)</h3>
+        </div>
+        <p class="da-muted-note">PDF, JPEG veya PNG biçiminde, en fazla 10 MiB. İlk yüklemede virüs taraması ve güvenli önizleme hazırlanır; kontrol başarısızsa belge kabul edilmez. Dosya özel alanda saklanır; başvuru gönderilmeden işletme yetkisi verilmez.</p>
+        <div id="organization-document-dropzone" class="da-dropzone" role="group" aria-label="Vergi levhası dosyası bırakma alanı">
+          <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <p>PDF, JPEG veya PNG dosyasını buraya sürükleyip bırakın ya da dosya seçicisini kullanın.</p>
+          <label class="da-btn da-btn-sm">Belge dosyası seçin
+            <input type="file" id="organization-document-file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" style="position:absolute;width:1px;height:1px;opacity:0">
+          </label>
+          <button type="button" id="organization-document-upload" class="da-btn da-btn-primary da-btn-sm">Belgeyi yükle</button>
+        </div>
+        <p id="organization-document-status" role="status" aria-live="polite" class="da-status-text"></p>
+        <div id="organization-document-info" class="da-info-box" style="display:none"></div>
       </div>
-      <p id="organization-document-status" role="status" aria-live="polite"></p>
-      <div id="organization-document-info"></div>
     </div>
-    <p id="organization-draft-status" role="status" aria-live="polite"></p>
-    <button type="button" id="organization-application-submit" hidden>Başvuruyu platform incelemesine gönder</button>
-    <button type="button" id="organization-draft-withdraw" hidden>Seçili taslağı geri çek</button>
-    <button type="button" id="organization-draft-new">Yeni taslak</button>
-    <button type="button" id="organization-draft-refresh">Taslaklarımı yenile</button>
-    <div id="organization-draft-list"></div>
-    <button id="organization-draft-more" type="button" hidden>Daha eski taslakları göster</button>
-  </section>
-  <section id="platform-launcher-panel" hidden aria-labelledby="platform-launcher-title">
-    <h2 id="platform-launcher-title">Platform çalışma alanı başlatıcısı</h2>
-    <p>Yalnız yetkili olduğunuz platform işlevlerini sıralayın ve katlayın. Bu tercih yeni yetki vermez.</p>
-    <p id="platform-launcher-status" role="status" aria-live="polite"></p>
-    <ol id="platform-launcher-list"></ol>
-    <button id="platform-launcher-reset" type="button">Standart düzeni geri yükle</button>
-  </section>
-  <section id="organization-review-panel" hidden>
-    <h2>İncelenecek işletme başvuruları</h2>
-    <p>Yalnız açık platform organization.review görevi olan yetkili personel için gönderilmiş başvurular listelenir. Bu liste otomatik kuruluş veya mağaza yetkisi açmaz.</p>
-    <p id="organization-review-status" role="status" aria-live="polite"></p>
-    <div id="organization-review-list"></div>
-    <button id="organization-review-more" type="button" hidden>Daha eski başvuruları göster</button>
-    <button id="organization-review-refresh" type="button">Başvuru kuyruğunu yenile</button>
-  </section>
-  <section id="platform-closing-email-link-panel" hidden aria-labelledby="platform-closing-email-link-title">
-    <h2 id="platform-closing-email-link-title">E-posta güvenlik bildirimi</h2>
-    <p>Bu bağlantı mağaza kapatma bildirimine aittir. Kendi güvenli hesabınızdan inceleyin; başka bir kişinin onayına gerek yoktur.</p>
-    <button type="button" id="platform-closing-email-link-open">Kapatma bildirimini güvenle aç</button>
-    <p id="platform-closing-email-link-status" role="status" aria-live="polite"></p>
-  </section>
-  <h2 id="organizations-title" tabindex="-1">Kuruluşlarım</h2><div id="organizations"></div><form id="select-org"><label>Kuruluş kimliği<input name="organization" required></label><button>Kuruluş erişimini kontrol et</button></form><pre id="detail"></pre>
-  <section id="company-launcher-panel" hidden aria-labelledby="company-launcher-title">
-    <h2 id="company-launcher-title">Şirket çalışma alanı başlatıcısı</h2>
-    <p>Yalnız mevcut, seçili kuruluşta yetkili olduğunuz işlevleri sıralayın ve katlayın. Bu tercih yeni yetki vermez.</p>
-    <p id="company-launcher-status" role="status" aria-live="polite"></p>
-    <ol id="company-launcher-list"></ol>
-    <button id="company-launcher-reset" type="button">Standart düzeni geri yükle</button>
+    <p id="organization-draft-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <div class="da-action-row" style="margin-top:1rem;flex-wrap:wrap">
+      <button type="button" id="organization-application-submit" class="da-btn da-btn-primary" hidden>Başvuruyu platform incelemesine gönder</button>
+      <button type="button" id="organization-draft-withdraw" class="da-btn da-btn-danger" hidden>Seçili taslağı geri çek</button>
+      <button type="button" id="organization-draft-new" class="da-btn">Yeni taslak</button>
+      <button type="button" id="organization-draft-refresh" class="da-btn">Taslaklarımı yenile</button>
+    </div>
+    <div id="organization-draft-list" class="da-list-container" style="margin-top:1rem"></div>
+    <button id="organization-draft-more" type="button" class="da-btn da-btn-sm" hidden>Daha eski taslakları göster</button>
   </section>
 
-  <section id="platform-closing-panel" hidden aria-labelledby="platform-closing-title">
-    <h2 id="platform-closing-title">Platform mağaza kapatma süreci</h2>
-    <p>Gerekçeli platform kararı yeni satışları derhal durdurur. Korunan Owner'lar gerekçeyi okuyabilir ve itiraz edebilir. E-posta bütün korunan Owner'lara gönderilir. En az bir doğrulanmış teslim veya dört denemeden sonra yöneticilere kalıcı uyarı ile 10+20 günlük itiraz süresi otomatik başlar. Owner onayı beklenmez. Kalıcı kapanış ve isim hakkı devri ayrı, henüz etkin değildir.</p>
-    <p id="platform-closing-status" role="status" aria-live="polite"></p>
-    <p id="platform-closing-mail-status" role="status" aria-live="polite"></p>
-    <form id="platform-closing-form">
-      <label>Mağaza<select name="seller_id" required></select></label>
-      <label>Gerekçe<textarea name="reason" minlength="10" maxlength="500" required rows="3"></textarea></label>
-      <label><input name="confirmed" type="checkbox" required> Satışların hemen duracağını, e-posta denemeleri ve itiraz sayacının ayrı işleyeceğini anladım.</label>
-      <button type="submit">Gerekçeli kapatma sürecini başlat</button>
-    </form>
-    <button type="button" id="platform-closing-refresh">Mağazaları yenile</button>
-    <button type="button" id="platform-closing-more" hidden>Diğer mağazalar</button>
+  <section id="platform-launcher-panel" class="da-card" hidden aria-labelledby="platform-launcher-title">
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+      <h2 id="platform-launcher-title" class="da-card-header-title">Platform çalışma alanı başlatıcısı</h2>
+    </div>
+    <p class="da-muted-note">Yalnız yetkili olduğunuz platform işlevlerini sıralayın ve katlayın. Bu tercih yeni yetki vermez.</p>
+    <p id="platform-launcher-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <ol id="platform-launcher-list" class="da-launcher-list"></ol>
+    <button id="platform-launcher-reset" type="button" class="da-btn da-btn-sm" style="margin-top:.75rem">Standart düzeni geri yükle</button>
   </section>
-  <section id="platform-closing-review-panel" hidden
-    aria-labelledby="platform-closing-review-title">
-    <h2 id="platform-closing-review-title">Bağımsız mağaza kapatma incelemesi</h2>
-    <p>Yalnız açık platform inceleme görevi ve güncel güçlü girişle gerekçeli karar verilebilir.
-    Kapatmayı başlatan görevli aynı dosyayı karara bağlayamaz. Karar yeni satışları kendiliğinden açmaz.</p>
-    <p id="platform-closing-review-status" role="status" aria-live="polite"></p>
-    <div id="platform-closing-review-list"></div>
-    <button type="button" id="platform-closing-review-refresh">Dosyaları yenile</button>
-    <button type="button" id="platform-closing-review-more" hidden>Diğer dosyalar</button>
+
+  <section id="organization-review-panel" class="da-card" hidden>
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+      <h2 class="da-card-header-title">İncelenecek işletme başvuruları</h2>
+    </div>
+    <p class="da-muted-note">Yalnız açık platform organization.review görevi olan yetkili personel için gönderilmiş başvurular listelenir. Bu liste otomatik kuruluş veya mağaza yetkisi açmaz.</p>
+    <p id="organization-review-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <div id="organization-review-list" class="da-list-container"></div>
+    <div class="da-action-row" style="margin-top:.75rem">
+      <button id="organization-review-more" type="button" class="da-btn da-btn-sm" hidden>Daha eski başvuruları göster</button>
+      <button id="organization-review-refresh" type="button" class="da-btn da-btn-sm">Başvuru kuyruğunu yenile</button>
+    </div>
+  </section>
+
+  <section id="platform-closing-email-link-panel" class="da-card" hidden aria-labelledby="platform-closing-email-link-title">
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
+      <h2 id="platform-closing-email-link-title" class="da-card-header-title">E-posta güvenlik bildirimi</h2>
+    </div>
+    <p class="da-muted-note">Bu bağlantı mağaza kapatma bildirimine aittir. Kendi güvenli hesabınızdan inceleyin; başka bir kişinin onayına gerek yoktur.</p>
+    <button type="button" id="platform-closing-email-link-open" class="da-btn da-btn-primary">Kapatma bildirimini güvenle aç</button>
+    <p id="platform-closing-email-link-status" role="status" aria-live="polite" class="da-status-text"></p>
+  </section>
+
+  <div class="da-section-heading-row">
+    <h2 id="organizations-title" tabindex="-1">Kuruluşlarım</h2>
+  </div>
+  <div id="organizations" class="da-list-container"></div>
+  <div class="da-card da-card-compact">
+    <form id="select-org" class="da-form da-form-inline">
+      <label class="da-label da-label-inline">Kuruluş kimliği<input class="da-input" name="organization" required></label>
+      <button class="da-btn da-btn-primary da-btn-sm">Kuruluş erişimini kontrol et</button>
+    </form>
+    <pre id="detail" class="da-pre" style="display:none"></pre>
+  </div>
+
+  <section id="company-launcher-panel" class="da-card" hidden aria-labelledby="company-launcher-title">
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+      <h2 id="company-launcher-title" class="da-card-header-title">Şirket çalışma alanı başlatıcısı</h2>
+    </div>
+    <p class="da-muted-note">Yalnız mevcut, seçili kuruluşta yetkili olduğunuz işlevleri sıralayın ve katlayın. Bu tercih yeni yetki vermez.</p>
+    <p id="company-launcher-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <ol id="company-launcher-list" class="da-launcher-list"></ol>
+    <button id="company-launcher-reset" type="button" class="da-btn da-btn-sm" style="margin-top:.75rem">Standart düzeni geri yükle</button>
+  </section>
+
+  <section id="platform-closing-panel" class="da-card da-card-warn" hidden aria-labelledby="platform-closing-title">
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <h2 id="platform-closing-title" class="da-card-header-title">Platform mağaza kapatma süreci</h2>
+    </div>
+    <p class="da-muted-note">Gerekçeli platform kararı yeni satışları derhal durdurur. Korunan Owner'lar gerekçeyi okuyabilir ve itiraz edebilir. E-posta bütün korunan Owner'lara gönderilir. En az bir doğrulanmış teslim veya dört denemeden sonra yöneticilere kalıcı uyarı ile 10+20 günlük itiraz süresi otomatik başlar. Owner onayı beklenmez. Kalıcı kapanış ve isim hakkı devri ayrı, henüz etkin değildir.</p>
+    <p id="platform-closing-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <p id="platform-closing-mail-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <form id="platform-closing-form" class="da-form">
+      <label class="da-label">Mağaza<select name="seller_id" required class="da-input"></select></label>
+      <label class="da-label">Gerekçe<textarea name="reason" class="da-textarea" minlength="10" maxlength="500" required rows="3"></textarea></label>
+      <label class="da-checkbox-label da-checkbox-warn"><input name="confirmed" type="checkbox" required> Satışların hemen duracağını, e-posta denemeleri ve itiraz sayacının ayrı işleyeceğini anladım.</label>
+      <button type="submit" class="da-btn da-btn-danger">Gerekçeli kapatma sürecini başlat</button>
+    </form>
+    <div class="da-action-row" style="margin-top:.5rem">
+      <button type="button" id="platform-closing-refresh" class="da-btn da-btn-sm">Mağazaları yenile</button>
+      <button type="button" id="platform-closing-more" class="da-btn da-btn-sm" hidden>Diğer mağazalar</button>
+    </div>
+  </section>
+
+  <section id="platform-closing-review-panel" class="da-card" hidden aria-labelledby="platform-closing-review-title">
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+      <h2 id="platform-closing-review-title" class="da-card-header-title">Bağımsız mağaza kapatma incelemesi</h2>
+    </div>
+    <p class="da-muted-note">Yalnız açık platform inceleme görevi ve güncel güçlü girişle gerekçeli karar verilebilir. Kapatmayı başlatan görevli aynı dosyayı karara bağlayamaz. Karar yeni satışları kendiliğinden açmaz.</p>
+    <p id="platform-closing-review-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <div id="platform-closing-review-list" class="da-list-container"></div>
+    <div class="da-action-row" style="margin-top:.75rem">
+      <button type="button" id="platform-closing-review-refresh" class="da-btn da-btn-sm">Dosyaları yenile</button>
+      <button type="button" id="platform-closing-review-more" class="da-btn da-btn-sm" hidden>Diğer dosyalar</button>
+    </div>
   </section>
 `;
