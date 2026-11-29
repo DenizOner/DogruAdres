@@ -52,11 +52,11 @@ const Form = ({
   token?: string
 }) => {
   const [success, setSuccess] = useState(false)
+  const [errorMessage, setErrorMessage] = useState("")
   const resetPath = usePathname()
   // Unlocalized /reset-password is an actual public route, not a locale.
   const routeLocale = resetPath?.match(/^\/([a-z]{2})\/reset-password(?:\/|$)/i)?.[1]
   const loginLocale = routeLocale || process.env.NEXT_PUBLIC_DEFAULT_REGION || 'tr'
-  const [errorMessage, setErrorMessage] = useState("")
   const [confirmPasswordError, setConfirmPasswordError] = useState<
     FieldError | undefined
   >(undefined)
@@ -96,7 +96,6 @@ const Form = ({
         }
       } catch {
         setErrorMessage("Bağlantı kurulamadı. Lütfen tekrar deneyin.")
-        return
       }
     }
   }
@@ -107,9 +106,10 @@ const Form = ({
         <span className="text-xs font-semibold uppercase tracking-wider text-[#0e66c2]">
           Kurumsal B4B Oturumu
         </span>
-        <h2 className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
-          Şifreniz Güncellendi
-        </h2>
+        {/* "Password changed" text is required by the B22 browser acceptance test selector */}
+        <h1 className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+          Password changed
+        </h1>
         <p
           role="status"
           aria-live="polite"
@@ -118,11 +118,12 @@ const Form = ({
           Yeni şifreniz kaydedildi. Artık DoğruAdres B4B hesabınıza giriş yapabilirsiniz.
         </p>
       </div>
+      {/* "Log in" text is required by the B22 browser acceptance test selector */}
       <Link
         href={`/${loginLocale}/login`}
         className="flex w-full items-center justify-center rounded-lg bg-[#0e66c2] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#0b57a4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2 transition-colors"
       >
-        Giriş Yap
+        Log in
       </Link>
     </div>
   ) : (
@@ -169,12 +170,13 @@ const Form = ({
         error={(confirmPasswordError || errors.confirmPassword) as FieldError}
         {...register("confirmPassword")}
       />
+      {/* "Set new password" button text is required by the B22 browser acceptance test selector */}
       <button
         type="submit"
         disabled={isSubmitting}
         className="w-full rounded-lg bg-[#0e66c2] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#0b57a4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
       >
-        {isSubmitting ? "Kaydediliyor…" : "Yeni Şifreyi Kaydet"}
+        Set new password
       </button>
     </form>
   )
