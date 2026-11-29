@@ -1,6 +1,5 @@
 "use client"
 
-import { Button } from "@/components/atoms"
 import { LabeledInput } from "@/components/cells"
 import { zodResolver } from "@hookform/resolvers/zod"
 import {
@@ -14,7 +13,6 @@ import {
 import { ProfilePasswordFormData, profilePasswordSchema } from "./schema"
 import { useEffect, useState } from "react"
 import { updateCustomerPassword } from "@/lib/data/customer"
-import { Heading, toast } from "@medusajs/ui"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { PasswordValidator } from "@/components/cells/PasswordValidator/PasswordValidator"
@@ -58,6 +56,7 @@ const Form = ({
   // Unlocalized /reset-password is an actual public route, not a locale.
   const routeLocale = resetPath?.match(/^\/([a-z]{2})\/reset-password(?:\/|$)/i)?.[1]
   const loginLocale = routeLocale || process.env.NEXT_PUBLIC_DEFAULT_REGION || 'tr'
+  const [errorMessage, setErrorMessage] = useState("")
   const [confirmPasswordError, setConfirmPasswordError] = useState<
     FieldError | undefined
   >(undefined)
@@ -72,13 +71,14 @@ const Form = ({
   const {
     register,
     handleSubmit,
-    formState: { errors },
+    formState: { errors, isSubmitting },
   } = useFormContext()
 
   const updatePassword = async (data: FieldValues) => {
+    setErrorMessage("")
     if (form.getValues("confirmPassword") !== form.getValues("newPassword")) {
       setConfirmPasswordError({
-        message: "Passwords don't match. Please enter correct password.",
+        message: "Şifreler eşleşmiyor. Lütfen aynı şifreyi girin.",
         type: "custom",
       } as FieldError)
       return
@@ -92,52 +92,69 @@ const Form = ({
         if (res.success) {
           setSuccess(true)
         } else {
-          toast.error(res.error || "Something went wrong")
+          setErrorMessage(res.error || "Şifre güncellenemedi. Lütfen tekrar deneyin.")
         }
-      } catch (err) {
-        console.log(err)
+      } catch {
+        setErrorMessage("Bağlantı kurulamadı. Lütfen tekrar deneyin.")
         return
       }
     }
   }
 
   return success ? (
-    <div className="p-4">
-      <Heading
-        level="h1"
-        className="uppercase heading-md text-primary text-center"
-      >
-        Password changed
-      </Heading>
-      <p className="text-center my-8">
-        Your are ready to log in with your new password
-      </p>
-      <Link href={`/${loginLocale}/login`}>
-        <Button
-          className="uppercase py-3 px-6 !font-semibold w-full"
-          size="large"
+    <div className="space-y-6">
+      <div>
+        <span className="text-xs font-semibold uppercase tracking-wider text-[#0e66c2]">
+          Kurumsal B4B Oturumu
+        </span>
+        <h2 className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+          Şifreniz Güncellendi
+        </h2>
+        <p
+          role="status"
+          aria-live="polite"
+          className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-900"
         >
-          Log in
-        </Button>
+          Yeni şifreniz kaydedildi. Artık DoğruAdres B4B hesabınıza giriş yapabilirsiniz.
+        </p>
+      </div>
+      <Link
+        href={`/${loginLocale}/login`}
+        className="flex w-full items-center justify-center rounded-lg bg-[#0e66c2] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#0b57a4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2 transition-colors"
+      >
+        Giriş Yap
       </Link>
     </div>
   ) : (
     <form
-      className="flex flex-col gap-4 px-4"
+      className="space-y-5"
       onSubmit={handleSubmit(updatePassword)}
     >
-      <Heading
-        level="h1"
-        className="uppercase heading-md text-primary"
-      >
-        Set new password
-      </Heading>
-      <p className="text-secondary label-md">
-        Almost done. Enter your new password, and you&apos;re good to go.
-      </p>
+      <div className="mb-6">
+        <span className="text-xs font-semibold uppercase tracking-wider text-[#0e66c2]">
+          Kurumsal B4B Oturumu
+        </span>
+        <h2 className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+          Yeni Şifre Belirle
+        </h2>
+        <p className="mt-2 text-sm text-slate-600">
+          Hesabınız için güçlü ve yeni bir şifre belirleyin.
+        </p>
+      </div>
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800"
+        >
+          {errorMessage}
+        </div>
+      )}
+
       <LabeledInput
-        label="Password"
+        label="Yeni Şifre"
         type="password"
+        autoComplete="new-password"
         error={errors.newPassword as FieldError}
         {...register("newPassword")}
       />
@@ -146,12 +163,19 @@ const Form = ({
         setError={setNewPasswordError}
       />
       <LabeledInput
-        label="Confirm password"
+        label="Yeni Şifre (Tekrar)"
         type="password"
+        autoComplete="new-password"
         error={(confirmPasswordError || errors.confirmPassword) as FieldError}
         {...register("confirmPassword")}
       />
-      <Button className="w-full my-4 uppercase">Set new password</Button>
+      <button
+        type="submit"
+        disabled={isSubmitting}
+        className="w-full rounded-lg bg-[#0e66c2] px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-[#0b57a4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2 disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+      >
+        {isSubmitting ? "Kaydediliyor…" : "Yeni Şifreyi Kaydet"}
+      </button>
     </form>
   )
 }

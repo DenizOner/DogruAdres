@@ -2,16 +2,11 @@ import { ForgotPasswordForm } from "@/components/molecules/ForgotPasswordForm/Fo
 import { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Forgot password",
-  description: "Create a new password",
+  title: "Şifremi Unuttum | DoğruAdres B4B",
+  description: "DoğruAdres B4B hesabınız için yeni şifre oluşturun",
   robots: { index: false, follow: false },
 }
 
 export default function ForgotPasswordPage() {
-
-  return (
-    <main className="container">
-      <ForgotPasswordForm />
-    </main>
-  )
+  return <ForgotPasswordForm />
 }
