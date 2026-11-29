@@ -281,10 +281,12 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
   assert.equal(stale.status,409);assertPrivateResponses();assert.deepEqual(await digest(),saved)
   mark("Stale HTTP409 with unchanged PG16 settings")
   // Real database read failure, not a mocked successful API or component.
+  // G-01 (OWASP #376): route now returns 503 (service unavailable) instead of 500
+  // for unhandled DB-layer errors — both indicate server-side failure non-retryable by client.
   await q("alter table da_platform_smtp_settings rename to b22_smtp_settings_fault")
   try {
-    await reload(browser,500);await hidden(browser)
-    assert.equal((await read(browser)).status,500)
+    await reload(browser,503);await hidden(browser)
+    assert.equal((await read(browser)).status,503)
   } finally {await q("alter table b22_smtp_settings_fault rename to da_platform_smtp_settings")}
   const enabled=process.env.DOGRUADRES_IDENTITY_ENABLED
   try {
