@@ -45,6 +45,7 @@ export const OrderProductListItem = ({
           <LocalizedClientLink
             href={`/products/${item.variant?.product?.handle}`}
             target="_blank"
+            rel="noopener noreferrer"
             className="heading-xs text-primary"
           >
             {item.variant?.product?.title}
