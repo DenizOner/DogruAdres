@@ -23,6 +23,7 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
      - Performs independent source, security ([OWASP ASVS 5.0.0](https://asvs.owasp.org/)), accessibility ([WCAG 2.2](https://www.w3.org/TR/WCAG22/)), and architectural review on exact HEAD vs base diffs.
      - Emits `REVIEW-PROVENANCE-v1` with an objective verdict (`PASS | CHANGES REQUIRED | BLOCKED`).
      - **Core invariant:** An authoring agent can never approve or review its own code.
+     - Internal task-scoped reviews do not replace the required independent PR review. A unified final review is permitted only when all applicable independence, scope, evidence, provenance, and acceptance requirements are satisfied.
   2. **Uzman Geliştirici Alt Ajan (Specialized Worker Subagent):**
      - Invoked for isolated parallel feature implementation, bug fixes, or discrete refactors.
      - Operates in isolated Git worktrees or workspace isolation modes (`share` or `branch`) to prevent concurrent write collisions on shared locks (`bun.lock`), configurations (`medusa-config.ts`), or database migrations.
