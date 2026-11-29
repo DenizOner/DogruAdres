@@ -2,6 +2,7 @@
 
 import { LabeledInput } from "@/components/cells"
 import { zodResolver } from "@hookform/resolvers/zod"
+import { Heading } from "@medusajs/ui"
 import {
   FieldError,
   FieldValues,
@@ -107,9 +108,12 @@ const Form = ({
           Kurumsal B4B Oturumu
         </span>
         {/* "Password changed" text is required by the B22 browser acceptance test selector */}
-        <h1 className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+        <Heading
+          level="h1"
+          className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight"
+        >
           Password changed
-        </h1>
+        </Heading>
         <p
           role="status"
           aria-live="polite"
@@ -135,9 +139,12 @@ const Form = ({
         <span className="text-xs font-semibold uppercase tracking-wider text-[#0e66c2]">
           Kurumsal B4B Oturumu
         </span>
-        <h2 className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
+        <Heading
+          level="h2"
+          className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight"
+        >
           Yeni Şifre Belirle
-        </h2>
+        </Heading>
         <p className="mt-2 text-sm text-slate-600">
           Hesabınız için güçlü ve yeni bir şifre belirleyin.
         </p>
