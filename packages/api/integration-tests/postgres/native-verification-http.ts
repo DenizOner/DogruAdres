@@ -44,11 +44,11 @@ export async function verifyNativeHttp(container: MedusaContainer, message: stri
   const notificationsBefore = JSON.stringify(await pg("notification").orderBy("id"))
   const verificationCount = Number((await pg("auth_verification").count("*").first())!.count)
   const logger = container.resolve("logger")
-  const originals = new Map<string, any>()
+  const originals = new Map<string, (...args: unknown[]) => void>()
   const logs: string[] = []
   for (const level of ["info", "warn", "error", "http", "debug"]) {
-    originals.set(level, logger[level])
-    logger[level] = (...args: unknown[]) => { logs.push(args.map(arg => arg instanceof Error ? arg.message : typeof arg === "string" ? arg : JSON.stringify(arg)).join(" ")) }
+    originals.set(level, (logger as unknown as Record<string, (...args: unknown[]) => void>)[level])
+    ;(logger as unknown as Record<string, (...args: unknown[]) => void>)[level] = (...args: unknown[]) => { logs.push(args.map(arg => arg instanceof Error ? arg.message : typeof arg === "string" ? arg : JSON.stringify(arg)).join(" ")) }
   }
   const app = express()
   const server = createServer(app)

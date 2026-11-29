@@ -58,7 +58,7 @@ export default async function({container}:ExecArgs){
     actors[0].identity!==actors[1].identity&&actors[0].actor!==actors[1].actor,
     'B06 requires independent synthetic Person and AuthIdentity fixtures')
   const orgs=await f.createOrganizations([{name:'B06 Org1',status:'active'},{name:'B06 Org2',status:'active'}])
-  const members=await f.createMemberships(orgs.flatMap(o=>actors.map((a,i)=>({organization_id:o.id,person_id:a.person,role:i===0?'owner' as const:'member' as const,status:'active' as const,protected_owner:i===0}))))
+  const members=await f.createMemberships(orgs.flatMap(o=>actors.map((a:{person:string},i:number)=>({organization_id:o.id,person_id:a.person,role:i===0?'owner' as const:'member' as const,status:'active' as const,protected_owner:i===0}))))
   const [owner1,b1,owner2,b2]=members
   const cert=join(temp,'ca.pem'),key=join(temp,'key.pem')
   assert.equal(spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=B06 task CA','-addext','subjectAltName=DNS:localhost,IP:127.0.0.1','-addext','basicConstraints=critical,CA:TRUE'],{stdio:'ignore'}).status,0)
