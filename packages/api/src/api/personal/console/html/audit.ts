@@ -1,14 +1,17 @@
 // Kişisel konsol HTML parçası: audit.ts
-export const htmlAudit: string = `  <section id="audit-timeline-section" hidden style="margin-top: 16px; padding: 14px; border: 1px solid #c1c6d4; border-radius: 8px; background: #f8f9fa;">
-    <h3 style="margin-top: 0; font-size: 14px;">Kurulus Denetim Zaman Cizelgesi</h3>
-    <p style="font-size: 12px; color: #555; margin-bottom: 8px;">Projeksiyon durumu: Nihai tutarlilik (eventual), tamlik garantilenmemistir (not_guaranteed).</p>
-    <div style="margin-bottom: 8px;">
-      <button id="audit-timeline-refresh" type="button">Zaman cizelgesini yenile</button>
+export const htmlAudit: string = `  <section id="audit-timeline-section" class="da-card" hidden>
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+      <h3 class="da-card-header-title">Kuruluş Denetim Zaman Çizelgesi</h3>
     </div>
-    <p id="audit-timeline-status" role="status" aria-live="polite" style="font-size: 13px; font-weight: 500; margin: 4px 0 8px 0;"></p>
-    <div id="audit-timeline-entries"></div>
-    <div style="margin-top: 8px;">
-      <button id="audit-timeline-next" type="button" hidden>Sonraki sayfa</button>
+    <p class="da-muted-note">Projeksiyon durumu: Nihai tutarlılık (eventual), tamlık garantilenmemiştir.</p>
+    <div class="da-action-row" style="margin-bottom:.75rem">
+      <button id="audit-timeline-refresh" class="da-btn da-btn-sm" type="button">Zaman çizelgesini yenile</button>
+    </div>
+    <p id="audit-timeline-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <div id="audit-timeline-entries" class="da-list-container"></div>
+    <div style="margin-top:.75rem">
+      <button id="audit-timeline-next" class="da-btn da-btn-sm" type="button" hidden>Sonraki sayfa</button>
     </div>
   </section>
 `;

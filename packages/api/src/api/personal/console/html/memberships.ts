@@ -1,29 +1,32 @@
-// Kişisel konsol HTML parçası: memberships.ts
-export const htmlMemberships: string = `  <form id="invite-member" hidden style="margin-top: 16px; padding: 14px; border: 1px solid #c1c6d4; border-radius: 8px; background: #f2f3fb;">
-    <h3 style="margin-top: 0; font-size: 14px;">Kuruluşa Yeni Üye Davet Et</h3>
+// Kişisel konsol HTML parçası: memberships.ts (DoğruAdres kurumsal tasarım)
+export const htmlMemberships: string = `  <form id="invite-member" hidden style="margin-top:.875rem;padding:1.125rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+    <h3 style="margin:0 0 .75rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Kuruluşa Yeni Üye Davet Et</h3>
     <label>Davet edilecek e-posta adresi<input name="email" type="email" required maxlength="320" placeholder="yeni.uye@alanadi.invalid"></label>
     <label>Davet edilecek kişi rolü<select name="role" required><option value="member">Üye</option></select></label>
-    <button>Üyelik Daveti Oluştur</button>
+    <button type="submit">Üyelik Daveti Oluştur</button>
   </form>
-  <p id="invite-result" role="status" aria-live="polite"></p>
-  <section id="pending-invitations-panel" hidden>
-    <h3>Bekleyen kuruluş davetleri</h3>
-    <p id="pending-invitations-status" role="status" aria-live="polite"></p>
+  <p id="invite-result" role="status" aria-live="polite" style="margin-top:.5rem;font-size:.875rem;min-height:1.25rem"></p>
+  <section id="pending-invitations-panel" hidden style="margin-top:.875rem;padding:1.125rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+    <h3 style="margin:0 0 .625rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Bekleyen kuruluş davetleri</h3>
+    <p id="pending-invitations-status" role="status" aria-live="polite" style="font-size:.875rem;color:var(--da-ink-muted);min-height:1.25rem"></p>
     <div id="pending-invitations"></div>
-    <button id="pending-invitations-refresh" type="button">Davetleri yenile</button>
+    <button id="pending-invitations-refresh" type="button" style="margin-top:.5rem">Davetleri yenile</button>
   </section>
-  <button id="staff">Platform yetkisini kontrol et</button>
-  <button id="platform-store-policy-open" type="button">Şirket mağaza başvuru hakkı yönetimi</button>
-  <section id="platform-store-policy-panel" hidden style="grid-column:1/-1">
-    <h3>Şirketin yeni mağaza başvuru hakkı</h3>
-    <p>Bu işlem yalnız yetkili platform görevlisine açıktır. Mevcut faal mağazalar bu ayardan etkilenmez. Bekleyen başvurular karar verilmeden korunur.</p>
+  <button id="staff" style="margin-top:.5rem">Platform yetkisini kontrol et</button>
+  <button id="platform-store-policy-open" type="button" style="margin-top:.5rem">Şirket mağaza başvuru hakkı yönetimi</button>
+  <section id="platform-store-policy-panel" hidden style="grid-column:1/-1;margin-top:.875rem;padding:1.125rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+    <h3 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Şirketin yeni mağaza başvuru hakkı</h3>
+    <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Bu işlem yalnız yetkili platform görevlisine açıktır. Mevcut faal mağazalar bu ayardan etkilenmez. Bekleyen başvurular karar verilmeden korunur.</p>
     <form id="platform-store-policy-form">
       <label>Şirket kimliği<input id="platform-store-policy-organization" name="organization_id" pattern="daorg_[A-Za-z0-9_-]{1,80}" required></label>
       <label>İşlem gerekçesi<input id="platform-store-policy-reason" name="reason" minlength="10" maxlength="500" required></label>
-      <button id="platform-store-policy-read" type="button">Mevcut hakkı doğrula</button>
-      <button id="platform-store-policy-apply" type="submit" disabled>Henüz durum doğrulanmadı</button>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+        <button id="platform-store-policy-read" type="button">Mevcut hakkı doğrula</button>
+        <button id="platform-store-policy-apply" type="submit" disabled>Henüz durum doğrulanmadı</button>
+      </div>
     </form>
-    <p id="platform-store-policy-status" role="status" aria-live="polite"></p>
+    <p id="platform-store-policy-status" role="status" aria-live="polite" style="margin-top:.5rem;font-size:.8125rem;min-height:1.25rem"></p>
   </section>
-  <h2>Kuruluş oluşturma</h2><p>Bu işlem açık platform görevi ve güncel güçlü doğrulama gerektirir. İlk iki Owner sunucuda doğrulanır.</p>
+  <h2 style="grid-column:1/-1;margin:1.5rem 0 .25rem;font-size:1rem;font-weight:700;color:var(--da-ink)">Kuruluş oluşturma</h2>
+  <p style="grid-column:1/-1;margin:0 0 .5rem;font-size:.875rem;color:var(--da-ink-muted)">Bu işlem açık platform görevi ve güncel güçlü doğrulama gerektirir. İlk iki Owner sunucuda doğrulanır.</p>
 `;
