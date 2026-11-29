@@ -115,6 +115,8 @@ Güvenilmeyen CSV metni elektronik tabloda formül olarak yorumlanabilir; dışa
 
 ASVS ID/Level; etkilenen aktör/kaynak; kesin HEAD/base ve ortam; ihlal ve risk derecesi; kanıt (kırpılmamış kaynak farkı, maskelenmiş gerçek HTTP/DB, job/run); beklenen ve görülen sonuç; kök neden; en küçük çözüm; pozitif/negatif test; reviewer; yeniden doğrulama ve durum. Yetkisiz/hatalı yolu açıkça belirt. Severity ASVS seviyesiyle karıştırılmaz. Eksik negatif, CI veya bağımsız incelemeye rağmen PASS verme.
 
+**Bloke edici olmayan bulgular da düzeltilmek zorundadır.** Bir bulgunun mevcut PR'ı veya CI'ı bloke etmemesi, o bulgununun görmezden gelineceği veya ertelenebileceği anlamına gelmez. Her FAIL veya INCONCLUSIVE bulgu, bloke edici olup olmadığına bakılmaksızın, bir GitHub Issue'a bağlanmalı ve kabul edilebilir bir zaman çizelgesiyle kapatılmalıdır. Bulguyu "bloke etmiyor" diye raporlayıp takibe almamak, security debt birikmesine ve ileride daha büyük güvenlik açıklarına yol açar. Denetçi, bloke edici olmayan her bulgu için de açık bir "sonraki adım" (kimin, ne zaman, nasıl düzelteceği) belirtmek zorundadır.
+
 DoğruAdres'e özgü yetki zinciri, hata/olumsuz yol ve kanıt şartları kök `AGENTS.md` ile `security-source-review` skill'inde zaten tanımlıdır; burada ikinci bir kontrol listesi oluşturma. Mevcut otomatik testin sınırlamasını göster ve yalnız eksik kalan ASVS şartını hedefle.
 
 ## 8. Rapor disiplini
