@@ -80,7 +80,16 @@ export const retrieveOrderGroup = async (id: string) => {
     .catch(err => medusaError(err));
 };
 
-export const retrieveOrder = async (id: string) => {
+export const retrieveOrder = async (
+  id: string,
+  options?: {
+    /**
+     * B-03 (OWASP #377): Set true to bypass Next.js cache and always fetch fresh data.
+     * Use on the order confirmation page so payment status is current immediately after checkout.
+     */
+    noCache?: boolean
+  }
+) => {
   const next = {
     ...(await getCacheOptions('orders'))
   };
@@ -94,7 +103,7 @@ export const retrieveOrder = async (id: string) => {
       fetchOptions: {
         headers: { ...(await getAuthHeaders()) },
         next,
-        cache: 'force-cache'
+        cache: options?.noCache ? 'no-cache' : 'force-cache'
       }
     } as never) as unknown as Promise<{
       order: ReturnableStoreOrder

@@ -13,7 +13,9 @@ export const metadata: Metadata = {
 
 export default async function OrderConfirmedPage(props: Props) {
   const params = await props.params
-  const order = await retrieveOrder(params.id).catch(() => null)
+  // B-03 (OWASP #377): bypass cache on the confirmation page so payment status
+  // is always fresh immediately after checkout — avoids stale force-cache reads.
+  const order = await retrieveOrder(params.id, { noCache: true }).catch(() => null)
 
   if (!order) {
     return notFound()

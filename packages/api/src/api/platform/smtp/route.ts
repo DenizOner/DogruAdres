@@ -67,7 +67,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     if (err instanceof IdentityAccessDenied) {
       return res.status(403).json({ message: "Access denied or strong authentication required" })
     }
-    return res.status(500).json({ message: "Failed to read platform SMTP settings" })
+    // G-01 (OWASP #376): 503 for unhandled internal errors — consistent HTTP semantics
+    return res.status(503).json({ message: "Failed to read platform SMTP settings" })
   }
 }
 
@@ -125,7 +126,8 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       if (err instanceof InvalidSmtpSettingsState) {
         return res.status(400).json({ message: err.message })
       }
-      return res.status(500).json({ message: "Failed to update platform SMTP settings" })
+      // G-01 (OWASP #376): 503 for unhandled internal errors — consistent HTTP semantics
+      return res.status(503).json({ message: "Failed to update platform SMTP settings" })
     }
   }
 
