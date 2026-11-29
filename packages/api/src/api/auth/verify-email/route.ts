@@ -98,7 +98,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
 
     })
   } catch (err) {
-    return res.status(500).json({
+    // G-01 (OWASP #376): 503 for unhandled internal errors — not a client fault
+    return res.status(503).json({
       ok: false,
       status: "error",
       message: "Internal error inspecting verification status",
@@ -147,9 +148,13 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       message: "Email address successfully verified",
     })
   } catch (err: any) {
-    const message: string = err.message || ""
+    // G-04 (OWASP #376): check err.name and err.code in addition to err.message
+    // to reduce coupling to Medusa upstream string literals that may change.
+    const message: string = err?.message || ""
+    const name: string = err?.name || ""
+    const code: string = String(err?.code || "")
 
-    if (message.includes("expired")) {
+    if (message.includes("expired") || name.includes("expired") || code.includes("expired")) {
       return res.status(410).json({
         ok: false,
         status: "expired",
@@ -157,7 +162,12 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       })
     }
 
-    if (message.includes("already used") || message.includes("invalid")) {
+    if (
+      message.includes("already used") || message.includes("invalid") ||
+      message.includes("consumed") ||
+      name.includes("invalid") || name.includes("consumed") ||
+      code.includes("invalid") || code.includes("consumed")
+    ) {
       return res.status(409).json({
         ok: false,
         status: "consumed",
