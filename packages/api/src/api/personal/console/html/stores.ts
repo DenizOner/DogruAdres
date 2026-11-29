@@ -224,8 +224,8 @@ export const htmlStores: string = `  <section id="store-approval-panel" class="d
         <label class="da-label">Onaylı mağaza<select name="seller_id" required class="da-input"></select></label>
         <label class="da-label">Aktif kuruluş üyesi<select name="membership_id" required class="da-input"></select></label>
         <div class="da-action-row">
-          <button type="submit" name="action" value="grant" class="da-btn da-btn-primary">Yetkili — açık izin ver</button>
-          <button type="submit" name="action" value="revoke" class="da-btn da-btn-danger">Yetkisiz — açık izni geri al</button>
+          <button class="da-btn da-btn-primary" type="submit" name="action" value="grant">Yetkili — açık izin ver</button>
+          <button class="da-btn da-btn-danger" type="submit" name="action" value="revoke">Yetkisiz — açık izni geri al</button>
         </div>
       </form>
       <div id="product-grants-list" class="da-list-container" style="margin-top:.75rem"></div>
