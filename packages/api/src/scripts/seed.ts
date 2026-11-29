@@ -841,7 +841,7 @@ export default async function seedDemoData({ container }: ExecArgs) {
     const { data: existingServiceZones } = await query.graph({
       entity: "service_zone",
       fields: ["id"],
-      filters: { fulfillment_set_id: fulfillmentSetId, name: `${sellerConfig.name} Europe` },
+      filters: { fulfillment_set_id: fulfillmentSetId, name: `${sellerConfig.name} Türkiye` },
     });
 
     let serviceZoneId: string;
