@@ -11,6 +11,8 @@ function mockReq(opts: {
   actorType?: "user" | "member" | "customer"
   personId?: string
   role?: "owner" | "admin" | "member"
+  /** Set to override default (owner→true, others→false) */
+  protectedOwner?: boolean
   body?: any
   membershipStatus?: "active" | "revoked"
   vehicleInDb?: any
@@ -21,6 +23,7 @@ function mockReq(opts: {
   const personId = opts.personId || "person_1"
   const role = opts.role || "owner"
   const membershipStatus = opts.membershipStatus || "active"
+  const protectedOwner = opts.protectedOwner !== undefined ? opts.protectedOwner : role === "owner"
 
   const mockAccessService = {
     resolvePersonForActor: jest.fn(async () => ({ id: personId })),
@@ -32,7 +35,7 @@ function mockReq(opts: {
           person_id: personId,
           role,
           status: "active",
-          protected_owner: role === "owner",
+          protected_owner: protectedOwner,
         }
       }
       return null
@@ -201,6 +204,195 @@ describe("Vehicle HTTP API Routes and Policy Enforcement", () => {
       const { req, res } = mockReq({ orgId: "daorg_abc", vehicleId: "daveh_1", role: "member" })
       await expect(deleteVehicle(req, res)).rejects.toThrow(MedusaError)
       expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
+    })
+  })
+
+  // ── Ownership boundary: unprotected Owner is denied (V-04) ─────────────────
+  describe("Unprotected Owner authorization boundary (protected_owner=false)", () => {
+    it.each(["vehicle.read", "vehicle.create", "vehicle.update", "vehicle.delete"] as const)(
+      "DENIES Owner with protected_owner=false for %s action",
+      async (action) => {
+        // An owner whose protected_owner flag is false must be denied ALL vehicle
+        // actions — the flag gates owner-level capabilities per authorization.ts policy.
+        const { req, res } = mockReq({
+          orgId: "daorg_abc",
+          vehicleId: "daveh_1",
+          role: "owner",
+          protectedOwner: false,
+          body: action === "vehicle.create"
+            ? { plate: "34 XYZ 999", make: "Ford" }
+            : action === "vehicle.update"
+              ? { label: "new label" }
+              : undefined,
+        })
+        const handler =
+          action === "vehicle.read" ? listVehicles
+          : action === "vehicle.create" ? createVehicle
+          : action === "vehicle.update" ? updateVehicle
+          : deleteVehicle
+        await expect(handler(req, res)).rejects.toThrow(MedusaError)
+      }
+    )
+  })
+
+  // ── Cache-Control: no-store on all mutating & sensitive endpoints ───────────
+  describe("Cache-Control: no-store header enforcement (DA-AUTO-SEC-001)", () => {
+    it("sets no-store on successful POST /vehicles", async () => {
+      const { req, res } = mockReq({
+        orgId: "daorg_abc",
+        role: "admin",
+        body: { plate: "35 TT 001" },
+      })
+      await createVehicle(req, res)
+      expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
+    })
+
+    it("sets no-store on successful PATCH /vehicles/:id", async () => {
+      const { req, res } = mockReq({
+        orgId: "daorg_abc",
+        vehicleId: "daveh_1",
+        role: "admin",
+        body: { label: "patched" },
+      })
+      await updateVehicle(req, res)
+      expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
+    })
+
+    it("sets no-store on successful DELETE /vehicles/:id", async () => {
+      const { req, res } = mockReq({ orgId: "daorg_abc", vehicleId: "daveh_1", role: "admin" })
+      await deleteVehicle(req, res)
+      expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
+    })
+
+    it("sets no-store on GET /vehicles (listing)", async () => {
+      const { req, res } = mockReq({ orgId: "daorg_abc", role: "member" })
+      await listVehicles(req, res)
+      expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
+    })
+
+    it("sets no-store on GET /vehicles/:id (detail)", async () => {
+      const { req, res } = mockReq({ orgId: "daorg_abc", vehicleId: "daveh_1", role: "member" })
+      await getVehicle(req, res)
+      expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
+    })
+  })
+
+  // ── 404 path: vehicle from another org is opaque (V-05) ────────────────────
+  describe("Cross-organization vehicle isolation (V-05)", () => {
+    it("returns 404 not 403 when vehicle_id belongs to a different org (opaque denial)", async () => {
+      // Vehicle daveh_other belongs to a different org; to daorg_abc it is simply absent.
+      const { req, res } = mockReq({
+        orgId: "daorg_abc",
+        vehicleId: "daveh_other",
+        vehicleInDb: null, // scoped query returns nothing
+      })
+      await expect(getVehicle(req, res)).rejects.toThrow("Vehicle not found")
+    })
+
+    it("PATCH on a vehicle not visible in this org throws NOT_FOUND", async () => {
+      const { req, res } = mockReq({
+        orgId: "daorg_abc",
+        vehicleId: "daveh_other",
+        role: "admin",
+        body: { label: "hijack attempt" },
+        vehicleInDb: null,
+      })
+      // updateVehicle workflow will propagate VEHICLE_NOT_FOUND through the service
+      // since getLiveVehicle returns null for the wrong org scope.
+      // The route translates this to a MedusaError NOT_FOUND.
+      const mockVehicleService = (req.scope.resolve as jest.Mock)(
+        require("../../../modules/dogruadres-vehicle/constants").DOGRUADRES_VEHICLE_MODULE
+      )
+      mockVehicleService.updateVehicle.mockRejectedValueOnce(new Error("VEHICLE_NOT_FOUND"))
+      await expect(updateVehicle(req, res)).rejects.toThrow(MedusaError)
+    })
+
+    it("DELETE on a vehicle not visible in this org throws NOT_FOUND", async () => {
+      const { req, res } = mockReq({
+        orgId: "daorg_abc",
+        vehicleId: "daveh_other",
+        role: "admin",
+        vehicleInDb: null,
+      })
+      const mockVehicleService = (req.scope.resolve as jest.Mock)(
+        require("../../../modules/dogruadres-vehicle/constants").DOGRUADRES_VEHICLE_MODULE
+      )
+      mockVehicleService.deleteVehicle.mockRejectedValueOnce(new Error("VEHICLE_NOT_FOUND"))
+      await expect(deleteVehicle(req, res)).rejects.toThrow(MedusaError)
+    })
+  })
+
+  // ── Input validation errors bubble as INVALID_DATA (V-06) ──────────────────
+  describe("Input validation error handling (V-06)", () => {
+    it("POST with invalid plate format propagates INVALID_DATA from service", async () => {
+      const { req, res } = mockReq({
+        orgId: "daorg_abc",
+        role: "admin",
+        body: { plate: "invalid/plate!" },
+      })
+      const mockVehicleService = (req.scope.resolve as jest.Mock)(
+        require("../../../modules/dogruadres-vehicle/constants").DOGRUADRES_VEHICLE_MODULE
+      )
+      mockVehicleService.createVehicle.mockRejectedValueOnce(new Error("INVALID_PLATE_P1"))
+      await expect(createVehicle(req, res)).rejects.toThrow(MedusaError)
+    })
+
+    it("POST with invalid VIN format propagates INVALID_DATA from service", async () => {
+      const { req, res } = mockReq({
+        orgId: "daorg_abc",
+        role: "admin",
+        body: { vin: "bad vin with spaces" },
+      })
+      const mockVehicleService = (req.scope.resolve as jest.Mock)(
+        require("../../../modules/dogruadres-vehicle/constants").DOGRUADRES_VEHICLE_MODULE
+      )
+      mockVehicleService.createVehicle.mockRejectedValueOnce(new Error("INVALID_VIN_C1"))
+      await expect(createVehicle(req, res)).rejects.toThrow(MedusaError)
+    })
+
+    it("PATCH with no-op update propagates INVALID_DATA (VEHICLE_NO_CHANGE)", async () => {
+      const { req, res } = mockReq({
+        orgId: "daorg_abc",
+        vehicleId: "daveh_1",
+        role: "admin",
+        body: { label: "Company Van" }, // same as existing
+      })
+      const mockVehicleService = (req.scope.resolve as jest.Mock)(
+        require("../../../modules/dogruadres-vehicle/constants").DOGRUADRES_VEHICLE_MODULE
+      )
+      mockVehicleService.updateVehicle.mockRejectedValueOnce(new Error("VEHICLE_NO_CHANGE"))
+      await expect(updateVehicle(req, res)).rejects.toThrow(MedusaError)
+    })
+
+    it("POST with duplicate plate returns CONFLICT", async () => {
+      const { req, res } = mockReq({
+        orgId: "daorg_abc",
+        role: "admin",
+        body: { plate: "34 ABC 123" }, // duplicate of existing
+      })
+      const mockVehicleService = (req.scope.resolve as jest.Mock)(
+        require("../../../modules/dogruadres-vehicle/constants").DOGRUADRES_VEHICLE_MODULE
+      )
+      mockVehicleService.createVehicle.mockRejectedValueOnce(new Error("IDX_da_vehicle_org_plate_live"))
+      await expect(createVehicle(req, res)).rejects.toThrow(MedusaError)
+    })
+  })
+
+  // ── Unauthenticated / missing auth_context boundary (V-07) ─────────────────
+  describe("Missing authentication context boundary (V-07)", () => {
+    it("rejects request with no auth_context actor_id", async () => {
+      const { req, res } = mockReq({ orgId: "daorg_abc" })
+      req.auth_context = { actor_id: "", actor_type: "user" }
+      await expect(listVehicles(req, res)).rejects.toThrow(MedusaError)
+    })
+
+    it("rejects request with null resolvePersonForActor (actor not in system)", async () => {
+      const { req, res } = mockReq({ orgId: "daorg_abc" })
+      const mockAccessService = req.scope.resolve(
+        require("../../../modules/dogruadres-access/constants").DOGRUADRES_ACCESS_MODULE
+      )
+      mockAccessService.resolvePersonForActor.mockResolvedValueOnce(null)
+      await expect(listVehicles(req, res)).rejects.toThrow(MedusaError)
     })
   })
 })
