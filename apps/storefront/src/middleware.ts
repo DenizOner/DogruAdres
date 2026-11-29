@@ -143,6 +143,9 @@ export async function middleware(request: NextRequest) {
     });
   }
   const urlSegment = decodedPath.split('/')[1];
+  if (/^\/(?:personal|organization|platform)(?:\/|$)/i.test(decodedPath)) {
+    return NextResponse.next();
+  }
   const looksLikeLocale = /^[a-z]{2}$/i.test(urlSegment || '');
   const pathnameWithoutLocale = looksLikeLocale ? decodedPath.replace(/^\/[^/]+/, '') : decodedPath;
   const isProtectedRoute = PROTECTED_ROUTES.some(route => pathnameWithoutLocale.startsWith(route));
@@ -269,6 +272,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    '/((?!api|_next/static|_next/image|favicon.ico|images|assets|png|svg|jpg|jpeg|gif|webp).*)'
+    '/((?!api(?:/|$)|personal(?:/|$)|organization(?:/|$)|platform(?:/|$)|_next/static|_next/image|favicon.ico|images|assets|png|svg|jpg|jpeg|gif|webp).*)'
   ]
 };

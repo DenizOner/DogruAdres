@@ -135,5 +135,5 @@ class WelcomeWcagChromiumTest(unittest.TestCase):
         self.assertNotIn("Fleek", text)
         self.assertNotIn("yakında", text)
         self.assertNotIn("fail-closed", text)
-        self.assertEqual(self.page.locator('a[href="/register"]').count(), 0)
-        self.assertGreaterEqual(self.page.locator('a[href="/personal"]').count(), 3)
+        self.assertGreaterEqual(self.page.locator('a[href="/login"]').count(), 2)
+        self.assertGreaterEqual(self.page.locator('a[href="/register"]').count(), 2)
