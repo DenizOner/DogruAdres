@@ -39,15 +39,34 @@ export type StorefrontReturnRequest = {
   };
 };
 
-// TODO: legacy returns endpoints — migrate when the returns module lands
-type LooseRoute = {
-  query: <T = unknown>(i?: never) => Promise<T>;
-  mutate: <T = unknown>(i?: never) => Promise<T>;
-  delete: <T = unknown>(i?: never) => Promise<T>;
-} & { [k: string]: LooseRoute };
-const storeLoose = sdk.store as unknown as LooseRoute;
+// #178 (IR-20): The `returnRequest` and `shippingOptions.return` store endpoints are
+// implemented by Mercur Core but are not yet represented in the generated TypeScript
+// route declarations (packages/api/.mercur/routes.d.ts). The types below are intentionally
+// narrow — they describe only the exact call shapes used in this file, not a generic escape hatch.
+//
+// When Mercur adds official typings for these routes, replace StoreReturnRequestRoute and
+// StoreShippingOptionsReturnRoute with the generated route types and remove these declarations.
+//
+// Runtime authorization: all calls include `getAuthHeaders()` — backend enforces JWT auth.
+
+/** Narrow type for the untyped Mercur `store.returnRequest` endpoint. */
+type StoreReturnRequestRoute = {
+  query: <T>(params: { fields?: string; fetchOptions?: RequestInit & { cache?: RequestCache } }) => Promise<T>;
+  mutate: <T>(body: Record<string, unknown> & { fetchOptions?: RequestInit }) => Promise<T>;
+};
+
+/** Narrow type for the untyped Mercur `store.shippingOptions.return` endpoint. */
+type StoreShippingOptionsReturnRoute = {
+  query: <T>(params: { order_id: string; fetchOptions?: RequestInit & { cache?: RequestCache } }) => Promise<T>;
+};
+
+const storeReturnRequest = (sdk.store as unknown as { returnRequest: StoreReturnRequestRoute }).returnRequest;
+const storeShippingOptionsReturn = (sdk.store as unknown as { shippingOptions: { return: StoreShippingOptionsReturnRoute } }).shippingOptions.return;
 
 export const retrieveOrderGroup = async (id: string) => {
+  // The Mercur SDK `$id.query` builder requires a path-parameter object that TypeScript
+  // cannot infer from the generic `query` overload — `as never` is a SDK builder pattern,
+  // not a runtime type bypass. The response shape is narrowed by the explicit return cast.
   return (
     sdk.store.orderGroups.$id.query({
       $id: id,
@@ -66,6 +85,7 @@ export const retrieveOrder = async (id: string) => {
     ...(await getCacheOptions('orders'))
   };
 
+  // Same SDK builder `as never` pattern as retrieveOrderGroup — not a runtime type bypass.
   return (
     sdk.store.orders.$id.query({
       $id: id,
@@ -85,18 +105,18 @@ export const retrieveOrder = async (id: string) => {
 };
 
 export const createReturnRequest = async (data: Record<string, unknown>) => {
-  const response = await storeLoose.returnRequest
+  const response = await storeReturnRequest
     .mutate<{ order_return_request: { id: string } }>({
       ...data,
       fetchOptions: { headers: { ...(await getAuthHeaders()) } }
-    } as never)
+    })
     .catch(err => medusaError(err));
 
   return response;
 };
 
 export const getReturns = async () => {
-  return storeLoose.returnRequest
+  return storeReturnRequest
     .query<{
       order_return_requests: StorefrontReturnRequest[];
     }>({
@@ -105,20 +125,20 @@ export const getReturns = async () => {
         headers: { ...(await getAuthHeaders()) },
         cache: 'force-cache'
       }
-    } as never)
+    })
     .then(res => res)
     .catch(err => medusaError(err));
 };
 
 export const retriveReturnMethods = async (order_id: string) => {
-  return storeLoose.shippingOptions.return
+  return storeShippingOptionsReturn
     .query<{ shipping_options: Array<Record<string, unknown>> }>({
       order_id,
       fetchOptions: {
         headers: { ...(await getAuthHeaders()) },
         cache: 'no-cache'
       }
-    } as never)
+    })
     .then(({ shipping_options }) => shipping_options)
     .catch(() => []);
 };
