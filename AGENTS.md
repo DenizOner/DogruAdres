@@ -680,6 +680,14 @@ Every acceptance claim uses one of: **SOURCE VERIFIED**, **TEST EXECUTED AND PAS
 
 Preserve independent physical modules, module-owned canonical audit/outbox atomicity and the derived Audit Index. Authorization Policy A is binding; its implementation remains gated by real verification. Governance approval does not expand a checkpoint's resource, source or publication permissions.
 
+## Zero-tolerance for detected errors and warnings (Product Owner directive, 2026-11-29)
+
+Every error, warning, compiler diagnostic, TypeScript type error, ESLint/lint violation, security finding, test failure, or reviewer finding detected during any agent task MUST be remediated before the task is considered complete. No error or warning — regardless of category, severity label, or perceived scope relevance — may be dismissed, deferred, downgraded, or labeled "non-blocking" to allow forward progress.
+
+- **Warnings are errors.** A compiler warning, lint warning, type warning, or test warning carries the same mandatory fix obligation as a hard error. The agent may not distinguish between "blocking" and "non-blocking" findings to justify deferral.
+- **Out-of-scope findings must be tracked.** If a detected error or warning is genuinely outside the authorized task scope (e.g., a pre-existing upstream Mercur/Medusa known issue classified under [Known-baseline classification](#known-baseline-classification)), it must be explicitly reported to the Product Owner, classified, and tracked in a dedicated GitHub Issue — it may never be silently ignored, suppressed, or left without a recorded disposition.
+- **Fix-or-track is the only valid disposition.** The two permitted outcomes for any detected finding are: (1) **fixed within the current task**, or (2) **tracked in a GitHub Issue** with classification and owner. A finding with no recorded disposition is an open blocker.
+
 ## 12A. Permanent evidence-first and anti-repetition delivery discipline
 
 **Authority:** accepted [#217 retrospective](https://github.com/DenizOner/DogruAdres/issues/217#issuecomment-6299069205). Applies to every authorized developer, Lead Agent, and Subagent; it does not relax security/approval constraints.
