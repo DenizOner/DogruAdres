@@ -4,9 +4,9 @@ export const scriptOrganizationsDrafts: string = `  let recoveryCodes=[];
   function setOrgStep(n){
     for(var i=1;i<=3;i++){
       var li=document.getElementById('org-step-'+i);if(!li)continue;
-      li.removeAttribute('aria-current');li.removeAttribute('data-done');
-      if(i<n)li.dataset.done='true';
-      else if(i===n)li.setAttribute('aria-current','step');
+      if(typeof li.removeAttribute==='function'){li.removeAttribute('aria-current');li.removeAttribute('data-done');}
+      if(i<n&&li.dataset)li.dataset.done='true';
+      else if(i===n&&typeof li.setAttribute==='function')li.setAttribute('aria-current','step');
     }
   }
   const organizationActivityCodes=[
@@ -36,7 +36,7 @@ export const scriptOrganizationsDrafts: string = `  let recoveryCodes=[];
     el('organization-document-section').hidden=true;
     el('organization-document-status').textContent='';
     el('organization-document-info').textContent='';
-    el('organization-document-info').setAttribute('hidden','');
+    el('organization-document-info').hidden=true;
     el('organization-draft-status').textContent='';
     el('organization-draft-form').reset();
     lockOrganizationDraftSelection(false);
@@ -118,13 +118,13 @@ export const scriptOrganizationsDrafts: string = `  let recoveryCodes=[];
           el('organization-draft-withdraw').hidden=false;
           el('organization-document-section').hidden=false;
           if(item.has_document){
-            el('organization-document-info').removeAttribute('hidden');
+            el('organization-document-info').hidden=false;
             el('organization-document-info').textContent='Yüklü vergi levhası: v'+item.document.version+' ('+item.document.mime_type+', '+item.document.original_byte_length+' bayt)';
             // A correction must be saved or replaced before resubmission.
             el('organization-application-submit').hidden=item.status!=='draft';
             setOrgStep(3);
           } else {
-            el('organization-document-info').removeAttribute('hidden');
+            el('organization-document-info').hidden=false;
             el('organization-document-info').textContent='Henüz vergi levhası yüklenmedi (zorunlu).';
             el('organization-application-submit').hidden=true;
             setOrgStep(2);
@@ -492,7 +492,7 @@ export const scriptOrganizationsDrafts: string = `  let recoveryCodes=[];
       if(!refreshed||refreshed.id!==id||refreshed.status!=='draft'||
          refreshed.version!==data.version||
          (refreshed.has_document&&!refreshed.document)){
-        el('organization-document-info').removeAttribute('hidden');
+        el('organization-document-info').hidden=false;
         el('organization-document-info').textContent='Belge durumu doğrulanamadı; taslakları yeniden açın.';
         el('organization-draft-status').textContent=
           'Taslak kaydedildi; belge durumu doğrulanamadı. Taslakları yenileyin.';
@@ -500,7 +500,7 @@ export const scriptOrganizationsDrafts: string = `  let recoveryCodes=[];
       }
       if(refreshed.has_document){
         const doc=refreshed.document;
-        el('organization-document-info').removeAttribute('hidden');
+        el('organization-document-info').hidden=false;
         el('organization-document-info').textContent=
           'Yüklü vergi levhası: v'+doc.version+' ('+doc.mime_type+', '+doc.original_byte_length+' bayt)';
         el('organization-document-status').textContent=organizationDocumentSelection?
@@ -512,7 +512,7 @@ export const scriptOrganizationsDrafts: string = `  let recoveryCodes=[];
           'Taslak kaydedildi; seçilen yeni belgeyi yükleyin.':
           'Taslak kaydedildi. Yüklü vergi levhası korundu; başvuruyu gönderebilirsiniz.';
       }else{
-        el('organization-document-info').removeAttribute('hidden');
+        el('organization-document-info').hidden=false;
         el('organization-document-info').textContent='Henüz vergi levhası yüklenmedi (zorunlu).';
         el('organization-document-status').textContent='Henüz belge yüklenmedi ve virüs taraması yapılmadı.';
         el('organization-draft-status').textContent=
@@ -571,7 +571,7 @@ export const scriptOrganizationsDrafts: string = `  let recoveryCodes=[];
       if(mutation!==organizationDraftMutation||epoch!==viewEpoch)return;
       organizationDraftVersion=result.version;
       el('organization-document-status').textContent='Vergi levhası başarıyla yüklendi ve virüs taramasından geçirildi: mevcut imzalarla tehdit algılanmadı. Güvenli önizleme özel alanda hazır.';
-      el('organization-document-info').removeAttribute('hidden');
+      el('organization-document-info').hidden=false;
       el('organization-document-info').textContent='Yüklü vergi levhası: v'+result.document.version+' ('+result.document.mime_type+', '+result.document.original_byte_length+' bayt)';
       el('organization-application-submit').hidden=false;
       setOrgStep(3);
