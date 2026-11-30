@@ -21,6 +21,16 @@ const VehicleBaseService = MedusaService({ Vehicle, VehicleAuditEvent, VehicleAu
 }
 
 export default class VehicleModuleService extends VehicleBaseService {
+  /**
+   * Request-scoped authorization adapter.
+   *
+   * Medusa resolves this service from `req.scope` on every request, which
+   * creates a fresh request-scoped container child. The field below is therefore
+   * per-request and cannot be shared across concurrent HTTP requests — there is no
+   * singleton concurrency hazard. setAuthorizationAdapter() is called once per
+   * request handler, before any mutation method, and is never read outside the
+   * same request's call stack.
+   */
   private authorizationAdapter_?: VehicleAuthorizationAdapter
 
   public setAuthorizationAdapter(adapter: VehicleAuthorizationAdapter) {

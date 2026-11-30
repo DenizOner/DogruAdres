@@ -230,6 +230,15 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
     expect(res._status).toBe(400)
   })
 
+  it("returns 403 when CSRF check fails (missing or invalid token)", async () => {
+    // CSRF check must reject mutating requests that lack a valid token (OWASP ASVS 4.2.2)
+    ;(csrf as jest.Mock).mockResolvedValue(false)
+    const req = makeReq({ query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" }, body: { plate: "34 ABC 123" } })
+    const res = makeRes()
+    await POST(req, res)
+    expect(res._status).toBe(403)
+  })
+
   it("returns 403 when personalOrganizations returns null (session invalid)", async () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_bad")
     ;(access as jest.Mock).mockReturnValue({
@@ -356,6 +365,17 @@ describe("PATCH /organization/vehicles — Foundation Policy A entegrasyonu (#35
     expect(res._status).toBe(400)
   })
 
+  it("returns 403 when CSRF check fails (PATCH)", async () => {
+    ;(csrf as jest.Mock).mockResolvedValue(false)
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", vehicle_id: "daveh_01JBMX1234567890ABCDEFGH1" },
+      body: { label: "Updated" },
+    })
+    const res = makeRes()
+    await PATCH(req, res)
+    expect(res._status).toBe(403)
+  })
+
   it("returns 404 on VEHICLE_NOT_FOUND", async () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
     ;(access as jest.Mock).mockReturnValue({
@@ -457,6 +477,16 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
     const res = makeRes()
     await DELETE(req, res)
     expect(res._status).toBe(400)
+  })
+
+  it("returns 403 when CSRF check fails (DELETE)", async () => {
+    ;(csrf as jest.Mock).mockResolvedValue(false)
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", vehicle_id: "daveh_01JBMX1234567890ABCDEFGH1" },
+    })
+    const res = makeRes()
+    await DELETE(req, res)
+    expect(res._status).toBe(403)
   })
 
   it("returns 404 on VEHICLE_NOT_FOUND", async () => {

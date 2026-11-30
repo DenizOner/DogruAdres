@@ -104,9 +104,18 @@ function mapVehicleResponse(v: any) {
 /**
  * POST /organization/vehicles — Foundation Policy A entegrasyonu (ADR-0007, #35, #221)
  *
- * Flow: enabled() → org param validate → personalOrganizations() [L-point] →
+ * Flow: enabled() → org param validate → csrf() → personalOrganizations() [L-point] →
  *       fail-closed 403 → build Policy A adapter → setAuthorizationAdapter →
- *       createVehicle (lock → adapter → audit+outbox in one transaction) → 201
+ *       createVehicle (FOR UPDATE lock → adapter() → audit+outbox in one txn) → 201
+ *
+ * Policy A L-point: personalOrganizations() is called in the route handler (before the
+ * Vehicle FOR UPDATE lock). The adapter closure carries this pre-verified decision and
+ * delivers it to authorizeMutation_() which runs AFTER the lock — no second Foundation
+ * round-trip is made. The closure captures and replays only the already-obtained snapshot.
+ *
+ * Concurrency note: req.scope.resolve() returns a request-scoped container child on every
+ * HTTP request. The authorizationAdapter_ field set here is therefore per-request and
+ * cannot be shared across concurrent requests.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")
@@ -141,6 +150,10 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       return res.status(400).json({ message: "Invalid vehicle input", code: err.code ?? "INVALID_VEHICLE_INPUT" })
     }
     if (err?.message === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
+    // Plate/VIN uniqueness violation (IDX_da_vehicle_org_plate_live / IDX_da_vehicle_org_vin_live)
+    if (err?.code === "P2002" || (typeof err?.message === "string" && err.message.includes("unique constraint"))) {
+      return res.status(409).json({ message: "Duplicate plate or VIN", code: "VEHICLE_CONFLICT" })
+    }
     throw err
   }
 }
@@ -149,6 +162,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
  * PATCH /organization/vehicles — Foundation Policy A entegrasyonu (ADR-0007, #35, #221)
  *
  * Vehicle ID is passed as `vehicle_id` query param (single-endpoint design; no nested :id route).
+ * See POST for concurrency and L-point notes.
  * Flow: same as POST, then updateVehicle → 200
  */
 export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -190,6 +204,10 @@ export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
     }
     if (err?.message === "VEHICLE_NOT_FOUND") return res.status(404).json({ message: "Vehicle not found" })
     if (err?.message === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
+    // Plate/VIN uniqueness violation (IDX_da_vehicle_org_plate_live / IDX_da_vehicle_org_vin_live)
+    if (err?.code === "P2002" || (typeof err?.message === "string" && err.message.includes("unique constraint"))) {
+      return res.status(409).json({ message: "Duplicate plate or VIN", code: "VEHICLE_CONFLICT" })
+    }
     throw err
   }
 }
@@ -199,6 +217,7 @@ export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
  *
  * Flow: same as PATCH, then deleteVehicle → 204
  * Only Owner role may delete; member deletion is rejected by the service layer (VEHICLE_ACCESS_DENIED).
+ * See POST for concurrency and L-point notes.
  */
 export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")

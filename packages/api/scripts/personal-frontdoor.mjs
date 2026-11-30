@@ -22,7 +22,7 @@ export function allowedPublicRequest(method,path){
   if(personal[path]?.includes(method))return true
   // #482 Aşama 1–2: Organization-scoped routes; extended per phase of the routing refactor.
   const organization={
-    '/organization/vehicles':['GET'],
+    '/organization/vehicles':['GET','POST','PATCH','DELETE'],
     '/organization/memberships':['GET','POST'],
     '/organization/invitations':['GET','POST'],
     '/organization/launcher':['GET','POST'],
