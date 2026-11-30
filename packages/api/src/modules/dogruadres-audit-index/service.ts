@@ -1,7 +1,7 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 import { AuditIndexEntry } from "./models"
-import { matchesAuditIndexProjection, projectFoundationAuditEvent } from "./envelope"
+import { matchesAuditIndexProjection, projectFoundationAuditEvent, projectVehicleAuditEvent, type AuditIndexEnvelopeV1 } from "./envelope"
 
 type LockManager = { execute(query: string, parameters: string[]): Promise<unknown> }
 
@@ -22,7 +22,15 @@ export default class AuditIndexModuleService extends MedusaService({ AuditIndexE
   // Fresh Index-owned read transaction; caller must NOT pass source context.
   @InjectTransactionManager()
   async inspectFoundationAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) {
-    const envelope = projectFoundationAuditEvent(sourceEvent)
+    return this.inspectEnvelope_(projectFoundationAuditEvent(sourceEvent), sharedContext)
+  }
+
+  @InjectTransactionManager()
+  async inspectVehicleAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) {
+    return this.inspectEnvelope_(projectVehicleAuditEvent(sourceEvent), sharedContext)
+  }
+
+  private async inspectEnvelope_(envelope: AuditIndexEnvelopeV1, sharedContext: Context) {
     const transaction = sharedContext.transactionManager as LockManager | undefined
     if (!transaction) throw new Error("AUDIT_INDEX_TRANSACTION_REQUIRED")
     await transaction.execute("SELECT pg_advisory_xact_lock(hashtext('dogruadres-audit-index'), hashtext(?))", [JSON.stringify([envelope.source_module, envelope.source_event_id])])
@@ -36,7 +44,15 @@ export default class AuditIndexModuleService extends MedusaService({ AuditIndexE
   // Generated CRUD is infrastructure plumbing, not an untrusted ingestion API.
   @InjectTransactionManager()
   async indexFoundationAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) {
-    const envelope = projectFoundationAuditEvent(sourceEvent)
+    return this.indexEnvelope_(projectFoundationAuditEvent(sourceEvent), sharedContext)
+  }
+
+  @InjectTransactionManager()
+  async indexVehicleAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) {
+    return this.indexEnvelope_(projectVehicleAuditEvent(sourceEvent), sharedContext)
+  }
+
+  private async indexEnvelope_(envelope: AuditIndexEnvelopeV1, sharedContext: Context) {
     const transaction = sharedContext.transactionManager as LockManager | undefined
     if (!transaction) throw new Error("AUDIT_INDEX_TRANSACTION_REQUIRED")
     // Index-owned manager only. Never forward a source module EntityManager.

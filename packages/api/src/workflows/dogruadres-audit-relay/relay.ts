@@ -22,7 +22,10 @@ export interface VehicleAuditRelaySource {
   deferVehicleAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
   quarantineVehicleAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
 }
-export type VehicleAuditRelayIndex = FoundationAuditRelayIndex
+export interface VehicleAuditRelayIndex {
+  inspectVehicleAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
+  indexVehicleAuditEvent(event: unknown): Promise<unknown>
+}
 
 type GenericAuditRelaySource = {
   claim(): Promise<OutboxClaim | null>
@@ -114,7 +117,10 @@ export async function relayOneVehicleAudit(source: VehicleAuditRelaySource, inde
       defer: (c, code) => source.deferVehicleAudit(c, code),
       quarantine: (c, code) => source.quarantineVehicleAudit(c, code),
     },
-    index,
+    {
+      inspectFoundationAuditEvent: (event) => index.inspectVehicleAuditEvent(event),
+      indexFoundationAuditEvent: (event) => index.indexVehicleAuditEvent(event),
+    },
     projectVehicleAuditEvent
   )
 }

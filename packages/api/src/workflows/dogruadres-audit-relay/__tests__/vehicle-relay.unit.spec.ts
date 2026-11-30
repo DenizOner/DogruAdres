@@ -30,8 +30,8 @@ function makeDoubles(overrides?: {
     ...overrides?.source,
   }
   const index: VehicleAuditRelayIndex = {
-    inspectFoundationAuditEvent: jest.fn(async () => "missing" as const),
-    indexFoundationAuditEvent: jest.fn(async () => undefined),
+    inspectVehicleAuditEvent: jest.fn(async () => "missing" as const),
+    indexVehicleAuditEvent: jest.fn(async () => undefined),
     ...overrides?.index,
   }
   return { source, index }
@@ -46,22 +46,22 @@ describe("Vehicle Audit Outbox Relay (relayOneVehicleAudit)", () => {
   it("delivers valid vehicle audit event and acknowledges claim", async () => {
     const { source, index } = makeDoubles()
     expect(await relayOneVehicleAudit(source, index)).toBe("delivered")
-    expect(index.indexFoundationAuditEvent).toHaveBeenCalledTimes(1)
+    expect(index.indexVehicleAuditEvent).toHaveBeenCalledTimes(1)
     expect(source.acknowledgeVehicleAudit).toHaveBeenCalledWith(validClaim)
   })
 
   it("acknowledges without re-writing when index already has matching projection", async () => {
     const { source, index } = makeDoubles({
-      index: { inspectFoundationAuditEvent: jest.fn(async () => "matching") },
+      index: { inspectVehicleAuditEvent: jest.fn(async () => "matching") },
     })
     expect(await relayOneVehicleAudit(source, index)).toBe("delivered")
-    expect(index.indexFoundationAuditEvent).not.toHaveBeenCalled()
+    expect(index.indexVehicleAuditEvent).not.toHaveBeenCalled()
     expect(source.acknowledgeVehicleAudit).toHaveBeenCalledWith(validClaim)
   })
 
   it("quarantines with INDEX_CONFLICT when index reports conflict", async () => {
     const { source, index } = makeDoubles({
-      index: { inspectFoundationAuditEvent: jest.fn(async () => "conflict") },
+      index: { inspectVehicleAuditEvent: jest.fn(async () => "conflict") },
     })
     expect(await relayOneVehicleAudit(source, index)).toBe("quarantined")
     expect(source.quarantineVehicleAudit).toHaveBeenCalledWith(validClaim, "INDEX_CONFLICT")
@@ -95,12 +95,12 @@ describe("Vehicle Audit Outbox Relay (relayOneVehicleAudit)", () => {
     })
     expect(await relayOneVehicleAudit(source, index)).toBe("quarantined")
     expect(source.quarantineVehicleAudit).toHaveBeenCalledWith(reconcileClaim, "ATTEMPTS_EXHAUSTED")
-    expect(index.indexFoundationAuditEvent).not.toHaveBeenCalled()
+    expect(index.indexVehicleAuditEvent).not.toHaveBeenCalled()
   })
 
   it("defers with INDEX_UNAVAILABLE when index write fails on attempt < 5", async () => {
     const { source, index } = makeDoubles({
-      index: { indexFoundationAuditEvent: jest.fn(async () => { throw new Error("db down") }) },
+      index: { indexVehicleAuditEvent: jest.fn(async () => { throw new Error("db down") }) },
     })
     expect(await relayOneVehicleAudit(source, index)).toBe("deferred")
     expect(source.deferVehicleAudit).toHaveBeenCalledWith(validClaim, "INDEX_UNAVAILABLE")
