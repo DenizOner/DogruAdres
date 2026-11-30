@@ -1,16 +1,16 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
-import { relayFoundationAuditWorkflow } from "../workflows/dogruadres-audit-relay"
+import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow } from "../workflows/dogruadres-audit-relay"
 
 const MAX_RELAY_BATCH_PER_RUN = 25
 
-export async function runAuditRelayBatch(
-  container: MedusaContainer,
-  max = MAX_RELAY_BATCH_PER_RUN
+async function drainRelayBatch(
+  runOne: () => Promise<{ result: string }>,
+  max: number
 ): Promise<{ delivered: number; idle: boolean; lastOutcome: string }> {
   let delivered = 0
   let lastOutcome = "idle"
   for (let i = 0; i < max; i++) {
-    const { result } = await relayFoundationAuditWorkflow(container).run()
+    const { result } = await runOne()
     lastOutcome = result
     if (result === "delivered") {
       delivered++
@@ -21,8 +21,23 @@ export async function runAuditRelayBatch(
   return { delivered, idle: false, lastOutcome }
 }
 
+export async function runAuditRelayBatch(
+  container: MedusaContainer,
+  max = MAX_RELAY_BATCH_PER_RUN
+): Promise<{ delivered: number; idle: boolean; lastOutcome: string }> {
+  return drainRelayBatch(() => relayFoundationAuditWorkflow(container).run(), max)
+}
+
+export async function runVehicleAuditRelayBatch(
+  container: MedusaContainer,
+  max = MAX_RELAY_BATCH_PER_RUN
+): Promise<{ delivered: number; idle: boolean; lastOutcome: string }> {
+  return drainRelayBatch(() => relayVehicleAuditWorkflow(container).run(), max)
+}
+
 export default async function dogruadresAuditRelayJob(container: MedusaContainer) {
   await runAuditRelayBatch(container)
+  await runVehicleAuditRelayBatch(container)
 }
 
 export const config = {
