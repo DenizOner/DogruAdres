@@ -120,4 +120,14 @@ export const consoleStyles: string = `  :root{color-scheme:light;--ink:#243247;-
   .da-badge-green{background:#dcfce7;color:#15803d}
   .da-badge-orange{background:#ffedd5;color:#c2410c}
   .da-badge-red{background:#fce7f3;color:#be123c}
-  @media(max-width:700px){.da-card{padding:.875rem 1rem}.da-checkbox-grid{grid-template-columns:1fr}}`;
+  @media(max-width:700px){.da-card{padding:.875rem 1rem}.da-checkbox-grid{grid-template-columns:1fr}}
+  /* ── Org application step indicator ── */
+  .da-steps{display:flex;gap:0;list-style:none;padding:0;margin:.75rem 0 1.25rem;counter-reset:step}
+  .da-steps li{flex:1;position:relative;padding:.5rem .75rem .5rem 2.25rem;font-size:.8rem;font-weight:600;color:var(--muted);background:#f6f8fb;border:1px solid var(--line);border-right:none}
+  .da-steps li:last-child{border-right:1px solid var(--line);border-radius:0 .4rem .4rem 0}
+  .da-steps li:first-child{border-radius:.4rem 0 0 .4rem}
+  .da-steps li::before{content:counter(step);counter-increment:step;position:absolute;left:.6rem;top:50%;transform:translateY(-50%);width:1.4rem;height:1.4rem;border-radius:50%;background:var(--line);color:var(--muted);display:flex;align-items:center;justify-content:center;font-size:.75rem;font-weight:700}
+  .da-steps li[aria-current=step]{color:var(--ink);background:#eaf1fa;border-color:var(--accent)}
+  .da-steps li[aria-current=step]::before{background:var(--accent);color:#fff}
+  .da-steps li[data-done=true]{color:var(--success);background:#f0faf0;border-color:#a8d5a2}
+  .da-steps li[data-done=true]::before{background:var(--success);color:#fff;content:"✓"}`;

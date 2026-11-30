@@ -4,6 +4,11 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
       <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/></svg>
       <h2 id="organization-draft-title" tabindex="-1" class="da-card-header-title">Yeni Şirket Oluştur — özel başvuru taslağı</h2>
     </div>
+    <ol class="da-steps" aria-label="Başvuru adımları">
+      <li id="org-step-1" aria-current="step">Taslak</li>
+      <li id="org-step-2">Belge</li>
+      <li id="org-step-3">Gönder</li>
+    </ol>
     <p class="da-muted-note">Gerçek kişi ticari işletmesi ve tüzel şirket aynı başvuru yolunu kullanır. Bu aşama yalnız taslaktır: vergi levhası henüz yüklenmez, başvuru gönderilmez ve işletme/Owner/alışveriş yetkisi oluşmaz.</p>
     <form id="organization-draft-form" class="da-form">
       <fieldset class="da-fieldset">
@@ -56,7 +61,7 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
           <button type="button" id="organization-document-upload" class="da-btn da-btn-primary da-btn-sm">Belgeyi yükle</button>
         </div>
         <p id="organization-document-status" role="status" aria-live="polite" class="da-status-text"></p>
-        <div id="organization-document-info" class="da-info-box" style="display:none"></div>
+        <div id="organization-document-info" class="da-info-box" hidden></div>
       </div>
     </div>
     <p id="organization-draft-status" role="status" aria-live="polite" class="da-status-text"></p>
