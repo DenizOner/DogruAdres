@@ -5,7 +5,14 @@ import { acceptInvitationWorkflow } from "../../../workflows/dogruadres-access/a
 import { revokeInvitationWorkflow } from "../../../workflows/dogruadres-access/revoke-invitation"
 import { verifiedEmailForActorContext } from "../../dogruadres/invitations/accept/route"
 import { sendSmtpEmail } from "../../../modules/dogruadres-access/smtp-client"
+import { renderInvitationEmail } from "../../../modules/notification-smtp/invitation-email"
 
+jest.mock("../../../modules/notification-smtp/invitation-email", () => ({
+  renderInvitationEmail: jest.fn().mockReturnValue({
+    subject: "DoğruAdres Kuruluş Üyelik Daveti",
+    html: "<p>Test invitation email</p>",
+  }),
+}))
 jest.mock("../security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),
 }))
@@ -76,6 +83,10 @@ describe("session-bound personal invitations (no native bearer delegation)", () 
     })
     mockAcceptRun.mockResolvedValue({ result: { membership } })
     ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue("verified@example.invalid")
+    ;(renderInvitationEmail as jest.Mock).mockReturnValue({
+      subject: "DoğruAdres Kuruluş Üyelik Daveti",
+      html: "<p>Test invitation email</p>",
+    })
   })
 
   async function invoke(body: unknown) {
