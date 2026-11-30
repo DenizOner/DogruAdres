@@ -1,5 +1,5 @@
 import type { OutboxClaim, DeliveryErrorCode } from "../../modules/dogruadres-access/audit-delivery-policy"
-import { projectFoundationAuditEvent } from "../../modules/dogruadres-audit-index/envelope"
+import { projectFoundationAuditEvent, projectVehicleAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
 
 // Narrow module ports intentionally have NO Context/EntityManager parameter.
 export interface FoundationAuditRelaySource {
@@ -15,37 +15,58 @@ export interface FoundationAuditRelayIndex {
 }
 export type RelayOutcome = "idle" | "delivered" | "lease_lost" | "deferred" | "quarantined" | "source_unavailable" | "ack_unconfirmed"
 
-// One bounded invocation, no process-local delivery truth, loop, timer or worker.
-// Crashes leave durable claims recoverable after lease expiry; Index is at-least-
-// once/idempotent, NOT part of a Foundation physical transaction/compensation.
-export async function relayOneFoundationAudit(source: FoundationAuditRelaySource, index: FoundationAuditRelayIndex): Promise<RelayOutcome> {
+export interface VehicleAuditRelaySource {
+  claimVehicleAuditOutbox(): Promise<OutboxClaim | null>
+  readClaimedVehicleAudit(claim: OutboxClaim): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }>
+  acknowledgeVehicleAudit(claim: OutboxClaim): Promise<boolean>
+  deferVehicleAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+  quarantineVehicleAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+}
+export interface VehicleAuditRelayIndex {
+  inspectVehicleAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
+  indexVehicleAuditEvent(event: unknown): Promise<unknown>
+}
+
+type GenericAuditRelaySource = {
+  claim(): Promise<OutboxClaim | null>
+  readClaimed(claim: OutboxClaim): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }>
+  acknowledge(claim: OutboxClaim): Promise<boolean>
+  defer(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+  quarantine(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+}
+
+async function relayOneAudit(
+  source: GenericAuditRelaySource,
+  index: FoundationAuditRelayIndex,
+  project: (event: unknown) => AuditIndexEnvelopeV1
+): Promise<RelayOutcome> {
   let claim: OutboxClaim | null
-  try { claim = await source.claimFoundationAuditOutbox() } catch { return "source_unavailable" }
+  try { claim = await source.claim() } catch { return "source_unavailable" }
   if (!claim) return "idle"
   const defer = async (reconciliation = false): Promise<RelayOutcome> => {
-    try { return await source.deferFoundationAudit(claim!, reconciliation ? "RECONCILIATION_DEFERRED" : "INDEX_UNAVAILABLE") ? "deferred" : "lease_lost" }
+    try { return await source.defer(claim!, reconciliation ? "RECONCILIATION_DEFERRED" : "INDEX_UNAVAILABLE") ? "deferred" : "lease_lost" }
     catch { return "source_unavailable" }
   }
   const quarantine = async (code: DeliveryErrorCode): Promise<RelayOutcome> => {
-    try { return await source.quarantineFoundationAudit(claim!, code) ? "quarantined" : "lease_lost" }
+    try { return await source.quarantine(claim!, code) ? "quarantined" : "lease_lost" }
     catch { return "source_unavailable" }
   }
   const acknowledge = async (): Promise<RelayOutcome> => {
     // Only called after a committed matching inspection or successful Index write.
     // Lost/ambiguous ACK never triggers another write here. Expiry/reconciliation
     // handles it later, even if the ACK actually committed before transport failed.
-    try { return await source.acknowledgeFoundationAudit(claim!) ? "delivered" : "lease_lost" }
+    try { return await source.acknowledge(claim!) ? "delivered" : "lease_lost" }
     catch { return "ack_unconfirmed" }
   }
   let canonical
   try {
-    const result = await source.readClaimedFoundationAudit(claim)
+    const result = await source.readClaimed(claim)
     if (result.state === "lost") return "lease_lost"
     if (result.state !== "valid") return quarantine("SOURCE_INVALID")
     canonical = result.event
   } catch { return "source_unavailable" }
   try {
-    const projected = projectFoundationAuditEvent(canonical)
+    const projected = project(canonical)
     // Explicit canonical audit identity -> Index identity, never outbox row ID.
     if (projected.source_event_id !== canonical.id) return quarantine("SOURCE_INVALID")
     canonical = { id: projected.source_event_id, module: projected.source_module, organization_id: projected.organization_id,
@@ -68,4 +89,38 @@ export async function relayOneFoundationAudit(source: FoundationAuditRelaySource
     return claim.attempt >= 5 ? quarantine("ATTEMPTS_EXHAUSTED") : defer()
   }
   return acknowledge()
+}
+
+// One bounded invocation, no process-local delivery truth, loop, timer or worker.
+// Crashes leave durable claims recoverable after lease expiry; Index is at-least-
+// once/idempotent, NOT part of a Foundation physical transaction/compensation.
+export async function relayOneFoundationAudit(source: FoundationAuditRelaySource, index: FoundationAuditRelayIndex): Promise<RelayOutcome> {
+  return relayOneAudit(
+    {
+      claim: () => source.claimFoundationAuditOutbox(),
+      readClaimed: (c) => source.readClaimedFoundationAudit(c),
+      acknowledge: (c) => source.acknowledgeFoundationAudit(c),
+      defer: (c, code) => source.deferFoundationAudit(c, code),
+      quarantine: (c, code) => source.quarantineFoundationAudit(c, code),
+    },
+    index,
+    projectFoundationAuditEvent
+  )
+}
+
+export async function relayOneVehicleAudit(source: VehicleAuditRelaySource, index: VehicleAuditRelayIndex): Promise<RelayOutcome> {
+  return relayOneAudit(
+    {
+      claim: () => source.claimVehicleAuditOutbox(),
+      readClaimed: (c) => source.readClaimedVehicleAudit(c),
+      acknowledge: (c) => source.acknowledgeVehicleAudit(c),
+      defer: (c, code) => source.deferVehicleAudit(c, code),
+      quarantine: (c, code) => source.quarantineVehicleAudit(c, code),
+    },
+    {
+      inspectFoundationAuditEvent: (event) => index.inspectVehicleAuditEvent(event),
+      indexFoundationAuditEvent: (event) => index.indexVehicleAuditEvent(event),
+    },
+    projectVehicleAuditEvent
+  )
 }

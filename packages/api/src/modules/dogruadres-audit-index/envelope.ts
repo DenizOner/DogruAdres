@@ -3,6 +3,7 @@ import { z } from "zod"
 // Version 1 indexes Foundation only. Register other source contracts explicitly
 // in a later checkpoint; this is not permission to ingest arbitrary domain data.
 export const FOUNDATION_AUDIT_SOURCE = "dogruadres-access" as const
+export const VEHICLE_AUDIT_SOURCE = "dogruadres-vehicle" as const
 const reference = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,127}$/)
 const timestamp = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/).refine(value => {
   const date = new Date(value)
@@ -43,7 +44,7 @@ const resources = {
 const isCompanyPolicyAction = (action: string) =>
   action === "organization.store_application_right_disabled" ||
   action === "organization.store_application_right_enabled"
-const schema = z.object({
+const foundationSchema = z.object({
   version: z.literal(1),
   source_module: z.literal(FOUNDATION_AUDIT_SOURCE),
   source_event_id: reference,
@@ -146,6 +147,25 @@ const schema = z.object({
     value.action === "organization.store_platform_closing_review_decided" ||
     isCompanyPolicyAction(value.action))
 
+const vehicleSchema = z.object({
+  version: z.literal(1),
+  source_module: z.literal(VEHICLE_AUDIT_SOURCE),
+  source_event_id: reference,
+  organization_id: reference,
+  actor: z.object({
+    person_id: reference,
+    type: z.enum(["user", "member", "customer"]),
+    id: reference,
+    role_context: z.enum(["owner", "admin", "member"]),
+  }).strict(),
+  action: z.enum(["vehicle.created", "vehicle.updated", "vehicle.deleted"]),
+  resource: z.literal("vehicle"),
+  target_id: reference,
+  occurred_at: timestamp,
+}).strict()
+
+const schema = z.union([foundationSchema, vehicleSchema])
+
 export type AuditIndexEnvelopeV1 = z.infer<typeof schema>
 export function validateAuditIndexEnvelope(value: unknown): AuditIndexEnvelopeV1 {
   const result = schema.safeParse(value)
@@ -168,6 +188,25 @@ export function projectFoundationAuditEvent(value: unknown): AuditIndexEnvelopeV
     source_event_id: source.id,
     organization_id: source.organization_id,
     actor: { person_id: source.actor_person_id, type: source.actor_type, id: source.actor_id, role_context: source.role_context ?? null },
+    action: source.action,
+    resource: source.resource,
+    target_id: source.target_id,
+    occurred_at: occurredAt instanceof Date ? occurredAt.toISOString() : occurredAt,
+  })
+}
+
+export function projectVehicleAuditEvent(value: unknown): AuditIndexEnvelopeV1 {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_VEHICLE_AUDIT_SOURCE")
+  const source = value as Record<string, unknown>
+  if (source.module !== VEHICLE_AUDIT_SOURCE || source.deleted_at != null) throw new Error("INVALID_VEHICLE_AUDIT_SOURCE")
+  const occurredAt = source.occurred_at
+  if (occurredAt instanceof Date && !Number.isFinite(occurredAt.getTime())) throw new Error("INVALID_VEHICLE_AUDIT_SOURCE")
+  return validateAuditIndexEnvelope({
+    version: 1,
+    source_module: VEHICLE_AUDIT_SOURCE,
+    source_event_id: source.id,
+    organization_id: source.organization_id,
+    actor: { person_id: source.actor_person_id, type: source.actor_type, id: source.actor_id, role_context: source.role_context },
     action: source.action,
     resource: source.resource,
     target_id: source.target_id,
