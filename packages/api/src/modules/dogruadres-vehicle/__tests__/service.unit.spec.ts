@@ -59,4 +59,42 @@ describe("Closed Vehicle mutation foundation", () => {
     expect(sql).toContain('BEFORE UPDATE OR DELETE ON "da_vehicle_audit_event"')
     expect(sql).toContain('BEFORE TRUNCATE ON "da_vehicle_audit_event"')
   })
+
+  it("claimVehicleAuditOutbox caps attempt_count at 5 and sets reconcileOnly only when previous_attempt >= 5", async () => {
+    const f = fixture()
+    f.context.transactionManager.execute.mockResolvedValueOnce([{ id: "davob_1", attempt_count: 5, previous_attempt: 4 }])
+    const fifth = await f.service.claimVehicleAuditOutbox(f.context)
+    expect(fifth).toMatchObject({ id: "davob_1", attempt: 5, reconcileOnly: false })
+
+    f.context.transactionManager.execute.mockResolvedValueOnce([{ id: "davob_1", attempt_count: 5, previous_attempt: 5 }])
+    const sixth = await f.service.claimVehicleAuditOutbox(f.context)
+    expect(sixth).toMatchObject({ id: "davob_1", attempt: 5, reconcileOnly: true })
+
+    f.context.transactionManager.execute.mockResolvedValueOnce([])
+    expect(await f.service.claimVehicleAuditOutbox(f.context)).toBeNull()
+  })
+
+  it("readClaimedVehicleAudit, acknowledgeVehicleAudit, deferVehicleAudit, and quarantineVehicleAudit enforce lease state", async () => {
+    const f = fixture()
+    const claim = { id: "davob_1", leaseToken: "tok_1", attempt: 1, reconcileOnly: false }
+
+    f.context.transactionManager.execute.mockResolvedValueOnce([])
+    expect(await f.service.readClaimedVehicleAudit(claim, f.context)).toEqual({ state: "lost" })
+
+    f.context.transactionManager.execute.mockResolvedValueOnce([{ source_audit_event_id: "davaud_1", id: null }])
+    expect(await f.service.readClaimedVehicleAudit(claim, f.context)).toEqual({ state: "invalid" })
+
+    const validRow = { id: "davaud_1", deleted_at: null, action: "vehicle.created" }
+    f.context.transactionManager.execute.mockResolvedValueOnce([validRow])
+    expect(await f.service.readClaimedVehicleAudit(claim, f.context)).toEqual({ state: "valid", event: validRow })
+
+    f.context.transactionManager.execute.mockResolvedValueOnce([{ id: "davob_1" }])
+    expect(await f.service.acknowledgeVehicleAudit(claim, f.context)).toBe(true)
+
+    f.context.transactionManager.execute.mockResolvedValueOnce([])
+    expect(await f.service.deferVehicleAudit(claim, "INDEX_UNAVAILABLE", f.context)).toBe(false)
+
+    f.context.transactionManager.execute.mockResolvedValueOnce([{ id: "davob_1" }])
+    expect(await f.service.quarantineVehicleAudit(claim, "INDEX_CONFLICT", f.context)).toBe(true)
+  })
 })
