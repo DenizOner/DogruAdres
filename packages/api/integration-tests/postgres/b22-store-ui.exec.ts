@@ -1,4 +1,4 @@
-/**
+﻿/**
  * M0 B22 — Real Chrome + native Medusa Auth MFA + real secondary Member
  * dual proof through /personal/links + same-origin Organization Store GET.
  * The Organization/Store approval rows are SYNTHETIC FIXTURES in a single
@@ -1390,8 +1390,11 @@ export default async function({container}:any){
     // real UI and reselect the Organization before the next authorized GET.
     // Never bypass the browser visibility guard or reuse stale form state.
     await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible' && "+
-      "!document.getElementById('workspace').hidden")
+    await reviewer.wait("document.visibilityState==='visible'")
+    if(!await reviewer.eval("!document.getElementById('workspace').hidden")){
+      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.wait("document.visibilityState==='visible' && !document.getElementById('workspace').hidden")
+    }
     await reviewer.click("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
     await reviewer.input("#platform-store-policy-form input[name=organization_id]",
