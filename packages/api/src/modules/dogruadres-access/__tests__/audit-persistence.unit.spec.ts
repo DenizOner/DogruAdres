@@ -99,7 +99,7 @@ describe("Foundation canonical audit and outbox persistence contract", () => {
       membership_id:"damem_member",role:"member"}
     const probe=jest.spyOn(IdentitySessions.prototype,"organizations")
       .mockImplementation(async(_token,organizationId)=>
-        ({person_id:"daprs_owner",organizations:
+        ({person_id:"daprs_owner",actor_type:"member" as string|undefined,actor_id:"actr_owner" as string|undefined,organizations:
           [owner,member].filter(item=>!organizationId||item.id===organizationId)}))
     const f=fixture()
     const manager=f.context.transactionManager as any

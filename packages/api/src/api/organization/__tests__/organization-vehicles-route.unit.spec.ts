@@ -26,7 +26,7 @@ jest.mock("../../personal/security", () => ({
 }))
 
 import { GET, POST, PATCH, DELETE } from "../vehicles/route"
-import { access, sessionToken, enabled } from "../../personal/security"
+import { access, sessionToken, enabled, csrf } from "../../personal/security"
 
 function makeRes() {
   const res: any = {
@@ -206,6 +206,8 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
   beforeEach(() => {
     origEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
     process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+    // Default: CSRF check passes for mutation tests
+    ;(csrf as jest.Mock).mockResolvedValue(true)
   })
   afterEach(() => {
     if (origEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
@@ -326,6 +328,7 @@ describe("PATCH /organization/vehicles — Foundation Policy A entegrasyonu (#35
   beforeEach(() => {
     origEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
     process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+    ;(csrf as jest.Mock).mockResolvedValue(true)
   })
   afterEach(() => {
     if (origEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
@@ -429,6 +432,7 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
   beforeEach(() => {
     origEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
     process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+    ;(csrf as jest.Mock).mockResolvedValue(true)
   })
   afterEach(() => {
     if (origEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED

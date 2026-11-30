@@ -71,16 +71,22 @@ describe("M0 B06 personal membership role change service boundary", () => {
 
   const orgDecisionOwner = {
     person_id: "daprs_owner",
+    actor_type: "member" as string | undefined,
+    actor_id: "actr_owner" as string | undefined,
     organizations: [{ id: orgId, name: "Test Org", role: "owner" as any, membership_id: "daomem_owner" }],
   }
 
   const orgDecisionAdmin = {
     person_id: "daprs_owner",
+    actor_type: "member" as string | undefined,
+    actor_id: "actr_admin" as string | undefined,
     organizations: [{ id: orgId, name: "Test Org", role: "admin" as any, membership_id: "daomem_admin" }],
   }
 
   const orgDecisionMember = {
     person_id: "daprs_owner",
+    actor_type: "member" as string | undefined,
+    actor_id: "actr_member" as string | undefined,
     organizations: [{ id: orgId, name: "Test Org", role: "member" as any, membership_id: "daomem_member" }],
   }
 

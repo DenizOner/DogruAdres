@@ -1,6 +1,6 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
-import { access, enabled, sessionToken } from "../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../personal/security"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
 import type { Operation, VerifiedMutation } from "../../../modules/dogruadres-vehicle/service"
@@ -117,6 +117,10 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(400).json({ message: "Invalid organization ID" })
   }
 
+  let csrfValid = false
+  try { csrfValid = await csrf(req) } catch {}
+  if (!csrfValid) return res.status(403).json({ message: "Access denied" })
+
   const token = sessionToken(req)
   const orgDecision = await access(req).personalOrganizations(token, orgParam)
   if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
@@ -160,6 +164,10 @@ export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
   if (typeof vehicleIdParam !== "string" || !vehicleIdSchema.safeParse(vehicleIdParam).success) {
     return res.status(400).json({ message: "Invalid vehicle ID" })
   }
+
+  let csrfValid = false
+  try { csrfValid = await csrf(req) } catch {}
+  if (!csrfValid) return res.status(403).json({ message: "Access denied" })
 
   const token = sessionToken(req)
   const orgDecision = await access(req).personalOrganizations(token, orgParam)
@@ -205,6 +213,10 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
   if (typeof vehicleIdParam !== "string" || !vehicleIdSchema.safeParse(vehicleIdParam).success) {
     return res.status(400).json({ message: "Invalid vehicle ID" })
   }
+
+  let csrfValid = false
+  try { csrfValid = await csrf(req) } catch {}
+  if (!csrfValid) return res.status(403).json({ message: "Access denied" })
 
   const token = sessionToken(req)
   const orgDecision = await access(req).personalOrganizations(token, orgParam)

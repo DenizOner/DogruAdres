@@ -355,13 +355,10 @@ export default function VehiclesPage() {
     setErrorMessage("")
     setStatusMessage("")
 
-    const payload: Record<string, unknown> = {
-      organization_id: activeOrg.id,
-      action: modalMode === "create" ? "create" : "update",
-    }
+    const payload: Record<string, unknown> = {}
 
     if (modalMode === "edit" && selectedVehicle?.id) {
-      payload.vehicle_id = selectedVehicle.id
+      // edit: will use PATCH with vehicle_id query param
     }
 
     if (formValues.plate.trim()) payload.plate = formValues.plate.trim()
@@ -391,8 +388,15 @@ export default function VehiclesPage() {
         headers["x-csrf-token"] = csrfToken
       }
 
-      const res = await fetch("/organization/vehicles", {
-        method: "POST",
+      // POST /organization/vehicles?organization=... for create
+      // PATCH /organization/vehicles?organization=...&vehicle_id=... for edit
+      const isEdit = modalMode === "edit" && selectedVehicle?.id
+      const url = isEdit
+        ? `/organization/vehicles?organization=${encodeURIComponent(activeOrg.id)}&vehicle_id=${encodeURIComponent(selectedVehicle!.id)}`
+        : `/organization/vehicles?organization=${encodeURIComponent(activeOrg.id)}`
+
+      const res = await fetch(url, {
+        method: isEdit ? "PATCH" : "POST",
         credentials: "include",
         cache: "no-store",
         headers,
@@ -451,17 +455,15 @@ export default function VehiclesPage() {
         headers["x-csrf-token"] = csrfToken
       }
 
-      const res = await fetch("/organization/vehicles", {
-        method: "POST",
-        credentials: "include",
-        cache: "no-store",
-        headers,
-        body: JSON.stringify({
-          action: "delete",
-          organization_id: activeOrg.id,
-          vehicle_id: selectedVehicle.id,
-        }),
-      })
+      const res = await fetch(
+        `/organization/vehicles?organization=${encodeURIComponent(activeOrg.id)}&vehicle_id=${encodeURIComponent(selectedVehicle.id)}`,
+        {
+          method: "DELETE",
+          credentials: "include",
+          cache: "no-store",
+          headers,
+        }
+      )
 
       if (res.status === 503) {
         setErrorMessage(t("vehicles.errorDeleteUnavailable"))
