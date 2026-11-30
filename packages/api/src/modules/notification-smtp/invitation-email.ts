@@ -33,10 +33,17 @@ export function renderInvitationEmail(data: {
 
   const subject = "DoğruAdres Kuruluş Üyelik Daveti"
 
+  // Build plain-text org reference without HTML or regex tag stripping.
+  // orgPart is already HTML-escaped for the HTML body; for plain text,
+  // use the raw name directly (no HTML entities, no regex sanitization).
+  const orgPlainText = data.organizationName
+    ? ` "${data.organizationName}" kuruluşuna`
+    : " bir DoğruAdres kuruluşuna"
+
   const text = [
     "Merhaba,",
     "",
-    `DoğruAdres platformunda${orgPart.replace(/<[^>]*>/g, "")} üyelik daveti aldınız.`,
+    `DoğruAdres platformunda${orgPlainText} üyelik daveti aldınız.`,
     "Daveti onaylamak ve üyeliğinizi aktifleştirmek için lütfen aşağıdaki güvenli bağlantıyı tarayıcınızda açınız:",
     "",
     data.inviteUrl,
