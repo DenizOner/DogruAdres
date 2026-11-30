@@ -78,6 +78,19 @@ export default function OrganizationsPage() {
   const previewSeq = useRef(0)
   const modalRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
+  const confirmTriggerRef = useRef<HTMLElement | null>(null)
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null)
+
+  // Move focus into inline confirm strip when it opens; return focus on close
+  useEffect(() => {
+    if (confirmAction) {
+      const timer = setTimeout(() => { confirmCancelRef.current?.focus() }, 20)
+      return () => clearTimeout(timer)
+    } else {
+      confirmTriggerRef.current?.focus()
+      confirmTriggerRef.current = null
+    }
+  }, [confirmAction])
 
   useEffect(() => {
     if (selectedApp) {
@@ -273,6 +286,7 @@ export default function OrganizationsPage() {
 
     // Show inline confirmation instead of window.confirm
     if (decision === "approve" || decision === "start_review") {
+      confirmTriggerRef.current = document.activeElement as HTMLElement | null
       setConfirmAction({ decision })
       return
     }
@@ -393,7 +407,7 @@ export default function OrganizationsPage() {
 
       {/* Tabs with keyboard accessibility */}
       <div className="flex border-b border-ui-border-base gap-2" role="tablist" aria-label="Başvuru durum filtreleri">
-        {(["all", "submitted", "in_review", "processed"] as const).map((tab) => (
+        {(["all", "submitted", "in_review"] as const).map((tab) => (
           <button
             key={tab}
             role="tab"
@@ -679,6 +693,7 @@ export default function OrganizationsPage() {
                     {t("organizations.modal.confirmYesBtn")}
                   </Button>
                   <Button
+                    ref={confirmCancelRef}
                     type="button"
                     variant="secondary"
                     disabled={inFlight}
