@@ -286,7 +286,6 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
       updated_at: "2024-01-01T00:00:00.000Z",
     }
     const mockVehicleService = {
-      setAuthorizationAdapter: jest.fn(),
       createVehicle: jest.fn().mockResolvedValue(created),
     }
     const req = makeReq({
@@ -298,10 +297,10 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
     await POST(req, res)
     expect(res._status).toBe(201)
     expect(res._body).toHaveProperty("vehicle")
-    expect(mockVehicleService.setAuthorizationAdapter).toHaveBeenCalled()
     expect(mockVehicleService.createVehicle).toHaveBeenCalledWith(
       "daorg_01JBMX1234567890ABCDEFGH0",
-      { plate: "34 ABC 123" }
+      { plate: "34 ABC 123" },
+      expect.any(Function)  // Policy A adapter (ADR-0007 L-point closure)
     )
   })
 
@@ -317,7 +316,6 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
     })
     const { VehicleInputError } = jest.requireActual("../../../modules/dogruadres-vehicle/validation") as any
     const mockVehicleService = {
-      setAuthorizationAdapter: jest.fn(),
       createVehicle: jest.fn().mockRejectedValue(new VehicleInputError()),
     }
     const req = makeReq({
@@ -328,6 +326,31 @@ describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35,
     const res = makeRes()
     await POST(req, res)
     expect(res._status).toBe(400)
+  })
+
+  it("returns 409 on duplicate plate/VIN (PostgreSQL unique constraint code 23505)", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+      }),
+    })
+    const uniqueErr = Object.assign(new Error("unique constraint violation"), { code: "23505" })
+    const mockVehicleService = {
+      createVehicle: jest.fn().mockRejectedValue(uniqueErr),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      body: { plate: "34 ABC 123" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await POST(req, res)
+    expect(res._status).toBe(409)
+    expect(res._body).toMatchObject({ code: "VEHICLE_CONFLICT" })
   })
 })
 
@@ -387,7 +410,6 @@ describe("PATCH /organization/vehicles — Foundation Policy A entegrasyonu (#35
       }),
     })
     const mockVehicleService = {
-      setAuthorizationAdapter: jest.fn(),
       updateVehicle: jest.fn().mockRejectedValue(new Error("VEHICLE_NOT_FOUND")),
     }
     const req = makeReq({
@@ -425,7 +447,6 @@ describe("PATCH /organization/vehicles — Foundation Policy A entegrasyonu (#35
       updated_at: "2024-01-02T00:00:00.000Z",
     }
     const mockVehicleService = {
-      setAuthorizationAdapter: jest.fn(),
       updateVehicle: jest.fn().mockResolvedValue(updated),
     }
     const req = makeReq({
@@ -437,12 +458,37 @@ describe("PATCH /organization/vehicles — Foundation Policy A entegrasyonu (#35
     await PATCH(req, res)
     expect(res._status).toBe(200)
     expect(res._body).toHaveProperty("vehicle")
-    expect(mockVehicleService.setAuthorizationAdapter).toHaveBeenCalled()
     expect(mockVehicleService.updateVehicle).toHaveBeenCalledWith(
       "daorg_01JBMX1234567890ABCDEFGH0",
       "daveh_01JBMX1234567890ABCDEFGH1",
-      { label: "Updated" }
+      { label: "Updated" },
+      expect.any(Function)  // Policy A adapter (ADR-0007 L-point closure)
     )
+  })
+
+  it("returns 409 on duplicate plate/VIN during update (PostgreSQL unique constraint code 23505)", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+      }),
+    })
+    const uniqueErr = Object.assign(new Error("unique constraint violation"), { code: "23505" })
+    const mockVehicleService = {
+      updateVehicle: jest.fn().mockRejectedValue(uniqueErr),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", vehicle_id: "daveh_01JBMX1234567890ABCDEFGH1" },
+      body: { plate: "34 ABC 123" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await PATCH(req, res)
+    expect(res._status).toBe(409)
+    expect(res._body).toMatchObject({ code: "VEHICLE_CONFLICT" })
   })
 })
 
@@ -500,7 +546,6 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
       }),
     })
     const mockVehicleService = {
-      setAuthorizationAdapter: jest.fn(),
       deleteVehicle: jest.fn().mockRejectedValue(new Error("VEHICLE_NOT_FOUND")),
     }
     const req = makeReq({
@@ -523,7 +568,6 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
       }),
     })
     const mockVehicleService = {
-      setAuthorizationAdapter: jest.fn(),
       deleteVehicle: jest.fn().mockRejectedValue(new Error("VEHICLE_ACCESS_DENIED")),
     }
     const req = makeReq({
@@ -546,7 +590,6 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
       }),
     })
     const mockVehicleService = {
-      setAuthorizationAdapter: jest.fn(),
       deleteVehicle: jest.fn().mockResolvedValue(undefined),
     }
     const req = makeReq({
@@ -556,10 +599,10 @@ describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#3
     const res = makeRes()
     await DELETE(req, res)
     expect(res._status).toBe(204)
-    expect(mockVehicleService.setAuthorizationAdapter).toHaveBeenCalled()
     expect(mockVehicleService.deleteVehicle).toHaveBeenCalledWith(
       "daorg_01JBMX1234567890ABCDEFGH0",
-      "daveh_01JBMX1234567890ABCDEFGH1"
+      "daveh_01JBMX1234567890ABCDEFGH1",
+      expect.any(Function)  // Policy A adapter (ADR-0007 L-point closure)
     )
   })
 })

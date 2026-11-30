@@ -3,7 +3,7 @@ import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../personal/security"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
-import type { Operation, VerifiedMutation } from "../../../modules/dogruadres-vehicle/service"
+import type { VehicleAuthorizationAdapter } from "../../../modules/dogruadres-vehicle/service"
 import { VehicleInputError } from "../../../modules/dogruadres-vehicle/validation"
 
 export const AUTHENTICATE = false
@@ -12,28 +12,45 @@ const orgIdSchema = z.string().regex(/^daorg_[A-Za-z0-9_-]{1,80}$/)
 const vehicleIdSchema = z.string().regex(/^daveh_[A-Za-z0-9_-]{1,80}$/)
 
 /**
- * Resolves the Foundation Policy A authorization decision from the already-verified
- * personalOrganizations() result. Called by the VehicleAuthorizationAdapter after the
- * Vehicle lock/read (FOR UPDATE), immediately before the Vehicle domain write.
+ * Policy A adapter factory (ADR-0007, #35).
  *
- * Policy A (ADR-0007): L is snapshot acquisition of the final SELECT after the required
- * Vehicle lock/read and before the first Vehicle write. The adapter carries the already-
- * obtained L-point decision; no second Foundation round-trip is needed.
+ * Returns a VehicleAuthorizationAdapter that makes a FRESH personalOrganizations() call
+ * AFTER the Vehicle FOR UPDATE lock — this is the authoritative L-point per ADR-0007.
+ *
+ * The closure captures only the Foundation access service reference, the session token,
+ * and the validated org param. No pre-lock snapshot data is captured or replayed.
+ * The fresh call runs inside authorizeMutation_() which is invoked after SELECT…FOR UPDATE
+ * and before the first domain write, satisfying ADR-0007's "no cached/replayed grant" rule.
+ *
+ * Concurrency note: VehicleModuleService is a Medusa singleton (asValue in Awilix root
+ * container). The adapter is passed as a call parameter, not stored on the service instance,
+ * eliminating any shared mutable field across concurrent requests.
  */
 function buildPolicyAAdapter(
-  activeOrg: { id: string; role: string },
-  personId: string,
-  actorType: string,
-  actorId: string
-) {
-  return async (_operation: Operation, orgId: string): Promise<VerifiedMutation> => {
-    // Cross-org mutation guard: adapter is scoped to the verified org only.
+  accessSvc: ReturnType<typeof access>,
+  token: string,
+  orgParam: string
+): VehicleAuthorizationAdapter {
+  return async (_operation, orgId) => {
+    // Post-lock L-point: fresh READ COMMITTED Foundation SELECT (ADR-0007).
+    let orgDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
+    try {
+      orgDecision = await accessSvc.personalOrganizations(token, orgParam)
+    } catch {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    const activeOrg = orgDecision.organizations[0]
     if (orgId !== activeOrg.id) throw new Error("VEHICLE_ACCESS_DENIED")
+    const actorType = orgDecision.actor_type ?? ""
+    const actorId = orgDecision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("VEHICLE_ACCESS_DENIED")
     if (!["owner", "admin", "member"].includes(activeOrg.role)) throw new Error("VEHICLE_ACCESS_DENIED")
     return {
       organizationId: activeOrg.id,
-      personId,
+      personId: orgDecision.person_id,
       actorType: actorType as "user" | "member" | "customer",
       actorId,
       role: activeOrg.role as "owner" | "admin" | "member",
@@ -104,18 +121,14 @@ function mapVehicleResponse(v: any) {
 /**
  * POST /organization/vehicles — Foundation Policy A entegrasyonu (ADR-0007, #35, #221)
  *
- * Flow: enabled() → org param validate → csrf() → personalOrganizations() [L-point] →
- *       fail-closed 403 → build Policy A adapter → setAuthorizationAdapter →
- *       createVehicle (FOR UPDATE lock → adapter() → audit+outbox in one txn) → 201
+ * Two personalOrganizations() calls per request (ADR-0007 §"no cached/replayed grant"):
+ *   1. Pre-lock fail-closed gate in this handler (early 403, NOT the authoritative decision).
+ *   2. Fresh post-lock L-point inside the adapter, invoked by authorizeMutation_()
+ *      AFTER SELECT…FOR UPDATE and BEFORE the first domain write.
  *
- * Policy A L-point: personalOrganizations() is called in the route handler (before the
- * Vehicle FOR UPDATE lock). The adapter closure carries this pre-verified decision and
- * delivers it to authorizeMutation_() which runs AFTER the lock — no second Foundation
- * round-trip is made. The closure captures and replays only the already-obtained snapshot.
- *
- * Concurrency note: req.scope.resolve() returns a request-scoped container child on every
- * HTTP request. The authorizationAdapter_ field set here is therefore per-request and
- * cannot be shared across concurrent requests.
+ * Concurrency note: VehicleModuleService is a Medusa singleton (asValue in Awilix root
+ * container). The adapter is passed as a call parameter — not stored on the service instance —
+ * eliminating any shared mutable field across concurrent requests.
  */
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")
@@ -131,27 +144,33 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!csrfValid) return res.status(403).json({ message: "Access denied" })
 
   const token = sessionToken(req)
-  const orgDecision = await access(req).personalOrganizations(token, orgParam)
-  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+  const accessSvc = access(req)
+
+  // Pre-lock fail-closed gate: reject if not an active member.
+  // IdentityAccessDenied (missing/malformed session cookie) is caught → 403.
+  try {
+    const earlyCheck = await accessSvc.personalOrganizations(token, orgParam)
+    if (!earlyCheck || !earlyCheck.organizations || earlyCheck.organizations.length === 0) {
+      return res.status(403).json({ message: "Access denied" })
+    }
+  } catch {
     return res.status(403).json({ message: "Access denied" })
   }
-  const activeOrg = orgDecision.organizations[0]
-  const actorType = orgDecision.actor_type ?? ""
-  const actorId = orgDecision.actor_id ?? ""
 
+  // Policy A adapter: authoritative L-point runs AFTER Vehicle FOR UPDATE lock.
+  const adapter = buildPolicyAAdapter(accessSvc, token, orgParam)
   const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
-  vehicleService.setAuthorizationAdapter(buildPolicyAAdapter(activeOrg, orgDecision.person_id, actorType, actorId))
 
   try {
-    const vehicle = await vehicleService.createVehicle(activeOrg.id, req.body)
+    const vehicle = await vehicleService.createVehicle(orgParam, req.body, adapter)
     return res.status(201).json({ vehicle: mapVehicleResponse(vehicle) })
   } catch (err: any) {
     if (err instanceof VehicleInputError || err?.code === "INVALID_VEHICLE_INPUT") {
       return res.status(400).json({ message: "Invalid vehicle input", code: err.code ?? "INVALID_VEHICLE_INPUT" })
     }
     if (err?.message === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
-    // Plate/VIN uniqueness violation (IDX_da_vehicle_org_plate_live / IDX_da_vehicle_org_vin_live)
-    if (err?.code === "P2002" || (typeof err?.message === "string" && err.message.includes("unique constraint"))) {
+    // PostgreSQL unique constraint violation (plate/VIN duplicate within org): code 23505
+    if (err?.code === "23505" || (typeof err?.message === "string" && err.message.toLowerCase().includes("unique"))) {
       return res.status(409).json({ message: "Duplicate plate or VIN", code: "VEHICLE_CONFLICT" })
     }
     throw err
@@ -162,8 +181,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
  * PATCH /organization/vehicles — Foundation Policy A entegrasyonu (ADR-0007, #35, #221)
  *
  * Vehicle ID is passed as `vehicle_id` query param (single-endpoint design; no nested :id route).
- * See POST for concurrency and L-point notes.
- * Flow: same as POST, then updateVehicle → 200
+ * See POST for two-call L-point flow and concurrency notes.
  */
 export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")
@@ -184,19 +202,22 @@ export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!csrfValid) return res.status(403).json({ message: "Access denied" })
 
   const token = sessionToken(req)
-  const orgDecision = await access(req).personalOrganizations(token, orgParam)
-  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
-    return res.status(403).json({ message: "Access denied" })
-  }
-  const activeOrg = orgDecision.organizations[0]
-  const actorType = orgDecision.actor_type ?? ""
-  const actorId = orgDecision.actor_id ?? ""
-
-  const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
-  vehicleService.setAuthorizationAdapter(buildPolicyAAdapter(activeOrg, orgDecision.person_id, actorType, actorId))
+  const accessSvc = access(req)
 
   try {
-    const vehicle = await vehicleService.updateVehicle(activeOrg.id, vehicleIdParam, req.body)
+    const earlyCheck = await accessSvc.personalOrganizations(token, orgParam)
+    if (!earlyCheck || !earlyCheck.organizations || earlyCheck.organizations.length === 0) {
+      return res.status(403).json({ message: "Access denied" })
+    }
+  } catch {
+    return res.status(403).json({ message: "Access denied" })
+  }
+
+  const adapter = buildPolicyAAdapter(accessSvc, token, orgParam)
+  const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
+
+  try {
+    const vehicle = await vehicleService.updateVehicle(orgParam, vehicleIdParam, req.body, adapter)
     return res.status(200).json({ vehicle: mapVehicleResponse(vehicle) })
   } catch (err: any) {
     if (err instanceof VehicleInputError || err?.code === "INVALID_VEHICLE_INPUT") {
@@ -204,8 +225,8 @@ export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
     }
     if (err?.message === "VEHICLE_NOT_FOUND") return res.status(404).json({ message: "Vehicle not found" })
     if (err?.message === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
-    // Plate/VIN uniqueness violation (IDX_da_vehicle_org_plate_live / IDX_da_vehicle_org_vin_live)
-    if (err?.code === "P2002" || (typeof err?.message === "string" && err.message.includes("unique constraint"))) {
+    // PostgreSQL unique constraint violation (plate/VIN duplicate within org): code 23505
+    if (err?.code === "23505" || (typeof err?.message === "string" && err.message.toLowerCase().includes("unique"))) {
       return res.status(409).json({ message: "Duplicate plate or VIN", code: "VEHICLE_CONFLICT" })
     }
     throw err
@@ -217,7 +238,7 @@ export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
  *
  * Flow: same as PATCH, then deleteVehicle → 204
  * Only Owner role may delete; member deletion is rejected by the service layer (VEHICLE_ACCESS_DENIED).
- * See POST for concurrency and L-point notes.
+ * See POST for two-call L-point flow and concurrency notes.
  */
 export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")
@@ -238,19 +259,22 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!csrfValid) return res.status(403).json({ message: "Access denied" })
 
   const token = sessionToken(req)
-  const orgDecision = await access(req).personalOrganizations(token, orgParam)
-  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
-    return res.status(403).json({ message: "Access denied" })
-  }
-  const activeOrg = orgDecision.organizations[0]
-  const actorType = orgDecision.actor_type ?? ""
-  const actorId = orgDecision.actor_id ?? ""
-
-  const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
-  vehicleService.setAuthorizationAdapter(buildPolicyAAdapter(activeOrg, orgDecision.person_id, actorType, actorId))
+  const accessSvc = access(req)
 
   try {
-    await vehicleService.deleteVehicle(activeOrg.id, vehicleIdParam)
+    const earlyCheck = await accessSvc.personalOrganizations(token, orgParam)
+    if (!earlyCheck || !earlyCheck.organizations || earlyCheck.organizations.length === 0) {
+      return res.status(403).json({ message: "Access denied" })
+    }
+  } catch {
+    return res.status(403).json({ message: "Access denied" })
+  }
+
+  const adapter = buildPolicyAAdapter(accessSvc, token, orgParam)
+  const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
+
+  try {
+    await vehicleService.deleteVehicle(orgParam, vehicleIdParam, adapter)
     return res.status(204).end()
   } catch (err: any) {
     if (err?.message === "VEHICLE_NOT_FOUND") return res.status(404).json({ message: "Vehicle not found" })

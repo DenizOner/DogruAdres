@@ -21,29 +21,18 @@ const VehicleBaseService = MedusaService({ Vehicle, VehicleAuditEvent, VehicleAu
 }
 
 export default class VehicleModuleService extends VehicleBaseService {
-  /**
-   * Request-scoped authorization adapter.
-   *
-   * Medusa resolves this service from `req.scope` on every request, which
-   * creates a fresh request-scoped container child. The field below is therefore
-   * per-request and cannot be shared across concurrent HTTP requests — there is no
-   * singleton concurrency hazard. setAuthorizationAdapter() is called once per
-   * request handler, before any mutation method, and is never read outside the
-   * same request's call stack.
-   */
-  private authorizationAdapter_?: VehicleAuthorizationAdapter
-
-  public setAuthorizationAdapter(adapter: VehicleAuthorizationAdapter) {
-    this.authorizationAdapter_ = adapter
-  }
-
   // CLOSED integration boundary: no public mutation entrypoint or caller-supplied
   // attribution is accepted. A reviewed adapter or verified workflow context must
   // resolve verified auth context/current Person/active Organization/membership here
   // immediately before mutation. Tests replace this seam ONLY with doubles.
-  private async authorizeMutation_(operation: Operation, organizationId: string, context?: Context): Promise<VerifiedMutation> {
-    if (this.authorizationAdapter_) {
-      return this.authorizationAdapter_(operation, organizationId, context)
+  //
+  // Note: VehicleModuleService is registered as a singleton in Medusa's root Awilix
+  // container (medusa-app-loader: asValue). The former setAuthorizationAdapter() pattern
+  // stored request-scoped identity on a shared instance field — a concurrency hazard.
+  // The adapter is now passed explicitly as a call parameter; no instance state is mutated.
+  private async authorizeMutation_(operation: Operation, organizationId: string, adapter?: VehicleAuthorizationAdapter, context?: Context): Promise<VerifiedMutation> {
+    if (adapter) {
+      return adapter(operation, organizationId, context)
     }
     const actor = (context as any)?.mutationActor as VerifiedMutation | undefined
     if (actor && actor.organizationId === organizationId) {
@@ -56,7 +45,7 @@ export default class VehicleModuleService extends VehicleBaseService {
   // This private foundation must not be exposed as a workflow/route before the
   // closed authorization seam above is implemented and independently reviewed.
   @InjectTransactionManager()
-  private async mutateVehicle_(operation: Operation, organizationId: string, input: unknown, vehicleId?: string,
+  private async mutateVehicle_(operation: Operation, organizationId: string, input: unknown, vehicleId?: string, adapter?: VehicleAuthorizationAdapter,
     @MedusaContext() sharedContext: Context = {}) {
     if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
@@ -70,7 +59,8 @@ export default class VehicleModuleService extends VehicleBaseService {
     }
     const values = operation === "delete" ? undefined : vehicleValues(input, existing ? this.values_(existing) : undefined)
     // Final current-permission check AFTER lock/validation, BEFORE domain write.
-    const actor = await this.authorizeMutation_(operation, organizationId, sharedContext)
+    // ADR-0007 Policy A: adapter() is the L-point — called here, after FOR UPDATE, before write.
+    const actor = await this.authorizeMutation_(operation, organizationId, adapter, sharedContext)
     if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
       !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role) ||
       (operation === "delete" && actor.role === "member")) throw new Error("VEHICLE_ACCESS_DENIED")
@@ -92,18 +82,18 @@ export default class VehicleModuleService extends VehicleBaseService {
   }
 
   @InjectTransactionManager()
-  async createVehicle(organizationId: string, input: unknown, @MedusaContext() sharedContext: Context = {}) {
-    return this.mutateVehicle_("create", organizationId, input, undefined, sharedContext)
+  async createVehicle(organizationId: string, input: unknown, adapter?: VehicleAuthorizationAdapter, @MedusaContext() sharedContext: Context = {}) {
+    return this.mutateVehicle_("create", organizationId, input, undefined, adapter, sharedContext)
   }
 
   @InjectTransactionManager()
-  async updateVehicle(organizationId: string, vehicleId: string, input: unknown, @MedusaContext() sharedContext: Context = {}) {
-    return this.mutateVehicle_("update", organizationId, input, vehicleId, sharedContext)
+  async updateVehicle(organizationId: string, vehicleId: string, input: unknown, adapter?: VehicleAuthorizationAdapter, @MedusaContext() sharedContext: Context = {}) {
+    return this.mutateVehicle_("update", organizationId, input, vehicleId, adapter, sharedContext)
   }
 
   @InjectTransactionManager()
-  async deleteVehicle(organizationId: string, vehicleId: string, @MedusaContext() sharedContext: Context = {}) {
-    return this.mutateVehicle_("delete", organizationId, {}, vehicleId, sharedContext)
+  async deleteVehicle(organizationId: string, vehicleId: string, adapter?: VehicleAuthorizationAdapter, @MedusaContext() sharedContext: Context = {}) {
+    return this.mutateVehicle_("delete", organizationId, {}, vehicleId, adapter, sharedContext)
   }
 
   async listLiveVehicles(organizationId: string, @MedusaContext() sharedContext: Context = {}) {
