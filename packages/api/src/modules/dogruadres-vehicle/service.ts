@@ -120,28 +120,31 @@ export default class VehicleModuleService extends VehicleBaseService {
     const manager = this.auditDeliveryManager_(context)
     const token = randomBytes(16).toString("hex")
     const rows = await manager.execute(
-      `UPDATE "da_vehicle_audit_outbox"
-       SET "attempt_count" = "attempt_count" + 1,
-           "lease_token" = ?,
-           "lease_expires_at" = now() + interval '60 seconds',
-           "updated_at" = now()
-       WHERE "id" = (
-         SELECT "id" FROM "da_vehicle_audit_outbox"
+      `WITH candidate AS (
+         SELECT "id", "attempt_count" AS "previous_attempt"
+         FROM "da_vehicle_audit_outbox"
          WHERE "status" = 'pending'
            AND "deleted_at" IS NULL
            AND ("next_attempt_at" IS NULL OR "next_attempt_at" <= now())
            AND ("lease_expires_at" IS NULL OR "lease_expires_at" <= now())
-           AND "attempt_count" < 5
          ORDER BY "created_at" ASC, "id" ASC
          LIMIT 1
          FOR UPDATE SKIP LOCKED
        )
-       RETURNING "id", "attempt_count"`,
+       UPDATE "da_vehicle_audit_outbox" o
+       SET "attempt_count" = LEAST(o."attempt_count" + 1, 5),
+           "lease_token" = ?,
+           "lease_expires_at" = now() + interval '60 seconds',
+           "updated_at" = now()
+       FROM candidate c
+       WHERE o."id" = c."id"
+       RETURNING o."id", o."attempt_count", c."previous_attempt"`,
       [token]
     )
     if (!rows?.length) return null
     const attempt = Number(rows[0].attempt_count)
-    return { id: String(rows[0].id), leaseToken: token, attempt, reconcileOnly: attempt >= 5 }
+    const previousAttempt = Number(rows[0].previous_attempt)
+    return { id: String(rows[0].id), leaseToken: token, attempt, reconcileOnly: previousAttempt >= 5 }
   }
 
   @InjectTransactionManager()
