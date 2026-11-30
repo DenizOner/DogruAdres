@@ -1,8 +1,10 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
+import { randomBytes } from "node:crypto"
 import { Vehicle, VehicleAuditEvent, VehicleAuditOutbox } from "./models"
 import { vehicleValues, changedFields, type VehicleValues } from "./validation"
 import { projectVehicleAudit, VEHICLE_SOURCE } from "./audit-envelope"
+import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
 
 export type VerifiedMutation = {
   organizationId: string
@@ -106,5 +108,94 @@ export default class VehicleModuleService extends VehicleBaseService {
   private values_(row: any): VehicleValues {
     return { plate: row.plate, plate_key: row.plate_key, vin: row.vin, vin_key: row.vin_key, label: row.label, make: row.make,
       model: row.model, model_year: row.model_year, normalization_version: row.normalization_version }
+  }
+
+  private auditDeliveryManager_(context: Context): { execute(sql: string, params?: unknown[]): Promise<any[]> } {
+    if (!context.transactionManager) throw new Error("VEHICLE_DELIVERY_TRANSACTION_REQUIRED")
+    return context.transactionManager as unknown as { execute(sql: string, params?: unknown[]): Promise<any[]> }
+  }
+
+  @InjectTransactionManager()
+  async claimVehicleAuditOutbox(@MedusaContext() context: Context = {}): Promise<OutboxClaim | null> {
+    const manager = this.auditDeliveryManager_(context)
+    const token = randomBytes(16).toString("hex")
+    const rows = await manager.execute(
+      `UPDATE "da_vehicle_audit_outbox"
+       SET "attempt_count" = "attempt_count" + 1,
+           "lease_token" = ?,
+           "lease_expires_at" = now() + interval '60 seconds',
+           "updated_at" = now()
+       WHERE "id" = (
+         SELECT "id" FROM "da_vehicle_audit_outbox"
+         WHERE "status" = 'pending'
+           AND "deleted_at" IS NULL
+           AND ("next_attempt_at" IS NULL OR "next_attempt_at" <= now())
+           AND ("lease_expires_at" IS NULL OR "lease_expires_at" <= now())
+           AND "attempt_count" < 5
+         ORDER BY "created_at" ASC, "id" ASC
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED
+       )
+       RETURNING "id", "attempt_count"`,
+      [token]
+    )
+    if (!rows?.length) return null
+    const attempt = Number(rows[0].attempt_count)
+    return { id: String(rows[0].id), leaseToken: token, attempt, reconcileOnly: attempt >= 5 }
+  }
+
+  @InjectTransactionManager()
+  async readClaimedVehicleAudit(claim: OutboxClaim, @MedusaContext() context: Context = {}): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }> {
+    const manager = this.auditDeliveryManager_(context)
+    const rows = await manager.execute(
+      `SELECT o."source_audit_event_id", e.*
+       FROM "da_vehicle_audit_outbox" o
+       LEFT JOIN "da_vehicle_audit_event" e ON e."id" = o."source_audit_event_id"
+       WHERE o."id" = ? AND o."status" = 'pending' AND o."lease_token" = ? AND o."lease_expires_at" > now()`,
+      [claim.id, claim.leaseToken]
+    )
+    if (!rows?.length) return { state: "lost" }
+    const row = rows[0]
+    if (!row.id || row.deleted_at != null) return { state: "invalid" }
+    return { state: "valid", event: row }
+  }
+
+  @InjectTransactionManager()
+  async acknowledgeVehicleAudit(claim: OutboxClaim, @MedusaContext() context: Context = {}): Promise<boolean> {
+    const manager = this.auditDeliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_vehicle_audit_outbox"
+       SET "status" = 'delivered', "delivered_at" = now(), "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = NULL, "last_error_code" = NULL, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [claim.id, claim.leaseToken]
+    )
+    return Boolean(rows?.length)
+  }
+
+  @InjectTransactionManager()
+  async deferVehicleAudit(claim: OutboxClaim, code: DeliveryErrorCode, @MedusaContext() context: Context = {}): Promise<boolean> {
+    const manager = this.auditDeliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_vehicle_audit_outbox"
+       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + interval '30 seconds', "last_error_code" = ?, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [code, claim.id, claim.leaseToken]
+    )
+    return Boolean(rows?.length)
+  }
+
+  @InjectTransactionManager()
+  async quarantineVehicleAudit(claim: OutboxClaim, code: DeliveryErrorCode, @MedusaContext() context: Context = {}): Promise<boolean> {
+    const manager = this.auditDeliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_vehicle_audit_outbox"
+       SET "status" = 'quarantined', "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = NULL, "last_error_code" = ?, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [code, claim.id, claim.leaseToken]
+    )
+    return Boolean(rows?.length)
   }
 }

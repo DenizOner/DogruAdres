@@ -1,9 +1,11 @@
 import { createStep, createWorkflow, StepResponse, WorkflowResponse } from "@medusajs/framework/workflows-sdk"
 import type AccessService from "../../modules/dogruadres-access/service"
+import type VehicleService from "../../modules/dogruadres-vehicle/service"
 import type IndexService from "../../modules/dogruadres-audit-index/service"
 import { DOGRUADRES_ACCESS_MODULE } from "../../modules/dogruadres-access"
+import { DOGRUADRES_VEHICLE_MODULE } from "../../modules/dogruadres-vehicle"
 import { DOGRUADRES_AUDIT_INDEX_MODULE } from "../../modules/dogruadres-audit-index"
-import { relayOneFoundationAudit } from "./relay"
+import { relayOneFoundationAudit, relayOneVehicleAudit } from "./relay"
 
 // Server-side integration only: no public ingestion input, route or scheduler.
 // No compensation deletes canonical evidence/projections or rewinds attempts.
@@ -14,4 +16,13 @@ const relayStep = createStep("dogruadres-relay-one-foundation-audit", async (_in
 })
 export const relayFoundationAuditWorkflow = createWorkflow("dogruadres-relay-foundation-audit", function () {
   return new WorkflowResponse(relayStep())
+})
+
+const relayVehicleStep = createStep("dogruadres-relay-one-vehicle-audit", async (_input: undefined, { container }) => {
+  const source = container.resolve<VehicleService>(DOGRUADRES_VEHICLE_MODULE)
+  const index = container.resolve<IndexService>(DOGRUADRES_AUDIT_INDEX_MODULE)
+  return new StepResponse(await relayOneVehicleAudit(source, index))
+})
+export const relayVehicleAuditWorkflow = createWorkflow("dogruadres-relay-vehicle-audit", function () {
+  return new WorkflowResponse(relayVehicleStep())
 })
