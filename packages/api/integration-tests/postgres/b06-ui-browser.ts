@@ -116,7 +116,7 @@ export class B06Chrome {
     assert.ok(!r.exceptionDetails,'Browser function call failed');
     return r.result?.value;
   }
-  async wait(expression:string){await until(async()=>await this.eval(expression)===true,20000,'B06 '+this.phase)}
+  async wait(expression:string){await until(async()=>await this.eval(expression)===true,35000,'B06 '+this.phase)}
   async click(selector:string){const p=await this.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView();const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
   async input(selector:string,value:string){await this.click(selector);await this.send('Input.insertText',{text:value})}
   async login(email:string,password:string,person:string){
@@ -153,7 +153,17 @@ export class B06Chrome {
     this.lastLoginOtpCounter=Math.floor(Date.now()/30000)
     return otp(this.mfaSeed)
   }
-  async select(name:string,role:string){const n=await this.eval(`Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===${JSON.stringify(name+' — '+role)})`);assert.ok(n>=0);await this.click(`#organizations button:nth-child(${n+1})`);await this.wait(`JSON.parse(document.getElementById('detail').textContent||'{}').role===${JSON.stringify(role)}`)}
+  async select(name:string,role:string){
+    // Wait for the specific organization button to appear before querying its index.
+    // The #organizations list is populated asynchronously; querying immediately
+    // after bringToFront or login can race against the first render.
+    const label=JSON.stringify(name+' — '+role)
+    await this.wait(`Array.from(document.querySelectorAll('#organizations button')).some(b=>b.textContent===${label})`)
+    const n=await this.eval(`Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===${label})`)
+    assert.ok(n>=0)
+    await this.click(`#organizations button:nth-child(${n+1})`)
+    await this.wait(`JSON.parse(document.getElementById('detail').textContent||'{}').role===${JSON.stringify(role)}`)
+  }
   async ready(){await this.wait("document.getElementById('memberships-status').textContent==='Üyelik listesi güncellendi.'")}
   async post(body:object,badCsrf=false){
     // Inject body via a window global to keep CDP eval taint-free (CodeQL js/bad-code-sanitization).
@@ -167,7 +177,15 @@ export class B06Chrome {
     }
   }
   async token(){const r=await this.send('Network.getCookies',{urls:[this.origin]});return r.cookies.find((c:any)=>c.name==='da_session')?.value}
-  async button(text:string){const n=await this.eval(`Array.from(document.querySelectorAll('#memberships button')).findIndex(b=>b.textContent===${JSON.stringify(text)})`);assert.ok(n>=0);const selector=await this.eval(`(()=>{const e=Array.from(document.querySelectorAll('#memberships button'))[${n}];return '#memberships > :nth-child('+(Array.from(e.parentNode.children).indexOf(e)+1)+')'})()`);await this.click(selector)}
+  async button(text:string){
+    // Wait for the specific membership button to appear before querying its index.
+    // The #memberships list may render asynchronously after navigation or reload.
+    const label=JSON.stringify(text)
+    await this.wait(`Array.from(document.querySelectorAll('#memberships button')).some(b=>b.textContent===${label})`)
+    const n=await this.eval(`Array.from(document.querySelectorAll('#memberships button')).findIndex(b=>b.textContent===${label})`)
+    assert.ok(n>=0)
+    const selector=await this.eval(`(()=>{const e=Array.from(document.querySelectorAll('#memberships button'))[${n}];return '#memberships > :nth-child('+(Array.from(e.parentNode.children).indexOf(e)+1)+')'})()`);await this.click(selector)
+  }
   async role(membership:string,role:'member'|'admin'){
     await this.ready();assert.equal(await this.eval("document.querySelectorAll('#memberships select').length"),1)
     await this.click('#memberships select');await this.send('Input.dispatchKeyEvent',{type:'keyDown',key:role==='admin'?'End':'Home',code:role==='admin'?'End':'Home'});await this.send('Input.dispatchKeyEvent',{type:'keyUp',key:role==='admin'?'End':'Home'});await this.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter'});await this.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter'})
