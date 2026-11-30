@@ -24,7 +24,7 @@ export const createVehicleStep = createStep(
   async (input: CreateVehicleInput, { container }) => {
     const service = container.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
     const result = await withVehicleUnitOfWork(service, async (context) => {
-      return await service.createVehicle(input.organization_id, input.data, {
+      return await service.createVehicle(input.organization_id, input.data, undefined, {
         ...context,
         mutationActor: {
           organizationId: input.organization_id,
@@ -33,7 +33,7 @@ export const createVehicleStep = createStep(
           actorId: input.actor_id,
           role: input.role,
         },
-      } as any)
+      })
     })
     return new StepResponse(result)
   }
