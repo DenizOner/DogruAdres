@@ -5,7 +5,7 @@ import { resolve } from "node:path"
 // Mocked contracts ONLY. Not a PostgreSQL rollback/concurrency/trigger proof.
 function fixture() {
   const service = Object.create(Service.prototype) as any
-  const context = { transactionManager: { execute: jest.fn(async () => []) } }
+  const context = { transactionManager: { execute: jest.fn(async (): Promise<any[]> => []) } }
   const existing = { id: "daveh_one", organization_id: "org_one", ...vehicleValues({ plate: "34 ABC" }), deleted_at: null }
   const actor = { organizationId: "org_one", personId: "person_one", actorType: "user", actorId: "user_one", role: "admin" }
   const doubles = { listVehicles: jest.fn(async () => [existing]), createVehicles: jest.fn(async v => ({ id: "daveh_new", ...v })),
