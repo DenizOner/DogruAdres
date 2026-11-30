@@ -503,9 +503,9 @@ export default class DogruAdresAccessModuleService extends MedusaService({
 
   @InjectTransactionManager()
   async personalSubmittedOrganizationApplications(
-    token:string,cursor?:OrganizationDraftCursor,@MedusaContext() context:Context={}
+    token:string,cursor?:OrganizationDraftCursor,tab?:"active"|"processed",@MedusaContext() context:Context={}
   ) {
-    return listSubmittedOrganizationApplications(securitySql(context.transactionManager),token,cursor)
+    return listSubmittedOrganizationApplications(securitySql(context.transactionManager),token,cursor,tab)
   }
 
   @InjectTransactionManager()

@@ -75,6 +75,25 @@ describe("platform organization applications route", () => {
     service.personalSubmittedOrganizationApplications.mockResolvedValueOnce(null)
     await GET(req, res)
     expect(res.status).toHaveBeenLastCalledWith(403)
+
+    // Processed tab
+    req.query = { action: "review_queue", tab: "processed" }
+    service.personalSubmittedOrganizationApplications.mockResolvedValueOnce({
+      applications: [{ id: payload.application_id, status: "approved", tax_identifier: "12345678901" }],
+      next_cursor: null
+    })
+    await GET(req, res)
+    expect(res.status).toHaveBeenLastCalledWith(200)
+    expect(service.personalSubmittedOrganizationApplications).toHaveBeenLastCalledWith(
+      "opaque-staff-token",
+      undefined,
+      "processed"
+    )
+
+    // Invalid tab
+    req.query = { action: "review_queue", tab: "invalid" }
+    await GET(req, res)
+    expect(res.status).toHaveBeenLastCalledWith(400)
   })
 
   it("processes review decision from staff and handles safety unavailability", async () => {

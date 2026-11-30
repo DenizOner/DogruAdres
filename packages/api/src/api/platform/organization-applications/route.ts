@@ -42,13 +42,16 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
 
   // Submitted application review queue
   if (query.action === "review_queue") {
-    if (Object.keys(query).some(key => !["action", "cursor"].includes(key)))
+    if (Object.keys(query).some(key => !["action", "cursor", "tab"].includes(key)))
+      return res.status(400).json({ message: "Invalid request" })
+    const tab = query.tab === undefined ? "active" : query.tab
+    if (tab !== "active" && tab !== "processed")
       return res.status(400).json({ message: "Invalid request" })
     const cursor = query.cursor === undefined ? undefined : decodeOrganizationDraftCursor(query.cursor)
     if (cursor === null)
       return res.status(400).json({ message: "Invalid request" })
     try {
-      const page = await access(req).personalSubmittedOrganizationApplications(sessionToken(req), cursor)
+      const page = await access(req).personalSubmittedOrganizationApplications(sessionToken(req), cursor, tab)
       return page ? res.status(200).json(page) :
         res.status(403).json({ message: "Access denied" })
     } catch (error) {

@@ -676,6 +676,8 @@ export async function readOrganizationApplicationReviewPreview(
     applicationVersion:Number(rows[0].version),documentVersion:Number(doc.version)}
 }
 
+export type ReviewQueueTab = "active" | "processed"
+
 /**
  * List submitted applications queue for authorized platform review staff.
  * Permitted only with active organization.review grant on platform scope.
@@ -683,10 +685,15 @@ export async function readOrganizationApplicationReviewPreview(
 export async function listSubmittedOrganizationApplications(
   db:SecuritySql,
   token:string,
-  cursor?:OrganizationDraftCursor
+  cursor?:OrganizationDraftCursor,
+  tab:ReviewQueueTab="active"
 ) {
   const staff=await new IdentitySessions(db).staff(token,"organization.review","platform")
   if(!staff)return null
+
+  const statusFilter = tab === "processed"
+    ? "status in ('approved','rejected','withdrawn','correction_requested')"
+    : "status in ('submitted','in_review')"
 
   const rows=await db.execute(
     `select id,applicant_person_id,business_kind,legal_name,landline_phone,tax_identifier,
@@ -698,7 +705,7 @@ export async function listSubmittedOrganizationApplications(
        (select original_sha256 from da_organization_application_document where application_id=da_organization_application.id and is_current=true limit 1) as doc_sha256,
        (select version from da_organization_application_document where application_id=da_organization_application.id and is_current=true limit 1) as doc_version
      from da_organization_application
-     where status in ('submitted','in_review')
+     where ${statusFilter}
      ${cursor?"and (updated_at < ?::timestamptz or (updated_at = ?::timestamptz and id > ?))":""}
      order by updated_at desc, id asc limit 101`,
     cursor?[cursor.updatedAt,cursor.updatedAt,cursor.id]:[]
