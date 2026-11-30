@@ -1,11 +1,12 @@
 /**
- * Ingress access control tests for /organization/vehicles route (#482 Aşama 1).
+ * Ingress access control tests for /organization/vehicles route.
  *
- * Covers:
+ * Foundation Policy A entegrasyonu sonrası (#35, #221):
  *  - GET /organization/vehicles passes through nativeIngress (session-scoped, no native JWT)
- *  - POST/PATCH/DELETE /organization/vehicles are NOT admitted by nativeIngress (not in allow-list)
- *  - GET /personal/vehicles returns 410 Gone (moved — not blocked at ingress, let route handle it)
- *  - Native JWT bearer tokens are rejected at ingress for organization routes (nativeIngress invariant)
+ *  - POST/PATCH/DELETE /organization/vehicles PASS through nativeIngress (Policy A kapısı açıldı)
+ *    — route handler'da personalOrganizations() ile tam Foundation yetkilendirmesi yapılır
+ *  - GET /personal/vehicles returns 401 at ingress (route removed — not in allow-list)
+ *  - Native JWT bearer tokens at ingress: session guard is in route handler
  */
 import { nativeIngress } from "../../personal/security"
 
@@ -54,24 +55,23 @@ describe("organization/vehicles — ingress access control", () => {
     expect(res.status).not.toHaveBeenCalled()
   })
 
-  it("rejects POST /organization/vehicles at ingress (mutation gate not in allow-list — route returns 503)", async () => {
-    // POST is not in the nativeIngress allow-list for /organization/vehicles.
-    // nativeIngress must reject with 401, keeping the closed mutation gate safe.
+  it("passes POST /organization/vehicles through ingress — Policy A entegrasyon sonrası (#35, #221)", async () => {
+    // POST/PATCH/DELETE artık nativeIngress allowlist'inde; route handler personalOrganizations() ile korur.
     const { next, res } = await probe("/organization/vehicles", "POST")
-    expect(next).not.toHaveBeenCalled()
-    expect(res.status).toHaveBeenCalledWith(401)
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(res.status).not.toHaveBeenCalled()
   })
 
-  it("rejects PATCH /organization/vehicles at ingress", async () => {
+  it("passes PATCH /organization/vehicles through ingress — Policy A entegrasyon sonrası (#35, #221)", async () => {
     const { next, res } = await probe("/organization/vehicles", "PATCH")
-    expect(next).not.toHaveBeenCalled()
-    expect(res.status).toHaveBeenCalledWith(401)
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(res.status).not.toHaveBeenCalled()
   })
 
-  it("rejects DELETE /organization/vehicles at ingress", async () => {
+  it("passes DELETE /organization/vehicles through ingress — Policy A entegrasyon sonrası (#35, #221)", async () => {
     const { next, res } = await probe("/organization/vehicles", "DELETE")
-    expect(next).not.toHaveBeenCalled()
-    expect(res.status).toHaveBeenCalledWith(401)
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(res.status).not.toHaveBeenCalled()
   })
 
   it("passes GET /organization/vehicles through ingress even with a Bearer token header (session guard is in route handler, not ingress)", async () => {

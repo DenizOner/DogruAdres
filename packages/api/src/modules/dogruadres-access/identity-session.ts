@@ -233,7 +233,10 @@ export class IdentitySessions {
     const s = await this.current(token, false, touch)
     if (!s) return null
     // One statement is the observation point L for these Foundation-owned reads.
-    const rows = await this.db.execute(`select o.id,o.name,m.id as membership_id,m.role from da_organization o
+    // s.actor_type and s.actor_id are included so callers with a verified mutation
+    // context (e.g. Vehicle Policy A adapter) can attribute the operation without a
+    // second round-trip. The session JOIN already enforces these columns are live.
+    const rows = await this.db.execute(`select o.id,o.name,m.id as membership_id,m.role,s.actor_type,s.actor_id from da_organization o
       join da_organization_membership m on m.organization_id=o.id
       join da_person p on p.id=m.person_id
       join da_browser_session s on s.person_id=p.id and s.id=? and s.status='active'
@@ -247,7 +250,7 @@ export class IdentitySessions {
       and m.status='active' and m.deleted_at is null ${organizationId ? "and o.id=?" : ""} order by o.id`,
     organizationId ? [s.id,s.person_id,organizationId] : [s.id,s.person_id])
     if (new Set(rows.map(r=>r.id)).size !== rows.length || (organizationId && rows.length !== 1)) return null
-    return { person_id:s.person_id, organizations: rows }
+    return { person_id:s.person_id, actor_type:rows[0]?.actor_type as string|undefined, actor_id:rows[0]?.actor_id as string|undefined, organizations: rows }
   }
 
   async staff(token: string, task: string, resource: string) {

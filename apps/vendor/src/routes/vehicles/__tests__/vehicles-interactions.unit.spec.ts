@@ -116,9 +116,12 @@ describe("Vehicles UI - Interaction and Data Mapping Logic", () => {
     expect(results).toHaveLength(0)
   })
 
-  it("builds correct /organization/vehicles POST payload for vehicle creation", () => {
-    // The UI routes ALL vehicle mutations through /organization/vehicles (organization-scoped session auth — #482)
-    // NOT through /dogruadres/organizations/:id/vehicles (native JWT — blocked by nativeIngress)
+  it("builds correct POST /organization/vehicles?organization=... request for vehicle creation", () => {
+    // The UI routes ALL vehicle mutations through REST HTTP methods on /organization/vehicles
+    // with query params (organization, vehicle_id) instead of body-encoded action/organization_id.
+    // POST  /organization/vehicles?organization=<orgId>                 → create
+    // PATCH /organization/vehicles?organization=<orgId>&vehicle_id=<id> → update
+    // DELETE /organization/vehicles?organization=<orgId>&vehicle_id=<id> → delete
     const form: VehicleFormValues = {
       plate: "34 XYZ 99",
       vin: "WVWZZZ123456",
@@ -129,10 +132,8 @@ describe("Vehicles UI - Interaction and Data Mapping Logic", () => {
     }
     const orgId = "daorg_01JBMX1234567890ABCDEFGH0"
 
-    const payload: Record<string, unknown> = {
-      organization_id: orgId,
-      action: "create",
-    }
+    // Payload: only vehicle fields (no action/organization_id in body — those are query params)
+    const payload: Record<string, unknown> = {}
     if (form.plate.trim()) payload.plate = form.plate.trim()
     if (form.vin.trim()) payload.vin = form.vin.trim()
     if (form.label.trim()) payload.label = form.label.trim()
@@ -140,9 +141,10 @@ describe("Vehicles UI - Interaction and Data Mapping Logic", () => {
     if (form.model.trim()) payload.model = form.model.trim()
     if (form.model_year.trim()) payload.model_year = Number(form.model_year)
 
+    const expectedUrl = `/organization/vehicles?organization=${encodeURIComponent(orgId)}`
+
+    expect(expectedUrl).toBe(`/organization/vehicles?organization=${orgId}`)
     expect(payload).toEqual({
-      organization_id: orgId,
-      action: "create",
       plate: "34 XYZ 99",
       vin: "WVWZZZ123456",
       label: "Müşteri: Ali Bey",
@@ -150,9 +152,12 @@ describe("Vehicles UI - Interaction and Data Mapping Logic", () => {
       model: "Doblo",
       model_year: 2021,
     })
+    // action and organization_id must NOT be in the body — they are query params / HTTP method
+    expect(payload).not.toHaveProperty("action")
+    expect(payload).not.toHaveProperty("organization_id")
   })
 
-  it("builds correct /organization/vehicles POST payload for vehicle update with cleared fields", () => {
+  it("builds correct PATCH /organization/vehicles?organization=...&vehicle_id=... request for vehicle update with cleared fields", () => {
     const form: VehicleFormValues = {
       plate: "34 ABC 123",
       vin: "", // cleared
@@ -164,11 +169,10 @@ describe("Vehicles UI - Interaction and Data Mapping Logic", () => {
     const orgId = "daorg_01JBMX1234567890ABCDEFGH0"
     const vehicleId = "daveh_01JBMX1234567890ABCDEFGH1"
 
-    const payload: Record<string, unknown> = {
-      organization_id: orgId,
-      action: "update",
-      vehicle_id: vehicleId,
-    }
+    // REST PATCH: query params carry org and vehicle_id; body carries only field values
+    const url = `/organization/vehicles?organization=${encodeURIComponent(orgId)}&vehicle_id=${encodeURIComponent(vehicleId)}`
+
+    const payload: Record<string, unknown> = {}
     if (form.plate.trim()) payload.plate = form.plate.trim()
     else payload.plate = null
 
@@ -187,9 +191,12 @@ describe("Vehicles UI - Interaction and Data Mapping Logic", () => {
     if (form.model_year.trim()) payload.model_year = Number(form.model_year)
     else payload.model_year = null
 
-    expect(payload.organization_id).toBe(orgId)
-    expect(payload.action).toBe("update")
-    expect(payload.vehicle_id).toBe(vehicleId)
+    expect(url).toContain(`organization=${orgId}`)
+    expect(url).toContain(`vehicle_id=${vehicleId}`)
+    // action and organization_id must NOT be in the body
+    expect(payload).not.toHaveProperty("action")
+    expect(payload).not.toHaveProperty("organization_id")
+    expect(payload).not.toHaveProperty("vehicle_id")
     expect(payload.plate).toBe("34 ABC 123")
     expect(payload.vin).toBeNull()
     expect(payload.label).toBeNull()
@@ -198,19 +205,16 @@ describe("Vehicles UI - Interaction and Data Mapping Logic", () => {
     expect(payload.model_year).toBeNull()
   })
 
-  it("builds correct /organization/vehicles POST payload for vehicle delete", () => {
+  it("builds correct DELETE /organization/vehicles?organization=...&vehicle_id=... request for vehicle delete", () => {
     const orgId = "daorg_01JBMX1234567890ABCDEFGH0"
     const vehicleId = "daveh_01JBMX1234567890ABCDEFGH1"
 
-    const payload = {
-      action: "delete",
-      organization_id: orgId,
-      vehicle_id: vehicleId,
-    }
+    // REST DELETE: no body — org and vehicle_id are query params only
+    const url = `/organization/vehicles?organization=${encodeURIComponent(orgId)}&vehicle_id=${encodeURIComponent(vehicleId)}`
 
-    expect(payload.action).toBe("delete")
-    expect(payload.organization_id).toBe(orgId)
-    expect(payload.vehicle_id).toBe(vehicleId)
+    expect(url).toContain(`organization=${orgId}`)
+    expect(url).toContain(`vehicle_id=${vehicleId}`)
+    // No body fields expected for DELETE
   })
 
   it("handles organization context parsing correctly", () => {

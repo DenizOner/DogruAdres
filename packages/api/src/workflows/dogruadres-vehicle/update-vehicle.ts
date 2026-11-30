@@ -1,5 +1,6 @@
 import { createStep, createWorkflow, StepResponse, WorkflowResponse } from "@medusajs/framework/workflows-sdk"
 import type VehicleModuleService from "../../modules/dogruadres-vehicle/service"
+import type { VehicleMutationContext } from "../../modules/dogruadres-vehicle/service"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../modules/dogruadres-vehicle/constants"
 import { withVehicleUnitOfWork } from "./vehicle-uow"
 
@@ -25,7 +26,7 @@ export const updateVehicleStep = createStep(
   async (input: UpdateVehicleInput, { container }) => {
     const service = container.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
     const result = await withVehicleUnitOfWork(service, async (context) => {
-      return await service.updateVehicle(input.organization_id, input.vehicle_id, input.data, {
+      return await service.updateVehicle(input.organization_id, input.vehicle_id, input.data, undefined, {
         ...context,
         mutationActor: {
           organizationId: input.organization_id,
@@ -34,7 +35,7 @@ export const updateVehicleStep = createStep(
           actorId: input.actor_id,
           role: input.role,
         },
-      } as any)
+      } as VehicleMutationContext)
     })
     return new StepResponse(result)
   }

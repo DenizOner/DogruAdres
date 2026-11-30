@@ -18,12 +18,12 @@ function fixture() {
 describe("Closed Vehicle mutation foundation", () => {
   it("refuses operation until a reviewed current-identity authorization adapter exists", async () => {
     const f = fixture()
-    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, f.context)).rejects.toThrow("VEHICLE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, undefined, f.context)).rejects.toThrow("VEHICLE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
     expect(f.createVehicles).not.toHaveBeenCalled()
   })
   it.each(["create", "update", "delete"])("%s persists one domain mutation, one audit and one source-linked outbox using identical context", async operation => {
     const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
-    await f.service.mutateVehicle_(operation, "org_one", { label: "changed", plate: "35" }, operation === "create" ? undefined : f.existing.id, f.context)
+    await f.service.mutateVehicle_(operation, "org_one", { label: "changed", plate: "35" }, operation === "create" ? undefined : f.existing.id, undefined, f.context)
     expect(f.createVehicleAuditEvents).toHaveBeenCalledTimes(1)
     expect(f.createVehicleAuditOutboxes).toHaveBeenCalledTimes(1)
     expect(f.createVehicleAuditEvents).toHaveBeenCalledWith(expect.objectContaining({ actor_person_id: "person_one", organization_id: "org_one", module: "dogruadres-vehicle" }), f.context)
@@ -35,21 +35,21 @@ describe("Closed Vehicle mutation foundation", () => {
   it.each(["createVehicleAuditEvents", "createVehicleAuditOutboxes"] as const)("propagates %s errors to owning transaction", async name => {
     const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
     f[name].mockRejectedValueOnce(new Error("synthetic failure") as never)
-    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, f.context)).rejects.toThrow("synthetic failure")
+    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, undefined, f.context)).rejects.toThrow("synthetic failure")
   })
   it("does not stage audit after domain failure or no-op", async () => {
     const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
     f.createVehicles.mockRejectedValueOnce(new Error("domain failure") as never)
-    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, f.context)).rejects.toThrow()
-    await expect(f.service.mutateVehicle_("update", "org_one", { plate: "34 ABC" }, f.existing.id, f.context)).rejects.toThrow("VEHICLE_NO_CHANGE")
+    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, undefined, f.context)).rejects.toThrow()
+    await expect(f.service.mutateVehicle_("update", "org_one", { plate: "34 ABC" }, f.existing.id, undefined, f.context)).rejects.toThrow("VEHICLE_NO_CHANGE")
     expect(f.createVehicleAuditEvents).not.toHaveBeenCalled()
   })
   it("rejects deleted resources, Organization injection, and member deletion", async () => {
     const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => ({ ...f.actor, role: "member" }))
-    await expect(f.service.mutateVehicle_("delete", "org_one", {}, f.existing.id, f.context)).rejects.toThrow("VEHICLE_ACCESS_DENIED")
+    await expect(f.service.mutateVehicle_("delete", "org_one", {}, f.existing.id, undefined, f.context)).rejects.toThrow("VEHICLE_ACCESS_DENIED")
     f.listVehicles.mockResolvedValueOnce([{ ...f.existing, deleted_at: new Date() }] as never)
-    await expect(f.service.mutateVehicle_("update", "org_one", { label: "x" }, f.existing.id, f.context)).rejects.toThrow("VEHICLE_NOT_FOUND")
-    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34", organization_id: "org_other" }, undefined, f.context)).rejects.toThrow()
+    await expect(f.service.mutateVehicle_("update", "org_one", { label: "x" }, f.existing.id, undefined, f.context)).rejects.toThrow("VEHICLE_NOT_FOUND")
+    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34", organization_id: "org_other" }, undefined, undefined, f.context)).rejects.toThrow()
   })
   it("records live-only uniqueness and permanent outbox identity in the migration source", () => {
     const sql = readFileSync(resolve(__dirname, "../migrations/Migration20261019000000.ts"), "utf8")
