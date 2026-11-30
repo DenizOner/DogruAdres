@@ -1,5 +1,6 @@
 import { createStep, createWorkflow, StepResponse, WorkflowResponse } from "@medusajs/framework/workflows-sdk"
 import type VehicleModuleService from "../../modules/dogruadres-vehicle/service"
+import type { VehicleMutationContext } from "../../modules/dogruadres-vehicle/service"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../modules/dogruadres-vehicle/constants"
 import { withVehicleUnitOfWork } from "./vehicle-uow"
 
@@ -33,7 +34,7 @@ export const createVehicleStep = createStep(
           actorId: input.actor_id,
           role: input.role,
         },
-      })
+      } as VehicleMutationContext)
     })
     return new StepResponse(result)
   }
