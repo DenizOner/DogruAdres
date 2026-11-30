@@ -229,7 +229,9 @@
       "notesRequired": "Ret veya düzeltme işlemi için gerekçe notu girilmesi zorunludur.",
       "confirmApprove": "Bu şirketi onaylamak üzeresiniz. Sistemde aktif tüzel kişilik kaydı oluşturulacaktır. Onaylıyor musunuz?",
       "confirmStartReview": "Bu başvuruyu incelemeye almak istiyor musunuz?",
-      "viewModalBtn": "İncele ve Karar Ver"
+      "viewModalBtn": "İncele ve Karar Ver",
+      "confirmYesBtn": "Evet, Onayla",
+      "confirmNoBtn": "İptal"
     },
     "alerts": {
       "loadError": "Şirket başvuruları yüklenirken hata oluştu.",

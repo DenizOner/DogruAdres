@@ -5,7 +5,6 @@ import {
   Text,
   Button,
   Badge,
-  Input,
   Alert,
 } from "@medusajs/ui"
 import { Buildings, CheckCircle, XCircle, ArrowPath, Eye } from "@medusajs/icons"
@@ -49,7 +48,7 @@ interface ReviewQueueResponse {
   next_cursor: string | null
 }
 
-type TabType = "all" | "submitted" | "in_review"
+import { filterApps, type TabType } from "./filter-apps"
 
 export default function OrganizationsPage() {
   const { t } = useTranslation()
@@ -60,7 +59,9 @@ export default function OrganizationsPage() {
   const [currentTab, setCurrentTab] = useState<TabType>("all")
   const [selectedApp, setSelectedApp] = useState<OrganizationApplicationItem | null>(null)
   const [notes, setNotes] = useState<string>("")
+  const [notesLength, setNotesLength] = useState<number>(0)
   const [inFlight, setInFlight] = useState<boolean>(false)
+  const [confirmAction, setConfirmAction] = useState<{ decision: "approve" | "start_review" } | null>(null)
 
   // Cursor-based pagination state
   const [cursorStack, setCursorStack] = useState<(string | null)[]>([null])
@@ -77,6 +78,19 @@ export default function OrganizationsPage() {
   const previewSeq = useRef(0)
   const modalRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
+  const confirmTriggerRef = useRef<HTMLElement | null>(null)
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null)
+
+  // Move focus into inline confirm strip when it opens; return focus on close
+  useEffect(() => {
+    if (confirmAction) {
+      const timer = setTimeout(() => { confirmCancelRef.current?.focus() }, 20)
+      return () => clearTimeout(timer)
+    } else {
+      confirmTriggerRef.current?.focus()
+      confirmTriggerRef.current = null
+    }
+  }, [confirmAction])
 
   useEffect(() => {
     if (selectedApp) {
@@ -187,6 +201,8 @@ export default function OrganizationsPage() {
     activePreviewAppId.current = app.id
     setSelectedApp(app)
     setNotes("")
+    setNotesLength(0)
+    setConfirmAction(null)
     setPreviewForAppId(null)
     setPreviewError(null)
     setModalError(null)
@@ -199,6 +215,8 @@ export default function OrganizationsPage() {
     activePreviewAppId.current = null
     setSelectedApp(null)
     setNotes("")
+    setNotesLength(0)
+    setConfirmAction(null)
     if (previewUrl) {
       URL.revokeObjectURL(previewUrl)
       setPreviewUrl(null)
@@ -266,14 +284,23 @@ export default function OrganizationsPage() {
       return
     }
 
-    if (decision === "approve" && !window.confirm(t("organizations.modal.confirmApprove"))) {
+    // Show inline confirmation instead of window.confirm
+    if (decision === "approve" || decision === "start_review") {
+      confirmTriggerRef.current = document.activeElement as HTMLElement | null
+      setConfirmAction({ decision })
       return
     }
 
-    if (decision === "start_review" && !window.confirm(t("organizations.modal.confirmStartReview"))) {
-      return
-    }
+    await executeDecision(decision)
+  }
 
+  const executeDecision = async (
+    decision: "start_review" | "request_correction" | "reject" | "approve"
+  ) => {
+    if (!selectedApp || inFlight) return
+    setConfirmAction(null)
+
+    const trimmedNotes = notes.trim()
     setInFlight(true)
     setModalError(null)
     setErrorMsg(null)
@@ -317,11 +344,7 @@ export default function OrganizationsPage() {
     }
   }
 
-  const filteredApps = applications.filter((item) => {
-    if (currentTab === "submitted") return item.status === "submitted"
-    if (currentTab === "in_review") return item.status === "in_review"
-    return true
-  })
+  const filteredApps = filterApps(applications, currentTab)
 
   const renderStatusBadge = (status: string) => {
     switch (status) {
@@ -400,11 +423,7 @@ export default function OrganizationsPage() {
           >
             {t(`organizations.tabs.${tab}`)}
             <span className="ml-2 py-0.5 px-1.5 text-xs rounded-full bg-ui-bg-subtle text-ui-fg-subtle">
-              {tab === "all"
-                ? applications.length
-                : tab === "submitted"
-                ? applications.filter((a) => a.status === "submitted").length
-                : applications.filter((a) => a.status === "in_review").length}
+              {filterApps(applications, tab).length}
             </span>
           </button>
         ))}
@@ -620,19 +639,29 @@ export default function OrganizationsPage() {
               </div>
             )}
 
-            {/* Notes input */}
-            <div className="space-y-2">
+            {/* Notes textarea */}
+            <div className="space-y-1">
               <label htmlFor="review-notes" className="font-semibold text-sm text-ui-fg-base block">
                 {t("organizations.modal.notesLabel")}
               </label>
-              <Input
+              <textarea
                 id="review-notes"
+                className="w-full rounded-md border border-ui-border-base bg-ui-bg-base px-3 py-2 text-sm text-ui-fg-base resize-y min-h-[80px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ui-border-interactive disabled:opacity-50 font-inherit"
                 placeholder={t("organizations.modal.notesPlaceholder")}
                 value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                disabled={inFlight}
+                onChange={(e) => { setNotes(e.target.value); setNotesLength(e.target.value.length) }}
+                disabled={inFlight || !!confirmAction}
                 maxLength={1000}
+                aria-describedby="review-notes-count"
               />
+              <p
+                id="review-notes-count"
+                className="text-xs text-ui-fg-muted text-right"
+                aria-live="polite"
+                aria-atomic="true"
+              >
+                {notesLength} / 1000
+              </p>
             </div>
 
             {modalError && (
@@ -641,12 +670,47 @@ export default function OrganizationsPage() {
               </Alert>
             )}
 
+            {/* Inline confirmation strip — replaces window.confirm */}
+            {confirmAction && (
+              <div
+                role="alertdialog"
+                aria-modal="false"
+                aria-labelledby="inline-confirm-label"
+                className="rounded-lg border border-ui-border-interactive bg-ui-bg-subtle p-4 space-y-3"
+              >
+                <p id="inline-confirm-label" className="text-sm font-semibold text-ui-fg-base">
+                  {confirmAction.decision === "approve"
+                    ? t("organizations.modal.confirmApprove")
+                    : t("organizations.modal.confirmStartReview")}
+                </p>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    variant="primary"
+                    disabled={inFlight}
+                    onClick={() => void executeDecision(confirmAction.decision)}
+                  >
+                    {t("organizations.modal.confirmYesBtn")}
+                  </Button>
+                  <Button
+                    ref={confirmCancelRef}
+                    type="button"
+                    variant="secondary"
+                    disabled={inFlight}
+                    onClick={() => setConfirmAction(null)}
+                  >
+                    {t("organizations.modal.confirmNoBtn")}
+                  </Button>
+                </div>
+              </div>
+            )}
+
             {/* Decision Actions */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-ui-border-base">
               <Button
                 type="button"
                 variant="secondary"
-                disabled={inFlight}
+                disabled={inFlight || !!confirmAction}
                 onClick={closeReviewModal}
               >
                 {t("organizations.modal.closeBtn")}
@@ -657,7 +721,7 @@ export default function OrganizationsPage() {
                   <Button
                     type="button"
                     variant="secondary"
-                    disabled={inFlight}
+                    disabled={inFlight || !!confirmAction}
                     onClick={() => void handleDecision("start_review")}
                   >
                     {t("organizations.modal.startReviewBtn")}
@@ -667,7 +731,7 @@ export default function OrganizationsPage() {
                 <Button
                   type="button"
                   variant="secondary"
-                  disabled={inFlight}
+                  disabled={inFlight || !!confirmAction}
                   onClick={() => void handleDecision("request_correction")}
                 >
                   {t("organizations.modal.requestCorrectionBtn")}
@@ -676,7 +740,7 @@ export default function OrganizationsPage() {
                 <Button
                   type="button"
                   variant="danger"
-                  disabled={inFlight}
+                  disabled={inFlight || !!confirmAction}
                   onClick={() => void handleDecision("reject")}
                 >
                   <XCircle className="w-4 h-4 mr-1.5" />
@@ -686,7 +750,7 @@ export default function OrganizationsPage() {
                 <Button
                   type="button"
                   variant="primary"
-                  disabled={inFlight}
+                  disabled={inFlight || !!confirmAction}
                   onClick={() => void handleDecision("approve")}
                 >
                   <CheckCircle className="w-4 h-4 mr-1.5" />
