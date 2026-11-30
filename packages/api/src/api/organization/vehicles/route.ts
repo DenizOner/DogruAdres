@@ -3,10 +3,43 @@ import { z } from "@medusajs/framework/zod"
 import { access, enabled, sessionToken } from "../../personal/security"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
+import type { Operation, VerifiedMutation } from "../../../modules/dogruadres-vehicle/service"
+import { VehicleInputError } from "../../../modules/dogruadres-vehicle/validation"
 
 export const AUTHENTICATE = false
 
 const orgIdSchema = z.string().regex(/^daorg_[A-Za-z0-9_-]{1,80}$/)
+const vehicleIdSchema = z.string().regex(/^daveh_[A-Za-z0-9_-]{1,80}$/)
+
+/**
+ * Resolves the Foundation Policy A authorization decision from the already-verified
+ * personalOrganizations() result. Called by the VehicleAuthorizationAdapter after the
+ * Vehicle lock/read (FOR UPDATE), immediately before the Vehicle domain write.
+ *
+ * Policy A (ADR-0007): L is snapshot acquisition of the final SELECT after the required
+ * Vehicle lock/read and before the first Vehicle write. The adapter carries the already-
+ * obtained L-point decision; no second Foundation round-trip is needed.
+ */
+function buildPolicyAAdapter(
+  activeOrg: { id: string; role: string },
+  personId: string,
+  actorType: string,
+  actorId: string
+) {
+  return async (_operation: Operation, orgId: string): Promise<VerifiedMutation> => {
+    // Cross-org mutation guard: adapter is scoped to the verified org only.
+    if (orgId !== activeOrg.id) throw new Error("VEHICLE_ACCESS_DENIED")
+    if (!["user", "member", "customer"].includes(actorType)) throw new Error("VEHICLE_ACCESS_DENIED")
+    if (!["owner", "admin", "member"].includes(activeOrg.role)) throw new Error("VEHICLE_ACCESS_DENIED")
+    return {
+      organizationId: activeOrg.id,
+      personId,
+      actorType: actorType as "user" | "member" | "customer",
+      actorId,
+      role: activeOrg.role as "owner" | "admin" | "member",
+    }
+  }
+}
 
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")
@@ -51,17 +84,146 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   })
 }
 
-/**
- * Vehicle mutation gate remains closed until Foundation Policy A
- * post-lock coherent authorization decision integration is completed
- * and independently reviewed. (#482 Aşama 1 — route taşındı, gate kapalı kalıyor)
- */
-export const POST = async (_req: MedusaRequest, res: MedusaResponse) => {
-  res.setHeader("Cache-Control", "no-store")
-  return res.status(503).json({
-    message: "Vehicle mutation operations are temporarily closed pending Foundation Policy A integration",
-  })
+function mapVehicleResponse(v: any) {
+  return {
+    id: v.id,
+    organization_id: v.organization_id,
+    plate: v.plate,
+    plate_key: v.plate_key,
+    vin: v.vin,
+    vin_key: v.vin_key,
+    label: v.label,
+    make: v.make,
+    model: v.model,
+    model_year: v.model_year,
+    created_at: v.created_at,
+    updated_at: v.updated_at,
+  }
 }
 
-export const PATCH = POST
-export const DELETE = POST
+/**
+ * POST /organization/vehicles — Foundation Policy A entegrasyonu (ADR-0007, #35, #221)
+ *
+ * Flow: enabled() → org param validate → personalOrganizations() [L-point] →
+ *       fail-closed 403 → build Policy A adapter → setAuthorizationAdapter →
+ *       createVehicle (lock → adapter → audit+outbox in one transaction) → 201
+ */
+export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled()) return res.status(503).json({ message: "Unavailable" })
+
+  const orgParam = req.query.organization
+  if (typeof orgParam !== "string" || !orgIdSchema.safeParse(orgParam).success) {
+    return res.status(400).json({ message: "Invalid organization ID" })
+  }
+
+  const token = sessionToken(req)
+  const orgDecision = await access(req).personalOrganizations(token, orgParam)
+  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  const activeOrg = orgDecision.organizations[0]
+  const actorType = orgDecision.actor_type ?? ""
+  const actorId = orgDecision.actor_id ?? ""
+
+  const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
+  vehicleService.setAuthorizationAdapter(buildPolicyAAdapter(activeOrg, orgDecision.person_id, actorType, actorId))
+
+  try {
+    const vehicle = await vehicleService.createVehicle(activeOrg.id, req.body)
+    return res.status(201).json({ vehicle: mapVehicleResponse(vehicle) })
+  } catch (err: any) {
+    if (err instanceof VehicleInputError || err?.code === "INVALID_VEHICLE_INPUT") {
+      return res.status(400).json({ message: "Invalid vehicle input", code: err.code ?? "INVALID_VEHICLE_INPUT" })
+    }
+    if (err?.message === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
+    throw err
+  }
+}
+
+/**
+ * PATCH /organization/vehicles — Foundation Policy A entegrasyonu (ADR-0007, #35, #221)
+ *
+ * Vehicle ID is passed as `vehicle_id` query param (single-endpoint design; no nested :id route).
+ * Flow: same as POST, then updateVehicle → 200
+ */
+export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled()) return res.status(503).json({ message: "Unavailable" })
+
+  const orgParam = req.query.organization
+  if (typeof orgParam !== "string" || !orgIdSchema.safeParse(orgParam).success) {
+    return res.status(400).json({ message: "Invalid organization ID" })
+  }
+
+  const vehicleIdParam = req.query.vehicle_id
+  if (typeof vehicleIdParam !== "string" || !vehicleIdSchema.safeParse(vehicleIdParam).success) {
+    return res.status(400).json({ message: "Invalid vehicle ID" })
+  }
+
+  const token = sessionToken(req)
+  const orgDecision = await access(req).personalOrganizations(token, orgParam)
+  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  const activeOrg = orgDecision.organizations[0]
+  const actorType = orgDecision.actor_type ?? ""
+  const actorId = orgDecision.actor_id ?? ""
+
+  const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
+  vehicleService.setAuthorizationAdapter(buildPolicyAAdapter(activeOrg, orgDecision.person_id, actorType, actorId))
+
+  try {
+    const vehicle = await vehicleService.updateVehicle(activeOrg.id, vehicleIdParam, req.body)
+    return res.status(200).json({ vehicle: mapVehicleResponse(vehicle) })
+  } catch (err: any) {
+    if (err instanceof VehicleInputError || err?.code === "INVALID_VEHICLE_INPUT") {
+      return res.status(400).json({ message: "Invalid vehicle input", code: err.code ?? "INVALID_VEHICLE_INPUT" })
+    }
+    if (err?.message === "VEHICLE_NOT_FOUND") return res.status(404).json({ message: "Vehicle not found" })
+    if (err?.message === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
+    throw err
+  }
+}
+
+/**
+ * DELETE /organization/vehicles — Foundation Policy A entegrasyonu (ADR-0007, #35, #221)
+ *
+ * Flow: same as PATCH, then deleteVehicle → 204
+ * Only Owner role may delete; member deletion is rejected by the service layer (VEHICLE_ACCESS_DENIED).
+ */
+export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled()) return res.status(503).json({ message: "Unavailable" })
+
+  const orgParam = req.query.organization
+  if (typeof orgParam !== "string" || !orgIdSchema.safeParse(orgParam).success) {
+    return res.status(400).json({ message: "Invalid organization ID" })
+  }
+
+  const vehicleIdParam = req.query.vehicle_id
+  if (typeof vehicleIdParam !== "string" || !vehicleIdSchema.safeParse(vehicleIdParam).success) {
+    return res.status(400).json({ message: "Invalid vehicle ID" })
+  }
+
+  const token = sessionToken(req)
+  const orgDecision = await access(req).personalOrganizations(token, orgParam)
+  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  const activeOrg = orgDecision.organizations[0]
+  const actorType = orgDecision.actor_type ?? ""
+  const actorId = orgDecision.actor_id ?? ""
+
+  const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
+  vehicleService.setAuthorizationAdapter(buildPolicyAAdapter(activeOrg, orgDecision.person_id, actorType, actorId))
+
+  try {
+    await vehicleService.deleteVehicle(activeOrg.id, vehicleIdParam)
+    return res.status(204).end()
+  } catch (err: any) {
+    if (err?.message === "VEHICLE_NOT_FOUND") return res.status(404).json({ message: "Vehicle not found" })
+    if (err?.message === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
+    throw err
+  }
+}

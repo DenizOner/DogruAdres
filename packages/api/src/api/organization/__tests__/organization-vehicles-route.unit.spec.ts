@@ -1,13 +1,22 @@
 /**
- * Route handler unit tests for GET /organization/vehicles (#482 Aşama 1).
+ * Route handler unit tests for GET/POST/PATCH/DELETE /organization/vehicles.
  *
- * Covers:
+ * GET (#482 Aşama 1):
  *  - 400 when organization query param is missing or malformed
  *  - 403 when personalOrganizations returns empty (no active membership)
  *  - 503 when DOGRUADRES_IDENTITY_ENABLED is false (feature flag off)
  *  - 200 with vehicle list when all checks pass
- *  - POST/PATCH/DELETE return 503 (mutation gate closed pending Policy A)
- *  - GET /personal/vehicles returns 410 Gone (moved)
+ *
+ * POST/PATCH/DELETE — Foundation Policy A entegrasyonu (#35, #221):
+ *  - Policy A: personalOrganizations() L-point decision → VehicleAuthorizationAdapter
+ *  - 503 when feature flag off
+ *  - 400 when organization param missing/malformed
+ *  - 403 when session invalid or no active membership
+ *  - 201/200/204 on success
+ *  - 400 on VehicleInputError
+ *  - 404 on VEHICLE_NOT_FOUND
+ *  - 400 on PATCH with missing vehicleId
+ *  - 400 on DELETE with missing vehicleId
  */
 jest.mock("../../personal/security", () => ({
   access: jest.fn(),
@@ -26,8 +35,9 @@ function makeRes() {
     setHeader: jest.fn(),
     status: jest.fn().mockReturnThis(),
     json: jest.fn(),
+    end: jest.fn(),
   }
-  // Chain: res.status(x).json(y) → capture both
+  // Chain: res.status(x).json(y) or res.status(x).end() → capture status
   res.status.mockImplementation((code: number) => {
     res._status = code
     return res
@@ -190,22 +200,332 @@ describe("GET /organization/vehicles — route handler access control", () => {
   })
 })
 
-describe("POST|PATCH|DELETE /organization/vehicles — mutation gate closed (Policy A pending)", () => {
-  it("POST returns 503 Service Unavailable", async () => {
+describe("POST /organization/vehicles — Foundation Policy A entegrasyonu (#35, #221)", () => {
+  let origEnabled: string | undefined
+
+  beforeEach(() => {
+    origEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+  })
+  afterEach(() => {
+    if (origEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+    else process.env.DOGRUADRES_IDENTITY_ENABLED = origEnabled
+    jest.restoreAllMocks()
+  })
+
+  it("returns 503 when feature flag is off", async () => {
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "false"
+    const req = makeReq({ query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" } })
     const res = makeRes()
-    await POST(makeReq(), res)
+    await POST(req, res)
     expect(res._status).toBe(503)
   })
 
-  it("PATCH returns 503 Service Unavailable", async () => {
+  it("returns 400 when organization param is missing", async () => {
+    const req = makeReq({ query: {} })
     const res = makeRes()
-    await PATCH(makeReq(), res)
-    expect(res._status).toBe(503)
+    await POST(req, res)
+    expect(res._status).toBe(400)
   })
 
-  it("DELETE returns 503 Service Unavailable", async () => {
+  it("returns 403 when personalOrganizations returns null (session invalid)", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_bad")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue(null),
+    })
+    const req = makeReq({ query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" }, body: { plate: "34 ABC 123" } })
     const res = makeRes()
-    await DELETE(makeReq(), res)
-    expect(res._status).toBe(503)
+    await POST(req, res)
+    expect(res._status).toBe(403)
+  })
+
+  it("returns 403 when personalOrganizations returns empty organizations", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({ person_id: "daprs_1", actor_type: "member", actor_id: "actr_1", organizations: [] }),
+    })
+    const req = makeReq({ query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" }, body: { plate: "34 ABC 123" } })
+    const res = makeRes()
+    await POST(req, res)
+    expect(res._status).toBe(403)
+  })
+
+  it("returns 201 with vehicle on success (owner)", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+      }),
+    })
+    const created = {
+      id: "daveh_01JBMX1234567890ABCDEFGH1",
+      organization_id: "daorg_01JBMX1234567890ABCDEFGH0",
+      plate: "34 ABC 123",
+      plate_key: "34ABC123",
+      vin: null,
+      vin_key: null,
+      label: "Test",
+      make: "Ford",
+      model: "Focus",
+      model_year: 2020,
+      created_at: "2024-01-01T00:00:00.000Z",
+      updated_at: "2024-01-01T00:00:00.000Z",
+    }
+    const mockVehicleService = {
+      setAuthorizationAdapter: jest.fn(),
+      createVehicle: jest.fn().mockResolvedValue(created),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      body: { plate: "34 ABC 123" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await POST(req, res)
+    expect(res._status).toBe(201)
+    expect(res._body).toHaveProperty("vehicle")
+    expect(mockVehicleService.setAuthorizationAdapter).toHaveBeenCalled()
+    expect(mockVehicleService.createVehicle).toHaveBeenCalledWith(
+      "daorg_01JBMX1234567890ABCDEFGH0",
+      { plate: "34 ABC 123" }
+    )
+  })
+
+  it("returns 400 on VehicleInputError (INVALID_VEHICLE_INPUT)", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+      }),
+    })
+    const { VehicleInputError } = jest.requireActual("../../../modules/dogruadres-vehicle/validation") as any
+    const mockVehicleService = {
+      setAuthorizationAdapter: jest.fn(),
+      createVehicle: jest.fn().mockRejectedValue(new VehicleInputError()),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      body: { plate: "INVALID!!!" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await POST(req, res)
+    expect(res._status).toBe(400)
+  })
+})
+
+describe("PATCH /organization/vehicles — Foundation Policy A entegrasyonu (#35, #221)", () => {
+  let origEnabled: string | undefined
+
+  beforeEach(() => {
+    origEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+  })
+  afterEach(() => {
+    if (origEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+    else process.env.DOGRUADRES_IDENTITY_ENABLED = origEnabled
+    jest.restoreAllMocks()
+  })
+
+  it("returns 400 when vehicleId query param is missing", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+      }),
+    })
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      body: { label: "Updated" },
+      scope: { resolve: jest.fn() },
+    })
+    const res = makeRes()
+    await PATCH(req, res)
+    expect(res._status).toBe(400)
+  })
+
+  it("returns 404 on VEHICLE_NOT_FOUND", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+      }),
+    })
+    const mockVehicleService = {
+      setAuthorizationAdapter: jest.fn(),
+      updateVehicle: jest.fn().mockRejectedValue(new Error("VEHICLE_NOT_FOUND")),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", vehicle_id: "daveh_notfound" },
+      body: { label: "Updated" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await PATCH(req, res)
+    expect(res._status).toBe(404)
+  })
+
+  it("returns 200 with updated vehicle on success", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "admin" }],
+      }),
+    })
+    const updated = {
+      id: "daveh_01JBMX1234567890ABCDEFGH1",
+      organization_id: "daorg_01JBMX1234567890ABCDEFGH0",
+      plate: "34 ABC 123",
+      plate_key: "34ABC123",
+      vin: null,
+      vin_key: null,
+      label: "Updated",
+      make: "Ford",
+      model: "Focus",
+      model_year: 2020,
+      created_at: "2024-01-01T00:00:00.000Z",
+      updated_at: "2024-01-02T00:00:00.000Z",
+    }
+    const mockVehicleService = {
+      setAuthorizationAdapter: jest.fn(),
+      updateVehicle: jest.fn().mockResolvedValue(updated),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", vehicle_id: "daveh_01JBMX1234567890ABCDEFGH1" },
+      body: { label: "Updated" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await PATCH(req, res)
+    expect(res._status).toBe(200)
+    expect(res._body).toHaveProperty("vehicle")
+    expect(mockVehicleService.setAuthorizationAdapter).toHaveBeenCalled()
+    expect(mockVehicleService.updateVehicle).toHaveBeenCalledWith(
+      "daorg_01JBMX1234567890ABCDEFGH0",
+      "daveh_01JBMX1234567890ABCDEFGH1",
+      { label: "Updated" }
+    )
+  })
+})
+
+describe("DELETE /organization/vehicles — Foundation Policy A entegrasyonu (#35, #221)", () => {
+  let origEnabled: string | undefined
+
+  beforeEach(() => {
+    origEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+  })
+  afterEach(() => {
+    if (origEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+    else process.env.DOGRUADRES_IDENTITY_ENABLED = origEnabled
+    jest.restoreAllMocks()
+  })
+
+  it("returns 400 when vehicleId query param is missing", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+      }),
+    })
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      scope: { resolve: jest.fn() },
+    })
+    const res = makeRes()
+    await DELETE(req, res)
+    expect(res._status).toBe(400)
+  })
+
+  it("returns 404 on VEHICLE_NOT_FOUND", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+      }),
+    })
+    const mockVehicleService = {
+      setAuthorizationAdapter: jest.fn(),
+      deleteVehicle: jest.fn().mockRejectedValue(new Error("VEHICLE_NOT_FOUND")),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", vehicle_id: "daveh_notfound" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await DELETE(req, res)
+    expect(res._status).toBe(404)
+  })
+
+  it("returns 403 on VEHICLE_ACCESS_DENIED (member trying to delete)", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "member" }],
+      }),
+    })
+    const mockVehicleService = {
+      setAuthorizationAdapter: jest.fn(),
+      deleteVehicle: jest.fn().mockRejectedValue(new Error("VEHICLE_ACCESS_DENIED")),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", vehicle_id: "daveh_01JBMX1234567890ABCDEFGH1" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await DELETE(req, res)
+    expect(res._status).toBe(403)
+  })
+
+  it("returns 204 on successful delete (owner)", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_mock")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "actr_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "owner" }],
+      }),
+    })
+    const mockVehicleService = {
+      setAuthorizationAdapter: jest.fn(),
+      deleteVehicle: jest.fn().mockResolvedValue(undefined),
+    }
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0", vehicle_id: "daveh_01JBMX1234567890ABCDEFGH1" },
+      scope: { resolve: jest.fn().mockReturnValue(mockVehicleService) },
+    })
+    const res = makeRes()
+    await DELETE(req, res)
+    expect(res._status).toBe(204)
+    expect(mockVehicleService.setAuthorizationAdapter).toHaveBeenCalled()
+    expect(mockVehicleService.deleteVehicle).toHaveBeenCalledWith(
+      "daorg_01JBMX1234567890ABCDEFGH0",
+      "daveh_01JBMX1234567890ABCDEFGH1"
+    )
   })
 })
