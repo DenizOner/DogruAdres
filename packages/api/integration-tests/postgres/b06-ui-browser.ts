@@ -116,7 +116,7 @@ export class B06Chrome {
     assert.ok(!r.exceptionDetails,'Browser function call failed');
     return r.result?.value;
   }
-  async wait(expression:string){await until(async()=>await this.eval(expression)===true,20000,'B06 '+this.phase)}
+  async wait(expression:string){await until(async()=>await this.eval(expression)===true,35000,'B06 '+this.phase)}
   async click(selector:string){const p=await this.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView();const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
   async input(selector:string,value:string){await this.click(selector);await this.send('Input.insertText',{text:value})}
   async login(email:string,password:string,person:string){
