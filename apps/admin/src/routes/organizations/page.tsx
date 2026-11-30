@@ -138,15 +138,18 @@ export default function OrganizationsPage() {
 
   const activeSeq = useRef(0)
 
+  const isProcessedTab = currentTab === "processed"
+
   const loadApplications = useCallback(
     async (cursor?: string | null) => {
       const seq = ++activeSeq.current
       setLoading(true)
       setErrorMsg(null)
       try {
+        const tabParam = isProcessedTab ? "&tab=processed" : ""
         const queryParam = cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""
         const data = await apiGet<ReviewQueueResponse>(
-          `/platform/organization-applications?action=review_queue${queryParam}`
+          `/platform/organization-applications?action=review_queue${tabParam}${queryParam}`
         )
         if (seq !== activeSeq.current) return
         setApplications(data.applications || [])
@@ -161,7 +164,7 @@ export default function OrganizationsPage() {
         }
       }
     },
-    [t]
+    [t, isProcessedTab]
   )
 
   useEffect(() => {
@@ -407,14 +410,18 @@ export default function OrganizationsPage() {
 
       {/* Tabs with keyboard accessibility */}
       <div className="flex border-b border-ui-border-base gap-2" role="tablist" aria-label="Başvuru durum filtreleri">
-        {(["all", "submitted", "in_review"] as const).map((tab) => (
+        {(["all", "submitted", "in_review", "processed"] as const).map((tab) => (
           <button
             key={tab}
             role="tab"
             type="button"
             aria-selected={currentTab === tab}
             tabIndex={0}
-            onClick={() => setCurrentTab(tab)}
+            onClick={() => {
+              setCurrentTab(tab)
+              setCursorStack([null])
+              setCursorIndex(0)
+            }}
             className={`py-2 px-4 font-medium text-sm border-b-2 transition-colors ${
               currentTab === tab
                 ? "border-ui-border-interactive text-ui-fg-base"
