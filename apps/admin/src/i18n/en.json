@@ -229,7 +229,9 @@
       "notesRequired": "Notes or rationale are required for rejection or correction requests.",
       "confirmApprove": "You are about to approve this organization. An active legal entity will be created. Confirm?",
       "confirmStartReview": "Do you want to start reviewing this application?",
-      "viewModalBtn": "Review & Decide"
+      "viewModalBtn": "Review & Decide",
+      "confirmYesBtn": "Yes, Confirm",
+      "confirmNoBtn": "Cancel"
     },
     "alerts": {
       "loadError": "Error loading organization applications.",
