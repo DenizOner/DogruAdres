@@ -6,6 +6,9 @@ import type {
 import { sendSmtpEmail } from "../dogruadres-access/smtp-client"
 import { renderVerificationEmail } from "./verification-email"
 import { renderCustomerPasswordResetEmail } from "./password-reset-email"
+import { renderInvitationEmail } from "./invitation-email"
+import { renderStoreApplicationDecisionEmail } from "./store-application-email"
+import { renderMfaRecoveryCodesEmail } from "./mfa-recovery-email"
 import type DogruAdresAccessModuleService from "../dogruadres-access/service"
 
 export class SmtpNotificationProviderService extends AbstractNotificationProviderService {
@@ -23,15 +26,54 @@ export class SmtpNotificationProviderService extends AbstractNotificationProvide
       // a settings/decryption failure must never fall back to stale env settings.
       // Render/validate inside native dispatch so configuration rejection records
       // Notification failure before settings access or any transport side effect.
-      const message = notification.template === "email-verification"
-        ? renderVerificationEmail({ entity_id: notification.to, code: notification.data?.code as string, expires_at: notification.data?.expires_at as string | undefined })
-        : notification.template === "customer-password-reset"
-        ? renderCustomerPasswordResetEmail({ token: notification.data?.token })
-        : {
+      let message: { subject: string; text: string; html?: string }
+
+      switch (notification.template) {
+        case "email-verification":
+          message = renderVerificationEmail({
+            entity_id: notification.to,
+            code: notification.data?.code as string,
+            expires_at: notification.data?.expires_at as string | undefined,
+          })
+          break
+
+        case "customer-password-reset":
+          message = renderCustomerPasswordResetEmail({ token: notification.data?.token })
+          break
+
+        case "organization-invitation":
+          message = renderInvitationEmail({
+            inviteUrl: notification.data?.inviteUrl as string,
+            recipientEmail: notification.to,
+            organizationName: notification.data?.organizationName as string | undefined,
+          })
+          break
+
+        case "store-application-decision":
+          message = renderStoreApplicationDecisionEmail({
+            organizationName: notification.data?.organizationName as string,
+            recipientEmail: notification.to,
+            approved: notification.data?.approved as boolean,
+            rejectionReason: notification.data?.rejectionReason as string | undefined,
+            storeDashboardUrl: notification.data?.storeDashboardUrl as string | undefined,
+          })
+          break
+
+        case "mfa-recovery-codes":
+          message = renderMfaRecoveryCodesEmail({
+            recipientEmail: notification.to,
+            recoveryCodes: notification.data?.recoveryCodes as string[],
+          })
+          break
+
+        default:
+          message = {
             subject: (notification.data?.subject as string) || "DogruAdres Bildirimi",
             text: (notification.content?.text as string) || String(notification.data?.text || ""),
             html: (notification.content?.html as string) || (notification.data?.html as string),
           }
+      }
+
       const runtimeConfig = await this.container.dogruadresAccess.getActiveSmtpConfig()
 
       const result = await sendSmtpEmail(
