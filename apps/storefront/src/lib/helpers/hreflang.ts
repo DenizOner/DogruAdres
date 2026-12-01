@@ -32,7 +32,8 @@ export const toHreflang = (code: string): string => {
   return map[code] || code
 }
 
-const DEFAULT_REGION = process.env.NEXT_PUBLIC_DEFAULT_REGION || "tr"
+const RAW_DEFAULT_REGION = (process.env.NEXT_PUBLIC_DEFAULT_REGION || "tr").toLowerCase()
+const DEFAULT_REGION = RAW_DEFAULT_REGION === "tr" ? "tr" : "tr"
 
 // The storefront serves every page under a locale prefix (/tr, /de, ...);
 // requests without one are 307-redirected by the middleware. x-default must

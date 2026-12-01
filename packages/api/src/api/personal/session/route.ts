@@ -36,7 +36,12 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   } catch {
     // Never assert verification or expose provider details on a failed read.
   }
-  return res.json({person_id:s.person_id,csrf_token:csrfToken(token),email_verification:emailVerification})
+  return res.json({
+    person_id:s.person_id,
+    csrf_token:csrfToken(token),
+    email_verification:emailVerification,
+    idle_timeout_seconds:s.idle_timeout_seconds
+  })
 }
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control","no-store")
@@ -132,6 +137,8 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
     else await access(req).closePersonalSession(token,req.query.all==="true")
   }
   catch{return res.status(503).json({message:"Service unavailable"})}
-  res.clearCookie("da_session",{httpOnly:true,secure:secureCookies(),sameSite:"strict",path:"/"})
+  if(req.query.action!=="lock"){
+    res.clearCookie("da_session",{httpOnly:true,secure:secureCookies(),sameSite:"strict",path:"/"})
+  }
   return res.json({success:true})
 }

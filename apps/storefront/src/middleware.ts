@@ -6,10 +6,12 @@ import { isTokenExpired } from './lib/helpers/token';
 
 const BACKEND_URL = process.env.MEDUSA_BACKEND_URL;
 const PUBLISHABLE_API_KEY = process.env.NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY;
-const DEFAULT_REGION = process.env.NEXT_PUBLIC_DEFAULT_REGION || 'tr';
+const SUPPORTED_LOCALES = new Set(['tr', 'en', 'ar']);
+const RAW_DEFAULT_REGION = (process.env.NEXT_PUBLIC_DEFAULT_REGION || 'tr').toLowerCase();
+const DEFAULT_REGION = SUPPORTED_LOCALES.has(RAW_DEFAULT_REGION) ? RAW_DEFAULT_REGION : 'tr';
 
 const isSensitiveAuthRoute = (path: string) =>
-  /^\/(?:[a-z]{2}\/)?(?:login|register|forgot-password|invitations|account|user)(?:\/|$)/i.test(path);
+  /^\/(?:[a-z]{2}\/)?(?:login|lock-screen|register|forgot-password|invitations|account|user)(?:\/|$)/i.test(path);
 
 function applySensitiveHeaders(response: NextResponse) {
   response.headers.set('Referrer-Policy', 'no-referrer');
@@ -85,7 +87,10 @@ async function getRegionMap(cacheId: string) {
 
     regions.forEach((region: HttpTypes.StoreRegion) => {
       region.countries?.forEach(c => {
-        regionMapCache.regionMap.set(c.iso_2 ?? '', region);
+        const code = c.iso_2?.toLowerCase();
+        if (code && SUPPORTED_LOCALES.has(code)) {
+          regionMapCache.regionMap.set(code, region);
+        }
       });
     });
 
@@ -100,20 +105,29 @@ async function getCountryCode(
   regionMap: Map<string, HttpTypes.StoreRegion | number>
 ) {
   try {
-    let countryCode;
+    let countryCode: string | undefined;
 
-    const vercelCountryCode = request.headers.get('x-vercel-ip-country')?.toLowerCase();
+    const geoCountryCode = (
+      request.headers.get('cf-ipcountry') ||
+      request.headers.get('x-vercel-ip-country') ||
+      request.headers.get('x-country-code')
+    )?.toLowerCase();
 
     const urlCountryCode = request.nextUrl.pathname.split('/')[1]?.toLowerCase();
 
-    if (urlCountryCode && regionMap.has(urlCountryCode)) {
+    if (urlCountryCode && SUPPORTED_LOCALES.has(urlCountryCode)) {
       countryCode = urlCountryCode;
-    } else if (vercelCountryCode && regionMap.has(vercelCountryCode)) {
-      countryCode = vercelCountryCode;
-    } else if (regionMap.has(DEFAULT_REGION)) {
-      countryCode = DEFAULT_REGION;
-    } else if (regionMap.keys().next().value) {
-      countryCode = regionMap.keys().next().value;
+    } else if (geoCountryCode === 'tr') {
+      countryCode = 'tr';
+    } else if (geoCountryCode && SUPPORTED_LOCALES.has(geoCountryCode)) {
+      countryCode = geoCountryCode;
+    } else {
+      const acceptLang = request.headers.get('accept-language')?.split(',')[0]?.trim().slice(0, 2).toLowerCase();
+      if (acceptLang && SUPPORTED_LOCALES.has(acceptLang)) {
+        countryCode = acceptLang;
+      } else {
+        countryCode = 'en';
+      }
     }
 
     return countryCode;
@@ -231,6 +245,17 @@ export async function middleware(request: NextRequest) {
 
   const cacheIdCookie = request.cookies.get('_medusa_cache_id');
   const cacheId = cacheIdCookie?.value || crypto.randomUUID();
+
+  if (looksLikeLocale && !SUPPORTED_LOCALES.has(urlSegment.toLowerCase())) {
+    const restPath = pathnameWithoutLocale === '/' ? '' : pathnameWithoutLocale;
+    const queryString = request.nextUrl.search ? request.nextUrl.search : '';
+    const redirectUrl = `${request.nextUrl.origin}/en${restPath}${queryString}`;
+    const redirectResponse = NextResponse.redirect(redirectUrl, 307);
+    if (isSensitiveAuthRoute(decodedPath)) {
+      applySensitiveHeaders(redirectResponse);
+    }
+    return redirectResponse;
+  }
 
   if (looksLikeLocale && cacheIdCookie) {
     const response = NextResponse.next();

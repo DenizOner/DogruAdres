@@ -4,6 +4,8 @@ import { HttpTypes } from "@medusajs/types"
 import { CartDropdown, MobileNavbar, Navbar } from "@/components/cells"
 import { UserDropdown } from "@/components/cells/UserDropdown/UserDropdown"
 import CountrySelector from "@/components/molecules/CountrySelector/CountrySelector"
+import { LocaleSelector } from "@/components/molecules/LocaleSelector/LocaleSelector"
+import { ThemeSelector } from "@/components/molecules/ThemeSelector/ThemeSelector"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 import { listCategories } from "@/lib/data/categories"
 import { listRegions } from "@/lib/data/regions"
@@ -80,6 +82,8 @@ export const Header = async ({}: { locale: string }) => {
 
         {/* Sağ Alan: Ülke Seçici ve Kullanıcı Aksiyonları */}
         <div className="flex items-center justify-end gap-3" data-testid="header-actions">
+          <ThemeSelector />
+          <LocaleSelector />
           <CountrySelector regions={regions} />
           {isLoggedIn ? (
             <>

@@ -25,7 +25,7 @@ export const htmlAuth: string = `
         <label>Soyad<input name="last_name" autocomplete="family-name" maxlength="50" required placeholder="Soyadınız"></label>
         <label>E-posta<input name="email" type="email" autocomplete="email" maxlength="254" required placeholder="ornek@sirketiniz.com"></label>
         <label>Cep telefonu (zorunlu)<input name="mobile_phone" type="tel" autocomplete="tel" inputmode="tel" pattern="[+]?[0-9]{6,20}" minlength="6" maxlength="21" required placeholder="+905xxxxxxxxx"></label>
-        <label>Parola <span style="font-weight:400;color:var(--da-ink-muted)">(en az 12 karakter)</span><input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+        <label>Parola <span style="font-weight:400;color:var(--da-ink-muted)">(en az 8 karakter)</span><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required></label>
         <button type="submit" class="da-btn-primary" style="width:100%;font-size:.9375rem">Kişi hesabı oluştur</button>
       </form>
       <p id="register-status" role="status" aria-live="polite" style="margin-top:.75rem;font-size:.8125rem;min-height:1.25rem"></p>

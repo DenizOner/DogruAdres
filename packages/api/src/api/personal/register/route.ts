@@ -4,6 +4,7 @@ import { z } from "@medusajs/framework/zod"
 import { createCustomerAccountWorkflow } from "@medusajs/medusa/core-flows"
 import { access, enabled, trustedOrigin, visitorRateAddress } from "../security"
 import { digest } from "../../../modules/dogruadres-access/identity-session"
+import { isStrongPassword } from "./password-policy"
 
 export const AUTHENTICATE = false
 
@@ -13,7 +14,7 @@ const form = z.object({
   first_name:z.string().trim().min(1).max(50),
   last_name:z.string().trim().min(1).max(50),
   email:z.string().trim().email().max(254),
-  password:z.string().min(12).max(128),
+  password:z.string().min(8).max(128).refine(isStrongPassword),
   mobile_phone:z.string().regex(/^\+?[0-9]{6,20}$/),
 }).strict()
 
