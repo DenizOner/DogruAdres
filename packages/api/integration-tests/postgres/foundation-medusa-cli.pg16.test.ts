@@ -4,7 +4,7 @@
  * Runs once; existing MikroORM ledger tests cover late-add and replay.
  */
 import assert from "node:assert/strict"
-import { verifyB22OwnedSellerConstraints } from "./b22-ownership.pg16.test"
+import { verifyB22OwnedSellerConstraints } from "./ownership.pg16.test"
 import { createHash, randomBytes } from "node:crypto"
 import { Migration20261106090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261106090000"
 import { spawnSync } from "node:child_process"
@@ -362,12 +362,12 @@ async function run(){
         function invoke(file:string,env:NodeJS.ProcessEnv,direct=false){
           // The main B22 child now observes the genuine 120s Redis native
           // Cart lease; do not let the older 210s watchdog truncate the proof.
-          const timeoutMs=file.includes("b22-store-ui.exec.ts")&&
+          const timeoutMs=file.includes("store-ui.exec.ts")&&
             env.B22_UI_PREPARE!=="true"&&env.B22_ADMIN_SMTP!=="true"
-            ?720000:file.includes("b22-audit-worker.exec.ts")?360000:210000
+            ?720000:file.includes("audit-worker.exec.ts")?360000:210000
           const child=spawnSync(process.execPath,direct?[file]:["run","medusa","exec",file],{
-            cwd:process.cwd(),env,encoding:"utf8",timeout:file.includes('b22-audit-worker.exec.ts')?360000:
-              file.includes('b22-store-ui.exec.ts')?720000:210000,
+            cwd:process.cwd(),env,encoding:"utf8",timeout:file.includes('audit-worker.exec.ts')?360000:
+              file.includes('store-ui.exec.ts')?720000:210000,
             maxBuffer:3*1024*1024})
           if(task.B22_SMTP_CANARY)assert.ok(!String(child.stdout??"").concat(String(child.stderr??"")).includes(task.B22_SMTP_CANARY),"SMTP canary leaked to child logs")
           const valid=String(child.stdout??"").split("\n")
@@ -425,7 +425,7 @@ async function run(){
               try{
                 const item=JSON.parse(line.slice(line.indexOf("{")))
                 const frame=Array.isArray(item.stack)?item.stack.find((f:any)=>
-                  typeof f?.fileName==="string"&&f.fileName.endsWith("/b22-store-ui.exec.ts")):null
+                  typeof f?.fileName==="string"&&f.fileName.endsWith("/store-ui.exec.ts")):null
                 if(Number.isSafeInteger(frame?.lineNumber)&&frame.lineNumber>0){
                   b22SourceLine=String(frame.lineNumber);break
                 }
@@ -441,7 +441,7 @@ async function run(){
           process.stdout.write(valid+"\n")
           return valid
         }
-        const script="./integration-tests/postgres/b22-store-ui.exec.ts"
+        const script="./integration-tests/postgres/store-ui.exec.ts"
         assert.ok(invoke(script,{...task,B22_UI_PREPARE:"true"}).includes("PASS B22 test fixture:"))
         assert.ok(invoke("./integration-tests/postgres/b06-activation.pg16.ts",task,true).includes("PASS B06 disposable native activation"))
         const result=invoke(script,{...task,DOGRUADRES_MFA_RUNTIME_ENABLED:"true",
@@ -687,7 +687,7 @@ async function run(){
 
         // Run native Access/Index/crash test only after Chrome is finished,
         // using the same disposable database and installed Medusa modules.
-        const audit=invoke("./integration-tests/postgres/b22-audit-worker.exec.ts",
+        const audit=invoke("./integration-tests/postgres/audit-worker.exec.ts",
           {...task,DOGRUADRES_MFA_RUNTIME_ENABLED:"true",
             DOGRUADRES_MFA_SETTINGS_ENABLED:"true",
             DOGRUADRES_MFA_ENROLLMENT_ENABLED:"true"})
@@ -921,7 +921,7 @@ async function run(){
         // domain attestation and physical schema tests. NEVER inserts a
         // verified secondary Member binding or an approved Store assignment.
         const negative=spawnSync(process.execPath,["run","medusa","exec",
-          "./integration-tests/postgres/b22-native-denial.exec.ts"],{
+          "./integration-tests/postgres/native-denial.exec.ts"],{
           cwd:process.cwd(),env:nativeEnv,encoding:"utf8",timeout:120000,maxBuffer:2*1024*1024,
         })
         const marker="PASS B22 native HTTP negative: real personal password session, native SellerMember without verified Member binding denied"

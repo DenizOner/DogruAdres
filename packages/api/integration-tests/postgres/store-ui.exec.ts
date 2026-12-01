@@ -23,19 +23,19 @@ import {requireOrganizationAccess} from "../../src/api/dogruadres/authorization"
 import {completeCartWithSplitOrdersWorkflow,approveSellerWorkflow,suspendSellerWorkflow,unsuspendSellerWorkflow,createProductsWorkflow,createOffersWorkflow,createSellerCustomerGroupsWorkflow,createSellerPriceListsWorkflow,linkSellerRegionsWorkflow} from "@mercurjs/core/workflows"
 import {createShippingProfilesWorkflow,addToCartWorkflow,createApiKeysWorkflow,linkSalesChannelsToApiKeyWorkflow,createRegionsWorkflow,updateRegionsWorkflow,createPaymentCollectionForCartWorkflow,createPaymentSessionsWorkflow,capturePaymentWorkflow} from "@medusajs/medusa/core-flows"
 import {B06Chrome} from "./b06-ui-browser"
-import {verifyB22MultiOrgStaleStoreResponse} from "./b22-multiorg-stale-store-response.accept"
-import {verifyB22TransferredRecovery,verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./b22-store-name-transfer.accept"
-import {verifyB22ScheduledSellerWindow} from "./b22-scheduled-seller-window.accept"
-import {verifyRepeatedApprovedStoreRenameHistory} from "./b22-repeated-rename-history.accept"
-import {prepareRenameBeforeStoreReactivation,verifyReactivationClaimFreezesRenames} from "./b22-reactivation-rename-claim.accept"
+import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
+import {verifyB22TransferredRecovery,verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
+import {verifyB22ScheduledSellerWindow} from "./scheduled-seller-window.accept"
+import {verifyRepeatedApprovedStoreRenameHistory} from "./repeated-rename-history.accept"
+import {prepareRenameBeforeStoreReactivation,verifyReactivationClaimFreezesRenames} from "./reactivation-rename-claim.accept"
 import {verifyB22PlatformClosingAppeal,
   verifyB22PlatformClosingSecondStageRequest,
   verifyB22RealOrderedSellerDay31WithGrant,
-  verifyB22IndependentStaffClosingDecision} from "./b22-platform-closing-appeal.accept"
-import {verifyTwoIndependentStaffNameRightRace} from "./b22-store-name-transfer-staff-race.accept"
-import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./b22-order-history.accept"
-import {verifyB22NativeOwnerMailRetry} from "./b22-native-owner-mail-retry.accept"
-import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingNotice} from "./b22-native-member-private-notice.accept"
+  verifyB22IndependentStaffClosingDecision} from "./platform-closing-appeal.accept"
+import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staff-race.accept"
+import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
+import {verifyB22NativeOwnerMailRetry} from "./native-owner-mail-retry.accept"
+import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingNotice} from "./native-member-private-notice.accept"
 import {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard"
 import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
@@ -67,12 +67,12 @@ import {
   verifyReasonedStoreRejectionDuringPause,
   verifyConcurrentCrossOrganizationStoreNames,
   verifyInvisibleStoreNameRejection
-} from "./b22-store-draft-lifecycle.accept"
+} from "./store-draft-lifecycle.accept"
 
 import {
   verifyOwnerClosingBrowser,
   verifyOwnerTemporaryPauseBrowser
-} from "./b22-store-closing-lifecycle.accept"
+} from "./store-closing-lifecycle.accept"
 
 import {
   verifyPanelCspModes,
@@ -81,7 +81,7 @@ import {
   verifyOwnerMembershipManagePolicy,
   verifyOwnerAuditTimelinePolicy,
   verifyNativeOrganizationReadPolicy
-} from "./b22-store-security-policies.accept"
+} from "./store-security-policies.accept"
 
 import {
   verifyOwnerRenameTargetRefresh,
@@ -93,7 +93,7 @@ import {
   verifyStaffReopensSuspendedStore,
   verifyOwnerWithdrawPendingStoreRename,
   verifyRealNextStorefrontRenameUrls
-} from "./b22-store-rename-lifecycle.accept"
+} from "./store-rename-lifecycle.accept"
 
 import {
   verifyB22NativeSellerOrderAttribution,
@@ -101,7 +101,7 @@ import {
   verifyB22ConcurrentOwnerOrganizationStores,
   runB22NativeRedisCartCrashRecovery,
   restoreStorePriceGroupOwnerBrowser
-} from "./b22-store-commerce-multiorg.accept"
+} from "./store-commerce-multiorg.accept"
 
 
 export default async function({container}:any){
@@ -5405,7 +5405,7 @@ export default async function({container}:any){
     // Never terminate a host process, protected worker or Cart transaction.
     const abandonedKey="b22-pg-process-exit:"+rand
     const exitedProvider=spawnSync("bun",[
-      "run","medusa","exec","./integration-tests/postgres/b22-store-ui.exec.ts"
+      "run","medusa","exec","./integration-tests/postgres/store-ui.exec.ts"
     ],{
       cwd:process.cwd(),env:{...process.env,B22_ABRUPT_LOCK_TEST_KEY:abandonedKey},
       encoding:"utf8",timeout:45000,maxBuffer:1024*1024,stdio:["ignore","pipe","pipe"]
@@ -5448,7 +5448,7 @@ export default async function({container}:any){
       LOCKING_REDIS_URL:"redis://127.0.0.1:6379",
       B22_REDIS_PROBE_KEY:redisKey,
     }
-    const cmd=["run","medusa","exec","./integration-tests/postgres/b22-store-ui.exec.ts"]
+    const cmd=["run","medusa","exec","./integration-tests/postgres/store-ui.exec.ts"]
     const firstRedis=spawnSync("bun",cmd,{
       cwd:process.cwd(),env:{...redisEnv,B22_REDIS_PROBE_MODE:"crash"},
       encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:45000,maxBuffer:1024*1024
@@ -5549,7 +5549,7 @@ export default async function({container}:any){
       // medusa exec may run under Node even when the CI parent is Bun.
       // Use the existing installed Bun CLI explicitly for its `run` command.
       const secondary=spawn("bun",[
-        "run","medusa","exec","./integration-tests/postgres/b22-store-ui.exec.ts"
+        "run","medusa","exec","./integration-tests/postgres/store-ui.exec.ts"
       ],{
         cwd:process.cwd(),
         env:{...process.env,B22_SECOND_PROCESS_CART_ID:concurrentCart.id},
