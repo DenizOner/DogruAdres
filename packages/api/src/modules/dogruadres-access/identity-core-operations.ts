@@ -1,0 +1,529 @@
+import { randomUUID } from "node:crypto"
+import { MedusaError } from "@medusajs/framework/utils"
+import type { Context } from "@medusajs/framework/types"
+import {
+  IdentitySessions,
+  securitySql,
+  isCurrentProtectedOwner,
+  type BrowserMfaPurpose,
+  IdentityAccessDenied,
+  mfaRuntimeEnforced,
+} from "./identity-session"
+import { MfaPersistence } from "./mfa-persistence"
+import { resolveMfaPolicy } from "./mfa-policy"
+import { organizationActionAllowed } from "./role-action-policy"
+import {
+  readOrganizationApplicationReviewPreview,
+  TaxCertificateReviewUnavailable,
+  reviewOrganizationApplication,
+  type ReviewApplicationPayload,
+} from "./organization-application"
+import {
+  DOGRUADRES_AUDIT_MODULE,
+  type ActorReference,
+  type FoundationAuditInput,
+} from "./service"
+
+export class IdentityCoreOperations {
+  constructor(private svc: any) {}
+
+  async persistAuditEventsWithOutbox(input: FoundationAuditInput[], sharedContext: Context) {
+    if (!sharedContext.transactionManager || !input.length || input.some(event => event.module !== DOGRUADRES_AUDIT_MODULE)) {
+      throw new Error("Foundation audit/outbox persistence requires an active transaction and Foundation events")
+    }
+    const events = await this.svc.createAuditEvents(input, sharedContext)
+    if (events.length !== input.length || new Set(events.map((event: any) => event.id)).size !== input.length) {
+      throw new Error("Canonical audit cardinality mismatch")
+    }
+    const outbox = await this.svc.createAuditOutboxes(events.map((event: any) => {
+      if (!event.id || event.module !== DOGRUADRES_AUDIT_MODULE) throw new Error("Invalid canonical Foundation audit identity")
+      return {
+        source_audit_event_id: event.id,
+        source_module: DOGRUADRES_AUDIT_MODULE,
+        envelope_version: 1,
+        status: "pending" as const,
+        envelope: {
+          version: 1,
+          source_module: DOGRUADRES_AUDIT_MODULE,
+          source_audit_event_id: event.id,
+          organization_id: event.organization_id ?? null,
+          actor: {
+            person_id: event.actor_person_id,
+            type: event.actor_type,
+            id: event.actor_id,
+            role_context: event.role_context ?? null,
+          },
+          action: event.action,
+          resource: event.resource,
+          target_id: event.target_id ?? null,
+          occurred_at: new Date(event.occurred_at).toISOString(),
+        },
+      }
+    }), sharedContext)
+    const sourceIds = new Set(events.map((event: any) => event.id))
+    if (
+      outbox.length !== events.length ||
+      new Set(outbox.map((row: any) => row.source_audit_event_id)).size !== events.length ||
+      outbox.some((row: any) => row.source_module !== DOGRUADRES_AUDIT_MODULE || !sourceIds.has(row.source_audit_event_id))
+    ) {
+      throw new Error("Foundation audit/outbox cardinality mismatch")
+    }
+    return events
+  }
+
+  async personalActorLinks(token: string, context: Context = {}) {
+    const sql = securitySql(context.transactionManager)
+    const s = await new IdentitySessions(sql).current(token)
+    if (!s) return null
+    return sql.execute(`select b.id,b.actor_type,b.actor_id,b.revoked_at,
+      exists(select 1 from da_login_binding l
+        where l.person_id=b.person_id and l.auth_identity_id=b.auth_identity_id
+          and l.actor_type=b.actor_type and l.actor_id=b.actor_id
+          and l.verified_at is not null and l.revoked_at is null) as is_primary
+      from da_verified_actor_binding b where b.person_id=?
+      order by b.verified_at`, [s.person_id])
+  }
+
+  async personalMemberships(token: string, org: string, context: Context = {}) {
+    const db = securitySql(context.transactionManager)
+    const decision = await new IdentitySessions(db).organizations(token, org)
+    if (
+      !decision ||
+      decision.organizations.length !== 1 ||
+      !organizationActionAllowed(
+        decision.organizations[0].role,
+        "membership.list",
+        decision.organizations[0].role === "owner" &&
+          await isCurrentProtectedOwner(db, decision.person_id, org),
+        false
+      )
+    ) {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+    }
+    return this.svc.listMemberships(
+      { organization_id: org, status: "active" },
+      { select: ["id", "person_id", "role", "status", "protected_owner"] },
+      context
+    )
+  }
+
+  async personalRevokeMembership(token: string, org: string, membership: string, context: Context = {}) {
+    const sql = securitySql(context.transactionManager)
+    await sql.execute(`select pg_advisory_xact_lock(hashtext('dogruadres-owner-change'),hashtext(?))`, [org])
+    const sessions = new IdentitySessions(sql)
+    const identity = await sessions.current(token, true)
+    const decision = identity ? await sessions.organizations(token, org) : null
+    if (
+      !identity ||
+      !decision ||
+      decision.organizations.length !== 1 ||
+      !organizationActionAllowed(
+        decision.organizations[0].role,
+        "membership.manage",
+        decision.organizations[0].role === "owner" &&
+          await isCurrentProtectedOwner(sql, identity.person_id, org),
+        false
+      )
+    ) {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+    }
+    const result = await this.svc.changeMembership({
+      organization_id: org,
+      membership_id: membership,
+      actor_person_id: identity.person_id,
+      actor_type: identity.actor_type,
+      actor_id: identity.actor_id,
+      status: "revoked",
+    }, context)
+    return { id: result.id, status: result.status }
+  }
+
+  async personalChangeMembershipRole(token: string, org: string, membership: string, role: "member" | "admin", context: Context = {}) {
+    if (role === "admin") throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+    if (role !== "member") throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid role")
+    const sql = securitySql(context.transactionManager)
+    await sql.execute(`select pg_advisory_xact_lock(hashtext('dogruadres-owner-change'),hashtext(?))`, [org])
+    const sessions = new IdentitySessions(sql)
+    const identity = await sessions.current(token, true)
+    const decision = identity ? await sessions.organizations(token, org) : null
+    if (
+      !identity ||
+      !decision ||
+      decision.organizations.length !== 1 ||
+      !organizationActionAllowed(
+        decision.organizations[0].role,
+        "membership.manage",
+        decision.organizations[0].role === "owner" &&
+          await isCurrentProtectedOwner(sql, identity.person_id, org),
+        false
+      )
+    ) {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+    }
+    const target = await this.svc.getMembershipInOrganization(membership, org, context)
+    if (!target) throw new MedusaError(MedusaError.Types.NOT_FOUND, "Membership not found in the selected Organization")
+    if (target.protected_owner || target.role === "owner") {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Protected Owner cannot be changed through ordinary role controls")
+    }
+    const result = await this.svc.changeMembership({
+      organization_id: org,
+      membership_id: membership,
+      actor_person_id: identity.person_id,
+      actor_type: identity.actor_type,
+      actor_id: identity.actor_id,
+      role,
+    }, context)
+    return { id: result.id, role: result.role, status: result.status }
+  }
+
+  async personalManageProtectedOwner(
+    token: string,
+    org: string,
+    membership: string,
+    role: "owner" | "admin",
+    context: Context = {}
+  ) {
+    if (role !== "owner" && role !== "admin") {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid Owner operation")
+    }
+    const sql = securitySql(context.transactionManager)
+    await sql.execute(`select pg_advisory_xact_lock(hashtext('dogruadres-owner-change'),hashtext(?))`, [org])
+    const sessions = new IdentitySessions(sql)
+    const identity = await sessions.current(token, true)
+    const decision = identity ? await sessions.organizations(token, org) : null
+    if (
+      !identity ||
+      decision?.organizations[0]?.role !== "owner" ||
+      !organizationActionAllowed("owner", "membership.manage", await isCurrentProtectedOwner(sql, identity.person_id, org), false)
+    ) {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+    }
+    if (role === "admin") {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Protected Owner reduction requires the approved safety workflow")
+    }
+    const target = await this.svc.getMembershipInOrganization(membership, org, context)
+    if (!target) {
+      throw new MedusaError(MedusaError.Types.NOT_FOUND, "Membership not found in the selected Organization")
+    }
+    if (target.status !== "active" || target.protected_owner || target.role === "owner") {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Owner operation denied")
+    }
+    const result = await this.svc.changeMembership({
+      organization_id: org,
+      membership_id: membership,
+      actor_person_id: identity.person_id,
+      actor_type: identity.actor_type,
+      actor_id: identity.actor_id,
+      role,
+    }, context)
+    return { id: result.id, role: result.role, status: result.status, protected_owner: result.protected_owner }
+  }
+
+  async personalLoginAttempt(subjectHash: string, addressHash: string, context: Context = {}) {
+    const sql = securitySql(context.transactionManager)
+    for (const [bucket, maximum] of [["subject:" + subjectHash, 10], ["address:" + addressHash, 60]] as const) {
+      const [row] = await sql.execute(
+        `insert into da_login_attempt(bucket,minute,attempts)
+        values (?,floor(extract(epoch from clock_timestamp())/60),1)
+        on conflict(bucket,minute) do update set attempts=da_login_attempt.attempts+1 returning attempts`,
+        [bucket]
+      )
+      if (!row || row.attempts > maximum) return false
+    }
+    return true
+  }
+
+  async personalMfaRuntimeActivation(context: Context = {}) {
+    const sql = securitySql(context.transactionManager)
+    const rows = await sql.execute(`select
+      coalesce(to_jsonb(q)->>'mfa_activated','false') as mfa_activated
+      from da_session_policy q where q.id='current' for share`)
+    if (rows.length !== 1 || !["true", "false"].includes(rows[0].mfa_activated)) {
+      throw new IdentityAccessDenied()
+    }
+    return rows[0].mfa_activated === "true"
+  }
+
+  async personalLoginMfaDecision(
+    authIdentityId: string,
+    nativeFactorState: "enabled" | "pending" | "not_enrolled",
+    context: Context = {}
+  ) {
+    if (!mfaRuntimeEnforced()) throw new IdentityAccessDenied()
+    const sql = securitySql(context.transactionManager)
+    const bindings = await sql.execute(
+      `select b.person_id from da_login_binding b
+      join da_person p on p.id=b.person_id and p.disabled_at is null and p.deleted_at is null
+      join da_actor_mapping a on a.person_id=p.id and a.actor_type=b.actor_type
+        and a.actor_id=b.actor_id and a.deleted_at is null
+      where b.auth_identity_id=? and b.revoked_at is null and b.verified_at is not null`,
+      [authIdentityId]
+    )
+    if (bindings.length !== 1) throw new IdentityAccessDenied()
+    const persistence = new MfaPersistence(sql)
+    const [policy, personal] = await Promise.all([
+      persistence.readPlatformPolicy(),
+      persistence.readPersonPreference(bindings[0].person_id),
+    ])
+    if (!["enabled", "pending", "not_enrolled"].includes(nativeFactorState)) {
+      throw new IdentityAccessDenied()
+    }
+    const decision = resolveMfaPolicy(policy.platform_mode, personal.user_enabled, nativeFactorState === "enabled")
+    if (nativeFactorState === "enabled") throw new IdentityAccessDenied()
+    if (nativeFactorState === "pending" && policy.platform_mode === "disabled") {
+      throw new IdentityAccessDenied()
+    }
+    return {
+      purpose: (nativeFactorState === "pending" || decision.required ? "mfa_enroll" : "full") as BrowserMfaPurpose,
+      expectedRevision: { platform: policy.version, person: personal.version },
+    }
+  }
+
+  async personalEnrollmentMfaSettings(token: string, context: Context = {}) {
+    const sql = securitySql(context.transactionManager)
+    const s = await new IdentitySessions(sql).enrollment(token)
+    if (!s) return null
+    const store = new MfaPersistence(sql)
+    return {
+      platform: await store.readPlatformPolicy(),
+      personal: await store.readPersonPreference(s.person_id),
+    }
+  }
+
+  async personalReviewOrganizationApplication(
+    token: string,
+    input: ReviewApplicationPayload,
+    context: Context = {}
+  ) {
+    const sql = securitySql(context.transactionManager)
+    return reviewOrganizationApplication(sql, token, input, async (request) => {
+      const preview = await readOrganizationApplicationReviewPreview(sql, token, request.applicationId)
+      if (!preview?.content?.length) throw new TaxCertificateReviewUnavailable()
+
+      const candidates = await sql.execute(
+        `select actor_type,actor_id
+        from da_login_binding where person_id=?
+        and verified_at is not null and revoked_at is null for share`,
+        [request.applicantPersonId]
+      )
+      if (candidates.length !== 1) throw new IdentityAccessDenied()
+      const ownerActor: ActorReference = {
+        actor_type: candidates[0].actor_type,
+        actor_id: candidates[0].actor_id,
+      }
+      const verified = await this.svc.verifyProvisionOwnerActors_(sql, [ownerActor])
+      if (verified.size !== 1 || !verified.has(request.applicantPersonId)) {
+        throw new IdentityAccessDenied()
+      }
+
+      const result = await this.svc.provisionOrganization({
+        name: request.legalName,
+        initial_owners: [ownerActor],
+        provisioned_by: {
+          actor_type: request.reviewerActorType,
+          actor_id: request.reviewerActorId,
+        },
+        staff_grant_id: request.reviewerGrantId,
+        staff_task: "organization.review",
+      }, context)
+      const manager = context.transactionManager
+      if (!manager || typeof manager !== "object" || !("flush" in manager) || typeof manager.flush !== "function") {
+        throw new Error("Foundation transaction manager unavailable")
+      }
+      await manager.flush()
+      const updated = await sql.execute(
+        `update da_organization
+        set tax_identifier=?,updated_at=clock_timestamp()
+        where id=? and tax_identifier is null returning id`,
+        [request.taxIdentifier, result.organization.id]
+      )
+      if (updated.length !== 1) throw new IdentityAccessDenied()
+
+      await sql.execute(
+        `insert into da_security_outbox(id,audit_event_id,created_at)
+        select 'security_'||id,id,clock_timestamp() from da_audit_event
+        where organization_id=? and action in
+        ('organization.provisioned','organization.owner_assigned')
+        on conflict(audit_event_id) do nothing`,
+        [result.organization.id]
+      )
+      return { organizationId: result.organization.id }
+    })
+  }
+
+  async personalRegisterCustomer(
+    authIdentityId: string,
+    customerId: string,
+    mobile: string,
+    displayName: string,
+    context: Context = {}
+  ) {
+    if (
+      !/^authid_[A-Za-z0-9_-]+$/.test(authIdentityId) ||
+      !/^cus_[A-Za-z0-9_-]+$/.test(customerId) ||
+      !/^\+?[0-9]{6,20}$/.test(mobile) ||
+      typeof displayName !== "string" ||
+      displayName.length > 101
+    ) {
+      throw new IdentityAccessDenied()
+    }
+    const sql = securitySql(context.transactionManager)
+    await sql.execute(`select pg_advisory_xact_lock(hashtext('da-person-signup'),hashtext(?))`, [authIdentityId])
+    const bindings = await sql.execute(
+      `select person_id,actor_type,actor_id,revoked_at
+      from da_login_binding where auth_identity_id=? for update`,
+      [authIdentityId]
+    )
+    const links = await this.svc.listActorMappings({ actor_type: "customer", actor_id: customerId }, { take: 2 }, context)
+    if (bindings.length || links.length) {
+      if (
+        bindings.length === 1 &&
+        links.length === 1 &&
+        bindings[0].revoked_at === null &&
+        bindings[0].actor_type === "customer" &&
+        bindings[0].actor_id === customerId &&
+        bindings[0].person_id === links[0].person_id
+      ) {
+        const existing = await sql.execute(
+          `select mobile_phone from da_person
+          where id=? and disabled_at is null and deleted_at is null for update`,
+          [bindings[0].person_id]
+        )
+        if (
+          existing.length === 1 &&
+          typeof existing[0].mobile_phone === "string" &&
+          /^\+?[0-9]{6,20}$/.test(existing[0].mobile_phone)
+        ) {
+          const proofs = await sql.execute(
+            `select person_id,auth_identity_id,actor_id,revoked_at
+            from da_verified_actor_binding where person_id=? and actor_type='customer'
+            for update`,
+            [bindings[0].person_id]
+          )
+          if (
+            proofs.length === 1 &&
+            proofs[0].person_id === bindings[0].person_id &&
+            proofs[0].auth_identity_id === authIdentityId &&
+            proofs[0].actor_id === customerId &&
+            proofs[0].revoked_at === null
+          ) {
+            return { created: false as const }
+          }
+        }
+      }
+      throw new IdentityAccessDenied()
+    }
+    const [person] = await this.svc.createPeople([{
+      display_name: displayName,
+      mobile_phone: mobile,
+      mobile_version: 1,
+    }], context)
+    if (!person?.id) throw new IdentityAccessDenied()
+    await this.svc.createActorMappings([{
+      actor_type: "customer",
+      actor_id: customerId,
+      person_id: person.id,
+      created_by_actor_type: "customer",
+      created_by_actor_id: customerId,
+    }], context)
+    const manager = context.transactionManager
+    if (!manager || typeof manager !== "object" || !("flush" in manager) || typeof manager.flush !== "function") {
+      throw new Error("Foundation transaction manager unavailable")
+    }
+    await manager.flush()
+    await sql.execute(
+      `insert into da_login_binding
+      (auth_identity_id,person_id,actor_type,actor_id,verified_at)
+      values (?,?,'customer',?,clock_timestamp())`,
+      [authIdentityId, person.id, customerId]
+    )
+    await sql.execute(
+      `insert into da_verified_actor_binding
+      (id,person_id,auth_identity_id,actor_type,actor_id,verified_at,proof_reference)
+      values (?,?,?,'customer',?,clock_timestamp(),'primary-emailpass-registration')`,
+      ["dabind_" + randomUUID(), person.id, authIdentityId, customerId]
+    )
+    await this.svc.persistAuditEventsWithOutbox_([{
+      actor_person_id: person.id,
+      actor_type: "customer",
+      actor_id: customerId,
+      action: "person.registered",
+      module: DOGRUADRES_AUDIT_MODULE,
+      resource: "person-contact",
+      target_id: person.id,
+      new_values: { contact_recorded: true, email_verification_claimed: false },
+      occurred_at: new Date(),
+    }], context)
+    return { created: true as const }
+  }
+
+  async personalMobile(token: string, context: Context = {}) {
+    const db = securitySql(context.transactionManager)
+    const session = await new IdentitySessions(db).current(token, false, false)
+    if (!session) return null
+    const rows = await db.execute(
+      `select mobile_phone,mobile_version from da_person
+      where id=? and disabled_at is null and deleted_at is null`,
+      [session.person_id]
+    )
+    if (rows.length !== 1 || !Number.isSafeInteger(rows[0].mobile_version)) {
+      throw new IdentityAccessDenied()
+    }
+    return {
+      mobile_phone: rows[0].mobile_phone as string | null,
+      version: rows[0].mobile_version as number,
+    }
+  }
+
+  async personalSaveMobile(token: string, mobile: string, expectedVersion: number, context: Context = {}) {
+    if (
+      typeof mobile !== "string" ||
+      mobile.length < 6 ||
+      mobile.length > 20 ||
+      !/^[+]?[0-9]+$/.test(mobile) ||
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 0 ||
+      expectedVersion > 2147483646
+    ) {
+      throw new IdentityAccessDenied()
+    }
+    const db = securitySql(context.transactionManager)
+    const session = await new IdentitySessions(db).currentForPersonWrite(token)
+    if (!session) return null
+    const rows = await db.execute(
+      `select mobile_phone,mobile_version from da_person
+      where id=? and disabled_at is null and deleted_at is null for update`,
+      [session.person_id]
+    )
+    if (rows.length !== 1 || !Number.isSafeInteger(rows[0].mobile_version)) {
+      throw new IdentityAccessDenied()
+    }
+    if (rows[0].mobile_version !== expectedVersion) return { conflict: true as const }
+    if (rows[0].mobile_phone === mobile) {
+      return { mobile_phone: mobile, version: expectedVersion }
+    }
+    const changed = await db.execute(
+      `update da_person set mobile_phone=?,
+      mobile_version=mobile_version+1,updated_at=clock_timestamp()
+      where id=? and disabled_at is null and deleted_at is null and mobile_version=?
+      returning mobile_phone,mobile_version`,
+      [mobile, session.person_id, expectedVersion]
+    )
+    if (changed.length !== 1) throw new IdentityAccessDenied()
+    await this.svc.persistAuditEventsWithOutbox_([{
+      actor_person_id: session.person_id,
+      actor_type: session.actor_type,
+      actor_id: session.actor_id,
+      action: "person.mobile_updated",
+      module: DOGRUADRES_AUDIT_MODULE,
+      resource: "person-contact",
+      target_id: session.person_id,
+      new_values: { contact_recorded: true },
+      occurred_at: new Date(),
+    }], context)
+    return {
+      mobile_phone: changed[0].mobile_phone as string,
+      version: changed[0].mobile_version as number,
+    }
+  }
+}

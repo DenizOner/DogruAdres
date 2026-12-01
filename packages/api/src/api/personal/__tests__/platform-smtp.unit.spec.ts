@@ -310,11 +310,14 @@ describe("Admin SMTP fail-closed loading", () => {
   const { resolve } = require("node:path")
   const { runInNewContext } = require("node:vm")
   const ts = require("typescript")
-  const source = readFileSync(resolve(process.cwd(), "../../apps/admin/src/routes/settings/smtp/page.tsx"), "utf8")
-  const compiled = ts.transpileModule(source, { compilerOptions: {
+  const transpileOpts = { compilerOptions: {
     module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React,
     target: ts.ScriptTarget.ES2022, esModuleInterop: true,
-  } }).outputText
+  } }
+  const source = readFileSync(resolve(process.cwd(), "../../apps/admin/src/routes/settings/smtp/page.tsx"), "utf8")
+  const compiled = ts.transpileModule(source, transpileOpts).outputText
+  const panelSource = readFileSync(resolve(process.cwd(), "../../apps/admin/src/routes/settings/smtp/SmtpTestPanel.tsx"), "utf8")
+  const panelCompiled = ts.transpileModule(panelSource, transpileOpts).outputText
   const settings = {
     enabled: true, host: "smtp.example.invalid", port: 465, security: "ssl",
     username: null, from_email: "sender@example.invalid", from_name: null,
@@ -348,15 +351,19 @@ describe("Admin SMTP fail-closed loading", () => {
     })
     const trDict = JSON.parse(readFileSync(resolve(process.cwd(), "../../apps/admin/src/i18n/tr.json"), "utf8"))
     const translate = (key: string) => key.split(".").reduce((acc: any, k) => acc?.[k], trDict) ?? key
+    const sandboxRequire = (id: string) => {
+      if (id === "react") return react
+      if (id === "@medusajs/ui") return ui
+      if (id === "react-i18next") return { useTranslation: () => ({ t: translate }) }
+      if (id === "./SmtpTestPanel") {
+        const panelMod = { exports: {} as any }
+        runInNewContext(panelCompiled, { module: panelMod, exports: panelMod.exports, require: sandboxRequire })
+        return panelMod.exports
+      }
+      throw Error("Unexpected component dependency")
+    }
     const module = { exports: {} as any }
-    runInNewContext(compiled, { module, exports: module.exports, fetch: fetchMock,
-      require: (id: string) => {
-        if (id === "react") return react
-        if (id === "@medusajs/ui") return ui
-        if (id === "react-i18next") return { useTranslation: () => ({ t: translate }) }
-        throw Error("Unexpected component dependency")
-      },
-    })
+    runInNewContext(compiled, { module, exports: module.exports, fetch: fetchMock, require: sandboxRequire })
     const render = () => { cursor = 0; return module.exports.default() }
     const initial = render()
     const start = () => { cleanup = effect!() }
@@ -365,6 +372,7 @@ describe("Admin SMTP fail-closed loading", () => {
   }
   function nodes(tree: any): any[] {
     if (!tree || typeof tree !== "object") return []
+    if (typeof tree.type === "function") return nodes(tree.type(tree.props))
     return [tree, ...tree.children.flat(Infinity).flatMap(nodes)]
   }
   const response = (status: number, data: any) => ({ status, ok: status === 200, json: async () => data })
