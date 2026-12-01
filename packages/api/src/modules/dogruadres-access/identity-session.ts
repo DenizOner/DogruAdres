@@ -224,9 +224,16 @@ export class IdentitySessions {
 
   async logout(token: string, all: boolean, lock = false) {
     if (lock && all) throw new IdentityAccessDenied()
-    const s = mfaRuntimeEnforced()
-      ? (await this.current(token,false,false)) ?? (await this.enrollment(token))
-      : await this.current(token,false,false)
+    let s: { id: string; person_id: string; actor_type: string; actor_id: string } | null =
+      mfaRuntimeEnforced()
+        ? (await this.current(token,false,false)) ?? (await this.enrollment(token))
+        : await this.current(token,false,false)
+    if (!s && !lock) {
+      const locked = await this.lockState(token)
+      if (locked) {
+        s = { id: digest(token), person_id: locked.person_id, actor_type: locked.actor_type, actor_id: locked.actor_id }
+      }
+    }
     if (!s) return
     if (all) await this.db.execute(`update da_person_security set epoch=epoch+1 where person_id=?`,[s.person_id])
     if (lock) {

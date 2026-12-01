@@ -17,7 +17,8 @@ export function LocaleSelector() {
   const handleChange = (nextLocale: string) => {
     if (nextLocale === currentLocale) return
     const stripped = pathname.replace(/^\/[a-z]{2}(?=\/|$)/i, "")
-    const target = `/${nextLocale}${stripped || ""}`
+    const search = typeof window !== "undefined" ? window.location.search : ""
+    const target = `/${nextLocale}${stripped || ""}${search}`
     router.push(target)
   }
 

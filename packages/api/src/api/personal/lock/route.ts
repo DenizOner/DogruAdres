@@ -91,7 +91,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(202).json({ challenge_required: true, csrf_token: pending.csrf })
   }
   if (state.mfa_expired) {
-    return res.status(401).json({ message: "Additional verification required" })
+    return res.status(401).json({ message: "Session expired; please sign in again", reauth_required: true })
   }
   let unlocked
   try { unlocked = await access(req).unlockPersonalSession(token, result.authIdentity.id) }

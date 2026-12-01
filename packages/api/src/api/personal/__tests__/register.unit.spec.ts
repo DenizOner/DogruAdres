@@ -15,7 +15,7 @@ describe("M0 first-party Person signup with required private mobile",()=>{
   let workflowRun:jest.Mock
   const valid={
     first_name:"Test",last_name:"Kişi",email:"test@example.invalid",
-    password:"strong-password-123",mobile_phone:"+905551234567",
+    password:"Kamyon9!Oto",mobile_phone:"+905551234567",
   }
   beforeEach(()=>{
     jest.clearAllMocks()

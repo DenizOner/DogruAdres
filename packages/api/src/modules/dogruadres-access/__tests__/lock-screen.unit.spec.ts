@@ -111,6 +111,37 @@ describe("lock-screen session state, MFA expiry and idle policy", () => {
     await expect(sessions.unlock(TOKEN, "auth_other")).rejects.toThrow(IdentityAccessDenied)
   })
 
+  it("revokes a locked session when logout(token, false, false) is called", async () => {
+    const now = Date.now()
+    const row = {
+      id: TOKEN_HASH,
+      person_id: "daprs_1",
+      auth_identity_id: "auth_1",
+      actor_type: "customer",
+      actor_id: "cus_1",
+      epoch: 0,
+      current_epoch: 0,
+      status: "locked",
+      display_name: "Deniz Öner",
+      created_at: new Date(now - 3600_000),
+      last_strong_auth_at: new Date(now - 3600_000),
+      mfa_purpose: "full",
+      mfa_platform_version: 1,
+      mfa_person_version: 1,
+      disabled_at: null,
+      now_ms: now,
+    }
+    const execute = jest.fn(async (sql: string) => {
+      if (sql.includes("from da_mfa_policy")) return [{ platform: 1, person: 1, mfa_activated: "true" }]
+      if (sql.includes("from da_browser_session s")) return [row]
+      if (sql.includes("from da_session_policy q")) return [{ ...DEFAULT_SESSION_POLICY, mfa_activated: "true" }]
+      return []
+    })
+    const sessions = new IdentitySessions({ execute })
+    await sessions.logout(TOKEN, false, false)
+    expect(execute.mock.calls.some(([sql]) => sql.includes("set status='revoked' where status in ('active','locked')"))).toBe(true)
+  })
+
   it("requires MFA re-verification when lock duration exceeds absolute MFA lifetime (e.g. 3 days)", async () => {
     const now = Date.now()
     const threeDaysMs = 3 * 24 * 3600 * 1000

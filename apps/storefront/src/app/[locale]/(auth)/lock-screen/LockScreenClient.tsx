@@ -12,7 +12,11 @@ interface LockUserBadge {
 }
 
 function safeReturnTo(raw: string | null): string {
-  if (!raw || !raw.startsWith("/personal") || raw.startsWith("//")) {
+  if (
+    !raw ||
+    /[\\\u0000-\u001f\u007f]/.test(raw) ||
+    !/^\/personal(?:[/?#]|$)/.test(raw)
+  ) {
     return "/personal"
   }
   return raw
@@ -53,8 +57,12 @@ export function LockScreenClient() {
           window.location.replace("/login")
           return
         }
-        const data = (await res.json()) as LockUserBadge
+        const data = (await res.json()) as LockUserBadge & { locked?: boolean }
         if (!active) return
+        if (data.locked === false) {
+          window.location.replace(returnTo)
+          return
+        }
         setUser(data)
         setStage("password")
       } catch {
@@ -105,6 +113,10 @@ export function LockScreenClient() {
         return
       }
 
+      if (response.status === 401 && payload?.reauth_required === true) {
+        window.location.replace("/login")
+        return
+      }
       if (response.status === 429) {
         setErrorMessage("Çok fazla deneme yapıldı. Lütfen bir süre sonra yeniden deneyin.")
       } else if (response.status === 401 || response.status === 403) {
