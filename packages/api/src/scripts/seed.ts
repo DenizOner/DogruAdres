@@ -3,24 +3,9 @@ import { randomBytes } from "node:crypto";
 import {
   ContainerRegistrationKeys,
   Modules,
-  toHandle,
 } from "@medusajs/framework/utils";
-import {
-  AttributeType,
-  ProductStatus,
-  type CreateOfferDTO,
-  type CreateProductDTO,
-} from "@mercurjs/types";
-import {
-  approveSellerWorkflow,
-  createOffersWorkflow,
-  createProductAttributesWorkflow,
-  createProductsWorkflow,
-  createSellerAccountWorkflow,
-  createSellerShippingOptionsWorkflow,
-  createSellerStockLocationsWorkflow,
-  linkSellerRegionsWorkflow,
-} from "@mercurjs/core/workflows";
+import { AttributeType } from "@mercurjs/types";
+import { createProductAttributesWorkflow } from "@mercurjs/core/workflows";
 import {
   createWorkflow,
   transform,
@@ -28,20 +13,17 @@ import {
 } from "@medusajs/framework/workflows-sdk";
 import {
   createApiKeysWorkflow,
-  createLocationFulfillmentSetWorkflow,
   createProductCategoriesWorkflow,
   createRegionsWorkflow,
   createSalesChannelsWorkflow,
-  createServiceZonesWorkflow,
-  createShippingProfilesWorkflow,
   createTaxRegionsWorkflow,
   linkSalesChannelsToApiKeyWorkflow,
-  linkSalesChannelsToStockLocationWorkflow,
   updateStoresStep,
-  updateStoresWorkflow,
 } from "@medusajs/medusa/core-flows";
 
-import { type SeedCatalogItem, seedCatalog, updateStoreCurrencies } from "./seed-catalog.data";
+import { seedCatalog, updateStoreCurrencies } from "./seed-catalog.data";
+import { seedDemoSellers } from "./seed-sellers";
+import { seedProductsAndOffers } from "./seed-offers";
 
 export function assertSafeSeedEnvironment(env: NodeJS.ProcessEnv = process.env): void {
   if (env.NODE_ENV === "production" || env.MEDUSA_ENVIRONMENT === "production") {
@@ -425,540 +407,33 @@ export default async function seedDemoData({ container }: ExecArgs) {
 
   logger.info("Finished seeding global product attributes.");
 
-  const SELLER_PASSWORD = resolveDemoSellerPassword();
-  const SELLER_CONFIGS = [
-    { name: "Sole Society", email: "seller@mercur.dev", first_name: "Demo", last_name: "Seller", city: "İstanbul", country_code: "TR", address_1: "Bağcılar Caddesi 1" },
-    { name: "Kickz Corner", email: "kickz@mercur.dev", first_name: "Kai", last_name: "Corner", city: "Ankara", country_code: "TR", address_1: "Kızılay Meydanı 12" },
-    { name: "Trailhead Outfitters", email: "trailhead@mercur.dev", first_name: "Tara", last_name: "Head", city: "İzmir", country_code: "TR", address_1: "Kordon Bulvarı 3" },
-  ];
-
-  // DiceBear renders a crisp initials avatar per seller name; Picsum returns a
-  // deterministic photo for the same seed, so re-seeding is stable.
-  const sellerLogo = (name: string) =>
-    `https://api.dicebear.com/9.x/initials/svg?seed=${encodeURIComponent(name)}`;
-  const sellerBanner = (name: string) =>
-    `https://picsum.photos/seed/${toHandle(name)}/1200/320`;
-
-  const authModuleService = container.resolve(Modules.AUTH);
-
-  // One marketplace-wide shipping profile shared by every seller's shipping
-  // options and every offer. createOffersWorkflow links each offer's product to
-  // this profile, so the cart-refresh orphan-cleanup keeps per-seller shipping
-  // methods (it matches option profile against the product's profile).
-  let sharedShippingProfileId: string;
-  const { data: existingProfiles } = await query.graph({
-    entity: "shipping_profile",
-    fields: ["id"],
-    filters: { name: "Marketplace Shipping" },
-  });
-  if (existingProfiles[0]) {
-    sharedShippingProfileId = existingProfiles[0].id as string;
-  } else {
-    const {
-      result: [createdProfile],
-    } = await createShippingProfilesWorkflow(container).run({
-      input: { data: [{ name: "Marketplace Shipping", type: "default" }] },
-    });
-    sharedShippingProfileId = createdProfile.id;
-  }
-
-  type SeededSeller = {
-    id: string;
-    name: string;
-    memberId: string;
-    stockLocationId: string;
-    shippingProfileId: string;
-  };
-  const sellers: SeededSeller[] = [];
-
-  for (const [index, sellerConfig] of SELLER_CONFIGS.entries()) {
-    logger.info(`Checking/seeding seller "${sellerConfig.name}"...`);
-
-    const { data: existingSellerList } = await query.graph({
-      entity: "seller",
-      fields: ["id"],
-      filters: { email: sellerConfig.email },
-    });
-
-    let sellerId: string;
-    let memberId: string;
-
-    if (existingSellerList && existingSellerList.length > 0 && existingSellerList[0]?.id) {
-      sellerId = existingSellerList[0].id as string;
-      const { data: members } = await query.graph({
-        entity: "member",
-        fields: ["id"],
-        filters: { email: sellerConfig.email },
-      });
-      memberId = members[0]?.id as string;
-      logger.info(`Seller "${sellerConfig.name}" already exists (${sellerId}), reusing.`);
-    } else {
-      let authIdentityId: string;
-      const registerResponse = await authModuleService.register("emailpass", {
-        body: { email: sellerConfig.email, password: SELLER_PASSWORD },
-      });
-
-      if (registerResponse.success && registerResponse.authIdentity) {
-        authIdentityId = registerResponse.authIdentity.id;
-      } else {
-        const [providerIdentity] =
-          await authModuleService.listProviderIdentities({
-            entity_id: sellerConfig.email,
-            provider: "emailpass",
-          });
-        authIdentityId = providerIdentity.auth_identity_id!;
-      }
-
-      const { result: seller } = await createSellerAccountWorkflow(
-        container
-      ).run({
-        input: {
-          auth_identity_id: authIdentityId,
-          member_email: sellerConfig.email,
-          first_name: sellerConfig.first_name,
-          last_name: sellerConfig.last_name,
-          seller: {
-            name: sellerConfig.name,
-            email: sellerConfig.email,
-            currency_code: "eur",
-            description: `${sellerConfig.name} — a demo marketplace footwear seller.`,
-            logo: sellerLogo(sellerConfig.name),
-            banner: sellerBanner(sellerConfig.name),
-          },
-        },
-      });
-      sellerId = seller.id;
-
-      await approveSellerWorkflow(container).run({
-        input: { seller_id: sellerId },
-      });
-
-      const { data: members } = await query.graph({
-        entity: "member",
-        fields: ["id"],
-        filters: { email: sellerConfig.email },
-      });
-      memberId = members[0].id;
-    }
-
-    // Mercur 2.4.0 scopes seller offers and shipping prices to assigned
-    // regions. This seed operates ONLY on its newly created DEMO sellers.
-    // Never use the demo region as an automatic production-seller backfill.
-    const { data: demoRegionLinks } = await query.graph({
-      entity: "region_seller",
-      fields: ["seller_id", "region_id"],
-      filters: { seller_id: sellerId, region_id: region.id },
-    });
-    if (demoRegionLinks.length > 1 || demoRegionLinks.some(
-      row => row.seller_id !== sellerId || row.region_id !== region.id
-    )) {
-      throw new Error("Demo seller has an inconsistent native region link");
-    }
-    if (!demoRegionLinks.length) {
-      await linkSellerRegionsWorkflow(container).run({
-        input: { add: [{ seller_id: sellerId, region_id: region.id }] },
-      });
-    }
-
-    const { data: existingStockLocations } = await query.graph({
-      entity: "stock_location",
-      fields: ["id", "fulfillment_sets.id"],
-      filters: { name: `${sellerConfig.name} Warehouse` },
-    });
-
-    let stockLocationId: string;
-    let fulfillmentSetId: string | undefined;
-
-    if (existingStockLocations && existingStockLocations.length > 0) {
-      stockLocationId = existingStockLocations[0].id as string;
-      fulfillmentSetId = existingStockLocations[0]?.fulfillment_sets?.[0]?.id;
-    } else {
-      const { result: stockLocations } =
-        await createSellerStockLocationsWorkflow(container).run({
-          input: {
-            seller_id: sellerId,
-            locations: [
-              {
-                name: `${sellerConfig.name} Warehouse`,
-                address: {
-                  city: sellerConfig.city,
-                  country_code: sellerConfig.country_code,
-                  address_1: sellerConfig.address_1,
-                },
-              },
-            ],
-          },
-        });
-      stockLocationId = stockLocations[0].id;
-
-      try {
-        await link.create({
-          [Modules.STOCK_LOCATION]: { stock_location_id: stockLocationId },
-          [Modules.FULFILLMENT]: { fulfillment_provider_id: "manual_manual" },
-        });
-      } catch {
-        // Link may already exist on rerun
-      }
-
-      try {
-        await linkSalesChannelsToStockLocationWorkflow(container).run({
-          input: {
-            id: stockLocationId,
-            add: [defaultSalesChannel[0].id],
-          },
-        });
-      } catch {
-        // Link may already exist on rerun
-      }
-
-      if (index === 0) {
-        await updateStoresWorkflow(container).run({
-          input: {
-            selector: { id: store.id },
-            update: {
-              default_location_id: stockLocationId,
-            },
-          },
-        });
-      }
-
-      await createLocationFulfillmentSetWorkflow(container).run({
-        input: {
-          location_id: stockLocationId,
-          fulfillment_set_data: {
-            name: `${sellerConfig.name} delivery`,
-            type: "shipping",
-          },
-        },
-      });
-
-      const {
-        data: [locationWithSet],
-      } = await query.graph({
-        entity: "stock_location",
-        fields: ["id", "fulfillment_sets.id"],
-        filters: { id: stockLocationId },
-      });
-      fulfillmentSetId = locationWithSet?.fulfillment_sets?.[0]?.id;
-    }
-
-    if (!fulfillmentSetId) {
-      throw new Error(
-        `Fulfillment set was not created for seller "${sellerConfig.name}"`
-      );
-    }
-
-    const { data: existingServiceZones } = await query.graph({
-      entity: "service_zone",
-      fields: ["id"],
-      filters: { fulfillment_set_id: fulfillmentSetId, name: `${sellerConfig.name} Türkiye` },
-    });
-
-    let serviceZoneId: string;
-    if (existingServiceZones && existingServiceZones.length > 0) {
-      serviceZoneId = existingServiceZones[0].id as string;
-    } else {
-      const { result: serviceZones } = await createServiceZonesWorkflow(
-        container
-      ).run({
-        input: {
-          data: [
-            {
-              fulfillment_set_id: fulfillmentSetId,
-              name: `${sellerConfig.name} Türkiye`,
-              geo_zones: countries.map((country_code) => ({
-                country_code,
-                type: "country" as const,
-              })),
-            },
-          ],
-        },
-      });
-      serviceZoneId = serviceZones[0].id;
-    }
-
-    const shippingProfileId = sharedShippingProfileId;
-
-    const { data: existingShippingOptions } = await query.graph({
-      entity: "shipping_option",
-      fields: ["id", "name"],
-      filters: { service_zone_id: serviceZoneId },
-    });
-    const existingOptionNames = new Set((existingShippingOptions || []).map((o: any) => o.name));
-
-    const shippingOptionsToCreate: any[] = [];
-    if (!existingOptionNames.has("Standard Shipping")) {
-      shippingOptionsToCreate.push({
-        name: "Standard Shipping",
-        price_type: "flat",
-        provider_id: "manual_manual",
-        service_zone_id: serviceZoneId,
-        shipping_profile_id: shippingProfileId,
-        type: {
-          label: "Standard",
-          description: "Ship in 2-3 days.",
-          code: "standard",
-        },
-        prices: [
-          { currency_code: "try", amount: 300 },
-          { region_id: region.id, amount: 300 },
-        ],
-        rules: [
-          { attribute: "enabled_in_store", value: "true", operator: "eq" },
-          { attribute: "is_return", value: "false", operator: "eq" },
-        ],
-      });
-    }
-    if (!existingOptionNames.has("Express Shipping")) {
-      shippingOptionsToCreate.push({
-        name: "Express Shipping",
-        price_type: "flat",
-        provider_id: "manual_manual",
-        service_zone_id: serviceZoneId,
-        shipping_profile_id: shippingProfileId,
-        type: {
-          label: "Express",
-          description: "Ship in 24 hours.",
-          code: "express",
-        },
-        prices: [
-          { currency_code: "try", amount: 300 },
-          { region_id: region.id, amount: 300 },
-        ],
-        rules: [
-          { attribute: "enabled_in_store", value: "true", operator: "eq" },
-          { attribute: "is_return", value: "false", operator: "eq" },
-        ],
-      });
-    }
-
-    if (shippingOptionsToCreate.length > 0) {
-      await createSellerShippingOptionsWorkflow(container).run({
-        input: {
-          seller_id: sellerId,
-          shipping_options: shippingOptionsToCreate,
-        },
-      });
-    }
-
-    sellers.push({
-      id: sellerId,
-      name: sellerConfig.name,
-      memberId,
-      stockLocationId,
-      shippingProfileId,
-    });
-    logger.info(`Finished checking/seeding seller "${sellerConfig.name}".`);
-  }
-
-  const primarySeller = sellers[0];
-  logger.info(`Finished seeding ${sellers.length} sellers.`);
-
-  logger.info("Seeding product data...");
-
-  const catalog = seedCatalog;
-
-  const slugify = (value: string) =>
-    value
-      .toLowerCase()
-      .replace(/'/g, "")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/(^-|-$)/g, "");
-
-  const usedHandles = new Set<string>();
-  const uniqueHandle = (title: string) => {
-    const base = slugify(title);
-    let handle = base;
-    let n = 2;
-    while (usedHandles.has(handle)) {
-      handle = `${base}-${n++}`;
-    }
-    usedHandles.add(handle);
-    return handle;
-  };
-
-  const childCursor: Record<string, number> = {};
-  const nextChildId = (parent: string) => {
-    const children = CATEGORY_TREE[parent];
-    const i = (childCursor[parent] ?? 0) % children.length;
-    childCursor[parent] = i + 1;
-    return catByName.get(children[i])!.id;
-  };
-
-  const products: CreateProductDTO[] = catalog.map((item, index) => {
-    const handle = uniqueHandle(item.title);
-    const skuBase = handle.toUpperCase().replace(/-/g, "");
-    const images = item.images.map((url) => ({ url }));
-
-    const color = mapColor(item.colorway);
-    const condition = conditionForIndex(index);
-
-    const attributes = [
-      ...(item.footwear
-        ? [
-            {
-              id: sizeAttr.id,
-              value_ids: FOOTWEAR_SIZES.map((size) =>
-                valueId(sizeAttr, size)
-              ).filter((id): id is string => Boolean(id)),
-            },
-          ]
-        : []),
-      {
-        id: colorAttr.id,
-        value_ids: [valueId(colorAttr, color)].filter(
-          (id): id is string => Boolean(id)
-        ),
-      },
-      {
-        id: conditionAttr.id,
-        value_ids: [valueId(conditionAttr, condition)].filter(
-          (id): id is string => Boolean(id)
-        ),
-      },
-    ];
-
-    const variants = item.footwear
-      ? FOOTWEAR_SIZES.map((size) => ({
-          title: `EU ${size}`,
-          sku: `${skuBase}-EU${size}`,
-          options: { Size: size, Color: color, Condition: condition },
-        }))
-      : [
-          {
-            title: "One Size",
-            sku: `${skuBase}-OS`,
-            options: { Color: color, Condition: condition },
-          },
-        ];
-
-    return {
-      title: item.title,
-      category_ids: [nextChildId(item.category)],
-      description: item.description,
-      handle,
-      weight: item.footwear ? 1200 : 400,
-      status: ProductStatus.PUBLISHED,
-      thumbnail: images[0].url,
-      images,
-      attributes,
-      variants,
-    };
+  const sellers = await seedDemoSellers({
+    container,
+    query,
+    link,
+    logger,
+    region,
+    store,
+    defaultSalesChannel,
+    countries,
+    sellerPassword: resolveDemoSellerPassword(),
   });
 
-  const { data: existingProducts } = await query.graph({
-    entity: "product",
-    fields: ["id", "handle"],
-    filters: {
-      handle: products
-        .map((product) => product.handle)
-        .filter((handle): handle is string => Boolean(handle)),
-    },
+  await seedProductsAndOffers({
+    container,
+    query,
+    logger,
+    sellers,
+    footwearSizes: FOOTWEAR_SIZES,
+    categoryTree: CATEGORY_TREE,
+    catByName,
+    sizeAttr,
+    colorAttr,
+    conditionAttr,
+    valueId,
+    mapColor,
+    conditionForIndex,
   });
-  const existingHandles = new Set((existingProducts || []).map((p: any) => p.handle));
-  const productsToCreate = products.filter((p) => !existingHandles.has(p.handle));
-
-  if (productsToCreate.length > 0) {
-    await createProductsWorkflow(container).run({
-      input: {
-        created_by: primarySeller.memberId,
-        products: productsToCreate,
-      },
-    });
-    logger.info(`Finished seeding ${productsToCreate.length} products (${products.length - productsToCreate.length} already existed).`);
-  } else {
-    logger.info(`All ${products.length} products already exist, skipping product creation.`);
-  }
-
-  logger.info("Creating randomized offers across sellers...");
-
-  // Deterministic PRNG (mulberry32) so re-seeding produces the same spread.
-  let rngState = 0x9e3779b9;
-  const rand = () => {
-    rngState = (rngState + 0x6d2b79f5) | 0;
-    let t = rngState;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-  const randInt = (min: number, max: number) =>
-    min + Math.floor(rand() * (max - min + 1));
-
-  const priceByHandle = new Map(
-    products.map((product, index) => [product.handle, catalog[index].price])
-  );
-  const { data: seededProducts } = await query.graph({
-    entity: "product",
-    fields: ["id", "handle", "variants.id", "variants.sku"],
-    filters: {
-      handle: products
-        .map((product) => product.handle)
-        .filter((handle): handle is string => Boolean(handle)),
-    },
-  });
-
-  const offers: CreateOfferDTO[] = [];
-
-  for (const product of seededProducts) {
-    const basePrice = priceByHandle.get(product.handle) ?? 50;
-
-    // At least one seller always carries the product; the rest are random.
-    const shuffledSellers = [...sellers].sort(() => rand() - 0.5);
-    const participantCount = randInt(1, sellers.length);
-    const participants = shuffledSellers.slice(0, participantCount);
-
-    for (const seller of participants) {
-      for (const variant of product.variants as {
-        id: string;
-        sku: string | null;
-      }[]) {
-        const offerCount = randInt(1, 2);
-        for (let o = 0; o < offerCount; o++) {
-          const jitter = 1 + (rand() * 0.3 - 0.15); // ±15%
-          // TRY prices: seed catalog prices are in approximate TRY values.
-          const tryAmount = Math.max(1, Math.round(basePrice * jitter));
-          const sku = `OFFER-${seller.id.slice(-4)}-${variant.sku}-${o + 1}`;
-          offers.push({
-            seller_id: seller.id,
-            created_by: seller.memberId,
-            sku,
-            variant_id: variant.id,
-            shipping_profile_id: seller.shippingProfileId,
-            inventory_items: [
-              {
-                sku,
-                stock_levels: [
-                  {
-                    location_id: seller.stockLocationId,
-                    stocked_quantity: 1000000,
-                  },
-                ],
-              },
-            ],
-            prices: [
-              { amount: tryAmount, currency_code: "try" },
-            ],
-          });
-        }
-      }
-    }
-  }
-
-  const { data: existingOffers } = await query.graph({
-    entity: "offer",
-    fields: ["id", "sku"],
-  });
-  const existingOfferSkus = new Set((existingOffers || []).map((o: any) => o.sku));
-  const offersToCreate = offers.filter((o) => !existingOfferSkus.has(o.sku));
-
-  if (offersToCreate.length > 0) {
-    await createOffersWorkflow(container).run({ input: { offers: offersToCreate } });
-    logger.info(
-      `Finished creating ${offersToCreate.length} offers (${offers.length - offersToCreate.length} already existed).`
-    );
-  } else {
-    logger.info(`All ${offers.length} offers already exist, skipping offer creation.`);
-  }
 
   logger.info("Finished seeding.");
 }
