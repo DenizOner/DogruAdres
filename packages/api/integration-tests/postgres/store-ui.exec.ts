@@ -1364,7 +1364,9 @@ export default async function({container}:any){
     // Wait for its live, authorized re-render; if still hidden, navigate
     // afresh through the actual session and Store Staff HTTP checks.
     if(!await reviewer.eval("!document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")){
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.wait("document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
     }
     await reviewer.click("#store-approval-refresh")
@@ -1392,7 +1394,9 @@ export default async function({container}:any){
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
     if(!await reviewer.eval("!document.getElementById('workspace').hidden")){
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.wait("document.visibilityState==='visible' && !document.getElementById('workspace').hidden")
     }
     await reviewer.click("#platform-store-policy-open")
@@ -1488,6 +1492,8 @@ export default async function({container}:any){
     // correctly conceals the old private workspace. Reopen with the live
     // session and newly verified scope, never force hidden=false.
     await reviewer.send("Page.bringToFront")
+    await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.reload",{ignoreCache:true})
     await reviewer.wait("document.visibilityState==='visible'&&!document.getElementById('workspace').hidden")
     await reviewer.wait("!document.getElementById('store-approval-panel').hidden")
@@ -1543,7 +1549,9 @@ export default async function({container}:any){
     // Hidden-tab privacy can conceal the entire workspace. A normal reload
     // must re-authorize the real Staff session; never force hidden=false.
     if(await reviewer.eval("document.getElementById('workspace').hidden")){
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.send("Page.bringToFront")
     }
     await reviewer.wait("!document.getElementById('store-approval-panel').hidden")
@@ -1568,7 +1576,9 @@ export default async function({container}:any){
       // suspended Seller changes the list. A single normal reload rechecks
       // the same authenticated Staff task; no DOM privacy guard is bypassed.
       await reviewer.send("Page.bringToFront")
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.send("Page.bringToFront")
       await reviewer.wait("document.visibilityState==='visible' && "+
         "!document.getElementById('workspace').hidden && "+
@@ -1628,7 +1638,9 @@ export default async function({container}:any){
       // A hidden tab clears its private workspace. Restore only through a
       // real authenticated page reload, never by changing DOM hidden flags.
       if(await reviewer.eval("document.getElementById('workspace').hidden")){
-        await reviewer.send("Page.reload",{ignoreCache:true})
+        await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
         await reviewer.send("Page.bringToFront")
       }
       try{
@@ -1783,6 +1795,8 @@ export default async function({container}:any){
       return http.some((x:any)=>x.status===200)&&current.length===1&&
         current[0].status==="open"&&!!current[0].approved_at
     },19000,"B22 reviewer HTTP200 and native approval")
+    await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.reload",{ignoreCache:true})
@@ -2623,6 +2637,8 @@ export default async function({container}:any){
     // Company authorization must still fail, but the personal bell must
     // return as an unscoped Person resource, not require the old membership.
     await reviewer.eval(`history.replaceState(null,'','/personal?organization='+encodeURIComponent(${JSON.stringify(rejoinOrg.id)}))`)
+    await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.reload",{ignoreCache:true})
     try{
       await reviewer.wait("location.pathname==='/personal' && location.search==='' && !document.getElementById('notification-bell').hidden")
@@ -4282,7 +4298,9 @@ export default async function({container}:any){
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
     if(!await reviewer.eval("!document.getElementById('workspace').hidden && !document.getElementById('buyer-context-panel').hidden")){
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.wait("document.getElementById('workspace').hidden===false")
       await reviewer.select(organizations[0].name,"member")
       await reviewer.wait("!document.getElementById('buyer-context-panel').hidden")
@@ -5773,6 +5791,8 @@ export default async function({container}:any){
     assert.equal(forgedBuyer,400,"Forged Customer context rejected")
     // Actual browser selection, not only an HTTP request: B's newly-active
     // Alpha membership is refreshed before selecting that Organization.
+    await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.reload",{ignoreCache:true})
     await reviewer.wait("document.getElementById('workspace').hidden===false")
     await reviewer.select(organizations[0].name,"member")
@@ -6789,7 +6809,9 @@ export default async function({container}:any){
       // browser was elsewhere. Rebuild the authenticated Organization list
       // through the same real Page.reload path used by earlier B22 scenarios.
       // This must not grant authority or manufacture a Member option.
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.wait("document.getElementById('workspace').hidden===false")
       await reviewer.select(organizations[0].name,"member")
       const memberDraftStores=()=>reviewer.eval(`(async()=>{
@@ -7061,7 +7083,9 @@ export default async function({container}:any){
       // Ordinary Member permission race requires no protected Owner role mutation.
       await browser.send("Page.bringToFront")
       await browser.send("Page.reload",{ignoreCache:true})
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
     }
 
 
@@ -7601,7 +7625,9 @@ export default async function({container}:any){
         "const response=await fetch('/personal/session?action=lock',{method:'DELETE',"+
         "headers:{'x-csrf-token':value.csrf_token}});return response.status})()")
       assert.ok([200,401,403].includes(lock),"Only actual expired or explicitly locked prior session")
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.wait("document.getElementById('login').hidden===false")
       await reviewer.input("#login input[name=email]",B.email)
       await reviewer.input("#login input[name=password]",B.password)
