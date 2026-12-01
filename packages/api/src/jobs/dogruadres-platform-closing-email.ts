@@ -15,9 +15,9 @@ import { normalizeEmail, verifiedEmailForActor } from "../modules/dogruadres-acc
  * fallback in this job is a durable, private admin notice after four attempts.
  * This job must not perform native termination or release a store name.
  */
-import { type Sql, type Db, type Claim, MAX_PER_TICK, scope } from "./platform-closing-email/db-scope"
-import { runOwnerClosingEmailTick } from "./platform-closing-email/owner-worker"
-export { runOwnerClosingEmailTick } from "./platform-closing-email/owner-worker"
+import { type Sql, type Db, type Claim, MAX_PER_TICK, scope } from "../modules/dogruadres-access/platform-closing-email/db-scope"
+import { runOwnerClosingEmailTick } from "../modules/dogruadres-access/platform-closing-email/owner-worker"
+export { runOwnerClosingEmailTick } from "../modules/dogruadres-access/platform-closing-email/owner-worker"
 
 async function refreshAudience(db: Db) {
   await db.transactional(async em => {

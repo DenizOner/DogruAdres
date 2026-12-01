@@ -1,10 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import type { MedusaContainer } from "@medusajs/framework/types"
-import { sendSmtpEmail, SmtpAcceptanceUncertainError } from "../../modules/dogruadres-access/smtp-client"
-import { verifiedEmailForActorContext } from "../../api/dogruadres/invitations/accept/route"
-import { normalizeEmail, verifiedEmailForActor } from "../../modules/dogruadres-access/security"
+import { sendSmtpEmail, SmtpAcceptanceUncertainError } from "../smtp-client"
+import { verifiedEmailForActorContext } from "../../../api/dogruadres/invitations/accept/route"
+import { normalizeEmail, verifiedEmailForActor } from "../security"
 import { type Sql, type Db, MAX_PER_TICK, scope } from "./db-scope"
-import { readCurrentActorCandidates } from "../dogruadres-platform-closing-email"
+import { readCurrentActorCandidates } from "../../../jobs/dogruadres-platform-closing-email"
 
 /**
  * Owner-initiated 30-day closing reuses the same Medusa scheduler, verified
