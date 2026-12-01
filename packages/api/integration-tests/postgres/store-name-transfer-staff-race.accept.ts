@@ -2,7 +2,7 @@
 import assert from "node:assert/strict"
 import {randomBytes} from "node:crypto"
 import {B06Chrome} from "./b06-ui-browser"
-import {verifyTwoStoreSameHandleApprovalRace} from "./b22-store-rename-handle-race.accept"
+import {verifyTwoStoreSameHandleApprovalRace} from "./store-rename-handle-race.accept"
 
 type Rows=(sql:string,params?:unknown[])=>Promise<any[]>
 type Target={application_id:string;seller_id:string;organization_id:string}

@@ -23,19 +23,19 @@ import {requireOrganizationAccess} from "../../src/api/dogruadres/authorization"
 import {completeCartWithSplitOrdersWorkflow,approveSellerWorkflow,suspendSellerWorkflow,unsuspendSellerWorkflow,createProductsWorkflow,createOffersWorkflow,createSellerCustomerGroupsWorkflow,createSellerPriceListsWorkflow,linkSellerRegionsWorkflow} from "@mercurjs/core/workflows"
 import {createShippingProfilesWorkflow,addToCartWorkflow,createApiKeysWorkflow,linkSalesChannelsToApiKeyWorkflow,createRegionsWorkflow,updateRegionsWorkflow,createPaymentCollectionForCartWorkflow,createPaymentSessionsWorkflow,capturePaymentWorkflow} from "@medusajs/medusa/core-flows"
 import {B06Chrome} from "./b06-ui-browser"
-import {verifyB22MultiOrgStaleStoreResponse} from "./b22-multiorg-stale-store-response.accept"
-import {verifyB22TransferredRecovery,verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./b22-store-name-transfer.accept"
-import {verifyB22ScheduledSellerWindow} from "./b22-scheduled-seller-window.accept"
-import {verifyRepeatedApprovedStoreRenameHistory} from "./b22-repeated-rename-history.accept"
-import {prepareRenameBeforeStoreReactivation,verifyReactivationClaimFreezesRenames} from "./b22-reactivation-rename-claim.accept"
+import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
+import {verifyB22TransferredRecovery,verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
+import {verifyB22ScheduledSellerWindow} from "./scheduled-seller-window.accept"
+import {verifyRepeatedApprovedStoreRenameHistory} from "./repeated-rename-history.accept"
+import {prepareRenameBeforeStoreReactivation,verifyReactivationClaimFreezesRenames} from "./reactivation-rename-claim.accept"
 import {verifyB22PlatformClosingAppeal,
   verifyB22PlatformClosingSecondStageRequest,
   verifyB22RealOrderedSellerDay31WithGrant,
-  verifyB22IndependentStaffClosingDecision} from "./b22-platform-closing-appeal.accept"
-import {verifyTwoIndependentStaffNameRightRace} from "./b22-store-name-transfer-staff-race.accept"
-import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./b22-order-history.accept"
-import {verifyB22NativeOwnerMailRetry} from "./b22-native-owner-mail-retry.accept"
-import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingNotice} from "./b22-native-member-private-notice.accept"
+  verifyB22IndependentStaffClosingDecision} from "./platform-closing-appeal.accept"
+import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staff-race.accept"
+import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
+import {verifyB22NativeOwnerMailRetry} from "./native-owner-mail-retry.accept"
+import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingNotice} from "./native-member-private-notice.accept"
 import {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard"
 import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
@@ -67,12 +67,12 @@ import {
   verifyReasonedStoreRejectionDuringPause,
   verifyConcurrentCrossOrganizationStoreNames,
   verifyInvisibleStoreNameRejection
-} from "./b22-store-draft-lifecycle.accept"
+} from "./store-draft-lifecycle.accept"
 
 import {
   verifyOwnerClosingBrowser,
   verifyOwnerTemporaryPauseBrowser
-} from "./b22-store-closing-lifecycle.accept"
+} from "./store-closing-lifecycle.accept"
 
 import {
   verifyPanelCspModes,
@@ -81,7 +81,7 @@ import {
   verifyOwnerMembershipManagePolicy,
   verifyOwnerAuditTimelinePolicy,
   verifyNativeOrganizationReadPolicy
-} from "./b22-store-security-policies.accept"
+} from "./store-security-policies.accept"
 
 import {
   verifyOwnerRenameTargetRefresh,
@@ -93,7 +93,7 @@ import {
   verifyStaffReopensSuspendedStore,
   verifyOwnerWithdrawPendingStoreRename,
   verifyRealNextStorefrontRenameUrls
-} from "./b22-store-rename-lifecycle.accept"
+} from "./store-rename-lifecycle.accept"
 
 import {
   verifyB22NativeSellerOrderAttribution,
@@ -101,7 +101,7 @@ import {
   verifyB22ConcurrentOwnerOrganizationStores,
   runB22NativeRedisCartCrashRecovery,
   restoreStorePriceGroupOwnerBrowser
-} from "./b22-store-commerce-multiorg.accept"
+} from "./store-commerce-multiorg.accept"
 
 
 export default async function({container}:any){
@@ -1364,7 +1364,9 @@ export default async function({container}:any){
     // Wait for its live, authorized re-render; if still hidden, navigate
     // afresh through the actual session and Store Staff HTTP checks.
     if(!await reviewer.eval("!document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")){
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.wait("document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
     }
     await reviewer.click("#store-approval-refresh")
@@ -1392,7 +1394,9 @@ export default async function({container}:any){
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
     if(!await reviewer.eval("!document.getElementById('workspace').hidden")){
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.wait("document.visibilityState==='visible' && !document.getElementById('workspace').hidden")
     }
     await reviewer.click("#platform-store-policy-open")
@@ -1488,6 +1492,8 @@ export default async function({container}:any){
     // correctly conceals the old private workspace. Reopen with the live
     // session and newly verified scope, never force hidden=false.
     await reviewer.send("Page.bringToFront")
+    await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.reload",{ignoreCache:true})
     await reviewer.wait("document.visibilityState==='visible'&&!document.getElementById('workspace').hidden")
     await reviewer.wait("!document.getElementById('store-approval-panel').hidden")
@@ -1519,7 +1525,7 @@ export default async function({container}:any){
     // the remaining 30 fake Seller IDs confer no lifecycle or authority.
     assert.equal(await reviewer.eval("document.getElementById('store-approval-older').hidden"),false)
     await reviewer.click("#store-approval-older")
-    await reviewer.wait("document.getElementById('store-approval-status').textContent.includes('sayfa 2') || document.getElementById('store-approval-status').textContent.includes('Bu sayfada')")
+    await reviewer.wait("!document.getElementById('store-approval-newer').hidden && !document.getElementById('store-approval-list').textContent.includes(" + JSON.stringify(applicationName) + ")")
     assert.equal(await reviewer.eval("document.getElementById('store-approval-newer').hidden"),false)
     assert.equal(await reviewer.eval(`document.getElementById('store-approval-list').textContent.includes(${JSON.stringify(applicationName)})`),false)
     await reviewer.wait("document.querySelectorAll('#store-approval-list button:not([data-store-reject])').length===1")
@@ -1543,7 +1549,9 @@ export default async function({container}:any){
     // Hidden-tab privacy can conceal the entire workspace. A normal reload
     // must re-authorize the real Staff session; never force hidden=false.
     if(await reviewer.eval("document.getElementById('workspace').hidden")){
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.send("Page.bringToFront")
     }
     await reviewer.wait("!document.getElementById('store-approval-panel').hidden")
@@ -1568,7 +1576,9 @@ export default async function({container}:any){
       // suspended Seller changes the list. A single normal reload rechecks
       // the same authenticated Staff task; no DOM privacy guard is bypassed.
       await reviewer.send("Page.bringToFront")
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.send("Page.bringToFront")
       await reviewer.wait("document.visibilityState==='visible' && "+
         "!document.getElementById('workspace').hidden && "+
@@ -1628,7 +1638,9 @@ export default async function({container}:any){
       // A hidden tab clears its private workspace. Restore only through a
       // real authenticated page reload, never by changing DOM hidden flags.
       if(await reviewer.eval("document.getElementById('workspace').hidden")){
-        await reviewer.send("Page.reload",{ignoreCache:true})
+        await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
         await reviewer.send("Page.bringToFront")
       }
       try{
@@ -1783,6 +1795,8 @@ export default async function({container}:any){
       return http.some((x:any)=>x.status===200)&&current.length===1&&
         current[0].status==="open"&&!!current[0].approved_at
     },19000,"B22 reviewer HTTP200 and native approval")
+    await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.reload",{ignoreCache:true})
@@ -2623,6 +2637,8 @@ export default async function({container}:any){
     // Company authorization must still fail, but the personal bell must
     // return as an unscoped Person resource, not require the old membership.
     await reviewer.eval(`history.replaceState(null,'','/personal?organization='+encodeURIComponent(${JSON.stringify(rejoinOrg.id)}))`)
+    await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.reload",{ignoreCache:true})
     try{
       await reviewer.wait("location.pathname==='/personal' && location.search==='' && !document.getElementById('notification-bell').hidden")
@@ -4282,7 +4298,9 @@ export default async function({container}:any){
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
     if(!await reviewer.eval("!document.getElementById('workspace').hidden && !document.getElementById('buyer-context-panel').hidden")){
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.wait("document.getElementById('workspace').hidden===false")
       await reviewer.select(organizations[0].name,"member")
       await reviewer.wait("!document.getElementById('buyer-context-panel').hidden")
@@ -5405,7 +5423,7 @@ export default async function({container}:any){
     // Never terminate a host process, protected worker or Cart transaction.
     const abandonedKey="b22-pg-process-exit:"+rand
     const exitedProvider=spawnSync("bun",[
-      "run","medusa","exec","./integration-tests/postgres/b22-store-ui.exec.ts"
+      "run","medusa","exec","./integration-tests/postgres/store-ui.exec.ts"
     ],{
       cwd:process.cwd(),env:{...process.env,B22_ABRUPT_LOCK_TEST_KEY:abandonedKey},
       encoding:"utf8",timeout:45000,maxBuffer:1024*1024,stdio:["ignore","pipe","pipe"]
@@ -5448,7 +5466,7 @@ export default async function({container}:any){
       LOCKING_REDIS_URL:"redis://127.0.0.1:6379",
       B22_REDIS_PROBE_KEY:redisKey,
     }
-    const cmd=["run","medusa","exec","./integration-tests/postgres/b22-store-ui.exec.ts"]
+    const cmd=["run","medusa","exec","./integration-tests/postgres/store-ui.exec.ts"]
     const firstRedis=spawnSync("bun",cmd,{
       cwd:process.cwd(),env:{...redisEnv,B22_REDIS_PROBE_MODE:"crash"},
       encoding:"utf8",stdio:["ignore","pipe","pipe"],timeout:45000,maxBuffer:1024*1024
@@ -5549,7 +5567,7 @@ export default async function({container}:any){
       // medusa exec may run under Node even when the CI parent is Bun.
       // Use the existing installed Bun CLI explicitly for its `run` command.
       const secondary=spawn("bun",[
-        "run","medusa","exec","./integration-tests/postgres/b22-store-ui.exec.ts"
+        "run","medusa","exec","./integration-tests/postgres/store-ui.exec.ts"
       ],{
         cwd:process.cwd(),
         env:{...process.env,B22_SECOND_PROCESS_CART_ID:concurrentCart.id},
@@ -5773,8 +5791,11 @@ export default async function({container}:any){
     assert.equal(forgedBuyer,400,"Forged Customer context rejected")
     // Actual browser selection, not only an HTTP request: B's newly-active
     // Alpha membership is refreshed before selecting that Organization.
+    await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.eval("window.__b22ReloadMarker=true")
     await reviewer.send("Page.reload",{ignoreCache:true})
-    await reviewer.wait("document.getElementById('workspace').hidden===false")
+    await reviewer.wait("window.__b22ReloadMarker!==true && document.getElementById('workspace').hidden===false")
     await reviewer.select(organizations[0].name,"member")
     await reviewer.wait("!document.getElementById('buyer-context-panel').hidden")
     assert.equal(await reviewer.eval(`document.getElementById('buyer-context-status').textContent.includes('Sepet ve ödeme henüz kullanıma açık değil')`),true)
@@ -6789,7 +6810,9 @@ export default async function({container}:any){
       // browser was elsewhere. Rebuild the authenticated Organization list
       // through the same real Page.reload path used by earlier B22 scenarios.
       // This must not grant authority or manufacture a Member option.
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
       await reviewer.wait("document.getElementById('workspace').hidden===false")
       await reviewer.select(organizations[0].name,"member")
       const memberDraftStores=()=>reviewer.eval(`(async()=>{
@@ -7061,7 +7084,9 @@ export default async function({container}:any){
       // Ordinary Member permission race requires no protected Owner role mutation.
       await browser.send("Page.bringToFront")
       await browser.send("Page.reload",{ignoreCache:true})
-      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.send("Page.bringToFront")
+    await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.send("Page.reload",{ignoreCache:true})
     }
 
 
@@ -7601,8 +7626,11 @@ export default async function({container}:any){
         "const response=await fetch('/personal/session?action=lock',{method:'DELETE',"+
         "headers:{'x-csrf-token':value.csrf_token}});return response.status})()")
       assert.ok([200,401,403].includes(lock),"Only actual expired or explicitly locked prior session")
+      await reviewer.send("Page.bringToFront")
+      await reviewer.wait("document.visibilityState==='visible'")
+      await reviewer.eval("window.__b22ReloadMarker=true")
       await reviewer.send("Page.reload",{ignoreCache:true})
-      await reviewer.wait("document.getElementById('login').hidden===false")
+      await reviewer.wait("window.__b22ReloadMarker!==true && document.readyState==='complete' && document.getElementById('login').hidden===false && typeof document.getElementById('login').onsubmit==='function'")
       await reviewer.input("#login input[name=email]",B.email)
       await reviewer.input("#login input[name=password]",B.password)
       await reviewer.click("#login button")
