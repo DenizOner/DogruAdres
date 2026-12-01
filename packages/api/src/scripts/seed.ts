@@ -19,6 +19,7 @@ import {
   createTaxRegionsWorkflow,
   linkSalesChannelsToApiKeyWorkflow,
   updateStoresStep,
+  updateStoresWorkflow,
 } from "@medusajs/medusa/core-flows";
 
 import { seedCatalog, updateStoreCurrencies } from "./seed-catalog.data";

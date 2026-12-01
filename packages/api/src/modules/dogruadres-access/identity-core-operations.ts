@@ -443,7 +443,7 @@ export class IdentityCoreOperations {
       values (?,?,?,'customer',?,clock_timestamp(),'primary-emailpass-registration')`,
       ["dabind_" + randomUUID(), person.id, authIdentityId, customerId]
     )
-    await this.persistAuditEventsWithOutbox([{
+    await this.svc.persistAuditEventsWithOutbox_([{
       actor_person_id: person.id,
       actor_type: "customer",
       actor_id: customerId,
@@ -510,7 +510,7 @@ export class IdentityCoreOperations {
       [mobile, session.person_id, expectedVersion]
     )
     if (changed.length !== 1) throw new IdentityAccessDenied()
-    await this.persistAuditEventsWithOutbox([{
+    await this.svc.persistAuditEventsWithOutbox_([{
       actor_person_id: session.person_id,
       actor_type: session.actor_type,
       actor_id: session.actor_id,
