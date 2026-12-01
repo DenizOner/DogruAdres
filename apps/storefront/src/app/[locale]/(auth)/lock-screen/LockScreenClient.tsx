@@ -14,6 +14,8 @@ interface LockUserBadge {
 function safeReturnTo(raw: string | null): string {
   if (
     !raw ||
+    !raw.startsWith("/personal") ||
+    raw.startsWith("//") ||
     /[\\\u0000-\u001f\u007f]/.test(raw) ||
     !/^\/personal(?:[/?#]|$)/.test(raw)
   ) {

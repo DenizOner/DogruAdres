@@ -246,7 +246,11 @@ export async function middleware(request: NextRequest) {
   const cacheIdCookie = request.cookies.get('_medusa_cache_id');
   const cacheId = cacheIdCookie?.value || crypto.randomUUID();
 
-  if (looksLikeLocale && !SUPPORTED_LOCALES.has(urlSegment.toLowerCase()) && !/^\/sellers(?:\/|$)/i.test(pathnameWithoutLocale)) {
+  if (looksLikeLocale && /^\/sellers(?:\/|$)/i.test(pathnameWithoutLocale)) {
+    return NextResponse.next();
+  }
+
+  if (looksLikeLocale && !SUPPORTED_LOCALES.has(urlSegment.toLowerCase())) {
     const restPath = pathnameWithoutLocale === '/' ? '' : pathnameWithoutLocale;
     const queryString = request.nextUrl.search ? request.nextUrl.search : '';
     const redirectUrl = `${request.nextUrl.origin}/en${restPath}${queryString}`;
