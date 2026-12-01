@@ -47,7 +47,7 @@ export class StoreRenameOperations {
   personalReleaseSuspendedStoreReactivationClaim(token: string, input: any, context: Context = {}) { return this.transfers_(context).personalReleaseSuspendedStoreReactivationClaim(token, input, context) }
   personalRecordStoreReactivation(token: string, input: any, context: Context = {}) { return this.transfers_(context).personalRecordStoreReactivation(token, input, context) }
   personalRecordStoreApplicationRejection(token: string, input: any, context: Context = {}) { return this.transfers_(context).personalRecordStoreApplicationRejection(token, input, context) }
-  personalReviewableStoreApplications(token: string, target?: any, context: Context = {}) { return this.transfers_(context).personalReviewableStoreApplications(token, target, context) }
+  personalReviewableStoreApplications(token: string, target?: any, context: Context = {}, page = 0) { return this.transfers_(context).personalReviewableStoreApplications(token, target, context, page) }
   personalReviewableStoreRenameRequests(token: string, target?: any, context: Context = {}) { return this.staff_(context).personalReviewableStoreRenameRequests(token, target, context) }
   personalRejectStoreRenameRequest(token: string, input: any, context: Context = {}) { return this.staff_(context).personalRejectStoreRenameRequest(token, input, context) }
   personalClaimStoreRenameApproval(token: string, input: any, context: Context = {}) { return this.staff_(context).personalClaimStoreRenameApproval(token, input, context) }
