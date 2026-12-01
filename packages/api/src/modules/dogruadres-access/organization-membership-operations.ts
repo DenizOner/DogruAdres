@@ -161,7 +161,7 @@ export class OrganizationMembershipOperations {
     if(!staff)throw new MedusaError(MedusaError.Types.FORBIDDEN,"Platform staff grant and strong authentication required")
 
     await this.verifyProvisionOwnerActors_(sql,input.initial_owners)
-    const result=await this.provisionOrganization({...input,staff_grant_id:staff.grant_id,provisioned_by:{actor_type:staff.actor_type,actor_id:staff.actor_id}},context)
+    const result=await this.svc.provisionOrganization({...input,staff_grant_id:staff.grant_id,provisioned_by:{actor_type:staff.actor_type,actor_id:staff.actor_id}},context)
     // Generated MedusaService writes may still be pending in this transaction's
     // identity map. Flush before the raw SELECT/FK insert; commit stays owned here.
     const manager=context.transactionManager
@@ -589,7 +589,7 @@ export class OrganizationMembershipOperations {
     // Deny before reading a private invitation target.
     const invitation = await this.svc.getInvitationInOrganization(input.invitation_id, input.organization_id, sharedContext)
     if (!invitation) throw new Error("Pending invitation not found")
-    await this.lockInvitation_(invitation.id, sharedContext)
+    await this.svc.lockInvitation_(invitation.id, sharedContext)
     const current = await this.svc.getInvitationInOrganization(invitation.id, input.organization_id, sharedContext)
     if (!current || current.status !== "pending" || current.expires_at.getTime() <= Date.now()) throw new MedusaError(MedusaError.Types.NOT_FOUND, "Pending invitation not found")
     const updated = await this.updateInvitations({ id: current.id, status: "revoked", revoked_at: new Date() }, sharedContext)
@@ -619,7 +619,7 @@ export class OrganizationMembershipOperations {
     const initialMatches = await this.listInvitations({ token_hash: tokenHash }, { take: 2 }, sharedContext)
     const initialInvitation = initialMatches.length === 1 ? initialMatches[0] : null
     if (!initialInvitation) throw new MedusaError(MedusaError.Types.FORBIDDEN, "Invitation is invalid, expired, revoked, or already used")
-    await this.lockInvitation_(initialInvitation.id, sharedContext)
+    await this.svc.lockInvitation_(initialInvitation.id, sharedContext)
     const invitations = await this.listInvitations({ id: initialInvitation.id, token_hash: tokenHash }, { take: 2 }, sharedContext)
     const invitation = invitations.length === 1 ? invitations[0] : null
     if (!invitation || !mayAcceptInvitation({

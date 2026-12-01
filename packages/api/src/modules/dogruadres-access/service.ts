@@ -757,6 +757,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   provisionPersonalOrganization(...args: Parameters<OrganizationMembershipOperations["provisionPersonalOrganization"]>) { return this.orgMembership_().provisionPersonalOrganization(...args) }
   verifyProvisionOwnerActors_(...args: Parameters<OrganizationMembershipOperations["verifyProvisionOwnerActors_"]>) { return this.orgMembership_().verifyProvisionOwnerActors_(...args) }
   ensureActorPerson_(...args: Parameters<OrganizationMembershipOperations["ensureActorPerson_"]>) { return this.orgMembership_().ensureActorPerson_(...args) }
+  lockInvitation_(...args: Parameters<OrganizationMembershipOperations["lockInvitation_"]>) { return this.orgMembership_().lockInvitation_(...args) }
   resolvePersonForActor(...args: Parameters<OrganizationMembershipOperations["resolvePersonForActor"]>) { return this.orgMembership_().resolvePersonForActor(...args) }
   getActiveMembership(personId: string, organizationId: string, sharedContext: Context = {}) { return this.orgMembership_().getActiveMembership(personId, organizationId, sharedContext) }
   getOrganization(organizationId: string, sharedContext: Context = {}) { return this.orgMembership_().getOrganization(organizationId, sharedContext) }
