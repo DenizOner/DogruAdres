@@ -169,7 +169,7 @@ export const seedCatalog: SeedCatalogItem[] = [
   },
 ];
 
-const updateStoreCurrencies = createWorkflow(
+export const updateStoreCurrencies = createWorkflow(
   "update-store-currencies",
   (input: {
     supported_currencies: { currency_code: string; is_default?: boolean }[];

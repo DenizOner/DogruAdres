@@ -4,6 +4,7 @@ import { sendSmtpEmail, SmtpAcceptanceUncertainError } from "../../modules/dogru
 import { verifiedEmailForActorContext } from "../../api/dogruadres/invitations/accept/route"
 import { normalizeEmail, verifiedEmailForActor } from "../../modules/dogruadres-access/security"
 import { type Sql, type Db, MAX_PER_TICK, scope } from "./db-scope"
+import { readCurrentActorCandidates } from "../dogruadres-platform-closing-email"
 
 /**
  * Owner-initiated 30-day closing reuses the same Medusa scheduler, verified

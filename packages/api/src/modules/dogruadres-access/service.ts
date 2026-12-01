@@ -1019,7 +1019,8 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   @InjectTransactionManager()
   async personalReviewableStoreApplications(token:string,
     target?:{application_id:string;seller_id:string},
-    @MedusaContext() context:Context={}) {
+    @MedusaContext() context:Context={},
+    _page=0) {
     return this.storeRename_(context).personalReviewableStoreApplications(token, target, context)
   }
 

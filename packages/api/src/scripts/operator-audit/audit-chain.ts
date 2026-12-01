@@ -1,3 +1,4 @@
+import { type TaskResourceManifest } from "./manifest-and-env"
 import { createHash, sign, verify } from "node:crypto"
 import { canonicalJsonStringify, computeSha256Digest } from "./canonical-json"
 

@@ -17,6 +17,7 @@ import { normalizeEmail, verifiedEmailForActor } from "../modules/dogruadres-acc
  */
 import { type Sql, type Db, type Claim, MAX_PER_TICK, scope } from "./platform-closing-email/db-scope"
 import { runOwnerClosingEmailTick } from "./platform-closing-email/owner-worker"
+export { runOwnerClosingEmailTick } from "./platform-closing-email/owner-worker"
 
 async function refreshAudience(db: Db) {
   await db.transactional(async em => {
@@ -98,7 +99,7 @@ async function claimDue(db: Db, seen: Array<{seller_id:string;person_id:string}>
   })
 }
 
-async function readCurrentActorCandidates(em:Sql, claim: Pick<Claim, "organization_id"|"person_id">) {
+export async function readCurrentActorCandidates(em:Sql, claim: Pick<Claim, "organization_id"|"person_id">) {
     const rows = await em.execute(`select b.actor_type,b.actor_id,
       b.auth_identity_id
       from da_login_binding b

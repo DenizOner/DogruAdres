@@ -41,7 +41,7 @@ import {
   updateStoresWorkflow,
 } from "@medusajs/medusa/core-flows";
 
-import { type SeedCatalogItem, seedCatalog } from "./seed-catalog.data";
+import { type SeedCatalogItem, seedCatalog, updateStoreCurrencies } from "./seed-catalog.data";
 
 export function assertSafeSeedEnvironment(env: NodeJS.ProcessEnv = process.env): void {
   if (env.NODE_ENV === "production" || env.MEDUSA_ENVIRONMENT === "production") {
