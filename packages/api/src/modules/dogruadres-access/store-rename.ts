@@ -112,7 +112,7 @@ export class StoreRenameOperations {
     }
     // Staff may still be completing an earlier native Store unsuspend.
     // No NEW Owner rename is allowed until its claim has a terminal receipt.
-    if(await this.transfers_(context).personalUnresolvedStoreReactivationClaim(token,{application_id:"",seller_id:input.seller_id},context) !== null)
+    if(await this.transfers_(context).hasUnresolvedStoreReactivationClaim_(db,input.seller_id))
       return {status:"conflict" as const}
     const pending=await db.execute(`select id from da_store_rename_request
       where seller_id=? and status in ('pending_review','approving') limit 1`,[input.seller_id])
