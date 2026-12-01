@@ -749,12 +749,18 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   // narrowed Owner policy leak names or memberships through the launcher.
   private orgMembership_() { return new OrganizationMembershipOperations(this) }
   private readablePersonalOrganizations_(...args: Parameters<OrganizationMembershipOperations["readablePersonalOrganizations_"]>) { return this.orgMembership_().readablePersonalOrganizations_(...args) }
-  personalOrganizations(...args: Parameters<OrganizationMembershipOperations["personalOrganizations"]>) { return this.orgMembership_().personalOrganizations(...args) }
-  personalManagerOrganization(...args: Parameters<OrganizationMembershipOperations["personalManagerOrganization"]>) { return this.orgMembership_().personalManagerOrganization(...args) }
-  currentProtectedOwner(organizationId: string, personId: string, context: Context = {}) { return this.orgMembership_().currentProtectedOwner(organizationId, personId, context) }
-  observePersonalOrganizations(...args: Parameters<OrganizationMembershipOperations["observePersonalOrganizations"]>) { return this.orgMembership_().observePersonalOrganizations(...args) }
-  personalStaff(...args: Parameters<OrganizationMembershipOperations["personalStaff"]>) { return this.orgMembership_().personalStaff(...args) }
-  provisionPersonalOrganization(...args: Parameters<OrganizationMembershipOperations["provisionPersonalOrganization"]>) { return this.orgMembership_().provisionPersonalOrganization(...args) }
+  @InjectTransactionManager()
+  personalOrganizations(token: string, organizationId?: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().personalOrganizations(token, organizationId, context) }
+  @InjectTransactionManager()
+  personalManagerOrganization(token: string, org: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().personalManagerOrganization(token, org, context) }
+  @InjectTransactionManager()
+  currentProtectedOwner(personId: string, org: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().currentProtectedOwner(personId, org, context) }
+  @InjectTransactionManager()
+  observePersonalOrganizations(token: string, organizationId?: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().observePersonalOrganizations(token, organizationId, context) }
+  @InjectTransactionManager()
+  personalStaff(token: string, task: string, resource: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().personalStaff(token, task, resource, context) }
+  @InjectTransactionManager()
+  provisionPersonalOrganization(token: string, input: Omit<ProvisionOrganizationInput, "provisioned_by">, @MedusaContext() context: Context = {}) { return this.orgMembership_().provisionPersonalOrganization(token, input, context) }
   verifyProvisionOwnerActors_(...args: Parameters<OrganizationMembershipOperations["verifyProvisionOwnerActors_"]>) { return this.orgMembership_().verifyProvisionOwnerActors_(...args) }
   ensureActorPerson_(...args: Parameters<OrganizationMembershipOperations["ensureActorPerson_"]>) { return this.orgMembership_().ensureActorPerson_(...args) }
   lockInvitation_(...args: Parameters<OrganizationMembershipOperations["lockInvitation_"]>) { return this.orgMembership_().lockInvitation_(...args) }
