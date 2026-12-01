@@ -388,6 +388,14 @@ jobs:
           test -s dist/index.html
           grep -Fq '/dashboard/assets/' dist/index.html
           test -n "$(find dist/assets -maxdepth 1 -type f -print -quit)"
+      - name: Vendor dashboard TypeScript and Vite build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: apps/vendor
+        run: |
+          bun run build
+          test -s dist/index.html
+          grep -Fq '/assets/' dist/index.html
+          test -n "$(find dist/assets -maxdepth 1 -type f -print -quit)"
       - name: Token privacy and native SMTP notification regressions
         id: asvs_token_privacy_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
