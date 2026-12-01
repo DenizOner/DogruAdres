@@ -1,3 +1,10 @@
+import {
+  createWorkflow,
+  transform,
+  WorkflowResponse,
+} from "@medusajs/framework/workflows-sdk";
+import { updateStoresStep } from "@medusajs/medusa/core-flows";
+
 // Demo catalog with fictional brands and generic product names. Titles, brands,
 // and colorways are invented for a trademark-safe marketplace demo — they do not
 // reference any real brand or protected product design. Product images are generic

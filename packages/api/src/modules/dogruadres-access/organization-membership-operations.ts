@@ -47,17 +47,14 @@ export class OrganizationMembershipOperations {
     if(organizationId&&visible.length!==1)return null
     return {...result,organizations:visible}
   }
-
-  @InjectTransactionManager()
-  async personalOrganizations(token: string, organizationId?: string, @MedusaContext() context: Context = {}) {
+  async personalOrganizations(token: string, organizationId?: string, context: Context = {}) {
     return this.readablePersonalOrganizations_(token,organizationId,true,context)
   }
 
   /** Current active Organization and protected Owner proof for privileged reads.
    * Ordinary Admin role alone is never a private management permission.
    */
-  @InjectTransactionManager()
-  async personalManagerOrganization(token:string,org:string,@MedusaContext() context:Context={}) {
+  async personalManagerOrganization(token:string,org:string,context:Context={}) {
     const db=securitySql(context.transactionManager)
     const decision=await new IdentitySessions(db).organizations(token,org)
     if(!decision||decision.organizations.length!==1)return null
@@ -66,20 +63,15 @@ export class OrganizationMembershipOperations {
        !await isCurrentProtectedOwner(db,decision.person_id,org))return null
     return decision
   }
-
-  @InjectTransactionManager()
-  async currentProtectedOwner(personId:string,org:string,@MedusaContext() context:Context={}) {
+  async currentProtectedOwner(personId:string,org:string,context:Context={}) {
     return isCurrentProtectedOwner(securitySql(context.transactionManager),personId,org)
   }
 
   // Background privacy checks must not extend the user's idle session.
-  @InjectTransactionManager()
-  async observePersonalOrganizations(token: string, organizationId?: string, @MedusaContext() context: Context = {}) {
+  async observePersonalOrganizations(token: string, organizationId?: string, context: Context = {}) {
     return this.readablePersonalOrganizations_(token,organizationId,false,context)
   }
-
-  @InjectTransactionManager()
-  async personalStaff(token: string, task: string, resource: string, @MedusaContext() context: Context = {}) {
+  async personalStaff(token: string, task: string, resource: string, context: Context = {}) {
     return new IdentitySessions(securitySql(context.transactionManager)).staff(token, task, resource)
   }
 
@@ -163,9 +155,7 @@ export class OrganizationMembershipOperations {
     }
     return ownerPersonIds
   }
-
-    @InjectTransactionManager()
-  async provisionPersonalOrganization(token: string, input: Omit<ProvisionOrganizationInput,"provisioned_by">, @MedusaContext() context:Context={}) {
+  async provisionPersonalOrganization(token: string, input: Omit<ProvisionOrganizationInput,"provisioned_by">, context:Context={}) {
     const sql=securitySql(context.transactionManager)
     const staff=await new IdentitySessions(sql).staff(token,"organization.provision","platform")
     if(!staff)throw new MedusaError(MedusaError.Types.FORBIDDEN,"Platform staff grant and strong authentication required")
@@ -305,11 +295,9 @@ export class OrganizationMembershipOperations {
       [JSON.stringify([personId, organizationId])]
     )
   }
-
-  @InjectTransactionManager()
   async provisionOrganization(
     input: ProvisionOrganizationInput,
-    @MedusaContext() sharedContext: Context = {}
+    sharedContext: Context = {}
   ) {
     const name = input.name.trim()
     if (!name || !input.initial_owners.length) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization name and at least one initial Owner are required")
@@ -320,10 +308,10 @@ export class OrganizationMembershipOperations {
     for (const key of [...actorsToLock.keys()].sort()) {
       await this.lockActor_(actorsToLock.get(key)!, sharedContext)
     }
-    const provisioner = await this.ensureActorPerson_(input.provisioned_by, input.provisioned_by, sharedContext)
+    const provisioner = await this.svc.ensureActorPerson_(input.provisioned_by, input.provisioned_by, sharedContext)
     const owners: Array<{ id: string }> = []
     for (const actor of input.initial_owners) {
-      owners.push(await this.ensureActorPerson_(actor, input.provisioned_by, sharedContext))
+      owners.push(await this.svc.ensureActorPerson_(actor, input.provisioned_by, sharedContext))
     }
     const uniqueOwnerIds = new Set(owners.map((person) => person.id))
     if (uniqueOwnerIds.size !== owners.length) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Initial Owners must be distinct canonical Persons")
@@ -370,11 +358,9 @@ export class OrganizationMembershipOperations {
     ], sharedContext)
     return { organization, memberships }
   }
-
-  @InjectTransactionManager()
   async changeMembership(
     input: ChangeMembershipInput,
-    @MedusaContext() sharedContext: Context = {}
+    sharedContext: Context = {}
   ) {
     const transactionManager = sharedContext.transactionManager as AdvisoryLockManager | undefined
     if (!transactionManager) throw new Error("Membership changes require an active database transaction")
@@ -382,19 +368,19 @@ export class OrganizationMembershipOperations {
       "SELECT pg_advisory_xact_lock(hashtext('dogruadres-owner-change'), hashtext(?))",
       [input.organization_id]
     )
-    const initialTarget = await this.getMembershipInOrganization(input.membership_id, input.organization_id, sharedContext)
+    const initialTarget = await this.svc.getMembershipInOrganization(input.membership_id, input.organization_id, sharedContext)
     if (!initialTarget) throw new MedusaError(MedusaError.Types.NOT_FOUND, "Membership not found in the selected Organization")
     await this.lockMembership_(initialTarget.person_id, input.organization_id, sharedContext)
     // Waiting may have allowed an invitation to reactivate this membership.
     // Re-read persisted target and actor authorization before transition decisions.
-    const actorMembership = await this.getActiveMembership(input.actor_person_id, input.organization_id, sharedContext)
+    const actorMembership = await this.svc.getActiveMembership(input.actor_person_id, input.organization_id, sharedContext)
     if (!actorMembership || !organizationActionAllowed(
           actorMembership.role,"membership.manage",
           actorMembership.role==="owner" && await isCurrentProtectedOwner(
             securitySql(sharedContext.transactionManager),input.actor_person_id,input.organization_id),false)) {
       throw new MedusaError(MedusaError.Types.FORBIDDEN, "Organization action permission is required")
     }
-    const target = await this.getMembershipInOrganization(input.membership_id, input.organization_id, sharedContext)
+    const target = await this.svc.getMembershipInOrganization(input.membership_id, input.organization_id, sharedContext)
     if (!target || target.person_id !== initialTarget.person_id) throw new MedusaError(MedusaError.Types.NOT_FOUND, "Membership not found in the selected Organization")
     if (!canManageMembership(target.status)) {
       throw new MedusaError(MedusaError.Types.FORBIDDEN, "Revoked membership can only be reactivated by accepting a fresh valid invitation")
@@ -512,25 +498,23 @@ export class OrganizationMembershipOperations {
     }
     return updated
   }
-
-  @InjectTransactionManager()
   // @ts-ignore MedusaService template literal method clash
   async createOrganizationInvitation(
     input: Readonly<{ organization_id: string; actor_person_id: string; actor_type: string; actor_id: string; email: string; role: "admin" | "member" }>,
-    @MedusaContext() sharedContext: Context = {}
+    sharedContext: Context = {}
   ) {
     // Workflow and direct module invocations cannot bypass the public
     // membership invitation schema to create a retired company Admin.
     if(input.role!=="member")
       throw new MedusaError(MedusaError.Types.FORBIDDEN,"Organization Admin invitations are not permitted")
-    const actorMembership = await this.getActiveMembership(input.actor_person_id, input.organization_id, sharedContext)
+    const actorMembership = await this.svc.getActiveMembership(input.actor_person_id, input.organization_id, sharedContext)
     if (!actorMembership || !organizationActionAllowed(
           actorMembership.role,"invitation.manage",
           actorMembership.role==="owner" && await isCurrentProtectedOwner(
             securitySql(sharedContext.transactionManager),input.actor_person_id,input.organization_id),false)) {
       throw new MedusaError(MedusaError.Types.FORBIDDEN, "Organization action permission is required")
     }
-    const organization = await this.getOrganization(input.organization_id, sharedContext)
+    const organization = await this.svc.getOrganization(input.organization_id, sharedContext)
     const people = await this.listPeople({ id: input.actor_person_id }, { take: 2 }, sharedContext)
     if (!organization || people.length !== 1) throw new MedusaError(MedusaError.Types.FORBIDDEN, "Invitation context could not be resolved")
     const recipient = normalizeEmail(input.email)
@@ -592,23 +576,21 @@ export class OrganizationMembershipOperations {
     }], sharedContext)
     return updated
   }
-
-  @InjectTransactionManager()
   async revokeOrganizationInvitation(
     input: Readonly<{ organization_id: string; invitation_id: string; actor_person_id: string; actor_type: string; actor_id: string }>,
-    @MedusaContext() sharedContext: Context = {}
+    sharedContext: Context = {}
   ) {
-    const actorMembership = await this.getActiveMembership(input.actor_person_id, input.organization_id, sharedContext)
+    const actorMembership = await this.svc.getActiveMembership(input.actor_person_id, input.organization_id, sharedContext)
     if (!actorMembership || !organizationActionAllowed(
           actorMembership.role,"invitation.manage",
           actorMembership.role==="owner" && await isCurrentProtectedOwner(
             securitySql(sharedContext.transactionManager),input.actor_person_id,input.organization_id),false))
       throw new MedusaError(MedusaError.Types.FORBIDDEN, "Organization action permission is required")
     // Deny before reading a private invitation target.
-    const invitation = await this.getInvitationInOrganization(input.invitation_id, input.organization_id, sharedContext)
+    const invitation = await this.svc.getInvitationInOrganization(input.invitation_id, input.organization_id, sharedContext)
     if (!invitation) throw new Error("Pending invitation not found")
     await this.lockInvitation_(invitation.id, sharedContext)
-    const current = await this.getInvitationInOrganization(invitation.id, input.organization_id, sharedContext)
+    const current = await this.svc.getInvitationInOrganization(invitation.id, input.organization_id, sharedContext)
     if (!current || current.status !== "pending" || current.expires_at.getTime() <= Date.now()) throw new MedusaError(MedusaError.Types.NOT_FOUND, "Pending invitation not found")
     const updated = await this.updateInvitations({ id: current.id, status: "revoked", revoked_at: new Date() }, sharedContext)
     await this.persistAuditEventsWithOutbox_([{
@@ -627,11 +609,9 @@ export class OrganizationMembershipOperations {
     }], sharedContext)
     return updated
   }
-
-  @InjectTransactionManager()
   async acceptOrganizationInvitation(
     input: Readonly<{ token: string; email: string; email_verified: boolean; actor: ActorReference }>,
-    @MedusaContext() sharedContext: Context = {}
+    sharedContext: Context = {}
   ) {
     if (!input.email_verified) throw new MedusaError(MedusaError.Types.FORBIDDEN, "A verified recipient email is required")
     const email = normalizeEmail(input.email)
@@ -664,7 +644,7 @@ export class OrganizationMembershipOperations {
       for share`,[invitation.organization_id])
     if(available.length!==1 || available[0].id!==invitation.organization_id)
       throw new MedusaError(MedusaError.Types.FORBIDDEN,"Invitation Organization is unavailable")
-    const person = await this.ensureActorPerson_(input.actor, input.actor, sharedContext)
+    const person = await this.svc.ensureActorPerson_(input.actor, input.actor, sharedContext)
     await this.lockMembership_(person.id, invitation.organization_id, sharedContext)
     // Read after the shared lock: a different invitation may have activated the
     // same membership while we waited. Reject it before any membership/audit write.

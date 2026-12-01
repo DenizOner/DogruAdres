@@ -756,17 +756,23 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   personalStaff(...args: Parameters<OrganizationMembershipOperations["personalStaff"]>) { return this.orgMembership_().personalStaff(...args) }
   provisionPersonalOrganization(...args: Parameters<OrganizationMembershipOperations["provisionPersonalOrganization"]>) { return this.orgMembership_().provisionPersonalOrganization(...args) }
   verifyProvisionOwnerActors_(...args: Parameters<OrganizationMembershipOperations["verifyProvisionOwnerActors_"]>) { return this.orgMembership_().verifyProvisionOwnerActors_(...args) }
+  ensureActorPerson_(...args: Parameters<OrganizationMembershipOperations["ensureActorPerson_"]>) { return this.orgMembership_().ensureActorPerson_(...args) }
   resolvePersonForActor(...args: Parameters<OrganizationMembershipOperations["resolvePersonForActor"]>) { return this.orgMembership_().resolvePersonForActor(...args) }
   getActiveMembership(personId: string, organizationId: string, sharedContext: Context = {}) { return this.orgMembership_().getActiveMembership(personId, organizationId, sharedContext) }
   getOrganization(organizationId: string, sharedContext: Context = {}) { return this.orgMembership_().getOrganization(organizationId, sharedContext) }
   getMembershipInOrganization(membershipId: string, organizationId: string, sharedContext: Context = {}) { return this.orgMembership_().getMembershipInOrganization(membershipId, organizationId, sharedContext) }
   listOrganizationMemberships(...args: Parameters<OrganizationMembershipOperations["listOrganizationMemberships"]>) { return this.orgMembership_().listOrganizationMemberships(...args) }
   getInvitationInOrganization(...args: Parameters<OrganizationMembershipOperations["getInvitationInOrganization"]>) { return this.orgMembership_().getInvitationInOrganization(...args) }
-  provisionOrganization(input: ProvisionOrganizationInput, sharedContext: Context = {}) { return this.orgMembership_().provisionOrganization(input, sharedContext) }
-  changeMembership(input: ChangeMembershipInput, sharedContext: Context = {}) { return this.orgMembership_().changeMembership(input, sharedContext) }
-  createOrganizationInvitation(input: any, sharedContext: Context = {}) { return this.orgMembership_().createOrganizationInvitation(input, sharedContext) }
-  revokeOrganizationInvitation(input: any, sharedContext: Context = {}) { return this.orgMembership_().revokeOrganizationInvitation(input, sharedContext) }
-  acceptOrganizationInvitation(input: any, sharedContext: Context = {}) { return this.orgMembership_().acceptOrganizationInvitation(input, sharedContext) }
+  @InjectTransactionManager()
+  provisionOrganization(input: ProvisionOrganizationInput, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().provisionOrganization(input, sharedContext) }
+  @InjectTransactionManager()
+  changeMembership(input: ChangeMembershipInput, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().changeMembership(input, sharedContext) }
+  @InjectTransactionManager()
+  createOrganizationInvitation(input: any, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().createOrganizationInvitation(input, sharedContext) }
+  @InjectTransactionManager()
+  revokeOrganizationInvitation(input: any, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().revokeOrganizationInvitation(input, sharedContext) }
+  @InjectTransactionManager()
+  acceptOrganizationInvitation(input: any, @MedusaContext() sharedContext: Context = {}) { return this.orgMembership_().acceptOrganizationInvitation(input, sharedContext) }
   private nativeMfa_(context: Context) {
     return new NativeMfaOperations(
       securitySql(context.transactionManager),
