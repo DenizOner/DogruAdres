@@ -341,7 +341,7 @@ export class OrganizationMembershipOperations {
         new_values: { name: organization.name, initial_owner_count: memberships.length, ...(input.staff_grant_id?{staff_grant_id:input.staff_grant_id,staff_task:(input.staff_task??"organization.provision"),staff_resource:"platform"}:{}) },
         occurred_at: new Date(),
       },
-      ...memberships.map((membership, index) => ({
+      ...memberships.map((membership: any, index: number) => ({
         actor_id: input.provisioned_by.actor_id,
         actor_type: input.provisioned_by.actor_type,
         actor_person_id: provisioner.id,
@@ -535,7 +535,7 @@ export class OrganizationMembershipOperations {
       status: "pending",
     }, { take: 100 }, sharedContext)
     if (pending.length >= 100) throw new Error("Invitation state requires authorized review")
-    const active = pending.filter((item) => item.expires_at.getTime() > Date.now())
+    const active = pending.filter((item: any) => item.expires_at.getTime() > Date.now())
     if (active.length > 1) throw new Error("Multiple active invitations require authorized review")
     if (active.length === 1) {
       const existing = active[0]
