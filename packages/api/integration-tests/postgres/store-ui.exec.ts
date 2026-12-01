@@ -7630,7 +7630,7 @@ export default async function({container}:any){
       await reviewer.wait("document.visibilityState==='visible'")
       await reviewer.eval("window.__b22ReloadMarker=true")
       await reviewer.send("Page.reload",{ignoreCache:true})
-      await reviewer.wait("window.__b22ReloadMarker!==true && document.getElementById('login').hidden===false")
+      await reviewer.wait("window.__b22ReloadMarker!==true && document.readyState==='complete' && document.getElementById('login').hidden===false && typeof document.getElementById('login').onsubmit==='function'")
       await reviewer.input("#login input[name=email]",B.email)
       await reviewer.input("#login input[name=password]",B.password)
       await reviewer.click("#login button")
