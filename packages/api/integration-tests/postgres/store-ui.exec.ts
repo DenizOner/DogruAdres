@@ -1519,7 +1519,7 @@ export default async function({container}:any){
     // the remaining 30 fake Seller IDs confer no lifecycle or authority.
     assert.equal(await reviewer.eval("document.getElementById('store-approval-older').hidden"),false)
     await reviewer.click("#store-approval-older")
-    await reviewer.wait("document.getElementById('store-approval-status').textContent.includes('sayfa 2') || document.getElementById('store-approval-status').textContent.includes('Bu sayfada')")
+    await reviewer.wait("!document.getElementById('store-approval-newer').hidden && !document.getElementById('store-approval-list').textContent.includes(" + JSON.stringify(applicationName) + ")")
     assert.equal(await reviewer.eval("document.getElementById('store-approval-newer').hidden"),false)
     assert.equal(await reviewer.eval(`document.getElementById('store-approval-list').textContent.includes(${JSON.stringify(applicationName)})`),false)
     await reviewer.wait("document.querySelectorAll('#store-approval-list button:not([data-store-reject])').length===1")
