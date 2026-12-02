@@ -14,7 +14,7 @@ const form = z.object({
   first_name:z.string().trim().min(1).max(50),
   last_name:z.string().trim().min(1).max(50),
   email:z.string().trim().email().max(254),
-  password:z.string().min(8).max(128).refine(isStrongPassword),
+  password:z.string().min(1).max(128),
   mobile_phone:z.string().regex(/^\+?[0-9]{6,20}$/),
 }).strict()
 
@@ -36,6 +36,7 @@ export const POST = async (req:MedusaRequest,res:MedusaResponse) => {
     if(!await service.personalLoginAttempt(digest("person-register:"+email),source))
       return res.status(429).json({message:"Try again later"})
   }catch{return res.status(503).json({message:"Service unavailable"})}
+  if(!isStrongPassword(password))return res.status(400).json({message:"Invalid registration information"})
 
   const auth:IAuthModuleService=req.scope.resolve("auth")
   const proof={body:{email,password},headers:{},query:{},url:req.url,protocol:req.protocol}
