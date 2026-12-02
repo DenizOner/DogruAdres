@@ -54,6 +54,26 @@ describe("/organization/contacts routes", () => {
     expect(res._status).toBe(403)
   })
 
+  it("denies ordinary member or legacy admin without audited grant (403)", async () => {
+    for (const role of ["member", "admin"]) {
+      ;(access as jest.Mock).mockReturnValue({
+        personalOrganizations: jest.fn(async () => ({
+          person_id: "daprs_1",
+          actor_type: "user",
+          actor_id: "usr_1",
+          organizations: [{ id: "daorg_1", role }],
+        })),
+      })
+
+      const res = makeRes()
+      await GET(
+        { query: { organization_id: "daorg_1" }, scope: { resolve: jest.fn() } } as any,
+        res
+      )
+      expect(res._status).toBe(403)
+    }
+  })
+
   it("lists contacts for authorized organization member", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn(async () => ({

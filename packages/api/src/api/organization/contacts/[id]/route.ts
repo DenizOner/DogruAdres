@@ -54,7 +54,7 @@ function buildPolicyAAdapter(
         activeOrg.role,
         "contacts.manage",
         activeOrg.role === "owner",
-        activeOrg.role === "member" || activeOrg.role === "admin"
+        false
       )
     ) {
       throw new Error("REHBER_ACCESS_DENIED")
@@ -102,7 +102,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       activeOrg.role,
       "contacts.read",
       activeOrg.role === "owner",
-      activeOrg.role === "member" || activeOrg.role === "admin"
+      false
     )
   ) {
     return res.status(403).json({ message: "Access denied" })
