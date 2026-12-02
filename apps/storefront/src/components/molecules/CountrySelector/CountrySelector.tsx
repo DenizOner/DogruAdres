@@ -50,11 +50,9 @@ const CountrySelect = ({ regions }: CountrySelectProps) => {
   )
 
   useEffect(() => {
-    if (countryCode) {
-      const option = options?.find((o) => o?.country === countryCode)
-      setCurrent(option)
-    }
-  }, [options, countryCode])
+    const option = options?.find((o) => o?.country === "tr") ?? options?.[0]
+    setCurrent(option)
+  }, [options])
 
   const handleChange = async (option: CountryOption) => {
     try {
@@ -68,7 +66,9 @@ const CountrySelect = ({ regions }: CountrySelectProps) => {
         })
       }
 
-      router.push(result.newPath)
+      setCurrent(option)
+      const activeLocale = typeof countryCode === "string" ? countryCode : "tr"
+      router.push(`/${activeLocale}${currentPath || ""}`)
       router.refresh()
     } catch (error: unknown) {
       toast.error({
