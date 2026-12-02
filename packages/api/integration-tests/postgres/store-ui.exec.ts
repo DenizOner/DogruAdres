@@ -10705,7 +10705,7 @@ export default async function({container}:any){
       ))[0].bucket)
       const fakeRegistration=(source:string,spoof=false)=>visitorHttp(source,
         "/personal/register",{first_name:"Synthetic",last_name:"Rejected",
-          email:signupEmail,password:"intentionally-wrong-password-123",
+          email:signupEmail,password:"Intentionally-wrong-9!Test",
           mobile_phone:signupPhone},spoof)
       let quotaVerified=false
       for(let pass=0;pass<2&&!quotaVerified;pass++){

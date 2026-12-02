@@ -1,6 +1,6 @@
 import { createCipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto"
 import { generateJwtToken } from "@medusajs/framework/utils"
-import { DEFAULT_SESSION_POLICY, evaluateSessionEligibility, parseSessionPolicy } from "./session-policy"
+import { DEFAULT_SESSION_POLICY, evaluateSessionEligibility, parseSessionPolicy, proposePolicyRevision } from "./session-policy"
 
 export type SecuritySql = { execute(sql: string, parameters?: unknown[]): Promise<any[]> }
 export function securitySql(manager: unknown): SecuritySql {
@@ -186,12 +186,18 @@ export class IdentitySessions {
       absolute_lifetime_seconds:policies[0].absolute_lifetime_seconds,
       recent_auth_seconds:policies[0].recent_auth_seconds,
     })
+    if (s.status === "locked") return null
     const result = evaluateSessionEligibility({
       created_at_ms: new Date(s.created_at).getTime(), last_activity_at_ms: new Date(s.last_activity_at).getTime(),
       last_strong_auth_at_ms: s.last_strong_auth_at ? new Date(s.last_strong_auth_at).getTime() : null,
       status: s.status,
     }, policy, Math.floor(Number(s.now_ms)), sensitive)
     if (s.disabled_at || String(s.epoch) !== String(s.current_epoch) || result.session_status === "expired") {
+      if (!s.disabled_at && String(s.epoch) === String(s.current_epoch) && result.outcome === "expired_idle") {
+        await this.db.execute(`update da_browser_session set status=case when status='active' then 'locked' else status end, locked_at=coalesce(locked_at,clock_timestamp()) where id=?`, [s.id])
+        await this.audit(s.person_id, s.actor_type, s.actor_id, "session.locked", s.id)
+        return null
+      }
       await this.db.execute(`update da_browser_session set status=case when status='active' then ? else status end where id=?`,
         [result.session_status === "expired" ? "expired" : "revoked",s.id])
       return null // Commit terminal state; throwing would roll it back.
@@ -213,20 +219,39 @@ export class IdentitySessions {
     if (touch) await this.db.execute(`update da_browser_session set last_activity_at=clock_timestamp() where id=? and status='active'`, [s.id])
     return { id:s.id, person_id:s.person_id, auth_identity_id:s.auth_identity_id, actor_type:s.actor_type, actor_id:s.actor_id, csrf_hash:s.csrf_hash,
       last_strong_auth_at:s.last_strong_auth_at, now_ms:Math.floor(Number(s.now_ms)),
-      mfa_purpose:s.mfa_purpose }
+      mfa_purpose:s.mfa_purpose, idle_timeout_seconds:policy.idle_timeout_seconds }
   }
 
   async logout(token: string, all: boolean, lock = false) {
     if (lock && all) throw new IdentityAccessDenied()
-    const s = mfaRuntimeEnforced()
-      ? (await this.current(token,false,false)) ?? (await this.enrollment(token))
-      : await this.current(token,false,false)
+    let s: { id: string; person_id: string; actor_type: string; actor_id: string } | null =
+      mfaRuntimeEnforced()
+        ? (await this.current(token,false,false)) ?? (await this.enrollment(token))
+        : await this.current(token,false,false)
+    if (!s && !lock) {
+      const locked = await this.lockState(token)
+      if (locked) {
+        s = { id: digest(token), person_id: locked.person_id, actor_type: locked.actor_type, actor_id: locked.actor_id }
+      }
+    }
     if (!s) return
     if (all) await this.db.execute(`update da_person_security set epoch=epoch+1 where person_id=?`,[s.person_id])
-    await this.db.execute(`update da_browser_session set status='revoked' where status='active' and ${all ? "person_id" : "id"}=?`,[all?s.person_id:s.id])
+    await this.db.execute(`update da_browser_session set status='revoked' where status in ('active','locked') and ${all ? "person_id" : "id"}=?`,[all?s.person_id:s.id])
     const event = await this.audit(s.person_id,s.actor_type,s.actor_id,lock?"session.locked":all?"session.all_revoked":"session.revoked",s.id)
     if (lock) await this.db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id) values (?,?,?)`,
       [`danot_${randomUUID()}`,s.person_id,event])
+  }
+
+  async idleLock(token: string) {
+    const s = mfaRuntimeEnforced()
+      ? (await this.current(token,false,false)) ?? (await this.enrollment(token))
+      : await this.current(token,false,false)
+    if (!s) return false
+    await this.db.execute(`update da_browser_session set status='locked', locked_at=clock_timestamp() where status='active' and id=?`, [s.id])
+    const event = await this.audit(s.person_id, s.actor_type, s.actor_id, "session.locked", s.id)
+    await this.db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id) values (?,?,?)`,
+      [`danot_${randomUUID()}`, s.person_id, event])
+    return true
   }
 
   async organizations(token: string, organizationId?: string, touch = true) {
@@ -410,6 +435,134 @@ export class IdentitySessions {
     // while this module transaction holds its security row FOR UPDATE.
     return this.create(rows[0].auth_identity_id,completedAt,
       state.activated?"full":"legacy",state.revisions??undefined)
+  }
+
+  async lockState(token: string, forUpdate = false) {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null
+    const hash = digest(token)
+    const lockClause = forUpdate ? "for update of s,e" : "for share of s,e"
+    const rows = await this.db.execute(`select s.id, s.person_id, s.auth_identity_id, s.actor_type, s.actor_id,
+      s.epoch, s.status, s.created_at, s.last_strong_auth_at, s.mfa_purpose,
+      s.mfa_platform_version, s.mfa_person_version,
+      p.display_name, p.disabled_at, e.epoch as current_epoch,
+      extract(epoch from clock_timestamp())*1000 as now_ms
+      from da_browser_session s
+      join da_person p on p.id=s.person_id and p.deleted_at is null
+      join da_person_security e on e.person_id=p.id
+      join da_login_binding b on b.auth_identity_id=s.auth_identity_id and b.person_id=s.person_id
+        and b.actor_type=s.actor_type and b.actor_id=s.actor_id and b.revoked_at is null and b.verified_at is not null
+      join da_actor_mapping a on a.person_id=s.person_id and a.actor_type=s.actor_type and a.actor_id=s.actor_id and a.deleted_at is null
+      where s.id=? and s.status in ('active','locked') ${lockClause}`, [hash])
+    if (rows.length !== 1) return null
+    const s = rows[0]
+    if (s.disabled_at || String(s.epoch) !== String(s.current_epoch)) return null
+    const policies = await this.db.execute(`select q.idle_timeout_seconds,q.absolute_lifetime_seconds,q.recent_auth_seconds,
+      coalesce(to_jsonb(q)->>'mfa_activated','false') as mfa_activated
+      from da_session_policy q where q.id='current' for share`)
+    if (policies.length !== 1) return null
+    const marker = policies[0].mfa_activated
+    if (marker !== "true" && marker !== "false") throw new IdentityAccessDenied()
+    const activated = marker === "true"
+    if (mfaRuntimeEnforced() !== activated) return null
+    const policy = parseSessionPolicy({
+      idle_timeout_seconds: policies[0].idle_timeout_seconds,
+      absolute_lifetime_seconds: policies[0].absolute_lifetime_seconds,
+      recent_auth_seconds: policies[0].recent_auth_seconds,
+    })
+    const nowMs = Math.floor(Number(s.now_ms))
+    const createdMs = new Date(s.created_at).getTime()
+    const strongMs = s.last_strong_auth_at ? new Date(s.last_strong_auth_at).getTime() : null
+    let mfaExpired = nowMs - createdMs >= policy.absolute_lifetime_seconds * 1000
+    if (activated) {
+      const nowRev = await this.mfaRevision(s.person_id)
+      if (s.mfa_purpose !== "full" ||
+          (strongMs !== null && nowMs - strongMs >= policy.absolute_lifetime_seconds * 1000) ||
+          revision(s.mfa_platform_version) !== nowRev.platform ||
+          revision(s.mfa_person_version) !== nowRev.person) {
+        mfaExpired = true
+      }
+    }
+    return {
+      person_id: s.person_id as string,
+      auth_identity_id: s.auth_identity_id as string,
+      actor_type: s.actor_type as string,
+      actor_id: s.actor_id as string,
+      status: s.status as "active" | "locked",
+      display_name: typeof s.display_name === "string" ? s.display_name : "",
+      mfa_expired: mfaExpired,
+    }
+  }
+
+  async unlock(token: string, expectedAuthIdentityId: string) {
+    if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new IdentityAccessDenied()
+    const state = await this.lockState(token, true)
+    if (!state || state.auth_identity_id !== expectedAuthIdentityId || state.mfa_expired) {
+      throw new IdentityAccessDenied()
+    }
+    const hash = digest(token)
+    const updated = await this.db.execute(
+      `update da_browser_session set status='active', locked_at=null, last_activity_at=clock_timestamp()
+       where id=? and status in ('active','locked') returning id`,
+      [hash]
+    )
+    if (updated.length !== 1) throw new IdentityAccessDenied()
+    await this.audit(state.person_id, state.actor_type, state.actor_id, "session.unlocked", hash)
+    return { token, csrf: csrfToken(token), person_id: state.person_id }
+  }
+
+  async sessionPolicy(token: string) {
+    const s = await this.staff(token, "security.mfa.manage", "platform")
+    if (!s) return null
+    const rows = await this.db.execute(
+      `select version, idle_timeout_seconds, absolute_lifetime_seconds, recent_auth_seconds
+       from da_session_policy where id='current' for share`
+    )
+    if (rows.length !== 1) return null
+    return {
+      version: Number(rows[0].version),
+      idle_timeout_seconds: Number(rows[0].idle_timeout_seconds),
+      absolute_lifetime_seconds: Number(rows[0].absolute_lifetime_seconds),
+      recent_auth_seconds: Number(rows[0].recent_auth_seconds),
+    }
+  }
+
+  async updateSessionPolicy(token: string, idleTimeoutSeconds: number, expectedVersion: number) {
+    await this.db.execute(`select pg_advisory_xact_lock(hashtext('dogruadres-session-policy'))`)
+    const s = await this.staff(token, "security.mfa.manage", "platform")
+    if (!s) return null
+    const rows = await this.db.execute(
+      `select version, idle_timeout_seconds, absolute_lifetime_seconds, recent_auth_seconds
+       from da_session_policy where id='current' for update`
+    )
+    if (rows.length !== 1) throw new IdentityAccessDenied()
+    const currentVersion = Number(rows[0].version)
+    if (currentVersion !== expectedVersion) {
+      return { status: "conflict" as const }
+    }
+    const currentPolicy = {
+      idle_timeout_seconds: Number(rows[0].idle_timeout_seconds),
+      absolute_lifetime_seconds: Number(rows[0].absolute_lifetime_seconds),
+      recent_auth_seconds: Number(rows[0].recent_auth_seconds),
+    }
+    const revisionResult = proposePolicyRevision(
+      currentPolicy,
+      { ...currentPolicy, idle_timeout_seconds: idleTimeoutSeconds },
+      currentVersion
+    )
+    if (revisionResult.changed) {
+      await this.db.execute(
+        `update da_session_policy set idle_timeout_seconds=?, version=? where id='current' and version=?`,
+        [revisionResult.policy.idle_timeout_seconds, revisionResult.version, currentVersion]
+      )
+      await this.audit(s.person_id, s.actor_type, s.actor_id, "session_policy.updated", String(revisionResult.version))
+    }
+    return {
+      status: "updated" as const,
+      version: revisionResult.version,
+      idle_timeout_seconds: revisionResult.policy.idle_timeout_seconds,
+      absolute_lifetime_seconds: revisionResult.policy.absolute_lifetime_seconds,
+      recent_auth_seconds: revisionResult.policy.recent_auth_seconds,
+    }
   }
 }
 

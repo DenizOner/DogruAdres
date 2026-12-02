@@ -161,3 +161,34 @@
     --border-warning-secondary: var(--yellow-50);
     --border-disabled: var(--neutral-400);
 }
+
+:root.dark {
+    --bg-primary: var(--neutral-900);
+    --bg-primary-hover: var(--neutral-800);
+    --bg-primary-pressed: var(--neutral-700);
+    --bg-secondary: var(--neutral-800);
+    --bg-secondary-hover: var(--neutral-700);
+    --bg-secondary-pressed: var(--neutral-600);
+    --bg-tertiary: var(--neutral-800);
+    --bg-component-primary: var(--neutral-800);
+    --bg-component-primary-hover: var(--neutral-700);
+    --bg-component-primary-pressed: var(--neutral-600);
+    --bg-component-secondary: var(--neutral-700);
+    --bg-component-secondary-hover: var(--neutral-600);
+    --bg-component-secondary-pressed: var(--neutral-500);
+    --bg-disabled: var(--neutral-700);
+
+    --content-primary: var(--neutral-25);
+    --content-secondary: var(--neutral-300);
+    --content-tertiary: var(--neutral-900);
+    --content-action-primary: var(--neutral-25);
+    --content-action-primary-hover: var(--neutral-100);
+    --content-action-primary-pressed: var(--neutral-200);
+    --content-action-on-secondary: var(--neutral-25);
+    --content-disabled: var(--neutral-500);
+
+    --border-primary: var(--neutral-700);
+    --border-secondary: var(--neutral-300);
+    --border-action: var(--neutral-100);
+    --border-disabled: var(--neutral-600);
+}

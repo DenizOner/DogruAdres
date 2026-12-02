@@ -1,6 +1,7 @@
 "use client"
 
-import React, { useState } from "react"
+import React, { useMemo, useState } from "react"
+import { evaluatePasswordStrength } from "./password-strength"
 
 export function RegisterClient() {
   const [firstName, setFirstName] = useState("")
@@ -8,14 +9,28 @@ export function RegisterClient() {
   const [email, setEmail] = useState("")
   const [mobilePhone, setMobilePhone] = useState("")
   const [password, setPassword] = useState("")
+  const [confirmPassword, setConfirmPassword] = useState("")
   const [showPassword, setShowPassword] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState("")
   const [registered, setRegistered] = useState(false)
 
+  const strength = useMemo(() => evaluatePasswordStrength(password), [password])
+  const passwordMismatch = confirmPassword.length > 0 && password !== confirmPassword
+
   const handleRegisterSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (submitting) return
+    if (!strength.valid) {
+      setErrorMessage(
+        "Parolanız en az 8 karakter olmalı ve en az bir büyük harf, bir küçük harf, bir rakam ve bir özel karakter içermelidir."
+      )
+      return
+    }
+    if (password !== confirmPassword) {
+      setErrorMessage("Girdiğiniz parolalar eşleşmiyor. Lütfen her iki alana da aynı parolayı girin.")
+      return
+    }
     setSubmitting(true)
     setErrorMessage("")
 
@@ -47,6 +62,7 @@ export function RegisterClient() {
         setEmail("")
         setMobilePhone("")
         setPassword("")
+        setConfirmPassword("")
         return
       }
 
@@ -54,7 +70,7 @@ export function RegisterClient() {
         setErrorMessage("Çok fazla deneme yapıldı. Lütfen bir süre sonra yeniden deneyin.")
       } else if (response.status === 400) {
         setErrorMessage(
-          "Kayıt bilgileri geçersiz. Cep telefonu (+905XXXXXXXXX gibi 6-20 hane) ve en az 12 karakterli parolanızı kontrol edin."
+          "Kayıt bilgileri geçersiz. Cep telefonu (+905XXXXXXXXX gibi 6-20 hane) ve parola kurallarını (en az 8 karakter, büyük/küçük harf, rakam, özel karakter) kontrol edin."
         )
       } else if (response.status === 403 || response.status === 409) {
         setErrorMessage(
@@ -279,7 +295,7 @@ export function RegisterClient() {
                   htmlFor="reg-mobile"
                   className="block text-sm font-medium text-slate-700 mb-1.5"
                 >
-                  Cep Telefonu (Zorunlu) <span className="text-rose-600 font-semibold" aria-hidden="true">*</span>
+                  Cep Telefonu <span className="text-rose-600 font-semibold" aria-hidden="true">*</span>
                 </label>
                 <input
                   id="reg-mobile"
@@ -310,7 +326,7 @@ export function RegisterClient() {
                   >
                     Parola <span className="text-rose-600 font-semibold" aria-hidden="true">*</span>
                   </label>
-                  <span className="text-xs text-slate-500">En az 12 karakter</span>
+                  <span className="text-xs text-slate-500">En az 8 karakter</span>
                 </div>
                 <div className="relative">
                   <input
@@ -318,12 +334,13 @@ export function RegisterClient() {
                     name="password"
                     type={showPassword ? "text" : "password"}
                     required
-                    minLength={12}
+                    minLength={8}
                     maxLength={128}
                     autoComplete="new-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="En az 12 karakterli güçlü parola"
+                    placeholder="En az 8 karakterli güçlü parola"
+                    aria-describedby="reg-password-strength"
                     className="w-full h-12 pl-3.5 pr-20 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
                   />
                   <button
@@ -336,6 +353,97 @@ export function RegisterClient() {
                     {showPassword ? "Gizle" : "Göster"}
                   </button>
                 </div>
+
+                {/* Dinamik Parola Gücü Göstergesi */}
+                <div id="reg-password-strength" className="mt-2.5 space-y-2" aria-live="polite">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-600">Parola Gücü</span>
+                    <span
+                      data-testid="password-strength-label"
+                      className={
+                        strength.score === 4
+                          ? "font-semibold text-emerald-700"
+                          : strength.score === 3
+                            ? "font-semibold text-sky-700"
+                            : strength.score === 2
+                              ? "font-semibold text-amber-700"
+                              : strength.score === 1
+                                ? "font-semibold text-rose-700"
+                                : "font-medium text-slate-500"
+                      }
+                    >
+                      {strength.label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5" role="progressbar" aria-valuenow={strength.score} aria-valuemin={0} aria-valuemax={4} aria-label="Parola gücü">
+                    {[1, 2, 3, 4].map((segment) => {
+                      const active = strength.score >= segment
+                      const colorClass =
+                        strength.score === 4
+                          ? "bg-emerald-500"
+                          : strength.score === 3
+                            ? "bg-sky-500"
+                            : strength.score === 2
+                              ? "bg-amber-500"
+                              : "bg-rose-500"
+                      return (
+                        <div
+                          key={segment}
+                          className={`h-1.5 rounded-full transition-colors duration-200 ${active ? colorClass : "bg-slate-200"}`}
+                        />
+                      )
+                    })}
+                  </div>
+                  <ul className="flex flex-wrap gap-1.5 pt-0.5 text-[11px]">
+                    {[
+                      { ok: strength.minLength, text: "8+ karakter" },
+                      { ok: strength.hasUpper, text: "Büyük harf" },
+                      { ok: strength.hasLower, text: "Küçük harf" },
+                      { ok: strength.hasDigit, text: "Rakam" },
+                      { ok: strength.hasSpecial, text: "Özel karakter" },
+                    ].map((rule) => (
+                      <li
+                        key={rule.text}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-colors ${
+                          rule.ok
+                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                            : "bg-slate-50 text-slate-600 border-slate-200"
+                        }`}
+                      >
+                        <span aria-hidden="true">{rule.ok ? "✓" : "○"}</span>
+                        <span>{rule.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="reg-password-confirm"
+                  className="block text-sm font-medium text-slate-700 mb-1.5"
+                >
+                  Parolayı Onayla <span className="text-rose-600 font-semibold" aria-hidden="true">*</span>
+                </label>
+                <input
+                  id="reg-password-confirm"
+                  name="confirm_password"
+                  type={showPassword ? "text" : "password"}
+                  required
+                  minLength={8}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Parolanızı tekrar girin"
+                  aria-invalid={passwordMismatch}
+                  className="w-full h-12 px-3.5 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
+                />
+                {passwordMismatch && (
+                  <p role="alert" className="mt-1.5 text-xs font-medium text-rose-700">
+                    Parolalar henüz eşleşmiyor.
+                  </p>
+                )}
               </div>
 
               <button

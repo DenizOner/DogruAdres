@@ -70,6 +70,26 @@ export const htmlProfileSecurity: string = `  <section id="workspace" hidden>
       <p style="margin:0;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Bu işlem yalnız özel platform güvenlik yetkisi ve güncel güçlü doğrulamayla yapılır. Mevcut faktörleri kapatmak ayrıca güvenli geçiş gerektirir.</p>
       <button type="submit">Platform politikasını kaydet</button>
     </form>
+    <section id="personal-badges-panel" style="grid-column:1/-1;margin-top:.75rem;padding:1rem 1.25rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+      <h3 style="margin:0 0 .375rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Kişisel Doğrulama ve Rozet Durumu</h3>
+      <p style="margin:0;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Kişisel kimlik doğrulaması (Standart Doğrulanmış) ve şirket sahipliği rozetleri (Altın Doğrulanmış) kuruluş yetkilerinden ayrı değerlendirilir ve tek başına işlem yetkisi vermez.</p>
+    </section>
+    <section id="personal-job-board-panel" style="grid-column:1/-1;margin-top:.75rem;padding:1rem 1.25rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+      <h3 style="margin:0 0 .375rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">İş İlanları Panosu</h3>
+      <p style="margin:0;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">E-posta doğrulaması tamamlanan kişisel hesaplar ilan özetlerini inceleyebilir; tam ilan ayrıntıları ve başvuru için kişisel kimlik doğrulaması gerekir.</p>
+    </section>
+    <form id="personal-appearance-panel" style="grid-column:1/-1;margin-top:.75rem;padding:1rem 1.25rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+      <h3 style="margin:0 0 .375rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Kişisel Görünüm, Dil ve Gösterim Tercihleri</h3>
+      <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Arayüz dili, gösterim para birimi, gezinme ülkesi ve üç modlu tema tercihleri yalnızca kişisel hesabınıza aittir; mağaza fiyatlarını veya şirket yetkilerini değiştirmez.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.75rem">
+        <label>Arayüz Dili<select name="ui_locale"><option value="tr">Türkçe (TR)</option><option value="en">English (EN)</option><option value="ar">العربية (AR - RTL)</option></select></label>
+        <label>Gösterim Para Birimi<select name="display_currency"><option value="TRY">TRY (₺)</option><option value="USD">USD (\$)</option><option value="EUR">EUR (€)</option></select></label>
+        <label>Gezinme Ülkesi<select name="navigation_country"><option value="TR">Türkiye</option></select></label>
+        <label>Tema Modu<select name="theme_mode"><option value="system">Sistem (OS)</option><option value="light">Açık</option><option value="dark">Koyu</option></select></label>
+      </div>
+      <p id="personal-appearance-status" role="status" aria-live="polite" style="margin:.5rem 0;font-size:.8125rem;color:var(--da-ink-muted)"></p>
+      <button type="submit">Görünüm tercihlerini kaydet</button>
+    </form>
     <section id="mfa-management" hidden style="grid-column:1/-1">
       <h3 style="margin:0 0 .625rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Doğrulanmış faktör ve kurtarma</h3>
       <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Bu işlemler güncel MFA doğrulaması gerektirir. Belirsiz sonuçta yeniden göndermeyin.</p>

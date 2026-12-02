@@ -72,6 +72,8 @@ const nextConfig: NextConfig = {
       { source: '/:locale/reset-password', headers: sensitiveRouteHeaders },
       { source: '/login', headers: sensitiveRouteHeaders },
       { source: '/:locale/login', headers: sensitiveRouteHeaders },
+      { source: '/lock-screen', headers: sensitiveRouteHeaders },
+      { source: '/:locale/lock-screen', headers: sensitiveRouteHeaders },
       { source: '/register', headers: sensitiveRouteHeaders },
       { source: '/:locale/register', headers: sensitiveRouteHeaders },
       { source: '/forgot-password', headers: sensitiveRouteHeaders },

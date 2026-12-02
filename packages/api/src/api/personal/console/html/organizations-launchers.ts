@@ -166,4 +166,12 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
       <button type="button" id="platform-closing-review-more" class="da-btn da-btn-sm" hidden>Diğer dosyalar</button>
     </div>
   </section>
+
+  <section id="company-vehicles-panel" class="da-card" hidden aria-labelledby="company-vehicles-title">
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
+      <h2 id="company-vehicles-title" class="da-card-header-title">Araçlar (Şirket Filo Çalışma Alanı)</h2>
+    </div>
+    <p class="da-muted-note">Seçili şirketinize ait araç kayıtları kuruluş kapsamındadır; diğer şirketler veya kişisel alan tarafından görülmez.</p>
+  </section>
 `;

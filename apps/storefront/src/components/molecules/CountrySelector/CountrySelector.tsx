@@ -34,27 +34,25 @@ const CountrySelect = ({ regions }: CountrySelectProps) => {
   const router = useRouter()
   const currentPath = usePathname().split(`/${countryCode}`)[1]
 
-  // Only selectable countries have both a valid code and a display label.
+  // Only supported storefronts (currently Turkey 'tr') are selectable.
   const options = useMemo<CountryOption[]>(
     () =>
       regions
         .flatMap((r) =>
           (r.countries ?? []).flatMap((c) =>
-            c.iso_2 && c.display_name
-              ? [{ country: c.iso_2, region: r.id, label: c.display_name }]
+            c.iso_2 && c.display_name && c.iso_2.toLowerCase() === "tr"
+              ? [{ country: c.iso_2.toLowerCase(), region: r.id, label: c.display_name }]
               : []
           )
         )
-        .sort((a, b) => a.label.localeCompare(b.label)),
+        .sort((a, b) => a.label.localeCompare(b.label, "tr")),
     [regions]
   )
 
   useEffect(() => {
-    if (countryCode) {
-      const option = options?.find((o) => o?.country === countryCode)
-      setCurrent(option)
-    }
-  }, [options, countryCode])
+    const option = options?.find((o) => o?.country === "tr") ?? options?.[0]
+    setCurrent(option)
+  }, [options])
 
   const handleChange = async (option: CountryOption) => {
     try {
@@ -68,7 +66,9 @@ const CountrySelect = ({ regions }: CountrySelectProps) => {
         })
       }
 
-      router.push(result.newPath)
+      setCurrent(option)
+      const activeLocale = typeof countryCode === "string" ? countryCode : "tr"
+      router.push(`/${activeLocale}${currentPath || ""}`)
       router.refresh()
     } catch (error: unknown) {
       toast.error({
@@ -83,7 +83,7 @@ const CountrySelect = ({ regions }: CountrySelectProps) => {
 
   return (
     <div className="md:flex gap-2 items-center justify-end relative">
-      <Label className="label-md hidden md:block">Shipping to</Label>
+      <Label className="label-md hidden md:block">Ülke / Bölge</Label>
       <div>
         <Listbox
           onChange={handleChange}

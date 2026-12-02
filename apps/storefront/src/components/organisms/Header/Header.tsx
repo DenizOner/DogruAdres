@@ -4,14 +4,19 @@ import { HttpTypes } from "@medusajs/types"
 import { CartDropdown, MobileNavbar, Navbar } from "@/components/cells"
 import { UserDropdown } from "@/components/cells/UserDropdown/UserDropdown"
 import CountrySelector from "@/components/molecules/CountrySelector/CountrySelector"
+import { LocaleSelector } from "@/components/molecules/LocaleSelector/LocaleSelector"
+import { ThemeSelector } from "@/components/molecules/ThemeSelector/ThemeSelector"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 import { listCategories } from "@/lib/data/categories"
 import { listRegions } from "@/lib/data/regions"
 import { retrieveCustomer } from "@/lib/data/customer"
 import { ParentCategoryLinks } from "@/components/molecules/ParentCategoryLinks/ParentCategoryLinks"
 import { CORPORATE_NAV_LINKS } from "@/components/sections/WelcomePage"
+import { getDictionary, normalizeLocale } from "@/lib/i18n/dictionary"
 
-export const Header = async ({}: { locale: string }) => {
+export const Header = async ({ locale }: { locale: string }) => {
+  const safeLocale = normalizeLocale(locale)
+  const dict = getDictionary(safeLocale)
   const user = await retrieveCustomer().catch(() => null)
   const isLoggedIn = Boolean(user)
 
@@ -80,6 +85,8 @@ export const Header = async ({}: { locale: string }) => {
 
         {/* Sağ Alan: Ülke Seçici ve Kullanıcı Aksiyonları */}
         <div className="flex items-center justify-end gap-3" data-testid="header-actions">
+          <ThemeSelector />
+          <LocaleSelector />
           <CountrySelector regions={regions} />
           {isLoggedIn ? (
             <>
@@ -89,18 +96,18 @@ export const Header = async ({}: { locale: string }) => {
           ) : (
             <div className="flex items-center gap-2" data-testid="header-guest-auth-actions">
               <a
-                href="/login"
+                href={`/${safeLocale}/login`}
                 className="inline-flex items-center justify-center rounded-sm px-3.5 py-1.5 text-sm font-medium border border-primary text-primary hover:bg-component transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 data-testid="header-login-btn"
               >
-                Giriş Yap
+                {dict.login}
               </a>
               <a
-                href="/register"
+                href={`/${safeLocale}/register`}
                 className="inline-flex items-center justify-center rounded-sm px-3.5 py-1.5 text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 active:bg-blue-800 transition-colors shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 data-testid="header-register-btn"
               >
-                Hesap Oluştur
+                {dict.register}
               </a>
             </div>
           )}
