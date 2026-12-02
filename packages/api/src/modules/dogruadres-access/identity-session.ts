@@ -475,8 +475,8 @@ export class IdentitySessions {
     let mfaExpired = nowMs - createdMs >= policy.absolute_lifetime_seconds * 1000
     if (activated) {
       const nowRev = await this.mfaRevision(s.person_id)
-      if (s.mfa_purpose !== "full" || strongMs === null ||
-          nowMs - strongMs >= policy.absolute_lifetime_seconds * 1000 ||
+      if (s.mfa_purpose !== "full" ||
+          (strongMs !== null && nowMs - strongMs >= policy.absolute_lifetime_seconds * 1000) ||
           revision(s.mfa_platform_version) !== nowRev.platform ||
           revision(s.mfa_person_version) !== nowRev.person) {
         mfaExpired = true
