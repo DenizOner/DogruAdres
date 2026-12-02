@@ -526,6 +526,7 @@ export class IdentitySessions {
   }
 
   async updateSessionPolicy(token: string, idleTimeoutSeconds: number, expectedVersion: number) {
+    await this.db.execute(`select pg_advisory_xact_lock(hashtext('dogruadres-session-policy'))`)
     const s = await this.staff(token, "security.mfa.manage", "platform")
     if (!s) return null
     const rows = await this.db.execute(

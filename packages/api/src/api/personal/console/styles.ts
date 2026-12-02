@@ -1,5 +1,10 @@
 // Sıkıştırılmış konsol CSS stilleri (WCAG 2.2 ve responsive UI kuralları)
-export const consoleStyles: string = `  :root{color-scheme:light;--ink:#243247;--muted:#506079;--line:#d6dfea;--accent:#1453a3;--error:#ba1a1a;--error-bg:#ffdad6;--error-text:#93000a;--success:#1a6a1a;--success-bg:#d4edda;--warn:#7a5a00;--warn-bg:#fdf4d7;--focus-ring:#4c91e5;--focus-offset:3px;--inv-border:#c1c6d4;--inv-bg:#f9f9ff;--inv-heading:#004e99;--inv-mismatch-border:#ba1a1a;--inv-card-border:#bfd5ff;--inv-btn-bg:#0e66c2}
+export const consoleStyles: string = `  :root{color-scheme:light;--ink:#243247;--muted:#506079;--line:#d6dfea;--accent:#1453a3;--error:#ba1a1a;--error-bg:#ffdad6;--error-text:#93000a;--success:#1a6a1a;--success-bg:#d4edda;--warn:#7a5a00;--warn-bg:#fdf4d7;--focus-ring:#4c91e5;--focus-offset:3px;--inv-border:#c1c6d4;--inv-bg:#f9f9ff;--inv-heading:#004e99;--inv-mismatch-border:#ba1a1a;--inv-card-border:#bfd5ff;--inv-btn-bg:#0e66c2;--surface:#ffffff;--surface-alt:#f6f8fb}
+  html[data-theme="dark"]{color-scheme:dark;--ink:#e5edf7;--muted:#9fb0c7;--line:#2d3c52;--accent:#66a3ff;--surface:#162030;--surface-alt:#0f1723}
+  html[data-theme="dark"] body{background:var(--surface-alt);color:var(--ink)}
+  html[data-theme="dark"] #login,html[data-theme="dark"] #challenge,html[data-theme="dark"] #notification-panel,html[data-theme="dark"] #workspace>form,html[data-theme="dark"] #workspace>div,html[data-theme="dark"] #workspace>p,html[data-theme="dark"] #workspace>button,html[data-theme="dark"] #workspace>section,html[data-theme="dark"] #verification-status,html[data-theme="dark"] #company-launcher-panel{background:var(--surface);border-color:var(--line);color:var(--ink)}
+  html[data-theme="dark"] input,html[data-theme="dark"] select{background:#0f1723;border-color:var(--line);color:var(--ink)}
+  html[data-theme="dark"] button{background:#1f2d42;border-color:#354a68;color:#d6e6ff}
   *{box-sizing:border-box}
   [hidden]{display:none!important}
   body{margin:0;padding:0 1rem 3rem;background:#f6f8fb;color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif}

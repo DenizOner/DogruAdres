@@ -1,7 +1,9 @@
 "use client"
 
 import React, { useEffect, useMemo, useState } from "react"
+import { useParams } from "next/navigation"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
+import { getDictionary } from "@/lib/i18n/dictionary"
 
 type LockStage = "loading" | "password" | "challenge"
 
@@ -34,6 +36,8 @@ function initialsFrom(name: string, email: string): string {
 }
 
 export function LockScreenClient() {
+  const params = useParams<{ locale?: string }>()
+  const dict = getDictionary(params?.locale)
   const [stage, setStage] = useState<LockStage>("loading")
   const [user, setUser] = useState<LockUserBadge | null>(null)
   const [password, setPassword] = useState("")
@@ -304,7 +308,7 @@ export function LockScreenClient() {
                     htmlFor="lock-password"
                     className="block text-sm font-medium text-slate-700"
                   >
-                    Parola
+                    {dict.lockPasswordLabel}
                   </label>
                   <LocalizedClientLink
                     href="/forgot-password"
@@ -344,7 +348,7 @@ export function LockScreenClient() {
                 data-testid="lock-unlock-btn"
                 className="w-full h-12 rounded-lg bg-[#0e66c2] hover:bg-[#0b57a4] disabled:opacity-60 text-white font-semibold text-sm transition-colors shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
               >
-                {submitting ? "Doğrulanıyor…" : "Kilidi Aç ve Devam Et"}
+                {submitting ? "Doğrulanıyor…" : dict.lockUnlockBtn}
               </button>
             </form>
           )}
@@ -400,7 +404,7 @@ export function LockScreenClient() {
           )}
 
           <div className="mt-6 pt-5 border-t border-slate-200 flex items-center justify-between gap-3">
-            <span className="text-xs text-slate-500">Farklı bir hesapla mı devam edeceksiniz?</span>
+            <span className="text-xs text-slate-500">{dict.lockLogoutPrompt}</span>
             <button
               type="button"
               onClick={handleLogout}
@@ -408,7 +412,7 @@ export function LockScreenClient() {
               data-testid="lock-logout-btn"
               className="text-xs font-semibold text-slate-700 hover:text-red-700 underline underline-offset-2 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] rounded-xs px-1"
             >
-              Çıkış Yap
+              {dict.lockLogoutBtn}
             </button>
           </div>
         </div>

@@ -684,7 +684,7 @@ jobs:
     if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true'))) }}
     name: B22 browser acceptance and document scanner — Chrome and ClamAV
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16.15

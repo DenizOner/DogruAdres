@@ -10,6 +10,7 @@ import {signVisitorRateSource,VISITOR_RATE_HEADER} from '../src/utils/visitor-ra
 export function allowedPublicRequest(method,path){
   const personal={
     '/personal':['GET'], '/personal/session':['GET','POST','DELETE'],
+    '/personal/lock':['GET','POST','PUT','DELETE'],
     '/personal/challenge':['POST'], '/personal/register':['POST'], '/personal/organizations':['GET'],
     '/personal/profile':['GET','POST'],
     '/personal/notification-preferences':['GET','POST'],
@@ -55,6 +56,7 @@ export function allowedPublicRequest(method,path){
   // #482 Aşama 5: Platform prefix routes moved from /personal/platform/* to /platform/*
   const platform={
     '/platform':['GET','POST'],
+    '/platform/session-policy':['GET','POST'],
     '/platform/smtp':['GET','POST'],
     '/platform/launcher':['GET','POST'],
     '/platform/stores':['GET','POST'],

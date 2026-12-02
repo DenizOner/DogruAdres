@@ -22,9 +22,12 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     if(!prefs||typeof prefs!=='object')return;
     const loc=['tr','en','ar'].includes(prefs.ui_locale)?prefs.ui_locale:'tr';
     const theme=['system','light','dark'].includes(prefs.theme_mode)?prefs.theme_mode:'system';
+    const prefersDark=typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const resolvedTheme=theme==='system'?(prefersDark?'dark':'light'):theme;
     if(typeof document!=='undefined'&&document.documentElement){
       document.documentElement.lang=loc==='tr'?'tr-TR':loc;
       document.documentElement.dir=loc==='ar'?'rtl':'ltr';
+      document.documentElement.setAttribute('data-theme',resolvedTheme);
       document.documentElement.setAttribute('data-theme-mode',theme);
     }
     const form=el('personal-appearance-panel');
@@ -34,6 +37,13 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       if(form.elements.theme_mode)form.elements.theme_mode.value=theme;
     }
   }
+  function readAppearanceCookie(){
+    if(typeof document==='undefined'||typeof document.cookie!=='string')return null;
+    const hit=document.cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('da_appearance='));
+    if(!hit)return null;
+    try{return JSON.parse(decodeURIComponent(hit.slice(14)));}catch{return null;}
+  }
+  {const saved=readAppearanceCookie();if(saved)applyPersonalAppearance(saved);}
   if(el('personal-appearance-panel')){
     el('personal-appearance-panel').onsubmit=e=>{
       e.preventDefault();
@@ -44,8 +54,11 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
         navigation_country:f.elements.navigation_country?f.elements.navigation_country.value:'TR',
         theme_mode:f.elements.theme_mode?f.elements.theme_mode.value:'system'
       };
+      if(typeof document!=='undefined'){
+        document.cookie='da_appearance='+encodeURIComponent(JSON.stringify(prefs))+'; Path=/; Max-Age=31536000; SameSite=Lax';
+      }
       applyPersonalAppearance(prefs);
-      el('personal-appearance-status').textContent='Kişisel görünüm tercihleri uygulandı.';
+      el('personal-appearance-status').textContent='Kişisel görünüm tercihleri kaydedildi.';
     };
   }
   async function load(){if(document.hidden){concealPrivateView(true);return}const epoch=++viewEpoch;clearOrganizationReviews();try{el('smtp-platform').hidden=true;smtpSettings=null;const me=await api('session');if(platformMailLinkPreservedPerson&&
@@ -273,6 +286,10 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
         headers:{'Content-Type':'application/json','x-csrf-token':requestCsrf}
       });
       if(response.ok){const result=await response.json();locked=result&&result.success===true}
+      else{
+        const lr=await fetch('/personal/lock',{credentials:'same-origin'});
+        if(lr.ok){const ld=await lr.json();if(ld&&ld.locked===true)locked=true;}
+      }
     }catch{}
     status(locked
       ?'Oturum bekleme süresi nedeniyle kilitlendi. Kilit ekranına yönlendiriliyorsunuz…'
