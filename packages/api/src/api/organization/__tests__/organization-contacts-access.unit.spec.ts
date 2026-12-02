@@ -1,0 +1,209 @@
+jest.mock("../../personal/security", () => ({
+  access: jest.fn(),
+  sessionToken: jest.fn(),
+  enabled: jest.fn(() => true),
+  csrf: jest.fn(),
+}))
+
+import { GET, POST } from "../contacts/route"
+import { GET as GET_ONE, POST as POST_ONE, DELETE } from "../contacts/[id]/route"
+import { access, sessionToken, enabled, csrf } from "../../personal/security"
+import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
+import { RehberInputError } from "../../../modules/dogruadres-rehber/validation"
+
+function makeRes() {
+  const res: any = {
+    _status: 200,
+    _body: undefined,
+    setHeader: jest.fn(),
+    status: jest.fn((code: number) => {
+      res._status = code
+      return res
+    }),
+    json: jest.fn((body: any) => {
+      res._body = body
+      return res
+    }),
+  }
+  return res
+}
+
+describe("/organization/contacts routes", () => {
+  beforeEach(() => {
+    jest.clearAllMocks()
+    ;(enabled as jest.Mock).mockReturnValue(true)
+    ;(csrf as jest.Mock).mockResolvedValue(true)
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_valid")
+  })
+
+  it("denies cross-organization GET access (403)", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn(async () => ({
+        person_id: "daprs_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        organizations: [],
+      })),
+    })
+
+    const res = makeRes()
+    await GET(
+      { query: { organization_id: "daorg_foreign" }, scope: { resolve: jest.fn() } } as any,
+      res
+    )
+    expect(res._status).toBe(403)
+  })
+
+  it("lists contacts for authorized organization member", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn(async () => ({
+        person_id: "daprs_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        organizations: [{ id: "daorg_1", role: "owner" }],
+      })),
+    })
+
+    const listLiveContacts = jest.fn(async () => [
+      {
+        id: "dacnt_1",
+        organization_id: "daorg_1",
+        person_id: null,
+        linked_membership_id: null,
+        contact_type: "supplier",
+        display_name: "Yedek Parça A.Ş.",
+        business_email: "satis@yedek.tr",
+        business_phone: null,
+        tax_office: null,
+        tax_number: null,
+        notes: null,
+        status: "active",
+        departed_at: null,
+        created_at: "2026-12-02T10:00:00Z",
+        updated_at: "2026-12-02T10:00:00Z",
+      },
+    ])
+
+    const res = makeRes()
+    await GET(
+      {
+        query: { organization_id: "daorg_1" },
+        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listLiveContacts } : null) },
+      } as any,
+      res
+    )
+
+    expect(res._status).toBe(200)
+    expect(res._body.contacts).toHaveLength(1)
+    expect(res._body.contacts[0].display_name).toBe("Yedek Parça A.Ş.")
+  })
+
+  it("denies linking a person_id who is not an active member of the organization", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalMemberships: jest.fn(async () => [
+        { id: "daom_1", person_id: "daprs_other", status: "active" },
+      ]),
+    })
+
+    const res = makeRes()
+    await POST(
+      {
+        body: {
+          organization_id: "daorg_1",
+          display_name: "Yabancı Kişi",
+          person_id: "daprs_foreign",
+        },
+        scope: { resolve: jest.fn() },
+      } as any,
+      res
+    )
+    expect(res._status).toBe(403)
+  })
+
+  it("returns 409 when same person_id is already linked in the organization", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalMemberships: jest.fn(async () => [
+        { id: "daom_1", person_id: "daprs_emp1", status: "active" },
+      ]),
+      personalOrganizations: jest.fn(async () => ({
+        person_id: "daprs_owner",
+        actor_type: "user",
+        actor_id: "usr_owner",
+        organizations: [{ id: "daorg_1", role: "owner" }],
+      })),
+    })
+
+    const createContact = jest.fn(async () => {
+      throw new Error("REHBER_PERSON_ALREADY_LINKED")
+    })
+
+    const res = makeRes()
+    await POST(
+      {
+        body: {
+          organization_id: "daorg_1",
+          display_name: "Çalışan 1",
+          contact_type: "employee",
+          person_id: "daprs_emp1",
+        },
+        scope: { resolve: () => ({ createContact }) },
+      } as any,
+      res
+    )
+    expect(res._status).toBe(409)
+  })
+
+  it("handles GET_ONE, POST_ONE (depart), and DELETE cleanly", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn(async () => ({
+        person_id: "daprs_owner",
+        actor_type: "user",
+        actor_id: "usr_owner",
+        organizations: [{ id: "daorg_1", role: "owner" }],
+      })),
+    })
+
+    const svc = {
+      getLiveContact: jest.fn(async () => null),
+      markContactDeparted: jest.fn(async () => ({
+        id: "dacnt_1",
+        organization_id: "daorg_1",
+        contact_type: "employee",
+        display_name: "Eski Çalışan",
+        status: "active",
+        departed_at: "2026-12-02T12:00:00Z",
+      })),
+      deleteContact: jest.fn(async () => ({ id: "dacnt_1" })),
+      updateContact: jest.fn(async () => {
+        throw new RehberInputError("Geçersiz")
+      }),
+    }
+
+    const r404 = makeRes()
+    await GET_ONE(
+      { params: { id: "dacnt_1" }, query: { organization_id: "daorg_1" }, scope: { resolve: () => svc } } as any,
+      r404
+    )
+    expect(r404._status).toBe(404)
+
+    const rDepart = makeRes()
+    await POST_ONE(
+      {
+        params: { id: "dacnt_1" },
+        body: { organization_id: "daorg_1", action: "depart" },
+        scope: { resolve: () => svc },
+      } as any,
+      rDepart
+    )
+    expect(rDepart._status).toBe(200)
+    expect(rDepart._body.contact.departed_at).toBe("2026-12-02T12:00:00Z")
+
+    const rDel = makeRes()
+    await DELETE(
+      { params: { id: "dacnt_1" }, query: { organization_id: "daorg_1" }, scope: { resolve: () => svc } } as any,
+      rDel
+    )
+    expect(rDel._status).toBe(200)
+    expect(rDel._body.deleted).toBe(true)
+  })
+})
