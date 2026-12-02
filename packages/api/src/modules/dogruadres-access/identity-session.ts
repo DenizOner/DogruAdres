@@ -236,14 +236,22 @@ export class IdentitySessions {
     }
     if (!s) return
     if (all) await this.db.execute(`update da_person_security set epoch=epoch+1 where person_id=?`,[s.person_id])
-    if (lock) {
-      await this.db.execute(`update da_browser_session set status='locked', locked_at=clock_timestamp() where status='active' and id=?`,[s.id])
-    } else {
-      await this.db.execute(`update da_browser_session set status='revoked' where status in ('active','locked') and ${all ? "person_id" : "id"}=?`,[all?s.person_id:s.id])
-    }
+    await this.db.execute(`update da_browser_session set status='revoked' where status in ('active','locked') and ${all ? "person_id" : "id"}=?`,[all?s.person_id:s.id])
     const event = await this.audit(s.person_id,s.actor_type,s.actor_id,lock?"session.locked":all?"session.all_revoked":"session.revoked",s.id)
     if (lock) await this.db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id) values (?,?,?)`,
       [`danot_${randomUUID()}`,s.person_id,event])
+  }
+
+  async idleLock(token: string) {
+    const s = mfaRuntimeEnforced()
+      ? (await this.current(token,false,false)) ?? (await this.enrollment(token))
+      : await this.current(token,false,false)
+    if (!s) return false
+    await this.db.execute(`update da_browser_session set status='locked', locked_at=clock_timestamp() where status='active' and id=?`, [s.id])
+    const event = await this.audit(s.person_id, s.actor_type, s.actor_id, "session.locked", s.id)
+    await this.db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id) values (?,?,?)`,
+      [`danot_${randomUUID()}`, s.person_id, event])
+    return true
   }
 
   async organizations(token: string, organizationId?: string, touch = true) {

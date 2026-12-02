@@ -137,8 +137,6 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
     else await access(req).closePersonalSession(token,req.query.all==="true")
   }
   catch{return res.status(503).json({message:"Service unavailable"})}
-  if(req.query.action!=="lock"){
-    res.clearCookie("da_session",{httpOnly:true,secure:secureCookies(),sameSite:"strict",path:"/"})
-  }
+  res.clearCookie("da_session",{httpOnly:true,secure:secureCookies(),sameSite:"strict",path:"/"})
   return res.json({success:true})
 }

@@ -11,7 +11,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     clearIdleTimer();
     if(el('workspace').hidden||typeof setTimeout!=='function')return;
     const ms=Math.max(60,Number(idleTimeoutSeconds)||1800)*1000;
-    idleTimerId=setTimeout(()=>{if(!el('workspace').hidden)void lockCurrentSession();},ms);
+    idleTimerId=setTimeout(()=>{if(!el('workspace').hidden)void idleLockSession();},ms);
   }
   if(typeof document.addEventListener==='function'){
     for(const ev of ['mousemove','mousedown','keydown','scroll','touchstart','click']){
@@ -259,10 +259,31 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   // Existing server-side single-session revocation is the lock authority.
   // api() checks viewEpoch, so this call must remain independent: the private
   // workspace is concealed before any response or old request can repaint it.
+  async function idleLockSession(){
+    const returnTo=currentReturnPath();
+    const requestCsrf=csrf;
+    clearIdleTimer();
+    concealPrivateView();
+    el('login').reset();el('login').hidden=false;
+    history.replaceState(null,'','/personal');
+    let locked=false;
+    try{
+      const response=await fetch('/personal/lock',{
+        method:'PUT',credentials:'same-origin',
+        headers:{'Content-Type':'application/json','x-csrf-token':requestCsrf}
+      });
+      if(response.ok){const result=await response.json();locked=result&&result.success===true}
+    }catch{}
+    status(locked
+      ?'Oturum bekleme süresi nedeniyle kilitlendi. Kilit ekranına yönlendiriliyorsunuz…'
+      :'Kilitleme doğrulanamadı. Yeniden giriş yapın.');
+    if(locked&&typeof location.assign==='function'){
+      location.assign('/lock-screen?return_to='+encodeURIComponent(returnTo));
+    }
+  }
   async function lockCurrentSession(){
     const button=el('session-lock');
     if(button.hidden||button.disabled)return;
-    const returnTo=currentReturnPath();
     const requestCsrf=csrf;
     clearIdleTimer();
     button.disabled=true;
@@ -282,9 +303,6 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     status(locked
       ?'Oturum kilitlendi. Yeniden açmak için parola ve ikinci faktörle giriş yapın.'
       :'Kilitleme doğrulanamadı. Sunucu oturumu hâlâ açık olabilir; yeniden giriş yapıp oturumu sonlandırın.');
-    if(locked&&typeof location.assign==='function'){
-      location.assign('/lock-screen?return_to='+encodeURIComponent(returnTo));
-    }
   }
   
   let smtpSettings=null;

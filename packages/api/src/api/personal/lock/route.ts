@@ -1,7 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { z } from "@medusajs/framework/zod"
-import { access, enabled, secureCookies, sessionToken, trustedOrigin, visitorRateAddress } from "../security"
+import { access, csrf, enabled, secureCookies, sessionToken, trustedOrigin, visitorRateAddress } from "../security"
 import { digest, mfaRuntimeEnforced } from "../../../modules/dogruadres-access/identity-session"
 import { bindServerActor } from "../server-actor"
 
@@ -102,6 +102,23 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(503).json({ message: "Service unavailable" })
   }
   return res.json({ unlocked: true, csrf_token: unlocked.csrf })
+}
+
+export const PUT = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled()) return res.status(503).json({ message: "Unavailable" })
+  const token = sessionToken(req)
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return res.status(403).json({ message: "Access denied" })
+  let authorized = false
+  try { authorized = await csrf(req) } catch { return res.status(503).json({ message: "Service unavailable" }) }
+  if (!authorized) return res.status(403).json({ message: "Access denied" })
+  try {
+    const locked = await access(req).lockPersonalSessionIdle(token)
+    if (!locked) return res.status(401).json({ message: "Access denied" })
+    return res.json({ success: true })
+  } catch {
+    return res.status(503).json({ message: "Service unavailable" })
+  }
 }
 
 export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {

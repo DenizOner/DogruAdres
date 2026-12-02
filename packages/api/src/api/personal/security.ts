@@ -87,7 +87,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
   }
   if ((path==="/personal" && req.method==="GET") ||
       (path==="/personal/session" && ["GET","POST","DELETE"].includes(req.method)) ||
-      (path==="/personal/lock" && ["GET","POST","DELETE"].includes(req.method)) ||
+      (path==="/personal/lock" && ["GET","POST","PUT","DELETE"].includes(req.method)) ||
       (path==="/personal/challenge" && req.method==="POST") ||
       (anonymous && path==="/personal/register" && req.method==="POST") ||
       (path==="/personal/profile" && ["GET","POST"].includes(req.method)) ||

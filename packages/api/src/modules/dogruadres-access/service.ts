@@ -149,6 +149,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   @InjectTransactionManager() async personalSession(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).current(token) }
   @InjectTransactionManager() async closePersonalSession(token: string, all: boolean, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).logout(token, all) }
   @InjectTransactionManager() async lockPersonalSession(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).logout(token, false, true) }
+  @InjectTransactionManager() async lockPersonalSessionIdle(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).idleLock(token) }
   @InjectTransactionManager() async personalLockState(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).lockState(token) }
   @InjectTransactionManager() async unlockPersonalSession(token: string, expectedAuthIdentityId: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).unlock(token, expectedAuthIdentityId) }
   @InjectTransactionManager() async personalSessionPolicy(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).sessionPolicy(token) }
