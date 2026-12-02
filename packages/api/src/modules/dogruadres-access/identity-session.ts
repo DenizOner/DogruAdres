@@ -437,9 +437,10 @@ export class IdentitySessions {
       state.activated?"full":"legacy",state.revisions??undefined)
   }
 
-  async lockState(token: string) {
+  async lockState(token: string, forUpdate = false) {
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null
     const hash = digest(token)
+    const lockClause = forUpdate ? "for update of s,e" : "for share of s,e"
     const rows = await this.db.execute(`select s.id, s.person_id, s.auth_identity_id, s.actor_type, s.actor_id,
       s.epoch, s.status, s.created_at, s.last_strong_auth_at, s.mfa_purpose,
       s.mfa_platform_version, s.mfa_person_version,
@@ -451,7 +452,7 @@ export class IdentitySessions {
       join da_login_binding b on b.auth_identity_id=s.auth_identity_id and b.person_id=s.person_id
         and b.actor_type=s.actor_type and b.actor_id=s.actor_id and b.revoked_at is null and b.verified_at is not null
       join da_actor_mapping a on a.person_id=s.person_id and a.actor_type=s.actor_type and a.actor_id=s.actor_id and a.deleted_at is null
-      where s.id=? and s.status in ('active','locked') for share of s,e`, [hash])
+      where s.id=? and s.status in ('active','locked') ${lockClause}`, [hash])
     if (rows.length !== 1) return null
     const s = rows[0]
     if (s.disabled_at || String(s.epoch) !== String(s.current_epoch)) return null
@@ -494,7 +495,7 @@ export class IdentitySessions {
 
   async unlock(token: string, expectedAuthIdentityId: string) {
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new IdentityAccessDenied()
-    const state = await this.lockState(token)
+    const state = await this.lockState(token, true)
     if (!state || state.auth_identity_id !== expectedAuthIdentityId || state.mfa_expired) {
       throw new IdentityAccessDenied()
     }

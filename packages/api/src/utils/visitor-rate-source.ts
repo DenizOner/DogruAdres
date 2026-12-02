@@ -22,7 +22,7 @@ export function signVisitorRateSource(
 ): string {
   const address = remoteAddress?.startsWith("::ffff:") ? remoteAddress.slice(7) : remoteAddress
   if (!address || !isIP(address) || method !== "POST" ||
-      !["/personal/register","/personal/session"].includes(path) ||
+      !["/personal/register","/personal/session","/personal/lock"].includes(path) ||
       !Number.isFinite(now)) throw new Error("Invalid visitor rate source")
   const minute = Math.floor(now/60000)
   const source = mac(secret,"source",address)
@@ -38,7 +38,7 @@ export function verifyVisitorRateSource(
     return null
   const match = /^v1\.(\d{1,11})\.([A-Za-z0-9_-]{43})\.([A-Za-z0-9_-]{43})$/.exec(header)
   if (!match || method !== "POST" ||
-      !["/personal/register","/personal/session"].includes(path)) return null
+      !["/personal/register","/personal/session","/personal/lock"].includes(path)) return null
   const minute=Number(match[1])
   if (!Number.isSafeInteger(minute) || Math.abs(Math.floor(now/60000)-minute)>1)
     return null

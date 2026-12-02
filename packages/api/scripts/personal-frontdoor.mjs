@@ -155,7 +155,7 @@ export function startFrontdoor(env=process.env){
       // forward incoming X-Forwarded-For or an incoming visitor-rate header.
       // The short-lived proof contains no raw client address and uses the
       // existing cookie secret with a distinct cryptographic purpose.
-      if(req.method==='POST'&&['/personal/session','/personal/register'].includes(url.pathname))
+      if(req.method==='POST'&&['/personal/session','/personal/register','/personal/lock'].includes(url.pathname))
         headers[VISITOR_RATE_HEADER]=signVisitorRateSource(
           req.socket.remoteAddress,env.COOKIE_SECRET??'',req.method,url.pathname)
       // The privacy observer retains the same session authorization as normal reads.
