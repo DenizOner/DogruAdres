@@ -64,6 +64,10 @@ async function run() {
       res.end(JSON.stringify({ person: { id: "daprs_1", email: "test@example.com" }, csrf_token: "csrf_test_1" }))
       return
     }
+    if (u.pathname === "/personal/links") {
+      res.end(JSON.stringify({ bindings: [] }))
+      return
+    }
     if (u.pathname === "/personal/organizations") {
       const id = u.searchParams.get("id")
       if (id === "daorg_alpha") {
