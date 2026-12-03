@@ -73,9 +73,9 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
     ```
 
   - Merging directly into `main` or force-pushing is strictly forbidden.
-  - **Autonomous merge (no redundant approval):** When all conditions above are met and all CI checks pass, the Lead Agent performs the squash merge autonomously:
+  - **Autonomous merge (no redundant approval):** When all conditions above are met and all CI checks pass, set `PR` and `VERIFIED_HEAD` to the checked PR number and full HEAD SHA, then perform the squash merge:
     ```
-    gh pr merge $PR --squash --delete-branch=false --match-head-commit <FULL_VERIFIED_HEAD_SHA>
+    node quality/automation/review-gate.mjs check "$PR" && gh pr merge "$PR" --squash --delete-branch=false --match-head-commit "$VERIFIED_HEAD"
     ```
   - **Post-Merge Verification & Automatic cleanup:** Immediately after executing merge, the Lead Agent MUST verify that GitHub recorded the merge successfully before deleting branches:
     ```
