@@ -65,7 +65,7 @@ export function evaluate(snapshot, { requireLearning = true } = {}) {
   const fail = (ok, id) => { if (!ok) failures.push(id) }
   fail(Array.isArray(snapshot.threads) && snapshot.threads.every(t => t.isResolved === true), 'PR-READY-01')
   fail(Array.isArray(snapshot.reviews) && snapshot.reviews.every(r =>
-    typeof r.state === 'string' && r.state !== 'CHANGES_REQUESTED'), 'PR-READY-02')
+    ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)), 'PR-READY-02')
   const comments = Array.isArray(snapshot.comments) ? snapshot.comments : []
   const reports = comments.filter(c => trusted(c) && marked(c, 'REVIEW-PROVENANCE-v1'))
     .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)) || b.id - a.id)
@@ -105,7 +105,7 @@ function pages(path) {
 }
 function prState(pr) {
   return gh(['pr', 'view', String(pr), '--repo', REPO, '--json',
-    'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,latestReviews'])
+    'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,reviewDecision'])
 }
 function load(pr) {
   const p = prState(pr)
@@ -113,20 +113,27 @@ function load(pr) {
   const main = api('repos/' + REPO + '/branches/main').commit.sha
   const comparison = api('repos/' + REPO + '/compare/' + p.baseRefOid + '...' + p.headRefOid)
   const comments = pages('repos/' + REPO + '/issues/' + pr + '/comments?per_page=100')
-  const query = 'query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){nodes{isResolved} pageInfo{hasNextPage endCursor}}}}}'
-  const threadPages = gh(['api', 'graphql', '--paginate', '--slurp', '-f', 'query=' + query,
-    '-f', 'owner=DenizOner', '-f', 'repo=DogruAdres', '-F', 'pr=' + pr])
-  if (!Array.isArray(threadPages) || !threadPages.length || threadPages.some(x => x.errors))
-    throw Error('Incomplete review threads')
-  const connections = threadPages.map(x => x.data.repository.pullRequest.reviewThreads)
-  if (connections.at(-1).pageInfo.hasNextPage !== false ||
-      connections.some(x => !Array.isArray(x.nodes))) throw Error('Incomplete review thread pagination')
+  const readConnection = (name, fields) => {
+    const query = 'query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){' +
+      name + '(first:100,after:$endCursor){nodes{' + fields + '} pageInfo{hasNextPage endCursor}}}}}'
+    const result = gh(['api', 'graphql', '--paginate', '--slurp', '-f', 'query=' + query,
+      '-f', 'owner=DenizOner', '-f', 'repo=DogruAdres', '-F', 'pr=' + pr])
+    if (!Array.isArray(result) || !result.length || result.some(x => x.errors))
+      throw Error('Incomplete ' + name)
+    const connections = result.map(x => x.data.repository.pullRequest[name])
+    if (connections.at(-1).pageInfo.hasNextPage !== false ||
+        connections.some(x => !Array.isArray(x.nodes))) throw Error('Incomplete pagination: ' + name)
+    return connections.flatMap(x => x.nodes)
+  }
+  const threads = readConnection('reviewThreads', 'isResolved')
+  const reviews = readConnection('latestOpinionatedReviews', 'state')
+  if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
   const after = prState(pr)
   if (JSON.stringify(p) !== JSON.stringify(after) ||
       main !== api('repos/' + REPO + '/branches/main').commit.sha) throw Error('PR/base changed during check')
   return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
-    draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews: p.latestReviews,
-    comments, threads: connections.flatMap(x => x.nodes) }
+    draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews,
+    comments, threads }
 }
 
 function main() {
