@@ -12,6 +12,7 @@ interface VehiclesTableProps {
   filteredVehicles: VehicleItem[]
   searchQuery: string
   canDelete: boolean
+  openDetailModal: (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => void
   openEditModal: (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => void
   openDeleteModal: (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => void
 }
@@ -24,6 +25,7 @@ export function VehiclesTable({
   filteredVehicles,
   searchQuery,
   canDelete,
+  openDetailModal,
   openEditModal,
   openDeleteModal,
 }: VehiclesTableProps) {
@@ -92,8 +94,19 @@ export function VehiclesTable({
                         <Button
                           variant="secondary"
                           size="small"
+                          onClick={(e) => openDetailModal(vehicle, e)}
+                          aria-label={t("vehicles.detailAriaLabel", { identifier: vehicle.plate || vehicle.vin || vehicle.id })}
+                          className="min-h-[36px] min-w-[36px]"
+                        >
+                          <InformationCircle className="w-4 h-4" aria-hidden="true" />
+                          <span className="sr-only">{t("vehicles.detailBtn")}</span>
+                        </Button>
+
+                        <Button
+                          variant="secondary"
+                          size="small"
                           onClick={(e) => openEditModal(vehicle, e)}
-                          aria-label={t("vehicles.editAriaLabel", { identifier: vehicle.plate || vehicle.vin })}
+                          aria-label={t("vehicles.editAriaLabel", { identifier: vehicle.plate || vehicle.vin || vehicle.id })}
                           className="min-h-[36px] min-w-[36px]"
                         >
                           <PencilSquare className="w-4 h-4" aria-hidden="true" />

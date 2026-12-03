@@ -11,8 +11,9 @@ import {
 
 interface VehicleModalsProps {
   t: TFunction
-  modalMode: "none" | "create" | "edit" | "delete"
+  modalMode: "none" | "detail" | "create" | "edit" | "delete"
   selectedVehicle: VehicleItem | null
+  canDelete: boolean
   formValues: VehicleFormValues
   setFormValues: React.Dispatch<React.SetStateAction<VehicleFormValues>>
   formErrors: Record<string, string>
@@ -28,6 +29,8 @@ interface VehicleModalsProps {
   labelInputRef: React.RefObject<HTMLInputElement>
   cancelDeleteRef: React.RefObject<HTMLButtonElement>
   closeModal: () => void
+  openEditModal: (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => void
+  openDeleteModal: (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => void
   handleSubmitForm: (e: React.FormEvent) => void
   handleDeleteConfirm: () => void
 }
@@ -36,6 +39,7 @@ export function VehicleModals({
   t,
   modalMode,
   selectedVehicle,
+  canDelete,
   formValues,
   setFormValues,
   formErrors,
@@ -51,11 +55,118 @@ export function VehicleModals({
   labelInputRef,
   cancelDeleteRef,
   closeModal,
+  openEditModal,
+  openDeleteModal,
   handleSubmitForm,
   handleDeleteConfirm,
 }: VehicleModalsProps) {
   return (
     <>
+      {modalMode === "detail" && selectedVehicle && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="modal-detail-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+        >
+          <div
+            ref={modalRef}
+            tabIndex={-1}
+            className="bg-white rounded-lg shadow-xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-6 space-y-4"
+          >
+            <div className="border-b pb-3">
+              <Heading level="h2" id="modal-detail-title" className="text-lg font-bold text-gray-900">
+                {t("vehicles.modalDetailTitle")}
+              </Heading>
+              <Text className="text-xs font-mono text-gray-600 mt-1">
+                {selectedVehicle.plate || selectedVehicle.vin || selectedVehicle.id}
+              </Text>
+            </div>
+
+            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <div>
+                <dt className="text-xs font-medium text-gray-500">{t("vehicles.tableHeaderPlate")}</dt>
+                <dd className="font-mono font-semibold text-gray-900">{selectedVehicle.plate || t("vehicles.notSpecified")}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-gray-500">{t("vehicles.detailPlateKey")}</dt>
+                <dd className="font-mono text-gray-800">{selectedVehicle.plate_key || "-"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-gray-500">{t("vehicles.tableHeaderVin")}</dt>
+                <dd className="font-mono text-gray-900 break-all">{selectedVehicle.vin || t("vehicles.notSpecified")}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-gray-500">{t("vehicles.detailVinKey")}</dt>
+                <dd className="font-mono text-gray-800 break-all">{selectedVehicle.vin_key || "-"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-gray-500">{t("vehicles.makeLabel")}</dt>
+                <dd className="text-gray-900">{selectedVehicle.make || t("vehicles.notSpecified")}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-gray-500">{t("vehicles.modelLabel")}</dt>
+                <dd className="text-gray-900">{selectedVehicle.model || t("vehicles.notSpecified")}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-gray-500">{t("vehicles.yearLabel")}</dt>
+                <dd className="text-gray-900">{selectedVehicle.model_year ?? t("vehicles.notSpecified")}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-gray-500">{t("vehicles.tableHeaderNote")}</dt>
+                <dd className="text-gray-900">{selectedVehicle.label || "-"}</dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-gray-500">{t("vehicles.detailCreatedAt")}</dt>
+                <dd className="text-xs text-gray-700">
+                  {selectedVehicle.created_at ? new Date(selectedVehicle.created_at).toLocaleString() : "-"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-gray-500">{t("vehicles.detailUpdatedAt")}</dt>
+                <dd className="text-xs text-gray-700">
+                  {selectedVehicle.updated_at ? new Date(selectedVehicle.updated_at).toLocaleString() : "-"}
+                </dd>
+              </div>
+            </dl>
+
+            <div className="bg-blue-50 border border-blue-200 rounded p-3 text-xs text-blue-900 space-y-1">
+              <p className="font-semibold">{t("vehicles.detailIntegrationsTitle")}</p>
+              <p>{t("vehicles.detailIntegrationsPending")}</p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={(e) => openEditModal(selectedVehicle, e)}
+                className="min-h-[44px]"
+              >
+                {t("vehicles.editBtn")}
+              </Button>
+              {canDelete && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  onClick={(e) => openDeleteModal(selectedVehicle, e)}
+                  className="min-h-[44px]"
+                >
+                  {t("vehicles.deleteBtn")}
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="primary"
+                onClick={closeModal}
+                className="min-h-[44px]"
+              >
+                {t("vehicles.closeBtn")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {(modalMode === "create" || modalMode === "edit") && (
         <div
           role="dialog"
