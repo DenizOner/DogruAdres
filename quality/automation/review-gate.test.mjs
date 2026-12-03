@@ -1,81 +1,137 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { evaluate, learningBody, recordAction, validLearning } from './review-gate.mjs'
+import { client, evaluate, makeRecord, readSlot, writeSlot, version } from './review-gate.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
-const comment = (body, id = 1, updated_at = '2026-01-01T00:00:00Z') =>
-  ({ id, body, updated_at, user, author_association: 'OWNER' })
-const review = (verdict = 'PASS', revision = head, against = base) => comment([
-  'REVIEW-PROVENANCE-v1', 'target: DenizOner/DogruAdres PR #1',
-  'HEAD_SHA: ' + revision, 'base_SHA: ' + against, 'writers: writer',
-  'reviewer: separate session', 'transport: relay', 'inspected: source',
-  'coverage: tested scenarios', 'evidence: checks', 'findings: none', 'verdict: ' + verdict
-].join('\n'))
+const early = '2026-01-01T00:00:00Z', done = '2026-01-01T00:01:00Z', late = '2026-01-01T00:02:00Z'
+const comment = (body, id = 1, updated_at = early) => ({ id, body, updated_at, user, author_association: 'OWNER' })
+const review = (overrides = {}, id = 1, stamp = early) => {
+  const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
+    writers: 'writer session', reviewer: 'separate session', transport: 'relay', inspected: 'source',
+    coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
+    verdict: 'PASS', ...overrides }
+  return comment(['REVIEW-PROVENANCE-v1', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
+}
 const codex = (overrides = {}) => ({
   ...comment('<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ' +
     JSON.stringify({ code_review: { commit_sha: head, status: 'completed', has_any_findings: false,
-      has_unresolved_findings: false, ...overrides } }) + ' -->', 2),
+      has_unresolved_findings: false, ...overrides } }) + ' -->\n| Code Review | Completed <relative-time datetime="' + done + '">done</relative-time> |', 2, done),
   user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' }
 })
-const learning = { head, base, codexId: 2, codexUpdatedAt: codex().updated_at,
-  dedupChecked: true, disposition: 'no-proposal', summary: 'No enduring change supported.' }
-const good = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
-  draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [],
-  comments: [review(), codex(), comment(learningBody(learning), 3)] })
-function blocked(snapshot, id) { assert.ok(evaluate(snapshot).failures.includes(id)) }
+const input = { dedupChecked: true, disposition: 'no-proposal', summary: 'No enduring change supported.', search: 'Existing rules and PR search checked.' }
+const snapshot = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
+  draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [],
+  comments: [review(), codex()], timeline: [], createdAt: early, author: user.login, body: 'Scope' })
+const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, input, 'final')); return s }
+function blocked(s, id) { assert.ok(evaluate(s).failures.includes(id), id) }
 
-test('all record gates pass; no proposal is legitimate', () => assert.deepEqual(evaluate(good()).failures, []))
-test('missing, pending, stale, malformed and unresolved Codex never pass', () => {
+test('all gates pass; no proposal is legitimate', () => assert.deepEqual(evaluate(good()).failures, []))
+test('missing, pending, stale, malformed and unresolved Codex block', () => {
   for (const bot of [null, codex({ status: 'running' }), codex({ commit_sha: base }),
     codex({ has_unresolved_findings: true }), codex({ has_unresolved_findings: null }),
     { ...codex(), user }, { ...codex(), body: '<!-- codex-pull-request-review-summary -->\ninvalid' }]) {
-    const s = good(); s.comments = [review(), ...(bot ? [bot] : [])]
-    blocked(s, 'PR-READY-07')
+    const s = good(); s.comments = [review(), ...(bot ? [bot] : [])]; blocked(s, 'PR-READY-07')
   }
   const s = good(); s.comments.push(codex()); blocked(s, 'PR-READY-07')
 })
-test('latest independent report must be valid and exact, not a prefix or old PASS', () => {
-  for (const r of [review('BLOCKED'), review('CHANGES REQUIRED'), review('PASS', head.slice(0,7)),
-    review('PASS', base), review('PASS', head, head),
+test('new trigger after completion cannot reuse previous receipt', () => {
+  for (const event of ['ready_for_review', 'reopened', 'base_ref_changed']) {
+    const s = good(); s.timeline.push({ event, created_at: late }); blocked(s, 'PR-READY-07')
+  }
+  const s = good(); s.comments.push(comment('@codex review', 5, late)); blocked(s, 'PR-READY-07')
+  const edited = good(); edited.comments[1].updated_at = late
+  edited.comments.push(comment('@codex review', 6, late)); blocked(edited, 'PR-READY-07')
+})
+test('independent proof must be current and explicit', () => {
+  for (const r of [review({ verdict:'BLOCKED' }), review({ verdict:'CHANGES REQUIRED' }),
+    review({ HEAD_SHA:head.slice(0,7) }), review({ HEAD_SHA:base }), review({ base_SHA:head }),
+    review({ required_proof:'INCOMPLETE' }), review({ writers:'UNVERIFIED' }),
     comment(review().body.replace('coverage: tested scenarios\n', '')),
-    { ...review(), author_association: 'NONE' }]) {
+    { ...review(), author_association:'NONE' }]) {
     const s = good(); s.comments[0] = r; blocked(s, 'PR-READY-03')
   }
-  const s = good(); s.comments.push({ ...review('CHANGES REQUIRED'), id: 9 }); blocked(s, 'PR-READY-03')
 })
-test('existing readiness constraints remain fail closed', () => {
+test('adverse reports require explicit exact-version reconciliation; edits invalidate it', () => {
+  const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4)
+  s.comments.push(negative, review({}, 5, late)); blocked(s, 'PR-READY-03')
+  s.comments[3] = review({ resolves:version(negative), findings:'Independently adjudicated defect' }, 5, late)
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
+  negative.body += '\n  New evidence'; blocked(s, 'PR-READY-03')
+})
+test('all readiness constraints remain fail closed', () => {
   for (const [patch, id] of [
-    [{ threads: [{ isResolved: false }] }, 'PR-READY-01'],
-    [{ threads: [{ }] }, 'PR-READY-01'],
-    [{ reviews: [{ state: 'CHANGES_REQUESTED' }] }, 'PR-READY-02'],
-    [{ draft: true }, 'PR-READY-04'],
-    [{ mergeable: 'UNKNOWN' }, 'PR-READY-05'],
-    [{ main: head }, 'PR-READY-06'],
-    [{ behind: 1 }, 'PR-READY-06'],
-    [{ state: 'MERGED' }, 'PR-READY-06']
-  ]) blocked({ ...good(), ...patch }, id)
+    [{ threads:[{ isResolved:false }] },'PR-READY-01'], [{ threads:[{}] },'PR-READY-01'],
+    [{ reviews:[{ state:'CHANGES_REQUESTED' }] },'PR-READY-02'], [{ draft:true },'PR-READY-04'],
+    [{ mergeable:'UNKNOWN' },'PR-READY-05'], [{ main:head },'PR-READY-06'],
+    [{ behind:1 },'PR-READY-06'], [{ state:'MERGED' },'PR-READY-06']]) blocked({ ...good(), ...patch }, id)
 })
-test('learning must be present, unique, exact and after the current Codex receipt', () => {
-  for (const value of [{ ...learning, dedupChecked: false }, { ...learning, base: head },
-    { ...learning, codexUpdatedAt: 'old' }, { ...learning, summary: '' },
-    { ...learning, disposition: 'proposal-pending' }]) {
-    const s = good(); s.comments[2] = comment(learningBody(value), 3); blocked(s, 'PR-READY-08')
+test('learning follows all material evidence, not just HEAD and Codex', () => {
+  for (const change of [s => s.comments.push(review({}, 3, late)), s => s.comments[0].updated_at = late,
+    s => s.inline.push({id:5, body:'New material finding'}), s => s.threads.push({id:'x', isResolved:true}),
+    s => s.submitted.push({id:6, body:'New review'}), s => s.comments[1].updated_at = late]) {
+    const s = good(); change(s); blocked(s, 'PR-READY-08')
   }
-  const s = good(); s.comments.pop(); blocked(s, 'PR-READY-08')
-  assert.deepEqual(evaluate(s, { requireLearning: false }).failures, [])
-  const duplicate = good(); duplicate.comments.push(comment(learningBody(learning), 4))
-  blocked(duplicate, 'PR-READY-08')
-  const changed = good(); changed.comments[1].updated_at = '2026-01-02T00:00:00Z'
-  blocked(changed, 'PR-READY-08')
-  assert.equal(validLearning({ ...learning, disposition: 'proposal-pending', mechanism: 'missing-contract', proposal: 'Canonical proposal reference' },
-    good(), evaluate(good()).codex), true)
+  const s = snapshot(); blocked(s, 'PR-READY-08')
+  assert.deepEqual(evaluate(s, { requireLearning:false }).failures, [])
+  assert.throws(() => makeRecord(s, { ...input, search:'' }, 'final'))
 })
-test('idempotent learning record plan refuses duplicate and foreign records', () => {
-  const body = learningBody(learning), existing = comment(body, 3)
-  assert.deepEqual(recordAction([], user.login, body), { action: 'create' })
-  assert.deepEqual(recordAction([existing], user.login, body), { action: 'unchanged', id: 3 })
-  assert.deepEqual(recordAction([existing], user.login, body + '\n'), { action: 'update', id: 3 })
-  assert.throws(() => recordAction([existing, existing], user.login, body))
-  assert.throws(() => recordAction([existing], 'other', body))
+test('one slot is idempotent and lifecycle independent of merge gate', () => {
+  const draft = { ...snapshot(), draft:true, comments:[] }
+  const interim = makeRecord(draft,input,'interim')
+  const body = writeSlot(draft.body,interim)
+  assert.equal(writeSlot(body,interim),body)
+  assert.deepEqual(readSlot(body).value,interim)
+  assert.throws(() => readSlot(body + body))
+  assert.throws(() => makeRecord(draft,input,'final'))
+  const merged = { ...good(), state:'MERGED' }
+  assert.equal(makeRecord(merged,input,'observation').phase,'observation')
+  assert.throws(() => makeRecord(merged,input,'final'))
+})
+
+function fixture(options = {}) {
+  let s = snapshot(), writes = 0, reads = 0
+  const calls = []
+  const run = (args, payload) => {
+    calls.push(args)
+    if (args[0] === 'pr') {
+      reads++
+      if (options.drift && reads > 1) s.body = 'Changed'
+      return { headRefOid:head, baseRefOid:base, baseRefName:'main', isDraft:s.draft,
+        mergeable:'MERGEABLE', state:s.state, reviewDecision:'', body:s.body, author:user, createdAt:early }
+    }
+    if (args[1] === 'user') return user
+    if (args[1]?.includes('/branches/main')) return {commit:{sha:base}}
+    if (args[1]?.includes('/compare/')) return {behind_by:0}
+    if (args.includes('PATCH')) {
+      writes++; if (options.writeError) throw Error('API error')
+      s.body = JSON.parse(payload).body; return {}
+    }
+    if (args[1] === 'graphql') {
+      const name = args.find(a => a.startsWith('query=')).includes('reviewThreads') ? 'reviewThreads' : 'latestOpinionatedReviews'
+      const page = (more, nodes) => ({data:{repository:{pullRequest:{[name]:{nodes,pageInfo:{hasNextPage:more,endCursor:more?'cursor':null}}}}}})
+      return options.incomplete ? [page(true,[])] : [page(true,[]),page(false,[])]
+    }
+    const path = args.at(-1)
+    if (path.includes('/issues/') && path.includes('/comments')) return [s.comments.slice(0,1),s.comments.slice(1)]
+    if (path.includes('/timeline') || path.includes('/pulls/')) return [[]]
+    throw Error('Unexpected call: ' + args.join(' '))
+  }
+  return { c:client(run), writes:() => writes, calls }
+}
+test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
+  const f = fixture()
+  assert.equal(f.c.load(1).comments.length,2)
+  assert.equal(f.c.record(1,input,'final'),'updated')
+  assert.equal(f.c.record(1,input,'final'),'unchanged')
+  assert.equal(f.writes(),1)
+  assert.deepEqual(evaluate(f.c.load(1)).failures,[])
+  assert.ok(f.calls.some(a => a.includes('--paginate') && a.includes('--slurp')))
+})
+test('CLI adapter fails closed on partial pagination, drift or API failure', () => {
+  assert.throws(() => fixture({incomplete:true}).c.load(1),/pagination/)
+  assert.throws(() => fixture({drift:true}).c.load(1),/changed/)
+  const f = fixture({writeError:true})
+  assert.throws(() => f.c.record(1,input,'final'),/API error/)
+  blocked(f.c.load(1),'PR-READY-08')
 })
