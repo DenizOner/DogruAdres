@@ -9,6 +9,7 @@ import {
   initialFormValues,
   validateVehicleForm,
   canDeleteVehicle,
+  filterVehicles,
 } from "./validation"
 import { VehiclesHeader } from "./VehiclesHeader"
 import { VehiclesTable } from "./VehiclesTable"
@@ -41,23 +42,33 @@ export default function VehiclesPage() {
 
   const [statusMessage, setStatusMessage] = useState<string>("")
   const [errorMessage, setErrorMessage] = useState<string>("")
+  const [modalErrorMessage, setModalErrorMessage] = useState<string>("")
   const [csrfToken, setCsrfToken] = useState<string>("")
 
   // Fetch CSRF token from personal session for mutation requests
-  useEffect(() => {
-    fetch("/personal/session", {
-      method: "GET",
-      credentials: "include",
-      headers: { Accept: "application/json" },
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (typeof data?.csrf_token === "string") {
-          setCsrfToken(data.csrf_token)
-        }
+  const fetchCsrfToken = useCallback(async (): Promise<string> => {
+    try {
+      const res = await fetch("/personal/session", {
+        method: "GET",
+        credentials: "include",
+        cache: "no-store",
+        headers: { Accept: "application/json" },
       })
-      .catch(() => {})
+      if (!res.ok) return ""
+      const data = await res.json().catch(() => null)
+      if (typeof data?.csrf_token === "string") {
+        setCsrfToken(data.csrf_token)
+        return data.csrf_token
+      }
+    } catch {
+      // Ignore network errors here; mutation handlers report connection failure
+    }
+    return ""
   }, [])
+
+  useEffect(() => {
+    void fetchCsrfToken()
+  }, [fetchCsrfToken])
 
   const modalRef = useRef<HTMLDivElement>(null)
   const firstInputRef = useRef<HTMLInputElement>(null)
@@ -144,6 +155,11 @@ export default function VehiclesPage() {
       // Guard: ignore response if org has changed since this fetch was started
       if (activeOrgFetchRef.current !== orgId) return
 
+      if (res.status === 401) {
+        setErrorMessage(tRef.current("vehicles.errorSessionExpired"))
+        setVehicles([])
+        return
+      }
       if (res.status === 403) {
         setErrorMessage(tRef.current("vehicles.errorForbidden"))
         setVehicles([])
@@ -188,20 +204,11 @@ export default function VehiclesPage() {
     }
   }, [loadingVehicles, modalMode])
 
-  // Filtered vehicles based on search query
-  const filteredVehicles = useMemo(() => {
-    if (!searchQuery.trim()) return vehicles
-    const q = searchQuery.trim().toLowerCase()
-    return vehicles.filter((v) => {
-      const matchPlate = v.plate?.toLowerCase().includes(q) || v.plate_key?.toLowerCase().includes(q)
-      const matchVin = v.vin?.toLowerCase().includes(q) || v.vin_key?.toLowerCase().includes(q)
-      const matchMake = v.make?.toLowerCase().includes(q)
-      const matchModel = v.model?.toLowerCase().includes(q)
-      const matchLabel = v.label?.toLowerCase().includes(q)
-      const matchYear = v.model_year ? String(v.model_year).includes(q) : false
-      return matchPlate || matchVin || matchMake || matchModel || matchLabel || matchYear
-    })
-  }, [vehicles, searchQuery])
+  // Filtered vehicles based on search query (VEH-01 P1-normalized plate matching)
+  const filteredVehicles = useMemo(
+    () => filterVehicles(vehicles, searchQuery),
+    [vehicles, searchQuery]
+  )
 
   // Close modal and return focus to the element that triggered it
   const closeModal = useCallback(() => {
@@ -209,6 +216,7 @@ export default function VehiclesPage() {
     setSelectedVehicle(null)
     setFormValues(initialFormValues)
     setFormErrors({})
+    setModalErrorMessage("")
     // Return focus to the trigger button for keyboard users (WCAG 2.1 SC 2.4.3)
     setTimeout(() => {
       const trigger = triggerButtonRef.current
@@ -294,6 +302,7 @@ export default function VehiclesPage() {
     triggerButtonRef.current = e.currentTarget
     setFormValues(initialFormValues)
     setFormErrors({})
+    setModalErrorMessage("")
     setModalMode("create")
   }
 
@@ -309,12 +318,14 @@ export default function VehiclesPage() {
       model_year: vehicle.model_year ? String(vehicle.model_year) : "",
     })
     setFormErrors({})
+    setModalErrorMessage("")
     setModalMode("edit")
   }
 
   const openDeleteModal = (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => {
     triggerButtonRef.current = e.currentTarget
     setSelectedVehicle(vehicle)
+    setModalErrorMessage("")
     setModalMode("delete")
   }
 
@@ -322,7 +333,8 @@ export default function VehiclesPage() {
   //   Routes through /organization/vehicles (organization-scoped session auth) — #482
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!activeOrg) return
+    if (submitting || !activeOrg) return
+    const targetOrgId = activeOrg.id
 
     const errors = validateVehicleForm(formValues, t)
     if (Object.keys(errors).length > 0) {
@@ -337,48 +349,45 @@ export default function VehiclesPage() {
     }
 
     setSubmitting(true)
-    setErrorMessage("")
+    setModalErrorMessage("")
     setStatusMessage("")
 
     const payload: Record<string, unknown> = {}
 
-    if (modalMode === "edit" && selectedVehicle?.id) {
-      // edit: will use PATCH with vehicle_id query param
-    }
-
-    if (formValues.plate.trim()) payload.plate = formValues.plate.trim()
+    if (formValues.plate !== "") payload.plate = formValues.plate
     else if (modalMode === "edit") payload.plate = null
 
-    if (formValues.vin.trim()) payload.vin = formValues.vin.trim()
+    if (formValues.vin !== "") payload.vin = formValues.vin
     else if (modalMode === "edit") payload.vin = null
 
-    if (formValues.label.trim()) payload.label = formValues.label.trim()
+    if (formValues.label !== "") payload.label = formValues.label
     else if (modalMode === "edit") payload.label = null
 
-    if (formValues.make.trim()) payload.make = formValues.make.trim()
+    if (formValues.make !== "") payload.make = formValues.make
     else if (modalMode === "edit") payload.make = null
 
-    if (formValues.model.trim()) payload.model = formValues.model.trim()
+    if (formValues.model !== "") payload.model = formValues.model
     else if (modalMode === "edit") payload.model = null
 
-    if (formValues.model_year.trim()) payload.model_year = Number(formValues.model_year)
+    if (formValues.model_year.trim()) payload.model_year = Number(formValues.model_year.trim())
     else if (modalMode === "edit") payload.model_year = null
 
     try {
+      const token = csrfToken || (await fetchCsrfToken())
       const headers: Record<string, string> = {
         Accept: "application/json",
         "Content-Type": "application/json",
       }
-      if (csrfToken) {
-        headers["x-csrf-token"] = csrfToken
+      if (token) {
+        headers["x-csrf-token"] = token
       }
 
       // POST /organization/vehicles?organization=... for create
       // PATCH /organization/vehicles?organization=...&vehicle_id=... for edit
       const isEdit = modalMode === "edit" && selectedVehicle?.id
       const url = isEdit
-        ? `/organization/vehicles?organization=${encodeURIComponent(activeOrg.id)}&vehicle_id=${encodeURIComponent(selectedVehicle!.id)}`
-        : `/organization/vehicles?organization=${encodeURIComponent(activeOrg.id)}`
+        ? `/organization/vehicles?organization=${encodeURIComponent(targetOrgId)}&vehicle_id=${encodeURIComponent(selectedVehicle!.id)}`
+        : `/organization/vehicles?organization=${encodeURIComponent(targetOrgId)}`
 
       const res = await fetch(url, {
         method: isEdit ? "PATCH" : "POST",
@@ -388,25 +397,32 @@ export default function VehiclesPage() {
         body: JSON.stringify(payload),
       })
 
+      if (activeOrgFetchRef.current !== targetOrgId) return
+
+      if (res.status === 401) {
+        setModalErrorMessage(t("vehicles.errorSessionExpired"))
+        return
+      }
+
       if (res.status === 503) {
-        setErrorMessage(t("vehicles.errorServiceUnavailable"))
+        setModalErrorMessage(t("vehicles.errorServiceUnavailable"))
         return
       }
 
       if (res.status === 409) {
-        setErrorMessage(t("vehicles.errorDuplicate"))
+        setModalErrorMessage(t("vehicles.errorDuplicate"))
         return
       }
 
       if (res.status === 403) {
-        setErrorMessage(t("vehicles.errorActionForbidden"))
+        setModalErrorMessage(t("vehicles.errorActionForbidden"))
         return
       }
 
       if (!res.ok) {
         const errorData = await res.json().catch(() => ({}))
         const msg = (errorData as { message?: string }).message || t("vehicles.errorSaveFailed")
-        setErrorMessage(msg)
+        setModalErrorMessage(msg)
         return
       }
 
@@ -416,9 +432,11 @@ export default function VehiclesPage() {
           : t("vehicles.successUpdate")
       )
       closeModal()
-      await fetchVehicles(activeOrg.id)
+      await fetchVehicles(targetOrgId)
     } catch {
-      setErrorMessage(t("vehicles.errorSaveConnection"))
+      if (activeOrgFetchRef.current === targetOrgId) {
+        setModalErrorMessage(t("vehicles.errorSaveConnection"))
+      }
     } finally {
       setSubmitting(false)
     }
@@ -427,21 +445,23 @@ export default function VehiclesPage() {
   // Handle Delete confirmation
   //   Routes through /organization/vehicles (organization-scoped session auth) — #482
   const handleDeleteConfirm = async () => {
-    if (!activeOrg || !selectedVehicle) return
+    if (submitting || !activeOrg || !selectedVehicle) return
+    const targetOrgId = activeOrg.id
     setSubmitting(true)
-    setErrorMessage("")
+    setModalErrorMessage("")
     setStatusMessage("")
     try {
+      const token = csrfToken || (await fetchCsrfToken())
       const headers: Record<string, string> = {
         Accept: "application/json",
         "Content-Type": "application/json",
       }
-      if (csrfToken) {
-        headers["x-csrf-token"] = csrfToken
+      if (token) {
+        headers["x-csrf-token"] = token
       }
 
       const res = await fetch(
-        `/organization/vehicles?organization=${encodeURIComponent(activeOrg.id)}&vehicle_id=${encodeURIComponent(selectedVehicle.id)}`,
+        `/organization/vehicles?organization=${encodeURIComponent(targetOrgId)}&vehicle_id=${encodeURIComponent(selectedVehicle.id)}`,
         {
           method: "DELETE",
           credentials: "include",
@@ -450,26 +470,35 @@ export default function VehiclesPage() {
         }
       )
 
+      if (activeOrgFetchRef.current !== targetOrgId) return
+
+      if (res.status === 401) {
+        setModalErrorMessage(t("vehicles.errorSessionExpired"))
+        return
+      }
+
       if (res.status === 503) {
-        setErrorMessage(t("vehicles.errorDeleteUnavailable"))
+        setModalErrorMessage(t("vehicles.errorDeleteUnavailable"))
         return
       }
 
       if (res.status === 403) {
-        setErrorMessage(t("vehicles.errorDeleteForbidden"))
+        setModalErrorMessage(t("vehicles.errorDeleteForbidden"))
         return
       }
 
       if (!res.ok) {
-        setErrorMessage(t("vehicles.errorDeleteFailed"))
+        setModalErrorMessage(t("vehicles.errorDeleteFailed"))
         return
       }
 
       setStatusMessage(t("vehicles.successDelete"))
       closeModal()
-      await fetchVehicles(activeOrg.id)
+      await fetchVehicles(targetOrgId)
     } catch {
-      setErrorMessage(t("vehicles.errorDeleteConnection"))
+      if (activeOrgFetchRef.current === targetOrgId) {
+        setModalErrorMessage(t("vehicles.errorDeleteConnection"))
+      }
     } finally {
       setSubmitting(false)
     }
@@ -482,6 +511,12 @@ export default function VehiclesPage() {
       ? t("vehicles.roleAdmin")
       : t("vehicles.roleMember")
 
+  const handleSelectOrg = useCallback((org: OrgInfo) => {
+    setStatusMessage("")
+    setErrorMessage("")
+    setActiveOrg(org)
+  }, [])
+
   const canDelete = canDeleteVehicle(activeOrg?.role || "")
 
   return (
@@ -491,7 +526,7 @@ export default function VehiclesPage() {
         t={t}
         organizations={organizations}
         activeOrg={activeOrg}
-        setActiveOrg={setActiveOrg}
+        setActiveOrg={handleSelectOrg}
         roleText={roleText}
         statusMessage={statusMessage}
         errorMessage={errorMessage}
@@ -523,7 +558,7 @@ export default function VehiclesPage() {
         formErrors={formErrors}
         setFormErrors={setFormErrors}
         submitting={submitting}
-        errorMessage={errorMessage}
+        errorMessage={modalErrorMessage}
         modalRef={modalRef}
         firstInputRef={firstInputRef}
         vinInputRef={vinInputRef}

@@ -2,7 +2,12 @@ import React from "react"
 import { Heading, Text, Input, Button, Alert, Label } from "@medusajs/ui"
 import { Trash } from "@medusajs/icons"
 import type { TFunction } from "i18next"
-import type { VehicleItem, VehicleFormValues } from "./validation"
+import {
+  type VehicleItem,
+  type VehicleFormValues,
+  computePlateKeyPreview,
+  computeVinKeyPreview,
+} from "./validation"
 
 interface VehicleModalsProps {
   t: TFunction
@@ -90,18 +95,26 @@ export function VehicleModals({
                   type="text"
                   value={formValues.plate}
                   onChange={(e) => {
-                    setFormValues({ ...formValues, plate: e.target.value.toUpperCase() })
+                    setFormValues({ ...formValues, plate: e.target.value })
                     if (formErrors.plate) setFormErrors({ ...formErrors, plate: "" })
                   }}
                   placeholder="34 ABC 123"
                   aria-invalid={!!formErrors.plate}
                   aria-describedby={formErrors.plate ? "vehicle-plate-error" : "vehicle-plate-hint"}
-                  className="w-full font-mono uppercase"
+                  className="w-full font-mono"
                   maxLength={64}
                 />
                 <p id="vehicle-plate-hint" className="text-xs text-gray-500">
                   {t("vehicles.plateHint")}
                 </p>
+                {(() => {
+                  const preview = computePlateKeyPreview(formValues.plate)
+                  return preview ? (
+                    <p id="vehicle-plate-preview" className="text-xs font-mono text-blue-700 bg-blue-50 px-2 py-1 rounded">
+                      {t("vehicles.plateKeyPreview", { key: preview })}
+                    </p>
+                  ) : null
+                })()}
                 {formErrors.plate && (
                   <p id="vehicle-plate-error" role="alert" className="text-xs text-red-600 font-medium">
                     {formErrors.plate}
@@ -120,18 +133,26 @@ export function VehicleModals({
                   type="text"
                   value={formValues.vin}
                   onChange={(e) => {
-                    setFormValues({ ...formValues, vin: e.target.value.toUpperCase() })
+                    setFormValues({ ...formValues, vin: e.target.value })
                     if (formErrors.vin) setFormErrors({ ...formErrors, vin: "" })
                   }}
                   placeholder={t("vehicles.vinPlaceholder")}
                   aria-invalid={!!formErrors.vin}
                   aria-describedby={formErrors.vin ? "vehicle-vin-error" : "vehicle-vin-hint"}
-                  className="w-full font-mono uppercase"
+                  className="w-full font-mono"
                   maxLength={128}
                 />
                 <p id="vehicle-vin-hint" className="text-xs text-gray-500">
                   {t("vehicles.vinHint")}
                 </p>
+                {(() => {
+                  const preview = computeVinKeyPreview(formValues.vin)
+                  return preview ? (
+                    <p id="vehicle-vin-preview" className="text-xs font-mono text-blue-700 bg-blue-50 px-2 py-1 rounded">
+                      {t("vehicles.vinKeyPreview", { key: preview })}
+                    </p>
+                  ) : null
+                })()}
                 {formErrors.vin && (
                   <p id="vehicle-vin-error" role="alert" className="text-xs text-red-600 font-medium">
                     {formErrors.vin}
@@ -289,7 +310,7 @@ export function VehicleModals({
             )}
 
             <Text className="text-sm text-gray-700">
-              {t("vehicles.deletePrompt", { identifier: selectedVehicle.plate || selectedVehicle.vin })}
+              {t("vehicles.deletePrompt", { identifier: selectedVehicle.plate || selectedVehicle.vin || selectedVehicle.id })}
             </Text>
 
             <div className="bg-amber-50 border border-amber-200 rounded p-3 text-xs text-amber-900">
