@@ -24,9 +24,9 @@ In the local **Lead Agent + Subagents** architecture, this skill is executed by 
    - `inspected:` full diff, relevant whole files, affected unchanged dependencies and decision boundaries
    - `coverage:` scenario-to-evidence mapping for both passes, each applicable dimension checked or explicitly NOT TESTED/BLOCKED, justified N/A; required missing proof blocks PASS
    - `evidence:` executed commands, run IDs and explicit test limitations
-   - `findings:` itemized defects, impact and residual risk or verified zero blockers
+   - `findings:` use exactly `none` on PASS (no open findings); describe reconciled findings and limitations on indented lines. Otherwise itemize defects and impact.
    - `required_proof:` VERIFIED | INCOMPLETE (applicable independent source/draft proof; missing mandatory evidence or unverified actual writer/reviewer separation means INCOMPLETE)
-   - `resolves:` none, or comma-separated exact adverse report versions (comment ID + colon + SHA-256 of JSON array [updated_at, body]); explain each reconciliation in findings. The writer must not edit or replace an adverse report to obtain PASS.
+   - `resolves:` none, or comma-separated exact adverse report versions (comment ID + colon + SHA-256 of JSON array [updated_at, body]); explain each reconciliation in findings. The writer must not edit or replace an adverse report to obtain PASS. Reconcile ambiguous legacy reports too; a native review uses its submitted_at if updated_at is absent.
    - `verdict:` PASS | CHANGES REQUIRED | BLOCKED
 5. **Strict Read-Only Guardrail:** Do not edit repository files, commit, push, run mutating tests, trigger mutating CI, switch branches, alter databases, or merge code. The Denetçi Subagent outputs sanitized facts only. If source review requires mutation to proceed, report `REVIEW BLOCKED`. Public exploit details or private data must follow `.github/SECURITY.md`.
 
