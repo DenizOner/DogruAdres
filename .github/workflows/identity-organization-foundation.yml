@@ -414,7 +414,7 @@ jobs:
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: bun run jest --runInBand --forceExit --runTestsByPath src/api/dogruadres/__tests__/vehicle-routes.unit.spec.ts src/api/organization/__tests__/organization-vehicles-ingress.unit.spec.ts src/api/organization/__tests__/organization-vehicles-route.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/service.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/validation.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/vehicle-relay.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/authorization.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/vehicle-uow.unit.spec.ts src/jobs/__tests__/dogruadres-audit-relay.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/service.unit.spec.ts
+        run: bun run jest --runInBand --forceExit --runTestsByPath src/api/dogruadres/__tests__/vehicle-routes.unit.spec.ts src/api/personal/__tests__/company-vehicles-console.unit.spec.ts src/api/organization/__tests__/organization-vehicles-ingress.unit.spec.ts src/api/organization/__tests__/organization-vehicles-route.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/service.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/validation.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/vehicle-relay.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/authorization.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/vehicle-uow.unit.spec.ts src/jobs/__tests__/dogruadres-audit-relay.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/service.unit.spec.ts
       - name: DA-CAT unit tests (Rehber, Canonical Merge & Inventory)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
@@ -887,7 +887,13 @@ jobs:
           B22_UI_AUTO_SCOPE: b22-ui
         run: |
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
-          bun integration-tests/postgres/vehicle-browser-axe.test.ts
+      - name: Vehicle workspace real Chrome and axe acceptance
+        if: github.event_name != 'workflow_dispatch'
+        working-directory: packages/api
+        timeout-minutes: 3
+        env:
+          CI: 'true'
+        run: bun integration-tests/postgres/vehicle-browser-axe.test.ts
       - name: Prepare existing Admin and Vendor assets for browser privacy acceptance
         if: github.event_name != 'workflow_dispatch'
         working-directory: .
@@ -921,6 +927,7 @@ jobs:
           }
           NODE
       - name: Native Admin SMTP real Chrome and disposable PG16
+        id: admin_smtp
         if: github.event_name != 'workflow_dispatch'
         working-directory: packages/api
         timeout-minutes: 10
@@ -933,14 +940,16 @@ jobs:
           B22_ADMIN_SMTP: 'true'
         run: |
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
-          bun integration-tests/postgres/vehicle-browser-axe.test.ts
+      - name: Report unexecuted Admin SMTP evidence producer
+        if: ${{ always() && github.event_name != 'workflow_dispatch' && steps.admin_smtp.outcome == 'skipped' }}
+        run: echo "NOT EXECUTED - Admin SMTP evidence producer was skipped"
       - name: Preserve synthetic Admin SMTP browser evidence
-        if: ${{ always() && github.event_name != 'workflow_dispatch' }}
+        if: ${{ always() && github.event_name != 'workflow_dispatch' && (steps.admin_smtp.outcome == 'success' || steps.admin_smtp.outcome == 'failure' || steps.admin_smtp.outcome == 'cancelled') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: b22-admin-smtp-chrome-http-pg16
           path: ${{ runner.temp }}/b22-admin-smtp-evidence
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
       - name: Full Medusa CLI module migration on disposable PG16
         if: github.event_name != 'workflow_dispatch'
@@ -953,7 +962,6 @@ jobs:
           PG_MFA_TEST_SCOPE: verification
         run: |
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
-          bun integration-tests/postgres/vehicle-browser-axe.test.ts
       - name: B04-UI-only real Chrome and native HTTP/SQL acceptance
         if: github.event_name == 'workflow_dispatch' && inputs.scope == 'b04-ui'
         working-directory: packages/api
