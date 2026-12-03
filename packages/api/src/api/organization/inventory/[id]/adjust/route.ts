@@ -54,6 +54,9 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     if (error instanceof InventoryInputError) {
       return res.status(400).json({ message: error.message })
     }
+    if (error?.message === "INVENTORY_IDEMPOTENCY_CONFLICT") {
+      return res.status(409).json({ message: "Bu işlem anahtarı farklı bir içerikle daha önce kullanıldı" })
+    }
     if (error?.message === "INVENTORY_INSUFFICIENT_STOCK") {
       return res.status(409).json({ message: "Yetersiz iç stok; miktar sıfırın altına düşemez" })
     }

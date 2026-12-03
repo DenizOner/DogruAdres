@@ -217,6 +217,7 @@ export default class InventoryModuleService extends InventoryBaseService {
     const actor = await this.authorizeMutation_("adjust", organizationId, adapter, sharedContext)
     this.assertActorValid(actor, organizationId)
 
+    const fingerprint = JSON.stringify({ op: "adjust", itemId, delta })
     if (idempotency_key) {
       const existingLedger = await this.listInternalInventoryLedgers(
         { organization_id: organizationId, idempotency_key, deleted_at: null },
@@ -224,6 +225,9 @@ export default class InventoryModuleService extends InventoryBaseService {
         sharedContext
       )
       if (existingLedger.length > 0) {
+        if (existingLedger[0].request_fingerprint && existingLedger[0].request_fingerprint !== fingerprint) {
+          throw new Error("INVENTORY_IDEMPOTENCY_CONFLICT")
+        }
         const rows = await this.listInternalInventoryItems(
           { id: itemId, organization_id: organizationId, deleted_at: null },
           { take: 1 },
@@ -261,6 +265,7 @@ export default class InventoryModuleService extends InventoryBaseService {
         delta,
         balance_after: nextQty,
         idempotency_key: idempotency_key ?? null,
+        request_fingerprint: idempotency_key ? fingerprint : null,
         reason,
         actor_person_id: actor.personId,
         occurred_at: new Date(),
@@ -319,6 +324,13 @@ export default class InventoryModuleService extends InventoryBaseService {
     )
     this.assertActorValid(actor, organizationId)
 
+    const fingerprint = JSON.stringify({
+      op: "transfer",
+      itemId,
+      seller_id,
+      offer_id,
+      quantity,
+    })
     if (idempotency_key) {
       const existingLedger = await this.listInternalInventoryLedgers(
         { organization_id: organizationId, idempotency_key, deleted_at: null },
@@ -326,12 +338,22 @@ export default class InventoryModuleService extends InventoryBaseService {
         sharedContext
       )
       if (existingLedger.length > 0) {
+        const prev = existingLedger[0]
+        if (prev.request_fingerprint && prev.request_fingerprint !== fingerprint) {
+          throw new Error("INVENTORY_IDEMPOTENCY_CONFLICT")
+        }
+        if (prev.transfer_status === "compensated") {
+          throw new Error("INVENTORY_TRANSFER_ALREADY_COMPENSATED")
+        }
+        if (prev.transfer_status !== "completed") {
+          throw new Error("INVENTORY_TRANSFER_PENDING")
+        }
         const rows = await this.listInternalInventoryItems(
           { id: itemId, organization_id: organizationId, deleted_at: null },
           { take: 1 },
           sharedContext
         )
-        return { item: rows[0], ledger: existingLedger[0], idempotent_replay: true }
+        return { item: rows[0], ledger: prev, actor, idempotent_replay: true }
       }
     }
 
@@ -364,7 +386,9 @@ export default class InventoryModuleService extends InventoryBaseService {
         balance_after: nextQty,
         target_seller_id: seller_id,
         target_offer_id: offer_id,
+        transfer_status: "reserved",
         idempotency_key: idempotency_key ?? null,
+        request_fingerprint: idempotency_key ? fingerprint : null,
         reason,
         actor_person_id: actor.personId,
         occurred_at: new Date(),
@@ -380,20 +404,49 @@ export default class InventoryModuleService extends InventoryBaseService {
       ["quantity_on_hand"],
       sharedContext
     )
-    return { item: updated, ledger, idempotent_replay: false }
+    return { item: updated, ledger, actor, idempotent_replay: false }
+  }
+
+  @InjectTransactionManager()
+  async completeOfferTransfer(
+    organizationId: string,
+    ledgerId: string,
+    @MedusaContext() sharedContext: InventoryMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("INVENTORY_TRANSACTION_REQUIRED")
+    const manager = sharedContext.transactionManager as {
+      execute(sql: string, params: unknown[]): Promise<unknown>
+    }
+    await manager.execute(
+      `SELECT id FROM da_internal_inventory_ledger WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
+      [ledgerId, organizationId]
+    )
+    const rows = await this.listInternalInventoryLedgers(
+      { id: ledgerId, organization_id: organizationId, deleted_at: null },
+      { take: 1 },
+      sharedContext
+    )
+    if (rows.length !== 1) throw new Error("INVENTORY_LEDGER_NOT_FOUND")
+    if (rows[0].transfer_status !== "reserved") return rows[0]
+    return this.updateInternalInventoryLedgers(
+      { id: ledgerId, transfer_status: "completed" },
+      sharedContext
+    )
   }
 
   @InjectTransactionManager()
   async compensateOfferTransfer(
     organizationId: string,
     itemId: string,
+    ledgerId: string,
     quantity: number,
     sellerId: string,
     offerId: string,
-    adapter?: InventoryAuthorizationAdapter,
+    actor: VerifiedInventoryMutation,
     @MedusaContext() sharedContext: InventoryMutationContext = {}
   ) {
     if (!sharedContext.transactionManager) throw new Error("INVENTORY_TRANSACTION_REQUIRED")
+    this.assertActorValid(actor, organizationId)
     const manager = sharedContext.transactionManager as {
       execute(sql: string, params: unknown[]): Promise<unknown>
     }
@@ -401,17 +454,28 @@ export default class InventoryModuleService extends InventoryBaseService {
       `${organizationId}:${itemId}`,
     ])
     await manager.execute(
+      `SELECT id FROM da_internal_inventory_ledger WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
+      [ledgerId, organizationId]
+    )
+    const ledgerRows = await this.listInternalInventoryLedgers(
+      { id: ledgerId, organization_id: organizationId, deleted_at: null },
+      { take: 1 },
+      sharedContext
+    )
+    if (ledgerRows.length !== 1) throw new Error("INVENTORY_LEDGER_NOT_FOUND")
+    if (ledgerRows[0].transfer_status !== "reserved") {
+      const currentRows = await this.listInternalInventoryItems(
+        { id: itemId, organization_id: organizationId, deleted_at: null },
+        { take: 1 },
+        sharedContext
+      )
+      return currentRows[0] ?? null
+    }
+
+    await manager.execute(
       `SELECT id FROM da_internal_inventory_item WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [itemId, organizationId]
     )
-
-    const actor = await this.authorizeMutation_(
-      "compensate_transfer",
-      organizationId,
-      adapter,
-      sharedContext
-    )
-    this.assertActorValid(actor, organizationId)
 
     const rows = await this.listInternalInventoryItems(
       { id: itemId, organization_id: organizationId, deleted_at: null },
@@ -421,6 +485,11 @@ export default class InventoryModuleService extends InventoryBaseService {
     if (rows.length !== 1) throw new Error("INVENTORY_ITEM_NOT_FOUND")
     const existing = rows[0]
     const nextQty = Number(existing.quantity_on_hand) + quantity
+
+    await this.updateInternalInventoryLedgers(
+      { id: ledgerId, transfer_status: "compensated" },
+      sharedContext
+    )
 
     const updated = await this.updateInternalInventoryItems(
       {

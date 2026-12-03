@@ -130,6 +130,12 @@ describe("/organization/inventory routes (DA-CAT-004 Option A)", () => {
         person_id: "daprs_owner",
         seller_ids: ["sel_own"],
       })),
+      personalActorBinding: jest.fn(async () => ({
+        person_id: "daprs_owner",
+        actor_id: "mem_1",
+        revoked_at: null,
+      })),
+      storeOwnerPauseAcceptingOrders: jest.fn(async () => true),
       personalOrganizations: jest.fn(async () => ({
         person_id: "daprs_owner",
         actor_type: "user",
@@ -141,10 +147,17 @@ describe("/organization/inventory routes (DA-CAT-004 Option A)", () => {
     const invSvc = {
       reserveInternalForOfferTransfer: jest.fn(async () => ({
         item: { id: "daii_1", organization_id: "daorg_1", sku: "S1", title: "Parça", unit: "adet", quantity_on_hand: 3, status: "active" },
-        ledger: { id: "dail_2" },
+        ledger: { id: "dail_2", transfer_status: "reserved" },
+        actor: { organizationId: "daorg_1", personId: "daprs_owner", actorType: "user", actorId: "usr_owner", role: "owner" },
         idempotent_replay: false,
       })),
+      completeOfferTransfer: jest.fn(async () => ({ id: "dail_2", transfer_status: "completed" })),
       compensateOfferTransfer: jest.fn(async () => ({ id: "daii_1", quantity_on_hand: 5 })),
+    }
+    const sellerSvc = {
+      listSellerMembers: jest.fn(async () => [{ seller_id: "sel_own", member_id: "mem_1" }]),
+      listMembers: jest.fn(async () => [{ id: "mem_1", is_active: true }]),
+      listSellers: jest.fn(async () => [{ id: "sel_own", status: "open", approved_at: "2026-11-01T00:00:00Z" }]),
     }
     const offerSvc = {
       listOffers: jest.fn(async () => [{ id: "offer_1", seller_id: "sel_own" }]),
@@ -184,6 +197,7 @@ describe("/organization/inventory routes (DA-CAT-004 Option A)", () => {
           resolve: (k: string) => {
             if (k === DOGRUADRES_INVENTORY_MODULE) return invSvc
             if (k === MercurModules.OFFER) return offerSvc
+            if (k === "seller") return sellerSvc
             if (k === "query") return querySvc
             if (k === Modules.INVENTORY) return medusaInv
             return null

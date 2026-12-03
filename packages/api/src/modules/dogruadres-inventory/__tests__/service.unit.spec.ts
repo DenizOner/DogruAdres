@@ -42,6 +42,11 @@ describe("InventoryModuleService (DA-CAT-004 Option A)", () => {
       ledgers.push(row)
       return row
     })
+    svc.updateInternalInventoryLedgers = jest.fn(async (data: any) => {
+      const idx = ledgers.findIndex((r) => r.id === data.id)
+      ledgers[idx] = { ...ledgers[idx], ...data }
+      return ledgers[idx]
+    })
     svc.createInventoryAuditEvents = jest.fn(async (data: any) => {
       const ev = { id: `daiae_${audits.length + 1}`, deleted_at: null, ...data }
       audits.push(ev)
@@ -118,9 +123,20 @@ describe("InventoryModuleService (DA-CAT-004 Option A)", () => {
     )
     expect(replay.idempotent_replay).toBe(true)
     expect(items[0].quantity_on_hand).toBe(3)
+
+    // Reusing the same idempotency_key with a different delta must fail with conflict
+    await expect(
+      svc.adjustQuantity(
+        "daorg_1",
+        created.id,
+        { delta: -1, reason: "Farklı miktar", idempotency_key: "adj_key_123456" },
+        ownerAdapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("INVENTORY_IDEMPOTENCY_CONFLICT")
   })
 
-  it("reserves internal stock for offer transfer and compensates on failure", async () => {
+  it("reserves internal stock for offer transfer, compensates without live session, and blocks replay of compensated key", async () => {
     const { svc, txManager, calls } = makeService()
     const created = await svc.createItem(
       "daorg_1",
@@ -143,19 +159,56 @@ describe("InventoryModuleService (DA-CAT-004 Option A)", () => {
       { transactionManager: txManager } as any
     )
     expect(reserved.item.quantity_on_hand).toBe(8)
+    expect(reserved.ledger.transfer_status).toBe("reserved")
     expect(calls.some((s) => s.includes("FOR UPDATE"))).toBe(true)
     expect(calls.some((s) => s.includes("pg_advisory_xact_lock"))).toBe(true)
 
+    // Retry while still reserved must reject as pending (not return 200)
+    await expect(
+      svc.reserveInternalForOfferTransfer(
+        "daorg_1",
+        created.id,
+        {
+          seller_id: "sel_1",
+          offer_id: "offer_1",
+          quantity: 4,
+          reason: "Mağaza stoğuna aktarım",
+          idempotency_key: "trf_key_123456",
+        },
+        ownerAdapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("INVENTORY_TRANSFER_PENDING")
+
+    // Compensation uses captured actor directly (succeeds even if user session was revoked)
     const compensated = await svc.compensateOfferTransfer(
       "daorg_1",
       created.id,
+      reserved.ledger.id,
       4,
       "sel_1",
       "offer_1",
-      ownerAdapter,
+      reserved.actor,
       { transactionManager: txManager } as any
     )
     expect(compensated.quantity_on_hand).toBe(12)
+
+    // Retry of compensated key must fail closed rather than returning 200
+    await expect(
+      svc.reserveInternalForOfferTransfer(
+        "daorg_1",
+        created.id,
+        {
+          seller_id: "sel_1",
+          offer_id: "offer_1",
+          quantity: 4,
+          reason: "Mağaza stoğuna aktarım",
+          idempotency_key: "trf_key_123456",
+        },
+        ownerAdapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("INVENTORY_TRANSFER_ALREADY_COMPENSATED")
   })
 
   it("rejects invalid inputs", async () => {

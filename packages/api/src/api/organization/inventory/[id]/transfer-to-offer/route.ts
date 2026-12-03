@@ -4,6 +4,7 @@ import { z } from "@medusajs/framework/zod"
 import { MercurModules } from "@mercurjs/types"
 import { access, csrf, enabled, sessionToken } from "../../../../personal/security"
 import { IdentityAccessDenied } from "../../../../../modules/dogruadres-access/identity-session"
+import { nativeSellerTradingAt } from "../../../../../modules/dogruadres-access/native-seller-trading"
 import { DOGRUADRES_INVENTORY_MODULE } from "../../../../../modules/dogruadres-inventory"
 import type InventoryModuleService from "../../../../../modules/dogruadres-inventory/service"
 import { InventoryInputError } from "../../../../../modules/dogruadres-inventory/validation"
@@ -22,6 +23,52 @@ const transferBodySchema = z
     idempotency_key: z.string().nullable().optional(),
   })
   .strict()
+
+type NativeSellerSvc = {
+  listSellerMembers(filter: object): Promise<any[]>
+  listMembers(filter: object): Promise<any[]>
+  listSellers(filter: object): Promise<any[]>
+}
+
+async function verifyLiveNativeSellerAuthority(
+  req: MedusaRequest,
+  token: string,
+  personId: string,
+  sellerId: string
+): Promise<boolean> {
+  const svc = access(req)
+  const binding = await svc.personalActorBinding(token, "member")
+  if (!binding || binding.revoked_at || binding.person_id !== personId || typeof binding.actor_id !== "string") {
+    return false
+  }
+  const native = req.scope.resolve<NativeSellerSvc>("seller")
+  const [sellerMembers, members, sellers] = await Promise.all([
+    native.listSellerMembers({ member_id: binding.actor_id, seller_id: sellerId }),
+    native.listMembers({ id: binding.actor_id, is_active: true }),
+    native.listSellers({ id: sellerId }),
+  ])
+  if (
+    !Array.isArray(sellerMembers) ||
+    sellerMembers.length !== 1 ||
+    sellerMembers[0].seller_id !== sellerId ||
+    sellerMembers[0].member_id !== binding.actor_id
+  ) {
+    return false
+  }
+  if (!Array.isArray(members) || members.length !== 1 || members[0].id !== binding.actor_id || members[0].is_active !== true) {
+    return false
+  }
+  if (
+    !Array.isArray(sellers) ||
+    sellers.length !== 1 ||
+    sellers[0].id !== sellerId ||
+    !nativeSellerTradingAt(sellers[0]) ||
+    !sellers[0].approved_at
+  ) {
+    return false
+  }
+  return svc.storeOwnerPauseAcceptingOrders([sellerId])
+}
 
 /**
  * Controlled manual transfer from Organization-private internal inventory
@@ -47,11 +94,14 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   const token = sessionToken(req)
   const svc = access(req)
 
-  // 1. Verify legal Organization -> Store (Seller) ownership
+  // 1. Verify complete live authority chain: Organization -> Seller + native SellerMember + live trading Store
   try {
     const legalSellers = await svc.personalLegalSellerIds(token, orgId)
     if (!legalSellers || !legalSellers.seller_ids.includes(sellerId)) {
       return res.status(403).json({ message: "Bu mağaza seçili kuruluşa ait değil" })
+    }
+    if (!(await verifyLiveNativeSellerAuthority(req, token, legalSellers.person_id, sellerId))) {
+      return res.status(403).json({ message: "Mağaza veya satıcı üyelik yetkisi geçerli değil" })
     }
   } catch (error) {
     if (error instanceof IdentityAccessDenied) {
@@ -116,8 +166,15 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     if (error instanceof InventoryInputError) {
       return res.status(400).json({ message: error.message })
     }
-    if (error?.message === "INVENTORY_INSUFFICIENT_STOCK") {
-      return res.status(409).json({ message: "Yetersiz iç stok" })
+    if (
+      [
+        "INVENTORY_INSUFFICIENT_STOCK",
+        "INVENTORY_IDEMPOTENCY_CONFLICT",
+        "INVENTORY_TRANSFER_ALREADY_COMPENSATED",
+        "INVENTORY_TRANSFER_PENDING",
+      ].includes(error?.message)
+    ) {
+      return res.status(409).json({ message: error.message })
     }
     if (error?.message === "INVENTORY_ITEM_NOT_FOUND") {
       return res.status(404).json({ message: "Not found" })
@@ -136,7 +193,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     })
   }
 
-  // 3. Increment Mercur Offer's linked Medusa InventoryLevel; compensate internal stock on failure
+  // 3. Increment Mercur Offer's linked Medusa InventoryLevel; compensate using captured actor on failure
   const medusaInv = req.scope.resolve<{
     adjustInventoryLevels(
       updates: Array<{ inventory_item_id: string; location_id: string; adjustment: number }>
@@ -151,14 +208,16 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         adjustment: quantity,
       },
     ])
+    await invService.completeOfferTransfer(orgId, reserved.ledger.id)
   } catch {
     await invService.compensateOfferTransfer(
       orgId,
       itemId,
+      reserved.ledger.id,
       quantity,
       sellerId,
       offerId,
-      adapter
+      reserved.actor
     )
     return res.status(503).json({
       message: "Teklif stoğu güncellenemediği için iç stok geri yüklendi",
