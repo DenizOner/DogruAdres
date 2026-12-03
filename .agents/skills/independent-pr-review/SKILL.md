@@ -13,16 +13,20 @@ In the local **Lead Agent + Subagents** architecture, this skill is executed by 
 
 1. **Target Freeze:** Refresh the target's repo/PR/branch, complete current HEAD and PR-recorded base SHA, live `main`, mergeable state and test-merge SHA with both parents. Historical base and live main are not interchangeable. Freeze the exact comparison you actually review.
 2. **Complete Source Inspection:** Obtain the complete changed-file list, full git diff and relevant full source files at exact HEAD, approved Issue/ADR decisions, and security/architecture boundaries (Person-Organization-Store model, Policy A, extension-first rule). If key files or diff sections are inaccessible, mark `BLOCKED` rather than guessing.
-3. **Behavioral & Security Analysis:** Inspect real positive, negative, fail-closed, and authorization behavior; check for regressions, dependencies, secrets, CI workflow permissions, and scope violations. Read actual exact-SHA CI jobs/log steps and distinguish unit/synthetic browser health from full user E2E evidence.
+3. **Two independent passes:** Before reading author conclusions, derive acceptance scenarios from the approved outcome and exact source. Follow every changed behavior through affected unchanged callers, consumers, data flows and boundaries; search for all relevant references and contracts. Then challenge the implementation: authorization and tenant isolation, real ingress/relay, concurrency, atomicity/outbox, retries/partial failure, lifecycle, UI state, accessibility, negative paths and regressions. Select applicable controls with the existing security/accessibility skills. Examine test assertions, fixtures and omissions, not just green counts. Only afterward reconcile author evidence, exact-SHA CI jobs and logs. Request targeted QA evidence for gaps; never perform mutating tests yourself. For high risk, ask the Lead to arrange distinct specialized read-only passes.
 4. **Structured Report (`REVIEW-PROVENANCE-v1`):** Return one structured report with the following fields:
-   - `target(repo, PR, HEAD SHA, base SHA, main, merge-ref)`
-   - `writers(Lead Agent / Worker Subagent authoring context or UNVERIFIED)`
-   - `reviewer(Denetçi Subagent, separate read-only execution context)`
-   - `transport(shared GitHub credential / local agent relay)`
-   - `inspected(complete files/diff and canonical decisions)`
-   - `evidence(executed test commands, test counts, CI run IDs, or negative test limits)`
-   - `findings/open risks(clear itemized findings or verified zero blockers)`
-   - `verdict(PASS | CHANGES REQUIRED | BLOCKED)`
+   Use the following exact field names, one field per line, starting with the literal header `REVIEW-PROVENANCE-v1` (not a heading or quote). Put additional evidence detail on indented continuation lines.
+   - `target: DenizOner/DogruAdres PR #<number>`
+   - `HEAD_SHA: <full SHA>`
+   - `base_SHA: <full SHA>`
+   - `writers:` actual authoring context or UNVERIFIED
+   - `reviewer:` distinct read-only context, date, execution reference where available
+   - `transport:` actual shared credential / relay
+   - `inspected:` full diff, relevant whole files, affected unchanged dependencies and decision boundaries
+   - `coverage:` scenario-to-evidence mapping for both passes, each applicable dimension checked or explicitly NOT TESTED/BLOCKED, justified N/A; required missing proof blocks PASS
+   - `evidence:` executed commands, run IDs and explicit test limitations
+   - `findings:` itemized defects, impact and residual risk or verified zero blockers
+   - `verdict:` PASS | CHANGES REQUIRED | BLOCKED
 5. **Strict Read-Only Guardrail:** Do not edit repository files, commit, push, run mutating tests, trigger mutating CI, switch branches, alter databases, or merge code. The Denetçi Subagent outputs sanitized facts only. If source review requires mutation to proceed, report `REVIEW BLOCKED`. Public exploit details or private data must follow `.github/SECURITY.md`.
 
-`PASS` applies solely to the reviewed exact source/integration context. Any subsequent commit or branch advance invalidates the review and requires a fresh check. Once independent `PASS`, real CI, and all technical gates are satisfied, the authorized maintainer can proceed with a squash merge into `main` without requiring a redundant per-PR Product Owner approval ([#208](https://github.com/DenizOner/DogruAdres/issues/208)).
+`PASS` applies solely to the reviewed exact source/integration context. Any subsequent commit or branch advance invalidates the review and requires a fresh check. Local PASS enables ready status only. The Lead applies the AGENTS.md final readiness gate. The reviewer does not approve its own code, mark threads resolved or merge.
