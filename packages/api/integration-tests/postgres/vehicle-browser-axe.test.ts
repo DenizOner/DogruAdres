@@ -1,0 +1,339 @@
+/**
+ * #632: Real-browser Chrome/Edge CDP + axe-core (4.14.0) WCAG 2.2 A/AA acceptance test
+ * for the /personal corporate vehicle workspace (#company-vehicles-panel).
+ * Zero external Playwright dependency — uses native headless browser + CDP WebSocket.
+ */
+import assert from "node:assert/strict"
+import { spawn } from "node:child_process"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { createServer, get as httpGet } from "node:http"
+import { createServer as createNetServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { consoleStyles } from "../../src/api/personal/console/styles"
+import { consoleHtml } from "../../src/api/personal/console/html"
+import { consoleScripts } from "../../src/api/personal/console/scripts"
+
+async function getFreePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const s = createNetServer()
+    s.listen(0, "127.0.0.1", () => {
+      const addr = s.address() as any
+      const port = addr.port
+      s.close(() => resolve(port))
+    })
+    s.on("error", reject)
+  })
+}
+
+function findBrowser(): string {
+  const candidates = [
+    process.env.CHROME_PATH,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ].filter(Boolean) as string[]
+  for (const p of candidates) {
+    if (existsSync(p)) return p
+  }
+  throw new Error("No local Chrome or Edge binary found for real-browser verification")
+}
+
+async function run() {
+  const vehiclesByOrg: Record<string, any[]> = {
+    daorg_alpha: [
+      {
+        id: "daveh_seed_1",
+        organization_id: "daorg_alpha",
+        plate: "34 abc 123",
+        plate_key: "34ABC123",
+        vin: "WVWZZZ1JZXW000001",
+        vin_key: "WVWZZZ1JZXW000001",
+        make: "VW",
+        model: "Caddy",
+        model_year: 2022,
+        label: "Filo 1",
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-01T00:00:00.000Z",
+      },
+    ],
+    daorg_beta: [],
+  }
+
+  const pageHtml = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>DoğruAdres Araç Kabul</title><style>${consoleStyles}</style></head><body>${consoleHtml}<script>${consoleScripts}</script></body></html>`
+
+  const server = createServer((req, res) => {
+    const u = new URL(req.url || "/", "http://127.0.0.1")
+    if (u.pathname === "/personal") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+      res.end(pageHtml)
+      return
+    }
+    res.setHeader("Content-Type", "application/json")
+    if (u.pathname === "/personal/session") {
+      res.end(JSON.stringify({ person: { id: "daprs_1", email: "test@example.com" }, csrf_token: "csrf_test_1" }))
+      return
+    }
+    if (u.pathname === "/personal/organizations") {
+      const id = u.searchParams.get("id")
+      if (id === "daorg_alpha") {
+        res.end(JSON.stringify({ organizations: [{ id: "daorg_alpha", name: "Alpha Filo A.Ş.", role: "owner", status: "active" }] }))
+        return
+      }
+      if (id === "daorg_beta") {
+        res.end(JSON.stringify({ organizations: [{ id: "daorg_beta", name: "Beta Lojistik", role: "member", status: "active" }] }))
+        return
+      }
+      res.end(
+        JSON.stringify({
+          organizations: [
+            { id: "daorg_alpha", name: "Alpha Filo A.Ş.", role: "owner", status: "active" },
+            { id: "daorg_beta", name: "Beta Lojistik", role: "member", status: "active" },
+          ],
+        })
+      )
+      return
+    }
+    if (u.pathname === "/organization/vehicles") {
+      const orgId = u.searchParams.get("organization") || ""
+      const list = vehiclesByOrg[orgId] || []
+      if (req.method === "GET") {
+        res.end(JSON.stringify({ vehicles: list }))
+        return
+      }
+      let body = ""
+      req.on("data", (c) => (body += c))
+      req.on("end", () => {
+        const parsed = body ? JSON.parse(body) : {}
+        if (req.method === "POST") {
+          const item = {
+            id: `daveh_${Date.now()}`,
+            organization_id: orgId,
+            plate: parsed.plate ?? null,
+            plate_key: parsed.plate ? String(parsed.plate).replace(/[ \u00a0-]/g, "").toUpperCase() : null,
+            vin: parsed.vin ?? null,
+            vin_key: parsed.vin ? String(parsed.vin).trim().toUpperCase() : null,
+            make: parsed.make ?? null,
+            model: parsed.model ?? null,
+            model_year: parsed.model_year ?? null,
+            label: parsed.label ?? null,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          }
+          list.push(item)
+          res.writeHead(201)
+          res.end(JSON.stringify({ vehicle: item }))
+          return
+        }
+        if (req.method === "DELETE") {
+          const vid = u.searchParams.get("vehicle_id")
+          vehiclesByOrg[orgId] = list.filter((v) => v.id !== vid)
+          res.writeHead(204)
+          res.end()
+          return
+        }
+        res.writeHead(400)
+        res.end(JSON.stringify({ message: "Unsupported" }))
+      })
+      return
+    }
+    res.end(JSON.stringify({}))
+  })
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const port = (server.address() as any).port
+  const baseUrl = `http://127.0.0.1:${port}/personal`
+  const userDataDir = mkdtempSync(join(tmpdir(), "da-veh-cdp-"))
+  const browserPath = findBrowser()
+
+  const proc = spawn(
+    browserPath,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${userDataDir}`,
+      baseUrl,
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] }
+  )
+
+  try {
+    const wsUrl = await new Promise<string>((resolve, reject) => {
+      let errBuf = ""
+      const timer = setTimeout(() => reject(new Error(`CDP timeout: ${errBuf}`)), 15000)
+      proc.stderr.on("data", (chunk) => {
+        errBuf += String(chunk)
+        const m = errBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/)
+        if (m) {
+          clearTimeout(timer)
+          resolve(m[1])
+        }
+      })
+    })
+
+    const debugBase = wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*$/, "")
+    let pageTarget: any
+    let lastDebug = ""
+    for (let i = 0; i < 40; i++) {
+      try {
+        const raw = await new Promise<string>((resolve, reject) => {
+          const req = httpGet(`${debugBase}/json/list`, (res) => {
+            let d = ""
+            res.on("data", (c) => (d += c))
+            res.on("end", () => resolve(d))
+          })
+          req.on("error", reject)
+          req.setTimeout(1000, () => req.destroy(new Error("timeout")))
+        })
+        lastDebug = `body=${raw.slice(0, 200)}`
+        const targets = JSON.parse(raw) as any[]
+        pageTarget = targets.find((t) => t.type === "page")
+        if (pageTarget?.webSocketDebuggerUrl) break
+      } catch (e: any) {
+        lastDebug = `err=${e?.message || e}`
+      }
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    assert.ok(pageTarget?.webSocketDebuggerUrl, `Page CDP target must be available (${debugBase} -> ${lastDebug})`)
+
+    const ws = new WebSocket(pageTarget.webSocketDebuggerUrl)
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener("open", () => resolve())
+      ws.addEventListener("error", (e) => reject(e))
+    })
+
+    let msgId = 0
+    const pending = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void }>()
+    ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(String(ev.data))
+      if (msg.id && pending.has(msg.id)) {
+        const p = pending.get(msg.id)!
+        pending.delete(msg.id)
+        if (msg.error) p.reject(new Error(msg.error.message))
+        else p.resolve(msg.result)
+      }
+    })
+
+    const cdp = (method: string, params: Record<string, unknown> = {}) =>
+      new Promise<any>((resolve, reject) => {
+        const id = ++msgId
+        pending.set(id, { resolve, reject })
+        ws.send(JSON.stringify({ id, method, params }))
+      })
+
+    const evalJs = async (expression: string) => {
+      const res = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
+      if (res.exceptionDetails) {
+        throw new Error(`Browser eval error: ${JSON.stringify(res.exceptionDetails)}`)
+      }
+      return res.result?.value
+    }
+
+    for (let i = 0; i < 40; i++) {
+      try {
+        const ok = await evalJs("document.readyState === 'complete' && !!document.getElementById('organizations')")
+        if (ok) break
+      } catch {
+        // Page still navigating
+      }
+      await new Promise((r) => setTimeout(r, 150))
+    }
+
+    const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8")
+
+    const result = await evalJs(`(async () => {
+      const waitFor = async (fn, msg) => {
+        for (let i = 0; i < 100; i++) {
+          const val = fn();
+          if (val) return val;
+          await new Promise(r => setTimeout(r, 50));
+        }
+        throw new Error('Timeout waiting for: ' + msg + ' (status=' + (document.getElementById('company-vehicles-status')?.textContent || '') + ')');
+      };
+
+      // Auto-accept confirm dialogs for archive test
+      window.confirm = () => true;
+
+      const alphaBtn = await waitFor(() => [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Alpha Filo')), 'Alpha org button');
+      alphaBtn.click();
+
+      await waitFor(() => !document.getElementById('company-vehicles-panel').hidden && document.querySelectorAll('#company-vehicles-list li').length === 1, 'Alpha vehicles loaded');
+
+      // VEH-01: equivalent P1 plate search
+      const search = document.getElementById('company-vehicles-search');
+      search.value = '34-ABC-123';
+      search.oninput();
+      if (document.querySelectorAll('#company-vehicles-list li').length !== 1) throw new Error('VEH-01 failed');
+      search.value = '';
+      search.oninput();
+
+      // Open Detail Card
+      document.querySelector('#company-vehicles-list button').click();
+      await waitFor(() => !document.getElementById('company-vehicle-detail-card').hidden, 'Detail card open');
+      const detailText = document.getElementById('company-vehicle-detail-fields').textContent;
+      if (!detailText.includes('34ABC123')) throw new Error('Detail card missing plate_key');
+
+      // VEH-02: reject invalid Unicode ı
+      document.getElementById('company-vehicles-create-open').click();
+      await waitFor(() => !document.getElementById('company-vehicle-form').hidden, 'Create form open');
+      const plateInput = document.getElementById('company-vehicle-plate');
+      plateInput.value = '34 ıbc 123';
+      plateInput.oninput();
+      document.getElementById('company-vehicle-submit').click();
+      const errText = document.getElementById('company-vehicle-form-error').textContent;
+      if (!errText) throw new Error('VEH-02 failed to reject ı');
+
+      // VEH-06: live preview + valid create
+      plateInput.value = '06 def 456';
+      plateInput.oninput();
+      const previewText = document.getElementById('company-vehicle-plate-preview').textContent;
+      if (!previewText.includes('06DEF456')) throw new Error('VEH-06 preview missing');
+      document.getElementById('company-vehicle-submit').click();
+      await waitFor(() => document.getElementById('company-vehicles-list').textContent.includes('06 def 456'), 'Created 06 def 456');
+
+      // Archive (HTTP 204 No Content)
+      const row = [...document.querySelectorAll('#company-vehicles-list li')].find(li => li.textContent.includes('06 def 456'));
+      [...row.querySelectorAll('button')].find(b => b.textContent === 'Arşivle').click();
+      await waitFor(() => !document.getElementById('company-vehicles-list').textContent.includes('06 def 456'), 'Archived 06 def 456');
+
+      // Org switch clears previous org vehicles
+      const betaBtn = [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Beta Lojistik'));
+      betaBtn.click();
+      await waitFor(() => document.getElementById('company-vehicles-list').textContent.includes('Henüz kayıtlı şirket aracı yok'), 'Org switch cleared vehicles');
+
+      // Run axe-core 4.14.0 WCAG 2.2 A/AA scan on #company-vehicles-panel
+      ${axeSource};
+      const axeRes = await globalThis.axe.run(document.getElementById('company-vehicles-panel'), {
+        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }
+      });
+      return {
+        checked: axeRes.passes.length + axeRes.violations.length + axeRes.incomplete.length,
+        violations: axeRes.violations.map(v => ({ id: v.id, impact: v.impact, count: v.nodes.length }))
+      };
+    })()`)
+
+    assert.ok(result && result.checked > 0, "axe-core must evaluate rules")
+    assert.equal(result.violations.length, 0, `WCAG 2.2 A/AA violations: ${JSON.stringify(result.violations)}`)
+    console.log(`PASS vehicle-browser-axe.test.ts (axe_checked=${result.checked}, violations=0)`)
+    ws.close()
+  } finally {
+    proc.kill()
+    await Promise.race([
+      new Promise<void>((r) => proc.once("exit", () => r())),
+      new Promise<void>((r) => setTimeout(r, 2000)),
+    ])
+    server.close()
+    try {
+      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    } catch {
+      // Best-effort temp profile cleanup on Windows
+    }
+  }
+}
+
+run()
