@@ -22,14 +22,18 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
     const closingWrite=['/organization/store-owner-closing','/organization/store-platform-closing','/organization/store-platform-closing-final-review','/platform/store-closings','platform/store-closings','/platform/store-closing-reviews','platform/store-closing-reviews','/organization/store-platform-closing-email-visit'].includes(path)&&options.method==='POST';
     const write=groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
     let data;
-    try{
-      data=await r.json();
-      if(write&&(!data||typeof data!=='object'||Array.isArray(data)))
-        throw new Error('Geçersiz yazma yanıtı');
-    }catch(error){
-      if(!write)throw error;
-      const e=new Error('Sonuç belirsiz. İşlemi yeniden göndermeyin; kayıt kontrolü gerekli.');
-      e.uncertain=true;throw e;
+    if(r.status===204&&!write){
+      data={};
+    }else{
+      try{
+        data=await r.json();
+        if(write&&(!data||typeof data!=='object'||Array.isArray(data)))
+          throw new Error('Geçersiz yazma yanıtı');
+      }catch(error){
+        if(!write)throw error;
+        const e=new Error('Sonuç belirsiz. İşlemi yeniden göndermeyin; kayıt kontrolü gerekli.');
+        e.uncertain=true;throw e;
+      }
     }
     if(epoch!==viewEpoch)throw new Error('Görünüm yenilendi');
     if(!r.ok){

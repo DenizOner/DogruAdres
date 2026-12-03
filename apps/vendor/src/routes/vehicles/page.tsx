@@ -34,7 +34,7 @@ export default function VehiclesPage() {
   const [vehicles, setVehicles] = useState<VehicleItem[]>([])
   const [searchQuery, setSearchQuery] = useState("")
 
-  const [modalMode, setModalMode] = useState<"none" | "create" | "edit" | "delete">("none")
+  const [modalMode, setModalMode] = useState<"none" | "detail" | "create" | "edit" | "delete">("none")
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleItem | null>(null)
   const [formValues, setFormValues] = useState<VehicleFormValues>(initialFormValues)
   const [formErrors, setFormErrors] = useState<Record<string, string>>({})
@@ -158,11 +158,15 @@ export default function VehiclesPage() {
       if (res.status === 401) {
         setErrorMessage(tRef.current("vehicles.errorSessionExpired"))
         setVehicles([])
+        setModalMode("none")
+        setSelectedVehicle(null)
         return
       }
       if (res.status === 403) {
         setErrorMessage(tRef.current("vehicles.errorForbidden"))
         setVehicles([])
+        setModalMode("none")
+        setSelectedVehicle(null)
         return
       }
       if (!res.ok) {
@@ -246,6 +250,8 @@ export default function VehiclesPage() {
     const timer = setTimeout(() => {
       if (modalMode === "delete") {
         cancelDeleteRef.current?.focus()
+      } else if (modalMode === "detail") {
+        modalRef.current?.focus()
       } else {
         firstInputRef.current?.focus()
       }
@@ -298,6 +304,13 @@ export default function VehiclesPage() {
     }
   }, [modalMode, closeModal])
 
+  const openDetailModal = (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => {
+    triggerButtonRef.current = e.currentTarget
+    setSelectedVehicle(vehicle)
+    setModalErrorMessage("")
+    setModalMode("detail")
+  }
+
   const openCreateModal = (e: React.MouseEvent<HTMLElement>) => {
     triggerButtonRef.current = e.currentTarget
     setFormValues(initialFormValues)
@@ -307,7 +320,9 @@ export default function VehiclesPage() {
   }
 
   const openEditModal = (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => {
-    triggerButtonRef.current = e.currentTarget
+    if (!modalRef.current?.contains(e.currentTarget)) {
+      triggerButtonRef.current = e.currentTarget
+    }
     setSelectedVehicle(vehicle)
     setFormValues({
       plate: vehicle.plate || "",
@@ -323,7 +338,9 @@ export default function VehiclesPage() {
   }
 
   const openDeleteModal = (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => {
-    triggerButtonRef.current = e.currentTarget
+    if (!modalRef.current?.contains(e.currentTarget)) {
+      triggerButtonRef.current = e.currentTarget
+    }
     setSelectedVehicle(vehicle)
     setModalErrorMessage("")
     setModalMode("delete")
@@ -544,6 +561,7 @@ export default function VehiclesPage() {
         filteredVehicles={filteredVehicles}
         searchQuery={searchQuery}
         canDelete={canDelete}
+        openDetailModal={openDetailModal}
         openEditModal={openEditModal}
         openDeleteModal={openDeleteModal}
       />
@@ -553,6 +571,7 @@ export default function VehiclesPage() {
         t={t}
         modalMode={modalMode}
         selectedVehicle={selectedVehicle}
+        canDelete={canDelete}
         formValues={formValues}
         setFormValues={setFormValues}
         formErrors={formErrors}
@@ -568,6 +587,8 @@ export default function VehiclesPage() {
         labelInputRef={labelInputRef}
         cancelDeleteRef={cancelDeleteRef}
         closeModal={closeModal}
+        openEditModal={openEditModal}
+        openDeleteModal={openDeleteModal}
         handleSubmitForm={handleSubmitForm}
         handleDeleteConfirm={handleDeleteConfirm}
       />
