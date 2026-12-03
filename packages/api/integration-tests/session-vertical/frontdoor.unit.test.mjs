@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import http from 'node:http'
 import {once} from 'node:events'
 import {allowedPublicRequest,startFrontdoor} from '../../scripts/personal-frontdoor.mjs'
+import contracts from './public-route-contract.js'
 
 test("B22 Owner temporary pause permits only exact GET/POST first-party relay",()=>{
   for(const method of ["GET","POST"])
@@ -451,4 +452,44 @@ test('B22 mandatory Owner email preflight relays only exact GET, never native or
     assert.equal(allowedPublicRequest(method,path),false)
   for(const nested of [path+'/x',path+'/',path+'/sel_foreign'])
     assert.equal(allowedPublicRequest('GET',nested),false)
+})
+
+test('scoped route exports match actual public HTTP relay and deny unexported methods', async () => {
+  const routes = contracts.publicRouteContracts()
+  let received = 0
+  const upstream = http.createServer((_req, res) => { received++; res.end('synthetic') })
+  upstream.listen(0, '127.0.0.1')
+  await once(upstream, 'listening')
+  let front
+  try {
+    const reservation = http.createServer()
+    reservation.listen(0, '127.0.0.1')
+    await once(reservation, 'listening')
+    const port = reservation.address().port
+    await new Promise(resolve => reservation.close(resolve))
+    const origin = 'http://127.0.0.1:' + port
+    front = startFrontdoor({
+      NODE_ENV: 'test', DOGRUADRES_PUBLIC_ORIGIN: origin,
+      DOGRUADRES_PRIVATE_API: 'http://127.0.0.1:' + upstream.address().port,
+      DOGRUADRES_FRONTDOOR_HOST: '127.0.0.1', DOGRUADRES_FRONTDOOR_PORT: String(port),
+      COOKIE_SECRET: 'synthetic-test-secret-not-used-in-production'
+    })
+    await once(front, 'listening')
+    for (const route of [...routes, { path: '/organization/__unknown_route__', methods: [] }]) {
+      for (const method of contracts.methods) {
+        const expected = route.methods.includes(method)
+        const label = method + ' ' + route.path
+        assert.equal(allowedPublicRequest(method, route.path), expected, label)
+        const before = received
+        const response = await fetch(origin + route.path, { method })
+        assert.equal(response.status, expected ? 200 : 401, label)
+        await response.arrayBuffer()
+        assert.equal(received, before + Number(expected), label)
+      }
+    }
+  } finally {
+    const servers = [front, upstream].filter(Boolean)
+    for (const server of servers) server.closeAllConnections()
+    await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))))
+  }
 })
