@@ -44,7 +44,7 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
       - name: Pure Node status renderer tests
-        run: node --test quality/automation/repo-pulse.test.mjs
+        run: node --test quality/automation/repo-pulse.test.mjs quality/automation/review-gate.test.mjs
       - name: Setup Bun for locked storefront component dependencies
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
