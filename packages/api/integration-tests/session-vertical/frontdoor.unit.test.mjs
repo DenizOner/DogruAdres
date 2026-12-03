@@ -489,6 +489,15 @@ test('scoped route exports match actual public HTTP relay and deny unexported me
         if (expected) assert.deepEqual(received.at(-1), { method, path: target }, label)
       }
     }
+    for (const route of contracts.normalizationContracts('public', routes)) {
+      for (const method of contracts.methods) {
+        const before = received.length
+        const response = await fetch(origin + route.path, { method })
+        assert.equal(response.status, route.deniedStatus, method + ' ' + route.path)
+        await response.arrayBuffer()
+        assert.equal(received.length, before)
+      }
+    }
   } finally {
     const servers = [front, upstream].filter(Boolean)
     for (const server of servers) server.closeAllConnections()

@@ -59,10 +59,10 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
     1. A genuinely independent Denetçi Subagent has performed a complete source review and issued an evidence-backed `PASS` (`REVIEW-PROVENANCE-v1`).
     2. All applicable real CI, security, unit, integration, and negative path checks have passed on the exact HEAD SHA.
     3. All pre-flight readiness checks below are satisfied, including completed external review and the learning checkpoint.
-  - **Pre-flight PR Readiness Check (mandatory):** Follow the risk-gated cadence below for ready status. Local source PASS is not merge authorization. Before discretionary final CI/re-runs and immediately before merge, run `node quality/automation/review-gate.mjs check <PR_NUMBER>` against live GitHub metadata and verify all existing CI/security/acceptance and repository protection requirements separately. Any failed, absent, pending, stale or ambiguous required proof blocks progression. Required automatic draft/ready/synchronize checks remain enabled; do not restart successful checks unnecessarily.
+  - **Pre-flight PR Readiness Check (mandatory):** Follow the risk-gated cadence below for ready status. Local source PASS is not merge authorization. Before discretionary final CI/re-runs use `node quality/automation/review-gate.mjs pre-ci <PR_NUMBER>`; immediately before merge use its `check` command and verify all existing CI/security/acceptance and repository protection requirements separately. Any failed, absent, pending, stale or ambiguous required proof blocks progression. Required automatic draft/ready/synchronize checks remain enabled; do not restart successful checks unnecessarily.
     - PR-READY-01..06: zero unresolved review threads, no active changes request, latest valid independent PASS on full current HEAD/base, non-draft, mergeable, synchronized with live main.
     - PR-READY-07: authentic completed Codex code review for the exact current HEAD with no unresolved findings. Zero threads alone is not completion. Verify base applicability; any uncertainty blocks merge. Adjudicate findings with source evidence; never resolve solely to obtain green status.
-    - PR-READY-08: final learning checkpoint bound to current review evidence under the existing continuous improvement protocol.
+    - PR-READY-08: final learning checkpoint bound to analyzed current review and settled CI evidence under the existing continuous improvement protocol.
     - The helper verifies observable record/state consistency, not independent reasoning, hidden external activity or real test adequacy. Recheck live source and evidence before merge; use exact HEAD matching in the merge command.
 
     **Granular CI diagnosis template (`gh pr checks`):**
@@ -147,7 +147,7 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
      - All mandatory CI and PR readiness checks are GREEN.
      - Independent Denetçi review has issued `REVIEW-PROVENANCE-v1 PASS` on the exact HEAD SHA.
      - Repository branch protection and mergeability checks are satisfied.
-   - Following merge, verify the actual outcome and observe the impact in subsequent tasks; feed material new evidence back into Phase 1, updating the existing record only when its disposition changes.
+   - Following merge, verify the actual outcome and observe the impact in subsequent tasks; feed material new evidence back into Phase 1, updating the existing record when the evidence or disposition materially changes.
 
 #### 2. Brevity & Document Discipline (AGENTS.md Dosyasını Sade Tutma)
 

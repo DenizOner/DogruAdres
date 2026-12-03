@@ -178,6 +178,10 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+      actions: read
     outputs:
       docs_only: ${{ steps.docs_classify.outputs.docs_only }}
     steps:
@@ -227,6 +231,36 @@ jobs:
       - name: Run trusted classifier contract tests on real Actions Node
         if: ${{ hashFiles('.ci_trusted_base/quality/ci/docs-only-classifier.test.mjs') != '' }}
         run: node --test .ci_trusted_base/quality/ci/docs-only-classifier.test.mjs
+      - name: Live read-only review metadata contract
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+          IS_DRAFT: ${{ github.event.pull_request.draft }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if cmp -s .ci_trusted_base/quality/automation/review-gate.mjs quality/automation/review-gate.mjs; then
+            echo 'Review metadata helper unchanged; live smoke not required.'
+            exit 0
+          fi
+          # Read-only job token; no PR update, approval or merge. Concurrent CI may change the snapshot.
+          for attempt in 1 2 3; do
+            if snapshot=$(node quality/automation/review-gate.mjs snapshot "$PR_NUMBER" 2>"$RUNNER_TEMP/da-review-read.err"); then
+              echo "$snapshot" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --arg draft "$IS_DRAFT" '
+                .head == $head and .base == $base and
+                (.evidenceVersion | test("^[a-f0-9]{64}$")) and
+                (.ci.checks | type == "array") and (.ci.runs | length > 0) and
+                ($draft != "true" or (.failures | index("PR-READY-04") != null))'
+              echo 'Live gh metadata read verified; this is not final review or learning acceptance.'
+              exit 0
+            fi
+            cat "$RUNNER_TEMP/da-review-read.err" >&2
+            grep -Fq 'PR evidence changed during check' "$RUNNER_TEMP/da-review-read.err" || exit 1
+          done
+          exit 1
       - name: Verify Markdown diff (document-only)
         if: steps.docs_classify.outputs.docs_only == 'true'
         env:

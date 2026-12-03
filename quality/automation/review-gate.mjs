@@ -41,16 +41,18 @@ export function parseReview(c) {
 
 function reviewState(s) {
   const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
-    .filter(reportLike)
-  const parsed = reports.map(c => ({ c, r: parseReview(c) }))
-  const current = parsed.filter(x => !x.r || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
-  const passes = current.filter(x => x.r?.verdict === 'PASS')
-  if (!passes.length || current.some(x => x.r && x.r.target !== REPO + ' PR #' + s.pr) ||
-      passes.some(({ r }) => r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
-        /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer))) return null
-  // A malformed or legacy report is ambiguous until explicitly reconciled by a later independent review.
-  if (current.filter(x => x.r?.verdict !== 'PASS').some(({ c }) => !passes.some(({ c: p, r }) =>
-    trusted(c) && time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
+    .filter(c => trusted(c) && reportLike(c))
+  const target = REPO + ' PR #' + s.pr
+  const current = reports.map(c => ({ c, r: parseReview(c) }))
+    .filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
+  const validPass = ({ r }) => r?.target === target && r.verdict === 'PASS' &&
+    r.required_proof === 'VERIFIED' && r.findings === 'none' &&
+    !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
+  const passes = current.filter(validPass)
+  if (!passes.length) return null
+  // Invalid positive reports are adverse evidence too. Untrusted comments are not review authority.
+  if (current.filter(x => !validPass(x)).some(({ c }) => !passes.some(({ c: p, r }) =>
+    time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
     r.resolves.split(',').includes(version(c))))) return null
   return current.map(({ c }) => version(c)).sort()
 }
@@ -80,18 +82,21 @@ export function codexReview(s) {
     if (triggers.some(t => !time(t) || Date.parse(t) >= Date.parse(completed))) return null
     const securityRequests = requests.filter(securityTrigger).map(timestamp)
     const securityActive = securityRequests.length || (security?.status != null)
-    let latest = Date.parse(completed)
+    const codeDone = Date.parse(completed)
+    let securityDone = null
     if (securityActive) {
       const finished = completedAt('Security Review')
       if (!complete(security) || !finished ||
           securityRequests.some(t => !time(t) || Date.parse(t) >= Date.parse(finished))) return null
-      latest = Math.max(latest, Date.parse(finished))
+      securityDone = Date.parse(finished)
     }
+    // Activity without a reliable review-type association must be newer than neither completion.
+    const earliest = Math.min(codeDone, securityDone ?? codeDone)
     if (s.reactions.some(x => bot(x) && x.content === 'eyes' &&
-      (!time(x.created_at) || Date.parse(x.created_at) >= latest))) return null
+      (!time(x.created_at) || Date.parse(x.created_at) >= earliest))) return null
     if (s.comments.some(x => bot(x) && x.id !== c.id &&
       /usage limit|review failed|review.*(?:queued|in progress)/i.test(x.body ?? '') &&
-      (!time(x.updated_at) || Date.parse(x.updated_at) >= latest))) return null
+      (!time(x.updated_at) || Date.parse(x.updated_at) >= earliest))) return null
     return { version: version(c), completed }
 
   } catch { return null }
@@ -104,10 +109,31 @@ function validInput(v) {
     (v.disposition === 'no-proposal' || (/^[a-z0-9][a-z0-9-]{2,100}$/.test(v.mechanism ?? '') &&
       nonempty(v.proposal) && v.proposal.length <= 300))
 }
-function evidenceVersion(s) {
+export function evidenceVersion(s) {
   return digest({ head: s.head, base: s.base,
-    comments: s.comments.filter(c => reportLike(c) || bot(c) || trigger(c)).map(version).sort(),
-    threads: s.threads, reviews: s.reviews, inline: s.inline, submitted: s.submitted, reactions: s.reactions, timeline: triggerEvents(s) })
+    comments: s.comments.filter(c => (trusted(c) && reportLike(c)) || bot(c) || trigger(c)).map(version).sort(),
+    threads: s.threads, reviews: s.reviews, inline: s.inline, submitted: s.submitted, reactions: s.reactions,
+    timeline: triggerEvents(s), ci: s.ci })
+}
+export function analysisContext(s) {
+  return { head: s.head, base: s.base, evidenceVersion: evidenceVersion(s) }
+}
+function latestBy(items, key, when) {
+  const result = new Map()
+  for (const item of [...items].sort((a,b) => Date.parse(when(a)) - Date.parse(when(b)) || a.id - b.id)) result.set(key(item), item)
+  return [...result.values()]
+}
+export function ciSettled(ci) {
+  if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return false
+  if (ci.checks.some(x => !Number.isSafeInteger(x.app) || !nonempty(x.name) || !time(x.started)) ||
+      ci.runs.some(x => !Number.isSafeInteger(x.workflow) || !Number.isSafeInteger(x.attempt) || !time(x.updated)) ||
+      ci.statuses.some(x => !nonempty(x.context) || !time(x.updated))) return false
+  const checks = latestBy(ci.checks, x => x.app + ':' + x.name, x => x.started)
+  const runs = latestBy(ci.runs, x => x.workflow, x => x.updated)
+  const statuses = latestBy(ci.statuses, x => x.context, x => x.updated)
+  return checks.some(x => x.conclusion === 'success') && runs.some(x => x.conclusion === 'success') &&
+    [...checks, ...runs].every(x => x.status === 'completed' && ['success','skipped','neutral'].includes(x.conclusion)) &&
+    statuses.every(x => x.state === 'success')
 }
 export function readSlot(body) {
   if (typeof body !== 'string') throw Error('Missing PR body')
@@ -140,16 +166,20 @@ export function evaluate(s, { requireLearning = true } = {}) {
     let v
     try { v = readSlot(s.body).value } catch { /* malformed slot blocks */ }
     fail(validInput(v) && v.phase === 'final' && v.head === s.head && v.base === s.base &&
-      v.evidenceVersion === evidenceVersion(s) && !!reports && !!codex, 'PR-READY-08')
+      v.evidenceVersion === evidenceVersion(s) && !!reports && !!codex && ciSettled(s.ci), 'PR-READY-08')
   }
   return { failures, reports, codex }
 }
 export function makeRecord(s, input, phase) {
   if (!validInput(input) || !['interim', 'final', 'observation'].includes(phase)) throw Error('Invalid learning input')
-  if (phase === 'final' && evaluate(s, { requireLearning: false }).failures.length) throw Error('Final checkpoint requires completed review gates')
+  const context = analysisContext(s)
+  if (input.head !== context.head || input.base !== context.base || input.evidenceVersion !== context.evidenceVersion)
+    throw Error('Analyzed evidence changed; refresh snapshot and repeat learning analysis')
+  if (phase === 'final' && (evaluate(s, { requireLearning: false }).failures.length || !ciSettled(s.ci)))
+    throw Error('Final checkpoint requires completed review gates and settled CI')
   if (phase === 'observation' && s.state !== 'MERGED') throw Error('Post-merge observation requires merged PR')
   if (phase === 'interim' && s.state !== 'OPEN') throw Error('Interim checkpoint requires open PR')
-  return { phase, head: s.head, base: s.base, evidenceVersion: evidenceVersion(s),
+  return { phase, ...context,
     dedupChecked: true, disposition: input.disposition, summary: input.summary, search: input.search,
     ...(input.disposition === 'no-proposal' ? {} : { mechanism: input.mechanism, proposal: input.proposal }) }
 }
@@ -158,10 +188,19 @@ function gh(args, input) {
 }
 export function client(run = gh) {
   const api = path => run(['api', path])
-  const pages = path => {
+  function unique(items, key, label) {
+    const keys = items.map(key)
+    if (new Set(keys).size !== keys.length) throw Error('Duplicate paginated ' + label)
+    return items
+  }
+  const pages = (path, field) => {
     const result = run(['api', '--paginate', '--slurp', path])
-    if (!Array.isArray(result) || !result.length || !result.every(Array.isArray)) throw Error('Invalid paginated response')
-    return result.flat()
+    if (!Array.isArray(result) || !result.length) throw Error('Invalid paginated response')
+    const arrays = field ? result.map(page => page[field]) : result
+    if (!arrays.every(Array.isArray)) throw Error('Invalid paginated response')
+    const items = arrays.flat()
+    if (field && result.some(page => page.total_count !== items.length)) throw Error('Incomplete ' + field)
+    return unique(items, x => x.id == null ? digest(x) : (x.event ?? '') + ':' + x.id, path)
   }
   function connection(pr, name, fields) {
     const query = 'query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){' +
@@ -170,8 +209,11 @@ export function client(run = gh) {
     if (!Array.isArray(result) || !result.length || result.some(x => x.errors)) throw Error('Incomplete ' + name)
     const data = result.map(x => x.data.repository.pullRequest[name])
     if (data.some((x, i) => !Array.isArray(x.nodes) || x.pageInfo.hasNextPage !== (i < data.length - 1) ||
-        (i < data.length - 1 && !nonempty(x.pageInfo.endCursor)))) throw Error('Incomplete pagination: ' + name)
-    return data.flatMap(x => x.nodes)
+        (i < data.length - 1 && (!x.nodes.length || !nonempty(x.pageInfo.endCursor))))) throw Error('Incomplete pagination: ' + name)
+    unique(data.map(x => x.pageInfo.endCursor).filter(nonempty), x => x, name + ' cursor')
+    const nodes = data.flatMap(x => x.nodes)
+    if (nodes.some(x => !nonempty(x.id))) throw Error('Missing node ID: ' + name)
+    return unique(nodes, x => x.id, name + ' node')
   }
   function read(pr) {
     const p = run(['pr', 'view', String(pr), '--repo', REPO, '--json',
@@ -191,10 +233,21 @@ export function client(run = gh) {
       reactions.push(...pages(root + '/pulls/comments/' + comment.id + '/reactions?per_page=100'))
     const threads = connection(pr, 'reviewThreads', 'id isResolved')
     const reviews = connection(pr, 'latestOpinionatedReviews', 'id state submittedAt')
+    const byId = (a,b) => a.id - b.id
+    const checks = pages(root + '/commits/' + p.headRefOid + '/check-runs?per_page=100&filter=all', 'check_runs')
+      .map(x => ({id:x.id, app:x.app?.id, name:x.name, status:x.status, conclusion:x.conclusion,
+        started:x.started_at, completed:x.completed_at})).sort(byId)
+    const runs = pages(root + '/actions/runs?head_sha=' + p.headRefOid + '&event=pull_request&per_page=100', 'workflow_runs')
+      .map(x => ({id:x.id, workflow:x.workflow_id, attempt:x.run_attempt, status:x.status,
+        conclusion:x.conclusion, updated:x.updated_at})).sort(byId)
+    const statuses = pages(root + '/commits/' + p.headRefOid + '/statuses?per_page=100')
+      .map(x => ({id:x.id,context:x.context,state:x.state,updated:x.updated_at})).sort(byId)
+    if ([...checks,...runs,...statuses].some(x => !Number.isSafeInteger(x.id))) throw Error('Invalid CI metadata')
+    const ci = { checks, runs, statuses }
     if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
     return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,
-      inline, submitted, reactions, body: p.body, author: p.author?.login, createdAt: p.createdAt }
+      inline, submitted, reactions, ci, body: p.body, author: p.author?.login, createdAt: p.createdAt }
   }
   function load(pr) {
     const first = read(pr), second = read(pr)
@@ -223,16 +276,21 @@ export function withRecordLock(pr, action, root = tmpdir()) {
 }
 function main() {
   const [command, rawPr, phase, file] = process.argv.slice(2), pr = Number(rawPr)
-  if (!['check', 'record'].includes(command) || !Number.isSafeInteger(pr) || pr < 1 ||
-      (command === 'record' && !file)) throw Error('Usage: review-gate.mjs check <PR> | record <PR> <interim|final|observation> <JSON file>')
+  if (!['check', 'pre-ci', 'snapshot', 'record'].includes(command) || !Number.isSafeInteger(pr) || pr < 1 ||
+      (command === 'record' && !file)) throw Error('Usage: review-gate.mjs <snapshot|pre-ci|check> <PR> | record <PR> <interim|final|observation> <JSON file>')
   const c = client()
   if (command === 'record') {
     console.log('Learning checkpoint: ' + withRecordLock(pr, () => c.record(pr, JSON.parse(readFileSync(file, 'utf8')), phase)))
     return
   }
-  const s = c.load(pr), result = evaluate(s)
+  const s = c.load(pr)
+  if (command === 'snapshot') {
+    console.log(JSON.stringify({ ...analysisContext(s), ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures }))
+    return
+  }
+  const result = evaluate(s, { requireLearning: command === 'check' })
   if (result.failures.length) throw Error(result.failures.join(', '))
-  console.log('Review record gates GREEN for ' + s.head + '; independently verify real CI, scope and protections before merge.')
+  console.log((command === 'pre-ci' ? 'Review pre-CI gates' : 'Review record gates') + ' GREEN for ' + s.head + '; independently verify real CI, scope and protections before merge.')
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try { main() } catch (error) { console.error('BLOCKED: ' + error.message); process.exitCode = 1 }

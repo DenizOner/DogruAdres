@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, makeRecord, readSlot, writeSlot, version, withRecordLock } from './review-gate.mjs'
+import { client, evaluate, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext } from './review-gate.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
@@ -23,10 +23,12 @@ const codex = (overrides = {}) => ({
   user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' }
 })
 const input = { dedupChecked: true, disposition: 'no-proposal', summary: 'No enduring change supported.', search: 'Existing rules and PR search checked.' }
+const ci = () => ({ checks:[{id:10,app:1,name:'static',status:'completed',conclusion:'success',started:early,completed:done}], runs:[{id:11,workflow:1,attempt:1,status:'completed',conclusion:'success',updated:done}], statuses:[] })
 const snapshot = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
   draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
-  comments: [review(), codex()], timeline: [], createdAt: early, author: user.login, body: 'Scope' })
-const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, input, 'final')); return s }
+  comments: [review(), codex()], timeline: [], ci:ci(), createdAt: early, author: user.login, body: 'Scope' })
+const analyzed = s => ({ ...input, ...analysisContext(s) })
+const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final')); return s }
 function blocked(s, id) { assert.ok(evaluate(s).failures.includes(id), id) }
 
 test('all gates pass; no proposal is legitimate', () => assert.deepEqual(evaluate(good()).failures, []))
@@ -77,19 +79,19 @@ test('learning follows all material evidence, not just HEAD and Codex', () => {
   }
   const s = snapshot(); blocked(s, 'PR-READY-08')
   assert.deepEqual(evaluate(s, { requireLearning:false }).failures, [])
-  assert.throws(() => makeRecord(s, { ...input, search:'' }, 'final'))
+  assert.throws(() => makeRecord(s, { ...analyzed(s), search:'' }, 'final'))
 })
 test('one slot is idempotent and lifecycle independent of merge gate', () => {
   const draft = { ...snapshot(), draft:true, comments:[] }
-  const interim = makeRecord(draft,input,'interim')
+  const interim = makeRecord(draft,analyzed(draft),'interim')
   const body = writeSlot(draft.body,interim)
   assert.equal(writeSlot(body,interim),body)
   assert.deepEqual(readSlot(body).value,interim)
   assert.throws(() => readSlot(body + body))
-  assert.throws(() => makeRecord(draft,input,'final'))
+  assert.throws(() => makeRecord(draft,analyzed(draft),'final'))
   const merged = { ...good(), state:'MERGED' }
-  assert.equal(makeRecord(merged,input,'observation').phase,'observation')
-  assert.throws(() => makeRecord(merged,input,'final'))
+  assert.equal(makeRecord(merged,analyzed(merged),'observation').phase,'observation')
+  assert.throws(() => makeRecord(merged,analyzed(merged),'final'))
 })
 
 function fixture(options = {}) {
@@ -108,14 +110,21 @@ function fixture(options = {}) {
     if (args[1]?.includes('/compare/')) return {behind_by:0}
     if (args.includes('PATCH')) {
       writes++; if (options.writeError) throw Error('API error')
-      s.body = JSON.parse(payload).body; return {}
+      s.body = JSON.parse(payload).body
+      if (options.lostResponse && writes === 1) throw Error('Response lost after write')
+      return {}
     }
     if (args[1] === 'graphql') {
       const name = args.find(a => a.startsWith('query=')).includes('reviewThreads') ? 'reviewThreads' : 'latestOpinionatedReviews'
-      const page = (more, nodes) => ({data:{repository:{pullRequest:{[name]:{nodes,pageInfo:{hasNextPage:more,endCursor:more?'cursor':null}}}}}})
-      return options.incomplete ? [page(true,[])] : [page(true,[]),page(false,[])]
+      const page = (more, nodes, cursor) => ({data:{repository:{pullRequest:{[name]:{nodes,pageInfo:{hasNextPage:more,endCursor:cursor}}}}}})
+      const first = {id:name+'1',isResolved:true,state:'APPROVED'}, second = {id:name+'2',isResolved:true,state:'APPROVED'}
+      return options.incomplete ? [page(true,[first],'cursor1')] :
+        [page(true,[first],'cursor1'),page(false,[options.duplicateNode ? first : second],options.duplicateCursor ? 'cursor1' : 'cursor2')]
     }
     const path = args.at(-1)
+    if (path.includes('/check-runs?')) return [{total_count:options.badTotal?2:1,check_runs:[{id:10,app:{id:1},name:'static',status:'completed',conclusion:'success',started_at:early,completed_at:done}]}]
+    if (path.includes('/actions/runs?')) return [{total_count:1,workflow_runs:[{id:11,workflow_id:1,run_attempt:1,status:'completed',conclusion:'success',updated_at:done}]}]
+    if (path.includes('/statuses?')) return [[]]
     if (path.includes('/issues/') && path.includes('/comments')) return [s.comments.slice(0,1),s.comments.slice(1)]
     if (path.includes('/timeline') || path.includes('/reactions') || path.includes('/pulls/')) return [[]]
     throw Error('Unexpected call: ' + args.join(' '))
@@ -125,8 +134,9 @@ function fixture(options = {}) {
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
   const f = fixture()
   assert.equal(f.c.load(1).comments.length,2)
-  assert.equal(f.c.record(1,input,'final'),'updated')
-  assert.equal(f.c.record(1,input,'final'),'unchanged')
+  const payload = analyzed(f.c.load(1))
+  assert.equal(f.c.record(1,payload,'final'),'updated')
+  assert.equal(f.c.record(1,payload,'final'),'unchanged')
   assert.equal(f.writes(),1)
   assert.deepEqual(evaluate(f.c.load(1)).failures,[])
   assert.ok(f.calls.some(a => a.includes('--paginate') && a.includes('--slurp')))
@@ -135,7 +145,7 @@ test('CLI adapter fails closed on partial pagination, drift or API failure', () 
   assert.throws(() => fixture({incomplete:true}).c.load(1),/pagination/)
   assert.throws(() => fixture({drift:true}).c.load(1),/changed/)
   const f = fixture({writeError:true})
-  assert.throws(() => f.c.record(1,input,'final'),/API error/)
+  assert.throws(() => f.c.record(1,analyzed(f.c.load(1)),'final'),/API error/)
   blocked(f.c.load(1),'PR-READY-08')
 })
 
@@ -168,4 +178,62 @@ test('local writer lock prevents concurrent mutation and releases after failure'
     assert.throws(() => withRecordLock(1,() => {throw Error('interrupted')},root),/interrupted/)
     assert.equal(withRecordLock(1,() => 'ok',root),'ok')
   } finally { rmSync(root,{recursive:true,force:true}) }
+})
+
+test('invalid PASS can be reconciled; unauthorized report-shaped comments have no authority', () => {
+  const s = snapshot(), bad = review({required_proof:'INCOMPLETE'},7,early)
+  s.comments = [bad,codex()]
+  blocked(s,'PR-READY-03')
+  s.comments.push(review({resolves:version(bad)},8,late))
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+  bad.body += '\n  Changed proof'
+  blocked(s,'PR-READY-03')
+  const t = good()
+  t.comments.push({...review({verdict:'BLOCKED'},9,late),author_association:'NONE'})
+  assert.deepEqual(evaluate(t).failures,[])
+  t.comments = t.comments.filter(c => c.id !== 1)
+  blocked(t,'PR-READY-03')
+})
+test('later security completion does not cancel ambiguous code-review activity', () => {
+  const s = snapshot()
+  const c = s.comments[1], securityDone = '2026-01-01T00:03:00Z'
+  const state = {commit_sha:head,status:'completed',has_any_findings:false,has_unresolved_findings:false}
+  c.body = c.body.replace(JSON.stringify({code_review:state}),JSON.stringify({code_review:state,security_review:state})) +
+    '\n| Security Review | Completed <relative-time datetime="' + securityDone + '">done</relative-time> |'
+  c.updated_at = securityDone
+  assert.ok(!evaluate(s,{requireLearning:false}).failures.includes('PR-READY-07'))
+  s.reactions.push({user:{login:'chatgpt-codex-connector[bot]',type:'Bot'},content:'eyes',created_at:late})
+  blocked(s,'PR-READY-07')
+  s.reactions = []
+  s.comments.push({...comment('Review failed',9,late),user:c.user})
+  blocked(s,'PR-READY-07')
+})
+test('record input cannot be relabeled with new review or CI evidence', () => {
+  const s = snapshot(), old = analyzed(s)
+  s.comments.push(review({},8,late))
+  assert.throws(() => makeRecord(s,old,'interim'),/Analyzed evidence changed/)
+  assert.throws(() => makeRecord(s,{...analyzed(s),head:base},'interim'),/Analyzed evidence changed/)
+  const t = good(), oldInput = analyzed(t)
+  t.ci.runs[0] = {...t.ci.runs[0],attempt:2,status:'in_progress',conclusion:null}
+  blocked(t,'PR-READY-08')
+  assert.throws(() => makeRecord(t,oldInput,'final'),/Analyzed evidence changed/)
+  assert.throws(() => makeRecord(t,analyzed(t),'final'),/settled CI/)
+  assert.deepEqual(evaluate(t,{requireLearning:false}).failures,[])
+  t.ci.runs[0] = {...t.ci.runs[0],status:'completed',conclusion:'success'}
+  t.ci.checks.push({...t.ci.checks[0],id:12,completed:late})
+  blocked(t,'PR-READY-08')
+  t.body = writeSlot(t.body,makeRecord(t,analyzed(t),'final'))
+  assert.deepEqual(evaluate(t).failures,[])
+})
+test('pagination rejects repeated cursors, repeated nodes and incomplete totals', () => {
+  assert.throws(() => fixture({duplicateCursor:true}).c.load(1),/Duplicate paginated/)
+  assert.throws(() => fixture({duplicateNode:true}).c.load(1),/Duplicate paginated/)
+  assert.throws(() => fixture({badTotal:true}).c.load(1),/Incomplete check_runs/)
+})
+test('response lost after successful write: fresh retry leaves one unchanged slot', () => {
+  const f = fixture({lostResponse:true}), payload = analyzed(f.c.load(1))
+  assert.throws(() => f.c.record(1,payload,'final'),/Response lost/)
+  assert.equal(f.c.record(1,payload,'final'),'unchanged')
+  assert.equal(f.writes(),1)
+  assert.deepEqual(evaluate(f.c.load(1)).failures,[])
 })

@@ -38,8 +38,9 @@ function specimens(template) {
   const prefix = domains[template]
   if (!prefix || template.split('[id]').length !== 2) throw Error('Declare approved dynamic parameter domain: ' + template)
   const at = value => template.replace('[id]', value)
-  return { allowed: [at(prefix + 'a'), at(prefix + 'a'.repeat(80))],
-    denied: [at('wrong_id'), at(prefix), at(prefix + 'a'.repeat(81)), at(prefix + 'a.b')] }
+  return { allowed: [at(prefix + 'a'), at(prefix + 'aZ0_-'), at(prefix + 'a'.repeat(80))],
+    denied: [at('wrong_id'), at('x' + prefix + 'a'), at(prefix), at(prefix + 'a'.repeat(81)),
+      at(prefix + 'a.b'), at(prefix + 'a@b'), at(prefix + 'a:b'), at(prefix + 'a+b')] }
 }
 function ingressCandidates(file, functionName, specimens) {
   const fn = ast(file).body.map(n => n.type === 'ExportDeclaration' ? n.declaration : n)
@@ -106,4 +107,27 @@ function publicRouteContracts(layer) {
   for (const scope of ['personal', 'organization', 'platform']) add('/' + scope + '/__contract_unknown__', [])
   return [...contracts].map(([path, methods]) => ({ path, methods })).sort((a, b) => a.path.localeCompare(b.path))
 }
-module.exports = { methods, publicRouteContracts, specimens }
+// Representative normalization boundaries, not an exhaustive proof of regex equivalence.
+function normalizationContracts(layer, routes = publicRouteContracts(layer)) {
+  const byPath = new Map(routes.map(x => [x.path, x.methods]))
+  const samples = ['/personal','/organization/vehicles','/platform',
+    ...Object.keys(domains).map(template => specimens(template).allowed[0])]
+  return samples.flatMap(path => {
+    const allowed = byPath.get(path) ?? []
+    const encoded = /dacnt_|dacpm_/.test(path) ? path.replace(/dacnt_|dacpm_/, p => '%64' + p.slice(1)) :
+      '/%' + path.charCodeAt(1).toString(16) + path.slice(2)
+    const variants = [
+      [path.toUpperCase(), allowed, 401],
+      [path + '/', allowed, 401],
+      [path.replace(/^\/([^/]+)\//, '/$1//'), allowed, 400],
+      [encoded, allowed, 400],
+      [path + '%2F__contract_unknown__', [], 400],
+      [path + '%ZZ', [], 400, 400]
+    ]
+    return variants.filter(([p]) => p !== path).map(([p, nativeMethods, publicDenied, nativeDenied = 401]) => ({
+      path:p, methods:layer === 'native' ? nativeMethods : [],
+      deniedStatus:layer === 'native' ? nativeDenied : publicDenied
+    }))
+  })
+}
+module.exports = { methods, publicRouteContracts, specimens, normalizationContracts }
