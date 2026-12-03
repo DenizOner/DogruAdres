@@ -100,11 +100,23 @@ export class IdentityCoreOperations {
     ) {
       throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
     }
-    return this.svc.listMemberships(
-      { organization_id: org, status: "active" },
-      { select: ["id", "person_id", "role", "status", "protected_owner"] },
-      context
-    )
+    const allMemberships: any[] = []
+    const pageSize = 100
+    for (let skip = 0; ; skip += pageSize) {
+      const batch = await this.svc.listMemberships(
+        { organization_id: org, status: "active" },
+        {
+          take: pageSize,
+          skip,
+          order: { id: "ASC" },
+          select: ["id", "person_id", "role", "status", "protected_owner"],
+        },
+        context
+      )
+      if (Array.isArray(batch)) allMemberships.push(...batch)
+      if (!Array.isArray(batch) || batch.length < pageSize) break
+    }
+    return allMemberships
   }
 
   async personalRevokeMembership(token: string, org: string, membership: string, context: Context = {}) {
