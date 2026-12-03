@@ -1,5 +1,5 @@
 // Kişisel konsol istemci betiği: vehicles.ts
-export const scriptVehicles: string = `  let vehicleRequest=0,vehicleItems=[],vehicleOrgRole='',editingVehicleId='',detailVehicleId='',vehicleSubmitting=false;
+export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,vehicleItems=[],vehicleOrgRole='',editingVehicleId='',detailVehicleId='',vehicleSubmitting=false;
   const P1_RE=/^[A-Za-z0-9 \\u00a0-]*$/,C1_RE=/^[A-Za-z0-9./-]*$/,AUX_RE=/[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}\\u034f\\u115f\\u1160\\u17b4\\u17b5\\u3164\\ufe00-\\ufe0f\\uffa0\\u{e0100}-\\u{e01ef}]/u;
   function platePreviewKey(v){
     if(!v||[...v].length>64||!P1_RE.test(v))return '';
@@ -24,15 +24,18 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleItems=[],ve
     el('company-vehicle-detail-fields').replaceChildren();
   }
   function closeVehicleForm(){
+    ++vehicleFormSeq;
     editingVehicleId='';
     const f=el('company-vehicle-form');
     f.hidden=true;
     if(typeof f.reset==='function')f.reset();
     el('company-vehicle-form-error').textContent='';
+    el('company-vehicle-submit').disabled=false;
+    el('company-vehicle-cancel').disabled=false;
     updateVehiclePreviews();
   }
   function clearCompanyVehicles(){
-    ++vehicleRequest;vehicleItems=[];vehicleOrgRole='';vehicleSubmitting=false;
+    ++vehicleRequest;++vehicleFormSeq;vehicleItems=[];vehicleOrgRole='';vehicleSubmitting=false;
     el('company-vehicles-search').value='';
     el('company-vehicles-status').textContent='';
     el('company-vehicles-list').replaceChildren();
@@ -63,6 +66,8 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleItems=[],ve
     delBtn.onclick=()=>void archiveCompanyVehicle(v);
   }
   function openVehicleForm(v){
+    if(vehicleSubmitting)return;
+    ++vehicleFormSeq;
     closeVehicleDetail();
     editingVehicleId=v?v.id:'';
     el('company-vehicle-form-title').textContent=v?'Aracı Düzenle':'Yeni Araç Ekle';
@@ -157,7 +162,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleItems=[],ve
   el('company-vehicle-form').onsubmit=async ev=>{
     ev.preventDefault();
     if(vehicleSubmitting||!currentOrg)return;
-    const targetOrg=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),errEl=el('company-vehicle-form-error');
+    const targetOrg=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),formSeq=vehicleFormSeq,errEl=el('company-vehicle-form-error');
     errEl.textContent='';
     const rawPlate=el('company-vehicle-plate').value||'',rawVin=el('company-vehicle-vin').value||'';
     const rawMake=el('company-vehicle-make').value||'',rawModel=el('company-vehicle-model').value||'',rawLabel=el('company-vehicle-label').value||'';
@@ -179,15 +184,21 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleItems=[],ve
     if(rawLabel!=='')payload.label=rawLabel;else if(isEdit)payload.label=null;
     if(rawYear)payload.model_year=Number(rawYear);else if(isEdit)payload.model_year=null;
     vehicleSubmitting=true;
+    el('company-vehicle-submit').disabled=true;
+    el('company-vehicle-cancel').disabled=true;
     try{
       const url=isEdit?'/organization/vehicles?organization='+encodeURIComponent(targetOrg)+'&vehicle_id='+encodeURIComponent(editingVehicleId):'/organization/vehicles?organization='+encodeURIComponent(targetOrg);
       await api(url,{method:isEdit?'PATCH':'POST',body:JSON.stringify(payload)});
-      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||currentOrg!==targetOrg)return;
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||currentOrg!==targetOrg||formSeq!==vehicleFormSeq)return;
       closeVehicleForm();
       el('company-vehicles-status').textContent=isEdit?'Araç güncellendi.':'Araç eklendi.';
       await loadCompanyVehicles(targetOrg,organizationRequest,vehicleOrgRole);
     }catch(e){
-      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||currentOrg!==targetOrg)return;
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||currentOrg!==targetOrg||formSeq!==vehicleFormSeq)return;
       errEl.textContent=e&&e.httpStatus===409?'Bu plaka veya şasi no bu kuruluşta zaten kayıtlı.':(e&&e.message)||'Araç kaydedilemedi.';
-    }finally{vehicleSubmitting=false;}
+    }finally{
+      vehicleSubmitting=false;
+      el('company-vehicle-submit').disabled=false;
+      el('company-vehicle-cancel').disabled=false;
+    }
   };`;

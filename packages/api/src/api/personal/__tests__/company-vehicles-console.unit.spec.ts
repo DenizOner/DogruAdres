@@ -1,6 +1,6 @@
 import vm from "node:vm"
 import { consoleHtml } from "../console/html"
-import { consoleScripts, scriptVehicles } from "../console/scripts"
+import { consoleScripts, scriptApiClient, scriptVehicles } from "../console/scripts"
 
 describe("Personal Console — Company Vehicles Panel & Detail Card (#631)", () => {
   it("renders interactive vehicle panel, detail card, and form elements in consoleHtml", () => {
@@ -68,6 +68,7 @@ describe("Personal Console — Company Vehicles Panel & Detail Card (#631)", () 
       el: getEl,
       document: {
         hidden: false,
+        getElementById: getEl,
         createElement: (tag: string) => makeEl(tag),
       },
       viewEpoch: 1,
@@ -126,6 +127,86 @@ describe("Personal Console — Company Vehicles Panel & Detail Card (#631)", () 
     expect(getEl("company-vehicles-list").children).toHaveLength(0)
     expect(getEl("company-vehicle-detail-card").hidden).toBe(true)
     expect(vmCtx.__test.vehicleItems()).toHaveLength(0)
+  })
+
+  it("handles HTTP 204 empty-body DELETE via api() and guards form submission races (#631 F-01/F-02)", async () => {
+    const elements = new Map<string, any>()
+    const makeEl = (id = "") => ({
+      id,
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      children: [] as any[],
+      style: {},
+      className: "",
+      replaceChildren(...args: any[]) {
+        this.children = args
+      },
+      append(...args: any[]) {
+        this.children.push(...args)
+      },
+      reset() {
+        this.value = ""
+      },
+      focus() {},
+      setAttribute() {},
+    })
+    const getEl = (id: string) => {
+      if (!elements.has(id)) elements.set(id, makeEl(id))
+      return elements.get(id)
+    }
+
+    let deleteFetchCalled = false
+    const context: Record<string, any> = {
+      el: getEl,
+      document: {
+        hidden: false,
+        getElementById: getEl,
+        createElement: (tag: string) => makeEl(tag),
+      },
+      location: { pathname: "/personal", search: "", hash: "" },
+      history: { replaceState: () => {} },
+      confirm: () => true,
+      fetch: async (url: string, opts: any) => {
+        if (opts?.method === "DELETE" && url.startsWith("/organization/vehicles")) {
+          deleteFetchCalled = true
+          return {
+            ok: true,
+            status: 204,
+            json: async () => {
+              throw new SyntaxError("Unexpected end of JSON input")
+            },
+          }
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ vehicles: [] }),
+        }
+      },
+      currentOrg: "daorg_1",
+      organizationRequest: 1,
+    }
+
+    const vmCtx = vm.createContext(context)
+    vm.runInContext(
+      `${scriptApiClient}\n${scriptVehicles}\nthis.__test = { archiveCompanyVehicle, openVehicleForm, setSubmitting: (v) => { vehicleSubmitting = v } };`,
+      vmCtx
+    )
+
+    // F-01: 204 No Content empty body must NOT throw JSON SyntaxError
+    await vmCtx.__test.archiveCompanyVehicle({ id: "daveh_1", plate: "34 ABC 123" })
+    expect(deleteFetchCalled).toBe(true)
+    expect(getEl("company-vehicles-status").textContent).toBe("Toplam 0 araç kayıtlı.")
+    expect(getEl("company-vehicle-detail-card").hidden).toBe(true)
+
+    // F-02: openVehicleForm must be ignored while vehicleSubmitting is true
+    vmCtx.__test.openVehicleForm(null)
+    expect(getEl("company-vehicle-form").hidden).toBe(false)
+    vmCtx.__test.setSubmitting(true)
+    vmCtx.__test.openVehicleForm({ id: "daveh_2", plate: "06 XYZ 99" })
+    expect(getEl("company-vehicle-plate").value).toBe("")
   })
 
   it("compiles full consoleScripts cleanly in JS syntax check", () => {

@@ -316,7 +316,9 @@ export default function VehiclesPage() {
   }
 
   const openEditModal = (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => {
-    triggerButtonRef.current = e.currentTarget
+    if (!modalRef.current?.contains(e.currentTarget)) {
+      triggerButtonRef.current = e.currentTarget
+    }
     setSelectedVehicle(vehicle)
     setFormValues({
       plate: vehicle.plate || "",
@@ -332,7 +334,9 @@ export default function VehiclesPage() {
   }
 
   const openDeleteModal = (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => {
-    triggerButtonRef.current = e.currentTarget
+    if (!modalRef.current?.contains(e.currentTarget)) {
+      triggerButtonRef.current = e.currentTarget
+    }
     setSelectedVehicle(vehicle)
     setModalErrorMessage("")
     setModalMode("delete")
