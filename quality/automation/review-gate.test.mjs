@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { client, evaluate, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext } from './review-gate.mjs'
@@ -282,4 +282,23 @@ test('material PR body changes invalidate learning without hashing the slot itse
   s.body = writeSlot(s.body,makeRecord(s,fresh,'final'))
   assert.deepEqual(evaluate(s).failures,[])
   assert.equal(writeSlot(s.body,makeRecord(s,fresh,'final')),s.body)
+})
+
+test('trusted CI classification and validation precede PR-authored review code', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/identity-organization-foundation.yml', import.meta.url), 'utf8')
+  const names = [
+    'Checkout protected PR base for trusted classifier',
+    'Classify files with protected-base-only script',
+    'Run trusted classifier contract tests on real Actions Node',
+    'Verify Markdown diff (document-only)',
+    'Review and learning record unit contracts',
+    'Live read-only review metadata contract'
+  ]
+  let previous = -1
+  for (const name of names) {
+    const marker = '      - name: ' + name + '\n'
+    const index = workflow.indexOf(marker)
+    assert.ok(index > previous && workflow.lastIndexOf(marker) === index, name)
+    previous = index
+  }
 })
