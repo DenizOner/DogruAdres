@@ -237,3 +237,34 @@ test('response lost after successful write: fresh retry leaves one unchanged slo
   assert.equal(f.writes(),1)
   assert.deepEqual(evaluate(f.c.load(1)).failures,[])
 })
+
+test('trusted ordinary feedback invalidates final learning until reanalysis', () => {
+  const s = good(), old = analyzed(s)
+  const feedback = comment('Material finding requires reconsideration', 31, late)
+  s.comments.push(feedback)
+  blocked(s,'PR-READY-08')
+  assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
+  s.body = writeSlot(s.body,makeRecord(s,analyzed(s),'final'))
+  assert.deepEqual(evaluate(s).failures,[])
+  feedback.body = 'Updated finding disposition'
+  blocked(s,'PR-READY-08')
+  const fresh = good()
+  fresh.comments.push({...feedback,author_association:'NONE'})
+  assert.deepEqual(evaluate(fresh).failures,[])
+})
+test('separate pending CI work blocks final learning despite a newer successful run', () => {
+  for (const kind of ['checks','runs']) {
+    const s = snapshot()
+    const previous = s.ci[kind][0]
+    const clock = kind === 'checks' ? 'started' : 'updated'
+    s.ci[kind] = [
+      {...previous,[clock]:early,status:'in_progress',conclusion:null},
+      {...previous,[clock]:late,id:previous.id+100,status:'completed',conclusion:'success'}
+    ]
+    assert.throws(() => makeRecord(s,analyzed(s),'final'),/settled CI/)
+    assert.deepEqual(evaluate(s,{requireLearning:false}).failures,[])
+    s.ci[kind][0] = {...s.ci[kind][0],status:'completed',conclusion:'failure'}
+    s.body = writeSlot(s.body,makeRecord(s,analyzed(s),'final'))
+    assert.deepEqual(evaluate(s).failures,[])
+  }
+})

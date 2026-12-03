@@ -111,7 +111,7 @@ function validInput(v) {
 }
 export function evidenceVersion(s) {
   return digest({ head: s.head, base: s.base,
-    comments: s.comments.filter(c => (trusted(c) && reportLike(c)) || bot(c) || trigger(c)).map(version).sort(),
+    comments: s.comments.filter(c => trusted(c) || bot(c) || trigger(c)).map(version).sort(),
     threads: s.threads, reviews: s.reviews, inline: s.inline, submitted: s.submitted, reactions: s.reactions,
     timeline: triggerEvents(s), ci: s.ci })
 }
@@ -128,6 +128,8 @@ export function ciSettled(ci) {
   if (ci.checks.some(x => !Number.isSafeInteger(x.app) || !nonempty(x.name) || !time(x.started)) ||
       ci.runs.some(x => !Number.isSafeInteger(x.workflow) || !Number.isSafeInteger(x.attempt) || !time(x.updated)) ||
       ci.statuses.some(x => !nonempty(x.context) || !time(x.updated))) return false
+  // A newer successful run cannot prove that a separate active run is superseded.
+  if ([...ci.checks, ...ci.runs].some(x => x.status !== 'completed')) return false
   const checks = latestBy(ci.checks, x => x.app + ':' + x.name, x => x.started)
   const runs = latestBy(ci.runs, x => x.workflow, x => x.updated)
   const statuses = latestBy(ci.statuses, x => x.context, x => x.updated)
