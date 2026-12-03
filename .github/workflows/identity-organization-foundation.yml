@@ -198,6 +198,8 @@ jobs:
         with:
           node-version: '24.22.1'
           package-manager-cache: false
+      - name: Review and learning record unit contracts
+        run: node --test quality/automation/review-gate.test.mjs
       # Authenticate against the immutable protected base, never execute PR-authored CI code.
       # This is a fail-closed dependency on independently reviewed #417.
       - name: Checkout protected PR base for trusted classifier
