@@ -33,7 +33,7 @@ export class Migration20261202010000 extends Migration {
       "id" text not null,
       "module" text check ("module" in ('dogruadres-catalog-merge')) not null default 'dogruadres-catalog-merge',
       "actor_person_id" text not null,
-      "actor_type" text check ("actor_type" in ('user')) not null,
+      "actor_type" text check ("actor_type" in ('user','member','customer')) not null,
       "actor_id" text not null,
       "action" text check ("action" in ('catalog.merged','catalog.unmerged')) not null,
       "resource" text check ("resource" in ('canonical_product_mapping')) not null default 'canonical_product_mapping',

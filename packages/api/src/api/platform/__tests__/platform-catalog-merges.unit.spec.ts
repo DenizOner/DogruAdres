@@ -60,6 +60,7 @@ describe("platform catalog-merges & organization canonical catalog routes", () =
     ;(access as jest.Mock).mockReturnValue({
       personalStaff: jest.fn(async () => ({
         person_id: "daprs_admin",
+        actor_type: "user",
         actor_id: "usr_admin",
       })),
     })

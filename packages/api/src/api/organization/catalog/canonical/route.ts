@@ -147,6 +147,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       title: string | null
       quantity: number | null
     }> = []
+    const includedCartIds = new Set<string>()
 
     const binding = await svc.personalActorBinding(token, "customer").catch(() => null)
     const customerId = binding?.actor_id
@@ -201,6 +202,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         for (const ord of og.orders) {
           for (const item of ord.items ?? []) {
             if (typeof item.product_id === "string" && familySet.has(item.product_id)) {
+              includedCartIds.add(og.cart_id)
               purchaseHistory.push({
                 order_group_id: og.id,
                 order_id: ord.id,
@@ -245,6 +247,26 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
         .catch(() => null)
       if (freshBlock?.ownership_verified !== true || freshBlock.blocked !== false) {
         return denied()
+      }
+    }
+
+    if (purchaseHistory.length > 0) {
+      const liveBinding = await svc.personalActorBinding(token, "customer").catch(() => null)
+      if (
+        !liveBinding ||
+        liveBinding.person_id !== buyer.person_id ||
+        liveBinding.revoked_at ||
+        liveBinding.actor_id !== customerId
+      ) {
+        return denied()
+      }
+      for (const cartId of includedCartIds) {
+        const stillAttributed = await svc
+          .personalBuyerCartAttribution(token, organizationId, cartId, customerId)
+          .catch(() => false)
+        if (stillAttributed !== true) {
+          return denied()
+        }
       }
     }
 

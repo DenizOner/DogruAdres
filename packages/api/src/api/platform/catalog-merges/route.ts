@@ -116,12 +116,12 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
     const mapping = await mergeService.mergeProducts(parsed.data, async () => {
       const freshStaff = await accessSvc.personalStaff(token, "catalog.merge", "platform")
-      if (!freshStaff) {
+      if (!freshStaff || !["user", "member", "customer"].includes(freshStaff.actor_type)) {
         throw new Error("CATALOG_MERGE_ACCESS_DENIED")
       }
       return {
         personId: freshStaff.person_id,
-        actorType: "user" as const,
+        actorType: freshStaff.actor_type as "user" | "member" | "customer",
         actorId: freshStaff.actor_id,
       }
     })

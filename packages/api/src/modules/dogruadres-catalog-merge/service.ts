@@ -12,7 +12,7 @@ export const CATALOG_MERGE_SOURCE = "dogruadres-catalog-merge" as const
 
 export type PlatformMergeActor = {
   personId: string
-  actorType: "user"
+  actorType: "user" | "member" | "customer"
   actorId: string
 }
 
@@ -39,7 +39,7 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
       typeof authorizer === "function"
         ? await authorizer(operation, sharedContext)
         : authorizer
-    if (!actor?.personId || !actor?.actorId || actor.actorType !== "user") {
+    if (!actor?.personId || !actor?.actorId || !["user", "member", "customer"].includes(actor.actorType)) {
       throw new Error("CATALOG_MERGE_ACCESS_DENIED")
     }
     return actor
@@ -126,7 +126,7 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
       {
         module: CATALOG_MERGE_SOURCE,
         actor_person_id: actor.personId,
-        actor_type: "user",
+        actor_type: actor.actorType,
         actor_id: actor.actorId,
         action: "catalog.merged",
         resource: "canonical_product_mapping",
@@ -150,7 +150,7 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
           version: 1,
           source_module: CATALOG_MERGE_SOURCE,
           source_event_id: audit.id,
-          actor: { person_id: actor.personId, type: "user", id: actor.actorId },
+          actor: { person_id: actor.personId, type: actor.actorType, id: actor.actorId },
           action: "catalog.merged",
           target_id: mapping.id,
           occurred_at: now.toISOString(),
@@ -220,7 +220,7 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
       {
         module: CATALOG_MERGE_SOURCE,
         actor_person_id: actor.personId,
-        actor_type: "user",
+        actor_type: actor.actorType,
         actor_id: actor.actorId,
         action: "catalog.unmerged",
         resource: "canonical_product_mapping",
@@ -244,7 +244,7 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
           version: 1,
           source_module: CATALOG_MERGE_SOURCE,
           source_event_id: audit.id,
-          actor: { person_id: actor.personId, type: "user", id: actor.actorId },
+          actor: { person_id: actor.personId, type: actor.actorType, id: actor.actorId },
           action: "catalog.unmerged",
           target_id: existing.id,
           occurred_at: now.toISOString(),
