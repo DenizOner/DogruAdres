@@ -9,6 +9,8 @@ const scoped = /^\/(personal|organization|platform)(?:\/|$)/
 // Declarations can precede a route; absent routes must remain denied.
 const domains = {
   '/organization/contacts/[id]': 'dacnt_',
+  '/organization/inventory/[id]/adjust': 'daii_',
+  '/organization/inventory/[id]/transfer-to-offer': 'daii_',
   '/platform/catalog-merges/[id]/unmerge': 'dacpm_',
 }
 const privateRoutes = {} // Explicit approved private route -> reason.
@@ -114,7 +116,7 @@ function normalizationContracts(layer, routes = publicRouteContracts(layer)) {
     ...Object.keys(domains).map(template => specimens(template).allowed[0])]
   return samples.flatMap(path => {
     const allowed = byPath.get(path) ?? []
-    const encoded = /dacnt_|dacpm_/.test(path) ? path.replace(/dacnt_|dacpm_/, p => '%64' + p.slice(1)) :
+    const encoded = /dacnt_|dacpm_|daii_/.test(path) ? path.replace(/dacnt_|dacpm_|daii_/, p => '%64' + p.slice(1)) :
       '/%' + path.charCodeAt(1).toString(16) + path.slice(2)
     const variants = [
       [path.toUpperCase(), allowed, 401],
