@@ -198,4 +198,31 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
     </form>
     <div id="company-contacts-list" class="da-list-container"></div>
   </section>
+
+  <section id="company-inventory-panel" class="da-card" hidden aria-labelledby="company-inventory-title">
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+      <h2 id="company-inventory-title" class="da-card-header-title">İç Stok Yönetimi (Pazar Yeri Teklif Stoğundan Ayrı)</h2>
+    </div>
+    <p class="da-muted-note">Kuruluşunuzun kendi iç depo stoğudur. Pazar yeri tekliflerinden otomatik düşülmez; yalnızca açık ve gerekçeli manuel aktarımla mağaza teklifine aktarılır.</p>
+    <p id="company-inventory-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <form id="company-inventory-form" class="da-form da-form-inline" style="margin-bottom:.75rem">
+      <label class="da-label">Stok Kodu (SKU)<input class="da-input" name="sku" maxlength="80" required></label>
+      <label class="da-label">Ürün Adı<input class="da-input" name="title" maxlength="200" required></label>
+      <label class="da-label">Birim
+        <select class="da-input" name="unit">
+          <option value="adet">Adet</option>
+          <option value="kg">Kilogram (kg)</option>
+          <option value="lt">Litre (lt)</option>
+          <option value="m">Metre (m)</option>
+          <option value="paket">Paket</option>
+          <option value="kutu">Kutu</option>
+        </select>
+      </label>
+      <label class="da-label">Başlangıç Miktarı<input class="da-input" name="quantity_on_hand" type="number" min="0" value="0" required></label>
+      <label class="da-label">Depo / Raf<input class="da-input" name="warehouse_label" maxlength="120"></label>
+      <button type="submit" class="da-btn da-btn-primary da-btn-sm">İç stoğa ekle</button>
+    </form>
+    <div id="company-inventory-list" class="da-list-container"></div>
+  </section>
 `;

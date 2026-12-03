@@ -200,5 +200,8 @@ module.exports = withMercur({
     {
       resolve: './src/modules/dogruadres-catalog-merge',
     },
+    {
+      resolve: './src/modules/dogruadres-inventory',
+    },
   ],
 })

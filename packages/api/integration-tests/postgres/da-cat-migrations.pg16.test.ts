@@ -2,8 +2,10 @@ import assert from "node:assert/strict"
 import { Migration20261018010000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261018010000"
 import { Migration20261130000000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261130000000"
 import { Migration20261203000000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261203000000"
+import { Migration20261203010000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261203010000"
 import { Migration20261202000000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261202000000"
 import { Migration20261202010000 } from "../../src/modules/dogruadres-catalog-merge/migrations/Migration20261202010000"
+import { Migration20261203020000 } from "../../src/modules/dogruadres-inventory/migrations/Migration20261203020000"
 
 type QueryClient = {
   unsafe(sql: string, params?: readonly unknown[]): Promise<any[]>
@@ -55,6 +57,7 @@ async function main() {
         await apply(tx, Migration20261130000000)
       }
       await apply(tx, Migration20261203000000)
+      await apply(tx, Migration20261203010000)
 
       const rehberReg = await tx.unsafe(`SELECT to_regclass('da_org_contact') AS tbl`)
       if (!rehberReg[0]?.tbl) {
@@ -65,6 +68,11 @@ async function main() {
       if (!mergeReg[0]?.tbl) {
         await apply(tx, Migration20261202010000)
       }
+
+      const invReg = await tx.unsafe(`SELECT to_regclass('da_internal_inventory_item') AS tbl`)
+      if (!invReg[0]?.tbl) {
+        await apply(tx, Migration20261203020000)
+      }
     })
 
     // 1. Verify da_audit_index_entry_source_module_check allows new modules
@@ -74,6 +82,7 @@ async function main() {
     assert.equal(checkRes.length, 1)
     assert.ok(checkRes[0].def.includes("dogruadres-rehber"))
     assert.ok(checkRes[0].def.includes("dogruadres-catalog-merge"))
+    assert.ok(checkRes[0].def.includes("dogruadres-inventory"))
 
     // 2. Verify pg_advisory_xact_lock, FOR UPDATE, and unique partial indexes
     await db.begin(async (tx) => {
@@ -115,6 +124,32 @@ async function main() {
         )
       )
       await tx.unsafe("ROLLBACK TO SAVEPOINT sp_dup_merge")
+
+      // 3. Verify da_internal_inventory_item constraints (non-negative qty, unique org+sku, idempotency)
+      await tx.unsafe(
+        `INSERT INTO da_internal_inventory_item (id, organization_id, sku, title, unit, quantity_on_hand, status, created_by_person_id, updated_by_person_id)
+         VALUES ('daii_pg1', 'daorg_pg1', 'SKU-PG-1', 'Test Parça', 'adet', 5, 'active', 'daprs_owner', 'daprs_owner')`
+      )
+      await tx.unsafe("SAVEPOINT sp_neg_inv")
+      await assert.rejects(
+        tx.unsafe(
+          `UPDATE da_internal_inventory_item SET quantity_on_hand = -1 WHERE id = 'daii_pg1'`
+        )
+      )
+      await tx.unsafe("ROLLBACK TO SAVEPOINT sp_neg_inv")
+
+      await tx.unsafe(
+        `INSERT INTO da_internal_inventory_ledger (id, internal_item_id, organization_id, movement_type, delta, balance_after, idempotency_key, reason, actor_person_id, occurred_at)
+         VALUES ('dail_pg1', 'daii_pg1', 'daorg_pg1', 'manual_adjust', 2, 7, 'idem_pg_1', 'Test', 'daprs_owner', now())`
+      )
+      await tx.unsafe("SAVEPOINT sp_dup_idem")
+      await assert.rejects(
+        tx.unsafe(
+          `INSERT INTO da_internal_inventory_ledger (id, internal_item_id, organization_id, movement_type, delta, balance_after, idempotency_key, reason, actor_person_id, occurred_at)
+           VALUES ('dail_pg2', 'daii_pg1', 'daorg_pg1', 'manual_adjust', 2, 9, 'idem_pg_1', 'Dup', 'daprs_owner', now())`
+        )
+      )
+      await tx.unsafe("ROLLBACK TO SAVEPOINT sp_dup_idem")
       throw new Error("ROLLBACK_TEST_TX")
     }).catch((err: any) => {
       if (err?.message !== "ROLLBACK_TEST_TX") throw err

@@ -4,7 +4,7 @@ import { model } from "@medusajs/framework/utils"
 // ORM relationships or evidence of current authorization to read an Organization.
 export const AuditIndexEntry = model.define("da_audit_index_entry", {
   id: model.id({ prefix: "daidx" }).primaryKey(),
-  source_module: model.enum(["dogruadres-access", "dogruadres-vehicle", "dogruadres-rehber", "dogruadres-catalog-merge"]),
+  source_module: model.enum(["dogruadres-access", "dogruadres-vehicle", "dogruadres-rehber", "dogruadres-catalog-merge", "dogruadres-inventory"]),
   source_event_id: model.text(),
   envelope_version: model.number().default(1),
   organization_id: model.text(),

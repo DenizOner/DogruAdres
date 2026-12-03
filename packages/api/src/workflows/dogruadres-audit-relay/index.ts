@@ -2,12 +2,14 @@ import { createStep, createWorkflow, StepResponse, WorkflowResponse } from "@med
 import type AccessService from "../../modules/dogruadres-access/service"
 import type VehicleService from "../../modules/dogruadres-vehicle/service"
 import type RehberService from "../../modules/dogruadres-rehber/service"
+import type InventoryService from "../../modules/dogruadres-inventory/service"
 import type IndexService from "../../modules/dogruadres-audit-index/service"
 import { DOGRUADRES_ACCESS_MODULE } from "../../modules/dogruadres-access"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../modules/dogruadres-vehicle"
 import { DOGRUADRES_REHBER_MODULE } from "../../modules/dogruadres-rehber"
+import { DOGRUADRES_INVENTORY_MODULE } from "../../modules/dogruadres-inventory"
 import { DOGRUADRES_AUDIT_INDEX_MODULE } from "../../modules/dogruadres-audit-index"
-import { relayOneFoundationAudit, relayOneVehicleAudit, relayOneRehberAudit } from "./relay"
+import { relayOneFoundationAudit, relayOneVehicleAudit, relayOneRehberAudit, relayOneInventoryAudit } from "./relay"
 
 // Server-side integration only: no public ingestion input, route or scheduler.
 // No compensation deletes canonical evidence/projections or rewinds attempts.
@@ -36,4 +38,13 @@ const relayRehberStep = createStep("dogruadres-relay-one-rehber-audit", async (_
 })
 export const relayRehberAuditWorkflow = createWorkflow("dogruadres-relay-rehber-audit", function () {
   return new WorkflowResponse(relayRehberStep())
+})
+
+const relayInventoryStep = createStep("dogruadres-relay-one-inventory-audit", async (_input: undefined, { container }) => {
+  const source = container.resolve<InventoryService>(DOGRUADRES_INVENTORY_MODULE)
+  const index = container.resolve<IndexService>(DOGRUADRES_AUDIT_INDEX_MODULE)
+  return new StepResponse(await relayOneInventoryAudit(source, index))
+})
+export const relayInventoryAuditWorkflow = createWorkflow("dogruadres-relay-inventory-audit", function () {
+  return new WorkflowResponse(relayInventoryStep())
 })
