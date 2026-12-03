@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { client, evaluate, makeRecord, readSlot, writeSlot, version } from './review-gate.mjs'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { client, evaluate, makeRecord, readSlot, writeSlot, version, withRecordLock } from './review-gate.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
@@ -21,7 +24,7 @@ const codex = (overrides = {}) => ({
 })
 const input = { dedupChecked: true, disposition: 'no-proposal', summary: 'No enduring change supported.', search: 'Existing rules and PR search checked.' }
 const snapshot = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
-  draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [],
+  draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
   comments: [review(), codex()], timeline: [], createdAt: early, author: user.login, body: 'Scope' })
 const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, input, 'final')); return s }
 function blocked(s, id) { assert.ok(evaluate(s).failures.includes(id), id) }
@@ -46,7 +49,7 @@ test('new trigger after completion cannot reuse previous receipt', () => {
 test('independent proof must be current and explicit', () => {
   for (const r of [review({ verdict:'BLOCKED' }), review({ verdict:'CHANGES REQUIRED' }),
     review({ HEAD_SHA:head.slice(0,7) }), review({ HEAD_SHA:base }), review({ base_SHA:head }),
-    review({ required_proof:'INCOMPLETE' }), review({ writers:'UNVERIFIED' }),
+    review({ required_proof:'INCOMPLETE' }), review({ writers:'UNVERIFIED' }), review({ findings:'Open defect' }),
     comment(review().body.replace('coverage: tested scenarios\n', '')),
     { ...review(), author_association:'NONE' }]) {
     const s = good(); s.comments[0] = r; blocked(s, 'PR-READY-03')
@@ -55,7 +58,7 @@ test('independent proof must be current and explicit', () => {
 test('adverse reports require explicit exact-version reconciliation; edits invalidate it', () => {
   const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4)
   s.comments.push(negative, review({}, 5, late)); blocked(s, 'PR-READY-03')
-  s.comments[3] = review({ resolves:version(negative), findings:'Independently adjudicated defect' }, 5, late)
+  s.comments[3] = review({ resolves:version(negative), findings:'none' }, 5, late)
   assert.ok(!evaluate(s).failures.includes('PR-READY-03')); blocked(s, 'PR-READY-08')
   negative.body += '\n  New evidence'; blocked(s, 'PR-READY-03')
 })
@@ -114,7 +117,7 @@ function fixture(options = {}) {
     }
     const path = args.at(-1)
     if (path.includes('/issues/') && path.includes('/comments')) return [s.comments.slice(0,1),s.comments.slice(1)]
-    if (path.includes('/timeline') || path.includes('/pulls/')) return [[]]
+    if (path.includes('/timeline') || path.includes('/reactions') || path.includes('/pulls/')) return [[]]
     throw Error('Unexpected call: ' + args.join(' '))
   }
   return { c:client(run), writes:() => writes, calls }
@@ -134,4 +137,35 @@ test('CLI adapter fails closed on partial pagination, drift or API failure', () 
   const f = fixture({writeError:true})
   assert.throws(() => f.c.record(1,input,'final'),/API error/)
   blocked(f.c.load(1),'PR-READY-08')
+})
+
+test('pending Codex reactions and inline triggers cannot be hidden by an old completion', () => {
+  const s = good()
+  s.reactions.push({user:{login:'chatgpt-codex-connector[bot]',type:'Bot'},content:'eyes',created_at:late})
+  blocked(s,'PR-READY-07')
+  const inline = good()
+  inline.inline.push(comment('Please @codex review again',7,late))
+  blocked(inline,'PR-READY-07')
+  const security = good()
+  security.comments.push(comment('@codex security review',8,late))
+  blocked(security,'PR-READY-07')
+})
+test('legacy or native adverse reports must be reconciled instead of ignored', () => {
+  const s = good()
+  const legacy = comment('# REVIEW-PROVENANCE-v1\nverdict: BLOCKED',7,early)
+  s.comments.push(legacy)
+  blocked(s,'PR-READY-03')
+  s.comments.push(review({resolves:version(legacy)},8,late))
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+  const native = good()
+  native.submitted.push({...review({verdict:'BLOCKED'},9,late),submitted_at:late})
+  blocked(native,'PR-READY-03')
+})
+test('local writer lock prevents concurrent mutation and releases after failure', () => {
+  const root = mkdtempSync(join(tmpdir(),'da-learning-lock-'))
+  try {
+    assert.throws(() => withRecordLock(1,() => withRecordLock(1,() => {},root),root),/lock unavailable/)
+    assert.throws(() => withRecordLock(1,() => {throw Error('interrupted')},root),/interrupted/)
+    assert.equal(withRecordLock(1,() => 'ok',root),'ok')
+  } finally { rmSync(root,{recursive:true,force:true}) }
 })
