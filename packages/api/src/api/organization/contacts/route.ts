@@ -20,7 +20,7 @@ const createContactRequestSchema = z
     display_name: z.string(),
     contact_type: contactTypeSchema.optional(),
     person_id: z.string().regex(/^daprs_[A-Za-z0-9_-]{1,80}$/).nullable().optional(),
-    linked_membership_id: z.string().regex(/^daom_[A-Za-z0-9_-]{1,80}$/).nullable().optional(),
+    linked_membership_id: z.string().regex(/^daomem_[A-Za-z0-9_-]{1,80}$/).nullable().optional(),
     business_email: z.string().nullable().optional(),
     business_phone: z.string().nullable().optional(),
     tax_office: z.string().nullable().optional(),

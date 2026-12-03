@@ -51,7 +51,7 @@ describe("dogruadres-rehber validation", () => {
       display_name: "Ayşe Kaya",
       contact_type: "employee",
       person_id: "daprs_01ABC",
-      linked_membership_id: "daom_01XYZ",
+      linked_membership_id: "daomem_01XYZ",
     })
     const updated = validateUpdateContact(
       { display_name: "Ayşe Kaya (Satış)", status: "archived" },
@@ -60,7 +60,7 @@ describe("dogruadres-rehber validation", () => {
     expect(updated.display_name).toBe("Ayşe Kaya (Satış)")
     expect(updated.status).toBe("archived")
     expect(updated.person_id).toBe("daprs_01ABC")
-    expect(updated.linked_membership_id).toBe("daom_01XYZ")
+    expect(updated.linked_membership_id).toBe("daomem_01XYZ")
     expect(changedContactFields(existing, updated)).toEqual(["display_name", "status"])
   })
 })

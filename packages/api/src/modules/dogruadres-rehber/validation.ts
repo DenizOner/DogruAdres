@@ -14,7 +14,7 @@ export class RehberInputError extends Error {
 }
 
 const personIdRegex = /^daprs_[A-Za-z0-9_-]{1,80}$/
-const membershipIdRegex = /^daom_[A-Za-z0-9_-]{1,80}$/
+const membershipIdRegex = /^daomem_[A-Za-z0-9_-]{1,80}$/
 
 const optionalTrimmed = (max: number) =>
   z

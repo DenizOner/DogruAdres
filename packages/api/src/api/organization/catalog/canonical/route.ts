@@ -78,7 +78,15 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     }
     const canonicalProduct = canonicalRows[0]
 
-    // Collect eligible Store Offers across all family product IDs
+    const publishedFamilyProducts = await productSvc.listProducts(
+      { id: familyProductIds, status: "published" },
+      { take: familyProductIds.length }
+    )
+    const publishedProductIds = new Set(
+      (Array.isArray(publishedFamilyProducts) ? publishedFamilyProducts : []).map((p) => p.id)
+    )
+
+    // Collect eligible Store Offers across all published family product IDs with full pagination
     const sellerSvc = req.scope.resolve<{
       listSellers(filters: object, config?: object): Promise<any[]>
     }>("seller")
@@ -86,15 +94,21 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       listOffers(filters: object, config?: object): Promise<any[]>
     }>(MercurModules.OFFER)
 
-    const rawOffers = await offerSvc.listOffers(
-      { product_id: familyProductIds },
-      { take: 100 }
-    )
+    const rawOffers: any[] = []
+    const offerPageSize = 100
+    for (let skip = 0; ; skip += offerPageSize) {
+      const batch = await offerSvc.listOffers(
+        { product_id: familyProductIds },
+        { take: offerPageSize, skip, order: { id: "ASC" } }
+      )
+      if (Array.isArray(batch)) rawOffers.push(...batch)
+      if (!Array.isArray(batch) || batch.length < offerPageSize) break
+    }
 
     const eligibleCandidates: CanonicalOfferCandidate[] = []
     const sellerCache = new Map<string, any>()
     for (const offer of rawOffers) {
-      if (!offer?.id || !offer?.seller_id) continue
+      if (!offer?.id || !offer?.seller_id || !publishedProductIds.has(offer.product_id)) continue
       let seller = sellerCache.get(offer.seller_id)
       if (seller === undefined) {
         const [s] = await sellerSvc.listSellers({ id: offer.seller_id, status: "open" }, { take: 1 })

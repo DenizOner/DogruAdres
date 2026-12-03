@@ -8,6 +8,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
     if(typeof el('company-contact-form').reset==='function')el('company-contact-form').reset();
   }
   async function loadContacts(orgId,orgReq){
+    if(orgReq!==organizationRequest||currentOrg!==orgId)return;
     const seq=++contactsRequest;
     el('company-contacts-panel').hidden=false;
     el('company-contacts-list').replaceChildren();
@@ -36,8 +37,8 @@ export const scriptContacts: string = `  let contactsRequest = 0;
           departBtn.onclick=async()=>{
             try{
               await api('/organization/contacts/'+encodeURIComponent(c.id),{method:'POST',body:JSON.stringify({organization_id:orgId,action:'depart'})});
-              void loadContacts(orgId,orgReq);
-            }catch(err){el('company-contacts-status').textContent=err.message||'İşlem başarısız.';}
+              if(orgReq===organizationRequest&&currentOrg===orgId)void loadContacts(orgId,orgReq);
+            }catch(err){if(orgReq===organizationRequest&&currentOrg===orgId)el('company-contacts-status').textContent=err.message||'İşlem başarısız.';}
           };
           actions.append(departBtn);
         }
@@ -47,8 +48,8 @@ export const scriptContacts: string = `  let contactsRequest = 0;
         delBtn.onclick=async()=>{
           try{
             await api('/organization/contacts/'+encodeURIComponent(c.id)+'?organization_id='+encodeURIComponent(orgId),{method:'DELETE'});
-            void loadContacts(orgId,orgReq);
-          }catch(err){el('company-contacts-status').textContent=err.message||'Silme başarısız.';}
+            if(orgReq===organizationRequest&&currentOrg===orgId)void loadContacts(orgId,orgReq);
+          }catch(err){if(orgReq===organizationRequest&&currentOrg===orgId)el('company-contacts-status').textContent=err.message||'Silme başarısız.';}
         };
         actions.append(delBtn);
         row.append(title,meta,actions);
@@ -74,9 +75,9 @@ export const scriptContacts: string = `  let contactsRequest = 0;
         business_phone:String(fd.get('business_phone')||'')||null
       })});
       event.target.reset();
-      void loadContacts(orgId,orgReq);
+      if(orgReq===organizationRequest&&currentOrg===orgId)void loadContacts(orgId,orgReq);
     }catch(err){
-      el('company-contacts-status').textContent=err?.message||'Kayıt eklenemedi.';
+      if(orgReq===organizationRequest&&currentOrg===orgId)el('company-contacts-status').textContent=err?.message||'Kayıt eklenemedi.';
     }
   };
 `;
