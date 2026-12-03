@@ -12,6 +12,8 @@ import { scriptStores } from "./stores"
 import { scriptBuyer } from "./buyer"
 import { scriptMemberships } from "./memberships"
 import { scriptLifecycle } from "./lifecycle"
+import { scriptContacts } from "./contacts"
+import { scriptInventory } from "./inventory"
 import { scriptPlatform } from "./platform"
 import { scriptInitialization } from "./initialization"
 
@@ -29,6 +31,8 @@ export const consoleScripts: string = [
   scriptBuyer,
   scriptMemberships,
   scriptLifecycle,
+  scriptContacts,
+  scriptInventory,
   scriptPlatform,
   scriptInitialization
 ].join("");

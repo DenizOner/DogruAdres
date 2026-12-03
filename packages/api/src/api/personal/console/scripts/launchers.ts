@@ -192,7 +192,8 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
     'store-closing-reviews':{label:'Bağımsız mağaza kapatma incelemesi',target:'platform-closing-review-panel'},
     'platform-mfa':{label:'Platform için MFA politikası',target:'mfa-platform'},
     'platform-smtp':{label:'Platform SMTP ve bildirim ayarları',target:'smtp-platform'},
-    'store-policy':{label:'Şirket mağaza başvuru hakkı yönetimi',target:'platform-store-policy-panel'}
+    'store-policy':{label:'Şirket mağaza başvuru hakkı yönetimi',target:'platform-store-policy-panel'},
+    'catalog-merges':{label:'Kanonik ürün eşleme',target:'catalog-merges-panel',href:'/dashboard/catalog-merges'}
   };
   function clearPlatformLauncher(){
     ++platformLauncherRequest;platformLauncherData=null;platformLauncherBusy=false;
@@ -207,7 +208,7 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
     return data &&
       Number.isSafeInteger(data.version) && data.version>=0 &&
       Array.isArray(data.available_ids) && data.available_ids.length>=1 &&
-      data.available_ids.length<=8 &&
+      data.available_ids.length<=9 &&
       Array.isArray(data.app_ids) &&
       data.app_ids.length===data.available_ids.length &&
       Array.isArray(data.collapsed_ids) &&
@@ -335,6 +336,10 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       link.textContent=meta.label+' bölümüne git';
       link.hidden=hidden;link.disabled=platformLauncherBusy;
       link.onclick=()=>{
+        if(meta.href){
+          window.location.assign(meta.href);
+          return;
+        }
         if(id==='store-policy'&&el('platform-store-policy-panel')?.hidden){
           el('platform-store-policy-open')?.click();
         }

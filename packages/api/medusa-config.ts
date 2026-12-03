@@ -194,5 +194,14 @@ module.exports = withMercur({
     {
       resolve: './src/modules/dogruadres-vehicle',
     },
+    {
+      resolve: './src/modules/dogruadres-rehber',
+    },
+    {
+      resolve: './src/modules/dogruadres-catalog-merge',
+    },
+    {
+      resolve: './src/modules/dogruadres-inventory',
+    },
   ],
 })

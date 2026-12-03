@@ -265,6 +265,33 @@ export const scriptBuyerPart1: string = `  function clearBuyerFollowList(){
                 .format(price.amount)+' (ödenecek tutar değil)';
           }
           li.textContent=line;
+          if(typeof li.append==='function'&&typeof document.createElement==='function'){
+            const canonBtn=document.createElement('button');
+            const canonInfo=document.createElement('span');
+            if(canonBtn.dataset&&typeof canonInfo.setAttribute==='function'){
+              canonBtn.type='button';
+              canonBtn.textContent='Kanonik Kart & Geçmiş';
+              if(canonBtn.style)canonBtn.style.marginLeft='0.5rem';
+              canonInfo.setAttribute('role','status');
+              canonBtn.onclick=async()=>{
+                if(seq!==buyerCatalogRequest||request!==organizationRequest||currentOrg!==org)return;
+                canonInfo.textContent=' Yükleniyor…';
+                try{
+                  const cq=new URLSearchParams({organization_id:org,product_id:product.product_id});
+                  const canon=await api('/organization/catalog/canonical?'+cq.toString());
+                  if(seq!==buyerCatalogRequest||request!==organizationRequest||currentOrg!==org)return;
+                  const offersCount=Array.isArray(canon?.offers)?canon.offers.length:0;
+                  const histCount=Array.isArray(canon?.purchase_history)?canon.purchase_history.length:0;
+                  const mergedFrom=canon?.canonical_product?.resolved_from_product_id?(' (birleştirilen: '+canon.canonical_product.resolved_from_product_id+')'):'';
+                  canonInfo.textContent=' Kanonik: '+String(canon?.canonical_product?.title||product.title)+mergedFrom+' — Teklifler: '+offersCount+', Kuruluş geçmişi: '+histCount;
+                }catch(err){
+                  if(seq!==buyerCatalogRequest||request!==organizationRequest||currentOrg!==org)return;
+                  canonInfo.textContent=' '+(err?.message||'Kanonik ürün yüklenemedi.');
+                }
+              };
+              li.append(canonBtn,canonInfo);
+            }
+          }
           root.append(li);
         }
         // A follow belongs to the selected Buyer Organization, not to

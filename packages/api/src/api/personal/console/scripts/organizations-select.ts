@@ -8,6 +8,8 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
     applicationRole='';
     clearNotifications();
     clearCompanyLauncher();
+    if(typeof clearContacts==='function')clearContacts();
+    if(typeof clearInventory==='function')clearInventory();
     el('company-vehicles-panel').hidden=true;
     const request=++organizationRequest;currentOrg='';timelineCursor=null;timelineOrg='';++timelineRequest;el('audit-timeline-section').hidden=true;el('audit-timeline-entries').replaceChildren();el('audit-timeline-status').textContent='';el('invite-member').hidden=true;el('invite-result').textContent='';clearPendingInvitations();el('detail').textContent='';el('actor-result').textContent='';if(typeof el('seller').reset==='function')el('seller').reset();clearMemberships();clearOrganizationStores();history.replaceState(null,'','/personal');
     el('memberships').ariaBusy='true';el('memberships-status').textContent='Üyelikler yükleniyor…';
@@ -50,6 +52,8 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
         if(managerRole==='owner')void buyerPermissions(id,request);
         if(managerRole==='owner')void storeDraftPermissions(id,request);
         if(managerRole==='owner')void storeBlockStores(id,request);
+        if(managerRole==='owner'&&typeof loadContacts==='function')void loadContacts(id,request);
+        if(managerRole==='owner'&&typeof loadInventory==='function')void loadInventory(id,request);
       }
       if(request===organizationRequest&&currentOrg===id&&!el('pending-invitations-panel').hidden)
         void pendingInvitations(id,request);

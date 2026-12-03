@@ -15,7 +15,21 @@ describe("B05 active membership listing service boundary (mock-only)", () => {
     await expect(service.personalMemberships("synthetic", "daorg_test", context)).resolves.toEqual([])
     expect(authorize).toHaveBeenCalledWith("synthetic", "daorg_test")
     expect(list).toHaveBeenCalledWith({ organization_id: "daorg_test", status: "active" },
-      { select: ["id", "person_id", "role", "status", "protected_owner"] }, context)
+      { take: 100, skip: 0, order: { id: "ASC" }, select: ["id", "person_id", "role", "status", "protected_owner"] }, context)
+  })
+
+  it("paginates active memberships beyond the default 15/100 page boundary", async () => {
+    const authorize = jest.spyOn(IdentitySessions.prototype, "organizations").mockResolvedValue({ person_id: "daprs_p", organizations: [{ id: "daorg_test", role: "owner" }] } as any)
+    const page1 = Array.from({ length: 100 }, (_, i) => ({ id: `daomem_${i}` }))
+    const page2 = [{ id: "daomem_100" }]
+    const list = jest.spyOn(service, "listMemberships")
+      .mockResolvedValueOnce(page1 as any)
+      .mockResolvedValueOnce(page2 as any)
+    const res = await service.personalMemberships("synthetic", "daorg_test", context)
+    expect(authorize).toHaveBeenCalledWith("synthetic", "daorg_test")
+    expect(res).toHaveLength(101)
+    expect(list).toHaveBeenNthCalledWith(2, { organization_id: "daorg_test", status: "active" },
+      { take: 100, skip: 100, order: { id: "ASC" }, select: ["id", "person_id", "role", "status", "protected_owner"] }, context)
   })
 
   it("ignores obsolete deployment narrowing for protected Owner lists, but not legacy Admin",async()=>{

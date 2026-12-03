@@ -139,7 +139,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
   // Conceal before browser history or hidden-page restoration; pending reads
   // belong to a view epoch and cannot repopulate a concealed private workspace.
   function concealPrivateView(preserveUnopenedClosingLink=false){
-    clearNotifications();clearCompanyLauncher();clearPlatformLauncher();el('company-vehicles-panel').hidden=true;
+    clearNotifications();clearCompanyLauncher();clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();el('company-vehicles-panel').hidden=true;
     viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;clearMfaCodes();timelineCursor=null;timelineOrg='';
     clearPlatformStorePolicy();
     clearPrivateClosingEmailLink(preserveUnopenedClosingLink);

@@ -12,6 +12,7 @@ export type PlatformLauncherId =
   | "platform-mfa"
   | "platform-smtp"
   | "store-policy"
+  | "catalog-merges"
 
 export const ALL_PLATFORM_LAUNCHER_IDS: readonly PlatformLauncherId[] = [
   "organization-review",
@@ -22,6 +23,7 @@ export const ALL_PLATFORM_LAUNCHER_IDS: readonly PlatformLauncherId[] = [
   "platform-mfa",
   "platform-smtp",
   "store-policy",
+  "catalog-merges",
 ] as const
 
 export class PlatformLauncherInvalid extends Error {
@@ -51,6 +53,7 @@ export function platformLauncherAvailable(tasks: readonly string[]): PlatformLau
   if (taskSet.has("security.mfa.manage")) allowed.push("platform-mfa")
   if (taskSet.has("platform.smtp.manage")) allowed.push("platform-smtp")
   if (taskSet.has("store.application.policy.manage")) allowed.push("store-policy")
+  if (taskSet.has("catalog.merge")) allowed.push("catalog-merges")
   return allowed
 }
 

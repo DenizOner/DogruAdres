@@ -119,6 +119,11 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/organization/store-product-permissions" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/stores" && req.method==="GET") ||
       (path==="/organization/catalog" && req.method==="GET") ||
+      (path==="/organization/catalog/canonical" && req.method==="GET") ||
+      (path==="/organization/contacts" && ["GET","POST"].includes(req.method)) ||
+      (/^\/organization\/contacts\/dacnt_[A-Za-z0-9_-]{1,80}$/.test(path) && ["GET","POST","DELETE"].includes(req.method)) ||
+      (path==="/organization/inventory" && ["GET","POST"].includes(req.method)) ||
+      (/^\/organization\/inventory\/daii_[A-Za-z0-9_-]{1,80}\/(adjust|transfer-to-offer)$/.test(path) && req.method==="POST") ||
       (path==="/organization/buyer-context" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/buyer-permissions" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/order-groups" && req.method==="GET") ||
@@ -135,6 +140,8 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/platform/store-closing-email-readiness" && req.method==="GET") ||
       (path==="/platform/store-application-policy" && ["GET","POST"].includes(req.method)) ||
       (path==="/platform/organization-applications" && ["GET","POST"].includes(req.method)) ||
+      (path==="/platform/catalog-merges" && ["GET","POST"].includes(req.method)) ||
+      (/^\/platform\/catalog-merges\/dacpm_[A-Za-z0-9_-]{1,80}\/unmerge$/.test(path) && req.method==="POST") ||
       (path==="/personal/mfa" && ["GET","POST"].includes(req.method)) ||
       (path==="/personal/mfa/enroll" && req.method==="POST") ||
       (path==="/personal/mfa/manage" && req.method==="POST") ||

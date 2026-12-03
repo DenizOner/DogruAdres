@@ -1,5 +1,5 @@
 import type { OutboxClaim, DeliveryErrorCode } from "../../modules/dogruadres-access/audit-delivery-policy"
-import { projectFoundationAuditEvent, projectVehicleAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
+import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
 
 // Narrow module ports intentionally have NO Context/EntityManager parameter.
 export interface FoundationAuditRelaySource {
@@ -25,6 +25,30 @@ export interface VehicleAuditRelaySource {
 export interface VehicleAuditRelayIndex {
   inspectVehicleAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
   indexVehicleAuditEvent(event: unknown): Promise<unknown>
+}
+
+export interface RehberAuditRelaySource {
+  claimRehberAuditOutbox(): Promise<OutboxClaim | null>
+  readClaimedRehberAudit(claim: OutboxClaim): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }>
+  acknowledgeRehberAudit(claim: OutboxClaim): Promise<boolean>
+  deferRehberAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+  quarantineRehberAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+}
+export interface RehberAuditRelayIndex {
+  inspectRehberAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
+  indexRehberAuditEvent(event: unknown): Promise<unknown>
+}
+
+export interface InventoryAuditRelaySource {
+  claimInventoryAuditOutbox(): Promise<OutboxClaim | null>
+  readClaimedInventoryAudit(claim: OutboxClaim): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }>
+  acknowledgeInventoryAudit(claim: OutboxClaim): Promise<boolean>
+  deferInventoryAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+  quarantineInventoryAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+}
+export interface InventoryAuditRelayIndex {
+  inspectInventoryAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
+  indexInventoryAuditEvent(event: unknown): Promise<unknown>
 }
 
 type GenericAuditRelaySource = {
@@ -122,5 +146,39 @@ export async function relayOneVehicleAudit(source: VehicleAuditRelaySource, inde
       indexFoundationAuditEvent: (event) => index.indexVehicleAuditEvent(event),
     },
     projectVehicleAuditEvent
+  )
+}
+
+export async function relayOneRehberAudit(source: RehberAuditRelaySource, index: RehberAuditRelayIndex): Promise<RelayOutcome> {
+  return relayOneAudit(
+    {
+      claim: () => source.claimRehberAuditOutbox(),
+      readClaimed: (c) => source.readClaimedRehberAudit(c),
+      acknowledge: (c) => source.acknowledgeRehberAudit(c),
+      defer: (c, code) => source.deferRehberAudit(c, code),
+      quarantine: (c, code) => source.quarantineRehberAudit(c, code),
+    },
+    {
+      inspectFoundationAuditEvent: (event) => index.inspectRehberAuditEvent(event),
+      indexFoundationAuditEvent: (event) => index.indexRehberAuditEvent(event),
+    },
+    projectRehberAuditEvent
+  )
+}
+
+export async function relayOneInventoryAudit(source: InventoryAuditRelaySource, index: InventoryAuditRelayIndex): Promise<RelayOutcome> {
+  return relayOneAudit(
+    {
+      claim: () => source.claimInventoryAuditOutbox(),
+      readClaimed: (c) => source.readClaimedInventoryAudit(c),
+      acknowledge: (c) => source.acknowledgeInventoryAudit(c),
+      defer: (c, code) => source.deferInventoryAudit(c, code),
+      quarantine: (c, code) => source.quarantineInventoryAudit(c, code),
+    },
+    {
+      inspectFoundationAuditEvent: (event) => index.inspectInventoryAuditEvent(event),
+      indexFoundationAuditEvent: (event) => index.indexInventoryAuditEvent(event),
+    },
+    projectInventoryAuditEvent
   )
 }
