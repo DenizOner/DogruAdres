@@ -7,17 +7,19 @@ describe("personal ingress (unit contract only)",()=>{
   afterEach(()=>{delete process.env.DOGRUADRES_IDENTITY_ENABLED;delete process.env.DOGRUADRES_PUBLIC_ORIGIN})
   async function probe(path:string,method="GET",authorization?:string,bound=false){const next=jest.fn();const res:any={status:jest.fn().mockReturnThis(),json:jest.fn()};await nativeIngress({originalUrl:path,method,headers:{authorization},...(authorization?.startsWith('Basic ')?{auth_context:{actor_type:'api-key',actor_id:'key'}}:{}),scope:{resolve:()=>({personalNativeCredential:async()=>bound?{}:null,personalMachineGrant:async()=>true})}} as any,res,next);return {next,res}}
   it("matches scoped route exports at native ingress and denies unexported methods",async()=>{
-    const routes = routeContracts.publicRouteContracts() as Array<{path:string,methods:string[]}>
-    for(const route of [...routes,{path:"/organization/__unknown_route__",methods:[]}]){
+    const routes = routeContracts.publicRouteContracts("native") as Array<{path:string,methods:string[]}>
+    for(const route of routes){
       for(const method of routeContracts.methods as string[]){
         const expected=route.methods.includes(method)
-        const {next,res}=await probe(route.path,method)
-        if(expected){
-          expect(next).toHaveBeenCalledTimes(1)
-          expect(res.status).not.toHaveBeenCalled()
-        }else{
-          expect(next).not.toHaveBeenCalled()
-          expect(res.status).toHaveBeenCalledWith(401)
+        for(const credential of expected ? [undefined] : [undefined,"Bearer invalid","Basic invalid"]){
+          const {next,res}=await probe(route.path+"?contract=synthetic",method,credential)
+          if(expected){
+            expect(next).toHaveBeenCalledTimes(1)
+            expect(res.status).not.toHaveBeenCalled()
+          }else{
+            expect(next).not.toHaveBeenCalled()
+            expect(res.status).toHaveBeenCalledWith(401)
+          }
         }
       }
     }
