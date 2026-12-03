@@ -68,7 +68,7 @@ export function evaluate(snapshot, { requireLearning = true } = {}) {
     ['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)), 'PR-READY-02')
   const comments = Array.isArray(snapshot.comments) ? snapshot.comments : []
   const reports = comments.filter(c => trusted(c) && marked(c, 'REVIEW-PROVENANCE-v1'))
-    .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)) || b.id - a.id)
+    .sort((a, b) => String(b.created_at ?? '').localeCompare(String(a.created_at ?? '')) || b.id - a.id)
   const latest = reports.length ? parseReview(reports[0]) : null
   fail(latest?.verdict === 'PASS' && latest.HEAD_SHA === snapshot.head &&
     latest.base_SHA === snapshot.base && latest.target === REPO + ' PR #' + snapshot.pr, 'PR-READY-03')
@@ -161,6 +161,7 @@ function main() {
     }
     const verified = evaluate(load(pr))
     if (verified.failures.length) throw Error(verified.failures.join(', '))
+    if (verified.records[0].body !== body) throw Error('Learning record changed during write')
     console.log('Learning checkpoint: ' + plan.action)
   }
   console.log('Review record gates GREEN for ' + snapshot.head + '; independently verify real CI, scope and protections before merge.')
