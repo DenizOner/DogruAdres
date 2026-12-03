@@ -633,6 +633,7 @@ jobs:
           # later, still-MANDATORY ClamAV/Chrome gates. An upstream APT mirror
           # outage must not erase the evidence for this isolated user risk.
           bun integration-tests/postgres/platform-closing-email.pg16.test.ts
+          bun integration-tests/postgres/vehicle-lifecycle.pg16.test.ts
       - name: Foundation native Medusa module / ORM transaction on disposable PG16
         if: github.event_name != 'workflow_dispatch'
         working-directory: packages/api
@@ -884,7 +885,9 @@ jobs:
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
           PG_MFA_TEST_SCOPE: b22-ui
           B22_UI_AUTO_SCOPE: b22-ui
-        run: bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+        run: |
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+          bun integration-tests/postgres/vehicle-browser-axe.test.ts
       - name: Prepare existing Admin and Vendor assets for browser privacy acceptance
         if: github.event_name != 'workflow_dispatch'
         working-directory: .
@@ -928,7 +931,9 @@ jobs:
           PG_MFA_TEST_SCOPE: b22-ui
           B22_UI_AUTO_SCOPE: b22-ui
           B22_ADMIN_SMTP: 'true'
-        run: bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+        run: |
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+          bun integration-tests/postgres/vehicle-browser-axe.test.ts
       - name: Preserve synthetic Admin SMTP browser evidence
         if: ${{ always() && github.event_name != 'workflow_dispatch' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -946,7 +951,9 @@ jobs:
           PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
           PG_MFA_TEST_SCOPE: verification
-        run: bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+        run: |
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+          bun integration-tests/postgres/vehicle-browser-axe.test.ts
       - name: B04-UI-only real Chrome and native HTTP/SQL acceptance
         if: github.event_name == 'workflow_dispatch' && inputs.scope == 'b04-ui'
         working-directory: packages/api
