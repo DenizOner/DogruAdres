@@ -142,6 +142,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       !binding.revoked_at &&
       typeof customerId === "string"
     ) {
+      const carts = req.scope.resolve<{
+        listCarts(filter: { id: string; customer_id: string }): Promise<Array<{ id: string; customer_id?: string | null; completed_at?: string | Date | null }>>
+      }>("cart")
       const query = req.scope.resolve<{ graph(input: object): Promise<{ data: any[] }> }>("query")
       const { data: orderGroups } = await query.graph({
         entity: "order_group",
@@ -169,7 +172,19 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
           .personalBuyerCartAttribution(token, organizationId, og.cart_id, customerId)
           .catch(() => false)
         if (attributed !== true) continue
-        for (const ord of og.orders ?? []) {
+        // Only include completed carts (exclude abandoned/incomplete checkout groups).
+        const cartRows = await carts.listCarts({ id: og.cart_id, customer_id: customerId }).catch(() => [])
+        if (
+          !Array.isArray(cartRows) ||
+          cartRows.length !== 1 ||
+          cartRows[0]?.id !== og.cart_id ||
+          cartRows[0].customer_id !== customerId ||
+          cartRows[0].completed_at == null
+        ) {
+          continue
+        }
+        if (!Array.isArray(og.orders) || og.orders.length < 1) continue
+        for (const ord of og.orders) {
           for (const item of ord.items ?? []) {
             if (typeof item.product_id === "string" && familySet.has(item.product_id)) {
               purchaseHistory.push({

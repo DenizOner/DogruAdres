@@ -260,16 +260,20 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
     canonicalProductId: string,
     @MedusaContext() sharedContext: Context = {}
   ): Promise<string[]> {
-    const rows = await this.listCanonicalProductMappings(
-      { canonical_product_id: canonicalProductId, status: "active", deleted_at: null },
-      {},
-      sharedContext
-    )
     const ids = new Set<string>([canonicalProductId])
-    for (const r of rows) {
-      if (typeof r.source_product_id === "string") {
-        ids.add(r.source_product_id)
+    const pageSize = 100
+    for (let skip = 0; ; skip += pageSize) {
+      const rows = await this.listCanonicalProductMappings(
+        { canonical_product_id: canonicalProductId, status: "active", deleted_at: null },
+        { take: pageSize, skip, order: { id: "ASC" } },
+        sharedContext
+      )
+      for (const r of rows) {
+        if (typeof r.source_product_id === "string") {
+          ids.add(r.source_product_id)
+        }
       }
+      if (!Array.isArray(rows) || rows.length < pageSize) break
     }
     return [...ids]
   }
@@ -280,11 +284,18 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
   ) {
     const query: Record<string, any> = { deleted_at: null }
     if (filters.status) query.status = filters.status
-    return this.listCanonicalProductMappings(
-      query,
-      { order: { created_at: "DESC", id: "ASC" } },
-      sharedContext
-    )
+    const all: any[] = []
+    const pageSize = 100
+    for (let skip = 0; ; skip += pageSize) {
+      const batch = await this.listCanonicalProductMappings(
+        query,
+        { take: pageSize, skip, order: { created_at: "DESC", id: "ASC" } },
+        sharedContext
+      )
+      all.push(...batch)
+      if (!Array.isArray(batch) || batch.length < pageSize) break
+    }
+    return all
   }
 }
 

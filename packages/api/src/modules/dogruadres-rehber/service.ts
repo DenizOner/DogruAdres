@@ -72,6 +72,24 @@ export default class RehberModuleService extends RehberBaseService {
       execute(sql: string, params: unknown[]): Promise<unknown>
     }
 
+    // Pre-lock authorization check: never disclose record existence (404) or
+    // validation errors to a caller who lacks access to this Organization.
+    const preAuth = await this.authorizeMutation_(
+      operation,
+      organizationId,
+      adapter,
+      sharedContext
+    )
+    if (
+      preAuth.organizationId !== organizationId ||
+      !preAuth.personId ||
+      !preAuth.actorId ||
+      !["user", "member", "customer"].includes(preAuth.actorType) ||
+      !["owner", "admin", "member"].includes(preAuth.role)
+    ) {
+      throw new Error("REHBER_ACCESS_DENIED")
+    }
+
     let existing: any
     if (operation !== "create") {
       if (!contactId) throw new Error("REHBER_CONTACT_NOT_FOUND")
@@ -269,7 +287,18 @@ export default class RehberModuleService extends RehberBaseService {
     const query: Record<string, any> = { organization_id: organizationId, deleted_at: null }
     if (filters.contact_type) query.contact_type = filters.contact_type
     if (filters.status) query.status = filters.status
-    return this.listOrgContacts(query, { order: { created_at: "DESC", id: "ASC" } }, sharedContext)
+    const all: any[] = []
+    const pageSize = 100
+    for (let skip = 0; ; skip += pageSize) {
+      const batch = await this.listOrgContacts(
+        query,
+        { take: pageSize, skip, order: { created_at: "DESC", id: "ASC" } },
+        sharedContext
+      )
+      all.push(...batch)
+      if (!Array.isArray(batch) || batch.length < pageSize) break
+    }
+    return all
   }
 
   async getLiveContact(

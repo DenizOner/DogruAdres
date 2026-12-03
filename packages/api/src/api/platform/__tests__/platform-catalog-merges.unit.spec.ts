@@ -160,6 +160,14 @@ describe("platform catalog-merges & organization canonical catalog routes", () =
       listOffers: jest.fn(async () => []),
     }
 
+    const cartSvc = {
+      listCarts: jest.fn(async ({ id }: { id: string }) =>
+        id === "cart_own"
+          ? [{ id: "cart_own", customer_id: "cus_1", completed_at: "2026-11-01T10:00:00Z" }]
+          : [{ id, customer_id: "cus_1", completed_at: null }]
+      ),
+    }
+
     const querySvc = {
       graph: jest.fn(async () => ({
         data: [
@@ -177,6 +185,20 @@ describe("platform catalog-merges & organization canonical catalog routes", () =
                 items: [
                   { id: "li_1", product_id: "prod_Y", title: "Eski Balata", quantity: 2 },
                 ],
+              },
+            ],
+          },
+          {
+            id: "og_incomplete",
+            cart_id: "cart_incomplete",
+            customer_id: "cus_1",
+            display_id: 103,
+            created_at: "2026-11-03T10:00:00Z",
+            orders: [
+              {
+                id: "ord_3",
+                display_id: 103,
+                items: [{ id: "li_3", product_id: "prod_X", title: "Tamamlanmamış", quantity: 1 }],
               },
             ],
           },
@@ -208,6 +230,7 @@ describe("platform catalog-merges & organization canonical catalog routes", () =
             if (k === DOGRUADRES_CATALOG_MERGE_MODULE) return mergeSvc
             if (k === "product") return productSvc
             if (k === "seller") return sellerSvc
+            if (k === "cart") return cartSvc
             if (k === "query") return querySvc
             return offerSvc
           },
