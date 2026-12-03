@@ -43,6 +43,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     closeVehicleForm();
   }
   function openVehicleDetail(v){
+    if(vehicleSubmitting)return;
     closeVehicleForm();
     detailVehicleId=v.id;
     const dl=el('company-vehicle-detail-fields');dl.replaceChildren();
