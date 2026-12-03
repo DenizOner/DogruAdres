@@ -127,6 +127,19 @@ describe("Personal Console — Company Vehicles Panel & Detail Card (#631)", () 
     expect(getEl("company-vehicles-list").children).toHaveLength(0)
     expect(getEl("company-vehicle-detail-card").hidden).toBe(true)
     expect(vmCtx.__test.vehicleItems()).toHaveLength(0)
+
+    // 403 / denied reload closes open detail card and form (fail-closed)
+    vmCtx.__test.openVehicleDetail(vehiclesByOrg.daorg_1[0])
+    expect(getEl("company-vehicle-detail-card").hidden).toBe(false)
+    context.api = async () => {
+      const err: any = new Error("Forbidden")
+      err.httpStatus = 403
+      throw err
+    }
+    await vmCtx.__test.loadCompanyVehicles("daorg_1", 1, "owner")
+    expect(getEl("company-vehicle-detail-card").hidden).toBe(true)
+    expect(getEl("company-vehicle-form").hidden).toBe(true)
+    expect(getEl("company-vehicles-status").textContent).toBe("Bu kuruluşun araçlarını görme yetkiniz yok.")
   })
 
   it("handles HTTP 204 empty-body DELETE via api() and guards form submission races (#631 F-01/F-02)", async () => {

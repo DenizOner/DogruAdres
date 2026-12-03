@@ -158,11 +158,15 @@ export default function VehiclesPage() {
       if (res.status === 401) {
         setErrorMessage(tRef.current("vehicles.errorSessionExpired"))
         setVehicles([])
+        setModalMode("none")
+        setSelectedVehicle(null)
         return
       }
       if (res.status === 403) {
         setErrorMessage(tRef.current("vehicles.errorForbidden"))
         setVehicles([])
+        setModalMode("none")
+        setSelectedVehicle(null)
         return
       }
       if (!res.ok) {

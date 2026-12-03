@@ -137,6 +137,8 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     }catch(e){
       if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==organizationRequest||currentOrg!==orgId||req!==vehicleRequest)return;
       vehicleItems=[];el('company-vehicles-list').replaceChildren();
+      closeVehicleDetail();
+      closeVehicleForm();
       el('company-vehicles-status').textContent=e&&e.httpStatus===403?'Bu kuruluşun araçlarını görme yetkiniz yok.':'Araç listesi yüklenemedi.';
     }
   }
