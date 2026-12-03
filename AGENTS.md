@@ -58,73 +58,12 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
   - An authorized PR may be merged (squash merge) into `main` without asking for per-PR Product Owner sign-off ONLY WHEN:
     1. A genuinely independent Denetçi Subagent has performed a complete source review and issued an evidence-backed `PASS` (`REVIEW-PROVENANCE-v1`).
     2. All applicable real CI, security, unit, integration, and negative path checks have passed on the exact HEAD SHA.
-    3. Zero unresolved blocking findings exist.
-  - **Pre-flight PR Readiness Check (MANDATORY — before any CI trigger or merge attempt):**
-    The Lead Agent MUST verify ALL of the following via GitHub CLI / Git **before** starting any CodeQL / CI run, and again immediately **before** executing the squash merge. If any item is not GREEN, **stop immediately**, resolve the blocker, and do not proceed to CI or merge:
-    - `PR-READY-01` — Zero unresolved review comment threads (no open/pending threads on the GitHub PR)
-    - `PR-READY-02` — No reviewer with an active `CHANGES_REQUESTED` state on the current HEAD SHA
-    - `PR-READY-03` — Denetçi `REVIEW-PROVENANCE-v1 PASS` strictly bound to the exact HEAD SHA (`headRefOid`); any commit pushed after review invalidates PASS
-    - `PR-READY-04` — PR is not in DRAFT state
-    - `PR-READY-05` — No merge conflict reported by GitHub (`mergeable: MERGEABLE`)
-    - `PR-READY-06` — Branch is synchronized with target base (`origin/main`); zero commits behind (prevent branch drift)
-
-    **CI cost rule:** A full CI/CodeQL run consumes significant time and compute. Never trigger one while any `PR-READY-*` item is RED. Resolve all blockers first, then trigger CI exactly once per HEAD SHA. If new commits are pushed after CI passes, the full pre-flight check must be repeated before the next merge attempt. (Note: in accordance with `.github/workflows/identity-organization-foundation.yml`, required early development checks such as Foundation static checks and API test builds run on draft pushes; `PR-READY-04` is enforced before marking ready for final full CI and merge).
-
-    **Pre-flight command template (run before CI and again before merge):**
-
-    Step 1 — PR state check (PR-READY-01, 02, 04, 05):
-    ```
-    PR=<PR_NUMBER>
-    # Check unresolved review threads via GraphQL (PR-READY-01)
-    UNRESOLVED=$(gh api graphql --paginate -f query='query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{isResolved}}}}}' -F owner='{owner}' -F repo='{repo}' -F pr=$PR --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved == false)] | length' | awk '{s+=$1} END {print s+0}')
-    if [ "$UNRESOLVED" -eq 0 ]; then
-      echo "PR-READY-01 (unresolved_threads): GREEN — zero unresolved review threads"
-    else
-      echo "PR-READY-01 (unresolved_threads): RED — $UNRESOLVED unresolved thread(s)"
-    fi
-
-    # Check latest reviews, draft status, and mergeability (PR-READY-02, 04, 05)
-    gh pr view $PR \
-      --json number,title,isDraft,mergeable,latestReviews \
-      --jq '
-        {
-          "PR-READY-02 (changes_requested)":
-            (if ([.latestReviews[]? | select(.state == "CHANGES_REQUESTED")] | length) == 0
-             then "GREEN"
-             else "RED — CHANGES_REQUESTED by: \([.latestReviews[] | select(.state == "CHANGES_REQUESTED") | .author.login] | join(", "))" end),
-          "PR-READY-04 (not_draft)":
-            (if .isDraft == false then "GREEN" else "RED — PR is DRAFT" end),
-          "PR-READY-05 (mergeable)":
-            (if .mergeable == "MERGEABLE" then "GREEN" else "RED — mergeable=\(.mergeable)" end)
-        }
-      '
-    ```
-
-    Step 2 — Denetçi PASS & SHA Traceability check (PR-READY-03):
-    ```
-    gh pr view $PR --json headRefOid,comments \
-      --jq '
-        .headRefOid as $head |
-        [.comments[] | select(.body | test("REVIEW-PROVENANCE-v1"; "i") and test("verdict:\\s*[\"'\''\"]?PASS"; "i") and contains($head[0:7]))]
-        | if length > 0
-          then "PR-READY-03 (denetci_pass_sha): GREEN — verified REVIEW-PROVENANCE-v1 verdict: PASS on current HEAD SHA (\($head[0:7]))"
-          else "PR-READY-03 (denetci_pass_sha): RED — no valid REVIEW-PROVENANCE-v1 verdict: PASS matching current HEAD SHA (\($head[0:7]))"
-          end
-      '
-    ```
-
-    Step 3 — Branch Drift check (PR-READY-06):
-    ```
-    git fetch origin main --quiet
-    BEHIND=$(git rev-list --count HEAD..origin/main)
-    if [ "$BEHIND" -eq 0 ]; then
-      echo "PR-READY-06 (branch_sync): GREEN — branch is up to date with origin/main"
-    else
-      echo "PR-READY-06 (branch_sync): RED — branch is $BEHIND commit(s) behind origin/main. Run: gh pr update-branch $PR"
-    fi
-    ```
-
-    All six items must output `GREEN` before triggering CI or attempting merge.
+    3. All pre-flight readiness checks below are satisfied, including completed external review and the learning checkpoint.
+  - **Pre-flight PR Readiness Check (mandatory):** Before marking stable work ready, obtain independent source review on the exact HEAD/base. Local PASS is not merge authorization. Before discretionary final CI/re-runs and immediately before merge, run `node quality/automation/review-gate.mjs check <PR_NUMBER>` against live GitHub metadata and verify all existing CI/security/acceptance and repository protection requirements separately. Any failed, absent, pending, stale or ambiguous required proof blocks progression. Required automatic draft/ready/synchronize checks remain enabled; do not restart successful checks unnecessarily.
+    - PR-READY-01..06: zero unresolved review threads, no active changes request, latest valid independent PASS on full current HEAD/base, non-draft, mergeable, synchronized with live main.
+    - PR-READY-07: authentic completed Codex code review for the exact current HEAD with no unresolved findings. Zero threads alone is not completion. Verify base applicability; any uncertainty blocks merge. Adjudicate findings with source evidence; never resolve solely to obtain green status.
+    - PR-READY-08: current learning checkpoint recorded and verified under the existing continuous improvement protocol.
+    - The helper verifies record/state consistency, not independent reasoning or real test adequacy. Recheck live source and evidence before merge; use exact HEAD matching in the merge command.
 
     **Granular CI diagnosis template (`gh pr checks`):**
     If CI fails or hangs, do not guess or re-trigger blindly. Query failing checks specifically:
@@ -136,7 +75,7 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
   - Merging directly into `main` or force-pushing is strictly forbidden.
   - **Autonomous merge (no redundant approval):** When all conditions above are met and all CI checks pass, the Lead Agent performs the squash merge autonomously:
     ```
-    gh pr merge $PR --squash --delete-branch=false
+    gh pr merge $PR --squash --delete-branch=false --match-head-commit <FULL_VERIFIED_HEAD_SHA>
     ```
   - **Post-Merge Verification & Automatic cleanup:** Immediately after executing merge, the Lead Agent MUST verify that GitHub recorded the merge successfully before deleting branches:
     ```
@@ -157,8 +96,9 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
 #### 1. Continuous Improvement Lifecycle (6-Phase Cycle)
 
 1. **Phase 1 — Learning from Experience (Deneyimlerden Öğrenme):**
-   - At task completion checkpoints, agents systematically analyze: completed development tasks, failed tests and CI outcomes, pull request reviews, independent reviewer findings (`REVIEW-PROVENANCE-v1`), repeated mistakes and corrections, user feedback, workflow inefficiencies, and instruction ambiguities or contradictions.
-   - Analysis and pattern recognition run passively and autonomously; no prior user approval is required for this phase.
+   - The Lead Agent MUST analyze confirmed escaped findings when adjudicated, and complete a learning checkpoint before merging or reporting any material task complete. Consider actual source/test/CI/review evidence, omissions, repeated mistakes, user feedback and instruction conflicts. No approval is required for analysis.
+   - Check prior proposals by failure mechanism and violated invariant; reuse existing decisions and do not manufacture proposals. Record one concise current disposition using the existing task/PR record (for PRs, use the `review-gate.mjs record` procedure in the task-handoff skill). No eligible improvement is a valid evidenced outcome; missing analysis is not. Do not close the task without the checkpoint. Report the outcome to the owner in plain Turkish.
+   - Measure verified post-local-review escapes per eligible PR, repeated mechanisms, missing required evidence and checkpoint completion; distinguish false positives, differing revisions and unverified reports. Use risk-matched blind comparisons when evaluating a review-method change. Keep measurements in their natural evidence records, not instruction files.
 
 2. **Phase 2 — Formulating Improvement Proposals (İyileştirme Fikirleri Oluşturma):**
    - Improvements may take the form of: adding a necessary general rule, correcting an inaccurate instruction, merging redundant rules, removing obsolete policies, condensing verbose guidance, or improving test/review instructions.
@@ -169,7 +109,7 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
      4. *Affected Rules (Etkilenecek Kurallar):* Specific existing sections and rules modified, merged, or retired.
      5. *Expected Benefit (Beklenen Fayda):* Measurable improvement in agent precision, velocity, or safety.
      6. *Risks & Side Effects (Riskler ve Yan Etkiler):* Potential unintended behavioral changes or regression risks.
-   - **No Overfitting:** Do not convert one-off anomalies or isolated edge cases into permanent global rules. Propose changes ONLY if they provide enduring value for future agent executions.
+   - **No Overfitting:** Propose changes only when evidence demonstrates enduring value. Deduplicate by mechanism and invariant, including pending/approved/rejected proposals; present genuinely new evidence before reconsidering rejected ideas. No new rule is required merely because a checkpoint ran.
 
 3. **Phase 3 — Mandatory User Approval (ZORUNLU Kullanıcı Onayı):**
    - **NO BRANCH, COMMIT, OR PR MAY BE CREATED FOR AN AGENTS.md IMPROVEMENT BEFORE EXPLICIT USER/PRODUCT OWNER APPROVAL.**
@@ -197,7 +137,7 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
      5. *Clarity & Actionability:* Instructions are concise, unambiguous, and directly executable.
      6. *No Historical Bloat:* No commit logs, incident post-mortems, or changelogs inside `AGENTS.md`.
      7. *No Regression:* Preserves all existing invariants and prevents behavioral degradation.
-     8. *PR Readiness:* Verification that all applicable pre-flight criteria (`PR-READY-01`, `02`, `04`, `05`, `06`) are satisfied; the Denetçi review itself issues the evidence-backed `PASS` that satisfies `PR-READY-03` for merge.
+     8. *PR Readiness:* Verify applicable readiness criteria for the review stage; the independent PASS precedes ready. Final pre-flight criteria apply at merge, not before Codex has been triggered.
    - Review standards must never be relaxed to fabricate a passing outcome. If any criterion fails, the verdict is `CHANGES REQUIRED` or `BLOCKED`; merge is prohibited.
 
 6. **Phase 6 — Merge & Continuous Observation (Birleştirme ve Sürekli İzleme):**
@@ -207,7 +147,7 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
      - All mandatory CI and PR readiness checks are GREEN.
      - Independent Denetçi review has issued `REVIEW-PROVENANCE-v1 PASS` on the exact HEAD SHA.
      - Repository branch protection and mergeability checks are satisfied.
-   - Following merge, subsequent agent executions observe the impact of revised instructions, feeding new observations back into Phase 1.
+   - Following merge, verify the actual outcome and observe the impact in subsequent tasks; feed material new evidence back into Phase 1, updating the existing record only when its disposition changes.
 
 #### 2. Brevity & Document Discipline (AGENTS.md Dosyasını Sade Tutma)
 
@@ -215,7 +155,7 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
 
 - **Retain in `AGENTS.md`:** Current, active, and binding rules; directly actionable instructions; security boundaries; testing criteria; concise process workflows.
 - **Exclude from `AGENTS.md`:** Historical improvement records, changelogs, superseded rule versions, detailed error post-mortems, CI/test stdout dumps, exhaustive review transcripts, and chronological decision histories. These belong in Git commit history, GitHub Issues, PR descriptions, and CI logs.
-- **Editorial Discipline:** Consolidate semantically overlapping rules, delete obsolete clauses, replace explanatory essays with tight imperative instructions, and avoid duplicated text across sections. Success is measured by agent behavioral accuracy and clarity, never by document line count.
+- **Editorial Discipline (all project/task files):** Before writing any line, ask whether it will serve the file's purpose in future work. Keep only necessary, actionable information; remove obsolete or duplicate content. AGENTS.md owns binding policy; skills own their operational procedures; tasks own actionable scope/acceptance; code and tests own behavior. Refer to the single authoritative rule only when necessary. Keep indispensable current evidence in its existing PR/CI record; do not copy history, case lists, logs or references into instructions or task bodies. Preserve required provenance, safety and traceability. Never create a parallel learning archive.
 
 #### 3. Immutable Governance & Safety Invariants (Değiştirilemeyen Güvenlik İlkeleri)
 
@@ -342,14 +282,15 @@ Existing **separate Product Owner decisions** are still required before new prod
 GitHub `DenizOner` credentials identify the shared **transport/account**, **not** the specific agent or human executing the work. Independence here is **documented operational separation**, not authentication-level proof.
 
 1. **Identify actual writers:** In the PR record, distinguish the GitHub account from the real authoring agent context (Lead Agent or Worker Subagent).
-2. **Assign a separate read-only reviewer (Denetçi Subagent):** Use a dedicated, read-only subagent context invoked specifically for review. The reviewer receives the PR/HEAD/base, approved boundaries, and review questions; the author's self-assessment is not the review oracle.
-3. **Independently inspect complete source:** Reviewer reads the exact current HEAD/base, complete changed-file inventory and full diff/relevant whole files, applicable decisions and security invariants; confirms whether any files/truncated portions are inaccessible. Compare behavior and negative/security paths, actual CI/executed tests and known baseline failures. CodeQL and GitHub Actions are complementary checks, **not an independent reasoning/review executor**.
+2. **Assign a separate read-only reviewer (Denetçi Subagent):** Provide the exact target and approved boundaries, withholding author conclusions until the reviewer has independently derived acceptance and adversarial scenarios from source. Use the existing independent-pr-review skill; same model or separate window alone does not establish effective review.
+3. **Independently inspect complete source:** Trace changed outcomes through affected unchanged producers/consumers and actual user-to-storage paths; independently challenge negative, security, concurrency, failure, lifecycle and regression behavior and test sufficiency. Review exact diff, relevant whole files, decisions and real evidence. Missing mandatory source or proof blocks PASS; CI is complementary, not independent review.
 4. **Structured report:** Emit `REVIEW-PROVENANCE-v1`:
-   - `target(repo, PR, HEAD SHA, base SHA)`
+   - `target(repo, PR)`, `HEAD_SHA` and `base_SHA` (full 40-character revisions)
    - `writers(Lead Agent / Worker Subagent context)`
    - `reviewer(Denetçi Subagent, separate read-only execution context)`
    - `transport(shared GitHub account)`
    - `inspected(complete files/diff and decision boundaries)`
+   - `coverage(risk-based acceptance/adversarial scenario evidence, justified N/A and explicit NOT TESTED/BLOCKED)`
    - `evidence(actual test commands, test counts, or linked run IDs)`
    - `findings/open risk`
    - `verdict(PASS | CHANGES REQUIRED | BLOCKED)`
@@ -367,6 +308,7 @@ GitHub `DenizOner` credentials identify the shared **transport/account**, **not*
 
 - When the Lead Agent delegates work to a Worker Subagent, the instruction MUST specify: repository `DenizOner/DogruAdres`, working directory, **exact authorized branch/worktree**, target ref, authorized file scope, forbidden files/resources, required tests, and stop conditions.
 - **Read-only target preflight:** Before mutation, verify Git status, current branch, clean working tree or isolated worktree, and remote tracking. Do not overwrite unstaged work or dirty files without authorization.
+- **Author handoff:** Trace the approved outcome end to end, including unchanged consumers/producers, ingress, permissions, persistence, failure and concurrent paths. Run risk-relevant real positive/negative/regression checks; for new public routes verify both ingress layers and actual relay. Follow the task-handoff skill for closure.
 - **Pushing work:** Each authorized coding task ends with a normal non-force push of commits to the **authorized review branch**, verifying with `git status` / `git ls-remote`. Never push directly to `main` or force-push.
 - When push is rejected, remote advances, or tests reveal a security failure: **do not force-push or reset.** Preserve work, report the issue, and safely reconcile.
 
@@ -428,7 +370,7 @@ For every UI change involving new or modified screens, the **[UI design system a
 
 - **Draft = active development, not acceptance.** Run focused checks and the smallest decisive real HTTP/database/browser/security-negative checks as soon as changed risk warrants. For **application/code PRs**, keep required Foundation static and **real API build** running on draft pushes; only nonrequired heavy jobs may be deferred to ready when risk permits. For independently approved **document-only** changes, the protected-base classifier may intentionally run a **document-only sentinel** for the required API context while the actual API compilation and heavy jobs remain **SKIPPED / NOT TESTED**; never describe the sentinel as an executed API build or extend this exception to code/configuration behavior changes. `workflow_dispatch` and scheduled governance checks retain their own scope. Do not defer a dangerous assumption to save CI.
 - **Ready for review = stable change for independent review, not product acceptance.** Move to ready after the change is stable and relevant checks/negative paths are executed or truthfully marked BLOCKED/NOT TESTED. `ready_for_review` starts applicable PR workflows; subsequent ready-PR pushes run them again. A required code test skipped without an authorized classification, an old green run or a scoped manual test is not a substitute for fresh applicable exact-source CI. A **docs-only** ready PR may undergo a scoped document review without pretending it has product UI/HTTP/DB acceptance.
-- **One independent review of the stable change by default.** Request a genuinely separate Denetçi Subagent after the stable current diff, test evidence and source/authority scope are available. Reviewer must inspect all relevant current code and verify actual security, accessibility, runtime and negative evidence. A blocking finding is corrected before re-review; only affected evidence needs fresh testing/review, subject to exact HEAD/base applicability and mandatory merge gates in #208.
+- **One independent reviewer by default.** Use separate acceptance and adversarial passes; add specialized read-only reviewers only when risk warrants. Reconcile author/test evidence after independent source analysis; correct blocking findings and revalidate affected evidence on the new exact HEAD/base. Codex is complementary, never a replacement.
 - **Plan cross-PR integration before it becomes a delivery gate.** At the earliest preflight revealing that approved tasks share a runtime/contract/fixture or require joint acceptance, record in their existing task Issues the **bounded combined-test executor/owner**, user/authorization/negative journeys, planned same-source-tree HEAD/base proof, exclusive writer for shared files/ref/DB, already-authorized free runner, branch/event/test guards, test names that must actually execute, sequence and stop/failure conditions. Check those guards against the planned authorized integrated ref before the first combined run. No automatic new branch, environment, workflow, cost or permission; unrelated PRs need no extra integration gate. If exact combined execution is unavailable, record `NOT TESTED / BLOCKED` for **joint acceptance only** and keep independent safe work moving; do not convert separate green runs into combined PASS.
 - **Avoid blind retries and reports.** Identify failed component and root cause; without a source change, rerun only the failed job when safe. With a new HEAD or relevant base/risk change, run all applicable required checks. Reuse unchanged scoped PASS evidence only after verifying it still applies; never conceal FAIL/NOT TESTED/BLOCKED.
 - **Diagnose repeated intermittent shared failures before retrying.** Bind the first actual failed predicate/source line, exact job/HEAD/base/runner and preceding signals; distinguish stale browser phase labels or downstream summaries from a demonstrated root cause. Propose the smallest in-scope authorized, fail-only diagnostic: bounded enums/booleans, **never** identities, protected DOM text, tokens or raw payloads. Keep existing justified timeouts and acceptance assertions, authorization/CSRF, persistence and negative checks intact.
