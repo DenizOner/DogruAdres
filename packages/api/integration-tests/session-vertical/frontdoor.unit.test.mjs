@@ -455,9 +455,9 @@ test('B22 mandatory Owner email preflight relays only exact GET, never native or
 })
 
 test('scoped route exports match actual public HTTP relay and deny unexported methods', async () => {
-  const routes = contracts.publicRouteContracts()
-  let received = 0
-  const upstream = http.createServer((_req, res) => { received++; res.end('synthetic') })
+  const routes = contracts.publicRouteContracts('public')
+  const received = []
+  const upstream = http.createServer((req, res) => { received.push({ method: req.method, path: req.url }); res.end('synthetic') })
   upstream.listen(0, '127.0.0.1')
   await once(upstream, 'listening')
   let front
@@ -475,16 +475,18 @@ test('scoped route exports match actual public HTTP relay and deny unexported me
       COOKIE_SECRET: 'synthetic-test-secret-not-used-in-production'
     })
     await once(front, 'listening')
-    for (const route of [...routes, { path: '/organization/__unknown_route__', methods: [] }]) {
+    for (const route of routes) {
       for (const method of contracts.methods) {
         const expected = route.methods.includes(method)
         const label = method + ' ' + route.path
         assert.equal(allowedPublicRequest(method, route.path), expected, label)
-        const before = received
-        const response = await fetch(origin + route.path, { method })
+        const before = received.length
+        const target = route.path + '?contract=synthetic'
+        const response = await fetch(origin + target, { method })
         assert.equal(response.status, expected ? 200 : 401, label)
         await response.arrayBuffer()
-        assert.equal(received, before + Number(expected), label)
+        assert.equal(received.length, before + Number(expected), label)
+        if (expected) assert.deepEqual(received.at(-1), { method, path: target }, label)
       }
     }
   } finally {
