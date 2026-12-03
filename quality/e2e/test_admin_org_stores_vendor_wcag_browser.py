@@ -63,6 +63,8 @@ class AdminOrgStoresAndVendorWcagChromiumTest(unittest.TestCase):
               window.__daVendorUnauthorized = false;
               window.__daVendorPosts = 0;
               window.__daOrgQueueRequests = [];
+              window.__daOrgQueueResponses = [];
+              window.__daOrgMixedProcessedFixture = false;
               window.fetch = async (url, options = {}) => {
                 const path = String(url).split("?")[0];
                 const method = (options.method || "GET").toUpperCase();
@@ -103,19 +105,32 @@ class AdminOrgStoresAndVendorWcagChromiumTest(unittest.TestCase):
                     has_document: false,
                   });
                   // Model the two approved #556 queues, not a real backend or DB.
-                  const applications = tab === "processed" ? [
+                  const processedApplications = [
                     application("org-app-3", "Onaylanan Örnek A.Ş.", "approved"),
                     application("org-app-4", "Reddedilen Örnek A.Ş.", "rejected"),
                     application("org-app-5", "Geri Çekilen Örnek A.Ş.", "withdrawn"),
                     application("org-app-6", "Düzeltme Bekleyen Örnek A.Ş.", "correction_requested"),
-                  ] : [
+                  ];
+                  const activeApplications = [
                     application("org-app-1", "Örnek Otomotiv A.Ş.", "submitted"),
                     application("org-app-2", "İncelenen Örnek A.Ş.", "in_review"),
                   ];
+                  // Only the dedicated negative test injects an anomalous mixed
+                  // response. The normal test still models the real #556 API.
+                  const applications = tab === "processed"
+                    ? (window.__daOrgMixedProcessedFixture
+                        ? [...processedApplications, ...activeApplications]
+                        : processedApplications)
+                    : activeApplications;
                   return {
                     ok: true,
                     status: 200,
-                    json: async () => ({ applications, next_cursor: null }),
+                    json: async () => {
+                      window.__daOrgQueueResponses.push({
+                        tab, statuses: applications.map((app) => app.status),
+                      });
+                      return { applications, next_cursor: null };
+                    },
                   };
                 }
                 if (path === "/platform/stores" && method === "GET") {
@@ -286,6 +301,7 @@ class AdminOrgStoresAndVendorWcagChromiumTest(unittest.TestCase):
         dialog = self.page.locator('[role="dialog"][aria-modal="true"]')
         dialog.wait_for(state="visible", timeout=5000)
         self.assertEqual(dialog.get_attribute("aria-labelledby"), "review-modal-title")
+        expect(dialog).to_have_accessible_name(active[0])
         self.page.wait_for_function(
             '() => { const d = document.querySelector(\'[role="dialog"]\'); return !!d && d.contains(document.activeElement); }'
         )
@@ -293,6 +309,47 @@ class AdminOrgStoresAndVendorWcagChromiumTest(unittest.TestCase):
         self.page.keyboard.press("Escape")
         dialog.wait_for(state="hidden", timeout=5000)
         expect(review_btn).to_be_focused()
+        self.assertEqual(self.errors, [])
+
+    def test_admin_organizations_processed_filter_rejects_mixed_response(self):
+        # Deliberately violate the backend queue contract in this negative
+        # scenario to exercise the real frontend filter independently of it.
+        self.page.evaluate("window.__daOrgMixedProcessedFixture = true")
+        self.page.evaluate("window.__daRenderAdminOrgs()")
+        rows = self.page.locator("table tbody tr")
+        expect(rows).to_have_count(2)
+        expect(rows.get_by_text("Örnek Otomotiv A.Ş.", exact=True)).to_be_visible()
+        expect(rows.get_by_text("İncelenen Örnek A.Ş.", exact=True)).to_be_visible()
+
+        processed_tab = self.page.get_by_role(
+            "tab", name=re.compile(r"^Sonuçlananlar\s*\d+$")
+        )
+        processed_tab.click()
+        expect(processed_tab).to_have_attribute("aria-selected", "true")
+        expect(rows).to_have_count(4)
+        for name in (
+            "Onaylanan Örnek A.Ş.", "Reddedilen Örnek A.Ş.",
+            "Geri Çekilen Örnek A.Ş.", "Düzeltme Bekleyen Örnek A.Ş.",
+        ):
+            expect(rows.get_by_text(name, exact=True)).to_be_visible()
+        for name in ("Örnek Otomotiv A.Ş.", "İncelenen Örnek A.Ş."):
+            expect(rows.get_by_text(name, exact=True)).to_have_count(0)
+
+        self.assertEqual(
+            self.page.evaluate("window.__daOrgQueueRequests"),
+            [{"action": "review_queue", "tab": None},
+             {"action": "review_queue", "tab": "processed"}],
+        )
+        # Prove the real application consumed a deliberately mixed response,
+        # not just a backend-filtered response that could mask a missing UI filter.
+        self.assertEqual(
+            self.page.evaluate("window.__daOrgQueueResponses"),
+            [{"tab": None, "statuses": ["submitted", "in_review"]},
+             {"tab": "processed", "statuses": [
+                 "approved", "rejected", "withdrawn", "correction_requested",
+                 "submitted", "in_review",
+             ]}],
+        )
         self.assertEqual(self.errors, [])
 
     def test_admin_stores_tablist_and_accessible_tables(self):
