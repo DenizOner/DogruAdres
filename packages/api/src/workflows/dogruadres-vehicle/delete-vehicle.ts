@@ -1,7 +1,7 @@
 import { createStep, createWorkflow, StepResponse, WorkflowResponse } from "@medusajs/framework/workflows-sdk"
 import type VehicleModuleService from "../../modules/dogruadres-vehicle/service"
-import type { VehicleMutationContext } from "../../modules/dogruadres-vehicle/service"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../modules/dogruadres-vehicle/constants"
+import { buildWorkflowPolicyAAdapter } from "./policy-a-adapter"
 import { withVehicleUnitOfWork } from "./vehicle-uow"
 
 export type DeleteVehicleInput = Readonly<{
@@ -17,17 +17,9 @@ export const deleteVehicleStep = createStep(
   "dogruadres-delete-vehicle",
   async (input: DeleteVehicleInput, { container }) => {
     const service = container.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
+    const adapter = buildWorkflowPolicyAAdapter(container, input)
     const result = await withVehicleUnitOfWork(service, async (context) => {
-      return await service.deleteVehicle(input.organization_id, input.vehicle_id, undefined, {
-        ...context,
-        mutationActor: {
-          organizationId: input.organization_id,
-          personId: input.actor_person_id,
-          actorType: input.actor_type,
-          actorId: input.actor_id,
-          role: input.role,
-        },
-      } as VehicleMutationContext)
+      return await service.deleteVehicle(input.organization_id, input.vehicle_id, adapter, context)
     })
     return new StepResponse(result)
   }

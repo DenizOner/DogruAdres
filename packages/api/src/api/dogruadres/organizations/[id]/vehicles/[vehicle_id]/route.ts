@@ -66,6 +66,9 @@ export const PATCH = async (req: AuthenticatedMedusaRequest<UpdateVehicleBody>, 
       },
     })
   } catch (error: any) {
+    if (error?.message?.includes("VEHICLE_ACCESS_DENIED")) {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Organization access denied")
+    }
     if (error?.message?.includes("VEHICLE_NOT_FOUND")) {
       throw new MedusaError(MedusaError.Types.NOT_FOUND, "Vehicle not found")
     }
@@ -79,6 +82,7 @@ export const PATCH = async (req: AuthenticatedMedusaRequest<UpdateVehicleBody>, 
       throw new MedusaError(MedusaError.Types.INVALID_DATA, error.message)
     }
     if (
+      error?.code === "23505" ||
       error?.message?.includes("IDX_da_vehicle_org_plate_live") ||
       error?.message?.includes("IDX_da_vehicle_org_vin_live")
     ) {

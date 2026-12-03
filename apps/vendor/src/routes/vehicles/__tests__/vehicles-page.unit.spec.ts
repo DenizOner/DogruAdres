@@ -3,7 +3,11 @@ import {
   validateVehicleForm,
   canDeleteVehicle,
   initialFormValues,
+  filterVehicles,
+  computePlateKeyPreview,
+  computeVinKeyPreview,
   type VehicleFormValues,
+  type VehicleItem,
 } from "../validation"
 
 describe("VehiclesPage - validateVehicleForm", () => {
@@ -72,7 +76,7 @@ describe("VehiclesPage - validateVehicleForm", () => {
     }
     const errors = validateVehicleForm(values)
     expect(errors.plate).toBeDefined()
-    expect(errors.plate).toContain("harf, rakam, boşluk ve tire")
+    expect(errors.plate).toContain("İngilizce harf (A-Z), rakam, boşluk ve tire")
   })
 
   it("rejects plate exceeding 64 characters", () => {
@@ -100,7 +104,7 @@ describe("VehiclesPage - validateVehicleForm", () => {
     }
     const errors = validateVehicleForm(values)
     expect(errors.vin).toBeDefined()
-    expect(errors.vin).toContain("harf, rakam, nokta, eğik çizgi ve tire")
+    expect(errors.vin).toContain("İngilizce harf (A-Z), rakam, nokta, eğik çizgi ve tire")
   })
 
   it("rejects VIN exceeding 128 characters", () => {
@@ -289,4 +293,65 @@ describe("i18n Resource Parity and Schema Integrity", () => {
     expect(trKeys.length).toBeGreaterThan(30)
   })
 })
+
+describe("VehiclesPage - VEH-01..06 regression coverage", () => {
+  const sampleVehicles: VehicleItem[] = [
+    {
+      id: "daveh_1",
+      organization_id: "daorg_1",
+      plate: "34 abc 123",
+      plate_key: "34ABC123",
+      vin: "WVWZZZ1JZXW000001",
+      vin_key: "WVWZZZ1JZXW000001",
+      label: "Filo 1",
+      make: "VW",
+      model: "Caddy",
+      model_year: 2022,
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
+    },
+  ]
+
+  it("VEH-01: matches equivalent P1 plate search formats", () => {
+    for (const q of ["34 ABC 123", "34ABC123", "34-ABC-123", "34 abc 123", "34\u00a0abc-123"]) {
+      const results = filterVehicles(sampleVehicles, q)
+      expect(results).toHaveLength(1)
+      expect(results[0].id).toBe("daveh_1")
+    }
+  })
+
+  it("VEH-01: separator-only search does not match via plate_key", () => {
+    expect(filterVehicles(sampleVehicles, "---")).toHaveLength(0)
+    expect(filterVehicles(sampleVehicles, "   ")).toHaveLength(1)
+  })
+
+  it("VEH-02 & VEH-03: rejects non-ASCII Unicode lookalikes and control/tab whitespace before normalization", () => {
+    for (const badPlate of ["34 ıbc 123", "34 ß 123", "34\tABC\t123", "34\nABC"]) {
+      const errors = validateVehicleForm({ ...initialFormValues, plate: badPlate })
+      expect(errors.plate).toBeDefined()
+    }
+    const tabAux = validateVehicleForm({ ...initialFormValues, plate: "34 ABC 123", label: "bad\u200blabel" })
+    expect(tabAux.label).toBeDefined()
+  })
+
+  it("VEH-04: rejects separator-only plate when VIN is absent", () => {
+    const errors = validateVehicleForm({ ...initialFormValues, plate: "---" })
+    expect(errors.plate).toBeDefined()
+    expect(errors.vin).toBeDefined()
+  })
+
+  it("VEH-03: rejects hex or scientific notation model_year", () => {
+    expect(validateVehicleForm({ ...initialFormValues, plate: "34 ABC 123", model_year: "0x7e4" }).model_year).toBeDefined()
+    expect(validateVehicleForm({ ...initialFormValues, plate: "34 ABC 123", model_year: "2.02e3" }).model_year).toBeDefined()
+  })
+
+  it("VEH-06: computes P1 and C1 normalization previews only for valid inputs", () => {
+    expect(computePlateKeyPreview("34 abc-123")).toBe("34ABC123")
+    expect(computePlateKeyPreview("---")).toBeNull()
+    expect(computePlateKeyPreview("34 ş 123")).toBeNull()
+    expect(computeVinKeyPreview("  ab-123/c  ")).toBe("AB-123/C")
+    expect(computeVinKeyPreview("ab 123")).toBeNull()
+  })
+})
+
 
