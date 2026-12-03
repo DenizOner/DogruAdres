@@ -110,7 +110,7 @@ function validInput(v) {
       nonempty(v.proposal) && v.proposal.length <= 300))
 }
 export function evidenceVersion(s) {
-  return digest({ head: s.head, base: s.base,
+  return digest({ head: s.head, base: s.base, body: readSlot(s.body).prefix.trimEnd(),
     comments: s.comments.filter(c => trusted(c) || bot(c) || trigger(c)).map(version).sort(),
     threads: s.threads, reviews: s.reviews, inline: s.inline, submitted: s.submitted, reactions: s.reactions,
     timeline: triggerEvents(s), ci: s.ci })

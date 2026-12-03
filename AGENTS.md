@@ -98,7 +98,7 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
 1. **Phase 1 — Learning from Experience (Deneyimlerden Öğrenme):**
    - The Lead Agent MUST analyze confirmed escaped findings when adjudicated, and complete a learning checkpoint before merging or reporting any material task complete. Consider actual source/test/CI/review evidence, omissions, repeated mistakes, user feedback and instruction conflicts. No approval is required for analysis.
    - Check prior proposals by failure mechanism and violated invariant; reuse existing decisions and do not manufacture proposals. Record one concise current disposition using the existing task/PR record (for PRs, use the `review-gate.mjs record` procedure in the task-handoff skill). No eligible improvement is a valid evidenced outcome; missing analysis is not. Do not close the task without the checkpoint. Report the outcome to the owner in plain Turkish.
-   - Measure verified post-local-review escapes per eligible PR, repeated mechanisms, missing required evidence and checkpoint completion; distinguish false positives, differing revisions and unverified reports. Use risk-matched blind comparisons when evaluating a review-method change. Keep measurements in their natural evidence records, not instruction files.
+   - Measure verified post-local-review escapes per eligible PR, repeated mechanisms, missing required evidence and checkpoint completion; distinguish false positives, differing revisions and unverified reports. For a review-method change, use risk-matched blind comparisons and independently adjudicate unique defects against the same source. Require retention of every verified baseline finding on the acceptance sample; additional findings cannot compensate for a missed baseline defect. Report retention, new findings, false positives, and uncertainty separately. Keep measurements in their natural evidence records, not instruction files.
 
 2. **Phase 2 — Formulating Improvement Proposals (İyileştirme Fikirleri Oluşturma):**
    - Improvements may take the form of: adding a necessary general rule, correcting an inaccurate instruction, merging redundant rules, removing obsolete policies, condensing verbose guidance, or improving test/review instructions.
@@ -168,7 +168,7 @@ The following ten rules are absolute and binding across all improvement cycles:
 5. **No Indirect Propagation:** Unapproved ideas cannot be introduced indirectly through adjacent documentation, rules, or skill files.
 6. **No Security Degradation:** Security controls, authorization chains, resource custody, and user approval mechanisms can never be weakened or relaxed.
 7. **Fail-Closed Independent Review:** If the independent Denetçi review fails or cannot be executed, merge is strictly blocked; PASS cannot be inferred.
-8. **No Rule Bypass:** Repository protections, pre-flight readiness checks (`PR-READY-01..06`), and zero-cost constraints cannot be bypassed.
+8. **No Rule Bypass:** Repository protections, all pre-flight readiness checks defined above, and zero-cost constraints cannot be bypassed.
 9. **Traceability & Reversibility:** Full Git provenance and clean revertibility must be maintained for every revision.
 10. **Self-Referential Immutability:** These ten safety invariants can never be modified, bypassed, or weakened through the continuous improvement protocol itself.
 

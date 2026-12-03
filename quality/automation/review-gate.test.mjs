@@ -268,3 +268,18 @@ test('separate pending CI work blocks final learning despite a newer successful 
     assert.deepEqual(evaluate(s).failures,[])
   }
 })
+
+test('material PR body changes invalidate learning without hashing the slot itself', () => {
+  const s = good(), old = analyzed(s)
+  const { prefix, value } = readSlot(s.body)
+  s.body = writeSlot(s.body, {...value, summary:'Revised disposition'})
+  assert.equal(analysisContext(s).evidenceVersion, old.evidenceVersion)
+  assert.deepEqual(evaluate(s).failures,[])
+  s.body = writeSlot(prefix + '\n\nChanged acceptance evidence', value)
+  blocked(s,'PR-READY-08')
+  assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
+  const fresh = analyzed(s)
+  s.body = writeSlot(s.body,makeRecord(s,fresh,'final'))
+  assert.deepEqual(evaluate(s).failures,[])
+  assert.equal(writeSlot(s.body,makeRecord(s,fresh,'final')),s.body)
+})
