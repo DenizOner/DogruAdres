@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmdirSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const REPO = 'DenizOner/DogruAdres'
@@ -14,7 +16,12 @@ const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' && c.user?.typ
 const marked = (c, marker) => typeof c.body === 'string' && c.body.startsWith(marker + '\n')
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
-const trigger = c => !bot(c) && /^\s*@codex\s+(?:review|security review)\b/im.test(c.body ?? '')
+const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
+const codeTrigger = c => !bot(c) && /@codex\s+review\b/i.test(c.body ?? '')
+const securityTrigger = c => !bot(c) && /@codex\s+security review\b/i.test(c.body ?? '')
+const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
+const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v1\b/.test(c.body)
+const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict']
 
@@ -33,16 +40,18 @@ export function parseReview(c) {
 }
 
 function reviewState(s) {
-  const reports = s.comments.filter(c => marked(c, REPORT))
+  const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
+    .filter(reportLike)
   const parsed = reports.map(c => ({ c, r: parseReview(c) }))
-  if (parsed.some(x => !x.r)) return null
-  const current = parsed.filter(x => x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base)
-  if (!current.length || current.some(x => x.r.target !== REPO + ' PR #' + s.pr)) return null
-  const passes = current.filter(x => x.r.verdict === 'PASS')
-  if (!passes.length || passes.some(({ r }) => r.required_proof !== 'VERIFIED' ||
-      /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer))) return null
-  if (current.filter(x => x.r.verdict !== 'PASS').some(({ c }) => !passes.some(({ c: p, r }) =>
-    Date.parse(p.updated_at) > Date.parse(c.updated_at) && r.resolves.split(',').includes(version(c))))) return null
+  const current = parsed.filter(x => !x.r || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
+  const passes = current.filter(x => x.r?.verdict === 'PASS')
+  if (!passes.length || current.some(x => x.r && x.r.target !== REPO + ' PR #' + s.pr) ||
+      passes.some(({ r }) => r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
+        /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer))) return null
+  // A malformed or legacy report is ambiguous until explicitly reconciled by a later independent review.
+  if (current.filter(x => x.r?.verdict !== 'PASS').some(({ c }) => !passes.some(({ c: p, r }) =>
+    trusted(c) && time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
+    r.resolves.split(',').includes(version(c))))) return null
   return current.map(({ c }) => version(c)).sort()
 }
 
@@ -53,20 +62,38 @@ export function codexReview(s) {
   const lines = c.body.split('\n').filter(line => line.startsWith('<!-- codex-review-state:v1 '))
   if (lines.length !== 1 || !lines[0].endsWith(' -->')) return null
   try {
-    const state = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4)).code_review
-    if (state?.commit_sha !== s.head || state.status !== 'completed' ||
-        typeof state.has_any_findings !== 'boolean' || state.has_unresolved_findings !== false ||
-        !time(c.updated_at) || !Number.isSafeInteger(c.id) || !Array.isArray(s.timeline)) return null
-    const rows = c.body.split('\n').filter(line => line.startsWith('|') && line.includes('Code Review'))
-    const stamps = rows.length === 1 ? [...rows[0].matchAll(/<relative-time datetime="([^"]+)"/g)] : []
-    if (stamps.length !== 1 || !time(stamps[0][1])) return null
-    const completed = Date.parse(stamps[0][1])
-    const triggers = [s.createdAt, ...triggerEvents(s).map(e => e.created_at), ...s.comments.filter(trigger).map(x => x.updated_at)]
-    if (triggers.some(t => !time(t) || Date.parse(t) >= completed)) return null
+    const states = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4))
+    const code = states.code_review, security = states.security_review
+    const complete = state => state?.commit_sha === s.head && state.status === 'completed' &&
+      typeof state.has_any_findings === 'boolean' && state.has_unresolved_findings === false
+    if (!complete(code) || !time(c.updated_at) || !Number.isSafeInteger(c.id) ||
+        !Array.isArray(s.timeline) || !Array.isArray(s.reactions)) return null
+    function completedAt(label) {
+      const rows = c.body.split('\n').filter(line => line.startsWith('|') && line.includes(label))
+      const stamps = rows.length === 1 ? [...rows[0].matchAll(/<relative-time datetime="([^"]+)"/g)] : []
+      return stamps.length === 1 && time(stamps[0][1]) ? stamps[0][1] : null
+    }
+    const completed = completedAt('Code Review')
+    if (!completed) return null
+    const requests = discussion(s)
+    const triggers = [s.createdAt, ...triggerEvents(s).map(e => e.created_at), ...requests.filter(codeTrigger).map(timestamp)]
+    if (triggers.some(t => !time(t) || Date.parse(t) >= Date.parse(completed))) return null
+    const securityRequests = requests.filter(securityTrigger).map(timestamp)
+    const securityActive = securityRequests.length || (security?.status != null)
+    let latest = Date.parse(completed)
+    if (securityActive) {
+      const finished = completedAt('Security Review')
+      if (!complete(security) || !finished ||
+          securityRequests.some(t => !time(t) || Date.parse(t) >= Date.parse(finished))) return null
+      latest = Math.max(latest, Date.parse(finished))
+    }
+    if (s.reactions.some(x => bot(x) && x.content === 'eyes' &&
+      (!time(x.created_at) || Date.parse(x.created_at) >= latest))) return null
     if (s.comments.some(x => bot(x) && x.id !== c.id &&
       /usage limit|review failed|review.*(?:queued|in progress)/i.test(x.body ?? '') &&
-      (!time(x.updated_at) || Date.parse(x.updated_at) >= completed))) return null
-    return { version: version(c), completed: stamps[0][1] }
+      (!time(x.updated_at) || Date.parse(x.updated_at) >= latest))) return null
+    return { version: version(c), completed }
+
   } catch { return null }
 }
 
@@ -79,8 +106,8 @@ function validInput(v) {
 }
 function evidenceVersion(s) {
   return digest({ head: s.head, base: s.base,
-    comments: s.comments.filter(c => marked(c, REPORT) || bot(c) || trigger(c)).map(version).sort(),
-    threads: s.threads, reviews: s.reviews, inline: s.inline, submitted: s.submitted, timeline: triggerEvents(s) })
+    comments: s.comments.filter(c => reportLike(c) || bot(c) || trigger(c)).map(version).sort(),
+    threads: s.threads, reviews: s.reviews, inline: s.inline, submitted: s.submitted, reactions: s.reactions, timeline: triggerEvents(s) })
 }
 export function readSlot(body) {
   if (typeof body !== 'string') throw Error('Missing PR body')
@@ -157,12 +184,17 @@ export function client(run = gh) {
     const timeline = pages(root + '/issues/' + pr + '/timeline?per_page=100')
     const inline = pages(root + '/pulls/' + pr + '/comments?per_page=100')
     const submitted = pages(root + '/pulls/' + pr + '/reviews?per_page=100')
+    const reactions = pages(root + '/issues/' + pr + '/reactions?per_page=100')
+    for (const comment of comments.filter(trigger))
+      reactions.push(...pages(root + '/issues/comments/' + comment.id + '/reactions?per_page=100'))
+    for (const comment of inline.filter(trigger))
+      reactions.push(...pages(root + '/pulls/comments/' + comment.id + '/reactions?per_page=100'))
     const threads = connection(pr, 'reviewThreads', 'id isResolved')
     const reviews = connection(pr, 'latestOpinionatedReviews', 'id state submittedAt')
     if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
     return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,
-      inline, submitted, body: p.body, author: p.author?.login, createdAt: p.createdAt }
+      inline, submitted, reactions, body: p.body, author: p.author?.login, createdAt: p.createdAt }
   }
   function load(pr) {
     const first = read(pr), second = read(pr)
@@ -184,13 +216,18 @@ export function client(run = gh) {
   }
   return { load, record }
 }
+export function withRecordLock(pr, action, root = tmpdir()) {
+  const lock = join(root, 'dogruadres-learning-pr-' + pr + '.lock')
+  try { mkdirSync(lock) } catch { throw Error('Learning writer lock unavailable; verify no active writer before removing a stale lock') }
+  try { return action() } finally { rmdirSync(lock) }
+}
 function main() {
   const [command, rawPr, phase, file] = process.argv.slice(2), pr = Number(rawPr)
   if (!['check', 'record'].includes(command) || !Number.isSafeInteger(pr) || pr < 1 ||
       (command === 'record' && !file)) throw Error('Usage: review-gate.mjs check <PR> | record <PR> <interim|final|observation> <JSON file>')
   const c = client()
   if (command === 'record') {
-    console.log('Learning checkpoint: ' + c.record(pr, JSON.parse(readFileSync(file, 'utf8')), phase))
+    console.log('Learning checkpoint: ' + withRecordLock(pr, () => c.record(pr, JSON.parse(readFileSync(file, 'utf8')), phase)))
     return
   }
   const s = c.load(pr), result = evaluate(s)
