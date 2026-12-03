@@ -1,5 +1,5 @@
 # Barış #377 r12 — BuyerOrg Returns API source-targeted Jest only; NOT native HTTP/PG16/Chrome.
-name: "DA Baris #377 BuyerOrg Returns focused Jest"
+name: "BuyerOrg Returns focused Jest"
 
 on:
   pull_request:
