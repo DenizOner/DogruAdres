@@ -271,7 +271,7 @@ export const scriptBuyerPart1: string = `  function clearBuyerFollowList(){
             if(canonBtn.dataset&&typeof canonInfo.setAttribute==='function'){
               canonBtn.type='button';
               canonBtn.textContent='Kanonik Kart & Geçmiş';
-              canonBtn.style.marginLeft='0.5rem';
+              if(canonBtn.style)canonBtn.style.marginLeft='0.5rem';
               canonInfo.setAttribute('role','status');
               canonBtn.onclick=async()=>{
                 if(seq!==buyerCatalogRequest||request!==organizationRequest||currentOrg!==org)return;
