@@ -3,13 +3,22 @@ const { join, relative, sep } = require('node:path')
 const { parseSync } = require('@swc/core')
 
 const methods = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
-// Only approved private routes or dynamic path examples need an explicit override.
-const overrides = {}
+const apiRoot = join(__dirname, '../../src/api')
+const scoped = /^\/(personal|organization|platform)(?:\/|$)/
+// Dynamic parameter domains, independent of the ingress allowlists.
+// Declarations can precede a route; absent routes must remain denied.
+const domains = {
+  '/organization/contacts/[id]': 'dacnt_',
+  '/platform/catalog-merges/[id]/unmerge': 'dacpm_',
+}
+const privateRoutes = {} // Explicit approved private route -> reason.
 
+function ast(file) {
+  return parseSync(readFileSync(file, 'utf8'), { syntax: 'typescript', decorators: true })
+}
 function handlers(file) {
-  const ast = parseSync(readFileSync(file, 'utf8'), { syntax: 'typescript', decorators: true })
   const names = new Set()
-  for (const item of ast.body) {
+  for (const item of ast(file).body) {
     if (item.type === 'ExportAllDeclaration') throw Error('Explicit handler exports required: ' + file)
     if (item.type === 'ExportDeclaration') {
       const decl = item.declaration
@@ -24,33 +33,77 @@ function handlers(file) {
   if (!result.length) throw Error('No explicit HTTP handlers: ' + file)
   return result
 }
+function specimens(template) {
+  if (!template.includes('[')) return { allowed: [template], denied: [] }
+  const prefix = domains[template]
+  if (!prefix || template.split('[id]').length !== 2) throw Error('Declare approved dynamic parameter domain: ' + template)
+  const at = value => template.replace('[id]', value)
+  return { allowed: [at(prefix + 'a'), at(prefix + 'a'.repeat(80))],
+    denied: [at('wrong_id'), at(prefix), at(prefix + 'a'.repeat(81)), at(prefix + 'a.b')] }
+}
+function ingressCandidates(file, functionName, specimens) {
+  const fn = ast(file).body.map(n => n.type === 'ExportDeclaration' ? n.declaration : n)
+    .find(n => n.type === 'FunctionDeclaration' && n.identifier?.value === functionName)
+  if (!fn) throw Error('Cannot inspect ingress surface: ' + functionName)
+  const paths = new Set()
+  function walk(n) {
+    if (!n || typeof n !== 'object') return
+    if (n.type === 'StringLiteral' && scoped.test(n.value)) paths.add(n.value)
+    if (n.type === 'RegExpLiteral') {
+      const source = n.pattern
+      if (/personal|organization|platform/.test(source)) {
+        const regex = new RegExp(source, n.flags)
+        const matches = specimens.filter(path => regex.test(path))
+        if (!matches.length) throw Error('No route specimen for scoped ingress pattern: ' + source)
+        matches.forEach(path => paths.add(path))
+      }
+    }
+    for (const v of Object.values(n)) if (Array.isArray(v)) v.forEach(walk); else if (typeof v === 'object') walk(v)
+  }
+  walk(fn)
+  return paths
+}
 
-function publicRouteContracts() {
-  const root = join(__dirname, '../../src/api')
-  const contracts = []
-  const used = new Set()
+function publicRouteContracts(layer) {
+  if (!['public', 'native'].includes(layer)) throw Error('Choose ingress layer')
+  const contracts = new Map()
+  function add(path, expected) {
+    if (contracts.has(path) && JSON.stringify(contracts.get(path)) !== JSON.stringify(expected)) throw Error('Ambiguous route contract: ' + path)
+    contracts.set(path, expected)
+  }
+  const discovered = new Set()
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       if (entry.name === '__tests__') continue
-      const path = join(dir, entry.name)
-      if (entry.isDirectory()) walk(path)
+      const file = join(dir, entry.name)
+      if (entry.isDirectory()) walk(file)
       else if (entry.name === 'route.ts') {
-        const template = '/' + relative(root, dir).split(sep).join('/')
-        const override = overrides[template]
-        if (override) used.add(template)
-        if (template.includes('[') && !override?.sample) throw Error('Provide approved dynamic route example: ' + template)
-        if (override?.private && !override.reason) throw Error('Private route requires approved reason: ' + template)
-        const sample = override?.sample ?? template
-        const parts = sample.split('/'), pattern = template.split('/')
-        if (parts.length !== pattern.length || !pattern.every((p, i) => p.startsWith('[') ? /^[a-zA-Z0-9_-]+$/.test(parts[i]) : parts[i] === p))
-          throw Error('Invalid route example: ' + template)
-        contracts.push({ path: sample, methods: override?.private ? [] : handlers(path) })
+        const template = '/' + relative(apiRoot, dir).split(sep).join('/')
+        discovered.add(template)
+        const expected = privateRoutes[template] ? [] : handlers(file)
+        const examples = specimens(template)
+        examples.allowed.forEach(path => add(path, expected))
+        examples.denied.forEach(path => add(path, []))
       }
     }
   }
-  for (const scope of ['personal', 'organization', 'platform']) walk(join(root, scope))
-  if (!contracts.length || Object.keys(overrides).some(key => !used.has(key)) ||
-      new Set(contracts.map(c => c.path)).size !== contracts.length) throw Error('Incomplete or duplicate route contract')
-  return contracts.sort((a, b) => a.path.localeCompare(b.path))
+  for (const scope of ['personal', 'organization', 'platform']) walk(join(apiRoot, scope))
+  if (!contracts.size || Object.keys(privateRoutes).some(key => !discovered.has(key))) throw Error('Incomplete route inventory')
+  for (const template of Object.keys(domains)) {
+    if (!discovered.has(template)) {
+      const examples = specimens(template)
+      for (const path of [...examples.allowed, ...examples.denied]) add(path, [])
+    }
+  }
+  const file = layer === 'public' ? join(__dirname, '../../scripts/personal-frontdoor.mjs') : join(apiRoot, 'personal/security.ts')
+  const fn = layer === 'public' ? 'allowedPublicRequest' : 'nativeIngress'
+  for (const path of ingressCandidates(file, fn, [...contracts.keys()]))
+    if (!contracts.has(path)) add(path, [])
+  for (const path of [...contracts.keys()]) {
+    if (layer === 'public' && !contracts.has(path + '/')) add(path + '/', [])
+    if (!contracts.has(path + '/__contract_unknown__')) add(path + '/__contract_unknown__', [])
+  }
+  for (const scope of ['personal', 'organization', 'platform']) add('/' + scope + '/__contract_unknown__', [])
+  return [...contracts].map(([path, methods]) => ({ path, methods })).sort((a, b) => a.path.localeCompare(b.path))
 }
-module.exports = { methods, publicRouteContracts }
+module.exports = { methods, publicRouteContracts, specimens }
