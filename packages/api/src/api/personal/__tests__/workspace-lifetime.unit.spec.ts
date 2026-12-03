@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
 import { trustedInlineScripts } from './trusted-inline-scripts'
-import { renderPersonalConsole } from '../console-view'
+import { renderOrganizationConsole } from '../console-view'
 
 // Execute the shipped browser script; scheduling is controlled, not authorization.
 function harness(interactiveFollowDom=false) {
-  const source = renderPersonalConsole('${nonce}')
+  const source = renderOrganizationConsole('${nonce}')
   const nodes=new Map<string,any>(),listeners=new Map<string,Function>(),pending:any[]=[]
   const el=(id:string)=>{
     if(!nodes.has(id))nodes.set(id,{textContent:'',value:'',hidden:id==='workspace',children:[],elements:{method:{},mobile_phone:{value:''}},setAttribute(){},focus(){},replaceChildren(){this.textContent='';this.children=[]},append(x:any){this.children.push(x)},querySelectorAll(){return []},reset(){},querySelector(){return {disabled:false}}})
@@ -16,7 +16,7 @@ function harness(interactiveFollowDom=false) {
     ({textContent:'',dataset:{},disabled:false,children:[] as any[],
       setAttribute(){},append(...items:any[]){this.children.push(...items)},remove(){}}):
     ({textContent:''}),addEventListener:(n:string,f:Function)=>listeners.set(n,f)}
-  const context=createContext({document,window:{addEventListener:(n:string,f:Function)=>listeners.set(n,f)},location:new URL('https://app.example.invalid/personal'),URL,history:{replaceState(){}},URLSearchParams,setInterval:(f:Function)=>listeners.set('poll',f),fetch:(path:string,options:any)=>new Promise(resolve=>pending.push({path,options,resolve}))})
+  const context=createContext({document,window:{addEventListener:(n:string,f:Function)=>listeners.set(n,f)},location:new URL('https://app.example.invalid/organization'),URL,history:{replaceState(){}},URLSearchParams,setInterval:(f:Function)=>listeners.set('poll',f),fetch:(path:string,options:any)=>new Promise(resolve=>pending.push({path,options,resolve}))})
   const scripts=trustedInlineScripts(source)
   // Execute the early token capture too; workspace lifetime keeps its original assertions.
   // The retired Person-only launcher no longer adds server-side URL placeholders.

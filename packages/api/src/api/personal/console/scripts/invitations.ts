@@ -94,5 +94,23 @@ export const scriptInvitations: string = `  async function links(){
     buyer:{label:'Satın alma',target:'buyer-context-panel'},
     'audit-timeline':{label:'Denetim zaman çizelgesi',target:'audit-timeline-section'}
   };
+  if(el('accept-invitation-btn'))el('accept-invitation-btn').onclick=async()=>{
+    const token=invitationToken;
+    if(!token)return;
+    const btn=el('accept-invitation-btn');btn.disabled=true;
+    el('invitation-result').textContent='Davet kabul ediliyor...';
+    try{
+      await api('/organization/invitations',{method:'POST',body:JSON.stringify({action:'accept',token})});
+      // Discard the consumed token from page memory before refreshing.
+      invitationToken=null;
+      await load();
+      status('Kuruluş üyeliğiniz başarıyla aktifleştirildi.');
+    }catch(err){
+      el('invitation-card').hidden=true;
+      el('invitation-mismatch-banner').hidden=false;
+      el('invitation-mismatch-text').textContent='Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.';
+      status('Bu bağlantıyla mevcut oturumda devam edilemiyor.');
+    }finally{btn.disabled=false}
+  };
 `;
 

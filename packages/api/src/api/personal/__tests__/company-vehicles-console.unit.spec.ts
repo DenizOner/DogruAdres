@@ -225,7 +225,7 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(getEl("company-vehicle-plate").value).toBe("")
   })
 
-  it("compiles full consoleScripts cleanly in JS syntax check", () => {
-    expect(() => new vm.Script(consoleScripts)).not.toThrow()
+  it("compiles full organizationConsoleScripts cleanly in JS syntax check", () => {
+    expect(() => new vm.Script(organizationConsoleScripts)).not.toThrow()
   })
 })

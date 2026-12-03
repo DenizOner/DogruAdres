@@ -51,9 +51,9 @@ describe("Platform launcher domain contract", () => {
   it("uses default canonical order for an untouched platform actor preference", () => {
     const allowed = platformLauncherAvailable(["organization.review", "security.mfa.manage"])
     expect(platformLauncherProject(null, allowed)).toEqual({
-      app_ids: ["organization-review", "platform-mfa"],
+      app_ids: ["organization-review", "platform-mfa", "session-policy"],
       collapsed_ids: [],
-      available_ids: ["organization-review", "platform-mfa"],
+      available_ids: ["organization-review", "platform-mfa", "session-policy"],
       version: 0,
     })
   })

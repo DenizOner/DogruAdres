@@ -118,46 +118,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
       status(err.message);
     }finally{b.disabled=false}
   };
-  el('accept-invitation-btn').onclick=async()=>{
-    const token=invitationToken;
-    if(!token)return;
-    const btn=el('accept-invitation-btn');btn.disabled=true;
-    el('invitation-result').textContent='Davet kabul ediliyor...';
-    try{
-      await api('/organization/invitations',{method:'POST',body:JSON.stringify({action:'accept',token})});
-      // Discard the consumed token from page memory before refreshing.
-      invitationToken=null;
-      await load();
-      status('Kuruluş üyeliğiniz başarıyla aktifleştirildi.');
-    }catch(err){
-      el('invitation-card').hidden=true;
-      el('invitation-mismatch-banner').hidden=false;
-      el('invitation-mismatch-text').textContent='Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.';
-      status('Bu bağlantıyla mevcut oturumda devam edilemiyor.');
-    }finally{btn.disabled=false}
-  };
-  // Conceal before browser history or hidden-page restoration; pending reads
-  // belong to a view epoch and cannot repopulate a concealed private workspace.
-  function concealPrivateView(preserveUnopenedClosingLink=false){
-    clearNotifications();clearCompanyLauncher();clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();el('company-vehicles-panel').hidden=true;
-    viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;clearMfaCodes();timelineCursor=null;timelineOrg='';
-    clearPlatformStorePolicy();
-    clearPrivateClosingEmailLink(preserveUnopenedClosingLink);
-    currentPersonId='';
-    clearPersonMobile();clearNotificationPreferences();clearOrganizationDrafts();el('workspace').hidden=true;el('session-lock').hidden=true;el('invitation-section').hidden=true;el('mfa-enrollment').hidden=true;el('challenge').hidden=true;el('audit-timeline-section').hidden=true;clearMemberships();clearOrganizationStores();clearStoreApprovals();clearPlatformClosings();clearPlatformClosingReviews();clearStoreRenameReviews();clearPendingInvitations();clearOrganizationReviews();
-    for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings','invite-result','invitation-result','mfa-info','smtp-status','smtp-test-result','mfa-enroll-secret','audit-timeline-entries','audit-timeline-status'])el(id).replaceChildren();
-    for(const form of el('workspace').querySelectorAll('form'))form.reset();
-    el('mfa-seed').value='';el('invite-member').hidden=true;status('Erişim yeniden doğrulanıyor');
-  }
-  async function observeAccess(){
-    if(observing||document.hidden||el('workspace').hidden)return;
-    observing=true;const epoch=viewEpoch;
-    try{const data=await api('organizations',{headers:{'x-da-observe':'1'}});
-      if(epoch!==viewEpoch)return;
-      if(JSON.stringify(data)!==loadedScope){concealPrivateView();status('Erişim değişti. Güncel çalışma alanı için sayfayı yenileyin.')}
-    }catch{if(epoch===viewEpoch){concealPrivateView();el('login').hidden=false;status('Erişim yeniden doğrulanmalı')}}
-    finally{observing=false}
-  }
+  // Shared concealPrivateView, observeAccess & accept-invitation-btn moved to lifecycle.ts and invitations.ts
 
   // A platform closing initiator is NOT an independent reviewer. This
   // workspace is populated only after an explicit store.closing.review grant.

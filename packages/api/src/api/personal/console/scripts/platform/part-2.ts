@@ -277,34 +277,8 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu maÄ
     }
   };
 
-  window.addEventListener('pagehide',concealPrivateView);
-  window.addEventListener('pageshow',event=>{if(event.persisted){concealPrivateView();load()}});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden)concealPrivateView(true);else load()});
-  window.addEventListener('focus',()=>{if(el('workspace').hidden&&loadedScope==='')load();else observeAccess()});
-  // Keep a genuine same-page anchor, but transfer keyboard focus to
-  // its heading synchronously. A background Chrome page may throttle RAF.
-  // Neither fragment can grant Person/Organization/Store access.
-  el('personal-entry').onclick=event=>{
-    if(el('workspace').hidden)return;
-    const node=event.target;
-    const link=node instanceof Element?node.closest('a[href^="#"]'):null;
-    if(!link||!el('personal-entry').contains(link))return;
-    const hash=link.getAttribute('href');
-    if(hash!=='#organizations-title'&&hash!=='#organization-draft-title')return;
-    const heading=el(hash.slice(1));
-    // Browser fragment history triggers the existing security popstate guard,
-    // which must continue concealing private data on history traversal.
-    // Navigate visually and by focus without mutating the URL/history.
-    event.preventDefault();
-    heading.scrollIntoView({block:'start'});
-    heading.focus({preventScroll:true});
-  };
-  window.addEventListener('popstate',()=>{concealPrivateView();load()});
-  setInterval(observeAccess,5000);
-  el('audit-timeline-refresh').onclick=async()=>{timelineCursor=null;await loadTimeline(currentOrg);};
-  el('audit-timeline-next').onclick=async()=>{if(timelineCursor&&currentOrg)await loadTimeline(currentOrg,timelineCursor,true);};
-  el('select-org').onsubmit=async e=>{e.preventDefault();await selectOrg(new FormData(e.target).get('organization'))};
-  el('session-lock').onclick=lockCurrentSession;el('logout').onclick=()=>logout(false);el('logout-all').onclick=()=>logout(true);let platformStorePolicy=null,platformStoreRequest=0;
+  // Shared lifecycle listeners, personal-entry, select-org, session-lock, logout moved to lifecycle.ts
+  let platformStorePolicy=null,platformStoreRequest=0;
   const policyForm=el('platform-store-policy-form');
   const policyStatus=el('platform-store-policy-status');
   const policyApply=el('platform-store-policy-apply');
