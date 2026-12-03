@@ -1,5 +1,5 @@
 import type { OutboxClaim, DeliveryErrorCode } from "../../modules/dogruadres-access/audit-delivery-policy"
-import { projectFoundationAuditEvent, projectVehicleAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
+import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
 
 // Narrow module ports intentionally have NO Context/EntityManager parameter.
 export interface FoundationAuditRelaySource {
@@ -25,6 +25,18 @@ export interface VehicleAuditRelaySource {
 export interface VehicleAuditRelayIndex {
   inspectVehicleAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
   indexVehicleAuditEvent(event: unknown): Promise<unknown>
+}
+
+export interface RehberAuditRelaySource {
+  claimRehberAuditOutbox(): Promise<OutboxClaim | null>
+  readClaimedRehberAudit(claim: OutboxClaim): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }>
+  acknowledgeRehberAudit(claim: OutboxClaim): Promise<boolean>
+  deferRehberAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+  quarantineRehberAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+}
+export interface RehberAuditRelayIndex {
+  inspectRehberAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
+  indexRehberAuditEvent(event: unknown): Promise<unknown>
 }
 
 type GenericAuditRelaySource = {
@@ -122,5 +134,22 @@ export async function relayOneVehicleAudit(source: VehicleAuditRelaySource, inde
       indexFoundationAuditEvent: (event) => index.indexVehicleAuditEvent(event),
     },
     projectVehicleAuditEvent
+  )
+}
+
+export async function relayOneRehberAudit(source: RehberAuditRelaySource, index: RehberAuditRelayIndex): Promise<RelayOutcome> {
+  return relayOneAudit(
+    {
+      claim: () => source.claimRehberAuditOutbox(),
+      readClaimed: (c) => source.readClaimedRehberAudit(c),
+      acknowledge: (c) => source.acknowledgeRehberAudit(c),
+      defer: (c, code) => source.deferRehberAudit(c, code),
+      quarantine: (c, code) => source.quarantineRehberAudit(c, code),
+    },
+    {
+      inspectFoundationAuditEvent: (event) => index.inspectRehberAuditEvent(event),
+      indexFoundationAuditEvent: (event) => index.indexRehberAuditEvent(event),
+    },
+    projectRehberAuditEvent
   )
 }

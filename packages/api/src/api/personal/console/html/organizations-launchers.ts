@@ -174,4 +174,28 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
     </div>
     <p class="da-muted-note">Seçili şirketinize ait araç kayıtları kuruluş kapsamındadır; diğer şirketler veya kişisel alan tarafından görülmez.</p>
   </section>
+
+  <section id="company-contacts-panel" class="da-card" hidden aria-labelledby="company-contacts-title">
+    <div class="da-card-header">
+      <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <h2 id="company-contacts-title" class="da-card-header-title">Kuruluş Rehberi (Özel Kişi Kayıtları)</h2>
+    </div>
+    <p class="da-muted-note">Bu kuruluşa özel müşteri, tedarikçi ve çalışan kartlarıdır; diğer kuruluşlara veya genel kullanıcı profillerine otomatik bağlanmaz.</p>
+    <p id="company-contacts-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <form id="company-contact-form" class="da-form da-form-inline" style="margin-bottom:.75rem">
+      <label class="da-label">Görünen Ad<input class="da-input" name="display_name" maxlength="160" required></label>
+      <label class="da-label">Tür
+        <select class="da-input" name="contact_type">
+          <option value="customer">Müşteri</option>
+          <option value="supplier">Tedarikçi</option>
+          <option value="employee">Çalışan</option>
+          <option value="other">Diğer</option>
+        </select>
+      </label>
+      <label class="da-label">İş E-postası<input class="da-input" name="business_email" type="email"></label>
+      <label class="da-label">İş Telefonu<input class="da-input" name="business_phone" maxlength="40"></label>
+      <button type="submit" class="da-btn da-btn-primary da-btn-sm">Rehbere ekle</button>
+    </form>
+    <div id="company-contacts-list" class="da-list-container"></div>
+  </section>
 `;
