@@ -1,4 +1,5 @@
 export { consoleEarlyTokenScript } from "./token-capture"
+export { scriptVehicles } from "./vehicles"
 import { scriptApiClient } from "./api-client"
 import { scriptOrganizationsDrafts } from "./organizations-drafts"
 import { scriptNotifications } from "./notifications"

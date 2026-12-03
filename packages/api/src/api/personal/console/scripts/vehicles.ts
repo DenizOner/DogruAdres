@@ -99,12 +99,13 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleItems=[],ve
       const row=document.createElement('div');
       const title=document.createElement('strong');
       title.textContent=(v.plate||v.vin||v.id)+(v.make||v.model?' — '+[v.make,v.model,v.model_year].filter(Boolean).join(' '):'');
+      const labelId=v.plate||v.vin||v.id;
       const btns=document.createElement('div');btns.className='da-action-row';
-      const det=document.createElement('button');det.type='button';det.textContent='Detay';det.onclick=()=>openVehicleDetail(v);
-      const edt=document.createElement('button');edt.type='button';edt.textContent='Düzenle';edt.onclick=()=>openVehicleForm(v);
+      const det=document.createElement('button');det.type='button';det.textContent='Detay';if(typeof det.setAttribute==='function')det.setAttribute('aria-label',labelId+' araç detay kartını aç');det.onclick=()=>openVehicleDetail(v);
+      const edt=document.createElement('button');edt.type='button';edt.textContent='Düzenle';if(typeof edt.setAttribute==='function')edt.setAttribute('aria-label',labelId+' aracını düzenle');edt.onclick=()=>openVehicleForm(v);
       btns.append(det,edt);
       if(canDel){
-        const del=document.createElement('button');del.type='button';del.textContent='Arşivle';
+        const del=document.createElement('button');del.type='button';del.textContent='Arşivle';if(typeof del.setAttribute==='function')del.setAttribute('aria-label',labelId+' aracını arşivle');
         del.onclick=()=>void archiveCompanyVehicle(v);
         btns.append(del);
       }
@@ -131,6 +132,8 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleItems=[],ve
   }
   async function archiveCompanyVehicle(v){
     if(vehicleSubmitting||!currentOrg)return;
+    const labelId=v.plate||v.vin||v.id;
+    if(typeof confirm==='function'&&!confirm(labelId+' kimlikli aracı arşivlemek istediğinizden emin misiniz?'))return;
     const targetOrg=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0);
     vehicleSubmitting=true;el('company-vehicles-status').textContent='Araç arşivleniyor…';
     try{

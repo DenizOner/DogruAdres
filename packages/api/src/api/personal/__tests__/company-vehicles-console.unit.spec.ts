@@ -1,6 +1,6 @@
 import vm from "node:vm"
 import { consoleHtml } from "../console/html"
-import { consoleScripts } from "../console/scripts"
+import { consoleScripts, scriptVehicles } from "../console/scripts"
 
 describe("Personal Console — Company Vehicles Panel & Detail Card (#631)", () => {
   it("renders interactive vehicle panel, detail card, and form elements in consoleHtml", () => {
@@ -100,8 +100,7 @@ describe("Personal Console — Company Vehicles Panel & Detail Card (#631)", () 
       status: () => {},
     }
 
-    // Extract only scriptVehicles by running it in the prepared context
-    const { scriptVehicles } = await import("../console/scripts/vehicles")
+    // Run scriptVehicles in the prepared context
     const vmCtx = vm.createContext(context)
     vm.runInContext(
       `${scriptVehicles}\nthis.__test = { loadCompanyVehicles, clearCompanyVehicles, openVehicleDetail, vehicleItems: () => vehicleItems };`,
