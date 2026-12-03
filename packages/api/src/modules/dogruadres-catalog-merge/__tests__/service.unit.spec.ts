@@ -165,13 +165,36 @@ describe("CatalogMergeModuleService & validation", () => {
   })
 
   it("suggests potential duplicates only for published products without auto-merging", () => {
-    const suggestions = suggestDuplicateProducts([
+    const suggestion = suggestDuplicateProducts([
       { id: "prod_1", title: "Bosch Fren Balatası", status: "published" },
       { id: "prod_2", title: "bosch fren balatası!", status: "published" },
       { id: "prod_3", title: "Bosch Fren Balatası", status: "draft" },
     ])
-    expect(suggestions).toHaveLength(1)
-    expect(suggestions[0].product_a_id).toBe("prod_1")
-    expect(suggestions[0].product_b_id).toBe("prod_2")
+    expect(suggestion).toHaveLength(1)
+    expect(suggestion[0].product_a_id).toBe("prod_1")
+    expect(suggestion[0].product_b_id).toBe("prod_2")
+  })
+
+  it("fails closed when Policy A staff adapter denies after acquiring lock", async () => {
+    const { svc, txManager, store, calls } = makeService()
+    const deniedAdapter = jest.fn(async () => {
+      throw new Error("CATALOG_MERGE_ACCESS_DENIED")
+    })
+
+    await expect(
+      svc.mergeProducts(
+        {
+          source_product_id: "prod_Y",
+          canonical_product_id: "prod_X",
+          reason: "Yetki iptal testi",
+        },
+        deniedAdapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("CATALOG_MERGE_ACCESS_DENIED")
+
+    expect(calls.some((s) => s.includes("pg_advisory_xact_lock"))).toBe(true)
+    expect(calls.some((s) => s.includes("FOR UPDATE"))).toBe(true)
+    expect(store).toHaveLength(0)
   })
 })

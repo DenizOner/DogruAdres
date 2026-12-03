@@ -85,7 +85,9 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(403).json({ message: "Access denied" })
   }
 
-  const staff = await access(req).personalStaff(sessionToken(req), "catalog.merge", "platform")
+  const token = sessionToken(req)
+  const accessSvc = access(req)
+  const staff = await accessSvc.personalStaff(token, "catalog.merge", "platform")
   if (!staff) {
     return res.status(403).json({ message: "Access denied or strong authentication required" })
   }
@@ -112,10 +114,16 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
 
   const mergeService = req.scope.resolve<CatalogMergeModuleService>(DOGRUADRES_CATALOG_MERGE_MODULE)
   try {
-    const mapping = await mergeService.mergeProducts(parsed.data, {
-      personId: staff.person_id,
-      actorType: "user",
-      actorId: staff.actor_id,
+    const mapping = await mergeService.mergeProducts(parsed.data, async () => {
+      const freshStaff = await accessSvc.personalStaff(token, "catalog.merge", "platform")
+      if (!freshStaff) {
+        throw new Error("CATALOG_MERGE_ACCESS_DENIED")
+      }
+      return {
+        personId: freshStaff.person_id,
+        actorType: "user" as const,
+        actorId: freshStaff.actor_id,
+      }
     })
     return res.status(201).json({ mapping: mapMapping(mapping) })
   } catch (error: any) {

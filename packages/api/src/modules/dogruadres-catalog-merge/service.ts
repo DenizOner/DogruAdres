@@ -16,6 +16,11 @@ export type PlatformMergeActor = {
   actorId: string
 }
 
+export type CatalogMergeAuthorizationAdapter = (
+  operation: "merge" | "unmerge",
+  context?: Context
+) => Promise<PlatformMergeActor>
+
 const CatalogMergeBaseService = MedusaService({
   CanonicalProductMapping,
   CatalogMergeAuditEvent,
@@ -25,17 +30,29 @@ const CatalogMergeBaseService = MedusaService({
 }
 
 export default class CatalogMergeModuleService extends CatalogMergeBaseService {
+  private async authorizeStaff_(
+    operation: "merge" | "unmerge",
+    authorizer: PlatformMergeActor | CatalogMergeAuthorizationAdapter,
+    sharedContext: Context
+  ): Promise<PlatformMergeActor> {
+    const actor =
+      typeof authorizer === "function"
+        ? await authorizer(operation, sharedContext)
+        : authorizer
+    if (!actor?.personId || !actor?.actorId || actor.actorType !== "user") {
+      throw new Error("CATALOG_MERGE_ACCESS_DENIED")
+    }
+    return actor
+  }
+
   @InjectTransactionManager()
   async mergeProducts(
     input: unknown,
-    actor: PlatformMergeActor,
+    authorizer: PlatformMergeActor | CatalogMergeAuthorizationAdapter,
     @MedusaContext() sharedContext: Context = {}
   ) {
     if (!sharedContext.transactionManager) {
       throw new Error("CATALOG_MERGE_TRANSACTION_REQUIRED")
-    }
-    if (!actor?.personId || !actor?.actorId || actor.actorType !== "user") {
-      throw new Error("CATALOG_MERGE_ACCESS_DENIED")
     }
 
     const { source_product_id, canonical_product_id, reason } = validateMergeInput(input)
@@ -58,6 +75,9 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
        FOR UPDATE`,
       [source_product_id, canonical_product_id, source_product_id, canonical_product_id]
     )
+
+    // Policy A L-point: revalidate current staff authority AFTER locks, BEFORE any mapping read/write.
+    const actor = await this.authorizeStaff_("merge", authorizer, sharedContext)
 
     const existingSource = await this.listCanonicalProductMappings(
       { source_product_id, status: "active", deleted_at: null },
@@ -147,14 +167,11 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
   async unmergeMapping(
     mappingId: string,
     reasonInput: string,
-    actor: PlatformMergeActor,
+    authorizer: PlatformMergeActor | CatalogMergeAuthorizationAdapter,
     @MedusaContext() sharedContext: Context = {}
   ) {
     if (!sharedContext.transactionManager) {
       throw new Error("CATALOG_MERGE_TRANSACTION_REQUIRED")
-    }
-    if (!actor?.personId || !actor?.actorId || actor.actorType !== "user") {
-      throw new Error("CATALOG_MERGE_ACCESS_DENIED")
     }
 
     const { mapping_id, reason } = validateUnmergeInput({
@@ -169,6 +186,9 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
       `SELECT id FROM da_canonical_product_mapping WHERE id = ? AND deleted_at IS NULL FOR UPDATE`,
       [mapping_id]
     )
+
+    // Policy A L-point: revalidate current staff authority AFTER FOR UPDATE lock, BEFORE mapping read/write.
+    const actor = await this.authorizeStaff_("unmerge", authorizer, sharedContext)
 
     const rows = await this.listCanonicalProductMappings(
       { id: mapping_id, deleted_at: null },
