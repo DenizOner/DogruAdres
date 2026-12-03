@@ -208,7 +208,6 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         adjustment: quantity,
       },
     ])
-    await invService.completeOfferTransfer(orgId, reserved.ledger.id)
   } catch {
     await invService.compensateOfferTransfer(
       orgId,
@@ -222,6 +221,40 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(503).json({
       message: "Teklif stoğu güncellenemediği için iç stok geri yüklendi",
     })
+  }
+
+  try {
+    await invService.completeOfferTransfer(orgId, reserved.ledger.id)
+  } catch {
+    // Medusa offer inventory was already incremented; never blindly restore internal stock.
+    // Attempt to revert the offer increment first; only compensate internal stock if revert succeeds.
+    try {
+      await medusaInv.adjustInventoryLevels([
+        {
+          inventory_item_id: targetInvItemId,
+          location_id: targetLevel.location_id,
+          adjustment: -quantity,
+        },
+      ])
+      await invService.compensateOfferTransfer(
+        orgId,
+        itemId,
+        reserved.ledger.id,
+        quantity,
+        sellerId,
+        offerId,
+        reserved.actor
+      )
+      return res.status(503).json({
+        message: "Aktarım tamamlanamadığı için teklif ve iç stok geri alındı",
+      })
+    } catch {
+      return res.status(500).json({
+        message:
+          "Teklif stoğu artırıldı ancak aktarım kaydı tamamlanamadı; kalıcı kayıt 'reserved' olarak korundu",
+        ledger_id: reserved.ledger.id,
+      })
+    }
   }
 
   return res.json({

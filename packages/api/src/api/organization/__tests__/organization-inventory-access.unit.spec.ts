@@ -210,4 +210,77 @@ describe("/organization/inventory routes (DA-CAT-004 Option A)", () => {
     expect(res._status).toBe(503)
     expect(invSvc.compensateOfferTransfer).toHaveBeenCalledTimes(1)
   })
+
+  it("does NOT compensate internal stock when Medusa increment succeeded, completeOfferTransfer failed, and Medusa revert also failed", async () => {
+    const invSvc = {
+      reserveInternalForOfferTransfer: jest.fn(async () => ({
+        item: { id: "daii_1", quantity_on_hand: 3 },
+        ledger: { id: "dail_1" },
+        actor: { person_id: "per_1", org_id: "daorg_1", member_id: "mem_1" },
+        idempotent_replay: false,
+      })),
+      completeOfferTransfer: jest.fn(async () => {
+        throw new Error("LOCAL_DB_WRITE_FAILED")
+      }),
+      compensateOfferTransfer: jest.fn(async () => ({ id: "daii_1", quantity_on_hand: 5 })),
+    }
+    const sellerSvc = {
+      listSellerMembers: jest.fn(async () => [{ seller_id: "sel_own", member_id: "mem_1" }]),
+      listMembers: jest.fn(async () => [{ id: "mem_1", is_active: true }]),
+      listSellers: jest.fn(async () => [{ id: "sel_own", status: "open", approved_at: "2026-11-01T00:00:00Z" }]),
+    }
+    const offerSvc = {
+      listOffers: jest.fn(async () => [{ id: "offer_1", seller_id: "sel_own" }]),
+    }
+    const querySvc = {
+      graph: jest.fn(async () => ({
+        data: [
+          {
+            id: "offer_1",
+            seller_id: "sel_own",
+            inventory_item_link: {
+              required_quantity: 1,
+              inventory_item: { id: "iitem_1", location_levels: [{ id: "ilev_1", location_id: "sloc_1" }] },
+            },
+          },
+        ],
+      })),
+    }
+    const medusaInv = {
+      adjustInventoryLevels: jest
+        .fn()
+        .mockResolvedValueOnce(undefined)
+        .mockRejectedValueOnce(new Error("MEDUSA_REVERT_FAILED")),
+    }
+
+    const res = makeRes()
+    await TRANSFER(
+      {
+        params: { id: "daii_1" },
+        body: {
+          organization_id: "daorg_1",
+          seller_id: "sel_own",
+          offer_id: "offer_1",
+          quantity: 2,
+          reason: "Mağaza stoğuna kontrollü aktarım",
+        },
+        scope: {
+          resolve: (k: string) => {
+            if (k === DOGRUADRES_INVENTORY_MODULE) return invSvc
+            if (k === MercurModules.OFFER) return offerSvc
+            if (k === "seller") return sellerSvc
+            if (k === "query") return querySvc
+            if (k === Modules.INVENTORY) return medusaInv
+            return null
+          },
+        },
+      } as any,
+      res
+    )
+
+    expect(res._status).toBe(500)
+    expect(res._body).toEqual(expect.objectContaining({ ledger_id: "dail_1" }))
+    expect(medusaInv.adjustInventoryLevels).toHaveBeenCalledTimes(2)
+    expect(invSvc.compensateOfferTransfer).not.toHaveBeenCalled()
+  })
 })
