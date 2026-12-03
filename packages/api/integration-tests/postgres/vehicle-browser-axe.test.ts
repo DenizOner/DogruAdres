@@ -240,13 +240,24 @@ async function run() {
           if (val) return val;
           await new Promise(r => setTimeout(r, 50));
         }
-        throw new Error('Timeout waiting for: ' + msg + ' (status=' + (document.getElementById('company-vehicles-status')?.textContent || '') + ')');
+        throw new Error('Timeout waiting for: ' + msg + ' (vehStatus=' + (document.getElementById('company-vehicles-status')?.textContent || '') + ', mainStatus=' + (document.getElementById('status')?.textContent || '') + ', memStatus=' + (document.getElementById('memberships-status')?.textContent || '') + ')');
+      };
+
+      ${axeSource};
+      const runAxe = async (label) => {
+        const axeRes = await globalThis.axe.run(document.getElementById('company-vehicles-panel'), {
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }
+        });
+        if (axeRes.violations.length > 0) {
+          throw new Error('WCAG violations [' + label + ']: ' + JSON.stringify(axeRes.violations.map(v => ({ id: v.id, impact: v.impact, count: v.nodes.length }))));
+        }
+        return axeRes.passes.length + axeRes.violations.length + axeRes.incomplete.length;
       };
 
       // Auto-accept confirm dialogs for archive test
       window.confirm = () => true;
 
-      const alphaBtn = await waitFor(() => [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Alpha Filo')), 'Alpha org button');
+      const alphaBtn = await waitFor(() => document.querySelectorAll('#organizations button').length >= 2 && [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Alpha Filo')), 'Alpha org button');
       alphaBtn.click();
 
       await waitFor(() => !document.getElementById('company-vehicles-panel').hidden && document.querySelectorAll('#company-vehicles-list li').length === 1, 'Alpha vehicles loaded');
@@ -259,13 +270,14 @@ async function run() {
       search.value = '';
       search.oninput();
 
-      // Open Detail Card
+      // Open Detail Card + scan populated list & detail card
       document.querySelector('#company-vehicles-list button').click();
       await waitFor(() => !document.getElementById('company-vehicle-detail-card').hidden, 'Detail card open');
       const detailText = document.getElementById('company-vehicle-detail-fields').textContent;
       if (!detailText.includes('34ABC123')) throw new Error('Detail card missing plate_key');
+      const checkedDetail = await runAxe('populated-list-and-detail');
 
-      // VEH-02: reject invalid Unicode ı
+      // VEH-02: reject invalid Unicode ı + scan open form with error alert
       document.getElementById('company-vehicles-create-open').click();
       await waitFor(() => !document.getElementById('company-vehicle-form').hidden, 'Create form open');
       const plateInput = document.getElementById('company-vehicle-plate');
@@ -274,6 +286,7 @@ async function run() {
       document.getElementById('company-vehicle-submit').click();
       const errText = document.getElementById('company-vehicle-form-error').textContent;
       if (!errText) throw new Error('VEH-02 failed to reject ı');
+      const checkedFormErr = await runAxe('form-validation-error');
 
       // VEH-06: live preview + valid create
       plateInput.value = '06 def 456';
@@ -288,19 +301,16 @@ async function run() {
       [...row.querySelectorAll('button')].find(b => b.textContent === 'Arşivle').click();
       await waitFor(() => !document.getElementById('company-vehicles-list').textContent.includes('06 def 456'), 'Archived 06 def 456');
 
-      // Org switch clears previous org vehicles
+      // Org switch clears previous org vehicles + scan empty state
       const betaBtn = [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Beta Lojistik'));
       betaBtn.click();
       await waitFor(() => document.getElementById('company-vehicles-list').textContent.includes('Henüz kayıtlı şirket aracı yok'), 'Org switch cleared vehicles');
+      const checkedEmpty = await runAxe('empty-org-state');
 
-      // Run axe-core 4.14.0 WCAG 2.2 A/AA scan on #company-vehicles-panel
-      ${axeSource};
-      const axeRes = await globalThis.axe.run(document.getElementById('company-vehicles-panel'), {
-        runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }
-      });
       return {
-        checked: axeRes.passes.length + axeRes.violations.length + axeRes.incomplete.length,
-        violations: axeRes.violations.map(v => ({ id: v.id, impact: v.impact, count: v.nodes.length }))
+        checked: Math.max(checkedDetail, checkedFormErr, checkedEmpty),
+        states: ['populated-list-and-detail', 'form-validation-error', 'empty-org-state'],
+        violations: []
       };
     })()`)
 
