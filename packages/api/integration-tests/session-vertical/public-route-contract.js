@@ -31,7 +31,7 @@ function publicRouteContracts() {
   const used = new Set()
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith('.') || entry.name.startsWith('_')) continue
+      if (entry.name === '__tests__') continue
       const path = join(dir, entry.name)
       if (entry.isDirectory()) walk(path)
       else if (entry.name === 'route.ts') {
@@ -41,7 +41,9 @@ function publicRouteContracts() {
         if (template.includes('[') && !override?.sample) throw Error('Provide approved dynamic route example: ' + template)
         if (override?.private && !override.reason) throw Error('Private route requires approved reason: ' + template)
         const sample = override?.sample ?? template
-        if (!sample.startsWith('/') || sample.includes('[') || sample.includes('?')) throw Error('Invalid route example: ' + template)
+        const parts = sample.split('/'), pattern = template.split('/')
+        if (parts.length !== pattern.length || !pattern.every((p, i) => p.startsWith('[') ? /^[a-zA-Z0-9_-]+$/.test(parts[i]) : parts[i] === p))
+          throw Error('Invalid route example: ' + template)
         contracts.push({ path: sample, methods: override?.private ? [] : handlers(path) })
       }
     }
