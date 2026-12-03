@@ -150,6 +150,11 @@ function makeVehicleService(tx: Query, failOutbox = false) {
       )
       return rows[0]
     },
+    claimVehicleAuditOutbox: () => VehicleModuleService.prototype.claimVehicleAuditOutbox.call(service, context),
+    readClaimedVehicleAudit: (claim: any) => VehicleModuleService.prototype.readClaimedVehicleAudit.call(service, claim, context),
+    acknowledgeVehicleAudit: (claim: any) => VehicleModuleService.prototype.acknowledgeVehicleAudit.call(service, claim, context),
+    deferVehicleAudit: (claim: any, code: any) => VehicleModuleService.prototype.deferVehicleAudit.call(service, claim, code, context),
+    quarantineVehicleAudit: (claim: any, code: any) => VehicleModuleService.prototype.quarantineVehicleAudit.call(service, claim, code, context),
   })
 
   return { service: service as VehicleModuleService, context }
@@ -262,30 +267,47 @@ async function run() {
 
   // 7. Relay vehicle audit outbox to da_audit_index idempotently (ADR-0006)
   const auditIndexSvc = {
-    recordIndexEntry: async (envelope: any) => {
+    inspectVehicleAuditEvent: async (event: any) => {
+      const rows = await db.unsafe(
+        `SELECT source_module, organization_id, action, target_id FROM da_audit_index WHERE source_event_id = $1`,
+        [event.id]
+      )
+      if (!rows?.length) return "missing" as const
+      const r = rows[0]
+      if (
+        r.source_module === event.module &&
+        r.organization_id === event.organization_id &&
+        r.action === event.action &&
+        r.target_id === event.target_id
+      ) {
+        return "matching" as const
+      }
+      return "conflict" as const
+    },
+    indexVehicleAuditEvent: async (event: any) => {
       await db.unsafe(
         `INSERT INTO da_audit_index (id, source_module, source_event_id, organization_id, actor_person_id, actor_type, actor_id, role_context, action, resource, target_id, occurred_at, envelope_version, payload)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14::jsonb)
          ON CONFLICT (source_event_id) DO NOTHING`,
         [
           `daaix_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
-          envelope.source_module,
-          envelope.source_event_id,
-          envelope.organization_id,
-          envelope.actor_person_id,
-          envelope.actor_type,
-          envelope.actor_id,
-          envelope.role_context,
-          envelope.action,
-          envelope.resource,
-          envelope.target_id,
-          envelope.occurred_at,
-          envelope.envelope_version,
-          JSON.stringify(envelope.payload ?? {}),
+          event.module,
+          event.id,
+          event.organization_id,
+          event.actor_person_id,
+          event.actor_type,
+          event.actor_id,
+          event.role_context,
+          event.action,
+          event.resource,
+          event.target_id,
+          event.occurred_at instanceof Date ? event.occurred_at.toISOString() : event.occurred_at,
+          1,
+          JSON.stringify({}),
         ]
       )
     },
-  } as any
+  }
 
   let relayed = 0
   for (let i = 0; i < 10; i++) {
@@ -299,7 +321,10 @@ async function run() {
   assert.ok(relayed >= 4, `Expected >=4 relayed vehicle audit events, got ${relayed}`)
   const pendingRows = await db.unsafe("SELECT count(*) AS c FROM da_vehicle_audit_outbox WHERE status = 'pending'")
   assert.equal(Number(pendingRows[0].c), 0, "All pending vehicle outbox events must be delivered")
+  const indexRows = await db.unsafe("SELECT count(*) AS c FROM da_audit_index WHERE source_module = 'dogruadres-vehicle'")
+  assert.equal(Number(indexRows[0].c), relayed, "Audit index count must match relayed count")
 
+  await db.unsafe("DROP TABLE IF EXISTS da_vehicle_audit_outbox, da_vehicle_audit_event, da_vehicle CASCADE")
   console.log(`PASS vehicle-lifecycle.pg16.test.ts (relayed=${relayed})`)
 }
 

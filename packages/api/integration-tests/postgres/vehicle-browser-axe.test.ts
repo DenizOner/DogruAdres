@@ -7,24 +7,11 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer, get as httpGet } from "node:http"
-import { createServer as createNetServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { consoleStyles } from "../../src/api/personal/console/styles"
 import { consoleHtml } from "../../src/api/personal/console/html"
 import { consoleScripts } from "../../src/api/personal/console/scripts"
-
-async function getFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createNetServer()
-    s.listen(0, "127.0.0.1", () => {
-      const addr = s.address() as any
-      const port = addr.port
-      s.close(() => resolve(port))
-    })
-    s.on("error", reject)
-  })
-}
 
 function findBrowser(): string {
   const candidates = [
