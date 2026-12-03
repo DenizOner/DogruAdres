@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { defineRouteConfig } from "@mercurjs/dashboard-sdk"
 import {
   Alert,
@@ -87,6 +87,8 @@ export default function ContactsPage() {
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState("")
   const [statusMessage, setStatusMessage] = useState("")
+  const activeOrgFetchRef = useRef<string>("")
+  const abortControllerRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     fetch("/personal/session", { credentials: "include", headers: { Accept: "application/json" } })
@@ -122,25 +124,45 @@ export default function ContactsPage() {
   }, [fetchOrganizations])
 
   const fetchContacts = useCallback(async (orgId: string) => {
+    abortControllerRef.current?.abort()
+    const controller = new AbortController()
+    abortControllerRef.current = controller
+    activeOrgFetchRef.current = orgId
+    setContacts([])
     setLoadingContacts(true)
     setErrorMessage("")
     try {
       const res = await fetch(
         `/organization/contacts?organization_id=${encodeURIComponent(orgId)}`,
-        { credentials: "include", headers: { Accept: "application/json" } }
+        {
+          credentials: "include",
+          headers: { Accept: "application/json" },
+          signal: controller.signal,
+        }
       )
       if (!res.ok) throw new Error("Rehber kayıtları alınamadı.")
       const data = await res.json()
+      if (activeOrgFetchRef.current !== orgId) return
       setContacts(Array.isArray(data?.contacts) ? data.contacts : [])
     } catch (err: any) {
+      if (err?.name === "AbortError" || activeOrgFetchRef.current !== orgId) return
+      setContacts([])
       setErrorMessage(err?.message || "Kişiler yüklenirken hata oluştu.")
     } finally {
-      setLoadingContacts(false)
+      if (activeOrgFetchRef.current === orgId) {
+        setLoadingContacts(false)
+      }
     }
   }, [])
 
   useEffect(() => {
-    if (activeOrg) fetchContacts(activeOrg.id)
+    if (activeOrg) {
+      fetchContacts(activeOrg.id)
+    } else {
+      abortControllerRef.current?.abort()
+      setContacts([])
+    }
+    return () => abortControllerRef.current?.abort()
   }, [activeOrg, fetchContacts])
 
   const filteredContacts = useMemo(() => {

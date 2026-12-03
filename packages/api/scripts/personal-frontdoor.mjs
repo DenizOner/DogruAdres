@@ -47,6 +47,8 @@ export function allowedPublicRequest(method,path){
     '/organization/stores':['GET'],
     // #482 Aşama 4: Buyer/catalog routes moved from /personal/ to /organization/
     '/organization/catalog':['GET'],
+    '/organization/catalog/canonical':['GET'],
+    '/organization/contacts':['GET','POST'],
     '/organization/buyer-context':['GET','POST'],
     '/organization/buyer-permissions':['GET','POST'],
     '/organization/order-groups':['GET'],
@@ -67,8 +69,11 @@ export function allowedPublicRequest(method,path){
     '/platform/store-closing-email-readiness':['GET'],
     '/platform/store-application-policy':['GET','POST'],
     '/platform/organization-applications':['GET','POST'],
+    '/platform/catalog-merges':['GET','POST'],
   }
   if(platform[path]?.includes(method))return true
+  if(/^\/organization\/contacts\/dacnt_[A-Za-z0-9_-]{1,80}$/.test(path) && ['GET','POST','DELETE'].includes(method))return true
+  if(/^\/platform\/catalog-merges\/dacpm_[A-Za-z0-9_-]{1,80}\/unmerge$/.test(path) && method==='POST')return true
   // #217 closed B4B: no unscoped catalog or seller/offer/search relay.
   // Region bootstrap supports the existing welcome/login locale middleware;
   // it contains no authenticated Buyer Organization pricing decision.

@@ -1,5 +1,5 @@
 import type { MedusaContainer } from "@medusajs/framework/types"
-import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow } from "../workflows/dogruadres-audit-relay"
+import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow } from "../workflows/dogruadres-audit-relay"
 
 const MAX_RELAY_BATCH_PER_RUN = 25
 
@@ -35,9 +35,17 @@ export async function runVehicleAuditRelayBatch(
   return drainRelayBatch(() => relayVehicleAuditWorkflow(container).run(), max)
 }
 
+export async function runRehberAuditRelayBatch(
+  container: MedusaContainer,
+  max = MAX_RELAY_BATCH_PER_RUN
+): Promise<{ delivered: number; idle: boolean; lastOutcome: string }> {
+  return drainRelayBatch(() => relayRehberAuditWorkflow(container).run(), max)
+}
+
 export default async function dogruadresAuditRelayJob(container: MedusaContainer) {
   await runAuditRelayBatch(container)
   await runVehicleAuditRelayBatch(container)
+  await runRehberAuditRelayBatch(container)
 }
 
 export const config = {

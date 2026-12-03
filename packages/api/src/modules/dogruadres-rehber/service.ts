@@ -1,5 +1,6 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
+import { randomBytes } from "node:crypto"
 import { OrgContact, OrgContactAuditEvent, OrgContactAuditOutbox } from "./models"
 import {
   changedContactFields,
@@ -8,6 +9,7 @@ import {
   type ContactValues,
 } from "./validation"
 import { projectRehberAudit, REHBER_SOURCE } from "./audit-envelope"
+import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
 
 export type VerifiedContactMutation = {
   organizationId: string
@@ -309,5 +311,122 @@ export default class RehberModuleService extends RehberBaseService {
       notes: row.notes ?? null,
       status: row.status,
     }
+  }
+
+  private auditDeliveryManager_(context: Context): {
+    execute(sql: string, params?: unknown[]): Promise<any[]>
+  } {
+    if (!context.transactionManager) throw new Error("REHBER_DELIVERY_TRANSACTION_REQUIRED")
+    return context.transactionManager as unknown as {
+      execute(sql: string, params?: unknown[]): Promise<any[]>
+    }
+  }
+
+  @InjectTransactionManager()
+  async claimRehberAuditOutbox(
+    @MedusaContext() context: Context = {}
+  ): Promise<OutboxClaim | null> {
+    const manager = this.auditDeliveryManager_(context)
+    const token = randomBytes(16).toString("hex")
+    const rows = await manager.execute(
+      `WITH candidate AS (
+         SELECT "id", "attempt_count" AS "previous_attempt"
+         FROM "da_org_contact_audit_outbox"
+         WHERE "status" = 'pending'
+           AND "deleted_at" IS NULL
+           AND ("next_attempt_at" IS NULL OR "next_attempt_at" <= now())
+           AND ("lease_expires_at" IS NULL OR "lease_expires_at" <= now())
+         ORDER BY "created_at" ASC, "id" ASC
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE "da_org_contact_audit_outbox" o
+       SET "attempt_count" = LEAST(o."attempt_count" + 1, 5),
+           "lease_token" = ?,
+           "lease_expires_at" = now() + interval '60 seconds',
+           "updated_at" = now()
+       FROM candidate c
+       WHERE o."id" = c."id"
+       RETURNING o."id", o."attempt_count", c."previous_attempt"`,
+      [token]
+    )
+    if (!rows?.length) return null
+    const attempt = Number(rows[0].attempt_count)
+    const previousAttempt = Number(rows[0].previous_attempt)
+    return {
+      id: String(rows[0].id),
+      leaseToken: token,
+      attempt,
+      reconcileOnly: previousAttempt >= 5,
+    }
+  }
+
+  @InjectTransactionManager()
+  async readClaimedRehberAudit(
+    claim: OutboxClaim,
+    @MedusaContext() context: Context = {}
+  ): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }> {
+    const manager = this.auditDeliveryManager_(context)
+    const rows = await manager.execute(
+      `SELECT o."source_audit_event_id", e.*
+       FROM "da_org_contact_audit_outbox" o
+       LEFT JOIN "da_org_contact_audit_event" e ON e."id" = o."source_audit_event_id"
+       WHERE o."id" = ? AND o."status" = 'pending' AND o."lease_token" = ? AND o."lease_expires_at" > now()`,
+      [claim.id, claim.leaseToken]
+    )
+    if (!rows?.length) return { state: "lost" }
+    const row = rows[0]
+    if (!row.id || row.deleted_at != null) return { state: "invalid" }
+    return { state: "valid", event: row }
+  }
+
+  @InjectTransactionManager()
+  async acknowledgeRehberAudit(
+    claim: OutboxClaim,
+    @MedusaContext() context: Context = {}
+  ): Promise<boolean> {
+    const manager = this.auditDeliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_org_contact_audit_outbox"
+       SET "status" = 'delivered', "delivered_at" = now(), "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = NULL, "last_error_code" = NULL, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [claim.id, claim.leaseToken]
+    )
+    return Boolean(rows?.length)
+  }
+
+  @InjectTransactionManager()
+  async deferRehberAudit(
+    claim: OutboxClaim,
+    code: DeliveryErrorCode,
+    @MedusaContext() context: Context = {}
+  ): Promise<boolean> {
+    const manager = this.auditDeliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_org_contact_audit_outbox"
+       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + interval '30 seconds', "last_error_code" = ?, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [code, claim.id, claim.leaseToken]
+    )
+    return Boolean(rows?.length)
+  }
+
+  @InjectTransactionManager()
+  async quarantineRehberAudit(
+    claim: OutboxClaim,
+    code: DeliveryErrorCode,
+    @MedusaContext() context: Context = {}
+  ): Promise<boolean> {
+    const manager = this.auditDeliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_org_contact_audit_outbox"
+       SET "status" = 'quarantined', "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = NULL, "last_error_code" = ?, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [code, claim.id, claim.leaseToken]
+    )
+    return Boolean(rows?.length)
   }
 }

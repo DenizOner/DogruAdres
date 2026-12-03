@@ -43,6 +43,13 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
       execute(sql: string, params: unknown[]): Promise<unknown>
     }
 
+    // Acquire deterministic transaction-scoped advisory locks on both product keys
+    // so concurrent A->B and B->C / B->A requests serialize even when 0 rows exist yet.
+    const lockKeys = [source_product_id, canonical_product_id].sort()
+    for (const key of lockKeys) {
+      await manager.execute(`SELECT pg_advisory_xact_lock(hashtext(?))`, [key])
+    }
+
     // Lock any active mappings referencing either product to prevent concurrent cycle/chain races.
     await manager.execute(
       `SELECT id FROM da_canonical_product_mapping
