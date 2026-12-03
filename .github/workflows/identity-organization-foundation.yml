@@ -460,40 +460,6 @@ jobs:
         working-directory: packages/api
         run: node --check integration-tests/http/dogruadres-foundation.native.test.mjs
 
-      - name: One-time isolated combined ingress acceptance
-        if: ${{ success() && steps.install.outcome == 'success' }}
-        env:
-          JOINT_HEAD: b5fc67535dcec3fd4b9460db99840e0dab3030b1
-          JOINT_BASE: f4f2029618f3a864d42a87e63cd1acde9cc20494
-        shell: bash
-        run: |
-          set -euo pipefail
-          git diff --quiet
-          git diff --cached --quiet
-          git fetch --no-tags --depth=1 origin "$JOINT_BASE" "$JOINT_HEAD"
-          test "$(git rev-parse "$JOINT_HEAD")" = "$JOINT_HEAD"
-          test "$(git rev-parse "$JOINT_BASE")" = "$JOINT_BASE"
-          patch="$RUNNER_TEMP/da-joint-ingress.patch"
-          git diff --binary --full-index "$JOINT_BASE" "$JOINT_HEAD" > "$patch"
-          git apply --check --index "$patch"
-          original_tree="$(git write-tree)"
-          git apply --index "$patch"
-          trap 'git apply --reverse --index "$patch"; test "$(git write-tree)" = "$original_tree"' EXIT
-          echo "Original tree: $original_tree"
-          echo "Other source: $JOINT_HEAD base: $JOINT_BASE"
-          echo "Combined tree: $(git write-tree)"
-          test "$(git diff --cached --name-only | wc -l)" -eq 47
-          (
-            cd packages/api
-            node --test integration-tests/session-vertical/frontdoor.unit.test.mjs
-            TEST_TYPE=unit bun run jest --runInBand --forceExit --runTestsByPath src/api/personal/__tests__/ingress.unit.spec.ts
-          )
-          git apply --reverse --index "$patch"
-          trap - EXIT
-          test "$(git write-tree)" = "$original_tree"
-          git diff --quiet
-          git diff --cached --quiet
-          echo 'Combined ingress acceptance passed and original runner tree restored.'
       # Reuse executed suites. The summary identifies evidence candidates, NOT full ASVS compliance.
       # An unsuccessful/skipped step remains visible; this step never overrides a failed job.
       - name: Publish ASVS 5.0 existing-test evidence index (no extra scans)
