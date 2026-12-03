@@ -1,0 +1,190 @@
+// Kişisel konsol istemci betiği: vehicles.ts
+export const scriptVehicles: string = `  let vehicleRequest=0,vehicleItems=[],vehicleOrgRole='',editingVehicleId='',detailVehicleId='',vehicleSubmitting=false;
+  const P1_RE=/^[A-Za-z0-9 \\u00a0-]*$/,C1_RE=/^[A-Za-z0-9./-]*$/,AUX_RE=/[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}\\u034f\\u115f\\u1160\\u17b4\\u17b5\\u3164\\ufe00-\\ufe0f\\uffa0\\u{e0100}-\\u{e01ef}]/u;
+  function platePreviewKey(v){
+    if(!v||[...v].length>64||!P1_RE.test(v))return '';
+    return v.replace(/[ \\u00a0-]/g,'').toUpperCase();
+  }
+  function vinPreviewKey(v){
+    if(!v||[...v].length>128)return '';
+    const t=v.replace(/^ +| +$/g,'');
+    return t&&C1_RE.test(t)?t.toUpperCase():'';
+  }
+  function updateVehiclePreviews(){
+    const pk=platePreviewKey(el('company-vehicle-plate').value||'');
+    const pp=el('company-vehicle-plate-preview');
+    pp.hidden=!pk;pp.textContent=pk?'Normalize plaka anahtarı: '+pk:'';
+    const vk=vinPreviewKey(el('company-vehicle-vin').value||'');
+    const vp=el('company-vehicle-vin-preview');
+    vp.hidden=!vk;vp.textContent=vk?'Normalize şasi anahtarı: '+vk:'';
+  }
+  function closeVehicleDetail(){
+    detailVehicleId='';
+    el('company-vehicle-detail-card').hidden=true;
+    el('company-vehicle-detail-fields').replaceChildren();
+  }
+  function closeVehicleForm(){
+    editingVehicleId='';
+    const f=el('company-vehicle-form');
+    f.hidden=true;
+    if(typeof f.reset==='function')f.reset();
+    el('company-vehicle-form-error').textContent='';
+    updateVehiclePreviews();
+  }
+  function clearCompanyVehicles(){
+    ++vehicleRequest;vehicleItems=[];vehicleOrgRole='';vehicleSubmitting=false;
+    el('company-vehicles-search').value='';
+    el('company-vehicles-status').textContent='';
+    el('company-vehicles-list').replaceChildren();
+    closeVehicleDetail();
+    closeVehicleForm();
+  }
+  function openVehicleDetail(v){
+    closeVehicleForm();
+    detailVehicleId=v.id;
+    const dl=el('company-vehicle-detail-fields');dl.replaceChildren();
+    const pairs=[
+      ['Plaka',v.plate||'—'],['Normalize Plaka',v.plate_key||'—'],
+      ['Şasi No / VIN',v.vin||'—'],['Normalize VIN',v.vin_key||'—'],
+      ['Marka',v.make||'—'],['Model',v.model||'—'],
+      ['Model Yılı',v.model_year!=null?String(v.model_year):'—'],['Etiket / Not',v.label||'—'],
+      ['Kayıt Tarihi',v.created_at?new Date(v.created_at).toLocaleString('tr-TR'):'—']
+    ];
+    for(const [k,val] of pairs){
+      const wrap=document.createElement('div');
+      const dt=document.createElement('dt');dt.style.fontWeight='600';dt.style.fontSize='.8rem';dt.textContent=k;
+      const dd=document.createElement('dd');dd.style.margin='0';dd.textContent=val;
+      wrap.append(dt,dd);dl.append(wrap);
+    }
+    const delBtn=el('company-vehicle-detail-delete');
+    delBtn.hidden=!(vehicleOrgRole==='owner'||vehicleOrgRole==='admin');
+    el('company-vehicle-detail-card').hidden=false;
+    el('company-vehicle-detail-edit').onclick=()=>openVehicleForm(v);
+    delBtn.onclick=()=>void archiveCompanyVehicle(v);
+  }
+  function openVehicleForm(v){
+    closeVehicleDetail();
+    editingVehicleId=v?v.id:'';
+    el('company-vehicle-form-title').textContent=v?'Aracı Düzenle':'Yeni Araç Ekle';
+    el('company-vehicle-form-error').textContent='';
+    el('company-vehicle-plate').value=v&&v.plate?v.plate:'';
+    el('company-vehicle-vin').value=v&&v.vin?v.vin:'';
+    el('company-vehicle-make').value=v&&v.make?v.make:'';
+    el('company-vehicle-model').value=v&&v.model?v.model:'';
+    el('company-vehicle-year').value=v&&v.model_year!=null?String(v.model_year):'';
+    el('company-vehicle-label').value=v&&v.label?v.label:'';
+    updateVehiclePreviews();
+    el('company-vehicle-form').hidden=false;
+    el('company-vehicle-plate').focus();
+  }
+  function renderCompanyVehicles(){
+    const list=el('company-vehicles-list');list.replaceChildren();
+    const rawQ=el('company-vehicles-search').value||'';
+    const q=rawQ.trim().toLowerCase();
+    const pq=P1_RE.test(rawQ)?rawQ.replace(/[ \\u00a0-]/g,'').toUpperCase():'';
+    const filtered=vehicleItems.filter(v=>{
+      if(!q&&!pq)return true;
+      return (q&&v.plate&&v.plate.toLowerCase().includes(q))||(pq&&v.plate_key&&v.plate_key.includes(pq))||
+        (q&&v.vin&&v.vin.toLowerCase().includes(q))||(q&&v.vin_key&&v.vin_key.toLowerCase().includes(q))||
+        (q&&v.make&&v.make.toLowerCase().includes(q))||(q&&v.model&&v.model.toLowerCase().includes(q))||
+        (q&&v.label&&v.label.toLowerCase().includes(q))||(q&&v.model_year&&String(v.model_year).includes(q));
+    });
+    if(!filtered.length){
+      const empty=document.createElement('li');empty.textContent=vehicleItems.length?'Aramaya uygun araç bulunamadı.':'Henüz kayıtlı şirket aracı yok.';
+      list.append(empty);return;
+    }
+    const canDel=vehicleOrgRole==='owner'||vehicleOrgRole==='admin';
+    for(const v of filtered){
+      const li=document.createElement('li');
+      const row=document.createElement('div');
+      const title=document.createElement('strong');
+      title.textContent=(v.plate||v.vin||v.id)+(v.make||v.model?' — '+[v.make,v.model,v.model_year].filter(Boolean).join(' '):'');
+      const btns=document.createElement('div');btns.className='da-action-row';
+      const det=document.createElement('button');det.type='button';det.textContent='Detay';det.onclick=()=>openVehicleDetail(v);
+      const edt=document.createElement('button');edt.type='button';edt.textContent='Düzenle';edt.onclick=()=>openVehicleForm(v);
+      btns.append(det,edt);
+      if(canDel){
+        const del=document.createElement('button');del.type='button';del.textContent='Arşivle';
+        del.onclick=()=>void archiveCompanyVehicle(v);
+        btns.append(del);
+      }
+      row.append(title,btns);li.append(row);
+      if(v.label){const note=document.createElement('span');note.className='da-hint';note.textContent=v.label;li.append(note);}
+      list.append(li);
+    }
+  }
+  async function loadCompanyVehicles(orgId,orgReq,role){
+    vehicleOrgRole=role||'';
+    const req=++vehicleRequest,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0);
+    el('company-vehicles-status').textContent='Araçlar yükleniyor…';
+    try{
+      const data=await api('/organization/vehicles?organization='+encodeURIComponent(orgId));
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==organizationRequest||currentOrg!==orgId||req!==vehicleRequest)return;
+      vehicleItems=Array.isArray(data.vehicles)?data.vehicles:[];
+      el('company-vehicles-status').textContent='Toplam '+vehicleItems.length+' araç kayıtlı.';
+      renderCompanyVehicles();
+    }catch(e){
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==organizationRequest||currentOrg!==orgId||req!==vehicleRequest)return;
+      vehicleItems=[];el('company-vehicles-list').replaceChildren();
+      el('company-vehicles-status').textContent=e&&e.httpStatus===403?'Bu kuruluşun araçlarını görme yetkiniz yok.':'Araç listesi yüklenemedi.';
+    }
+  }
+  async function archiveCompanyVehicle(v){
+    if(vehicleSubmitting||!currentOrg)return;
+    const targetOrg=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0);
+    vehicleSubmitting=true;el('company-vehicles-status').textContent='Araç arşivleniyor…';
+    try{
+      await api('/organization/vehicles?organization='+encodeURIComponent(targetOrg)+'&vehicle_id='+encodeURIComponent(v.id),{method:'DELETE'});
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||currentOrg!==targetOrg)return;
+      closeVehicleDetail();
+      el('company-vehicles-status').textContent='Araç arşivlendi.';
+      await loadCompanyVehicles(targetOrg,organizationRequest,vehicleOrgRole);
+    }catch(e){
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||currentOrg!==targetOrg)return;
+      el('company-vehicles-status').textContent=e&&e.httpStatus===403?'Arşivleme yetkisi yalnızca Owner/Admin içindir.':'Araç arşivlenemedi.';
+    }finally{vehicleSubmitting=false;}
+  }
+  el('company-vehicles-search').oninput=()=>renderCompanyVehicles();
+  el('company-vehicles-create-open').onclick=()=>openVehicleForm(null);
+  el('company-vehicles-refresh').onclick=()=>{if(currentOrg)void loadCompanyVehicles(currentOrg,organizationRequest,vehicleOrgRole);};
+  el('company-vehicle-detail-close').onclick=()=>closeVehicleDetail();
+  el('company-vehicle-cancel').onclick=()=>closeVehicleForm();
+  el('company-vehicle-plate').oninput=()=>updateVehiclePreviews();
+  el('company-vehicle-vin').oninput=()=>updateVehiclePreviews();
+  el('company-vehicle-form').onsubmit=async ev=>{
+    ev.preventDefault();
+    if(vehicleSubmitting||!currentOrg)return;
+    const targetOrg=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),errEl=el('company-vehicle-form-error');
+    errEl.textContent='';
+    const rawPlate=el('company-vehicle-plate').value||'',rawVin=el('company-vehicle-vin').value||'';
+    const rawMake=el('company-vehicle-make').value||'',rawModel=el('company-vehicle-model').value||'',rawLabel=el('company-vehicle-label').value||'';
+    const rawYear=(el('company-vehicle-year').value||'').trim();
+    if(rawPlate&&([...rawPlate].length>64||!P1_RE.test(rawPlate))){errEl.textContent='Plaka yalnızca İngilizce harf (A-Z), rakam, boşluk ve tire içerebilir.';return;}
+    const outerVin=rawVin.replace(/^ +| +$/g,'');
+    if(rawVin&&([...rawVin].length>128||(outerVin&&!C1_RE.test(outerVin)))){errEl.textContent='Şasi no yalnızca İngilizce harf (A-Z), rakam, ., / ve - içerebilir.';return;}
+    const pk=platePreviewKey(rawPlate),vk=vinPreviewKey(rawVin);
+    if(!pk&&!vk){errEl.textContent='En az bir geçerli Plaka veya Şasi No girilmelidir.';return;}
+    for(const [val,lbl] of [[rawMake,'Marka'],[rawModel,'Model'],[rawLabel,'Etiket']]){
+      if(val&&([...val].length>100||AUX_RE.test(val))){errEl.textContent=lbl+' geçersiz karakter içeriyor veya 100 karakteri aşıyor.';return;}
+    }
+    if(rawYear){const yn=/^\\d{4}$/.test(rawYear)?Number(rawYear):NaN;if(!Number.isInteger(yn)||yn<1886||yn>2100){errEl.textContent='Model yılı 1886–2100 arası 4 haneli tam sayı olmalıdır.';return;}}
+    const payload={},isEdit=!!editingVehicleId;
+    if(rawPlate!=='')payload.plate=rawPlate;else if(isEdit)payload.plate=null;
+    if(rawVin!=='')payload.vin=rawVin;else if(isEdit)payload.vin=null;
+    if(rawMake!=='')payload.make=rawMake;else if(isEdit)payload.make=null;
+    if(rawModel!=='')payload.model=rawModel;else if(isEdit)payload.model=null;
+    if(rawLabel!=='')payload.label=rawLabel;else if(isEdit)payload.label=null;
+    if(rawYear)payload.model_year=Number(rawYear);else if(isEdit)payload.model_year=null;
+    vehicleSubmitting=true;
+    try{
+      const url=isEdit?'/organization/vehicles?organization='+encodeURIComponent(targetOrg)+'&vehicle_id='+encodeURIComponent(editingVehicleId):'/organization/vehicles?organization='+encodeURIComponent(targetOrg);
+      await api(url,{method:isEdit?'PATCH':'POST',body:JSON.stringify(payload)});
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||currentOrg!==targetOrg)return;
+      closeVehicleForm();
+      el('company-vehicles-status').textContent=isEdit?'Araç güncellendi.':'Araç eklendi.';
+      await loadCompanyVehicles(targetOrg,organizationRequest,vehicleOrgRole);
+    }catch(e){
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||currentOrg!==targetOrg)return;
+      errEl.textContent=e&&e.httpStatus===409?'Bu plaka veya şasi no bu kuruluşta zaten kayıtlı.':(e&&e.message)||'Araç kaydedilemedi.';
+    }finally{vehicleSubmitting=false;}
+  };`;

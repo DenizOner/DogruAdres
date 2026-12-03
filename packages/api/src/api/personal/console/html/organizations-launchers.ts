@@ -172,7 +172,62 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
       <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
       <h2 id="company-vehicles-title" class="da-card-header-title">Araçlar (Şirket Filo Çalışma Alanı)</h2>
     </div>
-    <p class="da-muted-note">Seçili şirketinize ait araç kayıtları kuruluş kapsamındadır; diğer şirketler veya kişisel alan tarafından görülmez.</p>
+    <p class="da-muted-note">Seçili şirketinize ait araç kayıtları kuruluş kapsamındadır; mağazası olmayan yetkili kuruluşlar da dahil olmak üzere tüm yetkili üyeler araç yönetebilir, Owner/Admin arşivleyebilir.</p>
+    <div class="da-action-row" style="margin-bottom:.75rem">
+      <label class="da-label" style="flex:1;min-width:14rem">Araç Ara
+        <input id="company-vehicles-search" type="search" placeholder="Plaka, şasi no, marka, model veya not ara…" aria-label="Kurumsal araçlarda ara">
+      </label>
+      <button type="button" id="company-vehicles-create-open" class="da-btn da-btn-sm">Yeni Araç Ekle</button>
+      <button type="button" id="company-vehicles-refresh" class="da-btn da-btn-sm">Yenile</button>
+    </div>
+    <p id="company-vehicles-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <ul id="company-vehicles-list" class="da-launcher-list" aria-live="polite"></ul>
+
+    <div id="company-vehicle-detail-card" class="da-card da-card-inset" hidden aria-labelledby="company-vehicle-detail-title" style="margin-top:.75rem">
+      <div class="da-card-header">
+        <h3 id="company-vehicle-detail-title" class="da-card-header-title">Araç Detay Kartı</h3>
+      </div>
+      <dl id="company-vehicle-detail-fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.5rem 1rem;margin:.5rem 0"></dl>
+      <div class="da-info-box" style="margin:.75rem 0">
+        <strong>Ekosistem Entegrasyonları:</strong> Sipariş / satın alma geçmişi ve teklif bağlantıları Ürün Sahibi kapsam onayı (#633, #587) beklemektedir.
+      </div>
+      <div class="da-action-row">
+        <button type="button" id="company-vehicle-detail-edit" class="da-btn da-btn-sm">Düzenle</button>
+        <button type="button" id="company-vehicle-detail-delete" class="da-btn da-btn-sm da-btn-danger" hidden>Arşivle</button>
+        <button type="button" id="company-vehicle-detail-close" class="da-btn da-btn-sm">Kapat</button>
+      </div>
+    </div>
+
+    <form id="company-vehicle-form" class="da-form da-card da-card-inset" hidden style="margin-top:.75rem" novalidate>
+      <h3 id="company-vehicle-form-title" class="da-section-subheading">Yeni Araç Ekle</h3>
+      <p id="company-vehicle-form-error" role="alert" aria-live="assertive" class="da-status-text"></p>
+      <label class="da-label">Plaka (ASCII A-Z, rakam, boşluk, tire)
+        <input id="company-vehicle-plate" name="plate" type="text" maxlength="64" placeholder="34 ABC 123">
+      </label>
+      <p id="company-vehicle-plate-preview" class="da-hint" hidden></p>
+      <label class="da-label">Şasi No / VIN (ASCII A-Z, rakam, ., /, -)
+        <input id="company-vehicle-vin" name="vin" type="text" maxlength="128" placeholder="WVWZZZ3CZWE...">
+      </label>
+      <p id="company-vehicle-vin-preview" class="da-hint" hidden></p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(10rem,1fr));gap:.6rem">
+        <label class="da-label">Marka
+          <input id="company-vehicle-make" name="make" type="text" maxlength="100" placeholder="Ford">
+        </label>
+        <label class="da-label">Model
+          <input id="company-vehicle-model" name="model" type="text" maxlength="100" placeholder="Focus">
+        </label>
+        <label class="da-label">Model Yılı (1886–2100)
+          <input id="company-vehicle-year" name="model_year" type="text" inputmode="numeric" maxlength="4" placeholder="2020">
+        </label>
+      </div>
+      <label class="da-label">Müşteri Notu / Etiket
+        <input id="company-vehicle-label" name="label" type="text" maxlength="100" placeholder="Filo #4">
+      </label>
+      <div class="da-action-row">
+        <button type="submit" id="company-vehicle-submit" class="da-btn da-btn-sm">Kaydet</button>
+        <button type="button" id="company-vehicle-cancel" class="da-btn da-btn-sm">İptal</button>
+      </div>
+    </form>
   </section>
 
   <section id="company-contacts-panel" class="da-card" hidden aria-labelledby="company-contacts-title">

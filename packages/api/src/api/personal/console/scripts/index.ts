@@ -7,6 +7,7 @@ import { scriptAudit } from "./audit"
 import { scriptMfa } from "./mfa"
 import { scriptInvitations } from "./invitations"
 import { scriptLaunchers } from "./launchers"
+import { scriptVehicles } from "./vehicles"
 import { scriptOrganizationsSelect } from "./organizations-select"
 import { scriptStores } from "./stores"
 import { scriptBuyer } from "./buyer"
@@ -26,6 +27,7 @@ export const consoleScripts: string = [
   scriptMfa,
   scriptInvitations,
   scriptLaunchers,
+  scriptVehicles,
   scriptOrganizationsSelect,
   scriptStores,
   scriptBuyer,
