@@ -78,7 +78,7 @@ export const scriptInvitations: string = `  async function links(){
       el('pending-invitations-status').textContent='Davetler görüntülenemiyor. Yeniden yükleyin.';
     }
   }
-  el('pending-invitations-refresh').onclick=async()=>{
+  if(el('pending-invitations-refresh'))el('pending-invitations-refresh').onclick=async()=>{
     if(currentOrg)await pendingInvitations(currentOrg,organizationRequest);
   };
   // B20 company launcher is navigation only; server remains the sole authority
@@ -86,8 +86,13 @@ export const scriptInvitations: string = `  async function links(){
   let companyLauncherData=null,companyLauncherRequest=0,companyLauncherBusy=false;
   const companyLauncherTargets={
     organization:{label:'Kuruluş bilgileri',target:'detail'},
+    vehicles:{label:'Kurumsal araçlar',target:'company-vehicles-panel'},
+    memberships:{label:'Üyelik yönetimi',target:'memberships'},
     'store-applications':{label:'Mağaza başvuruları',target:'store-application-panel'},
-    memberships:{label:'Üyelik yönetimi',target:'memberships'}
+    'org-stores':{label:'Mağazalar',target:'org-stores-panel'},
+    'product-drafts':{label:'Ürün taslakları',target:'product-draft-panel'},
+    buyer:{label:'Satın alma',target:'buyer-context-panel'},
+    'audit-timeline':{label:'Denetim zaman çizelgesi',target:'audit-timeline-section'}
   };
 `;
 

@@ -24,10 +24,12 @@ describe("Platform launcher domain contract", () => {
     expect(platformLauncherAvailable(["store.approve"])).toEqual([
       "store-approvals",
       "store-renames",
+      "store-name-transfers",
     ])
+    expect(platformLauncherAvailable(["organization.provision"])).toEqual(["organization-provision"])
     expect(platformLauncherAvailable(["store.closing.manage"])).toEqual(["store-closings"])
     expect(platformLauncherAvailable(["store.closing.review"])).toEqual(["store-closing-reviews"])
-    expect(platformLauncherAvailable(["security.mfa.manage"])).toEqual(["platform-mfa"])
+    expect(platformLauncherAvailable(["security.mfa.manage"])).toEqual(["platform-mfa", "session-policy"])
     expect(platformLauncherAvailable(["platform.smtp.manage"])).toEqual(["platform-smtp"])
     expect(platformLauncherAvailable(["store.application.policy.manage"])).toEqual(["store-policy"])
 
@@ -36,9 +38,11 @@ describe("Platform launcher domain contract", () => {
       "organization-review",
       "store-approvals",
       "store-renames",
+      "store-name-transfers",
       "store-closings",
       "store-closing-reviews",
       "platform-mfa",
+      "session-policy",
       "platform-smtp",
       "store-policy",
     ])
@@ -76,9 +80,11 @@ describe("Platform launcher domain contract", () => {
       app_ids: [
         "platform-smtp",
         "platform-mfa",
+        "session-policy",
         "organization-review",
         "store-approvals",
         "store-renames",
+        "store-name-transfers",
         "store-closings",
         "store-closing-reviews",
         "store-policy",

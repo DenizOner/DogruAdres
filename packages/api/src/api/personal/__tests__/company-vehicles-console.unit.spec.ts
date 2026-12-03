@@ -1,14 +1,17 @@
 import vm from "node:vm"
-import { consoleHtml } from "../console/html"
-import { consoleScripts, scriptApiClient, scriptVehicles } from "../console/scripts"
+import { organizationConsoleHtml, personalConsoleHtml, platformConsoleHtml } from "../console/html"
+import { organizationConsoleScripts, scriptApiClient, scriptVehicles } from "../console/scripts"
 
-describe("Personal Console — Company Vehicles Panel & Detail Card (#631)", () => {
-  it("renders interactive vehicle panel, detail card, and form elements in consoleHtml", () => {
-    expect(consoleHtml).toContain('id="company-vehicles-panel"')
-    expect(consoleHtml).toContain('id="company-vehicles-search"')
-    expect(consoleHtml).toContain('id="company-vehicles-list"')
-    expect(consoleHtml).toContain('id="company-vehicle-detail-card"')
-    expect(consoleHtml).toContain('id="company-vehicle-form"')
+describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #482)", () => {
+  it("renders vehicle panel ONLY in organizationConsoleHtml, never in personal or platform", () => {
+    expect(organizationConsoleHtml).toContain('id="company-vehicles-panel"')
+    expect(organizationConsoleHtml).toContain('id="company-vehicles-search"')
+    expect(organizationConsoleHtml).toContain('id="company-vehicles-list"')
+    expect(organizationConsoleHtml).toContain('id="company-vehicle-detail-card"')
+    expect(organizationConsoleHtml).toContain('id="company-vehicle-form"')
+    expect(organizationConsoleScripts).toContain("loadCompanyVehicles")
+    expect(personalConsoleHtml).not.toContain('id="company-vehicles-panel"')
+    expect(platformConsoleHtml).not.toContain('id="company-vehicles-panel"')
   })
 
   it("loads org vehicles, enforces role-based archive visibility, and clears state on org switch", async () => {

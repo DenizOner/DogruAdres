@@ -3,7 +3,15 @@
  * Organization functions. Never grant an actor, Store, Buyer or staff privilege.
  * Historic Person-only 'storefront'/'vendor' choices are deliberately ignored.
  */
-export type CompanyLauncherId = "organization" | "store-applications" | "memberships"
+export type CompanyLauncherId =
+  | "organization"
+  | "vehicles"
+  | "memberships"
+  | "store-applications"
+  | "org-stores"
+  | "product-drafts"
+  | "buyer"
+  | "audit-timeline"
 
 export class CompanyLauncherInvalid extends Error {
   constructor() { super("Invalid company launcher preference"); this.name = "CompanyLauncherInvalid" }
@@ -12,8 +20,24 @@ export class CompanyLauncherConflict extends Error {
   constructor() { super("Company launcher changed; reload before saving"); this.name = "CompanyLauncherConflict" }
 }
 
-const BASE: readonly CompanyLauncherId[] = ["organization"]
-const OWNER: readonly CompanyLauncherId[] = ["organization", "store-applications", "memberships"]
+const BASE: readonly CompanyLauncherId[] = [
+  "organization",
+  "vehicles",
+  "store-applications",
+  "org-stores",
+  "product-drafts",
+  "buyer",
+]
+const OWNER: readonly CompanyLauncherId[] = [
+  "organization",
+  "vehicles",
+  "memberships",
+  "store-applications",
+  "org-stores",
+  "product-drafts",
+  "buyer",
+  "audit-timeline",
+]
 export function companyLauncherAvailable(role: string): CompanyLauncherId[] {
   // The current, unrevoked protected-Owner role has already been established
   // using Foundation membership and protected-owner ACL, not caller input.
