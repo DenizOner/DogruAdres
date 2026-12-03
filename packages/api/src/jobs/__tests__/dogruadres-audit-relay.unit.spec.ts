@@ -1,10 +1,11 @@
-import dogruadresAuditRelayJob, { config, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch } from "../dogruadres-audit-relay"
-import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow } from "../../workflows/dogruadres-audit-relay"
+import dogruadresAuditRelayJob, { config, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch } from "../dogruadres-audit-relay"
+import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow } from "../../workflows/dogruadres-audit-relay"
 
 jest.mock("../../workflows/dogruadres-audit-relay", () => ({
   relayFoundationAuditWorkflow: jest.fn(),
   relayVehicleAuditWorkflow: jest.fn(),
   relayRehberAuditWorkflow: jest.fn(),
+  relayInventoryAuditWorkflow: jest.fn(),
 }))
 
 describe("dogruadres-audit-relay scheduled job", () => {
@@ -64,15 +65,32 @@ describe("dogruadres-audit-relay scheduled job", () => {
     const runSpy = jest.fn().mockResolvedValue({ result: "idle" })
     const vehicleRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
     const rehberRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
+    const inventoryRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
     ;(relayFoundationAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: runSpy })
     ;(relayVehicleAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: vehicleRunSpy })
     ;(relayRehberAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: rehberRunSpy })
+    ;(relayInventoryAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: inventoryRunSpy })
 
     const fakeContainer = {} as any
     await dogruadresAuditRelayJob(fakeContainer)
     expect(runSpy).toHaveBeenCalled()
     expect(vehicleRunSpy).toHaveBeenCalled()
     expect(rehberRunSpy).toHaveBeenCalled()
+    expect(inventoryRunSpy).toHaveBeenCalled()
+  })
+
+  it("runInventoryAuditRelayBatch relays inventory items and stops when idle", async () => {
+    let callCount = 0
+    const invRunSpy = jest.fn().mockImplementation(async () => {
+      callCount++
+      return callCount <= 2 ? { result: "delivered" } : { result: "idle" }
+    })
+    ;(relayInventoryAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: invRunSpy })
+
+    const outcome = await runInventoryAuditRelayBatch({} as any, 10)
+    expect(invRunSpy).toHaveBeenCalledTimes(3)
+    expect(outcome.delivered).toBe(2)
+    expect(outcome.idle).toBe(true)
   })
 
   it("runRehberAuditRelayBatch relays rehber items and stops when idle", async () => {
