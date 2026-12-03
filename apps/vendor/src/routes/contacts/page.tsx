@@ -89,6 +89,47 @@ export default function ContactsPage() {
   const [statusMessage, setStatusMessage] = useState("")
   const activeOrgFetchRef = useRef<string>("")
   const abortControllerRef = useRef<AbortController | null>(null)
+  const modalRef = useRef<HTMLDivElement | null>(null)
+  const firstInputRef = useRef<HTMLInputElement | null>(null)
+  const triggerRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (modalMode !== "none") {
+      triggerRef.current = document.activeElement as HTMLElement | null
+      const timer = setTimeout(() => {
+        firstInputRef.current?.focus()
+      }, 20)
+      return () => clearTimeout(timer)
+    } else if (triggerRef.current) {
+      triggerRef.current.focus()
+      triggerRef.current = null
+    }
+  }, [modalMode])
+
+  const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault()
+      setModalMode("none")
+      return
+    }
+    if (e.key === "Tab" && modalRef.current) {
+      const focusable = Array.from(
+        modalRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      )
+      if (focusable.length === 0) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+  }
 
   useEffect(() => {
     fetch("/personal/session", { credentials: "include", headers: { Accept: "application/json" } })
@@ -441,9 +482,11 @@ export default function ContactsPage() {
 
       {modalMode !== "none" && (
         <div
+          ref={modalRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="contact-modal-title"
+          onKeyDown={handleDialogKeyDown}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
           <Container className="w-full max-w-lg p-6">
@@ -454,6 +497,7 @@ export default function ContactsPage() {
               <div>
                 <Label htmlFor="contact-display-name">Görünen Ad / Ünvan *</Label>
                 <Input
+                  ref={firstInputRef}
                   id="contact-display-name"
                   required
                   value={form.display_name}

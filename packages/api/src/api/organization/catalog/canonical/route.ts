@@ -188,6 +188,37 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       }
     }
 
+    // Revalidate Buyer Organization scope, Store trading/pause state, and
+    // Store-Buyer block status at response boundary (fail-closed consistency guard).
+    const liveBuyer = await svc.personalBuyerOrganization(token, organizationId)
+    if (
+      !liveBuyer ||
+      liveBuyer.person_id !== buyer.person_id ||
+      liveBuyer.organization_id !== organizationId
+    ) {
+      return denied()
+    }
+    const checkedSellers = new Set<string>()
+    for (const offer of offers) {
+      if (checkedSellers.has(offer.seller_id)) continue
+      checkedSellers.add(offer.seller_id)
+      const [nativeSeller] = await sellerSvc.listSellers({ id: offer.seller_id }, { take: 2 })
+      if (
+        !nativeSeller ||
+        nativeSeller.id !== offer.seller_id ||
+        !nativeSellerTradingAt(nativeSeller) ||
+        !(await svc.storeOwnerPauseAcceptingOrders([offer.seller_id]))
+      ) {
+        return denied()
+      }
+      const freshBlock = await svc
+        .personalStoreBuyerBlockDecision(token, organizationId, [offer.seller_id])
+        .catch(() => null)
+      if (freshBlock?.ownership_verified !== true || freshBlock.blocked !== false) {
+        return denied()
+      }
+    }
+
     return res.status(200).json({
       organization_id: organizationId,
       canonical_product: {

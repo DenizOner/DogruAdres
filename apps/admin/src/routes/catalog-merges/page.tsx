@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import {
   Alert,
   Badge,
@@ -54,6 +54,47 @@ export default function CatalogMergesPage() {
 
   const [unmergeTarget, setUnmergeTarget] = useState<MappingItem | null>(null)
   const [unmergeReason, setUnmergeReason] = useState("")
+  const unmergeModalRef = useRef<HTMLDivElement | null>(null)
+  const unmergeReasonRef = useRef<HTMLTextAreaElement | null>(null)
+  const unmergeTriggerRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    if (unmergeTarget) {
+      unmergeTriggerRef.current = document.activeElement as HTMLElement | null
+      const timer = setTimeout(() => {
+        unmergeReasonRef.current?.focus()
+      }, 20)
+      return () => clearTimeout(timer)
+    } else if (unmergeTriggerRef.current) {
+      unmergeTriggerRef.current.focus()
+      unmergeTriggerRef.current = null
+    }
+  }, [unmergeTarget])
+
+  const handleUnmergeDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault()
+      setUnmergeTarget(null)
+      return
+    }
+    if (e.key === "Tab" && unmergeModalRef.current) {
+      const focusable = Array.from(
+        unmergeModalRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      )
+      if (focusable.length === 0) return
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault()
+        last.focus()
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+  }
 
   const loadData = useCallback(async () => {
     setLoading(true)
@@ -284,9 +325,11 @@ export default function CatalogMergesPage() {
 
       {unmergeTarget && (
         <div
+          ref={unmergeModalRef}
           role="dialog"
           aria-modal="true"
           aria-labelledby="unmerge-modal-title"
+          onKeyDown={handleUnmergeDialogKeyDown}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
         >
           <Container className="w-full max-w-md p-6">
@@ -297,6 +340,7 @@ export default function CatalogMergesPage() {
               <div>
                 <Label htmlFor="unmerge-reason">Ayırma Gerekçesi *</Label>
                 <Textarea
+                  ref={unmergeReasonRef}
                   id="unmerge-reason"
                   required
                   value={unmergeReason}
