@@ -6,7 +6,7 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened]
     paths:
-      - ".github/workflows/da-baris-377-returns-buyerorg-focused.yml"
+      - ".github/workflows/returns-buyerorg-focused.yml"
       - "packages/api/src/api/personal/return-requests/**"
       - "packages/api/src/api/personal/security.ts"
 
@@ -61,7 +61,7 @@ jobs:
               "packages/api/src/api/personal/security.ts" | \
               "packages/api/src/api/personal/return-requests/route.ts" | \
               "packages/api/src/api/personal/return-requests/__tests__/return-requests.unit.spec.ts" | \
-              ".github/workflows/da-baris-377-returns-buyerorg-focused.yml") ;;
+              ".github/workflows/returns-buyerorg-focused.yml") ;;
               *) echo "FAIL: unauthorized #377 r12 path: $changed_path"; exit 1 ;;
             esac
           done <<< "$changed"
