@@ -109,9 +109,9 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   if(el('audit-timeline-refresh'))el('audit-timeline-refresh').onclick=async()=>{timelineCursor=null;await loadTimeline(currentOrg);};
   if(el('audit-timeline-next'))el('audit-timeline-next').onclick=async()=>{if(timelineCursor&&currentOrg)await loadTimeline(currentOrg,timelineCursor,true);};
   if(el('select-org'))el('select-org').onsubmit=async e=>{e.preventDefault();if(typeof selectOrg==='function')await selectOrg(new FormData(e.target).get('organization'))};
-  if(el('session-lock'))el('session-lock').onclick=lockCurrentSession;
-  if(el('logout'))el('logout').onclick=()=>logout(false);
-  if(el('logout-all'))el('logout-all').onclick=()=>logout(true);
+  if(typeof lockCurrentSession==='function'&&el('session-lock'))el('session-lock').onclick=lockCurrentSession;
+  if(typeof logout==='function'&&el('logout'))el('logout').onclick=()=>logout(false);
+  if(typeof logout==='function'&&el('logout-all'))el('logout-all').onclick=()=>logout(true);
   async function load(){if(document.hidden){concealPrivateView(true);return}const epoch=++viewEpoch;if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();try{setHidden('smtp-platform',true);smtpSettings=null;const me=await api('session');if(platformMailLinkPreservedPerson&&
        platformMailLinkPreservedPerson!==me.person_id&&typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink();
     if(currentPersonId&&currentPersonId!==me.person_id){concealPrivateView();setHidden('login',false);status('Oturum kimliği değişti. Erişimi yeniden doğrulayın.');return}csrf=me.csrf_token;currentPersonId=me.person_id;if(typeof me.idle_timeout_seconds==='number'&&me.idle_timeout_seconds>=300)idleTimeoutSeconds=me.idle_timeout_seconds;setText('person','Person: '+me.person_id);const emailStatus=me.email_verification==='verified'?'E-posta: Native doğrulama kaydı mevcut.':me.email_verification==='not_verified'?'E-posta: Doğrulanmış kayıt bulunamadı.':'E-posta: Doğrulama durumu şu anda okunamıyor.';setText('verification-email',emailStatus);setText('personal-badge-email',emailStatus);

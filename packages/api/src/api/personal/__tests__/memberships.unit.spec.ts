@@ -433,8 +433,8 @@ describe("personal memberships route", () => {
     })
 
     it("preserves HTTP status from the shipped api helper for safe UI classification", async () => {
-      const source = renderPersonalConsole("${nonce}")
-      const apiSource = source.slice(source.indexOf("  async function api("), source.indexOf("  let recoveryCodes=[]"))
+      const source = renderOrganizationConsole("${nonce}")
+      const apiSource = source.slice(source.indexOf("  async function api("), source.indexOf("  function clearNotifications()"))
       for (const httpStatus of [401, 403, 404, 503]) {
         const context = createContext({ viewEpoch: 0, csrf: "synthetic", fetch: async () => ({ ok: false, status: httpStatus, json: async () => ({ message: "private diagnostic" }) }) })
         runInContext(apiSource, context)

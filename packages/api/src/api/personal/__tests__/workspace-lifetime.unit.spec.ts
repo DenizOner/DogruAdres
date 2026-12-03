@@ -2,11 +2,11 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
 import { trustedInlineScripts } from './trusted-inline-scripts'
-import { renderOrganizationConsole } from '../console-view'
+import { renderPersonalConsole, renderOrganizationConsole } from '../console-view'
 
 // Execute the shipped browser script; scheduling is controlled, not authorization.
-function harness(interactiveFollowDom=false) {
-  const source = renderOrganizationConsole('${nonce}')
+function harness(interactiveFollowDom=false, mode:'personal'|'organization'='organization') {
+  const source = mode === 'personal' ? renderPersonalConsole('${nonce}') : renderOrganizationConsole('${nonce}')
   const nodes=new Map<string,any>(),listeners=new Map<string,Function>(),pending:any[]=[]
   const el=(id:string)=>{
     if(!nodes.has(id))nodes.set(id,{textContent:'',value:'',hidden:id==='workspace',children:[],elements:{method:{},mobile_phone:{value:''}},setAttribute(){},focus(){},replaceChildren(){this.textContent='';this.children=[]},append(x:any){this.children.push(x)},querySelectorAll(){return []},reset(){},querySelector(){return {disabled:false}}})
@@ -16,7 +16,7 @@ function harness(interactiveFollowDom=false) {
     ({textContent:'',dataset:{},disabled:false,children:[] as any[],
       setAttribute(){},append(...items:any[]){this.children.push(...items)},remove(){}}):
     ({textContent:''}),addEventListener:(n:string,f:Function)=>listeners.set(n,f)}
-  const context=createContext({document,window:{addEventListener:(n:string,f:Function)=>listeners.set(n,f)},location:new URL('https://app.example.invalid/organization'),URL,history:{replaceState(){}},URLSearchParams,setInterval:(f:Function)=>listeners.set('poll',f),fetch:(path:string,options:any)=>new Promise(resolve=>pending.push({path,options,resolve}))})
+  const context=createContext({document,window:{addEventListener:(n:string,f:Function)=>listeners.set(n,f)},location:new URL('https://app.example.invalid/' + mode),URL,history:{replaceState(){}},URLSearchParams,setInterval:(f:Function)=>listeners.set('poll',f),fetch:(path:string,options:any)=>new Promise(resolve=>pending.push({path,options,resolve}))})
   const scripts=trustedInlineScripts(source)
   // Execute the early token capture too; workspace lifetime keeps its original assertions.
   // The retired Person-only launcher no longer adds server-side URL placeholders.
@@ -752,7 +752,7 @@ describe('private workspace lifetime (script regression only)',()=>{
 
 describe("M0 canonical Person mobile workspace lifetime",()=>{
   it("treats a definite mobile POST 403 as reauthentication, never as a lost write",async()=>{
-    const h=harness(),form=h.el('person-mobile-form')
+    const h=harness(false,'personal'),form=h.el('person-mobile-form')
     h.el('workspace').hidden=false
     runInContext("currentPersonId='daprs_A';viewEpoch=3;"+
       "api=(path,options)=>new Promise((resolve,reject)=>{(globalThis.mobileCalls??=[]).push({path,options,resolve,reject})})",
@@ -776,7 +776,7 @@ describe("M0 canonical Person mobile workspace lifetime",()=>{
   })
 
   it("shows a visible warning when acknowledged mobile save cannot be read back",async()=>{
-    const h=harness(),form=h.el('person-mobile-form')
+    const h=harness(false,'personal'),form=h.el('person-mobile-form')
     h.el('workspace').hidden=false
     runInContext("currentPersonId='daprs_A';viewEpoch=3;"+
       "api=(path,options)=>new Promise((resolve,reject)=>{(globalThis.mobileCalls??=[]).push({path,options,resolve,reject})})",
@@ -799,7 +799,7 @@ describe("M0 canonical Person mobile workspace lifetime",()=>{
     expect(h.el('status').textContent).not.toContain('yeniden kontrol edildi')
   })
   it.each([true,false])("does not repeat uncertain mobile POST; readback succeeds=%s",async readbackSucceeds=>{
-    const h=harness(),form=h.el('person-mobile-form')
+    const h=harness(false,'personal'),form=h.el('person-mobile-form')
     h.el('workspace').hidden=false
     runInContext("currentPersonId='daprs_A';viewEpoch=3;"+
       "api=(path,options)=>new Promise((resolve,reject)=>{(globalThis.mobileCalls??=[]).push({path,options,resolve,reject})})",
@@ -836,7 +836,7 @@ describe("M0 canonical Person mobile workspace lifetime",()=>{
     }
   })
   it("loads only a verified current Person contact and clears it before another Person may render",async()=>{
-    const h=harness()
+    const h=harness(false,'personal')
     h.el('workspace').hidden=false
     runInContext("currentPersonId='daprs_A';viewEpoch=2;"+
       "api=path=>new Promise(resolve=>(globalThis.profileReads??=[]).push({path,resolve}))",
@@ -857,7 +857,7 @@ describe("M0 canonical Person mobile workspace lifetime",()=>{
     expect(h.el('person-mobile-status').textContent).toContain('doğrulanmadı')
   })
   it("fails closed for a malformed profile version or false phone-verification claim",async()=>{
-    const h=harness()
+    const h=harness(false,'personal')
     h.el('workspace').hidden=false
     runInContext("currentPersonId='daprs_A';viewEpoch=3;"+
       "api=async()=>({mobile_phone:'+905551234567',version:'1',phone_verified:true})",h.context)
