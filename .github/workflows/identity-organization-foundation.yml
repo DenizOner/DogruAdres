@@ -349,7 +349,7 @@ jobs:
       - name: Storefront security headers and configuration unit tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/storefront
-        run: bun test next.config.headers.test.ts
+        run: bun test next.config.headers.test.ts src/lib/auth/safe-workspace-return.test.ts
       - name: Native SMTP HTTPS privacy negative regressions
         id: asvs_smtp_http
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}

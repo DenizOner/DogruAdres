@@ -42,6 +42,18 @@ export function LockScreenClient() {
     return safeWorkspaceReturnTo(new URLSearchParams(window.location.search).get("return_to"))
   }, [])
 
+  // Revalidate at the single navigation boundary. The query parameter may
+  // select a workspace document, never the destination origin or URL scheme.
+  function returnToWorkspace() {
+    const target = new URL(returnTo, window.location.origin)
+    if (target.origin === window.location.origin &&
+        (target.protocol === "https:" || target.protocol === "http:")) {
+      window.location.replace(target.href)
+    } else {
+      window.location.replace("/personal")
+    }
+  }
+
   useEffect(() => {
     let active = true
     ;(async () => {
@@ -54,7 +66,7 @@ export function LockScreenClient() {
         const data = (await res.json()) as LockUserBadge & { locked?: boolean }
         if (!active) return
         if (data.locked === false) {
-          window.location.replace(returnTo)
+          returnToWorkspace()
           return
         }
         setUser(data)
@@ -94,7 +106,7 @@ export function LockScreenClient() {
 
       if (response.status === 200) {
         setStatusMessage("Oturum açıldı. Kaldığınız çalışma alanına dönülüyor…")
-        window.location.replace(returnTo)
+        returnToWorkspace()
         return
       }
 
@@ -147,7 +159,7 @@ export function LockScreenClient() {
 
       if (response.ok) {
         setStatusMessage("Doğrulama tamamlandı. Kaldığınız çalışma alanına dönülüyor…")
-        window.location.replace(returnTo)
+        returnToWorkspace()
         return
       }
 
