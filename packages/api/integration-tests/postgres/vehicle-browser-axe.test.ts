@@ -91,6 +91,42 @@ async function run() {
       )
       return
     }
+    if (u.pathname === "/organization/vehicles/contacts" && req.method === "GET") {
+      const orgId = u.searchParams.get("organization") || ""
+      res.end(JSON.stringify({
+        organization_id: orgId,
+        contacts: orgId === "daorg_alpha"
+          ? [{ link_id: "davcl_1", contact_id: "dacnt_1", role_label: "driver", contact: { id: "dacnt_1", display_name: "Ali Kaya", status: "active" }, unlinked_at: null }]
+          : [],
+      }))
+      return
+    }
+    if (u.pathname === "/organization/contacts" && req.method === "GET") {
+      const orgId = u.searchParams.get("organization") || ""
+      if (orgId === "daorg_beta") {
+        res.writeHead(403)
+        res.end(JSON.stringify({ message: "Access denied" }))
+        return
+      }
+      res.end(JSON.stringify({
+        contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }],
+      }))
+      return
+    }
+    if (u.pathname === "/organization/vehicles/orders" && req.method === "GET") {
+      const orgId = u.searchParams.get("organization") || ""
+      res.end(JSON.stringify({
+        organization_id: orgId,
+        fitment_claimed: false,
+        assignments: orgId === "daorg_alpha"
+          ? [{ id: "davoa_1", order_id: "order_1", order_item_id: "ordli_1", item_title_snapshot: "Ön Fren Balatası", quantity: 2, unit_price_snapshot_try: "950.00", unassigned_at: null }]
+          : [],
+        available_items: orgId === "daorg_alpha"
+          ? [{ order_group_id: "og_1", order_id: "order_1", order_item_id: "ordli_1", order_display_id: 101, item_title: "Ön Fren Balatası", total_quantity: 5, assigned_quantity: 2, remaining_quantity: 3 }]
+          : [],
+      }))
+      return
+    }
     if (u.pathname === "/organization/vehicles") {
       const orgId = u.searchParams.get("organization") || ""
       const list = vehiclesByOrg[orgId] || []
@@ -283,12 +319,19 @@ async function run() {
       search.value = '';
       search.oninput();
 
-      // Open Detail Card + scan populated list & detail card
+      // Open Detail Card + verify F23 authorized load enables forms, then close wipes DOM & disables forms
       document.querySelector('#company-vehicles-list button').click();
       await waitFor(() => !document.getElementById('company-vehicle-detail-card').hidden, 'Detail card open');
+      await waitFor(() => !document.getElementById('company-vehicle-contact-link-form').hidden && !document.getElementById('company-vehicle-order-assign-form').hidden, 'F23 forms enabled after authorized load');
       const detailText = document.getElementById('company-vehicle-detail-fields').textContent;
       if (!detailText.includes('34ABC123')) throw new Error('Detail card missing plate_key');
+      if (!document.getElementById('company-vehicle-contacts-list').textContent.includes('Ali Kaya')) throw new Error('Detail card missing contact');
+      if (!document.getElementById('company-vehicle-orders-list').textContent.includes('Ön Fren Balatası')) throw new Error('Detail card missing order');
       const checkedDetail = await runAxe('populated-list-and-detail');
+      document.getElementById('company-vehicle-detail-close').click();
+      if (!document.getElementById('company-vehicle-detail-card').hidden) throw new Error('Detail card did not close');
+      if (document.getElementById('company-vehicle-contacts-list').children.length !== 0 || document.getElementById('company-vehicle-orders-list').children.length !== 0) throw new Error('F23 detail close did not wipe lists');
+      if (!document.getElementById('company-vehicle-contact-link-form').hidden || !document.getElementById('company-vehicle-order-assign-form').hidden) throw new Error('F23 detail close did not disable forms');
 
       // VEH-02: reject invalid Unicode ı + scan open form with error alert
       document.getElementById('company-vehicles-create-open').click();

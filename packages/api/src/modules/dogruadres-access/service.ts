@@ -403,6 +403,8 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   @InjectTransactionManager()
   async personalBuyerOrganization( token:string,organizationId:string,@MedusaContext() context:Context={} ) { return this.buyerOperations_(context).personalBuyerOrganization(token, organizationId, context) }
   @InjectTransactionManager()
+  async personalBuyerOrganizationDecision( token:string,organizationId:string,@MedusaContext() context:Context={} ) { return this.buyerOperations_(context).personalBuyerOrganizationDecision(token, organizationId, context) }
+  @InjectTransactionManager()
   async personalClaimBuyerCart( token:string,organizationId:string,cartId:string,customerId:string, @MedusaContext() context:Context={} ) { return this.buyerOperations_(context).personalClaimBuyerCart(token, organizationId, cartId, customerId, context) }
   @InjectTransactionManager()
   async personalBuyerCartAttribution( token:string,organizationId:string,cartId:string,customerId:string, @MedusaContext() context:Context={} ) { return this.buyerOperations_(context).personalBuyerCartAttribution(token, organizationId, cartId, customerId, context) }

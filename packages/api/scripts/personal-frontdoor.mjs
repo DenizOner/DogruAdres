@@ -26,6 +26,7 @@ export function allowedPublicRequest(method,path){
     '/organization':['GET'],
     '/organization/vehicles':['GET','POST','PATCH','DELETE'],
     '/organization/vehicles/contacts':['GET','POST','DELETE'],
+    '/organization/vehicles/orders':['GET','POST','DELETE'],
     '/organization/memberships':['GET','POST'],
     '/organization/invitations':['GET','POST'],
     '/organization/launcher':['GET','POST'],
