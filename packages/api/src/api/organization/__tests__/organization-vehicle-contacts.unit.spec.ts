@@ -108,10 +108,43 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
       getRes
     )
     expect(getRes.status).toHaveBeenCalledWith(200)
+    expect(listVehicleContactLinks).toHaveBeenCalledWith("daorg_1", "daveh_1", false)
+    expect(listOrgContacts).toHaveBeenCalledWith(
+      { id: ["dacnt_1"], organization_id: "daorg_1" },
+      { take: 1 }
+    )
     const payload = getRes.json.mock.calls[0][0]
     expect(payload.contacts).toHaveLength(1)
     expect(payload.contacts[0].contact.display_name).toBe("Ahmet Yılmaz")
     expect(payload.contacts[0].role_label).toBe("driver")
+
+    const histRes = makeRes()
+    await GET(
+      {
+        query: { organization: "daorg_1", vehicle_id: "daveh_1", include_history: "true" },
+        scope,
+      } as any,
+      histRes
+    )
+    expect(histRes.status).toHaveBeenCalledWith(200)
+    expect(listVehicleContactLinks).toHaveBeenCalledWith("daorg_1", "daveh_1", true)
+  })
+
+  it("rejects POST without valid CSRF token (403)", async () => {
+    ;(csrf as jest.Mock).mockResolvedValueOnce(false)
+    const res = makeRes()
+    await POST(
+      {
+        body: {
+          organization_id: "daorg_1",
+          vehicle_id: "daveh_1",
+          contact_id: "dacnt_1",
+          role_label: "driver",
+        },
+      } as any,
+      res
+    )
+    expect(res.status).toHaveBeenCalledWith(403)
   })
 
   it("rejects cross-org or missing contacts (404) and archived contacts (409)", async () => {

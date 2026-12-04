@@ -116,8 +116,8 @@ export default class VehicleModuleService extends VehicleBaseService {
 
   private async listVehicleContactLinks_(filter: Record<string, unknown>, sharedContext: Context) {
     return (this as any).listVehicleContactLinksBase
-      ? (this as any).listVehicleContactLinksBase(filter, {}, sharedContext)
-      : super.listVehicleContactLinks(filter, {}, sharedContext)
+      ? (this as any).listVehicleContactLinksBase(filter, { take: 200 }, sharedContext)
+      : super.listVehicleContactLinks(filter, { take: 200 }, sharedContext)
   }
 
   @InjectTransactionManager()

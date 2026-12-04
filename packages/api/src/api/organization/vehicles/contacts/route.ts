@@ -87,7 +87,13 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   const links = await vehicleSvc.listVehicleContactLinks(activeOrg.id, vehicleParam, includeHistory)
 
   const rehberSvc = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
-  const orgContacts = await rehberSvc.listOrgContacts({ organization_id: activeOrg.id })
+  const contactIds = Array.from(new Set(links.map((l: any) => String(l.contact_id)).filter(Boolean)))
+  const orgContacts = contactIds.length
+    ? await rehberSvc.listOrgContacts(
+        { id: contactIds, organization_id: activeOrg.id },
+        { take: contactIds.length }
+      )
+    : []
   const contactById = new Map<string, any>()
   for (const c of orgContacts) contactById.set(c.id, c)
 
