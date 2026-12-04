@@ -55,3 +55,29 @@ test('B06 re-enters concealed or wrong workspace via one real document navigatio
   assert.match(select,/Page\.bringToFront/)
   assert.match(select,/await this\.openWorkspace\('\/personal'\)/)
 })
+
+
+test('B06 authorized platform panel readiness precedes one real refresh click (source contract)',()=>{
+  const source=readFileSync(new URL('./b06-ui-browser.ts',import.meta.url),'utf8')
+  const start=source.indexOf('  async clickPlatformControlWhenReady(selector:string){')
+  const end=source.indexOf('  async input(',start)
+  assert.ok(start>=0&&end>start)
+  const method=source.slice(start,end)
+  assert.match(method,/await until\(async\(\)=>await this\.callFunction\(/)
+  assert.match(method,/location\.pathname==='\/platform'/)
+  assert.match(method,/!document\.hidden/)
+  assert.match(method,/#workspace:not\(\[hidden\]\)/)
+  assert.match(method,/!e\.closest\('\[hidden\]'\)/)
+  assert.match(method,/!e\.matches\(':disabled'\)/)
+  assert.match(method,/getComputedStyle\(e\)\.visibility==='visible'/)
+  assert.match(method,/getClientRects\(\)\)\.some\(r=>r\.width>0&&r\.height>0\)/)
+  assert.match(method,/selector\)===true,35000,/)
+  assert.match(method,/await this\.click\(selector\)\s*\}/)
+  assert.equal((method.match(/this\.click\(/g)??[]).length,1)
+  assert.doesNotMatch(method,/\.hidden\s*=|Page\.navigate|Page\.reload|\.click\(\)|catch\s*\(/)
+  for(const [file,expected] of [['store-rename-lifecycle.accept.ts',10],['store-draft-lifecycle.accept.ts',2]]){
+    const callers=readFileSync(new URL('./'+file,import.meta.url),'utf8')
+    assert.equal((callers.match(/reviewer\.clickPlatformControlWhenReady\("#store-(?:rename-review|approval)-refresh"\)/g)??[]).length,expected)
+    assert.doesNotMatch(callers,/reviewer\.click\("#store-(?:rename-review|approval)-refresh"\)/)
+  }
+})

@@ -165,6 +165,21 @@ export class B06Chrome {
   }
   async wait(expression:string,description='B06 '+this.phase){await until(async()=>await this.eval(expression)===true,35000,description)}
   async click(selector:string){const p=await this.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView();const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
+  /** Platform shell readiness is not the authorized panel's async GET readiness.
+   * Wait without mutation or retrying a click. Denied or concealed controls
+   * must time out; only the original real pointer activation can continue.
+   */
+  async clickPlatformControlWhenReady(selector:string){
+    await until(async()=>await this.callFunction(
+      "function(selector){const e=document.querySelector(selector);"+
+      "return location.pathname==='/platform'&&!document.hidden&&"+
+      "!!document.querySelector('#workspace:not([hidden])')&&!!e&&"+
+      "!e.closest('[hidden]')&&!e.matches(':disabled')&&"+
+      "getComputedStyle(e).visibility==='visible'&&"+
+      "Array.from(e.getClientRects()).some(r=>r.width>0&&r.height>0)}",
+      selector)===true,35000,'B06 visible enabled Platform control '+selector)
+    await this.click(selector)
+  }
   async input(selector:string,value:string){await this.click(selector);await this.send('Input.insertText',{text:value})}
   async login(email:string,password:string,person:string){
     this.phase='enrollment-login'

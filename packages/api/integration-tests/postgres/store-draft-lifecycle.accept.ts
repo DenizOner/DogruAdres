@@ -813,7 +813,7 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   await reviewer.send("Page.bringToFront")
   await reviewer.wait("document.visibilityState==='visible'")
   await reviewer.openWorkspace("/platform")
-  await reviewer.click("#store-approval-refresh")
+  await reviewer.clickPlatformControlWhenReady("#store-approval-refresh")
   await reviewer.wait("document.querySelector('#store-approval-list p')?.textContent.includes("+JSON.stringify(seller.name)+")")
   assert.equal(await reviewer.eval("document.querySelector('#store-approval-list p button')?.disabled"),true,
     "Approval is paused even though reasoned rejection is permitted")
@@ -905,7 +905,7 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   // pending-review UI; there must be no retry of the write.
   await reviewer.openWorkspace("/platform")
   const readbackStart=reviewer.http.length
-  await reviewer.click("#store-approval-refresh")
+  await reviewer.clickPlatformControlWhenReady("#store-approval-refresh")
   // A concealed or failed list can be empty too. Require real completed
   // authorized HTTPS GET and the successfully rendered current page.
   await reviewer.wait("!!document.querySelector('#workspace:not([hidden]) #store-approval-panel:not([hidden])')?.getClientRects().length&&"+
