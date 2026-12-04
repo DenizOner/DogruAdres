@@ -157,7 +157,16 @@ export class B06Chrome {
     this.lastLoginOtpCounter=Math.floor(Date.now()/30000)
     return otp(this.mfaSeed)
   }
+  /** Load the actual separate authenticated document, never relabel another shell. */
+  async openWorkspace(path:'/personal'|'/platform'){
+    const marker=path==='/personal'?'personal-entry':'platform-launcher-panel'
+    if(!await this.eval("location.pathname==="+JSON.stringify(path)+" && !!document.getElementById("+JSON.stringify(marker)+")")){
+      await this.send('Page.navigate',{url:this.origin+path})
+    }
+    await this.wait("location.pathname==="+JSON.stringify(path)+" && !!document.getElementById("+JSON.stringify(marker)+") && !!document.querySelector('#workspace:not([hidden])')",'B06 workspace document')
+  }
   async select(name:string,role:string){
+    if(await this.eval("location.pathname==='/platform'"))await this.openWorkspace('/personal')
     // Wait for the specific organization button to appear before querying its index.
     // The #organizations list is populated asynchronously; querying immediately
     // after bringToFront or login can race against the first render.
@@ -191,7 +200,7 @@ export class B06Chrome {
     const n=await this.eval(`Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===${label})`)
     assert.ok(n>=0)
     await this.click(`#organizations button:nth-child(${n+1})`)
-    await this.wait(`JSON.parse(document.getElementById('detail').textContent||'{}').role===${JSON.stringify(role)}`)
+    await this.wait(`location.pathname==='/organization' && !!document.querySelector('#workspace:not([hidden])') && (()=>{try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===${JSON.stringify(role)}&&d.name===${JSON.stringify(name)}}catch{return false}})()`,'B06 selected organization document')
   }
   async ready(){await this.wait("document.getElementById('memberships-status').textContent==='Üyelik listesi güncellendi.'")}
   async post(body:object,badCsrf=false){

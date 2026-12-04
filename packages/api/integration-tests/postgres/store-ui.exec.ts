@@ -740,7 +740,8 @@ export default async function({container}:any){
     await browser.wait("document.getElementById('org-stores-status').textContent.includes('erişim izniniz yok')")
     assert.equal((await get(selected(organizations[0].id))).status,403)
     assert.equal((await q("select count(*)::int n from da_verified_actor_binding where person_id=$1",[A.person]))[0].n,0)
-    // Exercise supported real secondary password and native TOTP via UI.
+    // Exercise supported real secondary password and native TOTP in the personal document.
+    await browser.openWorkspace("/personal")
     await browser.input("#link-account input[name=email]",memberEmail)
     await browser.input("#link-account input[name=password]",memberPassword)
     await browser.click("#link-account button")
@@ -754,6 +755,7 @@ export default async function({container}:any){
     await browser.wait("document.getElementById('status').textContent==='Hesap bağlantısı tamamlandı'")
     const verified=await q("select proof_reference from da_verified_actor_binding where person_id=$1 and actor_type='member' and revoked_at is null",[A.person])
     assert.equal(verified.length,1);assert.match(verified[0].proof_reference,/^dual-proof:/)
+    await browser.select(organizations[0].name,"owner")
     // The real Owner UI submits via native Mercur createSellerAccountWorkflow.
     // No extra Store-to-Organization approval or native dashboard login.
     await verifyStoreApplicationInitialReadRetry({
@@ -1098,6 +1100,7 @@ export default async function({container}:any){
     // The pending Seller remains pending and must not be auto-approved on reopen.
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.openWorkspace("/platform")
     await reviewer.click("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
     await reviewer.input("#platform-store-policy-form input[name=organization_id]",
@@ -2816,6 +2819,7 @@ export default async function({container}:any){
     // via the existing supported dual-proof personal account link.
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.openWorkspace("/personal")
     await reviewer.eval("document.querySelector('#link-account select[name=actor_type]').value='customer'")
     await reviewer.input("#link-account input[name=email]",customerEmail)
     await reviewer.input("#link-account input[name=password]",customerPassword)
@@ -6833,6 +6837,7 @@ export default async function({container}:any){
       // linking UI as A. Do not fake the Person binding or accept email alone.
       assert.ok(Math.floor(Date.now()/30000)>bMemberEnrollCounter,
         "Secondary B challenge must not replay the enrollment TOTP window")
+      await reviewer.openWorkspace("/personal")
       await reviewer.input("#link-account input[name=email]",bMemberEmail)
       await reviewer.input("#link-account input[name=password]",bMemberPassword)
       await reviewer.click("#link-account button")
@@ -6845,6 +6850,7 @@ export default async function({container}:any){
       assert.equal(bMemberBindings.length,1)
       assert.equal(bMemberBindings[0].actor_id,bNativeMember.id)
 
+      await reviewer.select(organizations[0].name,"member")
       await verifyOwnerSubmittedMemberDraft(
         reviewer,browser,organizations,rand,B.person,native,q,A.person,u.toString())
 
@@ -9589,6 +9595,7 @@ export default async function({container}:any){
       [reviewGrantId,reviewerPersonId])
 
     try {
+      await reviewChrome.openWorkspace("/platform")
       const reviewQueue = await reviewChrome.eval(`(async()=>{`+
         `const r=await fetch('/platform/organization-applications?action=review_queue');`+
         `return {status:r.status,body:await r.json()};`+

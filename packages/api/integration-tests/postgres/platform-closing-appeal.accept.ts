@@ -151,6 +151,13 @@ async function verifyCrossSessionClosingReason(input:{
     foreignEmail,foreignPassword,foreignPersonId}=input
   assert.equal(await browser.eval("document.getElementById('store-platform-appeal-reason').textContent"),
     "Platform karar gerekçesi: "+reason)
+  // Verify the outgoing Organization document is concealed by its real pagehide
+  // handler before navigating to the separately rendered personal document.
+  // Only a bounded boolean is carried across the test navigation, never the reason.
+  await browser.callFunction("function(reason){sessionStorage.removeItem('__b22ClosingConcealed');window.addEventListener('pagehide',()=>{sessionStorage.setItem('__b22ClosingConcealed',String(document.getElementById('store-platform-appeal-reason').textContent===''&&document.getElementById('store-platform-appeal-panel').hidden&&!document.body.textContent.includes(reason)))},{once:true})}",reason)
+  await browser.openWorkspace("/personal")
+  assert.equal(await browser.eval("sessionStorage.getItem('__b22ClosingConcealed')"),"true")
+  await browser.eval("sessionStorage.removeItem('__b22ClosingConcealed');true")
   // Simulate only the previous authenticated email-result DOM rendering.
   // No mailbox delivery or appeal timer is triggered by this synthetic canary.
   await browser.eval("(()=>{const panel=document.getElementById('platform-closing-email-link-panel');"+
@@ -159,13 +166,16 @@ async function verifyCrossSessionClosingReason(input:{
     ";document.getElementById('platform-closing-email-link-open').hidden=true;return true})()")
   const assertCleared=async()=>{
     const state=await browser.eval("({"+
-      "ownerReason:document.getElementById('store-platform-appeal-reason').textContent,"+
-      "ownerHidden:document.getElementById('store-platform-appeal-panel').hidden,"+
-      "mailReason:document.getElementById('platform-closing-email-link-status').textContent,"+
-      "mailHidden:document.getElementById('platform-closing-email-link-panel').hidden,"+
+      "ownerPresent:!!document.getElementById('store-platform-appeal-panel'),"+
+      "ownerReason:document.getElementById('store-platform-appeal-reason')?.textContent??'',"+
+      "ownerHidden:document.getElementById('store-platform-appeal-panel')?.hidden??true,"+
+      "mailPresent:!!document.getElementById('platform-closing-email-link-panel'),"+
+      "mailReason:document.getElementById('platform-closing-email-link-status')?.textContent??'',"+
+      "mailHidden:document.getElementById('platform-closing-email-link-panel')?.hidden??true,"+
       "bodyHasReason:document.body.textContent.includes("+JSON.stringify(reason)+")})")
-    assert.deepEqual(state,{ownerReason:"",ownerHidden:true,
-      mailReason:"",mailHidden:true,bodyHasReason:false},
+    const organization=await browser.eval("location.pathname==='/organization'")
+    assert.deepEqual(state,{ownerPresent:organization,ownerReason:"",ownerHidden:true,
+      mailPresent:!organization,mailReason:"",mailHidden:true,bodyHasReason:false},
       "No old private reason may survive in the page, even in hidden DOM")
   }
   const loginExisting=async(email:string,password:string,personId:string,
@@ -204,7 +214,7 @@ async function verifyCrossSessionClosingReason(input:{
     JSON.stringify("Platform karar gerekçesi: "+reason))
   assert.equal((await read(browser,privatePath)).status,200,
     "Only a new authorized Owner GET restores the private reason")
-  process.stdout.write("PASS B22 Chrome/HTTPS/PG16: Owner A real private closing GET, same-page logout clears old reason and synthetic email-result DOM; Person B real password+MFA login sees no private text and Gamma GET403; Owner A fresh login re-reads authorized reason\n")
+  process.stdout.write("PASS B22 Chrome/HTTPS/PG16: Owner A real private closing GET, split document pagehide and real logout clear old reason and synthetic email-result DOM; Person B real password+MFA login sees no private text and Gamma GET403; Owner A fresh login re-reads authorized reason\n")
 }
 
 
@@ -315,6 +325,7 @@ async function verifyDualRolePlatformOwnerLockOrder(input:{
 async function assertStaffBlockers(staff:B06Chrome,sellerId:string,
   shown:string,absent:string[]=[]){
   await staff.send("Page.bringToFront")
+  await staff.openWorkspace("/platform")
   await staff.send("Page.reload",{ignoreCache:true})
   // The real workspace deliberately drops private async HTTP responses when
   // its tab is hidden. Never dispatch the selection change before Chrome has
@@ -642,6 +653,7 @@ export async function verifyB22PlatformClosingAppeal(input:{
   },{take:null})
   assert.equal(nativeProof.some((v:any)=>v.id===challenge.id&&v.verified_at),true)
   await staff.send("Page.bringToFront")
+  await staff.openWorkspace("/platform")
   await staff.send("Page.reload",{ignoreCache:true})
   await staff.wait("document.readyState==='complete' && "+
     "!document.getElementById('workspace').hidden && "+
