@@ -2330,6 +2330,10 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
     "where seller_id=$1",[reviewSellerId])
   assert.equal(noDecision[0].review_decision_request_id,null)
   // Trigger the already-bound refresh from an authorized real Chrome session.
+  if(!await independent.eval("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !!document.getElementById('platform-closing-review-refresh')")){
+    await independent.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+    await independent.wait("location.pathname==='/platform' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !!document.getElementById('platform-closing-review-refresh')")
+  }
   await independent.eval("document.getElementById('platform-closing-review-refresh').onclick()")
   await independent.wait("!document.getElementById('platform-closing-review-panel').hidden && "+
     "document.querySelectorAll('#platform-closing-review-list form').length>0")
