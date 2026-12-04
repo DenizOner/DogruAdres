@@ -134,7 +134,7 @@ export const htmlOrganizationLauncherAndDetail: string = `  <div class="da-card 
       <h2 id="company-launcher-title" class="da-card-header-title">Şirket çalışma alanı başlatıcısı</h2>
     </div>
     <p class="da-muted-note">Yalnız mevcut, seçili kuruluşta yetkili olduğunuz işlevleri sıralayın ve katlayın. Bu tercih yeni yetki vermez.</p>
-    <p id="company-launcher-move-help" class="da-muted-note">Sıralamak için aynı tutamacı fare veya dokunarak sürükleyin. Klavyede Tab ile tutamaca gelin, Boşluk veya Enter ile tutun, Yukarı/Aşağı oklarıyla taşıyın, Boşluk veya Enter ile bırakın. Escape ile iptal edin.</p>
+    <p id="company-launcher-move-help" class="da-muted-note">Sıralamak için aynı tutamacı fare veya dokunarak sürükleyin. Klavyede Tab ile tutamaca gelin, Boşluk veya Enter ile tutun, Yukarı/Aşağı oklarıyla taşıyın, Boşluk veya Enter ile bırakın. Escape ile iptal edin. Sürüklemeden sıralamak için Konum seç düğmesine, ardından istediğiniz sıraya tıklayın veya dokunun.</p>
     <p id="company-launcher-status" role="status" aria-live="polite" class="da-status-text"></p>
     <ol id="company-launcher-list" class="da-launcher-list"></ol>
     <button id="company-launcher-reset" type="button" class="da-btn da-btn-sm" style="margin-top:.75rem">Standart düzeni geri yükle</button>

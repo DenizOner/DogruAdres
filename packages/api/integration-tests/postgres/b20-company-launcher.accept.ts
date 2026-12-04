@@ -205,8 +205,8 @@ export async function verifyB20CompanyLauncher(input:{
     }
     const tabTo=async(selector:string)=>{
       await owner.eval("document.querySelector('#select-org button').focus()")
-      // Eight cards each have up to three tab stops, including the final audit card.
-      for(let n=0;n<8*3+3;n++){
+      // Eight cards each have four collapsed-state tab stops, including the position picker.
+      for(let n=0;n<8*4+3;n++){
         await key("Tab","Tab",9)
         if(await owner.eval("document.activeElement?.matches("+
           JSON.stringify(selector)+")===true"))return
@@ -360,6 +360,7 @@ export async function verifyB20CompanyLauncher(input:{
       "handles:list.querySelectorAll('button[data-company-action=move][aria-pressed=false][aria-describedby=company-launcher-move-help]').length,"+
       "separate:list.querySelectorAll('button[data-company-action=up],button[data-company-action=down]').length}})()")
     assert.deepEqual(accessible,{list:true,role:"status",handles:8,separate:0})
+    assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list button[data-company-action=position][aria-expanded=false]').length"),8)
     await verifyOpenTargets(organizationId,defaults,"owner")
     assert.equal((await get(owner,organizationId)).body.version,0,"All eight target activations are read-only")
     const moveHandle="#company-launcher-list > li[data-company-app=memberships] button[data-company-action=move]"
@@ -650,6 +651,47 @@ export async function verifyB20CompanyLauncher(input:{
     await owner.select(organizationName,"owner")
     await verifyDrag(10,reordered)
     assert.equal((await get(owner,secondOrg.id)).body.version,1)
+    // Non-dragging alternative: real clicks and taps, no movement during press.
+    const positionOpen="#company-launcher-list > li[data-company-app=memberships] button[data-company-action=position]";
+    const targetPosition=(to:number)=>"#company-launcher-list > li[data-company-app=memberships] button[data-company-position='"+to+"']";
+    const positionPosts=launcherPostCount();
+    await owner.click(positionOpen);
+    await owner.wait("document.querySelector('#company-position-memberships:not([hidden])')!==null","B20 position choices visible");
+    assert.equal(await owner.callFunction("function(selector){return document.querySelector(selector)?.disabled===true}",targetPosition(1)),true);
+    assert.equal(launcherPostCount(),positionPosts,"Opening positions never writes");
+    await owner.click(positionOpen);
+    await owner.wait("document.getElementById('company-position-memberships').hidden","B20 position choices cancel");
+    assert.equal(launcherPostCount(),positionPosts,"Closing positions never writes");
+    await owner.click(positionOpen);
+    await owner.click(targetPosition(0));
+    const positionOrder=["memberships","organization",...reordered.slice(2)];
+    await verifyDrag(11,positionOrder);
+    assert.equal(launcherPostCount(),positionPosts+1);
+    await owner.wait("document.activeElement?.closest('li')?.dataset.companyApp==='memberships'&&document.activeElement?.dataset.companyAction==='position'","B20 position focus restored");
+    await owner.send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
+    await owner.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1});
+    try{
+      const tap=async(selector:string)=>{
+        const point=await owner.callFunction(
+          "function(selector){const b=document.querySelector(selector);if(!b||b.disabled)return null;b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();const x=r.x+r.width/2,y=r.y+r.height/2;return r.width>=44&&r.height>=44&&b.contains(document.elementFromPoint(x,y))?{x,y}:null}",selector);
+        assert.ok(point,"Real visible touch position control");
+        await owner.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point]});
+        await owner.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+      };
+      await tap(positionOpen);
+      await owner.wait("document.querySelector('#company-position-memberships:not([hidden])')!==null","B20 touch position choices");
+      assert.equal(launcherPostCount(),positionPosts+1);
+      await tap(targetPosition(1));
+      await verifyDrag(12,reordered);
+      assert.equal(launcherPostCount(),positionPosts+2,"One POST per non-dragging selection");
+    }finally{
+      await owner.send("Emulation.setTouchEmulationEnabled",{enabled:false});
+      await owner.send("Emulation.clearDeviceMetricsOverride");
+    }
+    assert.deepEqual((await get(owner,organizationId)).body.collapsed_ids,[]);
+    assert.deepEqual((await get(other,organizationId)).body.app_ids,otherOrder);
+    assert.equal((await get(owner,secondOrg.id)).body.version,1);
+    process.stdout.write("PASS B20 Chrome/HTTPS/PG16: discrete mouse and touch position choice without drag, cancel zero POST, exact order and version, Person x Organization isolation\n");
     assert.deepEqual(await permissionSnapshot(),permissionsBefore,
       "Launcher operations cannot add, remove or change membership, actor binding or Staff grant")
     assert.deepEqual(await q(

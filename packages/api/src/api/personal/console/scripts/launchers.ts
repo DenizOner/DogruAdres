@@ -218,6 +218,50 @@ export const scriptLaunchers: string = `  let companyMove=null;
       if(companyMove?.handle===handle&&companyMove.pointer===event.pointerId)cancelCompanyMove(true);
     };
   }
+  // WCAG 2.5.7: discrete native button activations, no drag or keyboard required.
+  function wireCompanyPosition(open,group,data,id){
+    const seq=companyLauncherRequest,orgRequest=organizationRequest,
+      epoch=viewEpoch,person=currentPersonId,org=currentOrg;
+    const live=()=>companyLauncherData===data&&companyLauncherRequest===seq&&
+      organizationRequest===orgRequest&&viewEpoch===epoch&&currentPersonId===person&&
+      currentOrg===org&&!!person&&!!org&&!companyLauncherBusy&&!document.hidden&&
+      !el('workspace').hidden&&!el('company-launcher-panel').hidden&&
+      open.isConnected&&group.isConnected&&!open.disabled;
+    const close=()=>{
+      group.hidden=true;open.setAttribute('aria-expanded','false');
+    };
+    const cancel=event=>{
+      if(event.key==='Escape'&&!group.hidden){event.preventDefault();close();if(live())open.focus();}
+    };
+    open.onclick=()=>{
+      if(!live())return;
+      if(!group.hidden){close();return;}
+      cancelCompanyMove(true);
+      group.hidden=false;open.setAttribute('aria-expanded','true');
+      group.querySelector('button:not(:disabled)')?.focus();
+    };
+    open.onkeydown=group.onkeydown=cancel;
+    group.onfocusout=event=>{
+      if(event.relatedTarget!==open&&!group.contains(event.relatedTarget))close();
+    };
+    for(let to=0;to<data.app_ids.length;to++){
+      const button=document.createElement('button');
+      button.type='button';button.dataset.companyPosition=String(to);
+      button.textContent=String(to+1)+'. sıra';
+      button.setAttribute('aria-label',companyLauncherTargets[id].label+' — '+button.textContent);
+      const unchanged=data.app_ids[to]===id;
+      button.disabled=companyLauncherBusy||unchanged;
+      if(unchanged)button.setAttribute('aria-current','true');
+      button.onclick=()=>{
+        if(!live()||group.hidden||button.disabled||!button.isConnected||companyMove)return;
+        const next=companyOrderAt(data.app_ids,id,to);
+        if(!next)return;
+        close();open.focus();
+        void saveCompanyLauncher(next,data.collapsed_ids.slice(),'Sıra bu şirkette kaydedildi.');
+      };
+      group.append(button);
+    }
+  }
   function renderCompanyLauncher(){
     cancelCompanyMove();
     const list=el('company-launcher-list');
@@ -249,6 +293,17 @@ export const scriptLaunchers: string = `  let companyMove=null;
       handle.disabled=companyLauncherBusy;
       wireCompanyHandle(handle,data,id);
       row.append(handle);
+      const position=document.createElement('button'),choices=document.createElement('div');
+      position.type='button';position.dataset.companyAction='position';
+      position.textContent='Konum seç';position.className='da-company-position';
+      position.setAttribute('aria-label',meta.label+' — Konum seç');
+      choices.id='company-position-'+id;choices.className='da-company-position-choices';
+      choices.setAttribute('role','group');choices.setAttribute('aria-label',meta.label+' — hedef sıra');
+      choices.hidden=true;position.setAttribute('aria-controls',choices.id);
+      position.setAttribute('aria-expanded','false');
+      position.disabled=companyLauncherBusy||data.app_ids.length<2;
+      wireCompanyPosition(position,choices,data,id);
+      row.append(position);
       const toggle=document.createElement('button');
       toggle.type='button';
       toggle.dataset.companyAction='toggle';
@@ -264,7 +319,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
           [...data.collapsed_ids,id];
         void saveCompanyLauncher(data.app_ids,next,'Görünüm bu şirkette kaydedildi.');
       };
-      row.append(toggle);card.append(row);
+      row.append(toggle);card.append(row,choices);
       const link=document.createElement('button');
       link.type='button';link.dataset.companyAction='open';
       link.textContent=meta.label+' bölümüne git';

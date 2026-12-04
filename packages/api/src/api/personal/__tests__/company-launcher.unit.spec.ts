@@ -300,3 +300,73 @@ describe("Company launcher write outcome ownership (client unit, not runtime pro
     expect(f.render).not.toHaveBeenCalled();expect(f.notice.textContent).toBe("other")
   })
 })
+
+
+describe("Company discrete position selection (WCAG 2.5.7 source regression)",()=>{
+  function fixture(){
+    const attrs=new Map<string,string>();
+    const make=()=>({isConnected:true,disabled:false,hidden:false,dataset:{},textContent:"",
+      focus:jest.fn(),setAttribute:jest.fn()}) as any;
+    const open=make(),group=make(),buttons:any[]=[];
+    open.setAttribute=(k:string,v:string)=>attrs.set(k,v);
+    group.hidden=true;group.append=(button:any)=>buttons.push(button);
+    group.querySelector=()=>buttons.find(b=>!b.disabled);
+    group.contains=(node:any)=>buttons.includes(node);
+    const data={app_ids:["organization","vehicles","memberships"],collapsed_ids:["memberships"],version:2};
+    const panel={hidden:false},workspace={hidden:false};
+    const save=jest.fn(),cancel=jest.fn();
+    const ctx:any={companyLauncherData:data,companyLauncherRequest:3,organizationRequest:4,
+      viewEpoch:5,currentPersonId:"daprs_A",currentOrg:"daorg_A",companyLauncherBusy:false,companyMove:null,
+      companyLauncherTargets:{vehicles:{label:"Vehicles"}},
+      document:{hidden:false,createElement:make},
+      el:(id:string)=>({"company-launcher-panel":panel,workspace} as Record<string,unknown>)[id],
+      cancelCompanyMove:cancel,saveCompanyLauncher:save,
+    };
+    const orderStart=scriptLaunchers.indexOf("  function companyOrderAt(");
+    const orderEnd=scriptLaunchers.indexOf("  function beginCompanyMove(",orderStart);
+    const start=scriptLaunchers.indexOf("  function wireCompanyPosition(");
+    const end=scriptLaunchers.indexOf("  function renderCompanyLauncher(",start);
+    expect(orderStart).toBeGreaterThanOrEqual(0);expect(orderEnd).toBeGreaterThan(orderStart);
+    expect(start).toBeGreaterThanOrEqual(0);expect(end).toBeGreaterThan(start);
+    const wire=runInNewContext(scriptLaunchers.slice(orderStart,orderEnd)+scriptLaunchers.slice(start,end)+";wireCompanyPosition",ctx);
+    wire(open,group,data,"vehicles");
+    return {open,group,buttons,attrs,ctx,data,save,cancel,panel,workspace};
+  }
+  it("opening, current position and closing do not write; explicit target saves once and restores opener focus",()=>{
+    const f=fixture();f.open.onclick();
+    expect(f.group.hidden).toBe(false);expect(f.attrs.get("aria-expanded")).toBe("true");
+    expect(f.buttons[0].focus).toHaveBeenCalled();expect(f.buttons[1].disabled).toBe(true);
+    f.buttons[1].onclick();expect(f.save).not.toHaveBeenCalled();
+    f.open.onclick();expect(f.group.hidden).toBe(true);expect(f.save).not.toHaveBeenCalled();
+    f.open.onclick();f.buttons[2].onclick();f.buttons[2].onclick();
+    expect(f.save).toHaveBeenCalledTimes(1);
+    expect(f.save.mock.calls[0].slice(0,2)).toEqual([["organization","memberships","vehicles"],["memberships"]]);
+    expect(f.data.app_ids).toEqual(["organization","vehicles","memberships"]);
+    expect(f.group.hidden).toBe(true);expect(f.open.focus).toHaveBeenCalled();
+  });
+  it("Escape and focus leaving cancel without writing",()=>{
+    const f=fixture();f.open.onclick();
+    f.group.onkeydown({key:"Escape",preventDefault:jest.fn()});
+    expect(f.group.hidden).toBe(true);expect(f.open.focus).toHaveBeenCalled();
+    f.open.onclick();f.group.onfocusout({relatedTarget:f.buttons[2]});
+    expect(f.group.hidden).toBe(false);
+    f.group.onfocusout({relatedTarget:null});
+    expect(f.group.hidden).toBe(true);f.buttons[0].onclick();
+    expect(f.save).not.toHaveBeenCalled();
+  });
+  it.each(["currentOrg","currentPersonId","viewEpoch","organizationRequest","companyLauncherRequest","companyLauncherData","companyLauncherBusy","companyMove"] as const)(
+    "late selection after %s changes cannot write",key=>{
+      const f=fixture();f.open.onclick();f.ctx[key]=typeof f.ctx[key]==="number"?99:key==="companyLauncherBusy"?true:"new";
+      f.buttons[0].onclick();expect(f.save).not.toHaveBeenCalled();
+    });
+  it.each(["hiddenDocument","hiddenWorkspace","hiddenPanel","detached","disabled"] as const)(
+    "rejects %s position activation",kind=>{
+      const f=fixture();f.open.onclick();
+      if(kind==="hiddenDocument")f.ctx.document.hidden=true;
+      if(kind==="hiddenWorkspace")f.workspace.hidden=true;
+      if(kind==="hiddenPanel")f.panel.hidden=true;
+      if(kind==="detached")f.open.isConnected=false;
+      if(kind==="disabled")f.open.disabled=true;
+      f.buttons[0].onclick();expect(f.save).not.toHaveBeenCalled();
+    });
+});
