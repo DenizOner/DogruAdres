@@ -315,7 +315,7 @@ async function verifyDualRolePlatformOwnerLockOrder(input:{
 async function assertStaffBlockers(staff:B06Chrome,sellerId:string,
   shown:string,absent:string[]=[]){
   await staff.send("Page.bringToFront")
-  await staff.send("Page.reload",{ignoreCache:true})
+  await staff.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
   // The real workspace deliberately drops private async HTTP responses when
   // its tab is hidden. Never dispatch the selection change before Chrome has
   // actually made the Staff page visible after switching from another actor.
@@ -642,7 +642,7 @@ export async function verifyB22PlatformClosingAppeal(input:{
   },{take:null})
   assert.equal(nativeProof.some((v:any)=>v.id===challenge.id&&v.verified_at),true)
   await staff.send("Page.bringToFront")
-  await staff.send("Page.reload",{ignoreCache:true})
+  await staff.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
   await staff.wait("document.readyState==='complete' && "+
     "!document.getElementById('workspace').hidden && "+
     "!document.getElementById('platform-closing-panel').hidden")
@@ -1291,7 +1291,7 @@ export async function verifyB22PlatformClosingAppeal(input:{
   // the appeal: their separate authenticated Chrome must display the SAME
   // impersonal description, never a forged action attribution or reason.
   await staff.send("Page.bringToFront")
-  await staff.send("Page.reload",{ignoreCache:true})
+  await staff.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
   await staff.wait("document.readyState==='complete'&&!document.getElementById('workspace').hidden")
   await staff.select(ownerOrgName,"owner")
   await staff.click("#notification-bell")

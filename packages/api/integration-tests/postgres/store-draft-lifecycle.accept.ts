@@ -813,6 +813,10 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   assert.equal((await native.listSellers({id:seller.id}))[0].status,"pending_approval")
   await reviewer.send("Page.bringToFront")
   await reviewer.wait("document.visibilityState==='visible'")
+  if(!await reviewer.eval("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel')?.hidden")){
+    await reviewer.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+    await reviewer.wait("location.pathname==='/platform' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel')?.hidden")
+  }
   await reviewer.click("#store-approval-refresh")
   await reviewer.wait("document.querySelector('#store-approval-list p')?.textContent.includes("+JSON.stringify(seller.name)+")")
   assert.equal(await reviewer.eval("document.querySelector('#store-approval-list p button')?.disabled"),true,

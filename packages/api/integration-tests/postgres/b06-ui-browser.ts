@@ -157,6 +157,9 @@ export class B06Chrome {
     // Wait for the specific organization button to appear before querying its index.
     // The #organizations list is populated asynchronously; querying immediately
     // after bringToFront or login can race against the first render.
+    if (!await this.eval("!!document.getElementById('organizations')")) {
+      await this.eval("location.assign('/organization')")
+    }
     const label=JSON.stringify(name+' — '+role)
     await this.wait(`Array.from(document.querySelectorAll('#organizations button')).some(b=>b.textContent===${label})`)
     const n=await this.eval(`Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===${label})`)
