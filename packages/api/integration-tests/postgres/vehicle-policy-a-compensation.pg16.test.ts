@@ -119,9 +119,9 @@ function makeVehicleService(tx: Query) {
   svc.createVehicleContactLinks = async (data: Record<string, any>) => {
     const id = `davcl_${randomUUID()}`
     const rows = await tx.unsafe(
-      `insert into da_vehicle_contact_link (id, organization_id, vehicle_id, contact_id, role_label, notes, unlinked_at, created_at, updated_at)
-       values ($1,$2,$3,$4,$5,$6,null,now(),now()) returning *`,
-      [id, data.organization_id, data.vehicle_id, data.contact_id, data.role_label, data.notes ?? null]
+      `insert into da_vehicle_contact_link (id, organization_id, vehicle_id, contact_id, role_label, notes, linked_by_person_id, unlinked_at, created_at, updated_at)
+       values ($1,$2,$3,$4,$5,$6,$7,null,now(),now()) returning *`,
+      [id, data.organization_id, data.vehicle_id, data.contact_id, data.role_label, data.notes ?? null, data.linked_by_person_id]
     )
     return rows[0]
   }
@@ -192,12 +192,12 @@ async function run() {
   const outboxId = `daaob_pg_${suffix}`
 
   await db.begin(async (tx: Query) => {
-    await tx.unsafe(`insert into da_session_policy(id, version, absolute_lifetime_seconds, idle_timeout_seconds, recent_auth_seconds) values ('current', 1, 86400, 3600, 900) on conflict (id) do nothing`)
+    await tx.unsafe(`insert into da_session_policy(id, version, absolute_lifetime_seconds, idle_timeout_seconds, recent_auth_seconds) values ('current', 1, 43200, 3600, 600) on conflict (id) do nothing`)
     await tx.unsafe(`insert into da_person(id) values ($1), ($2)`, [ownerId, memberId])
     await tx.unsafe(`insert into da_person_security(person_id, epoch) values ($1, 0), ($2, 0) on conflict do nothing`, [ownerId, memberId])
     await tx.unsafe(`insert into da_organization(id, name) values ($1, 'PG16 Test A.Ş.')`, [orgId])
     await tx.unsafe(`insert into da_organization_membership(id, organization_id, person_id, role, status, protected_owner) values ($1,$3,$4,'owner','active',true), ($2,$3,$5,'member','active',false)`, [`daom_ow_${suffix}`, `daom_mb_${suffix}`, orgId, ownerId, memberId])
-    await tx.unsafe(`insert into da_actor_mapping(person_id, actor_type, actor_id) values ($1,'member',$2)`, [memberId, `mem_${suffix}`])
+    await tx.unsafe(`insert into da_actor_mapping(id, person_id, actor_type, actor_id, created_by_actor_type, created_by_actor_id) values ($1,$2,'member',$3,'user','usr_1')`, [`daam_${suffix}`, memberId, `mem_${suffix}`])
     await tx.unsafe(`insert into da_login_binding(auth_identity_id, person_id, actor_type, actor_id, verified_at) values ($1,$2,'member',$3,now())`, [authId, memberId, `mem_${suffix}`])
     await tx.unsafe(`insert into da_browser_session(id, person_id, auth_identity_id, actor_type, actor_id, epoch, csrf_hash, status, created_at, last_activity_at) values ($1,$2,$3,'member',$4,0,'fixture_csrf','active',now(),now())`, [sessionId, memberId, authId, `mem_${suffix}`])
     await tx.unsafe(
@@ -205,7 +205,7 @@ async function run() {
        values ($1,$2,'user','usr_1','organization.buyer_permission_granted','dogruadres-access','buyer-permission',$3,$4,$5::jsonb,now())`,
       [grantAuditId, ownerId, memberId, orgId, JSON.stringify({ grant_id: grantId, person_id: memberId, permission: "buyer.purchase" })]
     )
-    await tx.unsafe(`insert into da_audit_outbox(id, source_audit_event_id, source_module, envelope_version, envelope, status) values ($1,$2,'dogruadres-access',1,'{}'::jsonb,'delivered')`, [outboxId, grantAuditId])
+    await tx.unsafe(`insert into da_audit_outbox(id, source_audit_event_id, source_module, envelope_version, envelope, status, attempt_count, delivered_at) values ($1,$2,'dogruadres-access',1,'{}'::jsonb,'delivered',1,now())`, [outboxId, grantAuditId])
     await tx.unsafe(`insert into da_organization_buyer_permission(id, organization_id, person_id, permission, issued_by_person_id, source_audit_event_id) values ($1,$2,$3,'buyer.purchase',$4,$5)`, [grantId, orgId, memberId, ownerId, grantAuditId])
     await tx.unsafe(`insert into da_vehicle(id, organization_id, plate, plate_key, created_at, updated_at) values ($1,$3,'34PG16','34PG16',now(),now()), ($2,$3,'06PG16','06PG16',now(),now())`, [veh1, veh2, orgId])
   })
@@ -364,8 +364,6 @@ async function run() {
 
     console.log("PASS vehicle-policy-a-compensation.pg16.test.ts")
   } finally {
-    await db.unsafe(`delete from da_vehicle_audit_outbox where source_audit_event_id in (select id from da_vehicle_audit_event where organization_id = $1)`, [orgId])
-    await db.unsafe(`delete from da_vehicle_audit_event where organization_id = $1`, [orgId])
     await db.unsafe(`delete from da_vehicle_order_assignment where organization_id = $1`, [orgId])
     await db.unsafe(`delete from da_vehicle_contact_link where organization_id = $1`, [orgId])
     await db.unsafe(`delete from da_vehicle where organization_id = $1`, [orgId])
