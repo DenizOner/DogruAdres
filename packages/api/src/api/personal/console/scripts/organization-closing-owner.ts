@@ -1,9 +1,10 @@
 // Organization-owned closing and appeal controls; server authorization remains authoritative.
 export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0,platformOwnerPending=false,platformOwnerUncertain=false;
   let platformFinalReviewPending=false,platformFinalReviewUncertain=false;
-  let platformOwnerState=null;
+  let platformOwnerState=null,platformOwnerWrite=0;
+  let platformOwnerSeller='';
   function clearPlatformClosingOwner(){
-    platformOwnerRead++;platformOwnerState=null;
+    platformOwnerRead++;platformOwnerWrite++;platformOwnerState=null;platformOwnerSeller='';
     platformOwnerPending=false;platformOwnerUncertain=false;
     platformFinalReviewPending=false;platformFinalReviewUncertain=false;
     el('store-platform-appeal-panel').hidden=true;
@@ -22,9 +23,10 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
   async function refreshPlatformClosingOwner(org,request){
     const choice=el('store-owner-pause-form')?.elements.namedItem('seller_id');
     const seller=choice?.value;
-    if(!org||!seller||!selectedStoreOwner||document.hidden||
+    if(seller!==platformOwnerSeller){clearPlatformClosingOwner();platformOwnerSeller=seller||'';}
+    if(!org||!seller||!selectedStoreOwner||document.hidden||platformOwnerPending||platformFinalReviewPending||
        el('store-owner-pause-panel').hidden)return;
-    const seq=++platformOwnerRead,epoch=viewEpoch;
+    const seq=++platformOwnerRead,epoch=viewEpoch,person=currentPersonId;
     platformOwnerState=null;
     const panel=el('store-platform-appeal-panel'),msg=el('store-platform-appeal-status');
     panel.hidden=true;
@@ -32,7 +34,7 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
       const data=await api('/organization/store-platform-closing?'+new URLSearchParams({
         organization_id:org,seller_id:seller}).toString());
       if(seq!==platformOwnerRead||epoch!==viewEpoch||request!==organizationRequest||
-         org!==currentOrg||seller!==choice.value||document.hidden)return;
+         org!==currentOrg||seller!==choice.value||person!==currentPersonId||document.hidden)return;
       if(data.organization_id!==org||data.seller_id!==seller||
          !['none','notification_unverified','appealed'].includes(data.state)||
          !Number.isSafeInteger(data.version)||
@@ -81,7 +83,7 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
       finalForm.querySelector('button').disabled=
         !data.final_review_open||platformFinalReviewUncertain;
     }catch(e){
-      if(seq!==platformOwnerRead||epoch!==viewEpoch)return;
+      if(seq!==platformOwnerRead||epoch!==viewEpoch||request!==organizationRequest||org!==currentOrg||seller!==choice.value||person!==currentPersonId||document.hidden)return;
       clearPlatformClosingOwner();
       if(![401,403].includes(e.httpStatus)){
         panel.hidden=false;
@@ -90,6 +92,7 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
     }
   }
   el('store-platform-appeal-refresh').onclick=()=>{
+    if(platformOwnerPending||platformFinalReviewPending)return;
     platformOwnerUncertain=false;platformFinalReviewUncertain=false;
     if(currentOrg)void refreshPlatformClosingOwner(currentOrg,organizationRequest);
   };
@@ -98,10 +101,12 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
     const form=event.currentTarget,org=currentOrg,request=organizationRequest,epoch=viewEpoch;
     const seller=el('store-owner-pause-form').elements.namedItem('seller_id')?.value;
     const reason=form.elements.namedItem('reason').value.trim();
-    if(!org||!seller||!selectedStoreOwner||document.hidden||platformOwnerPending||
+    if(!org||!seller||!currentPersonId||!selectedStoreOwner||document.hidden||el('workspace').hidden||platformOwnerPending||platformFinalReviewPending||
        platformOwnerUncertain||platformOwnerState?.state!=='notification_unverified'||
        platformOwnerState.first_appeal_open!==true||
        platformOwnerState.seller_id!==seller||reason.length<10||reason.length>500)return;
+    const person=currentPersonId,seq=++platformOwnerWrite;
+    const current=()=>seq===platformOwnerWrite&&epoch===viewEpoch&&request===organizationRequest&&org===currentOrg&&person===currentPersonId&&seller===el('store-owner-pause-form').elements.namedItem('seller_id')?.value&&!document.hidden&&!el('workspace').hidden;
     const button=form.querySelector('button');
     button.disabled=true;platformOwnerPending=true;
     const msg=el('store-platform-appeal-status');
@@ -111,25 +116,26 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
         organization_id:org,seller_id:seller,
         request_id:'dapa_'+crypto.randomUUID().replaceAll('-',''),
         expected_version:1,reason})});
-      if(epoch!==viewEpoch||request!==organizationRequest||
-         org!==currentOrg||document.hidden)return;
+      if(!current())return;
       if(result.status!=='appealed'||result.version!==2||
          result.organization_id!==org||result.seller_id!==seller||
          typeof result.deadline_started!=='boolean'){
         const e=Error('İtiraz sonucu doğrulanamadı');e.uncertain=true;throw e;
       }
       platformOwnerUncertain=false;
-      form.reset();
+      form.reset();platformOwnerPending=false;
       await refreshPlatformClosingOwner(org,request);
     }catch(e){
-      if(epoch!==viewEpoch||request!==organizationRequest)return;
+      if(!current())return;
       platformOwnerUncertain=!!e.uncertain||e.httpStatus>=500;
       msg.textContent=platformOwnerUncertain?
         'Sonuç belirsiz; tekrar göndermeyin. Önce özel karar durumunu yenileyin.':
         'İtiraz reddedildi. Yetki ve güncel kararı yeniden doğrulayın.';
     }finally{
-      platformOwnerPending=false;
-      button.disabled=platformOwnerUncertain||platformOwnerState?.first_appeal_open!==true;
+      if(current()){
+        platformOwnerPending=false;
+        button.disabled=platformOwnerUncertain||platformOwnerState?.first_appeal_open!==true;
+      }
     }
   };
 
@@ -138,11 +144,13 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
     const form=event.currentTarget,org=currentOrg,request=organizationRequest,epoch=viewEpoch;
     const seller=el('store-owner-pause-form').elements.namedItem('seller_id')?.value;
     const reason=form.elements.namedItem('reason').value.trim();
-    if(!org||!seller||!selectedStoreOwner||document.hidden||
-       platformFinalReviewPending||platformFinalReviewUncertain||
+    if(!org||!seller||!currentPersonId||!selectedStoreOwner||document.hidden||el('workspace').hidden||
+       platformOwnerPending||platformFinalReviewPending||platformFinalReviewUncertain||
        platformOwnerState?.final_review_open!==true||
        platformOwnerState.seller_id!==seller||
        reason.length<10||reason.length>500)return;
+    const person=currentPersonId,seq=++platformOwnerWrite;
+    const current=()=>seq===platformOwnerWrite&&epoch===viewEpoch&&request===organizationRequest&&org===currentOrg&&person===currentPersonId&&seller===el('store-owner-pause-form').elements.namedItem('seller_id')?.value&&!document.hidden&&!el('workspace').hidden;
     const button=form.querySelector('button'),msg=el('store-platform-appeal-status');
     button.disabled=true;platformFinalReviewPending=true;
     msg.textContent='Üst inceleme başvurusu kaydediliyor…';
@@ -152,8 +160,7 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
           organization_id:org,seller_id:seller,
           request_id:'dasfr_'+crypto.randomUUID().replaceAll('-',''),
           expected_version:1,reason})});
-      if(epoch!==viewEpoch||request!==organizationRequest||
-         org!==currentOrg||document.hidden)return;
+      if(!current())return;
       if(result.status!=='review_requested'||
          result.final_review_requested!==true||
          result.permanent_finalization_enabled!==false||
@@ -161,18 +168,19 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
         const e=Error('Üst inceleme sonucu doğrulanamadı');
         e.uncertain=true;throw e;
       }
-      platformFinalReviewUncertain=false;form.reset();
+      platformFinalReviewUncertain=false;form.reset();platformFinalReviewPending=false;
       await refreshPlatformClosingOwner(org,request);
     }catch(e){
-      if(epoch!==viewEpoch||request!==organizationRequest)return;
+      if(!current())return;
       platformFinalReviewUncertain=!!e.uncertain||e.httpStatus>=500;
       msg.textContent=platformFinalReviewUncertain?
         'Üst inceleme sonucu belirsiz; yeniden göndermeyin, önce güncel durumu yenileyin.':
         'Üst inceleme başvurusu reddedildi. Yetki ve süreyi yeniden doğrulayın.';
     }finally{
-      platformFinalReviewPending=false;
-      button.disabled=platformFinalReviewUncertain||
-        platformOwnerState?.final_review_open!==true;
+      if(current()){
+        platformFinalReviewPending=false;
+        button.disabled=platformFinalReviewUncertain||platformOwnerState?.final_review_open!==true;
+      }
     }
   };
 

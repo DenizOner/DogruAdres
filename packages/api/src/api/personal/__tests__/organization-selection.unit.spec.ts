@@ -12,11 +12,12 @@ function harness() {
   const nodes=new Map<string,any>()
   const el=(id:string)=>{
     if(!nodes.has(id)){
-      const appealButton={disabled:false}
+      const appealButton={disabled:false},sellerChoice={value:'sel_A'}
       nodes.set(id,{
         ...(['store-platform-appeal-form','store-platform-final-review-form','invite-member'].includes(id)
-          ? {value:'',reset(){this.value=''},querySelector(selector:string){return selector==='button'?appealButton:null}}
+          ? {value:'',elements:{namedItem:()=>({value:'synthetic valid appeal reason'})},reset(){this.value=''},querySelector(selector:string){return selector==='button'?appealButton:null}}
           : {}),
+        ...(id==='store-owner-pause-form'?{elements:{namedItem:()=>sellerChoice}}:{}),
         textContent:'',children:[],replaceChildren(){this.children=[]},append(x:any){this.children.push(x)}
       })
     }
@@ -24,7 +25,7 @@ function harness() {
   }
   const pending:Array<{path:string;resolve:(x:any)=>void;reject:(e:Error)=>void}>=[]
   const state={status:'',url:'/organization',pending,el}
-  const context=createContext({el,clearNotifications:()=>{el('notification-list').replaceChildren();el('notification-bell').hidden=true},notifications:async()=>{},status:(s:string)=>{state.status=s},history:{replaceState:(_:unknown,__:unknown,url:string)=>{state.url=url}},document:{hidden:false,createElement:()=>({textContent:''})},FormData:class{constructor(private form:any){}get(key:string){return key==='email'?this.form.value:'member'}},api:(path:string)=>new Promise((resolve,reject)=>pending.push({path,resolve,reject}))})
+  const context=createContext({el,clearNotifications:()=>{el('notification-list').replaceChildren();el('notification-bell').hidden=true},notifications:async()=>{},status:(s:string)=>{state.status=s},history:{replaceState:(_:unknown,__:unknown,url:string)=>{state.url=url}},document:{hidden:false,createElement:()=>({textContent:''})},crypto:{randomUUID:()=> '00000000-0000-4000-8000-000000000000'},FormData:class{constructor(private form:any){}get(key:string){return key==='email'?this.form.value:'member'}},api:(path:string)=>new Promise((resolve,reject)=>pending.push({path,resolve,reject}))})
   const privateStart=source.indexOf("  function clearPrivateClosingEmailLink(")
   const privateEnd=privateStart>=0?source.indexOf("  const hashMatch",privateStart):-1
   if(privateStart>=0&&privateEnd>privateStart){
@@ -224,5 +225,33 @@ describe('F13 invitation scope ownership',()=>{
     newCall.reject(Error('current failure'));await fresh
     expect(button.disabled).toBe(false)
     expect(h.el('invite-result').textContent).toContain('current failure')
+  })
+})
+
+
+describe('F14 Owner appeal seller ownership',()=>{
+  it.each(['first','final'].flatMap(stage=>['success','failure'].map(outcome=>[stage,outcome])))('ignores stale %s appeal %s for another seller',async(stage,outcome)=>{
+    const h=harness(),choice=h.el('store-owner-pause-form').elements.namedItem('seller_id')
+    const form=h.el(stage==='first'?'store-platform-appeal-form':'store-platform-final-review-form')
+    const button=form.querySelector('button')
+    h.el('workspace').hidden=false
+    runInContext("currentPersonId='person';currentOrg='A';organizationRequest=1;selectedStoreOwner=true;platformOwnerSeller='sel_A';platformOwnerState={seller_id:'sel_A',state:'notification_unverified',first_appeal_open:true,final_review_open:true}",h.context)
+    const old=form.onsubmit({preventDefault(){},currentTarget:form})
+    const path=stage==='first'?'/organization/store-platform-closing':'/organization/store-platform-closing-final-review'
+    const previous=h.pending.find(p=>p.path===path)!
+    choice.value='sel_B'
+    runInContext("clearPlatformClosingOwner();platformOwnerSeller='sel_B';platformOwnerState={seller_id:'sel_B',state:'notification_unverified',first_appeal_open:true,final_review_open:true}",h.context)
+    form.value='B private draft'
+    const fresh=form.onsubmit({preventDefault(){},currentTarget:form})
+    const next=h.pending.filter(p=>p.path===path)[1]
+    const expected=h.el('store-platform-appeal-status').textContent
+    if(outcome==='success')previous.resolve(stage==='first'?{status:'appealed',version:2,organization_id:'A',seller_id:'sel_A',deadline_started:true}:{status:'review_requested',final_review_requested:true,permanent_finalization_enabled:false,organization_id:'A',seller_id:'sel_A'})
+    else previous.reject(Error('old private failure'))
+    await old
+    expect(form.value).toBe('B private draft')
+    expect(button.disabled).toBe(true)
+    expect(h.el('store-platform-appeal-status').textContent).toBe(expected)
+    next.reject(Error('current failure'));await fresh
+    expect(button.disabled).toBe(false)
   })
 })

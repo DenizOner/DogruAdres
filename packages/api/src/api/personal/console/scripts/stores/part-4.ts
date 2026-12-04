@@ -446,6 +446,7 @@ export const scriptStoresPart4: string = `    ownerPausePending=false;ownerPause
                   const placeholder=document.createElement('option');
                   placeholder.value='';placeholder.textContent='Mağazayı yeniden seçin';
                   pauseChoice.prepend(placeholder);pauseChoice.value='';
+                  clearPlatformClosingOwner();
                   ownerPauseRead++;ownerPauseVersion=null;ownerPauseState=null;
                   ownerPauseUncertain=true;ownerPauseButtons();ownerClosingButtons();
                   el('store-owner-pause-status').textContent=
