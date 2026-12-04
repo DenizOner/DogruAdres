@@ -139,8 +139,7 @@ export default class VehicleModuleService extends VehicleBaseService {
     roleLabel: "driver" | "owner" | "manager" | "contact",
     notes: string | null,
     adapter?: VehicleAuthorizationAdapter,
-    @MedusaContext() sharedContext: VehicleMutationContext = {},
-    beforeLink?: () => Promise<void>
+    @MedusaContext() sharedContext: VehicleMutationContext = {}
   ) {
     if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
     const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
@@ -152,7 +151,6 @@ export default class VehicleModuleService extends VehicleBaseService {
     }
     const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
     if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
-    if (beforeLink) await beforeLink()
     const existing = await super.listVehicleContactLinks(
       { organization_id: organizationId, vehicle_id: vehicleId, contact_id: contactId, unlinked_at: null, deleted_at: null },
       { take: 1 },

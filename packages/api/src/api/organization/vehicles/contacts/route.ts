@@ -147,6 +147,21 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   const rehberSvc = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
+  const foundContacts = await rehberSvc.listOrgContacts({
+    id: contact_id,
+    organization_id: activeOrg.id,
+    deleted_at: null,
+  })
+  const policyAdapter = buildPolicyAAdapter(svc, token, organization_id)
+  if (foundContacts.length !== 1) {
+    try { await policyAdapter("update", activeOrg.id) } catch { return res.status(403).json({ message: "Access denied" }) }
+    return res.status(404).json({ message: "Contact not found in organization" })
+  }
+  if (foundContacts[0].status !== "active") {
+    try { await policyAdapter("update", activeOrg.id) } catch { return res.status(403).json({ message: "Access denied" }) }
+    return res.status(409).json({ message: "Archived contact cannot be newly linked" })
+  }
+
   const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
   try {
     const link = await vehicleSvc.linkContactToVehicle(
@@ -155,23 +170,11 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       contact_id,
       role_label,
       notes ?? null,
-      buildPolicyAAdapter(svc, token, organization_id),
-      {},
-      async () => {
-        const foundContacts = await rehberSvc.listOrgContacts({
-          id: contact_id,
-          organization_id: activeOrg.id,
-          deleted_at: null,
-        })
-        if (foundContacts.length !== 1) throw new Error("REHBER_CONTACT_NOT_FOUND")
-        if (foundContacts[0].status !== "active") throw new Error("REHBER_CONTACT_ARCHIVED")
-      }
+      policyAdapter
     )
     return res.status(201).json({ link })
   } catch (err: any) {
     if (err?.message === "VEHICLE_NOT_FOUND") return res.status(404).json({ message: "Vehicle not found" })
-    if (err?.message === "REHBER_CONTACT_NOT_FOUND") return res.status(404).json({ message: "Contact not found in organization" })
-    if (err?.message === "REHBER_CONTACT_ARCHIVED") return res.status(409).json({ message: "Archived contact cannot be newly linked" })
     if (err?.message === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
     return res.status(500).json({ message: "Failed to link contact" })
   }

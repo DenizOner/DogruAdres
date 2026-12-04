@@ -167,15 +167,7 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
           role_label: "contact",
         },
         scope: {
-          resolve: (key: string) =>
-            key === DOGRUADRES_VEHICLE_MODULE
-              ? {
-                  linkContactToVehicle: async (_o: any, _v: any, _c: any, _r: any, _n: any, _a: any, _ctx: any, beforeLink: any) => {
-                    if (beforeLink) await beforeLink()
-                    return {}
-                  },
-                }
-              : { listOrgContacts: jest.fn().mockResolvedValue([]) },
+          resolve: () => ({ listOrgContacts: jest.fn().mockResolvedValue([]) }),
         },
       } as any,
       crossOrgRes
@@ -192,17 +184,9 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
           role_label: "contact",
         },
         scope: {
-          resolve: (key: string) =>
-            key === DOGRUADRES_VEHICLE_MODULE
-              ? {
-                  linkContactToVehicle: async (_o: any, _v: any, _c: any, _r: any, _n: any, _a: any, _ctx: any, beforeLink: any) => {
-                    if (beforeLink) await beforeLink()
-                    return {}
-                  },
-                }
-              : {
-                  listOrgContacts: jest.fn().mockResolvedValue([{ id: "dacnt_arch", status: "archived" }]),
-                },
+          resolve: () => ({
+            listOrgContacts: jest.fn().mockResolvedValue([{ id: "dacnt_arch", status: "archived" }]),
+          }),
         },
       } as any,
       archivedRes
