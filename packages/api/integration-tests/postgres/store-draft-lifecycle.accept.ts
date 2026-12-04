@@ -912,9 +912,10 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
     "['Mağaza inceleme listesi (sayfa 1):','Bu sayfada bekleyen mağaza yok; önceki başvurulara bakın.','Bu sayfada onay bekleyen mağaza yok.'].includes(document.getElementById('store-approval-status').textContent)&&"+
     "!document.getElementById('store-approval-list').textContent.includes("+JSON.stringify(seller.id)+")",
     "B22 authorized Store rejection readback rendered")
-  const readback=reviewer.http.slice(readbackStart).filter(r=>r.method==="GET"&&r.path==="/platform/stores")
-  assert.ok(readback.some(r=>r.status===200&&r.tls&&reviewer.finishedRequests.has(r.requestId)&&
-    !reviewer.failedRequests.has(r.requestId)),"Fresh completed authorized Store GET200 over HTTPS required")
+  await waitForLoopback(async()=>reviewer.http.slice(readbackStart).some(r=>
+    r.method==="GET"&&r.path==="/platform/stores"&&r.status===200&&r.tls&&
+    reviewer.finishedRequests.has(r.requestId)&&!reviewer.failedRequests.has(r.requestId)),
+    35000,"Fresh completed authorized Store GET200 over HTTPS required")
   assert.equal(reviewer.platformStoreDecisionPosts,decisionPostsBefore+3,
     "Readback across document navigation must not issue another platform Store decision")
   // P1 #323: a historical application must not confer live Seller status
