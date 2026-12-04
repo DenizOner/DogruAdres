@@ -312,6 +312,7 @@ describe("Company discrete position selection (WCAG 2.5.7 source regression)",()
     group.hidden=true;group.append=(button:any)=>buttons.push(button);
     group.querySelector=()=>buttons.find(b=>!b.disabled);
     group.contains=(node:any)=>buttons.includes(node);
+    group.addEventListener=(event:string,handler:any)=>{if(event==='focusout')group.onfocusout=handler;};
     const data={app_ids:["organization","vehicles","memberships"],collapsed_ids:["memberships"],version:2};
     const panel={hidden:false},workspace={hidden:false};
     const save=jest.fn(),cancel=jest.fn();

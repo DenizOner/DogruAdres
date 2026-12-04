@@ -241,9 +241,9 @@ export const scriptLaunchers: string = `  let companyMove=null;
       group.querySelector('button:not(:disabled)')?.focus();
     };
     open.onkeydown=group.onkeydown=cancel;
-    group.onfocusout=event=>{
+    group.addEventListener('focusout',event=>{
       if(event.relatedTarget!==open&&!group.contains(event.relatedTarget))close();
-    };
+    });
     for(let to=0;to<data.app_ids.length;to++){
       const button=document.createElement('button');
       button.type='button';button.dataset.companyPosition=String(to);
