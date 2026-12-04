@@ -131,6 +131,12 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       setHidden('platform-closing-email-link-panel',false);
     setHidden('login',true);setHidden('register-details',true);setHidden('session-lock',false);if(el('session-lock'))el('session-lock').disabled=false;setHidden('notification-bell',false);void notifications();setHidden('workspace',false);resetIdleTimer();status('Oturum açık');
     if(isPersRoute){
+      const persParams=new URLSearchParams(location.search);
+      if(persParams.has('organization')&&typeof history!=='undefined'&&typeof history.replaceState==='function'){
+        persParams.delete('organization');
+        const nextQuery=persParams.toString();
+        history.replaceState(null,'',location.pathname+(nextQuery?'?'+nextQuery:'')+location.hash);
+      }
       if(typeof refreshOrganizationDrafts==='function')void refreshOrganizationDrafts();
       if(typeof refreshPersonMobile==='function')void refreshPersonMobile();
       if(typeof refreshNotificationPreferences==='function')void refreshNotificationPreferences();
