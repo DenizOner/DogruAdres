@@ -55,8 +55,8 @@ export const scriptOrganizationsDraftsPart2: string = `            previewBtn.di
       if(stillAuthorizedView())more.disabled=false;
     }
   }
-  el('organization-review-refresh').onclick=()=>void refreshOrganizationReviews();
-  el('organization-review-more').onclick=()=>void refreshOrganizationReviews(true);
+  if(el('organization-review-refresh'))el('organization-review-refresh').onclick=()=>void refreshOrganizationReviews();
+  if(el('organization-review-more'))el('organization-review-more').onclick=()=>void refreshOrganizationReviews(true);
   el('organization-draft-refresh').onclick=()=>{
     if(!organizationDraftSaving)void refreshOrganizationDrafts();
   };

@@ -62,13 +62,13 @@ export const scriptStoresPart2: string = `            if(seq!==renameReviewReque
       }
     }
   }
-  el('store-rename-review-refresh').onclick=()=>{
+  if(el('store-rename-review-refresh'))el('store-rename-review-refresh').onclick=()=>{
     renameReviewPage=0;void refreshStoreRenameReviews();
   };
-  el('store-rename-review-older').onclick=()=>{
+  if(el('store-rename-review-older'))el('store-rename-review-older').onclick=()=>{
     if(renameReviewPage<1000){renameReviewPage++;void refreshStoreRenameReviews()}
   };
-  el('store-rename-review-newer').onclick=()=>{
+  if(el('store-rename-review-newer'))el('store-rename-review-newer').onclick=()=>{
     renameReviewPage=0;void refreshStoreRenameReviews();
   };
   async function storeApplications(org,request,role,keepOutcome=false){

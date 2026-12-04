@@ -198,7 +198,8 @@ export default class VehicleModuleService extends VehicleBaseService {
     vehicleId: string,
     contactId: string,
     adapter?: VehicleAuthorizationAdapter,
-    @MedusaContext() sharedContext: VehicleMutationContext = {}
+    @MedusaContext() sharedContext: VehicleMutationContext = {},
+    expectedLinkId?: string
   ) {
     if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
     const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
@@ -216,6 +217,7 @@ export default class VehicleModuleService extends VehicleBaseService {
       sharedContext
     )
     if (existing.length !== 1) throw new Error("VEHICLE_CONTACT_LINK_NOT_FOUND")
+    if (expectedLinkId && existing[0].id !== expectedLinkId) return null
     const link = await this.updateVehicleContactLinks({ id: existing[0].id, unlinked_at: new Date() }, sharedContext)
     const audit = await this.createVehicleAuditEvents({
       module: VEHICLE_SOURCE,

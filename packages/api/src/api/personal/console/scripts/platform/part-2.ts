@@ -190,11 +190,11 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu maÄ
       }
     }
   }
-  el('store-platform-appeal-refresh').onclick=()=>{
+  if(el('store-platform-appeal-refresh'))el('store-platform-appeal-refresh').onclick=()=>{
     platformOwnerUncertain=false;platformFinalReviewUncertain=false;
     if(currentOrg)void refreshPlatformClosingOwner(currentOrg,organizationRequest);
   };
-  el('store-platform-appeal-form').onsubmit=async event=>{
+  if(el('store-platform-appeal-form'))el('store-platform-appeal-form').onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,org=currentOrg,request=organizationRequest,epoch=viewEpoch;
     const seller=el('store-owner-pause-form').elements.namedItem('seller_id')?.value;
@@ -234,7 +234,7 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu maÄ
     }
   };
 
-  el('store-platform-final-review-form').onsubmit=async event=>{
+  if(el('store-platform-final-review-form'))el('store-platform-final-review-form').onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,org=currentOrg,request=organizationRequest,epoch=viewEpoch;
     const seller=el('store-owner-pause-form').elements.namedItem('seller_id')?.value;

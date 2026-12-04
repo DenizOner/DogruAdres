@@ -240,7 +240,14 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
       } as any,
       res
     )
-    expect(unlinkContactFromVehicle).toHaveBeenCalledTimes(1)
+    expect(unlinkContactFromVehicle).toHaveBeenCalledWith(
+      "daorg_1",
+      "daveh_1",
+      "dacnt_1",
+      expect.any(Function),
+      {},
+      "davcl_race"
+    )
     expect(res.status).toHaveBeenCalledWith(409)
   })
 

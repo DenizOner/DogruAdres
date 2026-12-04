@@ -179,7 +179,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     })
     if (afterContacts.length !== 1 || afterContacts[0].status !== "active") {
       try {
-        await vehicleSvc.unlinkContactFromVehicle(activeOrg.id, vehicle_id, contact_id, policyAdapter)
+        await vehicleSvc.unlinkContactFromVehicle(activeOrg.id, vehicle_id, contact_id, policyAdapter, {}, link?.id)
       } catch {}
       return res.status(409).json({ message: "Contact was archived or deleted concurrently" })
     }

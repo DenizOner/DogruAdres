@@ -90,7 +90,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
     }
   };
 
-  el('invite-member').onsubmit=async e=>{
+  if(el('invite-member'))el('invite-member').onsubmit=async e=>{
     e.preventDefault();
     const orgId = currentOrg || new URLSearchParams(location.search).get('organization');
     if(!orgId)return;

@@ -80,7 +80,7 @@ export const scriptNotifications: string = `  let recoveryCodes=[];
     }
   };
   el('notification-panel').onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closeNotifications()}};
-  function clearMfaCodes(){recoveryCodes=[];el("mfa-codes-value").textContent="";el("mfa-codes-value").hidden=true;el("mfa-codes").hidden=true}
+  function clearMfaCodes(){recoveryCodes=[];if(el("mfa-codes-value")){el("mfa-codes-value").textContent="";el("mfa-codes-value").hidden=true;}if(el("mfa-codes"))el("mfa-codes").hidden=true;}
   let currentOrg='',currentPersonId='',linkIntent='',organizationRequest=0,storeRequest=0,mfaState=null,timelineCursor=null,timelineOrg='',timelineRequest=0;
   let notifPrefVersion=null,notifPrefData=null,notifPrefRequest=0;
   const notifCategoryLabels={
@@ -95,9 +95,9 @@ export const scriptNotifications: string = `  let recoveryCodes=[];
   };
   function clearNotificationPreferences(){
     notifPrefRequest++;notifPrefVersion=null;notifPrefData=null;
-    el('notification-preferences-section').hidden=true;
-    el('notif-pref-rows').replaceChildren();
-    el('notif-pref-status').textContent='';
+    if(el('notification-preferences-section'))el('notification-preferences-section').hidden=true;
+    if(el('notif-pref-rows'))el('notif-pref-rows').replaceChildren();
+    if(el('notif-pref-status'))el('notif-pref-status').textContent='';
   }
   function renderNotificationPreferences(){
     const tbody=el('notif-pref-rows');
@@ -184,8 +184,8 @@ export const scriptNotifications: string = `  let recoveryCodes=[];
       renderNotificationPreferences();
     }
   }
-  el('notif-pref-save').onclick=()=>void saveNotificationPreferences('update');
-  el('notif-pref-reset').onclick=()=>void saveNotificationPreferences('reset_defaults');
+  if(el('notif-pref-save'))el('notif-pref-save').onclick=()=>void saveNotificationPreferences('update');
+  if(el('notif-pref-reset'))el('notif-pref-reset').onclick=()=>void saveNotificationPreferences('reset_defaults');
   let mobileVersion=null,mobileRequest=0;
 `;
 
