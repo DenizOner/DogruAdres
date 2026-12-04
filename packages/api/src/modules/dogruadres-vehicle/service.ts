@@ -1,7 +1,7 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 import { randomBytes } from "node:crypto"
-import { Vehicle, VehicleAuditEvent, VehicleAuditOutbox } from "./models"
+import { Vehicle, VehicleAuditEvent, VehicleAuditOutbox, VehicleContactLink } from "./models"
 import { vehicleValues, changedFields, type VehicleValues } from "./validation"
 import { projectVehicleAudit, VEHICLE_SOURCE } from "./audit-envelope"
 import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
@@ -19,7 +19,7 @@ export type VehicleAuthorizationAdapter = (operation: Operation, organizationId:
 // mutationActor (injected by internal workflows only; external API callers use adapter).
 export type VehicleMutationContext = Context & { mutationActor?: VerifiedMutation }
 
-const VehicleBaseService = MedusaService({ Vehicle, VehicleAuditEvent, VehicleAuditOutbox }) as unknown as {
+const VehicleBaseService = MedusaService({ Vehicle, VehicleAuditEvent, VehicleAuditOutbox, VehicleContactLink }) as unknown as {
   new (...args: any[]): any
 }
 
@@ -106,6 +106,129 @@ export default class VehicleModuleService extends VehicleBaseService {
   async getLiveVehicle(organizationId: string, vehicleId: string, @MedusaContext() sharedContext: Context = {}) {
     const rows = await this.listVehicles({ id: vehicleId, organization_id: organizationId, deleted_at: null }, { take: 1 }, sharedContext)
     return rows[0] || null
+  }
+
+  async listVehicleContactLinks(organizationId: string, vehicleId: string, includeHistory = false, @MedusaContext() sharedContext: Context = {}) {
+    const filter: Record<string, unknown> = { organization_id: organizationId, vehicle_id: vehicleId, deleted_at: null }
+    if (!includeHistory) filter.unlinked_at = null
+    return this.listVehicleContactLinks_(filter, sharedContext)
+  }
+
+  private async listVehicleContactLinks_(filter: Record<string, unknown>, sharedContext: Context) {
+    return (this as any).listVehicleContactLinksBase
+      ? (this as any).listVehicleContactLinksBase(filter, {}, sharedContext)
+      : super.listVehicleContactLinks(filter, {}, sharedContext)
+  }
+
+  @InjectTransactionManager()
+  async linkContactToVehicle(
+    organizationId: string,
+    vehicleId: string,
+    contactId: string,
+    roleLabel: "driver" | "owner" | "manager" | "contact",
+    notes: string | null,
+    adapter?: VehicleAuthorizationAdapter,
+    @MedusaContext() sharedContext: VehicleMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
+    const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
+    await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', [vehicleId, organizationId])
+    const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
+    const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
+      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    const existing = await super.listVehicleContactLinks(
+      { organization_id: organizationId, vehicle_id: vehicleId, contact_id: contactId, unlinked_at: null, deleted_at: null },
+      { take: 1 },
+      sharedContext
+    )
+    const link = existing.length === 1
+      ? await this.updateVehicleContactLinks({ id: existing[0].id, role_label: roleLabel, notes }, sharedContext)
+      : await this.createVehicleContactLinks({
+          organization_id: organizationId,
+          vehicle_id: vehicleId,
+          contact_id: contactId,
+          role_label: roleLabel,
+          notes,
+          linked_by_person_id: actor.personId,
+          unlinked_at: null,
+        }, sharedContext)
+    const audit = await this.createVehicleAuditEvents({
+      module: VEHICLE_SOURCE,
+      organization_id: organizationId,
+      actor_person_id: actor.personId,
+      actor_type: actor.actorType,
+      actor_id: actor.actorId,
+      role_context: actor.role,
+      action: "vehicle.contact_linked",
+      resource: "vehicle",
+      target_id: vehicleId,
+      occurred_at: new Date(),
+      changed_fields: { fields: ["contact_links"], contact_id: contactId, role_label: roleLabel },
+    }, sharedContext)
+    if (!audit?.id || audit.target_id !== vehicleId || audit.organization_id !== organizationId) throw new Error("VEHICLE_AUDIT_CARDINALITY")
+    const outbox = await this.createVehicleAuditOutboxes({
+      source_audit_event_id: audit.id,
+      source_module: VEHICLE_SOURCE,
+      envelope_version: 1,
+      envelope: projectVehicleAudit(audit),
+      status: "pending",
+    }, sharedContext)
+    if (!outbox?.id || outbox.source_audit_event_id !== audit.id) throw new Error("VEHICLE_OUTBOX_CARDINALITY")
+    return link
+  }
+
+  @InjectTransactionManager()
+  async unlinkContactFromVehicle(
+    organizationId: string,
+    vehicleId: string,
+    contactId: string,
+    adapter?: VehicleAuthorizationAdapter,
+    @MedusaContext() sharedContext: VehicleMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
+    const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
+    await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', [vehicleId, organizationId])
+    const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
+    const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
+      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    const existing = await super.listVehicleContactLinks(
+      { organization_id: organizationId, vehicle_id: vehicleId, contact_id: contactId, unlinked_at: null, deleted_at: null },
+      { take: 1 },
+      sharedContext
+    )
+    if (existing.length !== 1) throw new Error("VEHICLE_CONTACT_LINK_NOT_FOUND")
+    const link = await this.updateVehicleContactLinks({ id: existing[0].id, unlinked_at: new Date() }, sharedContext)
+    const audit = await this.createVehicleAuditEvents({
+      module: VEHICLE_SOURCE,
+      organization_id: organizationId,
+      actor_person_id: actor.personId,
+      actor_type: actor.actorType,
+      actor_id: actor.actorId,
+      role_context: actor.role,
+      action: "vehicle.contact_unlinked",
+      resource: "vehicle",
+      target_id: vehicleId,
+      occurred_at: new Date(),
+      changed_fields: { fields: ["contact_links"], contact_id: contactId },
+    }, sharedContext)
+    if (!audit?.id || audit.target_id !== vehicleId || audit.organization_id !== organizationId) throw new Error("VEHICLE_AUDIT_CARDINALITY")
+    const outbox = await this.createVehicleAuditOutboxes({
+      source_audit_event_id: audit.id,
+      source_module: VEHICLE_SOURCE,
+      envelope_version: 1,
+      envelope: projectVehicleAudit(audit),
+      status: "pending",
+    }, sharedContext)
+    if (!outbox?.id || outbox.source_audit_event_id !== audit.id) throw new Error("VEHICLE_OUTBOX_CARDINALITY")
+    return link
   }
 
   private values_(row: any): VehicleValues {

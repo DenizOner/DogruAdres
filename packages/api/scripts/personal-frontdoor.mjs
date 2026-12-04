@@ -25,6 +25,7 @@ export function allowedPublicRequest(method,path){
   const organization={
     '/organization':['GET'],
     '/organization/vehicles':['GET','POST','PATCH','DELETE'],
+    '/organization/vehicles/contacts':['GET','POST','DELETE'],
     '/organization/memberships':['GET','POST'],
     '/organization/invitations':['GET','POST'],
     '/organization/launcher':['GET','POST'],
