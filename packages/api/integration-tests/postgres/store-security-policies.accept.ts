@@ -293,8 +293,8 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
     process.env.DOGRUADRES_IDENTITY_ENABLED="false"
     const start503=browser.http.length
     await browser.send("Page.reload",{ignoreCache:true})
-    await until(async()=>browser.http.slice(start503).some(r=>r.path==='/personal'&&r.method==='GET'&&r.status===503),
-      20000,'New document /personal GET 503')
+    await until(async()=>browser.http.slice(start503).some(r=>r.path==='/platform'&&r.method==='GET'&&r.status===503),
+      20000,'New document /platform GET 503')
     await browser.wait("!document.querySelector('#smtp-form')")
     assert.equal((await read(browser)).status,503)
   } finally {process.env.DOGRUADRES_IDENTITY_ENABLED=enabled}
