@@ -176,8 +176,14 @@ async function verifyCrossSessionClosingReason(input:{
     await browser.wait("!document.getElementById('challenge').hidden")
     await browser.input("#challenge input[name=code]",await otpSource.nextLoginOtp())
     await browser.click("#challenge button")
-    await browser.wait("!document.getElementById('workspace').hidden&&"+
-      "document.getElementById('person').textContent==="+JSON.stringify("Person: "+personId))
+    try {
+      await browser.wait("!document.getElementById('workspace').hidden&&"+
+        "document.getElementById('person').textContent==="+JSON.stringify("Person: "+personId))
+    } catch {
+      const diag = await browser.eval("({pathname:location.pathname,docHidden:document.hidden,loginHidden:document.getElementById('login')?.hidden,challengeHidden:document.getElementById('challenge')?.hidden,wsHidden:document.getElementById('workspace')?.hidden,personOk:document.getElementById('person')?.textContent?.startsWith('Person: '),statusText:document.getElementById('status')?.textContent})")
+      const http = browser.http.slice(-6).map((h:any)=>({path:h.path,status:h.status}))
+      throw Error("B22 loginExisting not ready: "+JSON.stringify({diag,http}))
+    }
   }
   await browser.click("#logout")
   await browser.wait("!document.getElementById('login').hidden&&"+
