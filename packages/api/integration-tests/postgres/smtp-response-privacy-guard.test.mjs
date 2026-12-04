@@ -2,7 +2,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer,request} from 'node:http'
+import {createRequire} from 'node:module'
 import {SmtpResponsePrivacyGuard} from './smtp-response-privacy-guard.ts'
+
+test('native ESM and CommonJS consumers share the same guard constructor',()=>{
+  const require=createRequire(import.meta.url)
+  assert.equal(require('./smtp-response-privacy-guard.ts').SmtpResponsePrivacyGuard,SmtpResponsePrivacyGuard)
+})
 
 const secret='b22-smtp-'+'a'.repeat(48)
 const cipher='v1:'+'b'.repeat(80)
