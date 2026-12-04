@@ -10,12 +10,21 @@ import { CompanyLauncherConflict, CompanyLauncherInvalid } from "../../../module
 
 export const AUTHENTICATE = false
 const organization = z.string().regex(/^daorg_[A-Za-z0-9_-]{1,80}$/)
-const app = z.enum(["organization", "store-applications", "memberships"])
+const app = z.enum([
+  "organization",
+  "vehicles",
+  "memberships",
+  "store-applications",
+  "org-stores",
+  "product-drafts",
+  "buyer",
+  "audit-timeline",
+])
 const readQuery = z.object({ organization: organization }).strict()
 const writeBody = z.object({
   organization,
-  app_ids: z.array(app).max(3),
-  collapsed_ids: z.array(app).max(3),
+  app_ids: z.array(app).max(8),
+  collapsed_ids: z.array(app).max(8),
   expected_version: z.number().int().min(0).max(2147483646),
 }).strict()
 
