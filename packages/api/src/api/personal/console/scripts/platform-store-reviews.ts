@@ -2,11 +2,11 @@
 export const scriptPlatformStoreReviews: string = `  let storeApprovalRequest=0,storeApprovalPage=0;
   function clearStoreApprovals(){
     storeApprovalRequest++;storeApprovalPage=0;
-    el('store-approval-older').hidden=true;el('store-approval-newer').hidden=true;
-    el('store-approval-panel').hidden=true;
-    el('store-approval-list').replaceChildren();
-    el('store-reactivation-list').replaceChildren();
-    el('store-approval-status').textContent='';
+    if(el('store-approval-older'))el('store-approval-older').hidden=true;if(el('store-approval-newer'))el('store-approval-newer').hidden=true;
+    if(el('store-approval-panel'))el('store-approval-panel').hidden=true;
+    if(el('store-approval-list'))el('store-approval-list').replaceChildren();
+    if(el('store-reactivation-list'))el('store-reactivation-list').replaceChildren();
+    if(el('store-approval-status'))el('store-approval-status').textContent='';
   }
   // Exceptional transfer uses a two-stage live Staff preview. Only the
   // verified server response supplies names; browser form values grant no right.
@@ -377,21 +377,21 @@ export const scriptPlatformStoreReviews: string = `  let storeApprovalRequest=0,
       message.textContent=keepOutcome?message.textContent+' Liste yenilenemedi.':'Onay listesi güvenli biçimde okunamadı.';
     }
   }
-  el('store-approval-refresh').onclick=()=>{storeApprovalPage=0;void refreshStoreApprovals()};
-  el('store-approval-older').onclick=()=>{
+  if(el('store-approval-refresh'))el('store-approval-refresh').onclick=()=>{storeApprovalPage=0;void refreshStoreApprovals()};
+  if(el('store-approval-older'))el('store-approval-older').onclick=()=>{
     if(storeApprovalPage<1000){storeApprovalPage++;void refreshStoreApprovals()}
   };
-  el('store-approval-newer').onclick=()=>{
+  if(el('store-approval-newer'))el('store-approval-newer').onclick=()=>{
     storeApprovalPage=0;void refreshStoreApprovals()
   };
   let renameReviewRequest=0,renameReviewPage=0;
   function clearStoreRenameReviews(){
     renameReviewRequest++;renameReviewPage=0;
-    el('store-rename-review-panel').hidden=true;
-    el('store-rename-review-list').replaceChildren();
-    el('store-rename-review-status').textContent='';
-    el('store-rename-review-older').hidden=true;
-    el('store-rename-review-newer').hidden=true;
+    if(el('store-rename-review-panel'))el('store-rename-review-panel').hidden=true;
+    if(el('store-rename-review-list'))el('store-rename-review-list').replaceChildren();
+    if(el('store-rename-review-status'))el('store-rename-review-status').textContent='';
+    if(el('store-rename-review-older'))el('store-rename-review-older').hidden=true;
+    if(el('store-rename-review-newer'))el('store-rename-review-newer').hidden=true;
   }
   async function refreshStoreRenameReviews(keepOutcome=false){
     if(document.hidden||el('workspace').hidden)return;
@@ -522,13 +522,13 @@ export const scriptPlatformStoreReviews: string = `  let storeApprovalRequest=0,
       }
     }
   }
-  el('store-rename-review-refresh').onclick=()=>{
+  if(el('store-rename-review-refresh'))el('store-rename-review-refresh').onclick=()=>{
     renameReviewPage=0;void refreshStoreRenameReviews();
   };
-  el('store-rename-review-older').onclick=()=>{
+  if(el('store-rename-review-older'))el('store-rename-review-older').onclick=()=>{
     if(renameReviewPage<1000){renameReviewPage++;void refreshStoreRenameReviews()}
   };
-  el('store-rename-review-newer').onclick=()=>{
+  if(el('store-rename-review-newer'))el('store-rename-review-newer').onclick=()=>{
     renameReviewPage=0;void refreshStoreRenameReviews();
   };
 `;

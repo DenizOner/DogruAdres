@@ -1,6 +1,6 @@
 // Kişisel konsol istemci betiği: invitations.ts
 export const scriptInvitations: string = `  async function links(){
-    const root=el('bindings');root.replaceChildren();
+    const root=el('bindings');if(!root)return;root.replaceChildren();
     const data=await api('links');
     if(!Array.isArray(data.bindings)||data.bindings.some(item=>
       !item||typeof item.is_primary!=='boolean'||

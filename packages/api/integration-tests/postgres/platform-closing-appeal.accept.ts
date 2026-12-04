@@ -1304,7 +1304,7 @@ export async function verifyB22PlatformClosingAppeal(input:{
   // the appeal: their separate authenticated Chrome must display the SAME
   // impersonal description, never a forged action attribution or reason.
   await staff.send("Page.bringToFront")
-  await staff.send("Page.reload",{ignoreCache:true})
+  await staff.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
   await staff.wait("document.readyState==='complete'&&!document.getElementById('workspace').hidden")
   await staff.select(ownerOrgName,"owner")
   await staff.click("#notification-bell")

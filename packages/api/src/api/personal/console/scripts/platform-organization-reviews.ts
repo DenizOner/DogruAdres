@@ -3,11 +3,10 @@ export const scriptPlatformOrganizationReviews: string = `  let organizationRevi
   function clearOrganizationReviews(){
     organizationReviewRequest++;
     organizationReviewCursor=null;
-    el('organization-review-list').replaceChildren();
-    el('organization-review-status').textContent='';
-    el('organization-review-more').hidden=true;
-    el('organization-review-more').disabled=false;
-    el('organization-review-panel').hidden=true;
+    if(el('organization-review-list'))el('organization-review-list').replaceChildren();
+    if(el('organization-review-status'))el('organization-review-status').textContent='';
+    if(el('organization-review-more')){el('organization-review-more').hidden=true;el('organization-review-more').disabled=false;}
+    if(el('organization-review-panel'))el('organization-review-panel').hidden=true;
   }
   async function refreshOrganizationReviews(append=false){
     const panel=el('organization-review-panel');
@@ -232,6 +231,6 @@ export const scriptPlatformOrganizationReviews: string = `  let organizationRevi
       if(stillAuthorizedView())more.disabled=false;
     }
   }
-  el('organization-review-refresh').onclick=()=>void refreshOrganizationReviews();
-  el('organization-review-more').onclick=()=>void refreshOrganizationReviews(true);
+  if(el('organization-review-refresh'))el('organization-review-refresh').onclick=()=>void refreshOrganizationReviews();
+  if(el('organization-review-more'))el('organization-review-more').onclick=()=>void refreshOrganizationReviews(true);
 `;

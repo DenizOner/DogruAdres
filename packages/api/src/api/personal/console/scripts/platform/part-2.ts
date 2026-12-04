@@ -52,13 +52,13 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu ma�
     const row=platformClosingRows.find(x=>x.seller_id===closingSelect.value);
     void refreshPlatformClosingMail(row);
   };
-  el('platform-closing-refresh').onclick=()=>{
+  if(el('platform-closing-refresh'))el('platform-closing-refresh').onclick=()=>{
     platformClosingUncertain=false;platformClosingPage=0;void refreshPlatformClosings()
   };
-  el('platform-closing-more').onclick=()=>{
+  if(el('platform-closing-more'))el('platform-closing-more').onclick=()=>{
     if(platformClosingPage<999){platformClosingPage++;void refreshPlatformClosings()}
   };
-  el('platform-closing-form').onsubmit=async event=>{
+  if(el('platform-closing-form'))el('platform-closing-form').onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,epoch=viewEpoch;
     if(platformClosingBusy||platformClosingUncertain||document.hidden||
@@ -108,12 +108,13 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu ma�
   const policyInput=el('platform-store-policy-organization');
   function clearPlatformStorePolicy(){
     platformStoreRequest++;platformStorePolicy=null;
+    if(!policyForm)return;
     policyApply.disabled=true;policyApply.textContent='Henüz durum doğrulanmadı';
     if(typeof policyForm.reset==='function')policyForm.reset();
     el('platform-store-policy-reason').value='';policyStatus.textContent='';
     el('platform-store-policy-panel').hidden=true;
   }
-  policyInput.oninput=()=>{
+  if(policyInput)policyInput.oninput=()=>{
     platformStorePolicy=null;platformStoreRequest++;
     policyApply.disabled=true;policyApply.textContent='Önce durumu doğrula';
     policyStatus.textContent='';

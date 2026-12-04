@@ -442,10 +442,10 @@ export const scriptStoresPart3: string = `        const e=new Error('İzin sonuc
       renameForm.querySelector('button[type=submit]').disabled=true;
       if(currentOrg&&selected)void refreshStoreRename(currentOrg,organizationRequest);
     };
-  el('store-rename-refresh').onclick=()=>{
+  if(el('store-rename-refresh'))el('store-rename-refresh').onclick=()=>{
     if(currentOrg)void refreshStoreRename(currentOrg,organizationRequest);
   };
-  el('store-rename-form').onsubmit=async event=>{
+  if(el('store-rename-form'))el('store-rename-form').onsubmit=async event=>{
     event.preventDefault();const form=event.currentTarget,org=currentOrg;
     const request=organizationRequest,epoch=viewEpoch,seller=form.elements.namedItem('seller_id').value;
     if(!org||!selectedStoreOwner||el('store-rename-panel').hidden||document.hidden||

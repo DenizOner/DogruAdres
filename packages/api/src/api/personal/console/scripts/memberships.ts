@@ -68,7 +68,7 @@ export const scriptMemberships: string = `  function clearMemberships(){
     }
     el('invite-result').textContent='';
   }
-  el('invite-member').onsubmit=async e=>{
+  if(el('invite-member'))el('invite-member').onsubmit=async e=>{
     e.preventDefault();
     const orgId=currentOrg,orgRequest=organizationRequest,epoch=viewEpoch,person=currentPersonId;
     if(!orgId||!person||document.hidden||el('workspace').hidden||el('invite-member').hidden||invitationBusy)return;

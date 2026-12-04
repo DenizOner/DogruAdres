@@ -36,7 +36,7 @@ export const scriptPlatformPart1: string = `  let smtpRead=0,smtpWrite=0,smtpBus
       if(current())clearSmtp();
     }
   }
-  el('smtp-form').onsubmit=async e=>{
+  if(el('smtp-form'))el('smtp-form').onsubmit=async e=>{
     e.preventDefault();
     if(!currentPersonId||document.hidden||el('workspace').hidden||el('smtp-platform').hidden||!smtpSettings||smtpBusy)return;
     const seq=++smtpWrite,epoch=viewEpoch,person=currentPersonId;
@@ -67,7 +67,7 @@ export const scriptPlatformPart1: string = `  let smtpRead=0,smtpWrite=0,smtpBus
       }
     }catch(err){if(current()){if([401,403].includes(err.httpStatus))clearSmtp();else status(err.message)}}finally{if(current()){smtpBusy=false;b.disabled=false;}}
   };
-  el('smtp-test-form').onsubmit=async e=>{
+  if(el('smtp-test-form'))el('smtp-test-form').onsubmit=async e=>{
     e.preventDefault();
     if(!currentPersonId||document.hidden||el('workspace').hidden||el('smtp-platform').hidden||!smtpSettings||smtpBusy)return;
     const seq=++smtpWrite,epoch=viewEpoch,person=currentPersonId;
@@ -123,6 +123,7 @@ export const scriptPlatformPart1: string = `  let smtpRead=0,smtpWrite=0,smtpBus
   let platformReviewRead=0,platformReviewPage=0,platformReviewBusy=false;
   function clearPlatformClosingReviews(){
     platformReviewRead++;platformReviewPage=0;platformReviewBusy=false;
+    if(!el('platform-closing-review-panel'))return;
     el('platform-closing-review-panel').hidden=true;
     el('platform-closing-review-status').textContent='';
     el('platform-closing-review-list').replaceChildren();
@@ -234,10 +235,10 @@ export const scriptPlatformPart1: string = `  let smtpRead=0,smtpWrite=0,smtpBus
       statusEl.textContent='İnceleme kaydı doğrulanamadı. Karar verilemez.';
     }
   }
-  el('platform-closing-review-refresh').onclick=()=>{
+  if(el('platform-closing-review-refresh'))el('platform-closing-review-refresh').onclick=()=>{
     platformReviewPage=0;void refreshPlatformClosingReviews();
   };
-  el('platform-closing-review-more').onclick=()=>{
+  if(el('platform-closing-review-more'))el('platform-closing-review-more').onclick=()=>{
     if(platformReviewPage<1000){platformReviewPage++;void refreshPlatformClosingReviews()}
   };
 
@@ -251,6 +252,7 @@ export const scriptPlatformPart1: string = `  let smtpRead=0,smtpWrite=0,smtpBus
     platformClosingRead++;platformClosingPage=0;platformClosingRows=[];
     platformClosingFocusSeller='';
     platformClosingBusy=false;platformClosingUncertain=false;
+    if(!el('platform-closing-panel'))return;
     el('platform-closing-panel').hidden=true;
     el('platform-closing-status').textContent='';
     el('platform-closing-mail-status').textContent='';

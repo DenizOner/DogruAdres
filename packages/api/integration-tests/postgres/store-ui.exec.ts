@@ -747,6 +747,7 @@ export default async function({container}:any){
     process.stdout.write("\nPASS B22 Chrome: Organization notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus\n")
     // Exercise supported real secondary password and native TOTP in the personal document.
     await browser.openWorkspace("/personal")
+    await browser.wait("!!document.getElementById('link-account')")
     await browser.input("#link-account input[name=email]",memberEmail)
     await browser.input("#link-account input[name=password]",memberPassword)
     await browser.click("#link-account button")
@@ -1374,11 +1375,11 @@ export default async function({container}:any){
     // The secure workspace conceals private Staff panels in background tabs.
     // Wait for its live, authorized re-render; if still hidden, navigate
     // afresh through the actual session and Store Staff HTTP checks.
-    if(!await reviewer.eval("!document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")){
+    if(!await reviewer.eval("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel')?.hidden")){
       await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible'")
-    await reviewer.send("Page.reload",{ignoreCache:true})
-      await reviewer.wait("document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
+      await reviewer.wait("document.visibilityState==='visible'")
+      await reviewer.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+      await reviewer.wait("location.pathname==='/platform' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
     }
     await reviewer.click("#store-approval-refresh")
     await reviewer.wait("document.getElementById('store-approval-list').textContent.includes('inceleme bekletiliyor')")
@@ -6756,6 +6757,7 @@ export default async function({container}:any){
       assert.ok(Math.floor(Date.now()/30000)>bMemberEnrollCounter,
         "Secondary B challenge must not replay the enrollment TOTP window")
       await reviewer.openWorkspace("/personal")
+      await reviewer.wait("!!document.getElementById('link-account')")
       await reviewer.input("#link-account input[name=email]",bMemberEmail)
       await reviewer.input("#link-account input[name=password]",bMemberPassword)
       await reviewer.click("#link-account button")
@@ -9530,6 +9532,8 @@ export default async function({container}:any){
       // A real privileged queue response arrives after privacy concealment.
       // The refresh button starts hidden until the new staff grant is observed.
       // Trigger its actual handler once; subsequent clicks use the visible UI.
+      await reviewChrome.eval("if(location.pathname!=='/platform')location.assign('/platform')")
+      await reviewChrome.wait("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !!document.getElementById('organization-review-refresh')")
       await reviewChrome.eval("document.getElementById('organization-review-refresh').onclick()")
       await reviewChrome.wait("document.getElementById('organization-review-list').textContent.includes('B22 Vergi Levhası Test Şirketi')")
       const delayedReviewReady=await reviewChrome.eval(`(()=>{

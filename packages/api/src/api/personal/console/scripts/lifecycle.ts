@@ -138,7 +138,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     if(isPersRoute){
       // A legacy personal URL must not retain or imply an Organization scope.
       const personalQuery=new URLSearchParams(location.search);
-      if(personalQuery.has('organization')){
+      if(personalQuery.has('organization')&&typeof history!=='undefined'&&typeof history.replaceState==='function'){
         personalQuery.delete('organization');const qs=personalQuery.toString();
         history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+location.hash);
       }
@@ -233,7 +233,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     el('mfa-enroll-start').elements.setup_action.value=mfaState.native_factor_state==='pending'?'resume':'start';
     status('Kuruluma başlamak veya devam etmek için parolanızı yeniden girin.');
   };
-  el('mfa-seed-toggle').onclick=()=>{el('mfa-seed').type=el('mfa-seed').type==='password'?'text':'password'};
+  if(el('mfa-seed-toggle'))el('mfa-seed-toggle').onclick=()=>{el('mfa-seed').type=el('mfa-seed').type==='password'?'text':'password'};
   el('mfa-enroll-start').onsubmit=async e=>{
     e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;
     try{

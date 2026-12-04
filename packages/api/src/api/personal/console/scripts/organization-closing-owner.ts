@@ -9,8 +9,9 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
     platformFinalReviewPending=false;platformFinalReviewUncertain=false;
     el('store-platform-appeal-panel').hidden=true;
     el('store-platform-final-review-form').hidden=true;
-    el('store-platform-final-review-form').reset();
-    el('store-platform-final-review-form').querySelector('button').disabled=true;
+    if(typeof el('store-platform-final-review-form')?.reset==='function')el('store-platform-final-review-form').reset();
+    const finalReviewBtn=typeof el('store-platform-final-review-form')?.querySelector==='function'?el('store-platform-final-review-form').querySelector('button'):null;
+    if(finalReviewBtn)finalReviewBtn.disabled=true;
     el('store-platform-appeal-reason').textContent='';
     el('store-platform-appeal-status').textContent='';
     el('store-platform-review-decision').textContent='';
@@ -91,12 +92,12 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
       }
     }
   }
-  el('store-platform-appeal-refresh').onclick=()=>{
+  if(el('store-platform-appeal-refresh'))el('store-platform-appeal-refresh').onclick=()=>{
     if(platformOwnerPending||platformFinalReviewPending)return;
     platformOwnerUncertain=false;platformFinalReviewUncertain=false;
     if(currentOrg)void refreshPlatformClosingOwner(currentOrg,organizationRequest);
   };
-  el('store-platform-appeal-form').onsubmit=async event=>{
+  if(el('store-platform-appeal-form'))el('store-platform-appeal-form').onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,org=currentOrg,request=organizationRequest,epoch=viewEpoch;
     const seller=el('store-owner-pause-form').elements.namedItem('seller_id')?.value;
@@ -139,7 +140,7 @@ export const scriptOrganizationClosingOwner: string = `  let platformOwnerRead=0
     }
   };
 
-  el('store-platform-final-review-form').onsubmit=async event=>{
+  if(el('store-platform-final-review-form'))el('store-platform-final-review-form').onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,org=currentOrg,request=organizationRequest,epoch=viewEpoch;
     const seller=el('store-owner-pause-form').elements.namedItem('seller_id')?.value;

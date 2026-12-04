@@ -142,18 +142,18 @@ export const scriptStoresPart2: string = `  async function storeApplications(org
   }
   let applicationRequest=0,applicationKey='',applicationRole='';
   let storeDraftKey='',storeDraftVersion=0,storeDraftEditEpoch=0;
-  el('store-applications-refresh').onclick=()=>{
+  if(el('store-applications-refresh'))el('store-applications-refresh').onclick=()=>{
     if(currentOrg&&['owner','member'].includes(applicationRole))
       void storeApplications(currentOrg,organizationRequest,applicationRole);
   };
-  el('store-draft-new').onclick=()=>{
+  if(el('store-draft-new'))el('store-draft-new').onclick=()=>{
     const form=el('store-draft-form');
     if(form.hidden||!currentOrg||document.hidden)return;
     storeDraftKey='';storeDraftVersion=0;storeDraftEditEpoch++;form.reset();
     form.querySelector('button[type=submit]').disabled=false;
     el('store-application-status').textContent='Yeni bir mağaza taslağı hazırlanıyor.';
   };
-  el('store-draft-form').onsubmit=async event=>{
+  if(el('store-draft-form'))el('store-draft-form').onsubmit=async event=>{
     event.preventDefault();
     const org=currentOrg,request=organizationRequest,form=event.currentTarget;
     if(!org||document.hidden||form.hidden||!['owner','member'].includes(applicationRole))return;
@@ -192,7 +192,7 @@ export const scriptStoresPart2: string = `  async function storeApplications(org
       if(!e.uncertain)submit.disabled=false;
     }
   };
-  el('store-application-form').onsubmit=async event=>{
+  if(el('store-application-form'))el('store-application-form').onsubmit=async event=>{
     event.preventDefault();
     const org=currentOrg,request=organizationRequest,form=event.currentTarget;
     if(!org||document.hidden)return;
@@ -366,22 +366,22 @@ export const scriptStoresPart2: string = `  async function storeApplications(org
       message.textContent='Çalışan taslak izinleri güvenle okunamadı.';
     }
   }
-  el('store-draft-grants-refresh').onclick=()=>{
+  if(el('store-draft-grants-refresh'))el('store-draft-grants-refresh').onclick=()=>{
     if(currentOrg)void storeDraftPermissions(currentOrg,organizationRequest);
   };
-  el('store-draft-grants-older').onclick=()=>{
+  if(el('store-draft-grants-older'))el('store-draft-grants-older').onclick=()=>{
     if(!currentOrg||!storeDraftNextCursor||document.hidden)return;
     storeDraftCursorHistory.push(storeDraftCursor);
     storeDraftCursor=storeDraftNextCursor;storeDraftNextCursor=null;
     void storeDraftPermissions(currentOrg,organizationRequest);
   };
-  el('store-draft-grants-newer').onclick=()=>{
+  if(el('store-draft-grants-newer'))el('store-draft-grants-newer').onclick=()=>{
     if(!currentOrg||!storeDraftCursorHistory.length||document.hidden)return;
     storeDraftCursor=storeDraftCursorHistory.pop();
     storeDraftNextCursor=null;
     void storeDraftPermissions(currentOrg,organizationRequest);
   };
-  el('store-draft-grants-form').onsubmit=async event=>{
+  if(el('store-draft-grants-form'))el('store-draft-grants-form').onsubmit=async event=>{
     event.preventDefault();
     if(document.hidden||el('workspace').hidden)return;
     const org=currentOrg,request=organizationRequest,form=event.currentTarget;

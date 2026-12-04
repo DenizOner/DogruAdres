@@ -310,6 +310,7 @@ export async function verifyB22TwoStoreIndependentStaffApproval(input:{
     // Re-link ONLY through the supported password+native TOTP browser UI.
     // No direct actor-binding INSERT, unrevocation or inherited Seller rights.
     await browser.openWorkspace("/personal")
+    await browser.wait("!!document.getElementById('link-account')")
     await browser.input("#link-account input[name=email]",memberEmail)
     await browser.input("#link-account input[name=password]",memberPassword)
     await browser.click("#link-account button")
@@ -376,7 +377,7 @@ export async function verifyB22TwoStoreIndependentStaffApproval(input:{
       await reviewChrome.send("Page.bringToFront")
       await reviewChrome.openWorkspace("/platform")
       await reviewChrome.send("Page.reload",{ignoreCache:true})
-      await reviewChrome.wait("document.visibilityState==='visible' && "+
+      await reviewChrome.wait("location.pathname==='/platform' && document.visibilityState==='visible' && "+
         "!document.getElementById('workspace').hidden && "+
         "!document.getElementById('store-approval-panel').hidden")
       await reviewChrome.click("#store-approval-refresh")
