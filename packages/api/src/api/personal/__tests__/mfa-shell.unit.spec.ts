@@ -4,7 +4,9 @@ import {GET as platformGET} from "../../platform/route"
 import {enabled} from "../security"
 import {trustedInlineScripts} from "./trusted-inline-scripts"
 import {createContext,runInContext} from "node:vm"
-import {safeWorkspaceReturnTo} from "../../../../../../apps/storefront/src/lib/auth/safe-workspace-return"
+import {readFileSync} from "node:fs"
+import {join} from "node:path"
+import {transpileModule,ModuleKind,ScriptTarget} from "typescript"
 import {renderPersonalConsole,renderOrganizationConsole,renderPlatformConsole} from "../console-view"
 import {personalConsoleHtml,organizationConsoleHtml,platformConsoleHtml} from "../console/html"
 // This fixture is exercised via the existing Foundation Jest entry point.
@@ -198,6 +200,15 @@ describe('split workspace shell startup (script regression only)',()=>{
 })
 
 describe('lock screen workspace return destination',()=>{
+  // Execute the real storefront source without importing another package's
+  // TypeScript into the API compiler's rootDir.
+  const source=readFileSync(join(__dirname,"../../../../../../apps/storefront/src/lib/auth/safe-workspace-return.ts"),"utf8")
+  const compiled=transpileModule(source,{compilerOptions:{module:ModuleKind.CommonJS,target:ScriptTarget.ES2021},reportDiagnostics:true})
+  expect(compiled.diagnostics??[]).toHaveLength(0)
+  const exported:Record<string,unknown>={}
+  new Function("exports",compiled.outputText)(exported)
+  const safeWorkspaceReturnTo=exported.safeWorkspaceReturnTo as (raw:string|null)=>string
+
   it.each(['/personal','/organization?organization=daorg_a','/platform','/platform/','/personal?section=notification-preferences'])('preserves %s',path=>{
     expect(safeWorkspaceReturnTo(path)).toBe(path)
   })
