@@ -1,6 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../personal/security"
+import { organizationActionAllowed } from "../../../../modules/dogruadres-access/role-action-policy"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../../modules/dogruadres-vehicle/service"
 import type { VehicleAuthorizationAdapter } from "../../../../modules/dogruadres-vehicle/service"
@@ -44,7 +45,9 @@ function buildPolicyAAdapter(
     const actorType = orgDecision.actor_type ?? ""
     const actorId = orgDecision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("VEHICLE_ACCESS_DENIED")
-    if (!["owner", "admin", "member"].includes(activeOrg.role)) throw new Error("VEHICLE_ACCESS_DENIED")
+    if (!organizationActionAllowed(activeOrg.role, "contacts.manage", activeOrg.role === "owner", false)) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
     return {
       organizationId: activeOrg.id,
       personId: orgDecision.person_id,
@@ -75,7 +78,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(403).json({ message: "Access denied" })
   }
   const activeOrg = orgDecision.organizations[0]
-  if (!["owner", "admin", "member"].includes(activeOrg.role)) {
+  if (!organizationActionAllowed(activeOrg.role, "contacts.manage", activeOrg.role === "owner", false)) {
     return res.status(403).json({ message: "Access denied" })
   }
 
@@ -139,24 +142,11 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(403).json({ message: "Access denied" })
   }
   const activeOrg = orgDecision.organizations[0]
-  if (!["owner", "admin", "member"].includes(activeOrg.role)) {
+  if (!organizationActionAllowed(activeOrg.role, "contacts.manage", activeOrg.role === "owner", false)) {
     return res.status(403).json({ message: "Access denied" })
   }
 
-  // Enforce strict same-organization isolation on Rehber contact
   const rehberSvc = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
-  const foundContacts = await rehberSvc.listOrgContacts({
-    id: contact_id,
-    organization_id: activeOrg.id,
-    deleted_at: null,
-  })
-  if (foundContacts.length !== 1) {
-    return res.status(404).json({ message: "Contact not found in organization" })
-  }
-  if (foundContacts[0].status !== "active") {
-    return res.status(409).json({ message: "Archived contact cannot be newly linked" })
-  }
-
   const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
   try {
     const link = await vehicleSvc.linkContactToVehicle(
@@ -165,11 +155,23 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       contact_id,
       role_label,
       notes ?? null,
-      buildPolicyAAdapter(svc, token, organization_id)
+      buildPolicyAAdapter(svc, token, organization_id),
+      {},
+      async () => {
+        const foundContacts = await rehberSvc.listOrgContacts({
+          id: contact_id,
+          organization_id: activeOrg.id,
+          deleted_at: null,
+        })
+        if (foundContacts.length !== 1) throw new Error("REHBER_CONTACT_NOT_FOUND")
+        if (foundContacts[0].status !== "active") throw new Error("REHBER_CONTACT_ARCHIVED")
+      }
     )
     return res.status(201).json({ link })
   } catch (err: any) {
     if (err?.message === "VEHICLE_NOT_FOUND") return res.status(404).json({ message: "Vehicle not found" })
+    if (err?.message === "REHBER_CONTACT_NOT_FOUND") return res.status(404).json({ message: "Contact not found in organization" })
+    if (err?.message === "REHBER_CONTACT_ARCHIVED") return res.status(409).json({ message: "Archived contact cannot be newly linked" })
     if (err?.message === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
     return res.status(500).json({ message: "Failed to link contact" })
   }
@@ -200,7 +202,7 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(403).json({ message: "Access denied" })
   }
   const activeOrg = orgDecision.organizations[0]
-  if (!["owner", "admin", "member"].includes(activeOrg.role)) {
+  if (!organizationActionAllowed(activeOrg.role, "contacts.manage", activeOrg.role === "owner", false)) {
     return res.status(403).json({ message: "Access denied" })
   }
 

@@ -69,7 +69,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
   }
   async function loadVehicleContacts(vehicleId){
     const org=currentOrg,list=el('company-vehicle-contacts-list'),st=el('company-vehicle-contacts-status'),sel=el('company-vehicle-contact-select');
-    if(!org||!vehicleId||!list||!st)return;
+    if(!org||!vehicleId||!list||!st||detailVehicleId!==vehicleId)return;
     list.replaceChildren();st.textContent='Bağlı kişiler yükleniyor…';
     try{
       const [linksRes,contactsRes]=await Promise.all([
@@ -101,7 +101,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
             rm.disabled=true;
             try{
               await api('/organization/vehicles/contacts?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&contact_id='+encodeURIComponent(item.contact_id),{method:'DELETE'});
-              await loadVehicleContacts(vehicleId);
+              if(currentOrg===org&&detailVehicleId===vehicleId)await loadVehicleContacts(vehicleId);
             }catch(err){st.textContent=err?.message||'Bağ kaldırılamadı.';rm.disabled=false;}
           };
           li.append(rm);
@@ -125,7 +125,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         await api('/organization/vehicles/contacts',{method:'POST',body:JSON.stringify({
           organization_id:org,vehicle_id:vid,contact_id:cid,role_label:String(fd.get('role_label')||'contact')
         })});
-        await loadVehicleContacts(vid);
+        if(currentOrg===org&&detailVehicleId===vid)await loadVehicleContacts(vid);
       }catch(err){if(st)st.textContent=err?.message||'Kişi araca bağlanamadı.';}
     };
   }

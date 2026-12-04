@@ -115,9 +115,20 @@ export default class VehicleModuleService extends VehicleBaseService {
   }
 
   private async listVehicleContactLinks_(filter: Record<string, unknown>, sharedContext: Context) {
-    return (this as any).listVehicleContactLinksBase
-      ? (this as any).listVehicleContactLinksBase(filter, { take: 200 }, sharedContext)
-      : super.listVehicleContactLinks(filter, { take: 200 }, sharedContext)
+    const fn = (this as any).listVehicleContactLinksBase
+      ? (f: Record<string, unknown>, c: Record<string, unknown>) => (this as any).listVehicleContactLinksBase(f, c, sharedContext)
+      : (f: Record<string, unknown>, c: Record<string, unknown>) => super.listVehicleContactLinks(f, c, sharedContext)
+    const all: any[] = []
+    let skip = 0
+    const take = 100
+    while (true) {
+      const batch = await fn(filter, { take, skip })
+      if (!Array.isArray(batch) || batch.length === 0) break
+      all.push(...batch)
+      if (batch.length < take) break
+      skip += batch.length
+    }
+    return all
   }
 
   @InjectTransactionManager()
@@ -128,18 +139,20 @@ export default class VehicleModuleService extends VehicleBaseService {
     roleLabel: "driver" | "owner" | "manager" | "contact",
     notes: string | null,
     adapter?: VehicleAuthorizationAdapter,
-    @MedusaContext() sharedContext: VehicleMutationContext = {}
+    @MedusaContext() sharedContext: VehicleMutationContext = {},
+    beforeLink?: () => Promise<void>
   ) {
     if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
     const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
     await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', [vehicleId, organizationId])
-    const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
-    if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
       !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
+    const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
+    if (beforeLink) await beforeLink()
     const existing = await super.listVehicleContactLinks(
       { organization_id: organizationId, vehicle_id: vehicleId, contact_id: contactId, unlinked_at: null, deleted_at: null },
       { take: 1 },
@@ -192,13 +205,13 @@ export default class VehicleModuleService extends VehicleBaseService {
     if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
     const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
     await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', [vehicleId, organizationId])
-    const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
-    if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
       !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
+    const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
     const existing = await super.listVehicleContactLinks(
       { organization_id: organizationId, vehicle_id: vehicleId, contact_id: contactId, unlinked_at: null, deleted_at: null },
       { take: 1 },

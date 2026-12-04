@@ -160,7 +160,7 @@ const vehicleSchema = z.object({
     id: reference,
     role_context: z.enum(["owner", "admin", "member"]),
   }).strict(),
-  action: z.enum(["vehicle.created", "vehicle.updated", "vehicle.deleted"]),
+  action: z.enum(["vehicle.created", "vehicle.updated", "vehicle.deleted", "vehicle.contact_linked", "vehicle.contact_unlinked"]),
   resource: z.literal("vehicle"),
   target_id: reference,
   occurred_at: timestamp,

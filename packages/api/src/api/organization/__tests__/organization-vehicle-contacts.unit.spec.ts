@@ -147,7 +147,7 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     expect(res.status).toHaveBeenCalledWith(403)
   })
 
-  it("rejects cross-org or missing contacts (404) and archived contacts (409)", async () => {
+  it("rejects cross-org or missing contacts (404) and archived contacts (409) after Policy A L-point", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalOrganizations: jest.fn().mockResolvedValue({
         person_id: "daprs_1",
@@ -167,7 +167,15 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
           role_label: "contact",
         },
         scope: {
-          resolve: () => ({ listOrgContacts: jest.fn().mockResolvedValue([]) }),
+          resolve: (key: string) =>
+            key === DOGRUADRES_VEHICLE_MODULE
+              ? {
+                  linkContactToVehicle: async (_o: any, _v: any, _c: any, _r: any, _n: any, _a: any, _ctx: any, beforeLink: any) => {
+                    if (beforeLink) await beforeLink()
+                    return {}
+                  },
+                }
+              : { listOrgContacts: jest.fn().mockResolvedValue([]) },
         },
       } as any,
       crossOrgRes
@@ -184,14 +192,36 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
           role_label: "contact",
         },
         scope: {
-          resolve: () => ({
-            listOrgContacts: jest.fn().mockResolvedValue([{ id: "dacnt_arch", status: "archived" }]),
-          }),
+          resolve: (key: string) =>
+            key === DOGRUADRES_VEHICLE_MODULE
+              ? {
+                  linkContactToVehicle: async (_o: any, _v: any, _c: any, _r: any, _n: any, _a: any, _ctx: any, beforeLink: any) => {
+                    if (beforeLink) await beforeLink()
+                    return {}
+                  },
+                }
+              : {
+                  listOrgContacts: jest.fn().mockResolvedValue([{ id: "dacnt_arch", status: "archived" }]),
+                },
         },
       } as any,
       archivedRes
     )
     expect(archivedRes.status).toHaveBeenCalledWith(409)
+  })
+
+  it("denies member without contacts.read/contacts.manage grant (403)", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_2",
+        actor_type: "member",
+        actor_id: "mem_2",
+        organizations: [{ id: "daorg_1", role: "member" }],
+      }),
+    })
+    const getRes = makeRes()
+    await GET({ query: { organization: "daorg_1", vehicle_id: "daveh_1" }, scope: { resolve: jest.fn() } } as any, getRes)
+    expect(getRes.status).toHaveBeenCalledWith(403)
   })
 
   it("preserves history on DELETE (unlink) and rejects missing CSRF", async () => {
@@ -204,7 +234,7 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
         person_id: "daprs_1",
         actor_type: "user",
         actor_id: "usr_1",
-        organizations: [{ id: "daorg_1", role: "admin" }],
+        organizations: [{ id: "daorg_1", role: "owner" }],
       }),
     })
     const delRes = makeRes()
