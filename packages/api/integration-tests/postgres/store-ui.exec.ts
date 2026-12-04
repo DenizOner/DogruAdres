@@ -23,7 +23,7 @@ import {requireOrganizationAccess} from "../../src/api/dogruadres/authorization"
 import {completeCartWithSplitOrdersWorkflow,approveSellerWorkflow,suspendSellerWorkflow,unsuspendSellerWorkflow,createProductsWorkflow,createOffersWorkflow,createSellerCustomerGroupsWorkflow,createSellerPriceListsWorkflow,linkSellerRegionsWorkflow} from "@mercurjs/core/workflows"
 import {createShippingProfilesWorkflow,addToCartWorkflow,createApiKeysWorkflow,linkSalesChannelsToApiKeyWorkflow,createRegionsWorkflow,updateRegionsWorkflow,createPaymentCollectionForCartWorkflow,createPaymentSessionsWorkflow,capturePaymentWorkflow} from "@medusajs/medusa/core-flows"
 import {B06Chrome} from "./b06-ui-browser"
-import {notificationSettingsJourney,verifySecondaryCustomerUnlink} from "./b22-personal-journeys.accept"
+import {notificationSettingsJourney,verifyCustomerUnlinkRace} from "./b22-personal-journeys.accept"
 import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
 import {verifyB22TransferredRecovery,verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
 import {verifyB22ScheduledSellerWindow} from "./scheduled-seller-window.accept"
@@ -5860,90 +5860,8 @@ export default async function({container}:any){
       where person_id=$1 and organization_id=$2 and revoked_at is null`,
       [B.person,organizations[0].id]))[0].n,0)
     process.stdout.write("PASS B22 Chrome: Owner grants and revokes Alpha Member buyer.purchase with real audit/outbox, idempotent replay; independent protected Owner authority creates no self-grant\\n")
-    // F-02: an actual native Medusa Customer GET completes, but its HTTP
-    // response is held while a supported Customer unlink commits to PG16.
-    // No fake upstream actor response, production hook or external service.
-    // The native Store Customer endpoint requires Medusa's publishable token.
-    // Reuse the existing disposable B22 key; never log or persist it.
-    await reviewer.openWorkspace("/personal")
-    const previousCustomerPublishable=process.env.DOGRUADRES_STORE_PUBLISHABLE_KEY
-    process.env.DOGRUADRES_STORE_PUBLISHABLE_KEY=b22PublishableKey.token
-    const customerBeforeRace=await reviewer.eval("(async()=>{const r=await fetch('/personal/contexts?type=customer');return r.status})()")
-    assert.equal(customerBeforeRace,200,"Valid Customer stays available before unlink")
-    const customerBindingRows=await q(
-      "select id from da_verified_actor_binding where person_id=$1 and actor_type='customer' and revoked_at is null",
-      [B.person])
-    assert.equal(customerBindingRows.length,1)
-    const raceCookie=await reviewer.token()
-    assert.match(raceCookie??"",/^[A-Za-z0-9_-]{43}$/)
-    const nativeCustomerTarget=topology.privateOrigin+"/store/customers/me"
-    const realNodeFetch=globalThis.fetch
-    let nativeResponseReceived=false,gateReleased=false
-    let releaseNative!:()=>void
-    const nativeGate=new Promise<void>(resolve=>{releaseNative=()=>{gateReleased=true;resolve()}})
-    let intercepted=false
-    globalThis.fetch=async(...args:Parameters<typeof fetch>):Promise<Response>=>{
-      const response=await realNodeFetch(...args)
-      const target=typeof args[0]==="string"?args[0]:
-        args[0] instanceof URL?args[0].toString():args[0].url
-      if(!intercepted&&target===nativeCustomerTarget&&response.status===200){
-        intercepted=true
-        // Read the real native body before waiting. Only delivery to the
-        // public response is paused; the upstream Customer GET already passed.
-        await response.clone().arrayBuffer()
-        nativeResponseReceived=true
-        await nativeGate
-      }
-      return response
-    }
-    let inFlightCustomer:Promise<{status:number;body:any}>|undefined
-    try{
-      inFlightCustomer=new Promise((resolve,reject)=>{
-        const request=tlsRequest(host+"/personal/contexts?type=customer",{
-          method:"GET",ca:readFileSync(crt),
-          headers:{Cookie:"da_session="+raceCookie}
-        },response=>{
-          let body=""
-          response.setEncoding("utf8")
-          response.on("data",chunk=>{body+=chunk})
-          response.on("end",()=>{
-            try{resolve({status:response.statusCode??0,body:JSON.parse(body)})}
-            catch(error){reject(error)}
-          })
-        })
-        request.on("error",reject)
-        request.setTimeout(14000,()=>request.destroy(Error("F-02 Customer GET timed out")))
-        request.end()
-      })
-      await until(async()=>nativeResponseReceived,10000,
-        "F-02 actual Medusa Customer HTTP response held before public reply")
-      await verifySecondaryCustomerUnlink(reviewer,customerBindingRows[0].id)
-      const revokedBinding=await q(
-        "select revoked_at from da_verified_actor_binding where id=$1",
-        [customerBindingRows[0].id])
-      assert.equal(revokedBinding.length,1)
-      assert.ok(revokedBinding[0].revoked_at,
-        "Independent PG16 readback confirms Customer unlink was committed")
-      assert.equal((await q(
-        "select count(*)::int n from da_actor_credential where binding_id=$1 and retired_at is null",
-        [customerBindingRows[0].id]))[0].n,0,
-        "Revoked Customer leaves no live native credential")
-      releaseNative()
-      const outcome=await inFlightCustomer
-      assert.equal(outcome.status,403,
-        "F-02: a native response completed before committed unlink must not expose stale Customer context")
-      assert.deepEqual(outcome.body,{message:"Access denied"})
-      assert.equal(await reviewer.eval("document.getElementById('person').textContent"),"Person: "+B.person)
-      assert.equal(await reviewer.eval("!document.getElementById('workspace').hidden"),true)
-      process.stdout.write("PASS B22 Chrome: real secondary Customer unlink control, authorized POST and refreshed GET, PG16 revocation and retired credential, stale native GET denied\n")
-      process.stdout.write("PASS F-02 actual native Customer GET held: supported unlink committed PG16; stale public context denied and credentials retired\n")
-    }finally{
-      if(!gateReleased)releaseNative()
-      globalThis.fetch=realNodeFetch
-      if(previousCustomerPublishable===undefined)delete process.env.DOGRUADRES_STORE_PUBLISHABLE_KEY
-      else process.env.DOGRUADRES_STORE_PUBLISHABLE_KEY=previousCustomerPublishable
-      if(inFlightCustomer)await inFlightCustomer.catch(()=>{})
-    }
+    await verifyCustomerUnlinkRace({reviewer,q,person:B.person,host,crt,
+      privateOrigin:topology.privateOrigin,publishableToken:b22PublishableKey.token})
 
     // The Organization Owner may explicitly grant AND revoke products.edit
     // for an active member; platform staff status is not sufficient.
