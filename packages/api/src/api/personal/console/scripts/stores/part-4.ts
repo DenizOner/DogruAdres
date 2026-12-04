@@ -73,14 +73,14 @@ export const scriptStoresPart4: string = `    ownerPausePending=false;ownerPause
     if(currentOrg){
       void refreshOwnerPause(currentOrg,organizationRequest);
       void refreshOwnerClosing(currentOrg,organizationRequest);
-      void refreshPlatformClosingOwner(currentOrg,organizationRequest);
+      if(typeof refreshPlatformClosingOwner==='function')void refreshPlatformClosingOwner(currentOrg,organizationRequest);
     }
   };
   if(el('store-owner-pause-refresh'))el('store-owner-pause-refresh').onclick=()=>{
     if(currentOrg){
       void refreshOwnerPause(currentOrg,organizationRequest);
       void refreshOwnerClosing(currentOrg,organizationRequest);
-      void refreshPlatformClosingOwner(currentOrg,organizationRequest);
+      if(typeof refreshPlatformClosingOwner==='function')void refreshPlatformClosingOwner(currentOrg,organizationRequest);
     }
   };
   if(ownerPauseForm)ownerPauseForm.onsubmit=async event=>{
@@ -455,7 +455,7 @@ export const scriptStoresPart4: string = `    ownerPausePending=false;ownerPause
                 if(renameData.stores.length&&pauseChoice.value){
                   void refreshOwnerPause(org,request);
                   void refreshOwnerClosing(org,request);
-                  void refreshPlatformClosingOwner(org,request);
+                  if(typeof refreshPlatformClosingOwner==='function')void refreshPlatformClosingOwner(org,request);
                 }
               }
 

@@ -40,6 +40,7 @@ export const organizationConsoleScripts: string = [
   scriptMemberships,
   scriptAudit,
   scriptStores,
+  scriptPlatform,
   scriptBuyer,
   scriptContacts,
   scriptInventory,
