@@ -707,15 +707,9 @@ export async function verifyOwnerTemporaryPauseBrowser(input:{
     await browser.send("Page.bringToFront")
     await browser.wait("document.visibilityState==='visible'")
     await browser.select(organizations[0].name,"owner")
-    try {
-      await browser.wait("!document.getElementById('store-owner-pause-panel').hidden && "+
-        "Array.from(document.querySelectorAll('#store-owner-pause-form select option')).some(o=>o.value==="+
-        JSON.stringify(ownerStoreId)+")")
-    } catch {
-      const safeDiag = await browser.eval("({pathname:location.pathname,docHidden:document.hidden,wsHidden:document.getElementById('workspace')?.hidden,panelHidden:document.getElementById('store-owner-pause-panel')?.hidden,renamePanelHidden:document.getElementById('store-rename-panel')?.hidden,optCount:document.querySelectorAll('#store-owner-pause-form select option').length,orgStoresStatus:document.getElementById('org-stores-status')?.textContent,renameStatus:document.getElementById('store-rename-status')?.textContent})")
-      const safeHttp = browser.http.filter((h:any)=>String(h.path).includes('/organization/stores')).slice(-6).map((h:any)=>({path:h.path,status:h.status}))
-      throw Error("B22 store-owner-pause-panel not ready: "+JSON.stringify({safeDiag,safeHttp}))
-    }
+    await browser.wait("!document.getElementById('store-owner-pause-panel').hidden && "+
+      "Array.from(document.querySelectorAll('#store-owner-pause-form select option')).some(o=>o.value==="+
+      JSON.stringify(ownerStoreId)+")")
     await browser.eval("(()=>{const choice=document.querySelector("+
       "'#store-owner-pause-form select[name=seller_id]');choice.value="+
       JSON.stringify(ownerStoreId)+";choice.dispatchEvent(new Event('change',{bubbles:true}));return true})()")

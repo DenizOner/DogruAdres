@@ -134,13 +134,12 @@ export async function verifyB20CompanyLauncher(input:{
       "const nav=document.getElementById('personal-entry');"+
       "return {authenticated:!root.hidden,inside:root.contains(nav),"+
       "links:Array.from(nav.querySelectorAll('a')).map(a=>a.getAttribute('href')),"+
-      "jobUnavailable:nav.textContent.includes('İş İlanları Panosu — henüz kullanıma açık değil.'),"+
       "targetOrg:!!document.getElementById('organizations-title'),"+
       "targetDraft:!!document.getElementById('organization-draft-title')}})()")
     assert.deepEqual(entry,{
       authenticated:true,inside:true,
-      links:['#organizations-title','#organization-draft-title'],
-      jobUnavailable:true,targetOrg:true,targetDraft:true,
+      links:['#organizations-title','#organization-draft-title','#bindings','#personal-appearance-panel'],
+      targetOrg:true,targetDraft:true,
     })
     // Protect unsaved private Organization DRAFT inputs through both real
     // keyboard navigations. Snapshot/restore only DOM state in the disposable
@@ -266,7 +265,7 @@ export async function verifyB20CompanyLauncher(input:{
     })).status,409,"Stale update cannot overwrite newer version")
     const savedOther=await post(owner,{
       organization:secondOrg.id,
-      app_ids:["memberships","organization",...defaults.slice(2)],
+      app_ids:["memberships","organization","vehicles",...defaults.slice(3)],
       collapsed_ids:["organization"],expected_version:0
     })
     assert.equal(savedOther.status,200)
