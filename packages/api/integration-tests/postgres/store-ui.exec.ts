@@ -6839,6 +6839,8 @@ export default async function({container}:any){
       // linking UI as A. Do not fake the Person binding or accept email alone.
       assert.ok(Math.floor(Date.now()/30000)>bMemberEnrollCounter,
         "Secondary B challenge must not replay the enrollment TOTP window")
+      await reviewer.eval("if(location.pathname!=='/personal')location.assign('/personal')")
+      await reviewer.wait("location.pathname==='/personal' && !document.getElementById('workspace').hidden && !!document.getElementById('link-account')")
       await reviewer.input("#link-account input[name=email]",bMemberEmail)
       await reviewer.input("#link-account input[name=password]",bMemberPassword)
       await reviewer.click("#link-account button")

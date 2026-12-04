@@ -125,6 +125,8 @@ export async function verifyB20CompanyLauncher(input:{
       }
       assert.fail("Real keyboard Tab did not reach the scoped company control")
     }
+    await owner.eval("if(location.pathname!=='/personal')location.assign('/personal')")
+    await owner.wait("location.pathname==='/personal' && !document.getElementById('workspace').hidden && !document.getElementById('organization-draft-panel')?.hidden")
     // #203 personal landing is authenticated, but never requires an Org selector.
     // Reuse the real Owner Chrome session; verify native fragment links through
     // actual CDP keyboard input. Zero-Org browser acceptance remains separately OPEN.
@@ -142,8 +144,6 @@ export async function verifyB20CompanyLauncher(input:{
     })
     // Protect unsaved private Organization DRAFT inputs through both real
     // keyboard navigations. Snapshot/restore only DOM state in the disposable
-    await owner.eval("if(location.pathname!=='/personal')location.assign('/personal')")
-    await owner.wait("location.pathname==='/personal' && !document.getElementById('workspace').hidden && !document.getElementById('organization-draft-panel')?.hidden")
     // Chrome fixture; never submit, create an Org, or alter protected data.
     const draftSelectors=[
       '#organization-draft-form input[name=legal_name]',
