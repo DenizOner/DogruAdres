@@ -691,7 +691,7 @@ export async function verifyB20CompanyLauncher(input:{
     assert.deepEqual((await get(owner,organizationId)).body.collapsed_ids,[]);
     assert.deepEqual((await get(other,organizationId)).body.app_ids,otherOrder);
     assert.equal((await get(owner,secondOrg.id)).body.version,1);
-    process.stdout.write("PASS B20 Chrome/HTTPS/PG16: discrete mouse and touch position choice without drag, cancel zero POST, exact order and version, Person x Organization isolation\n");
+    process.stdout.write("\nPASS B20 Chrome/HTTPS/PG16: discrete mouse and touch position choice without drag, cancel zero POST, exact order and version, Person x Organization isolation\n");
     assert.deepEqual(await permissionSnapshot(),permissionsBefore,
       "Launcher operations cannot add, remove or change membership, actor binding or Staff grant")
     assert.deepEqual(await q(
