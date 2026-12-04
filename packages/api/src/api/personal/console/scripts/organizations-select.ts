@@ -12,7 +12,7 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
     if(typeof clearInventory==='function')clearInventory();
     if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();
     el('company-vehicles-panel').hidden=true;
-    const request=++organizationRequest;currentOrg='';timelineCursor=null;timelineOrg='';++timelineRequest;el('audit-timeline-section').hidden=true;el('audit-timeline-entries').replaceChildren();el('audit-timeline-status').textContent='';el('invite-member').hidden=true;el('invite-result').textContent='';clearPendingInvitations();el('detail').textContent='';el('actor-result').textContent='';if(typeof el('seller').reset==='function')el('seller').reset();clearMemberships();clearOrganizationStores();history.replaceState(null,'','/organization');
+    const request=++organizationRequest;currentOrg='';timelineCursor=null;timelineOrg='';++timelineRequest;el('audit-timeline-section').hidden=true;el('audit-timeline-entries').replaceChildren();el('audit-timeline-status').textContent='';clearInvitationForm();clearPendingInvitations();el('detail').textContent='';el('actor-result').textContent='';if(typeof el('seller').reset==='function')el('seller').reset();clearMemberships();clearOrganizationStores();history.replaceState(null,'','/organization');
     el('memberships').ariaBusy='true';el('memberships-status').textContent='Üyelikler yükleniyor…';
     try{const result=await api('organizations?id='+encodeURIComponent(id));if(request!==organizationRequest)return;
       currentOrg=id;el('detail').textContent=JSON.stringify(result.organizations[0],null,2);history.replaceState(null,'','/organization?organization='+encodeURIComponent(id));
@@ -30,7 +30,7 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
         timelineCursor = null;
         await loadTimeline(id);
       }else{
-        el('invite-member').hidden=true;
+        clearInvitationForm();
         clearPendingInvitations();
         el('audit-timeline-section').hidden=true;
         timelineCursor = null;

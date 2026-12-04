@@ -57,10 +57,23 @@ export const scriptMemberships: string = `  function clearMemberships(){
       if(request===organizationRequest&&currentOrg===org){el('memberships').ariaBusy='false';el('memberships-refresh').disabled=false;}
     }
   }
+  let invitationWrite=0,invitationBusy=false;
+  function clearInvitationForm(){
+    ++invitationWrite;invitationBusy=false;
+    const form=el('invite-member');
+    if(form){
+      if(typeof form.reset==='function')form.reset();
+      const button=form.querySelector?.('button');if(button)button.disabled=false;
+      form.hidden=true;
+    }
+    el('invite-result').textContent='';
+  }
   el('invite-member').onsubmit=async e=>{
     e.preventDefault();
-    const orgId = currentOrg || new URLSearchParams(location.search).get('organization');
-    if(!orgId)return;
+    const orgId=currentOrg,orgRequest=organizationRequest,epoch=viewEpoch,person=currentPersonId;
+    if(!orgId||!person||document.hidden||el('workspace').hidden||el('invite-member').hidden||invitationBusy)return;
+    const seq=++invitationWrite;invitationBusy=true;
+    const current=()=>seq===invitationWrite&&orgRequest===organizationRequest&&epoch===viewEpoch&&person===currentPersonId&&orgId===currentOrg&&!document.hidden&&!el('workspace').hidden&&!el('invite-member').hidden;
     const b=e.target.querySelector('button');b.disabled=true;
     el('invite-result').textContent='Davet oluşturuluyor ve e-posta iletiliyor...';
     try{
@@ -68,6 +81,7 @@ export const scriptMemberships: string = `  function clearMemberships(){
       const email=inviteData.get('email');
       const role=inviteData.get('role');
       const res=await api('/organization/invitations',{method:'POST',body:JSON.stringify({action:'create',organization_id:orgId,email,role})});
+      if(!current())return;
       if(res.delivery?.status==='sent'){
         el('invite-result').textContent='Davet oluşturuldu. E-posta gönderim için kabul edildi.';
         status('Davet e-postası gönderim için kabul edildi');
@@ -79,11 +93,12 @@ export const scriptMemberships: string = `  function clearMemberships(){
         status('Kuruluş üyelik daveti oluşturuldu');
       }
       e.target.reset();
-      await pendingInvitations(orgId,organizationRequest);
+      await pendingInvitations(orgId,orgRequest);
     }catch(err){
+      if(!current())return;
       el('invite-result').textContent='Davet oluşturulamadı: '+err.message;
       status(err.message);
-    }finally{b.disabled=false}
+    }finally{if(current()){invitationBusy=false;b.disabled=false;}}
   };
   el('memberships-refresh').onclick=async()=>{if(currentOrg)await selectOrg(currentOrg)};
   el('org-stores-refresh').onclick=()=>{if(currentOrg)void organizationStores(currentOrg,organizationRequest)};
