@@ -237,7 +237,13 @@ describe("personal memberships route", () => {
       const nodes = new Map<string, any>()
       const el = (id: string) => {
         if (!nodes.has(id)) {
+          // The restored Organization appeal handlers clear real HTML forms.
+          // Model those two forms without fabricating controls for other fixtures.
+          const appealButton={disabled:false}
           nodes.set(id, {
+            ...(["store-platform-appeal-form","store-platform-final-review-form"].includes(id)
+              ? {value:"", reset(){this.value=""}, querySelector(selector:string){return selector==="button"?appealButton:null}}
+              : {}),
             textContent: "",
             hidden: id === "memberships-refresh",
             disabled: id === "memberships-refresh",

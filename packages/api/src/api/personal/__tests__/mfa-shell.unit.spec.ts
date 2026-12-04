@@ -149,8 +149,16 @@ describe('split workspace shell startup (script regression only)',()=>{
       }
       for(const id of item.absent)expect(el(id)).toBeNull()
       runInContext("csrf='synthetic';currentPersonId='synthetic';recoveryCodes=['synthetic'];el('workspace').hidden=false",context)
+      if(item.path==='/organization'){
+        runInContext("vehicleItems=[{id:'synthetic-private'}];detailVehicleId='synthetic-private';el('company-vehicles-panel').hidden=false;el('company-vehicles-list').append({textContent:'synthetic-private'})",context)
+      }
       expect(()=>listeners.get('pagehide')!()).not.toThrow()
       expect(runInContext("csrf===''&&currentPersonId===''&&recoveryCodes.length===0",context)).toBe(true)
+      if(item.path==='/organization'){
+        expect(runInContext("vehicleItems.length===0&&detailVehicleId===''",context)).toBe(true)
+        expect(el('company-vehicles-list')?.children).toHaveLength(0)
+        expect(el('company-vehicles-panel')?.hidden).toBe(true)
+      }
       expect(el('workspace')?.hidden).toBe(true)
     })
   }

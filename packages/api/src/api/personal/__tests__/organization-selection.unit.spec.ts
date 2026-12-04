@@ -10,7 +10,18 @@ function harness() {
   const begin=source.indexOf("let currentOrg=''")
   const end=source.indexOf('  async function load()',begin)
   const nodes=new Map<string,any>()
-  const el=(id:string)=>{if(!nodes.has(id))nodes.set(id,{textContent:'',children:[],replaceChildren(){this.children=[]},append(x:any){this.children.push(x)}});return nodes.get(id)}
+  const el=(id:string)=>{
+    if(!nodes.has(id)){
+      const appealButton={disabled:false}
+      nodes.set(id,{
+        ...(['store-platform-appeal-form','store-platform-final-review-form'].includes(id)
+          ? {value:'',reset(){this.value=''},querySelector(selector:string){return selector==='button'?appealButton:null}}
+          : {}),
+        textContent:'',children:[],replaceChildren(){this.children=[]},append(x:any){this.children.push(x)}
+      })
+    }
+    return nodes.get(id)
+  }
   const pending:Array<{path:string;resolve:(x:any)=>void;reject:(e:Error)=>void}>=[]
   const state={status:'',url:'/organization',pending,el}
   const context=createContext({el,clearNotifications:()=>{el('notification-list').replaceChildren();el('notification-bell').hidden=true},notifications:async()=>{},status:(s:string)=>{state.status=s},history:{replaceState:(_:unknown,__:unknown,url:string)=>{state.url=url}},document:{createElement:()=>({textContent:''})},api:(path:string)=>new Promise((resolve,reject)=>pending.push({path,resolve,reject}))})
@@ -50,7 +61,17 @@ describe('Organization selection response ordering (UI-only)',()=>{
     h.pending[0].resolve(org('A'));await settle();h.pending.find(p=>p.path==='/organization/memberships?organization=A')!.resolve({memberships:[]});await a
     expect(h.el('invite-member').hidden).toBe(false)
     h.el('invite-result').textContent='old recipient context'
+    // Verify the restored Owner appeal cleanup is exercised on scope loss.
+    const appeal=h.el('store-platform-appeal-form'),final=h.el('store-platform-final-review-form')
+    appeal.value='old private appeal';final.value='old private final review'
+    appeal.querySelector('button').disabled=false;final.querySelector('button').disabled=false
+    h.el('store-platform-appeal-panel').hidden=false;final.hidden=false
     const b=h.select('foreign')
+    expect(appeal.value).toBe('');expect(final.value).toBe('')
+    expect(appeal.querySelector('button').disabled).toBe(true)
+    expect(final.querySelector('button').disabled).toBe(true)
+    expect(h.el('store-platform-appeal-panel').hidden).toBe(true)
+    expect(final.hidden).toBe(true)
     expect(h.el('invite-member').hidden).toBe(true)
     expect(h.el('invite-result').textContent).toBe('')
     h.pending.find(p=>p.path==='organizations?id=foreign')!.reject(new Error('Access denied'));await b
