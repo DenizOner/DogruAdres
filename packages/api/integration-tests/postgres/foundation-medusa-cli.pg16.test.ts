@@ -454,6 +454,11 @@ async function run(){
           assert.ok(result.includes("PASS B22 Chrome: native Admin SMTP same-origin MFA/grant GET200"))
           return
         }
+        for(const marker of [
+          "PASS B22 Chrome: Organization notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus",
+          "PASS B22 Chrome: Platform notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus",
+          "PASS B22 Chrome: real secondary Customer unlink control, authorized POST and refreshed GET, PG16 revocation and retired credential, stale native GET denied"
+        ])assert.ok(result.split("\n").includes(marker),"Required F17 browser journey missing: "+marker)
         assert.ok(result.split("\n").includes(companyLauncherMarker),
           "Missing exact real B20 Chrome/HTTPS/PG16 company launcher interaction and isolation acceptance evidence")
         assert.ok(result.split("\n").includes(exceptionalStoreTransferMarker),
