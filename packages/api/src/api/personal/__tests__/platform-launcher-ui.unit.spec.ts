@@ -31,15 +31,43 @@ describe("Platform admin launcher frontdoor UI contract", () => {
     await GET(htmlReq, res)
     const html = String(res.send.mock.calls[0]?.[0] ?? "")
 
-    const workspaceIdx = html.indexOf('<section id="workspace" hidden>')
-    const panelIdx = html.indexOf('<section id="platform-launcher-panel" hidden')
-    expect(workspaceIdx).toBeGreaterThan(-1)
-    expect(panelIdx).toBeGreaterThan(workspaceIdx)
-
-    expect(html).toContain('<h2 id="platform-launcher-title">Platform çalışma alanı başlatıcısı</h2>')
-    expect(html).toContain('<p id="platform-launcher-status" role="status" aria-live="polite"></p>')
-    expect(html).toContain('<ol id="platform-launcher-list"></ol>')
-    expect(html).toContain('<button id="platform-launcher-reset" type="button">Standart düzeni geri yükle</button>')
+    // Test the rendered markup, not script strings or incidental CSS classes.
+    // The design refresh added attributes without changing the semantic contract.
+    const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    const sections: string[] = []
+    let panel = ""
+    let panelOffset = -1
+    let panelCount = 0
+    for (const match of markup.matchAll(/<\/?section\b[^>]*>/gi)) {
+      const tag = match[0]
+      if (tag.startsWith("</")) {
+        sections.pop()
+        continue
+      }
+      const id = /\bid="([^"]+)"/.exec(tag)?.[1] ?? ""
+      if (id === "workspace") expect(tag).toMatch(/\shidden(?:\s|>)/)
+      if (id === "platform-launcher-panel") {
+        panelCount++
+        expect(sections).toContain("workspace")
+        expect(tag).toMatch(/\shidden(?:\s|>)/)
+        expect(tag).toContain('aria-labelledby="platform-launcher-title"')
+        panelOffset = match.index! + tag.length
+        panel = markup.slice(panelOffset, markup.indexOf("</section>", panelOffset))
+      }
+      sections.push(id)
+    }
+    expect(panelCount).toBe(1)
+    expect(panelOffset).toBeGreaterThan(-1)
+    expect(panel).toMatch(/<h2\b[^>]*\bid="platform-launcher-title"[^>]*>Platform çalışma alanı başlatıcısı<\/h2>/)
+    const status = panel.match(/<p\b[^>]*\bid="platform-launcher-status"[^>]*><\/p>/)?.[0]
+    expect(status).toBeDefined()
+    expect(status).toContain('role="status"')
+    expect(status).toContain('aria-live="polite"')
+    expect(panel).toMatch(/<ol\b[^>]*\bid="platform-launcher-list"[^>]*><\/ol>/)
+    const reset = panel.match(/<button\b[^>]*\bid="platform-launcher-reset"[^>]*>Standart düzeni geri yükle<\/button>/)?.[0]
+    expect(reset).toBeDefined()
+    expect(reset).toContain('type="button"')
     expect(html).toContain("#platform-launcher-panel{grid-column:1/-1;")
   })
 
