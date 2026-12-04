@@ -90,6 +90,19 @@ export async function verifyB20CompanyLauncher(input:{
       "encodeURIComponent(org),{credentials:'omit',cache:'no-store'});return r.status}",
       organizationId)
     assert.equal(anonymous,403,"No-cookie reader denied")
+    // The retired Person-only preference endpoint must never expose or mutate
+    // historical data, even with a genuine session and valid CSRF.
+    const legacy=await owner.callFunction(
+      "async function(){const s=await(await fetch('/personal/session')).json();"+
+      "const get=await fetch('/personal/launcher',{cache:'no-store'});"+
+      "const post=await fetch('/personal/launcher',{method:'POST',headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},body:JSON.stringify({app_ids:['storefront'],collapsed_ids:[],version:0})});"+
+      "return {get:get.status,post:post.status,getNoStore:get.headers.get('cache-control')==='no-store',postNoStore:post.headers.get('cache-control')==='no-store'}}")
+    assert.deepEqual(legacy,{get:403,post:403,getNoStore:true,postNoStore:true})
+    const badWrite=await post(owner,{organization:organizationId,app_ids:[...defaults.slice(0,-1),"../etc"],collapsed_ids:[],expected_version:0})
+    assert.equal(badWrite.status,400,"Unknown legacy/path-like app cannot be saved")
+    assert.equal((await post(other,{organization:secondOrg.id,app_ids:defaults,collapsed_ids:[],expected_version:0})).status,403,
+      "Another Person cannot write a foreign company preference")
+    assert.equal((await get(owner,organizationId)).body.version,0,"Denied writes must not create a preference")
 
     // A real Owner selects its Organization in the genuine Chrome UI. The
     // Staff tab can otherwise keep this Chrome document.visibilityState hidden,
@@ -322,6 +335,26 @@ export async function verifyB20CompanyLauncher(input:{
       names:["Kuruluş bilgileri","Üyelik yönetimi","Kurumsal araçlar","Mağaza başvuruları","Mağazalar","Ürün taslakları","Satın alma","Denetim zaman çizelgesi"],
       folded:"false"
     },"A→B→A restores only the original company's saved visible order/collapse")
+    // A real document reload must restore persisted layout; do not accept
+    // an in-memory A→B→A projection alone as persistence proof.
+    await owner.eval("window.__b20ReloadMarker=true")
+    await owner.send("Page.reload",{ignoreCache:true})
+    await owner.wait("window.__b20ReloadMarker!==true && location.pathname==='/organization' && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li:nth-child(2)')?.dataset.companyApp==='memberships' && document.querySelector('#company-launcher-list li:nth-child(2) button[data-company-action=toggle]')?.getAttribute('aria-expanded')==='false'")
+    await owner.click("#company-launcher-reset")
+    await until(async()=>{
+      const value=await get(owner,organizationId)
+      return value.status===200&&value.body.version===5
+    },15000,"Real Chrome standard layout reset")
+    const reset=await get(owner,organizationId)
+    assert.deepEqual(reset.body.app_ids,defaults)
+    assert.deepEqual(reset.body.collapsed_ids,[])
+    const [resetRow]=await q("select app_ids,collapsed_ids,version from da_company_launcher_preference where person_id=$1 and organization_id=$2",[ownerPersonId,organizationId])
+    assert.equal(Number(resetRow.version),5)
+    assert.deepEqual(typeof resetRow.app_ids==="string"?JSON.parse(resetRow.app_ids):resetRow.app_ids,defaults)
+    assert.deepEqual(typeof resetRow.collapsed_ids==="string"?JSON.parse(resetRow.collapsed_ids):resetRow.collapsed_ids,[])
+    assert.equal((await get(owner,secondOrg.id)).body.version,1,"Reset only affects selected company")
+    assert.deepEqual((await get(owner,secondOrg.id)).body.app_ids,otherOrder)
+    assert.equal((await get(other,organizationId)).body.version,0)
     assert.deepEqual(await q(
       "select person_id,app_ids,collapsed_ids,version from da_launcher_preference "+
       "where person_id in ($1,$2) order by person_id",
