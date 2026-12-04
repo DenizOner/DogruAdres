@@ -100,19 +100,23 @@ export class B06Chrome {
     if(this.secretCanary&&JSON.stringify(details??null).includes(this.secretCanary))this.secretLeaks=true
     if(this.runtimeErrors.length<8)this.runtimeErrors.push('Runtime.exceptionThrown')
   }
-  send(method:string,params:object={}):Promise<any>{return new Promise((resolve,reject)=>{const id=++this.id,timer=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout '+method))},20000);this.pending.set(id,{resolve,reject,timer,method});this.ws!.send(JSON.stringify({id,method,params}))})}
+  send(method:string,params:object={},timeoutMs=20000):Promise<any>{return new Promise((resolve,reject)=>{const id=++this.id,timer=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout '+method))},timeoutMs);this.pending.set(id,{resolve,reject,timer,method});try{this.ws!.send(JSON.stringify({id,method,params}))}catch(error){clearTimeout(timer);this.pending.delete(id);reject(error)}})}
   async eval(expression:string){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails,'Browser evaluation failed');return r.result?.value}
   // Pass test inputs as CDP values, never splice data into executable JS.
   // This keeps the real Chrome session, cookies, CSRF and HTTP behavior.
   async callFunction(functionDeclaration:string,...values:string[]){
-    const target=await this.send('Runtime.evaluate',{expression:'globalThis'});
+    return this.callFunctionWithTimeout(20000,functionDeclaration,values)
+  }
+  // Both diagnostic CDP requests have bounded timers; normal calls retain 20s each.
+  private async callFunctionWithTimeout(timeoutMs:number,functionDeclaration:string,values:string[]){
+    const target=await this.send('Runtime.evaluate',{expression:'globalThis'},timeoutMs);
     assert.ok(!target.exceptionDetails&&target.result?.objectId,'Browser global object unavailable');
     const r=await this.send('Runtime.callFunctionOn',{
       objectId:target.result.objectId,
       functionDeclaration,
       arguments:values.map(value=>({value})),
       returnByValue:true,awaitPromise:true
-    });
+    },timeoutMs);
     assert.ok(!r.exceptionDetails,'Browser function call failed');
     return r.result?.value;
   }
@@ -164,7 +168,8 @@ export class B06Chrome {
       // Failure-only, bounded diagnostics: no identities, DOM text, URLs,
       // session data, payloads or raw CDP error details are emitted.
       try {
-        const state=await this.callFunction(
+        // At most two 1s CDP waits on the failure-only path; no orphan race timer.
+        const state=await this.callFunctionWithTimeout(1000,
           "function(expected){const list=document.getElementById('organizations');"+
           "const workspace=document.getElementById('workspace');"+
           "const buttons=Array.from(list?.querySelectorAll('button')??[]);"+
@@ -173,7 +178,7 @@ export class B06Chrome {
           "workspaceVisible:!!workspace?.getClientRects().length,listPresent:!!list,"+
           "listVisible:!!list?.getClientRects().length,buttonsPresent:buttons.length>0,"+
           "matchingButton:matching.length>0,matchingVisible:matching.some(b=>b.getClientRects().length>0)}}",
-          name+' — '+role)
+          [name+' — '+role])
         const keys=['documentVisible','workspaceVisible','listPresent','listVisible','buttonsPresent','matchingButton','matchingVisible'] as const
         if(!state||!keys.every(key=>typeof state[key]==='boolean'))throw Error('Invalid diagnostic')
         const safe=Object.fromEntries(keys.map(key=>[key,state[key]===true]))
