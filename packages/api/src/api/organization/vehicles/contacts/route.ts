@@ -172,16 +172,50 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       notes ?? null,
       policyAdapter
     )
-    const afterContacts = await rehberSvc.listOrgContacts({
-      id: contact_id,
-      organization_id: activeOrg.id,
-      deleted_at: null,
-    })
-    if (afterContacts.length !== 1 || afterContacts[0].status !== "active") {
+    let afterContacts: any[] = []
+    let afterCheckFailed = false
+    try {
+      afterContacts = await rehberSvc.listOrgContacts({
+        id: contact_id,
+        organization_id: activeOrg.id,
+        deleted_at: null,
+      })
+    } catch {
+      afterCheckFailed = true
+    }
+    if (afterCheckFailed || afterContacts.length !== 1 || afterContacts[0].status !== "active") {
+      let compStatus: "reverted" | "failed" | "unverified" = "failed"
       try {
-        await vehicleSvc.unlinkContactFromVehicle(activeOrg.id, vehicle_id, contact_id, policyAdapter, {}, link?.id)
-      } catch {}
-      return res.status(409).json({ message: "Contact was archived or deleted concurrently" })
+        const reverted = await vehicleSvc.unlinkContactFromVehicle(
+          activeOrg.id,
+          vehicle_id,
+          contact_id,
+          policyAdapter,
+          {},
+          link?.id
+        )
+        compStatus = reverted && reverted.unlinked_at ? "reverted" : "unverified"
+      } catch {
+        compStatus = "failed"
+      }
+      if (compStatus === "reverted") {
+        return res.status(afterCheckFailed ? 503 : 409).json({
+          message: afterCheckFailed
+            ? "Contact status could not be verified after linking; vehicle link was reverted"
+            : "Contact was archived or deleted concurrently; vehicle link was reverted",
+          compensation_status: "reverted",
+          compensated: true,
+          link_id: link?.id ?? null,
+        })
+      }
+      return res.status(500).json({
+        message: afterCheckFailed
+          ? "Contact status could not be verified and automatic link rollback could not be completed"
+          : "Contact was archived or deleted concurrently and automatic link rollback could not be completed",
+        compensation_status: compStatus,
+        compensated: false,
+        link_id: link?.id ?? null,
+      })
     }
     return res.status(201).json({ link })
   } catch (err: any) {

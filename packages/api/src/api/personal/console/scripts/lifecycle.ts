@@ -65,7 +65,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   function setHidden(id,v){const n=el(id);if(n)n.hidden=v;}
   function setText(id,v){const n=el(id);if(n)n.textContent=v;}
   function concealPrivateView(preserveUnopenedClosingLink=false){
-    clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();setHidden('company-vehicles-panel',true);
+    clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();setHidden('company-vehicles-panel',true);
     viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;if(typeof clearMfaCodes==='function')clearMfaCodes();timelineCursor=null;timelineOrg='';
     if(typeof clearPlatformStorePolicy==='function')clearPlatformStorePolicy();
     if(typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink(preserveUnopenedClosingLink);

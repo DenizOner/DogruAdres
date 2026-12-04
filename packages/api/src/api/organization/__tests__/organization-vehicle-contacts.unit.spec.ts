@@ -249,6 +249,93 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
       "davcl_race"
     )
     expect(res.status).toHaveBeenCalledWith(409)
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ compensation_status: "reverted", compensated: true, link_id: "davcl_race" })
+    )
+  })
+
+  it("F24: reports failed/unverified compensation distinctly and never claims 409/201 when rollback or post-check fails", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        organizations: [{ id: "daorg_1", role: "owner" }],
+      }),
+    })
+
+    // Case 1: Compensation throws (e.g. concurrent role change VEHICLE_ACCESS_DENIED or DB error)
+    const link1 = jest.fn().mockResolvedValue({ id: "davcl_fail" })
+    const unlinkFail = jest.fn().mockRejectedValue(new Error("VEHICLE_ACCESS_DENIED"))
+    const contacts1 = jest
+      .fn()
+      .mockResolvedValueOnce([{ id: "dacnt_1", status: "active" }])
+      .mockResolvedValueOnce([{ id: "dacnt_1", status: "archived" }])
+    const res1 = makeRes()
+    await POST(
+      {
+        body: { organization_id: "daorg_1", vehicle_id: "daveh_1", contact_id: "dacnt_1", role_label: "driver" },
+        scope: {
+          resolve: (key: string) =>
+            key === DOGRUADRES_VEHICLE_MODULE
+              ? { linkContactToVehicle: link1, unlinkContactFromVehicle: unlinkFail }
+              : { listOrgContacts: contacts1 },
+        },
+      } as any,
+      res1
+    )
+    expect(res1.status).toHaveBeenCalledWith(500)
+    expect(res1.json).toHaveBeenCalledWith(
+      expect.objectContaining({ compensation_status: "failed", compensated: false, link_id: "davcl_fail" })
+    )
+
+    // Case 2: Compensation returns null (unverified link mismatch / missing unlinked_at)
+    const unlinkNull = jest.fn().mockResolvedValue(null)
+    const contacts2 = jest
+      .fn()
+      .mockResolvedValueOnce([{ id: "dacnt_1", status: "active" }])
+      .mockResolvedValueOnce([{ id: "dacnt_1", status: "archived" }])
+    const res2 = makeRes()
+    await POST(
+      {
+        body: { organization_id: "daorg_1", vehicle_id: "daveh_1", contact_id: "dacnt_1", role_label: "driver" },
+        scope: {
+          resolve: (key: string) =>
+            key === DOGRUADRES_VEHICLE_MODULE
+              ? { linkContactToVehicle: link1, unlinkContactFromVehicle: unlinkNull }
+              : { listOrgContacts: contacts2 },
+        },
+      } as any,
+      res2
+    )
+    expect(res2.status).toHaveBeenCalledWith(500)
+    expect(res2.json).toHaveBeenCalledWith(
+      expect.objectContaining({ compensation_status: "unverified", compensated: false })
+    )
+
+    // Case 3: Post-link contact verification throws -> attempts compensation and returns 503 reverted
+    const unlinkOk = jest.fn().mockResolvedValue({ id: "davcl_fail", unlinked_at: "2026-12-04T02:00:00Z" })
+    const contactsErr = jest
+      .fn()
+      .mockResolvedValueOnce([{ id: "dacnt_1", status: "active" }])
+      .mockRejectedValueOnce(new Error("DB_READ_TIMEOUT"))
+    const res3 = makeRes()
+    await POST(
+      {
+        body: { organization_id: "daorg_1", vehicle_id: "daveh_1", contact_id: "dacnt_1", role_label: "driver" },
+        scope: {
+          resolve: (key: string) =>
+            key === DOGRUADRES_VEHICLE_MODULE
+              ? { linkContactToVehicle: link1, unlinkContactFromVehicle: unlinkOk }
+              : { listOrgContacts: contactsErr },
+        },
+      } as any,
+      res3
+    )
+    expect(res3.status).toHaveBeenCalledWith(503)
+    expect(res3.json).toHaveBeenCalledWith(
+      expect.objectContaining({ compensation_status: "reverted", compensated: true })
+    )
   })
 
   it("preserves history on DELETE (unlink) and rejects missing CSRF", async () => {
