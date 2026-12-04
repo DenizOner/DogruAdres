@@ -2,7 +2,6 @@ import { GET, POST, DELETE } from "../vehicles/contacts/route"
 import { access, csrf, enabled, sessionToken } from "../../personal/security"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
-import { allowedPublicRequest } from "../../../../scripts/personal-frontdoor.mjs"
 
 jest.mock("../../personal/security", () => ({
   access: jest.fn(),
@@ -27,7 +26,8 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_valid")
   })
 
-  it("allows /organization/vehicles/contacts GET/POST/DELETE on frontdoor", () => {
+  it("allows /organization/vehicles/contacts GET/POST/DELETE on frontdoor", async () => {
+    const { allowedPublicRequest } = await import("../../../../scripts/personal-frontdoor.mjs")
     expect(allowedPublicRequest("GET", "/organization/vehicles/contacts")).toBe(true)
     expect(allowedPublicRequest("POST", "/organization/vehicles/contacts")).toBe(true)
     expect(allowedPublicRequest("DELETE", "/organization/vehicles/contacts")).toBe(true)

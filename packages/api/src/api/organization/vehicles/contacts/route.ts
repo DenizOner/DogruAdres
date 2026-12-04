@@ -78,7 +78,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(403).json({ message: "Access denied" })
   }
   const activeOrg = orgDecision.organizations[0]
-  if (!organizationActionAllowed(activeOrg.role, "contacts.manage", activeOrg.role === "owner", false)) {
+  if (!organizationActionAllowed(activeOrg.role, "contacts.read", activeOrg.role === "owner", false)) {
     return res.status(403).json({ message: "Access denied" })
   }
 
