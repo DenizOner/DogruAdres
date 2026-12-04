@@ -131,7 +131,7 @@ export default class VehicleModuleService extends VehicleBaseService {
     return all
   }
 
-  protected listVehicleContactLinks_(
+  protected listVehicleContactLinksRaw_(
     filter: Record<string, unknown>,
     config: Record<string, unknown>,
     sharedContext: VehicleMutationContext
@@ -159,7 +159,7 @@ export default class VehicleModuleService extends VehicleBaseService {
     }
     const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
     if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
-    const existing = await this.listVehicleContactLinks_(
+    const existing = await this.listVehicleContactLinksRaw_(
       { organization_id: organizationId, vehicle_id: vehicleId, contact_id: contactId, unlinked_at: null, deleted_at: null },
       { take: 1 },
       sharedContext
@@ -219,7 +219,7 @@ export default class VehicleModuleService extends VehicleBaseService {
     }
     const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
     if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
-    const existing = await this.listVehicleContactLinks_(
+    const existing = await this.listVehicleContactLinksRaw_(
       { organization_id: organizationId, vehicle_id: vehicleId, contact_id: contactId, unlinked_at: null, deleted_at: null },
       { take: 1 },
       sharedContext

@@ -117,7 +117,7 @@ function makeVehicleService(tx: Query) {
     return rows[0]
   }
 
-  svc.listVehicleContactLinks_ = async (filter: Record<string, any>) => {
+  svc.listVehicleContactLinksRaw_ = async (filter: Record<string, any>) => {
     const clauses = ["organization_id = $1", "deleted_at is null"]
     const params: unknown[] = [filter.organization_id]
     if (filter.vehicle_id) { params.push(filter.vehicle_id); clauses.push(`vehicle_id = $${params.length}`) }
