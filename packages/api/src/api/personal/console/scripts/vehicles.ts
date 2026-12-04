@@ -186,6 +186,9 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     try{
       const res=await api('/organization/vehicles/orders?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&include_history=true&include_available=true');
       if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||reqId!==vehicleOrdersReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+      const items=res.assignments||[];
+      const liveByItem=new Map();
+      for(const a of items){if(a&&!a.unassigned_at&&a.order_item_id)liveByItem.set(a.order_item_id,a);}
       if(sel){
         sel.replaceChildren();
         const avail=Array.isArray(res.available_items)?res.available_items:[];
@@ -197,13 +200,32 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
             const opt=document.createElement('option');
             opt.value=JSON.stringify({order_group_id:item.order_group_id,order_id:item.order_id,order_item_id:item.order_item_id});
             const disp=item.order_display_id!=null?'#'+item.order_display_id+' — ':'';
-            opt.textContent=disp+item.item_title+' (Kalan: '+item.remaining_quantity+'/'+item.total_quantity+' adet)';
+            const cur=liveByItem.get(item.order_item_id);
+            const curTag=cur?' [Bu araçta: '+cur.quantity+' adet — seçince güncellenir]':'';
+            opt.textContent=disp+item.item_title+' (Kalan: '+item.remaining_quantity+'/'+item.total_quantity+' adet)'+curTag;
             sel.append(opt);
           }
         }
+        sel.onchange=()=>{
+          const f=el('company-vehicle-order-assign-form');
+          const btn=f&&typeof f.querySelector==='function'?f.querySelector('button[type="submit"]'):null;
+          const qtyIn=f&&typeof f.querySelector==='function'?f.querySelector('input[name="quantity"]'):null;
+          const noteIn=f&&typeof f.querySelector==='function'?f.querySelector('input[name="notes"]'):null;
+          let ref=null;try{ref=JSON.parse(String(sel.value||''));}catch{}
+          const cur=ref&&ref.order_item_id?liveByItem.get(ref.order_item_id):null;
+          if(cur){
+            if(qtyIn)qtyIn.value=String(cur.quantity);
+            if(noteIn)noteIn.value=cur.notes||'';
+            if(btn)btn.textContent='Mevcut Atamayı Güncelle';
+            if(st)st.textContent='Bu kalem bu araca zaten '+cur.quantity+' adet atanmış; gönderilen adet toplam miktarı günceller.';
+          }else{
+            if(qtyIn)qtyIn.value='1';
+            if(noteIn)noteIn.value='';
+            if(btn)btn.textContent='Araca Ata';
+          }
+        };
       }
       list.replaceChildren();
-      const items=res.assignments||[];
       st.textContent=items.length?'Toplam '+items.length+' sipariş kalemi ataması.':'Bu araca atanmış sipariş kalemi yok.';
       for(const item of items){
         const li=document.createElement('li');

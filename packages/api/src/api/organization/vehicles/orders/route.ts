@@ -36,41 +36,33 @@ const unassignBodySchema = z
 function buildPolicyAAdapter(
   accessSvc: ReturnType<typeof access>,
   token: string,
-  orgParam: string
+  _orgParam: string
 ): VehicleAuthorizationAdapter {
   return async (_operation, orgId) => {
-    let orgDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
+    let buyer: Awaited<ReturnType<typeof accessSvc.personalBuyerOrganizationDecision>>
     try {
-      orgDecision = await accessSvc.personalOrganizations(token, orgParam)
+      buyer = await accessSvc.personalBuyerOrganizationDecision(token, orgId)
     } catch {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
-    if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+    if (!buyer || buyer.organization_id !== orgId || !buyer.person_id) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
-    const activeOrg = orgDecision.organizations[0]
-    if (orgId !== activeOrg.id) throw new Error("VEHICLE_ACCESS_DENIED")
-    const actorType = orgDecision.actor_type ?? ""
-    const actorId = orgDecision.actor_id ?? ""
-    if (!["user", "member", "customer"].includes(actorType)) throw new Error("VEHICLE_ACCESS_DENIED")
-    if (!["owner", "admin", "member"].includes(activeOrg.role)) {
+    const actorType = buyer.actor_type ?? ""
+    const actorId = buyer.actor_id ?? ""
+    const role = buyer.role ?? ""
+    if (!["user", "member", "customer"].includes(actorType) || !actorId) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
-    let buyer: Awaited<ReturnType<typeof accessSvc.personalBuyerOrganization>>
-    try {
-      buyer = await accessSvc.personalBuyerOrganization(token, orgId)
-    } catch {
-      throw new Error("VEHICLE_ACCESS_DENIED")
-    }
-    if (!buyer || buyer.organization_id !== orgId || buyer.person_id !== orgDecision.person_id) {
+    if (!["owner", "admin", "member"].includes(role)) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
     return {
-      organizationId: activeOrg.id,
-      personId: orgDecision.person_id,
+      organizationId: buyer.organization_id,
+      personId: buyer.person_id,
       actorType: actorType as "user" | "member" | "customer",
       actorId,
-      role: activeOrg.role as "owner" | "admin" | "member",
+      role: role as "owner" | "admin" | "member",
     }
   }
 }

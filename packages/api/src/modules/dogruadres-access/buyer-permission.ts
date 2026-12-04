@@ -35,9 +35,9 @@ export async function verifiedBuyerPurchaseGrant(
 }
 
 /** Foundation-only candidate. NOT permission to complete a Mercur cart. */
-export async function authorizedBuyerOrganization(
+export async function authorizedBuyerOrganizationDecision(
   db:SecuritySql,token:string,organizationId:string
-):Promise<{person_id:string;organization_id:string}|null>{
+):Promise<{person_id:string;organization_id:string;actor_type:string;actor_id:string;role:string}|null>{
   if(!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId))
     throw new IdentityAccessDenied()
   const membership=await new IdentitySessions(db).organizations(token,organizationId,false)
@@ -51,5 +51,18 @@ export async function authorizedBuyerOrganization(
   const grant=role==="owner"?false:
     await verifiedBuyerPurchaseGrant(db,membership.person_id,organizationId)
   if(!organizationActionAllowed(role,"buyer.purchase",owner,grant))return null
-  return {person_id:membership.person_id,organization_id:organizationId}
+  return {
+    person_id:membership.person_id,
+    organization_id:organizationId,
+    actor_type:membership.actor_type??"",
+    actor_id:membership.actor_id??"",
+    role,
+  }
+}
+
+export async function authorizedBuyerOrganization(
+  db:SecuritySql,token:string,organizationId:string
+):Promise<{person_id:string;organization_id:string}|null>{
+  const decision=await authorizedBuyerOrganizationDecision(db,token,organizationId)
+  return decision?{person_id:decision.person_id,organization_id:decision.organization_id}:null
 }
