@@ -1,4 +1,6 @@
 import assert from "node:assert/strict"
+import {request} from "node:https"
+import {readFileSync} from "node:fs"
 import type { B06Chrome } from "./b06-ui-browser"
 import { until } from "./b19-browser"
 
@@ -27,13 +29,14 @@ const post=async(browser:B06Chrome,data:unknown,badCsrf=false):Promise<Reply>=>
 export async function verifyB20CompanyLauncher(input:{
   owner:B06Chrome;other:B06Chrome;q:Db;
   ownerPersonId:string;otherPersonId:string;
-  organizationId:string;organizationName:string
+  organizationId:string;organizationName:string;
+  ownerEmail:string;ownerPassword:string
 }):Promise<void>{
   assert.equal(process.env.CI,"true","B20 requires existing task-owned CI runner")
   assert.equal(process.env.NODE_ENV,"test","B20 must never use production")
   assert.equal(process.env.B22_UI_AUTO_SCOPE,"b22-ui","B20 requires isolated B22 browser scope")
   const {owner,other,q,ownerPersonId,otherPersonId,
-    organizationId,organizationName}=input
+    organizationId,organizationName,ownerEmail,ownerPassword}=input
   assert.notEqual(ownerPersonId,otherPersonId)
   const otherOrganizations=await q(
     "select o.id,o.name from da_organization o join da_organization_membership m "+
@@ -63,6 +66,33 @@ export async function verifyB20CompanyLauncher(input:{
     grants:await q("select id,person_id,task,resource,revoked_at from da_platform_staff_grant where person_id in ($1,$2) order by id",[ownerPersonId,otherPersonId]),
   })
   const permissionsBefore=await permissionSnapshot()
+  // This exact test-owned loopback HTTPS server is already trusted by Chrome.
+  // Exercise real Origin and revoked-cookie negatives without weakening TLS
+  // or logging Cookie/CSRF values. Node is required to set a foreign Origin.
+  const caPath=process.env.DOGRUADRES_TLS_CERT
+  assert.ok(caPath,"B22 task-owned TLS certificate required")
+  const ca=readFileSync(caPath)
+  assert.match(owner.origin,/^https:\/\/127\.0\.0\.1:[0-9]+$/)
+  const session=async()=>{
+    const token=await owner.token()
+    const csrf=await owner.eval("(async()=>{const r=await fetch('/personal/session');if(!r.ok)return null;return (await r.json()).csrf_token})()")
+    assert.ok(typeof token==="string"&&/^[A-Za-z0-9_-]{43}$/.test(token),"Active fixture cookie required")
+    assert.ok(typeof csrf==="string"&&csrf.length>0,"Active fixture CSRF required")
+    return {token,csrf}
+  }
+  const raw=async(method:"GET"|"POST",auth:{token:string;csrf:string},origin:string,data?:unknown)=>
+    new Promise<{status:number;cache:string}>( (resolve,reject)=>{
+      const url=new URL("/organization/launcher",owner.origin)
+      if(method==="GET")url.searchParams.set("organization",organizationId)
+      const body=method==="POST"?JSON.stringify(data):""
+      const req=request(url,{ca,method,headers:{origin,cookie:"da_session="+auth.token,
+        "x-csrf-token":auth.csrf,...(method==="POST"?{"content-type":"application/json","content-length":Buffer.byteLength(body)}:{})}},
+        res=>{res.resume();res.on("end",()=>resolve({status:res.statusCode??0,cache:String(res.headers["cache-control"]??"")}));res.on("error",()=>reject(Error("B20 HTTPS response failed")))})
+      req.setTimeout(15000,()=>req.destroy(Error("B20 HTTPS timeout")))
+      req.on("error",()=>reject(Error("B20 trusted HTTPS request failed")))
+      if(body)req.write(body)
+      req.end()
+    })
   const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
   const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
   const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
@@ -89,6 +119,12 @@ export async function verifyB20CompanyLauncher(input:{
     assert.equal((await post(owner,{
       organization:organizationId,app_ids:defaults,collapsed_ids:[],expected_version:0
     },true)).status,403,"CSRF denied before a preference write")
+    const ownAuth=await session()
+    const badOrigin=await raw("POST",ownAuth,"https://foreign.invalid",{
+      organization:organizationId,app_ids:defaults,collapsed_ids:[],expected_version:0
+    })
+    assert.deepEqual(badOrigin,{status:403,cache:"no-store"},"Genuine session and CSRF cannot bypass Origin")
+    assert.equal((await get(owner,organizationId)).body.version,0)
     assert.equal((await post(owner,{
       organization:organizationId,app_ids:["vendor","organization","memberships"],
       collapsed_ids:[],expected_version:0
@@ -442,8 +478,74 @@ export async function verifyB20CompanyLauncher(input:{
     await drag(true,"organization","vehicles")
     await verifyDrag(7,defaults)
     assert.equal(launcherPostCount(),beforePointer+2,"Touch drop sends exactly one additional POST")
+    // Use the real personal appearance setting; do not fake dir on the
+    // company document. Restore exactly the task browser's original cookie.
+    const oldAppearance=(await owner.send("Network.getCookies",{urls:[owner.origin]})).cookies.find((c:any)=>c.name==="da_appearance")
+    try{
+      await owner.openWorkspace("/personal")
+      await owner.wait("!!document.querySelector('#personal-appearance-panel select[name=ui_locale]')")
+      await owner.eval("document.querySelector('#personal-appearance-panel select[name=ui_locale]').focus()")
+      await key("End","End",35)
+      await owner.wait("document.querySelector('#personal-appearance-panel select[name=ui_locale]').value==='ar'")
+      await owner.click("#personal-appearance-panel button[type=submit]")
+      await owner.wait("document.documentElement.dir==='rtl' && document.documentElement.lang==='ar'")
+      await owner.select(organizationName,"owner")
+      await owner.wait("document.documentElement.dir==='rtl' && getComputedStyle(document.getElementById('company-launcher-list')).direction==='rtl' && !document.getElementById('company-launcher-panel').hidden")
+      await tabTo(moveHandle)
+      await key(" ","Space",32)
+      await owner.wait("document.activeElement?.getAttribute('aria-pressed')==='true'")
+      await key("ArrowUp","ArrowUp",38)
+      await owner.wait("document.querySelector('#company-launcher-list > li:nth-child(2)').classList.contains('da-company-drop-target')")
+      await key(" ","Space",32)
+      await verifyDrag(8,reordered)
+      await owner.wait("document.activeElement?.closest('li')?.dataset.companyApp==='memberships' && document.activeElement?.dataset.companyAction==='move'")
+      await tabTo("#company-launcher-list > li[data-company-app=memberships] button[data-company-action=toggle]")
+      await key(" ","Space",32)
+      await until(async()=>{const v=await get(owner,organizationId);return v.status===200&&v.body.version===9},15000,"Real RTL fold persisted")
+      assert.deepEqual((await get(owner,organizationId)).body.collapsed_ids,["memberships"])
+    }finally{
+      // Browser preference only; no production or server DB mutation.
+      await owner.send("Network.deleteCookies",{name:"da_appearance",url:owner.origin})
+      if(oldAppearance){
+        const result=await owner.send("Network.setCookie",{name:oldAppearance.name,value:oldAppearance.value,url:owner.origin,
+          path:oldAppearance.path,secure:oldAppearance.secure,httpOnly:oldAppearance.httpOnly,
+          ...(oldAppearance.sameSite?{sameSite:oldAppearance.sameSite}:{}),
+          ...(oldAppearance.expires>0?{expires:oldAppearance.expires}:{})})
+        assert.equal(result.success,true)
+      }
+    }
+    // Person Y writes a separate existing company layout, not just a GET.
+    const ySaved=await post(other,{organization:organizationId,app_ids:otherOrder,collapsed_ids:["organization"],expected_version:0})
+    assert.equal(ySaved.status,200);assert.equal(ySaved.body.version,1)
+    assert.deepEqual((await get(other,organizationId)).body.app_ids,otherOrder)
+    const [yRow]=await q("select app_ids,collapsed_ids,version from da_company_launcher_preference where person_id=$1 and organization_id=$2",[otherPersonId,organizationId])
+    assert.equal(Number(yRow.version),1)
+    assert.deepEqual(typeof yRow.app_ids==="string"?JSON.parse(yRow.app_ids):yRow.app_ids,otherOrder)
+    assert.deepEqual(typeof yRow.collapsed_ids==="string"?JSON.parse(yRow.collapsed_ids):yRow.collapsed_ids,["organization"])
     assert.equal((await get(owner,secondOrg.id)).body.version,1)
-    assert.equal((await get(other,organizationId)).body.version,0)
+    assert.deepEqual((await get(owner,organizationId)).body.app_ids,reordered)
+    // Real logout, old-session replay denial, and a fresh native MFA login.
+    const revoked=await session()
+    await owner.click("#logout")
+    await owner.wait("location.pathname==='/personal' && !document.getElementById('login').hidden && document.getElementById('workspace').hidden")
+    assert.deepEqual(await raw("GET",revoked,owner.origin),{status:403,cache:"no-store"})
+    assert.deepEqual(await raw("POST",revoked,owner.origin,{organization:organizationId,app_ids:defaults,collapsed_ids:[],expected_version:9}),{status:403,cache:"no-store"})
+    const oldCookie=await owner.token()
+    assert.ok(!oldCookie||oldCookie!==revoked.token,"Logged-out cookie cannot remain active")
+    await owner.input("#login input[name=email]",ownerEmail)
+    await owner.input("#login input[name=password]",ownerPassword)
+    await owner.click("#login button")
+    await owner.wait("!document.getElementById('challenge').hidden")
+    await owner.input("#challenge input[name=code]",await owner.nextLoginOtp())
+    await owner.click("#challenge button")
+    await until(async()=>await owner.callFunction("function(person){return !document.getElementById('workspace').hidden&&document.getElementById('person').textContent==='Person: '+person}",ownerPersonId)===true,35000,"Same Person fresh MFA session")
+    assert.ok((await session()).token!==revoked.token,"Fresh opaque session required")
+    await owner.select(organizationName,"owner")
+    await verifyDrag(9,reordered)
+    await owner.wait("document.querySelector('#company-launcher-list > li[data-company-app=memberships] button[data-company-action=toggle]').getAttribute('aria-expanded')==='false'")
+    assert.deepEqual((await get(owner,organizationId)).body.collapsed_ids,["memberships"])
+    assert.deepEqual((await get(other,organizationId)).body.app_ids,otherOrder)
+    assert.equal((await get(owner,secondOrg.id)).body.version,1)
     assert.deepEqual(await permissionSnapshot(),permissionsBefore,
       "Launcher operations cannot add, remove or change membership, actor binding or Staff grant")
     assert.deepEqual(await q(
@@ -453,10 +555,11 @@ export async function verifyB20CompanyLauncher(input:{
       "Legacy Person-only data must remain bit-for-bit unchanged")
     process.stdout.write("PASS B20 Chrome/HTTPS/PG16: Person X two real Organizations, Person Y same Org private standard, owner-only existing apps, accessible reorder/collapse, A-B-A DB persistence, CSRF403/foreign403/no-cookie403/forged400/CAS409, legacy preferences untouched\n")
   }finally{
-    // These exact Person+Org rows were absent at the verified start of this
-    // CI-only test; do not delete any preexisting/unknown or legacy data.
+    // All three exact Person+Org rows were absent at the verified start of
+    // this CI-only test; do not delete preexisting/unknown or legacy data.
     await q("delete from da_company_launcher_preference "+
       "where person_id=$1 and organization_id in ($2,$3)",
       [ownerPersonId,organizationId,secondOrg.id])
+    await q("delete from da_company_launcher_preference where person_id=$1 and organization_id=$2",[otherPersonId,organizationId])
   }
 }

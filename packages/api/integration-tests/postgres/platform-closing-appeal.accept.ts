@@ -1651,6 +1651,7 @@ export async function verifyB22PlatformClosingAppeal(input:{
     owner:browser,other:staff,q,
     ownerPersonId,otherPersonId:staffPersonId,
     organizationId:ownerOrgId,organizationName:ownerOrgName,
+    ownerEmail,ownerPassword,
   })
   process.stdout.write("PASS B22 Chrome/HTTPS/PG16: 720-hour Staff preflight false/true, pending first appeal and SMTP admin exception; permanent finalizer denied\n")
   return secondOwnerMembership.id
