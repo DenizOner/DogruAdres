@@ -15,17 +15,21 @@ export async function notificationSettingsJourney(client:B06Chrome,source:"/orga
   assert.equal(await client.eval("document.activeElement.id"),"notification-bell")
   const key=async(key:"Enter"|"Tab")=>{
     const code=key==="Enter"?13:9
-    await client.send("Input.dispatchKeyEvent",{type:"keyDown",key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code})
+    // Chromium native Enter activation needs the character event generated
+    // by keyDown text. Without it CDP emits keydown/up but no button click.
+    // Tab remains a non-printing key; never inject text into the focused field.
+    await client.send("Input.dispatchKeyEvent",{type:"keyDown",key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code,
+      ...(key==="Enter"?{text:"\r",unmodifiedText:"\r"}:{})})
     await client.send("Input.dispatchKeyEvent",{type:"keyUp",key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code})
   }
   await key("Enter")
-  await client.wait("!document.getElementById('notification-panel').hidden&&document.activeElement.id==='notification-heading'")
+  await client.wait("!document.getElementById('notification-panel').hidden&&document.activeElement.id==='notification-heading'","F17 notification bell keyboard activation and heading focus")
   await key("Tab")
   assert.equal(await client.eval("document.activeElement.id"),"notification-settings-link")
   await client.eval("window.__b22NotificationSourceDocument=true")
   const start=client.http.length
   await key("Enter")
-  await client.wait("window.__b22NotificationSourceDocument!==true&&location.pathname==='/personal'&&new URLSearchParams(location.search).get('section')==='notification-preferences'&&!!document.querySelector('#workspace:not([hidden]) #notification-preferences-section:not([hidden])')?.getClientRects().length&&document.getElementById('notif-pref-advanced').open&&document.activeElement.id==='notification-preferences-section'")
+  await client.wait("window.__b22NotificationSourceDocument!==true&&location.pathname==='/personal'&&new URLSearchParams(location.search).get('section')==='notification-preferences'&&!!document.querySelector('#workspace:not([hidden]) #notification-preferences-section:not([hidden])')?.getClientRects().length&&document.getElementById('notif-pref-advanced').open&&document.activeElement.id==='notification-preferences-section'","F17 separate personal document and preference target focus")
   await until(async()=>["/personal","/personal/notification-preferences"].every(path=>
     client.http.slice(start).some(r=>r.method==="GET"&&r.path===path&&r.status===200&&r.tls&&
       client.finishedRequests.has(r.requestId)&&!client.failedRequests.has(r.requestId))),
