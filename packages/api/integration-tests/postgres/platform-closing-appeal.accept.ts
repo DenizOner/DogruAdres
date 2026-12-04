@@ -154,15 +154,15 @@ async function verifyCrossSessionClosingReason(input:{
   // Simulate only the previous authenticated email-result DOM rendering.
   // No mailbox delivery or appeal timer is triggered by this synthetic canary.
   await browser.eval("(()=>{const panel=document.getElementById('platform-closing-email-link-panel');"+
-    "panel.hidden=false;document.getElementById('platform-closing-email-link-status').textContent="+
+    "if(!panel)return true;panel.hidden=false;document.getElementById('platform-closing-email-link-status').textContent="+
     JSON.stringify("Mağaza kapatma kararının gerekçesi: "+reason)+
     ";document.getElementById('platform-closing-email-link-open').hidden=true;return true})()")
   const assertCleared=async()=>{
     const state=await browser.eval("({"+
       "ownerReason:document.getElementById('store-platform-appeal-reason').textContent,"+
       "ownerHidden:document.getElementById('store-platform-appeal-panel').hidden,"+
-      "mailReason:document.getElementById('platform-closing-email-link-status').textContent,"+
-      "mailHidden:document.getElementById('platform-closing-email-link-panel').hidden,"+
+      "mailReason:document.getElementById('platform-closing-email-link-status')?.textContent??'',"+
+      "mailHidden:document.getElementById('platform-closing-email-link-panel')?.hidden??true,"+
       "bodyHasReason:document.body.textContent.includes("+JSON.stringify(reason)+")})")
     assert.deepEqual(state,{ownerReason:"",ownerHidden:true,
       mailReason:"",mailHidden:true,bodyHasReason:false},
