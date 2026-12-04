@@ -185,6 +185,13 @@ describe('split workspace shell startup (script regression only)',()=>{
         expect((el('smtp-form') as any).elements.password.value).toBe('')
         expect((el('smtp-test-form') as any).elements.target_recipient.value).toBe('')
         expect(el('smtp-platform')?.hidden).toBe(true)
+        const grant=runInContext("api=async()=>({version:0,app_ids:['store-name-transfers'],available_ids:['store-name-transfers'],collapsed_ids:[]});openNameTransfer()",context)
+        expect(await grant).toBe(true)
+        expect(el('platform-store-name-transfer-panel')?.hidden).toBe(false)
+        runInContext("el('platform-store-name-transfer-form').elements.reason.value='synthetic-private';api=async()=>{throw Object.assign(Error('Denied'),{httpStatus:403})}",context)
+        expect(await runInContext('openNameTransfer()',context)).toBe(false)
+        expect(el('platform-store-name-transfer-panel')?.hidden).toBe(true)
+        expect((el('platform-store-name-transfer-form') as any).elements.reason.value).toBe('')
       }
     })
   }

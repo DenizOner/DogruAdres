@@ -201,6 +201,7 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
     'catalog-merges':{label:'Kanonik ürün eşleme',target:'catalog-merges-panel',href:'/dashboard/catalog-merges'}
   };
   function clearPlatformLauncher(){
+    if(typeof clearNameTransfer==='function')clearNameTransfer();
     ++platformLauncherRequest;platformLauncherData=null;platformLauncherBusy=false;
     if(el('platform-launcher-panel'))el('platform-launcher-panel').hidden=true;
     if(el('platform-launcher-list'))el('platform-launcher-list').replaceChildren();
@@ -253,11 +254,12 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       if(seq!==platformLauncherRequest||epoch!==viewEpoch||person!==currentPersonId||
          document.hidden||el('workspace').hidden)return;
       if(!validPlatformLauncherResponse(data))throw Error('Geçersiz platform başlatıcısı');
-      platformLauncherData=data;if(el('platform-launcher-panel'))el('platform-launcher-panel').hidden=false;
+      platformLauncherData=data;if(!data.available_ids.includes('store-name-transfers')&&typeof clearNameTransfer==='function')clearNameTransfer();if(el('platform-launcher-panel'))el('platform-launcher-panel').hidden=false;
       if(el('platform-launcher-status'))el('platform-launcher-status').textContent='Yalnız bu platform yöneticisi için kayıtlı düzen.';
       renderPlatformLauncher();
     }catch{
       if(seq!==platformLauncherRequest||epoch!==viewEpoch||person!==currentPersonId)return;
+      if(typeof clearNameTransfer==='function')clearNameTransfer();
       platformLauncherData=null;if(el('platform-launcher-panel'))el('platform-launcher-panel').hidden=true;
       if(el('platform-launcher-list'))el('platform-launcher-list').replaceChildren();
     }
@@ -344,7 +346,9 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       link.type='button';link.dataset.platformAction='open';
       link.textContent=meta.label+' bölümüne git';
       link.hidden=hidden;link.disabled=platformLauncherBusy;
-      link.onclick=()=>{
+      link.onclick=async()=>{
+        if(!currentPersonId||document.hidden||el('workspace').hidden||!platformLauncherData?.available_ids.includes(id))return;
+        if(id==='store-name-transfers'&&!await openNameTransfer())return;
         if(meta.href){
           window.location.assign(meta.href);
           return;

@@ -40,10 +40,41 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
       }
     };
   }
+  let transferRequest=0,transferBusy=false,transferAllowed=false;
+  function clearNameTransfer(){
+    ++transferRequest;transferBusy=false;transferAllowed=false;
+    const panel=el('platform-store-name-transfer-panel'),form=el('platform-store-name-transfer-form');
+    if(panel)panel.hidden=true;
+    if(form)form.reset();
+    if(el('platform-store-name-transfer-status'))el('platform-store-name-transfer-status').textContent='';
+    for(const id of ['platform-store-name-transfer-preview','platform-store-name-transfer-submit'])if(el(id))el(id).disabled=false;
+  }
+  async function openNameTransfer(){
+    const panel=el('platform-store-name-transfer-panel');
+    if(!panel||!currentPersonId||document.hidden||el('workspace').hidden)return false;
+    const epoch=viewEpoch,person=currentPersonId,seq=++transferRequest;
+    const current=()=>seq===transferRequest&&epoch===viewEpoch&&person===currentPersonId&&!document.hidden&&!el('workspace').hidden;
+    transferAllowed=false;panel.hidden=true;
+    try{
+      const data=await api('/platform/launcher');
+      if(!current())return false;
+      if(!validPlatformLauncherResponse(data)||!data.available_ids.includes('store-name-transfers'))throw Error('Denied');
+      transferAllowed=true;panel.hidden=false;return true;
+    }catch{
+      if(current()){clearNameTransfer();el('platform-launcher-status').textContent='Güncel devir yetkisi doğrulanamadı.';}
+      return false;
+    }
+  }
+  function transferCurrent(seq,epoch,person){
+    return seq===transferRequest&&epoch===viewEpoch&&person===currentPersonId&&transferAllowed&&!document.hidden&&!el('workspace').hidden&&!el('platform-store-name-transfer-panel').hidden;
+  }
   if(el('platform-store-name-transfer-preview')){
     el('platform-store-name-transfer-preview').onclick=async()=>{
       const form=el('platform-store-name-transfer-form'),statusEl=el('platform-store-name-transfer-status');
-      if(!form||!statusEl)return;
+      if(!form||!statusEl||transferBusy||!transferAllowed)return;
+      const seq=++transferRequest,epoch=viewEpoch,person=currentPersonId;
+      if(!transferCurrent(seq,epoch,person))return;
+      transferBusy=true;
       const fd=new FormData(form);
       const q=new URLSearchParams({
         source_application_id:String(fd.get('source_application_id')||'').trim(),
@@ -54,18 +85,27 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
       statusEl.textContent='Önizleme kontrol ediliyor…';
       try{
         const data=await api('/platform/store-name-transfers?'+q.toString());
+        if(!transferCurrent(seq,epoch,person))return;
+        const currentForm=new FormData(form);
+        if(Array.from(q.entries()).some(([key,value])=>String(currentForm.get(key)||'').trim()!==value))return;
         if(data?.source?.name)form.elements.expected_name.value=data.source.name;
         if(data?.source?.handle)form.elements.expected_handle.value=data.source.handle;
         statusEl.textContent='Uygun: '+data.source?.name+' ('+data.source?.handle+') → '+data.target?.name+'. '+data.warning;
       }catch(err){
+        if(!transferCurrent(seq,epoch,person))return;
+        if([401,403].includes(err.httpStatus)){clearNameTransfer();return;}
         statusEl.textContent=err?.message||'Devir önizlemesi alınamadı.';
-      }
+      }finally{if(transferCurrent(seq,epoch,person))transferBusy=false;}
     };
   }
   if(el('platform-store-name-transfer-form')){
     el('platform-store-name-transfer-form').onsubmit=async e=>{
       e.preventDefault();
       const form=e.target,statusEl=el('platform-store-name-transfer-status');
+      if(transferBusy||!transferAllowed)return;
+      const seq=++transferRequest,epoch=viewEpoch,person=currentPersonId;
+      if(!transferCurrent(seq,epoch,person))return;
+      transferBusy=true;
       const fd=new FormData(form);
       const hex=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
       statusEl.textContent='Ad hakkı devri gönderiliyor…';
@@ -80,11 +120,15 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
           expected_handle:String(fd.get('expected_handle')||'').trim(),
           reason:String(fd.get('reason')||'').trim()
         })});
+        if(!transferCurrent(seq,epoch,person))return;
+        if(res.status!=='assigned'||res.transfer_id!=='dastr_'+hex)throw Error('Devir sonucu doğrulanamadı; yeniden göndermeden önce kayıt kontrolü gerekli.');
         statusEl.textContent='Ad hakkı devri kaydedildi ('+res.transfer_id+').';
         form.reset();
       }catch(err){
+        if(!transferCurrent(seq,epoch,person))return;
+        if([401,403].includes(err.httpStatus)){clearNameTransfer();return;}
         statusEl.textContent=err?.message||'Ad hakkı devri tamamlanamadı.';
-      }
+      }finally{if(transferCurrent(seq,epoch,person))transferBusy=false;}
     };
   }
 `;
