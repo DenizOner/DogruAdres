@@ -1,7 +1,10 @@
 /** Isolated B22 SMTP test-only HTTPS egress privacy observer. No response data is logged. */
-import assert from "node:assert/strict"
 import type {IncomingMessage,ServerResponse} from "node:http"
-import {setTimeout as pause} from "node:timers/promises"
+// This shared test helper is loaded directly by Node's type stripper and
+// by the CommonJS-targeted TypeScript/Bun acceptance runner. Keep runtime
+// syntax CommonJS; the type-only exports below preserve the TS contract.
+const assert: typeof import("node:assert/strict") = require("node:assert/strict")
+const {setTimeout: pause}: typeof import("node:timers/promises") = require("node:timers/promises")
 
 const MAX_BODY=1024*1024
 const MAX_BUFFERED=8*1024*1024
@@ -9,7 +12,7 @@ const MAX_RESPONSES=128
 
 type Tracked={chunks:Buffer[];size:number;ended:boolean;finished:boolean;directHeaders:Map<string,string>}
 
-export class SmtpResponsePrivacyGuard {
+const GuardImplementation = class SmtpResponsePrivacyGuard {
   readonly secret:string
   private ciphertext=""
   private readonly active=new Set<Tracked>()
@@ -177,3 +180,9 @@ export class SmtpResponsePrivacyGuard {
     this.assertNoLeaks()
   }
 }
+
+// Type-only declarations are erased by Node and TypeScript; the assignment
+// below is the actual named CommonJS export, also available to ESM importers.
+export type SmtpResponsePrivacyGuard = InstanceType<typeof GuardImplementation>
+export declare const SmtpResponsePrivacyGuard: typeof GuardImplementation
+exports.SmtpResponsePrivacyGuard = GuardImplementation
