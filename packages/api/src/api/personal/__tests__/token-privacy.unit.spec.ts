@@ -1,4 +1,5 @@
 import { GET } from "../route"
+import { GET as orgGET } from "../../organization/route"
 import { runInNewContext, createContext, runInContext } from "node:vm"
 import { readFileSync } from "node:fs"
 import path from "node:path"
@@ -74,7 +75,9 @@ describe("bearer URL privacy (executed page scripts, not backend/browser accepta
     }
   })
   it("describes protected Owner inherent commerce rights without suggesting Member access", async () => {
-    const { html } = await page()
+    const res: any = { setHeader: jest.fn(), type: jest.fn().mockReturnThis(), send: jest.fn() }
+    await orgGET({} as any, res)
+    const html = res.send.mock.calls[0][0] as string
     expect(html).toContain("Korunmuş Owner, kendi aktif kuruluşu için ayrıca satın alma izni almaz.")
     expect(html).toContain("Diğer aktif üyeler için satın alma iznini Owner verir veya iptal eder.")
     expect(html).toContain("Mağazanın alıcı kuruluş engeli herkese uygulanır.")

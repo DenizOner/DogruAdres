@@ -1,5 +1,5 @@
 // Kişisel konsol HTML parçası: memberships.ts (DoğruAdres kurumsal tasarım)
-export const htmlMemberships: string = `  <form id="invite-member" hidden style="margin-top:.875rem;padding:1.125rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+export const htmlOrgMemberships: string = `  <form id="invite-member" hidden style="margin-top:.875rem;padding:1.125rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
     <h3 style="margin:0 0 .75rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Kuruluşa Yeni Üye Davet Et</h3>
     <label>Davet edilecek e-posta adresi<input name="email" type="email" required maxlength="320" placeholder="yeni.uye@alanadi.invalid"></label>
     <label>Davet edilecek kişi rolü<select name="role" required><option value="member">Üye</option></select></label>
@@ -12,7 +12,9 @@ export const htmlMemberships: string = `  <form id="invite-member" hidden style=
     <div id="pending-invitations"></div>
     <button id="pending-invitations-refresh" type="button" style="margin-top:.5rem">Davetleri yenile</button>
   </section>
-  <button id="staff" style="margin-top:.5rem">Platform yetkisini kontrol et</button>
+`;
+
+export const htmlPlatformMemberships: string = `  <button id="staff" style="margin-top:.5rem">Platform yetkisini kontrol et</button>
   <button id="platform-store-policy-open" type="button" style="margin-top:.5rem">Şirket mağaza başvuru hakkı yönetimi</button>
   <section id="platform-store-policy-panel" hidden style="grid-column:1/-1;margin-top:.875rem;padding:1.125rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
     <h3 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Şirketin yeni mağaza başvuru hakkı</h3>
@@ -30,3 +32,4 @@ export const htmlMemberships: string = `  <form id="invite-member" hidden style=
   <h2 style="grid-column:1/-1;margin:1.5rem 0 .25rem;font-size:1rem;font-weight:700;color:var(--da-ink)">Kuruluş oluşturma</h2>
   <p style="grid-column:1/-1;margin:0 0 .5rem;font-size:.875rem;color:var(--da-ink-muted)">Bu işlem açık platform görevi ve güncel güçlü doğrulama gerektirir. İlk iki Owner sunucuda doğrulanır.</p>
 `;
+export const htmlMemberships: string = htmlOrgMemberships + htmlPlatformMemberships;

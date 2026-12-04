@@ -1,19 +1,25 @@
 import {GET} from "../route"
+import {GET as orgGET} from "../../organization/route"
+import {GET as platformGET} from "../../platform/route"
 import {enabled} from "../security"
 import {trustedInlineScripts} from "./trusted-inline-scripts"
 // This fixture is exercised via the existing Foundation Jest entry point.
 import "./platform-closing-mail-stale.unit.spec"
-jest.mock("../security",()=>({enabled:jest.fn(()=>true)}))
+jest.mock("../security",()=>({access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(()=>true),sessionToken:jest.fn()}))
 describe('MFA settings shell contract (not browser acceptance)',()=>{
  it('renders accessible controls, masks TOTP and keeps secrets out of storage',async()=>{
    const res:any={setHeader:jest.fn(),type:jest.fn().mockReturnThis(),send:jest.fn()};(enabled as jest.Mock).mockReturnValue(true)
    await GET({} as any,res);const html=res.send.mock.calls[0][0] as string
-   expect(html).toContain('role="radiogroup"');expect(html).toContain('role="switch"')
+   const orgRes:any={setHeader:jest.fn(),type:jest.fn().mockReturnThis(),send:jest.fn()}
+   await orgGET({} as any,orgRes);const orgHtml=orgRes.send.mock.calls[0][0] as string
+   const platRes:any={setHeader:jest.fn(),type:jest.fn().mockReturnThis(),send:jest.fn()}
+   await platformGET({headers:{accept:'text/html'}} as any,platRes);const platHtml=platRes.send.mock.calls[0][0] as string
+   expect(platHtml).toContain('role="radiogroup"');expect(html).toContain('role="switch"')
    expect(html).toContain('id="mfa-seed" type="password"');expect(html).toContain('id="mfa-codes-value" hidden')
-   for(const name of ['required','optional','disabled'])expect(html).toContain('type="radio" name="platform_mode" value="'+name+'"')
-   expect(html).toContain('<option value="member">Üye</option>')
-   expect(html).not.toContain('<option value="admin">Yönetici</option>')
-   expect(html).toContain('const role=inviteData.get(\'role\')')
+   for(const name of ['required','optional','disabled'])expect(platHtml).toContain('type="radio" name="platform_mode" value="'+name+'"')
+   expect(orgHtml).toContain('<option value="member">Üye</option>')
+   expect(orgHtml).not.toContain('<option value="admin">Yönetici</option>')
+   expect(platHtml).toContain('const role=inviteData.get(\'role\')')
    expect(html).not.toMatch(/localStorage|sessionStorage|console\.log/)
    const code=trustedInlineScripts(html).join('\n')
    expect(()=>new Function(code)).not.toThrow()

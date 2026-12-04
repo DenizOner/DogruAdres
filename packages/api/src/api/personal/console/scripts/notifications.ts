@@ -1,5 +1,7 @@
 // Kişisel konsol istemci betiği: notifications.ts
-export const scriptNotifications: string = `  function clearNotifications(){
+export const scriptNotifications: string = `  let recoveryCodes=[];
+  let notificationRequest=0,notificationOffset=0,notificationNext=null;
+  function clearNotifications(){
     notificationRequest++;notificationOffset=0;notificationNext=null;
     el('notification-bell').hidden=true;el('notification-bell').setAttribute('aria-expanded','false');
     el('notification-panel').hidden=true;el('notification-list').replaceChildren();

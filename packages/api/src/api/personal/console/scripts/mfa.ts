@@ -23,25 +23,28 @@ export const scriptMfa: string = `  async function refreshMfa(){
          target.user_control_allowed!==(mode==='optional')||target.next_step!==expectedStep)
         throw new Error('MFA hedef durumu doğrulanamadı');
       mfaState=data;
-      el('mfa-person').hidden=false;el('mfa-platform').hidden=!data.can_manage_platform;
-      el('mfa-enroll-launch').hidden=data.platform.platform_mode==='disabled'||data.native_factor_state==='enabled';
-      el('mfa-person').elements.user_enabled.checked=data.personal.user_enabled;
-      el('mfa-override').textContent=data.platform.platform_mode==='required'?'Platform tarafından zorunlu':data.platform.platform_mode==='disabled'?'Platform tarafından devre dışı; kişisel tercihiniz korunur':'Kişisel tercihinizi değiştirebilirsiniz';
-      el('mfa-management').hidden=data.native_factor_state!=='enabled';el('mfa-disable').hidden=data.platform.platform_mode==='required';
-      el('mfa-platform').elements.platform_mode.value=data.platform.platform_mode;
-      el('mfa-person').elements.user_enabled.disabled=data.platform.platform_mode!=='optional';
-      el('mfa-person').querySelector('button').disabled=data.platform.platform_mode!=='optional';
+      if(el('mfa-person'))el('mfa-person').hidden=false;if(el('mfa-platform'))el('mfa-platform').hidden=!data.can_manage_platform;
+      if(el('mfa-enroll-launch'))el('mfa-enroll-launch').hidden=data.platform.platform_mode==='disabled'||data.native_factor_state==='enabled';
+      if(el('mfa-person'))el('mfa-person').elements.user_enabled.checked=data.personal.user_enabled;
+      if(el('mfa-override'))el('mfa-override').textContent=data.platform.platform_mode==='required'?'Platform tarafından zorunlu':data.platform.platform_mode==='disabled'?'Platform tarafından devre dışı; kişisel tercihiniz korunur':'Kişisel tercihinizi değiştirebilirsiniz';
+      if(el('mfa-management'))el('mfa-management').hidden=data.native_factor_state!=='enabled';if(el('mfa-disable'))el('mfa-disable').hidden=data.platform.platform_mode==='required';
+      if(el('mfa-platform'))el('mfa-platform').elements.platform_mode.value=data.platform.platform_mode;
+      if(el('mfa-person')){el('mfa-person').elements.user_enabled.disabled=data.platform.platform_mode!=='optional';
+      el('mfa-person').querySelector('button').disabled=data.platform.platform_mode!=='optional';}
       const names={required:'Herkes için zorunlu',optional:'Seçime bağlı',disabled:'Devre dışı'};
       const states={enabled:'Etkin native TOTP faktörü var',pending:'TOTP kurulumu doğrulanmamış',not_enrolled:'Etkin TOTP faktörü bulunmuyor'};
       const progress={enroll_mfa:'TOTP kurulumu gerekiyor',verify_mfa:'Native doğrulama gerekli',reconcile_native_factor:'Mevcut TOTP faktörü güvenli biçimde kapatılmadan MFA devre dışı sayılamaz',allow_primary:'İkinci faktör hedef politikada zorunlu değil'};
       const enforcement=data.runtime_enforcement==='enforced'
         ? 'MFA oturum kapsamı denetimi etkin.'
         : 'MFA politikası oturum akışına henüz uygulanmıyor.';
-      el('mfa-info').textContent='Platform: '+names[data.platform.platform_mode]+'. '+states[data.native_factor_state]+'. Hedef durum: '+progress[data.effective_mfa_target.next_step]+'. '+enforcement;
+      const infoText='Platform: '+names[data.platform.platform_mode]+'. '+states[data.native_factor_state]+'. Hedef durum: '+progress[data.effective_mfa_target.next_step]+'. '+enforcement;
+      if(el('mfa-info'))el('mfa-info').textContent=infoText;
+      if(el('personal-badge-mfa'))el('personal-badge-mfa').textContent='MFA: '+states[data.native_factor_state]+'.';
     }catch{
-      mfaState=null;clearMfaCodes();el('mfa-management').hidden=true;el('mfa-person').hidden=true;el('mfa-platform').hidden=true;smtpSettings=null;el('smtp-platform').hidden=true;
-      el('mfa-enroll-launch').hidden=true;
-      el('mfa-info').textContent='MFA ayarları henüz hizmete açılmadı.';
+      mfaState=null;if(typeof clearMfaCodes==='function')clearMfaCodes();if(el('mfa-management'))el('mfa-management').hidden=true;if(el('mfa-person'))el('mfa-person').hidden=true;if(el('mfa-platform'))el('mfa-platform').hidden=true;smtpSettings=null;if(el('smtp-platform'))el('smtp-platform').hidden=true;
+      if(el('mfa-enroll-launch'))el('mfa-enroll-launch').hidden=true;
+      if(el('mfa-info'))el('mfa-info').textContent='MFA ayarları henüz hizmete açılmadı.';
+      if(el('personal-badge-mfa'))el('personal-badge-mfa').textContent='MFA durumu şu anda okunamıyor.';
     }
   }
 `;

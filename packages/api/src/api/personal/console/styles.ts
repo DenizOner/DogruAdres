@@ -7,6 +7,7 @@ export const consoleStyles: string = `  :root{color-scheme:light;--ink:#243247;-
   html[data-theme="dark"] button{background:#1f2d42;border-color:#354a68;color:#d6e6ff}
   *{box-sizing:border-box}
   [hidden]{display:none!important}
+  .da-collapsed-section{display:none!important}
   body{margin:0;padding:0 1rem 3rem;background:#f6f8fb;color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif}
   body>#personal-header,body>p,body>#status,body>form,body>#workspace,main,main>p,main>#status,main>form,main>#workspace{max-width:60rem;margin-left:auto;margin-right:auto}
   main{outline:none}

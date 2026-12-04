@@ -5,11 +5,22 @@ import {
 
 describe("B20 live-only Person x Organization launcher preference contract", () => {
   const owner = companyLauncherAvailable("owner")
-  it("exposes only existing overview to ordinary and legacy-admin members", () => {
-    expect(companyLauncherAvailable("member")).toEqual(["organization"])
-    expect(companyLauncherAvailable("admin")).toEqual(["organization"])
-    expect(companyLauncherAvailable("foreign")).toEqual(["organization"])
-    expect(owner).toEqual(["organization", "store-applications", "memberships"])
+  const base = ["organization", "vehicles", "store-applications", "org-stores", "product-drafts", "buyer"]
+  const expectedOwner = [
+    "organization",
+    "vehicles",
+    "memberships",
+    "store-applications",
+    "org-stores",
+    "product-drafts",
+    "buyer",
+    "audit-timeline",
+  ]
+  it("exposes organization overview and non-owner modules to ordinary and legacy-admin members", () => {
+    expect(companyLauncherAvailable("member")).toEqual(base)
+    expect(companyLauncherAvailable("admin")).toEqual(base)
+    expect(companyLauncherAvailable("foreign")).toEqual(base)
+    expect(owner).toEqual(expectedOwner)
     expect(owner).not.toContain("vendor")
     expect(owner).not.toContain("storefront")
   })
@@ -23,12 +34,15 @@ describe("B20 live-only Person x Organization launcher preference contract", () 
       app_ids: ["memberships", "organization", "vendor"],
       collapsed_ids: ["memberships", "vendor"], version: 4,
     }, companyLauncherAvailable("member"))).toEqual({
-      app_ids: ["organization"], collapsed_ids: [],
-      available_ids: ["organization"], version: 4,
+      app_ids: base, collapsed_ids: [],
+      available_ids: base, version: 4,
     })
   })
   it("retains independent order, collapse and version for a valid Owner pair", () => {
-    const saved = {app_ids:["memberships","store-applications","organization"],
+    const saved = {app_ids:[
+      "memberships","store-applications","organization","vehicles",
+      "org-stores","product-drafts","buyer","audit-timeline"
+    ],
       collapsed_ids:["store-applications"],version:2}
     expect(companyLauncherProject(saved, owner)).toEqual({
       ...saved, available_ids: owner,

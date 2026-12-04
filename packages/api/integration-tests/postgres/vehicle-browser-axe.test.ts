@@ -1,6 +1,6 @@
 /**
  * #632: Real-browser Chrome/Edge CDP + axe-core (4.14.0) WCAG 2.2 A/AA acceptance test
- * for the /personal corporate vehicle workspace (#company-vehicles-panel).
+ * for the /organization corporate vehicle workspace (#company-vehicles-panel).
  * Zero external Playwright dependency — uses native headless browser + CDP WebSocket.
  */
 import assert from "node:assert/strict"
@@ -10,8 +10,8 @@ import { createServer, get as httpGet } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { consoleStyles } from "../../src/api/personal/console/styles"
-import { consoleHtml } from "../../src/api/personal/console/html"
-import { consoleScripts } from "../../src/api/personal/console/scripts"
+import { organizationConsoleHtml } from "../../src/api/personal/console/html"
+import { organizationConsoleScripts } from "../../src/api/personal/console/scripts"
 
 function findBrowser(): string {
   const candidates = [
@@ -50,11 +50,11 @@ async function run() {
     daorg_beta: [],
   }
 
-  const pageHtml = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>DoğruAdres Araç Kabul</title><style>${consoleStyles}</style></head><body>${consoleHtml}<script>${consoleScripts}</script></body></html>`
+  const pageHtml = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>DoğruAdres Araç Kabul</title><style>${consoleStyles}</style></head><body>${organizationConsoleHtml}<script>${organizationConsoleScripts}</script></body></html>`
 
   const server = createServer((req, res) => {
     const u = new URL(req.url || "/", "http://127.0.0.1")
-    if (u.pathname === "/personal") {
+    if (u.pathname === "/organization") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
       res.end(pageHtml)
       return
@@ -136,7 +136,7 @@ async function run() {
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const port = (server.address() as any).port
-  const baseUrl = `http://127.0.0.1:${port}/personal`
+  const baseUrl = `http://127.0.0.1:${port}/organization`
   const userDataDir = mkdtempSync(join(tmpdir(), "da-veh-cdp-"))
   const browserPath = findBrowser()
 

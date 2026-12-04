@@ -1,25 +1,25 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
-import { renderPersonalConsole } from '../console-view'
+import { renderOrganizationConsole } from '../console-view'
 
 // Execute the shipped UI functions, with controlled response scheduling only.
 // This is a UI race regression, not browser/HTTP/database authorization proof.
 function harness() {
-  const source = renderPersonalConsole('${nonce}')
+  const source = renderOrganizationConsole('${nonce}')
   const begin=source.indexOf("let currentOrg=''")
   const end=source.indexOf('  async function load()',begin)
   const nodes=new Map<string,any>()
   const el=(id:string)=>{if(!nodes.has(id))nodes.set(id,{textContent:'',children:[],replaceChildren(){this.children=[]},append(x:any){this.children.push(x)}});return nodes.get(id)}
   const pending:Array<{path:string;resolve:(x:any)=>void;reject:(e:Error)=>void}>=[]
-  const state={status:'',url:'/personal',pending,el}
+  const state={status:'',url:'/organization',pending,el}
   const context=createContext({el,clearNotifications:()=>{el('notification-list').replaceChildren();el('notification-bell').hidden=true},notifications:async()=>{},status:(s:string)=>{state.status=s},history:{replaceState:(_:unknown,__:unknown,url:string)=>{state.url=url}},document:{createElement:()=>({textContent:''})},api:(path:string)=>new Promise((resolve,reject)=>pending.push({path,resolve,reject}))})
-  // Evaluate the real private email-link cleanup used by selectOrg.
   const privateStart=source.indexOf("  function clearPrivateClosingEmailLink(")
-  const privateEnd=source.indexOf("  const hashMatch",privateStart)
-  if(privateStart<0||privateEnd<=privateStart)throw Error("Missing private cleanup")
-  runInContext("let platformMailLinkToken='',platformMailLinkRequest=0,platformMailLinkOpened=false,platformMailLinkPreservedPerson='';\n"+
-    source.slice(privateStart,privateEnd),context)
+  const privateEnd=privateStart>=0?source.indexOf("  const hashMatch",privateStart):-1
+  if(privateStart>=0&&privateEnd>privateStart){
+    runInContext("let platformMailLinkToken='',platformMailLinkRequest=0,platformMailLinkOpened=false,platformMailLinkPreservedPerson='';\n"+
+      source.slice(privateStart,privateEnd),context)
+  }
   runInContext(source.slice(begin,end),context)
   return {...state,context,state,select:(id:string)=>runInContext(`selectOrg(${JSON.stringify(id)})`,context)}
 }
@@ -33,7 +33,7 @@ describe('Organization selection response ordering (UI-only)',()=>{
     h.pending.find(p=>p.path==='/organization/memberships?organization=B')!.resolve({memberships:[]});await b
     h.pending[0].resolve(org('A'));await settle()
     h.pending.find(p=>p.path==='/organization/memberships?organization=A')?.resolve({memberships:[]});await a
-    expect(h.state.url).toBe('/personal?organization=B')
+    expect(h.state.url).toBe('/organization?organization=B')
     expect(JSON.parse(h.el('detail').textContent).id).toBe('B')
   })
   it('does not restore a previous scope after the new selection is denied',async()=>{
@@ -42,7 +42,7 @@ describe('Organization selection response ordering (UI-only)',()=>{
     h.pending[0].resolve(org('A'));await settle()
     h.pending.find(p=>p.path==='/organization/memberships?organization=A')?.resolve({memberships:[]});await a
     expect(h.el('detail').textContent).toBe('')
-    expect(h.state.url).toBe('/personal')
+    expect(h.state.url).toBe('/organization')
     expect(h.state.status).toBe('Access denied')
   })
   it('hides the previous invitation controls before a denied selection',async()=>{
@@ -63,7 +63,7 @@ describe('Organization selection response ordering (UI-only)',()=>{
     h.pending.find(p=>p.path==='/organization/memberships?organization=B')!.resolve({memberships:[]});await b
     h.pending.find(p=>p.path==='/organization/memberships?organization=A')!.resolve({memberships:[{person_id:'old-person',role:'member',status:'active',id:'old-member'}]});await a
     expect(h.el('memberships').children).toHaveLength(0)
-    expect(h.state.url).toBe('/personal?organization=B')
+    expect(h.state.url).toBe('/organization?organization=B')
   })
 })
 

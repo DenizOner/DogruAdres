@@ -5,22 +5,28 @@
  */
 export type PlatformLauncherId =
   | "organization-review"
+  | "organization-provision"
   | "store-approvals"
   | "store-renames"
+  | "store-name-transfers"
   | "store-closings"
   | "store-closing-reviews"
   | "platform-mfa"
+  | "session-policy"
   | "platform-smtp"
   | "store-policy"
   | "catalog-merges"
 
 export const ALL_PLATFORM_LAUNCHER_IDS: readonly PlatformLauncherId[] = [
   "organization-review",
+  "organization-provision",
   "store-approvals",
   "store-renames",
+  "store-name-transfers",
   "store-closings",
   "store-closing-reviews",
   "platform-mfa",
+  "session-policy",
   "platform-smtp",
   "store-policy",
   "catalog-merges",
@@ -44,13 +50,18 @@ export function platformLauncherAvailable(tasks: readonly string[]): PlatformLau
   const taskSet = new Set(tasks)
   const allowed: PlatformLauncherId[] = []
   if (taskSet.has("organization.review")) allowed.push("organization-review")
+  if (taskSet.has("organization.provision")) allowed.push("organization-provision")
   if (taskSet.has("store.approve")) {
     allowed.push("store-approvals")
     allowed.push("store-renames")
+    allowed.push("store-name-transfers")
   }
   if (taskSet.has("store.closing.manage")) allowed.push("store-closings")
   if (taskSet.has("store.closing.review")) allowed.push("store-closing-reviews")
-  if (taskSet.has("security.mfa.manage")) allowed.push("platform-mfa")
+  if (taskSet.has("security.mfa.manage")) {
+    allowed.push("platform-mfa")
+    allowed.push("session-policy")
+  }
   if (taskSet.has("platform.smtp.manage")) allowed.push("platform-smtp")
   if (taskSet.has("store.application.policy.manage")) allowed.push("store-policy")
   if (taskSet.has("catalog.merge")) allowed.push("catalog-merges")
