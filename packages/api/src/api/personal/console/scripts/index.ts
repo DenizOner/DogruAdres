@@ -53,6 +53,7 @@ export const organizationConsoleScripts: string = [
 export const platformConsoleScripts: string = [
   scriptApiClient,
   scriptNotifications,
+  scriptOrganizationsDrafts,
   scriptInvitations,
   scriptLaunchers,
   scriptStores,
