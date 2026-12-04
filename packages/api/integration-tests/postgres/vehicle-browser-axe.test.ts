@@ -252,7 +252,6 @@ async function run() {
         throw new Error('Timeout waiting for: ' + msg + ' (vehStatus=' + (document.getElementById('company-vehicles-status')?.textContent || '') + ', mainStatus=' + (document.getElementById('status')?.textContent || '') + ', memStatus=' + (document.getElementById('memberships-status')?.textContent || '') + ')');
       };
 
-      ${axeSource};
       const runAxe = async (label) => {
         const axeRes = await globalThis.axe.run(document.getElementById('company-vehicles-panel'), {
           runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }
@@ -266,6 +265,7 @@ async function run() {
     `
     assert.equal(vehiclePostRequests, 0, "No vehicle POST before negative scenario")
     const negative = await evalJs(`(async () => {
+      ${axeSource};
       ${browserHelpers}
       // Auto-accept confirm dialogs for archive test
       window.confirm = () => true;
@@ -273,7 +273,7 @@ async function run() {
       const alphaBtn = await waitFor(() => document.querySelectorAll('#organizations button').length >= 2 && [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Alpha Filo')), 'Alpha org button');
       alphaBtn.click();
 
-      await waitFor(() => !document.getElementById('company-vehicles-panel').hidden && document.querySelectorAll('#company-vehicles-list li').length === 1, 'Alpha vehicles loaded');
+      await waitFor(() => !document.getElementById('company-vehicles-panel').hidden && document.querySelectorAll('#company-vehicles-list li').length === 1 && document.querySelector('#company-vehicles-list li').textContent.includes('34 abc 123') && !!document.querySelector('#company-vehicles-list button'), 'Alpha seeded vehicle loaded');
 
       // VEH-01: equivalent P1 plate search
       const search = document.getElementById('company-vehicles-search');
