@@ -52,13 +52,13 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu maÄ
     const row=platformClosingRows.find(x=>x.seller_id===closingSelect.value);
     void refreshPlatformClosingMail(row);
   };
-  el('platform-closing-refresh').onclick=()=>{
+  if(el('platform-closing-refresh'))el('platform-closing-refresh').onclick=()=>{
     platformClosingUncertain=false;platformClosingPage=0;void refreshPlatformClosings()
   };
-  el('platform-closing-more').onclick=()=>{
+  if(el('platform-closing-more'))el('platform-closing-more').onclick=()=>{
     if(platformClosingPage<999){platformClosingPage++;void refreshPlatformClosings()}
   };
-  el('platform-closing-form').onsubmit=async event=>{
+  if(el('platform-closing-form'))el('platform-closing-form').onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,epoch=viewEpoch;
     if(platformClosingBusy||platformClosingUncertain||document.hidden||
@@ -109,8 +109,9 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu maÄ
     platformFinalReviewPending=false;platformFinalReviewUncertain=false;
     el('store-platform-appeal-panel').hidden=true;
     el('store-platform-final-review-form').hidden=true;
-    el('store-platform-final-review-form').reset();
-    el('store-platform-final-review-form').querySelector('button').disabled=true;
+    if(typeof el('store-platform-final-review-form')?.reset==='function')el('store-platform-final-review-form').reset();
+    const finalReviewBtn=typeof el('store-platform-final-review-form')?.querySelector==='function'?el('store-platform-final-review-form').querySelector('button'):null;
+    if(finalReviewBtn)finalReviewBtn.disabled=true;
     el('store-platform-appeal-reason').textContent='';
     el('store-platform-appeal-status').textContent='';
     el('store-platform-review-decision').textContent='';
@@ -190,11 +191,11 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu maÄ
       }
     }
   }
-  el('store-platform-appeal-refresh').onclick=()=>{
+  if(el('store-platform-appeal-refresh'))el('store-platform-appeal-refresh').onclick=()=>{
     platformOwnerUncertain=false;platformFinalReviewUncertain=false;
     if(currentOrg)void refreshPlatformClosingOwner(currentOrg,organizationRequest);
   };
-  el('store-platform-appeal-form').onsubmit=async event=>{
+  if(el('store-platform-appeal-form'))el('store-platform-appeal-form').onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,org=currentOrg,request=organizationRequest,epoch=viewEpoch;
     const seller=el('store-owner-pause-form').elements.namedItem('seller_id')?.value;
@@ -234,7 +235,7 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu maÄ
     }
   };
 
-  el('store-platform-final-review-form').onsubmit=async event=>{
+  if(el('store-platform-final-review-form'))el('store-platform-final-review-form').onsubmit=async event=>{
     event.preventDefault();
     const form=event.currentTarget,org=currentOrg,request=organizationRequest,epoch=viewEpoch;
     const seller=el('store-owner-pause-form').elements.namedItem('seller_id')?.value;
@@ -285,12 +286,13 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu maÄ
   const policyInput=el('platform-store-policy-organization');
   function clearPlatformStorePolicy(){
     platformStoreRequest++;platformStorePolicy=null;
+    if(!policyForm)return;
     policyApply.disabled=true;policyApply.textContent='HenÃ¼z durum doÄŸrulanmadÄ±';
     if(typeof policyForm.reset==='function')policyForm.reset();
     el('platform-store-policy-reason').value='';policyStatus.textContent='';
     el('platform-store-policy-panel').hidden=true;
   }
-  policyInput.oninput=()=>{
+  if(policyInput)policyInput.oninput=()=>{
     platformStorePolicy=null;platformStoreRequest++;
     policyApply.disabled=true;policyApply.textContent='Ã–nce durumu doÄŸrula';
     policyStatus.textContent='';

@@ -310,6 +310,8 @@ export async function verifyB22TwoStoreIndependentStaffApproval(input:{
       "403 after revoked Member creates no Store application")
     // Re-link ONLY through the supported password+native TOTP browser UI.
     // No direct actor-binding INSERT, unrevocation or inherited Seller rights.
+    await browser.eval("if(location.pathname!=='/personal')location.assign('/personal')")
+    await browser.wait("location.pathname==='/personal' && !document.getElementById('workspace').hidden && !!document.getElementById('link-account')")
     await browser.input("#link-account input[name=email]",memberEmail)
     await browser.input("#link-account input[name=password]",memberPassword)
     await browser.click("#link-account button")
@@ -374,8 +376,8 @@ export async function verifyB22TwoStoreIndependentStaffApproval(input:{
       [pairGrantId,reviewerPersonId])
     try{
       await reviewChrome.send("Page.bringToFront")
-      await reviewChrome.send("Page.reload",{ignoreCache:true})
-      await reviewChrome.wait("document.visibilityState==='visible' && "+
+      await reviewChrome.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+      await reviewChrome.wait("location.pathname==='/platform' && document.visibilityState==='visible' && "+
         "!document.getElementById('workspace').hidden && "+
         "!document.getElementById('store-approval-panel').hidden")
       await reviewChrome.click("#store-approval-refresh")

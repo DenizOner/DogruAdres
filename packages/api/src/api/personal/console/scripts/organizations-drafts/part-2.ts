@@ -55,12 +55,12 @@ export const scriptOrganizationsDraftsPart2: string = `            previewBtn.di
       if(stillAuthorizedView())more.disabled=false;
     }
   }
-  el('organization-review-refresh').onclick=()=>void refreshOrganizationReviews();
-  el('organization-review-more').onclick=()=>void refreshOrganizationReviews(true);
-  el('organization-draft-refresh').onclick=()=>{
+  if(el('organization-review-refresh'))el('organization-review-refresh').onclick=()=>void refreshOrganizationReviews();
+  if(el('organization-review-more'))el('organization-review-more').onclick=()=>void refreshOrganizationReviews(true);
+  if(el('organization-draft-refresh'))el('organization-draft-refresh').onclick=()=>{
     if(!organizationDraftSaving)void refreshOrganizationDrafts();
   };
-  el('organization-draft-more').onclick=()=>{
+  if(el('organization-draft-more'))el('organization-draft-more').onclick=()=>{
     if(!organizationDraftSaving)void refreshOrganizationDrafts(true);
   };
   async function withdrawOrganizationApplication(id,version){
@@ -101,9 +101,9 @@ export const scriptOrganizationsDraftsPart2: string = `            previewBtn.di
       }
     }
   }
-  el('organization-draft-withdraw').onclick=()=>
+  if(el('organization-draft-withdraw'))el('organization-draft-withdraw').onclick=()=>
     void withdrawOrganizationApplication(organizationDraftId,organizationDraftVersion);
-  el('organization-draft-form').onsubmit=async e=>{
+  if(el('organization-draft-form'))el('organization-draft-form').onsubmit=async e=>{
     e.preventDefault();
     const form=e.currentTarget,button=form.querySelector('button');
     if(organizationDraftSaving||button.disabled||document.hidden||el('workspace').hidden)return;
@@ -184,7 +184,7 @@ export const scriptOrganizationsDraftsPart2: string = `            previewBtn.di
       }
     }
   };
-  el('organization-document-upload').onclick=async()=>{
+  if(el('organization-document-upload'))el('organization-document-upload').onclick=async()=>{
     const fileInput=el('organization-document-file');
     const file=organizationDocumentSelection||fileInput.files?.[0];
     if(!file){
@@ -259,27 +259,29 @@ export const scriptOrganizationsDraftsPart2: string = `            previewBtn.di
     el('organization-application-submit').hidden=true;
     el('organization-document-status').textContent='Dosya seçildi: '+file.name+'. Henüz virüs taramasından geçirilmedi. Belgeyi yükle düğmesine basınca tarama başlayacak.';
   }
-  el('organization-document-file').onchange=e=>chooseOrganizationDocument(e.currentTarget.files?.[0]);
+  if(el('organization-document-file'))el('organization-document-file').onchange=e=>chooseOrganizationDocument(e.currentTarget.files?.[0]);
   const taxDropzone=el('organization-document-dropzone');
-  taxDropzone.ondragover=e=>{
-    e.preventDefault();
-    if(!organizationDraftSaving&&!document.hidden&&!el('organization-document-section').hidden)
-      taxDropzone.style.outline='2px dashed currentColor';
-  };
-  taxDropzone.ondragleave=()=>{taxDropzone.style.outline='';};
-  taxDropzone.ondrop=e=>{
-    e.preventDefault();taxDropzone.style.outline='';
-    if(!e.dataTransfer||e.dataTransfer.files.length!==1){
-      organizationDocumentSelection=null;
+  if(taxDropzone){
+    taxDropzone.ondragover=e=>{
+      e.preventDefault();
+      if(!organizationDraftSaving&&!document.hidden&&!el('organization-document-section').hidden)
+        taxDropzone.style.outline='2px dashed currentColor';
+    };
+    taxDropzone.ondragleave=()=>{taxDropzone.style.outline='';};
+    taxDropzone.ondrop=e=>{
+      e.preventDefault();taxDropzone.style.outline='';
+      if(!e.dataTransfer||e.dataTransfer.files.length!==1){
+        organizationDocumentSelection=null;
+        el('organization-document-file').value='';
+        el('organization-document-status').textContent='Lütfen aynı anda yalnız bir belge bırakın.';
+        return;
+      }
       el('organization-document-file').value='';
-      el('organization-document-status').textContent='Lütfen aynı anda yalnız bir belge bırakın.';
-      return;
-    }
-    el('organization-document-file').value='';
-    chooseOrganizationDocument(e.dataTransfer.files[0]);
-  };
+      chooseOrganizationDocument(e.dataTransfer.files[0]);
+    };
+  }
 
-  el('organization-application-submit').onclick=async()=>{
+  if(el('organization-application-submit'))el('organization-application-submit').onclick=async()=>{
     if(organizationDraftSaving||!organizationDraftId||organizationDraftVersion<1||
        document.hidden||el('workspace').hidden)return;
     const id=organizationDraftId,version=organizationDraftVersion,epoch=viewEpoch;

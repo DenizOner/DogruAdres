@@ -154,15 +154,15 @@ async function verifyCrossSessionClosingReason(input:{
   // Simulate only the previous authenticated email-result DOM rendering.
   // No mailbox delivery or appeal timer is triggered by this synthetic canary.
   await browser.eval("(()=>{const panel=document.getElementById('platform-closing-email-link-panel');"+
-    "panel.hidden=false;document.getElementById('platform-closing-email-link-status').textContent="+
+    "if(!panel)return true;panel.hidden=false;document.getElementById('platform-closing-email-link-status').textContent="+
     JSON.stringify("Mağaza kapatma kararının gerekçesi: "+reason)+
     ";document.getElementById('platform-closing-email-link-open').hidden=true;return true})()")
   const assertCleared=async()=>{
     const state=await browser.eval("({"+
       "ownerReason:document.getElementById('store-platform-appeal-reason').textContent,"+
       "ownerHidden:document.getElementById('store-platform-appeal-panel').hidden,"+
-      "mailReason:document.getElementById('platform-closing-email-link-status').textContent,"+
-      "mailHidden:document.getElementById('platform-closing-email-link-panel').hidden,"+
+      "mailReason:document.getElementById('platform-closing-email-link-status')?.textContent??'',"+
+      "mailHidden:document.getElementById('platform-closing-email-link-panel')?.hidden??true,"+
       "bodyHasReason:document.body.textContent.includes("+JSON.stringify(reason)+")})")
     assert.deepEqual(state,{ownerReason:"",ownerHidden:true,
       mailReason:"",mailHidden:true,bodyHasReason:false},
@@ -315,7 +315,7 @@ async function verifyDualRolePlatformOwnerLockOrder(input:{
 async function assertStaffBlockers(staff:B06Chrome,sellerId:string,
   shown:string,absent:string[]=[]){
   await staff.send("Page.bringToFront")
-  await staff.send("Page.reload",{ignoreCache:true})
+  await staff.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
   // The real workspace deliberately drops private async HTTP responses when
   // its tab is hidden. Never dispatch the selection change before Chrome has
   // actually made the Staff page visible after switching from another actor.
@@ -642,7 +642,7 @@ export async function verifyB22PlatformClosingAppeal(input:{
   },{take:null})
   assert.equal(nativeProof.some((v:any)=>v.id===challenge.id&&v.verified_at),true)
   await staff.send("Page.bringToFront")
-  await staff.send("Page.reload",{ignoreCache:true})
+  await staff.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
   await staff.wait("document.readyState==='complete' && "+
     "!document.getElementById('workspace').hidden && "+
     "!document.getElementById('platform-closing-panel').hidden")
@@ -1291,7 +1291,7 @@ export async function verifyB22PlatformClosingAppeal(input:{
   // the appeal: their separate authenticated Chrome must display the SAME
   // impersonal description, never a forged action attribution or reason.
   await staff.send("Page.bringToFront")
-  await staff.send("Page.reload",{ignoreCache:true})
+  await staff.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
   await staff.wait("document.readyState==='complete'&&!document.getElementById('workspace').hidden")
   await staff.select(ownerOrgName,"owner")
   await staff.click("#notification-bell")
@@ -2330,6 +2330,10 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
     "where seller_id=$1",[reviewSellerId])
   assert.equal(noDecision[0].review_decision_request_id,null)
   // Trigger the already-bound refresh from an authorized real Chrome session.
+  if(!await independent.eval("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !!document.getElementById('platform-closing-review-refresh')")){
+    await independent.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+    await independent.wait("location.pathname==='/platform' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !!document.getElementById('platform-closing-review-refresh')")
+  }
   await independent.eval("document.getElementById('platform-closing-review-refresh').onclick()")
   await independent.wait("!document.getElementById('platform-closing-review-panel').hidden && "+
     "document.querySelectorAll('#platform-closing-review-list form').length>0")

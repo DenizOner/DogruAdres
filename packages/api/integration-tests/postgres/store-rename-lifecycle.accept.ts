@@ -913,6 +913,12 @@ export async function verifySuspendedStoreRenameBeforeReopen(
     "headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},"+
     "body:payload});return r.status}",JSON.stringify({...decision,organization_id:organizationId}))
   assert.equal(forged,400,"Staff request may not fabricate Organization authority")
+  await reviewer.send("Page.bringToFront")
+  await reviewer.wait("document.visibilityState==='visible'")
+  if(!await reviewer.eval("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !document.getElementById('store-rename-review-panel')?.hidden")){
+    await reviewer.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+    await reviewer.wait("location.pathname==='/platform' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-rename-review-panel')?.hidden")
+  }
   await reviewer.click("#store-rename-review-refresh")
   await reviewer.wait("Array.from(document.querySelectorAll('#store-rename-review-list > div')).some("+
     "e=>e.textContent.includes("+JSON.stringify(name)+") && e.textContent.includes('Askıda'))")

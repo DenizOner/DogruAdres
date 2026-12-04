@@ -65,6 +65,72 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     el('company-vehicle-detail-card').hidden=false;
     el('company-vehicle-detail-edit').onclick=()=>openVehicleForm(v);
     delBtn.onclick=()=>void archiveCompanyVehicle(v);
+    if(typeof loadVehicleContacts==='function')void loadVehicleContacts(v.id);
+  }
+  let vehicleContactsReq=0;
+  async function loadVehicleContacts(vehicleId){
+    const org=currentOrg,list=el('company-vehicle-contacts-list'),st=el('company-vehicle-contacts-status'),sel=el('company-vehicle-contact-select');
+    if(!org||!vehicleId||!list||!st||detailVehicleId!==vehicleId)return;
+    const reqId=++vehicleContactsReq;
+    list.replaceChildren();st.textContent='Bağlı kişiler yükleniyor…';
+    try{
+      const [linksRes,contactsRes]=await Promise.all([
+        api('/organization/vehicles/contacts?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&include_history=true'),
+        api('/organization/contacts?organization='+encodeURIComponent(org)).catch(()=>({contacts:[]}))
+      ]);
+      if(reqId!==vehicleContactsReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+      list.replaceChildren();
+      if(sel){
+        sel.replaceChildren();
+        const active=(contactsRes.contacts||[]).filter(c=>c.status==='active');
+        if(!active.length){
+          const opt=document.createElement('option');opt.value='';opt.textContent='Önce Kuruluş Rehberine kişi ekleyin';sel.append(opt);
+        }else{
+          for(const c of active){
+            const opt=document.createElement('option');opt.value=c.id;opt.textContent=c.display_name+' ('+c.contact_type+')';sel.append(opt);
+          }
+        }
+      }
+      const items=linksRes.contacts||[];
+      st.textContent=items.length?'Toplam '+items.length+' kişi bağlantısı.':'Bu araca bağlı kişi yok.';
+      const roleLabels={driver:'Sürücü',owner:'Araç Sahibi',manager:'Filo Sorumlusu',contact:'İlgili Kişi'};
+      for(const item of items){
+        const li=document.createElement('li');
+        const label=(item.contact?item.contact.display_name:item.contact_id)+' — '+(roleLabels[item.role_label]||item.role_label)+(item.contact&&item.contact.status==='archived'?' [Arşivli Kişi]':'')+(item.unlinked_at?' [Geçmiş Bağ]':'');
+        const span=document.createElement('span');span.textContent=label;li.append(span);
+        if(!item.unlinked_at){
+          const rm=document.createElement('button');rm.type='button';rm.className='da-btn da-btn-sm';rm.textContent='Bağı Kaldır';
+          rm.onclick=async()=>{
+            rm.disabled=true;
+            try{
+              await api('/organization/vehicles/contacts?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&contact_id='+encodeURIComponent(item.contact_id),{method:'DELETE'});
+              if(currentOrg===org&&detailVehicleId===vehicleId)await loadVehicleContacts(vehicleId);
+            }catch(err){st.textContent=err?.message||'Bağ kaldırılamadı.';rm.disabled=false;}
+          };
+          li.append(rm);
+        }
+        list.append(li);
+      }
+    }catch(err){
+      if(currentOrg!==org||detailVehicleId!==vehicleId)return;
+      st.textContent=err?.message||'Bağlı kişiler okunamadı.';
+    }
+  }
+  if(el('company-vehicle-contact-link-form')){
+    el('company-vehicle-contact-link-form').onsubmit=async e=>{
+      e.preventDefault();
+      const org=currentOrg,vid=detailVehicleId,st=el('company-vehicle-contacts-status');
+      if(!org||!vid)return;
+      const fd=new FormData(e.target);
+      const cid=String(fd.get('contact_id')||'').trim();
+      if(!cid){if(st)st.textContent='Lütfen geçerli bir rehber kişisi seçin.';return;}
+      try{
+        await api('/organization/vehicles/contacts',{method:'POST',body:JSON.stringify({
+          organization_id:org,vehicle_id:vid,contact_id:cid,role_label:String(fd.get('role_label')||'contact')
+        })});
+        if(currentOrg===org&&detailVehicleId===vid)await loadVehicleContacts(vid);
+      }catch(err){if(st)st.textContent=err?.message||'Kişi araca bağlanamadı.';}
+    };
   }
   function openVehicleForm(v){
     if(vehicleSubmitting)return;

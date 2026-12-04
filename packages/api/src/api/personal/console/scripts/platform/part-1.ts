@@ -22,7 +22,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
       smtpSettings=null;el('smtp-platform').hidden=true;
     }
   }
-  el('smtp-form').onsubmit=async e=>{
+  if(el('smtp-form'))el('smtp-form').onsubmit=async e=>{
     e.preventDefault();if(!smtpSettings)return;
     const b=e.target.querySelector('button');b.disabled=true;
     try{
@@ -48,7 +48,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
       }
     }catch(err){status(err.message)}finally{b.disabled=false}
   };
-  el('smtp-test-form').onsubmit=async e=>{
+  if(el('smtp-test-form'))el('smtp-test-form').onsubmit=async e=>{
     e.preventDefault();
     const b=e.target.querySelector('button');b.disabled=true;
     el('smtp-test-result').textContent='Test e-postası gönderiliyor...';
@@ -90,7 +90,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
     }
   };
 
-  el('invite-member').onsubmit=async e=>{
+  if(el('invite-member'))el('invite-member').onsubmit=async e=>{
     e.preventDefault();
     const orgId = currentOrg || new URLSearchParams(location.search).get('organization');
     if(!orgId)return;
@@ -125,6 +125,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
   let platformReviewRead=0,platformReviewPage=0,platformReviewBusy=false;
   function clearPlatformClosingReviews(){
     platformReviewRead++;platformReviewPage=0;platformReviewBusy=false;
+    if(!el('platform-closing-review-panel'))return;
     el('platform-closing-review-panel').hidden=true;
     el('platform-closing-review-status').textContent='';
     el('platform-closing-review-list').replaceChildren();
@@ -236,10 +237,10 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
       statusEl.textContent='İnceleme kaydı doğrulanamadı. Karar verilemez.';
     }
   }
-  el('platform-closing-review-refresh').onclick=()=>{
+  if(el('platform-closing-review-refresh'))el('platform-closing-review-refresh').onclick=()=>{
     platformReviewPage=0;void refreshPlatformClosingReviews();
   };
-  el('platform-closing-review-more').onclick=()=>{
+  if(el('platform-closing-review-more'))el('platform-closing-review-more').onclick=()=>{
     if(platformReviewPage<1000){platformReviewPage++;void refreshPlatformClosingReviews()}
   };
 
@@ -253,6 +254,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
     platformClosingRead++;platformClosingPage=0;platformClosingRows=[];
     platformClosingFocusSeller='';
     platformClosingBusy=false;platformClosingUncertain=false;
+    if(!el('platform-closing-panel'))return;
     el('platform-closing-panel').hidden=true;
     el('platform-closing-status').textContent='';
     el('platform-closing-mail-status').textContent='';

@@ -740,6 +740,9 @@ export default async function({container}:any){
     await browser.wait("document.getElementById('org-stores-status').textContent.includes('erişim izniniz yok')")
     assert.equal((await get(selected(organizations[0].id))).status,403)
     assert.equal((await q("select count(*)::int n from da_verified_actor_binding where person_id=$1",[A.person]))[0].n,0)
+    // #link-account lives on /personal; navigate back from /organization, link, then re-enter /organization.
+    await browser.eval("location.assign('/personal')")
+    await browser.wait("location.pathname==='/personal' && !document.getElementById('workspace').hidden && !!document.getElementById('link-account')")
     // Exercise supported real secondary password and native TOTP via UI.
     await browser.input("#link-account input[name=email]",memberEmail)
     await browser.input("#link-account input[name=password]",memberPassword)
@@ -754,6 +757,7 @@ export default async function({container}:any){
     await browser.wait("document.getElementById('status').textContent==='Hesap bağlantısı tamamlandı'")
     const verified=await q("select proof_reference from da_verified_actor_binding where person_id=$1 and actor_type='member' and revoked_at is null",[A.person])
     assert.equal(verified.length,1);assert.match(verified[0].proof_reference,/^dual-proof:/)
+    await browser.select(organizations[0].name,"owner")
     // The real Owner UI submits via native Mercur createSellerAccountWorkflow.
     // No extra Store-to-Organization approval or native dashboard login.
     await verifyStoreApplicationInitialReadRetry({
@@ -1098,6 +1102,8 @@ export default async function({container}:any){
     // The pending Seller remains pending and must not be auto-approved on reopen.
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.eval("if(location.pathname!=='/platform')location.assign('/platform')")
+    await reviewer.wait("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !!document.getElementById('platform-store-policy-open')")
     await reviewer.click("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
     await reviewer.input("#platform-store-policy-form input[name=organization_id]",
@@ -1363,11 +1369,11 @@ export default async function({container}:any){
     // The secure workspace conceals private Staff panels in background tabs.
     // Wait for its live, authorized re-render; if still hidden, navigate
     // afresh through the actual session and Store Staff HTTP checks.
-    if(!await reviewer.eval("!document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")){
+    if(!await reviewer.eval("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel')?.hidden")){
       await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible'")
-    await reviewer.send("Page.reload",{ignoreCache:true})
-      await reviewer.wait("document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
+      await reviewer.wait("document.visibilityState==='visible'")
+      await reviewer.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+      await reviewer.wait("location.pathname==='/platform' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
     }
     await reviewer.click("#store-approval-refresh")
     await reviewer.wait("document.getElementById('store-approval-list').textContent.includes('inceleme bekletiliyor')")
@@ -3527,7 +3533,7 @@ export default async function({container}:any){
     // A background tab deliberately conceals private Buyer content.
     // Re-enter the real HTTPS page with the authorized Organization.
     await reviewer.send("Page.bringToFront")
-    const buyerPersonalUrl=reviewer.origin+"/personal?organization="+
+    const buyerPersonalUrl=reviewer.origin+"/organization?organization="+
       encodeURIComponent(organizations[1].id)
     await reviewer.send("Page.navigate",{url:buyerPersonalUrl})
     await reviewer.wait("document.visibilityState==='visible'&&"+
@@ -6833,6 +6839,8 @@ export default async function({container}:any){
       // linking UI as A. Do not fake the Person binding or accept email alone.
       assert.ok(Math.floor(Date.now()/30000)>bMemberEnrollCounter,
         "Secondary B challenge must not replay the enrollment TOTP window")
+      await reviewer.eval("if(location.pathname!=='/personal')location.assign('/personal')")
+      await reviewer.wait("location.pathname==='/personal' && !document.getElementById('workspace').hidden && !!document.getElementById('link-account')")
       await reviewer.input("#link-account input[name=email]",bMemberEmail)
       await reviewer.input("#link-account input[name=password]",bMemberPassword)
       await reviewer.click("#link-account button")
@@ -9605,6 +9613,8 @@ export default async function({container}:any){
       // A real privileged queue response arrives after privacy concealment.
       // The refresh button starts hidden until the new staff grant is observed.
       // Trigger its actual handler once; subsequent clicks use the visible UI.
+      await reviewChrome.eval("if(location.pathname!=='/platform')location.assign('/platform')")
+      await reviewChrome.wait("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !!document.getElementById('organization-review-refresh')")
       await reviewChrome.eval("document.getElementById('organization-review-refresh').onclick()")
       await reviewChrome.wait("document.getElementById('organization-review-list').textContent.includes('B22 Vergi Levhası Test Şirketi')")
       const delayedReviewReady=await reviewChrome.eval(`(()=>{

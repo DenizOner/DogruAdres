@@ -194,8 +194,27 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
         <h3 id="company-vehicle-detail-title" class="da-card-header-title">Araç Detay Kartı</h3>
       </div>
       <dl id="company-vehicle-detail-fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.5rem 1rem;margin:.5rem 0"></dl>
+      <div id="company-vehicle-contacts-section" class="da-card da-card-inset" style="margin:.75rem 0">
+        <h4 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700">Bağlı Rehber Kişileri</h4>
+        <p id="company-vehicle-contacts-status" role="status" aria-live="polite" class="da-status-text"></p>
+        <ul id="company-vehicle-contacts-list" class="da-list-container" style="margin:.5rem 0"></ul>
+        <form id="company-vehicle-contact-link-form" class="da-form da-form-inline" style="margin-top:.5rem">
+          <label class="da-label">Rehber Kişisi
+            <select id="company-vehicle-contact-select" name="contact_id" class="da-input" required></select>
+          </label>
+          <label class="da-label">Araç İlişkisi
+            <select name="role_label" class="da-input">
+              <option value="driver">Sürücü</option>
+              <option value="owner">Araç Sahibi</option>
+              <option value="manager">Filo Sorumlusu</option>
+              <option value="contact">İlgili Kişi</option>
+            </select>
+          </label>
+          <button type="submit" class="da-btn da-btn-sm da-btn-primary">Araca Bağla</button>
+        </form>
+      </div>
       <div class="da-info-box" style="margin:.75rem 0">
-        <strong>Ekosistem Entegrasyonları:</strong> Sipariş / satın alma geçmişi ve teklif bağlantıları Ürün Sahibi kapsam onayı (#633, #587) beklemektedir.
+        <strong>Ekosistem Entegrasyonları:</strong> Sipariş / satın alma geçmişi ve teklif bağlantıları bir sonraki dilimde etkinleştirilecektir.
       </div>
       <div class="da-action-row">
         <button type="button" id="company-vehicle-detail-edit" class="da-btn da-btn-sm">Düzenle</button>

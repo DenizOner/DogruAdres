@@ -26,6 +26,7 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
     organizationDraftMutation++;organizationDraftRequest++;
     organizationDraftId='';organizationDraftVersion=0;organizationDraftCursor=null;
     organizationDocumentSelection=null;
+    if(!el('organization-draft-form'))return;
     el('organization-document-file').value='';
     el('organization-draft-list').replaceChildren();
     el('organization-draft-more').hidden=true;
@@ -160,10 +161,11 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
         el('organization-draft-more').disabled=organizationDraftSaving;
     }
   }
-  el('organization-draft-new').onclick=()=>{
+  if(el('organization-draft-new'))el('organization-draft-new').onclick=()=>{
     if(organizationDraftSaving)return;
     organizationDraftId='';organizationDraftVersion=0;
     organizationDocumentSelection=null;
+    if(!el('organization-draft-form'))return;
     el('organization-document-file').value='';
     el('organization-draft-form').reset();
     el('organization-draft-form').querySelector('button').disabled=false;
@@ -174,11 +176,10 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
   function clearOrganizationReviews(){
     organizationReviewRequest++;
     organizationReviewCursor=null;
-    el('organization-review-list').replaceChildren();
-    el('organization-review-status').textContent='';
-    el('organization-review-more').hidden=true;
-    el('organization-review-more').disabled=false;
-    el('organization-review-panel').hidden=true;
+    if(el('organization-review-list'))el('organization-review-list').replaceChildren();
+    if(el('organization-review-status'))el('organization-review-status').textContent='';
+    if(el('organization-review-more')){el('organization-review-more').hidden=true;el('organization-review-more').disabled=false;}
+    if(el('organization-review-panel'))el('organization-review-panel').hidden=true;
   }
   async function refreshOrganizationReviews(append=false){
     const panel=el('organization-review-panel');
