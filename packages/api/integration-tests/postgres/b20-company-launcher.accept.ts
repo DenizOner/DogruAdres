@@ -102,7 +102,7 @@ export async function verifyB20CompanyLauncher(input:{
       "return {list:!!list,role:p.getAttribute('role'),"+
       "controls:Array.from(list.querySelectorAll('button')).filter(b=>"+
       "b.textContent==='Yukarı'||b.textContent==='Aşağı').length}})()")
-    assert.deepEqual(accessible,{list:true,role:"status",controls:6})
+    assert.deepEqual(accessible,{list:true,role:"status",controls:16})
     // Real CDP keyboard activation rather than a mouse click: traverse the
     // actual tab order, activate the app control, and retain usable focus.
     // This guards WCAG 2.2 focus after re-rendering the saved arrangement.
@@ -297,7 +297,7 @@ export async function verifyB20CompanyLauncher(input:{
       "folded:document.querySelector('#company-launcher-list li:nth-child(2) "+
       "button[aria-expanded]')?.getAttribute('aria-expanded')})")
     assert.deepEqual(restored,{
-      names:["Kuruluş bilgileri","Üyelik yönetimi","Mağaza başvuruları"],
+      names:["Kuruluş bilgileri","Üyelik yönetimi","Kurumsal araçlar","Mağaza başvuruları","Mağazalar","Ürün taslakları","Satın alma","Denetim zaman çizelgesi"],
       folded:"false"
     },"A→B→A restores only the original company's saved visible order/collapse")
     assert.deepEqual(await q(
