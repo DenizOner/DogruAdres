@@ -2,8 +2,8 @@
 export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerId=null;
   function currentReturnPath(){
     const p=location&&typeof location.pathname==='string'?location.pathname:'/personal';
-    const path=(p.startsWith('/personal')||p.startsWith('/organization')||p.startsWith('/platform'))?p:'/personal';
-    return path+(location&&typeof location.search==='string'?location.search:'')+(location&&typeof location.hash==='string'?location.hash:'');
+    if(!['/personal','/personal/','/organization','/organization/','/platform','/platform/'].includes(p))return '/personal';
+    return p+(typeof location.search==='string'?location.search:'')+(typeof location.hash==='string'?location.hash:'');
   }
   function clearIdleTimer(){
     if(idleTimerId!==null&&typeof clearTimeout==='function'){clearTimeout(idleTimerId);idleTimerId=null;}
@@ -349,9 +349,12 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     finally{
       // Conceal the outgoing actor's private data even if logout is uncertain.
       concealPrivateView();
-      history.replaceState(null,'','/personal');
     }
     if(error){status('Çıkış doğrulanamadı. Sunucu oturumu hâlâ açık olabilir.');return}
+    if(location.pathname!=='/personal'){
+      location.assign('/personal');return;
+    }
+    history.replaceState(null,'','/personal');
     await load()
   }
   // Existing server-side single-session revocation is the lock authority.
@@ -363,7 +366,6 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     clearIdleTimer();
     concealPrivateView();
     el('login').reset();el('login').hidden=false;
-    history.replaceState(null,'','/personal');
     let locked=false;
     try{
       const response=await fetch('/personal/lock',{
@@ -391,7 +393,6 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     button.disabled=true;
     concealPrivateView();
     el('login').reset();el('login').hidden=false;
-    history.replaceState(null,'','/personal');
     let locked=false;
     try{
       const response=await fetch('/personal/session?action=lock',{

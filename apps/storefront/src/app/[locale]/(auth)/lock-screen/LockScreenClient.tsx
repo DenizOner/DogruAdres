@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react"
 import { useParams } from "next/navigation"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 import { getDictionary } from "@/lib/i18n/dictionary"
+import { safeWorkspaceReturnTo } from "@/lib/auth/safe-workspace-return"
 
 type LockStage = "loading" | "password" | "challenge"
 
@@ -11,19 +12,6 @@ interface LockUserBadge {
   display_name: string
   email: string
   mfa_required_on_unlock: boolean
-}
-
-function safeReturnTo(raw: string | null): string {
-  if (
-    !raw ||
-    !raw.startsWith("/personal") ||
-    raw.startsWith("//") ||
-    /[\\\u0000-\u001f\u007f]/.test(raw) ||
-    !/^\/personal(?:[/?#]|$)/.test(raw)
-  ) {
-    return "/personal"
-  }
-  return raw
 }
 
 function initialsFrom(name: string, email: string): string {
@@ -51,7 +39,7 @@ export function LockScreenClient() {
 
   const returnTo = useMemo(() => {
     if (typeof window === "undefined") return "/personal"
-    return safeReturnTo(new URLSearchParams(window.location.search).get("return_to"))
+    return safeWorkspaceReturnTo(new URLSearchParams(window.location.search).get("return_to"))
   }, [])
 
   useEffect(() => {

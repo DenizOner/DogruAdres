@@ -4,6 +4,7 @@ import {GET as platformGET} from "../../platform/route"
 import {enabled} from "../security"
 import {trustedInlineScripts} from "./trusted-inline-scripts"
 import {createContext,runInContext} from "node:vm"
+import {safeWorkspaceReturnTo} from "../../../../../../apps/storefront/src/lib/auth/safe-workspace-return"
 import {renderPersonalConsole,renderOrganizationConsole,renderPlatformConsole} from "../console-view"
 import {personalConsoleHtml,organizationConsoleHtml,platformConsoleHtml} from "../console/html"
 // This fixture is exercised via the existing Foundation Jest entry point.
@@ -54,25 +55,35 @@ describe('MFA settings shell contract (not browser acceptance)',()=>{
    const logoutSource=logoutStart>=0&&logoutEnd>logoutStart?code.slice(logoutStart,logoutEnd+4):'';
    expect(logoutSource).not.toBe('');
    expect(code).toContain("for(const form of el('workspace').querySelectorAll('form'))form.reset()");
-   const makeLogout=(api:any,conceal:any,history:any,load:any,status:any)=>
-     new Function('api','concealPrivateView','history','load','status',logoutSource+';return logout')(api,conceal,history,load,status) as (all:boolean)=>Promise<void>;
+   const makeLogout=(api:any,conceal:any,history:any,load:any,status:any,location:any)=>
+     new Function('api','concealPrivateView','history','load','status','location',logoutSource+';return logout')(api,conceal,history,load,status,location) as (all:boolean)=>Promise<void>;
    const sequence:string[]=[];
    const api=jest.fn(async()=>{sequence.push('request')});
    const conceal=jest.fn(()=>sequence.push('conceal'));
    const history={replaceState:jest.fn(()=>sequence.push('history'))};
    const load=jest.fn(async()=>{sequence.push('load')});
    const status=jest.fn(()=>sequence.push('status'));
-   await makeLogout(api,conceal,history,load,status)(true);
+   const location={pathname:'/personal',assign:jest.fn(()=>sequence.push('navigate'))};
+   await makeLogout(api,conceal,history,load,status,location)(true);
    expect(api).toHaveBeenCalledWith('session?all=true',{method:'DELETE'});
    expect(history.replaceState).toHaveBeenCalledWith(null,'','/personal');
    expect(sequence).toEqual(['request','conceal','history','load']);
    sequence.length=0;api.mockClear();conceal.mockClear();load.mockClear();status.mockClear();
    api.mockImplementationOnce(async()=>{sequence.push('request');throw new Error('network')});
-   await makeLogout(api,conceal,history,load,status)(false);
+   location.pathname='/organization';
+   await makeLogout(api,conceal,history,load,status,location)(false);
    expect(api).toHaveBeenCalledWith('session',{method:'DELETE'});
-   expect(sequence).toEqual(['request','conceal','history','status']);
+   expect(sequence).toEqual(['request','conceal','status']);
    expect(load).not.toHaveBeenCalled();
    expect(status).toHaveBeenCalledWith(expect.stringContaining('Çıkış doğrulanamadı'));
+   sequence.length=0;
+   for(const pathname of ['/organization','/platform']){
+     location.pathname=pathname;
+     await makeLogout(api,conceal,history,load,status,location)(false);
+     expect(location.assign).toHaveBeenLastCalledWith('/personal');
+   }
+   expect(sequence).toEqual(['request','conceal','navigate','request','conceal','navigate']);
+   expect(load).not.toHaveBeenCalled();
  })
  it('renders a current-session lock without treating uncertain responses as successful',async()=>{
    const res:any={setHeader:jest.fn(),type:jest.fn().mockReturnThis(),send:jest.fn()};
@@ -162,4 +173,13 @@ describe('split workspace shell startup (script regression only)',()=>{
       expect(el('workspace')?.hidden).toBe(true)
     })
   }
+})
+
+describe('lock screen workspace return destination',()=>{
+  it.each(['/personal','/organization?organization=daorg_a','/platform','/platform/','/personal?section=notification-preferences'])('preserves %s',path=>{
+    expect(safeWorkspaceReturnTo(path)).toBe(path)
+  })
+  it.each([null,'//foreign.invalid','/organization/../../outside','/platform/smtp','/personalized','/organization%2f..','/platform\\outside','https://foreign.invalid','/personal/\n'])('rejects non-document or unsafe return %s',path=>{
+    expect(safeWorkspaceReturnTo(path)).toBe('/personal')
+  })
 })
