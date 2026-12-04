@@ -204,8 +204,8 @@ async function run() {
     await tx.unsafe(`insert into da_browser_session(id, person_id, auth_identity_id, actor_type, actor_id, epoch, csrf_hash, status, created_at, last_activity_at) values ($1,$2,$3,'member',$4,0,'fixture_csrf','active',now(),now())`, [sessionId, memberId, authId, `mem_${suffix}`])
     await tx.unsafe(
       `insert into da_audit_event(id, actor_person_id, actor_type, actor_id, action, module, resource, target_id, organization_id, new_values, occurred_at)
-       values ($1,$2,'user','usr_1','organization.buyer_permission_granted','dogruadres-access','buyer-permission',$3,$4,$5::jsonb,now())`,
-      [grantAuditId, ownerId, memberId, orgId, JSON.stringify({ grant_id: grantId, person_id: memberId, permission: "buyer.purchase" })]
+       values ($1,$2,'user','usr_1','organization.buyer_permission_granted','dogruadres-access','buyer-permission',$3,$4,jsonb_build_object('grant_id',$5::text,'person_id',$6::text,'permission','buyer.purchase'),now())`,
+      [grantAuditId, ownerId, memberId, orgId, grantId, memberId]
     )
     await tx.unsafe(`insert into da_audit_outbox(id, source_audit_event_id, source_module, envelope_version, envelope, status, attempt_count, delivered_at) values ($1,$2,'dogruadres-access',1,'{}'::jsonb,'delivered',1,now())`, [outboxId, grantAuditId])
     await tx.unsafe(`insert into da_organization_buyer_permission(id, organization_id, person_id, permission, issued_by_person_id, source_audit_event_id) values ($1,$2,$3,'buyer.purchase',$4,$5)`, [grantId, orgId, memberId, ownerId, grantAuditId])
@@ -217,11 +217,6 @@ async function run() {
     const adapterForTx = (tx: Query) => async (_op: string, oId: string) => {
       const d = await authorizedBuyerOrganizationDecision({ execute: (q, p = []) => sql(tx, q, p) }, token, oId)
       if (!d || d.organization_id !== oId || !["owner", "admin", "member"].includes(d.role)) {
-        const { IdentitySessions } = await import("../../src/modules/dogruadres-access/identity-session")
-        const isess = new IdentitySessions({ execute: (q, p = []) => sql(tx, q, p) })
-        const cur = await isess.current(token, false, false).catch((e: any) => ({ err: e?.message }))
-        const dec = await isess.buyerOrganizationDecision(token, oId).catch((e: any) => ({ err: e?.message }))
-        console.error("DEBUG_POLICY_A_NULL", JSON.stringify({ cur, dec, mfaEnv: [process.env.DOGRUADRES_IDENTITY_ENABLED, process.env.DOGRUADRES_MFA_RUNTIME_ENABLED] }))
         throw new Error("VEHICLE_ACCESS_DENIED")
       }
       return {
