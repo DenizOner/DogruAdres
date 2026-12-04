@@ -53,33 +53,48 @@ export const scriptLaunchers: string = `  let companyMove=null;
   async function saveCompanyLauncher(apps,collapsed,notice){
     const current=companyLauncherData,org=currentOrg,orgRequest=organizationRequest;
     const epoch=viewEpoch,person=currentPersonId,seq=companyLauncherRequest;
-    if(!current||companyLauncherBusy||!org||document.hidden||
-       el('workspace').hidden)return;
+    if(!current||companyLauncherBusy||!org||!person||document.hidden||
+       el('workspace').hidden||el('company-launcher-panel').hidden)return;
+    const ownsView=()=>seq===companyLauncherRequest&&epoch===viewEpoch&&
+      orgRequest===organizationRequest&&currentOrg===org&&person===currentPersonId&&
+      !document.hidden&&!el('workspace').hidden&&!el('company-launcher-panel').hidden;
     cancelCompanyMove();
     companyLauncherBusy=true;
     el('company-launcher-reset').disabled=true;
+    let needsRead=false;
     try{
       const saved=await api('/organization/launcher',{method:'POST',body:JSON.stringify({
         organization:org,app_ids:apps,collapsed_ids:collapsed,
         expected_version:current.version
       })});
-      if(seq!==companyLauncherRequest||epoch!==viewEpoch||
-         orgRequest!==organizationRequest||currentOrg!==org||
-         person!==currentPersonId||document.hidden||el('workspace').hidden)return;
-      if(!validCompanyLauncherResponse(saved,org))throw Error('Geçersiz kayıt yanıtı');
+      if(!ownsView())return;
+      // A malformed success body cannot prove what was committed.
+      if(!validCompanyLauncherResponse(saved,org)||saved.version!==current.version+1||
+         JSON.stringify(saved.app_ids)!==JSON.stringify(apps)||
+         saved.collapsed_ids.length!==collapsed.length||
+         !collapsed.every(id=>saved.collapsed_ids.includes(id))){
+        const error=Error('Geçersiz kayıt yanıtı');error.uncertain=true;throw error;
+      }
       companyLauncherData=saved;
       el('company-launcher-status').textContent=notice;
     }catch(error){
-      if(seq!==companyLauncherRequest||epoch!==viewEpoch||
-         orgRequest!==organizationRequest||currentOrg!==org||
-         person!==currentPersonId)return;
+      if(!ownsView())return;
+      if(error.httpStatus===401||error.httpStatus===403){
+        clearCompanyLauncher();
+        status('Şirket düzenine erişim yeniden doğrulanmalı.');
+        return;
+      }
+      // Neither a lost response nor a conflict permits an optimistic retry
+      // using the previous version. Keep the visible controls disabled
+      // until a real authorized GET through page/Organization re-entry.
+      needsRead=error.uncertain===true||error.httpStatus===409;
       el('company-launcher-status').textContent=error.uncertain
-        ?'Kayıt sonucu belirsiz. Yeniden göndermeden önce güncel düzeni okuyun.'
+        ?'Kayıt sonucu belirsiz. Yeniden göndermeden önce sayfayı yenileyip güncel düzeni okuyun.'
+        :error.httpStatus===409?'Düzen değişti. Yeniden kaydetmeden önce sayfayı yenileyin.'
         :'Düzen kaydedilemedi: '+error.message;
     }finally{
-      if(seq===companyLauncherRequest&&epoch===viewEpoch&&
-         orgRequest===organizationRequest&&currentOrg===org){
-        companyLauncherBusy=false;renderCompanyLauncher();
+      if(ownsView()){
+        companyLauncherBusy=needsRead;renderCompanyLauncher();
       }
     }
   }

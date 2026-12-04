@@ -48,6 +48,22 @@ export class B06Chrome {
   // Count actual outbound launcher writes, including a lost/failed response.
   // No request headers, body, query, URL or token is retained.
   companyLauncherPosts=0
+  private companyLauncherResponseFault:{dropped:number;finished:boolean;failed:boolean}|null=null
+  // Test-only bounded fault: discard exactly one successful real server
+  // response, after HTTP 200 is observed. Never synthesize a server result.
+  async loseCompanyLauncherResponse(action:()=>Promise<void>){
+    assert.equal(this.companyLauncherResponseFault,null)
+    const fault={dropped:0,finished:false,failed:false}
+    this.companyLauncherResponseFault=fault
+    try{
+      await this.send('Fetch.enable',{patterns:[{urlPattern:this.origin+'/organization/launcher',requestStage:'Response'}]})
+      await action()
+      await until(async()=>fault.finished||fault.failed,15000,'B20 real response loss')
+      assert.equal(fault.failed,false);assert.equal(fault.dropped,1)
+    }finally{
+      try{await this.send('Fetch.disable')}finally{this.companyLauncherResponseFault=null}
+    }
+  }
   // Enabled only for disposable Staff A recovery diagnosis. Unknown events
   // remain unknown; no raw Cookie or header values are retained.
   captureSessionProof=false
@@ -85,6 +101,18 @@ export class B06Chrome {
     this.ws=new WebSocket(tabs.find((t:any)=>t.type==='page').webSocketDebuggerUrl)
     await new Promise<void>((resolve,reject)=>{this.ws!.onopen=()=>resolve();this.ws!.onerror=()=>reject(Error('CDP unavailable'))})
     this.ws.onmessage=e=>{const m=JSON.parse(e.data.toString());if(this.secretCanary&&['Runtime.consoleAPICalled','Log.entryAdded'].includes(m.method)&&JSON.stringify(m).includes(this.secretCanary))this.secretLeaks=true;if(m.id){const p=this.pending.get(m.id);if(p){clearTimeout(p.timer);this.pending.delete(m.id);m.error?p.reject(Error(`CDP rejected method=${p.method} code=${Number.isInteger(m.error.code)?m.error.code:'unknown'}`)):p.resolve(m.result)}}
+      if(m.method==='Fetch.requestPaused'&&this.companyLauncherResponseFault){
+        const fault=this.companyLauncherResponseFault,params=m.params
+        if(params.request.method==='POST'&&params.request.url===this.origin+'/organization/launcher'&&
+           params.responseStatusCode===200&&fault.dropped===0){
+          fault.dropped++
+          void this.send('Fetch.failRequest',{requestId:params.requestId,errorReason:'ConnectionClosed'})
+            .then(()=>{fault.finished=true},()=>{fault.failed=true})
+        }else{
+          void this.send('Fetch.continueRequest',{requestId:params.requestId})
+            .catch(()=>{fault.failed=true})
+        }
+      }
       if(m.method==='Network.requestWillBeSent'){
         this.methods.set(m.params.requestId,m.params.request.method)
         if(m.params.request.method==='POST'){

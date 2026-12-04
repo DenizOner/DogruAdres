@@ -544,6 +544,22 @@ export async function verifyB20CompanyLauncher(input:{
     await verifyDrag(9,reordered)
     await owner.wait("document.querySelector('#company-launcher-list > li[data-company-app=memberships] button[data-company-action=toggle]').getAttribute('aria-expanded')==='false'")
     assert.deepEqual((await get(owner,organizationId)).body.collapsed_ids,["memberships"])
+    // Real server commits a fold change; CDP loses only its successful
+    // response. No synthetic API success, no automatic retry.
+    const beforeLoss=launcherPostCount()
+    const foldSelector="#company-launcher-list > li[data-company-app=memberships] button[data-company-action=toggle]"
+    await owner.loseCompanyLauncherResponse(()=>owner.click(foldSelector))
+    await owner.wait("document.getElementById('company-launcher-status').textContent.includes('Kayıt sonucu belirsiz') && Array.from(document.querySelectorAll('#company-launcher-list button')).every(b=>b.disabled) && document.getElementById('company-launcher-reset').disabled")
+    assert.equal(launcherPostCount(),beforeLoss+1)
+    const committed=await get(owner,organizationId)
+    assert.equal(committed.status,200);assert.equal(committed.body.version,10)
+    assert.deepEqual(committed.body.collapsed_ids,[])
+    await owner.click(foldSelector)
+    assert.equal(launcherPostCount(),beforeLoss+1,"Uncertain result must prohibit a blind second POST")
+    await owner.send("Page.reload",{ignoreCache:true})
+    await verifyDrag(10,reordered)
+    await owner.wait("!document.getElementById('company-launcher-reset').disabled && document.querySelector('#company-launcher-list > li[data-company-app=memberships] button[data-company-action=toggle]').getAttribute('aria-expanded')==='true'")
+    assert.equal(launcherPostCount(),beforeLoss+1,"Readback must never repeat the write")
     assert.deepEqual((await get(other,organizationId)).body.app_ids,otherOrder)
     assert.equal((await get(owner,secondOrg.id)).body.version,1)
     assert.deepEqual(await permissionSnapshot(),permissionsBefore,

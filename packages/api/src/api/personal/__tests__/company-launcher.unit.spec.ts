@@ -245,3 +245,58 @@ describe("Company gesture scope and cancellation (client unit, not Chrome accept
     expect(f.save).not.toHaveBeenCalled();expect(f.capture.size).toBe(0)
   })
 })
+
+
+describe("Company launcher write outcome ownership (client unit, not runtime proof)",()=>{
+  function fixture(reply:()=>Promise<unknown>){
+    const current={organization_id:"daorg_A",app_ids:["organization","vehicles"],collapsed_ids:[],version:3}
+    const reset={disabled:false},panel={hidden:false},workspace={hidden:false},notice={textContent:""}
+    const render=jest.fn(),clear=jest.fn(),status=jest.fn(),api=jest.fn(reply)
+    const ctx:any={companyLauncherData:current,currentOrg:"daorg_A",organizationRequest:1,
+      viewEpoch:2,currentPersonId:"daprs_A",companyLauncherRequest:3,companyLauncherBusy:false,
+      document:{hidden:false},cancelCompanyMove:jest.fn(),renderCompanyLauncher:render,
+      clearCompanyLauncher:clear,status,api,validCompanyLauncherResponse:(v:any,org:string)=>!!v&&v.organization_id===org,
+      el:(id:string)=>({"company-launcher-reset":reset,"company-launcher-panel":panel,
+        workspace,"company-launcher-status":notice} as Record<string,unknown>)[id]}
+    const start=scriptLaunchers.indexOf("  async function saveCompanyLauncher(")
+    const end=scriptLaunchers.indexOf("  // A gesture is a local proposal only.",start)
+    expect(start).toBeGreaterThanOrEqual(0);expect(end).toBeGreaterThan(start)
+    const save=runInNewContext(scriptLaunchers.slice(start,end)+";saveCompanyLauncher",ctx)
+    const write=()=>save(["vehicles","organization"],[],"saved")
+    return {ctx,current,notice,api,render,clear,status,write}
+  }
+  it.each(["uncertain","conflict","malformed"] as const)("%s requires a new authorized read before another POST",async kind=>{
+    const f=fixture(async()=>{
+      if(kind==="malformed")return {organization_id:"daorg_A",app_ids:["vehicles","organization"],collapsed_ids:[],version:3}
+      throw Object.assign(Error("fault"),kind==="uncertain"?{uncertain:true}:{httpStatus:409})
+    })
+    await f.write()
+    expect(f.ctx.companyLauncherBusy).toBe(true)
+    expect(f.ctx.companyLauncherData).toBe(f.current)
+    expect(f.notice.textContent).toContain("yeniley")
+    await f.write()
+    expect(f.api).toHaveBeenCalledTimes(1)
+  })
+  it("an exact valid acknowledgement unlocks and updates only the saved layout",async()=>{
+    const saved={organization_id:"daorg_A",app_ids:["vehicles","organization"],collapsed_ids:[],version:4}
+    const f=fixture(async()=>saved);await f.write()
+    expect(f.ctx.companyLauncherBusy).toBe(false)
+    expect(f.ctx.companyLauncherData).toBe(saved)
+    expect(f.notice.textContent).toBe("saved")
+  })
+  it("denied write clears private launcher and does not repaint old data",async()=>{
+    const f=fixture(async()=>{throw Object.assign(Error("denied"),{httpStatus:403})})
+    f.clear.mockImplementation(()=>{f.ctx.companyLauncherRequest++;f.ctx.companyLauncherData=null})
+    await f.write()
+    expect(f.clear).toHaveBeenCalledTimes(1);expect(f.render).not.toHaveBeenCalled()
+    expect(f.ctx.companyLauncherData).toBeNull()
+  })
+  it("a response from a previous Person cannot paint or unlock the next view",async()=>{
+    let resolve!: (v:unknown)=>void
+    const f=fixture(()=>new Promise(r=>{resolve=r}))
+    const pending=f.write();f.ctx.currentPersonId="daprs_B";f.notice.textContent="other"
+    resolve({organization_id:"daorg_A",app_ids:["vehicles","organization"],collapsed_ids:[],version:4})
+    await pending
+    expect(f.render).not.toHaveBeenCalled();expect(f.notice.textContent).toBe("other")
+  })
+})
