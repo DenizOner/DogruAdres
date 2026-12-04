@@ -205,12 +205,51 @@ export async function verifyB20CompanyLauncher(input:{
     }
     const tabTo=async(selector:string)=>{
       await owner.eval("document.querySelector('#select-org button').focus()")
-      for(let n=0;n<20;n++){
+      // Eight cards each have up to three tab stops, including the final audit card.
+      for(let n=0;n<8*3+3;n++){
         await key("Tab","Tab",9)
         if(await owner.eval("document.activeElement?.matches("+
           JSON.stringify(selector)+")===true"))return
       }
       assert.fail("Real keyboard Tab did not reach the scoped company control")
+    }
+    const targetIds:Record<string,string>={
+      organization:"detail",vehicles:"company-vehicles-panel",memberships:"memberships",
+      "store-applications":"store-application-panel","org-stores":"org-stores-panel",
+      "product-drafts":"product-draft-panel",buyer:"buyer-context-panel","audit-timeline":"audit-timeline-section"
+    }
+    // Independent expected targets; never read the mapping under test.
+    const verifyOpenTargets=async(org:string,ids:string[],role:string)=>{
+      const before=owner.companyLauncherPosts
+      const buyerStatus=await owner.callFunction(
+        "async function(org){const r=await fetch('/organization/buyer-context?organization_id='+encodeURIComponent(org));return r.status}",org)
+      assert.ok([200,403].includes(buyerStatus),"Real Buyer permission must be a definite allow/deny")
+      if(role==="owner")assert.equal(buyerStatus,200,"Protected Owner has the approved Buyer action")
+      for(const id of ids){
+        const target=targetIds[id]
+        assert.ok(target,"Approved launcher ID needs a concrete target")
+        const selector="#company-launcher-list > li[data-company-app="+id+"] button[data-company-action=open]"
+        const allowed=!(id==="buyer"&&buyerStatus===403)&&!(id==="store-applications"&&role==="admin")
+        const state=await owner.callFunction(
+          "function(id){const t=document.getElementById(id);return {exists:!!t,hidden:t?.hidden===true}}",target)
+        assert.equal(state.exists,true,"Target must be in the actual Organization document")
+        if(allowed){
+          await until(async()=>await owner.callFunction(
+            "function(id){const t=document.getElementById(id);return !!t&&!t.closest('[hidden]')&&t.getClientRects().length>0&&getComputedStyle(t).visibility!=='hidden'}",target)===true,15000,"Expected authorized launcher target visible")
+        }else assert.equal(state.hidden,true,"Denied functional target must remain hidden")
+        await tabTo(selector)
+        await key("Enter","Enter",13)
+        if(allowed){
+          await until(async()=>await owner.callFunction(
+            "function(target,org){const t=document.getElementById(target);return location.pathname==='/organization'&&new URLSearchParams(location.search).get('organization')===org&&document.activeElement===t&&t.tabIndex===-1&&!t.closest('[hidden]')&&t.getClientRects().length>0&&getComputedStyle(t).visibility!=='hidden'}",target,org)===true,15000,"Real launcher keyboard focus and visible same-Organization destination")
+        }else{
+          await owner.wait("document.getElementById('company-launcher-status').textContent.includes('Bu işlem şu anda kullanılamıyor')")
+          assert.equal(await owner.callFunction(
+            "function(id,selector){const t=document.getElementById(id);return t.hidden&&document.activeElement===document.querySelector(selector)&&!t.contains(document.activeElement)}",target,selector),true,
+            "Denied target never becomes visible or takes focus")
+        }
+      }
+      assert.equal(owner.companyLauncherPosts,before,"Opening real targets must not modify preferences")
     }
     // #203 personal landing is authenticated, but never requires an Org selector.
     // Reuse the real Owner Chrome session; verify native fragment links through
@@ -318,9 +357,11 @@ export async function verifyB20CompanyLauncher(input:{
     const accessible=await owner.eval("(()=>{const list=document.getElementById('company-launcher-list');"+
       "const p=document.getElementById('company-launcher-status');"+
       "return {list:!!list,role:p.getAttribute('role'),"+
-      "handles:list.querySelectorAll('button[data-company-action=move][aria-pressed=false]').length,"+
+      "handles:list.querySelectorAll('button[data-company-action=move][aria-pressed=false][aria-describedby=company-launcher-move-help]').length,"+
       "separate:list.querySelectorAll('button[data-company-action=up],button[data-company-action=down]').length}})()")
     assert.deepEqual(accessible,{list:true,role:"status",handles:8,separate:0})
+    await verifyOpenTargets(organizationId,defaults,"owner")
+    assert.equal((await get(owner,organizationId)).body.version,0,"All eight target activations are read-only")
     const moveHandle="#company-launcher-list > li[data-company-app=memberships] button[data-company-action=move]"
     const launcherPostCount=()=>owner.companyLauncherPosts
     const beforeCancel=launcherPostCount()
@@ -591,6 +632,8 @@ export async function verifyB20CompanyLauncher(input:{
     const visibleOrdinary=await owner.eval("Array.from(document.querySelectorAll('#company-launcher-list > li')).map(x=>x.dataset.companyApp)")
     assert.deepEqual(visibleOrdinary,ordinaryDefaults)
     assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list [data-company-action=move]').length"),6)
+    await verifyOpenTargets(ordinaryOrg.id,ordinaryDefaults,ordinaryOrg.role)
+    assert.equal((await get(owner,ordinaryOrg.id)).body.version,0)
     const ordinaryPostCount=launcherPostCount()
     await tabTo("#company-launcher-list > li[data-company-app=vehicles] button[data-company-action=move]")
     await key(" ","Space",32)

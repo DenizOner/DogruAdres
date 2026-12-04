@@ -244,6 +244,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
       handle.type='button';handle.dataset.companyAction='move';
       handle.className='da-company-drag-handle';handle.textContent='Sırala ↕';
       handle.setAttribute('aria-label',meta.label+' — sırala');
+      handle.setAttribute('aria-describedby','company-launcher-move-help');
       handle.setAttribute('aria-pressed','false');
       handle.disabled=companyLauncherBusy;
       wireCompanyHandle(handle,data,id);
@@ -269,8 +270,10 @@ export const scriptLaunchers: string = `  let companyMove=null;
       link.textContent=meta.label+' bölümüne git';
       link.hidden=hidden;link.disabled=companyLauncherBusy;
       link.onclick=()=>{
+        if(companyLauncherData!==data||companyLauncherBusy||!currentPersonId||!currentOrg||
+           document.hidden||el('workspace').hidden||el('company-launcher-panel').hidden||link.hidden||link.disabled)return;
         const target=document.getElementById(meta.target);
-        if(!target||target.hidden){
+        if(!target||target.hidden||target.closest('[hidden]')||target.classList.contains('da-collapsed-section')){
           el('company-launcher-status').textContent=
             'Bu işlem şu anda kullanılamıyor. Güncel yetkinizi ve sayfayı yenileyin.';
           return;
