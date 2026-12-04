@@ -67,16 +67,19 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     delBtn.onclick=()=>void archiveCompanyVehicle(v);
     if(typeof loadVehicleContacts==='function')void loadVehicleContacts(v.id);
   }
+  let vehicleContactsReq=0;
   async function loadVehicleContacts(vehicleId){
     const org=currentOrg,list=el('company-vehicle-contacts-list'),st=el('company-vehicle-contacts-status'),sel=el('company-vehicle-contact-select');
     if(!org||!vehicleId||!list||!st||detailVehicleId!==vehicleId)return;
+    const reqId=++vehicleContactsReq;
     list.replaceChildren();st.textContent='Bağlı kişiler yükleniyor…';
     try{
       const [linksRes,contactsRes]=await Promise.all([
         api('/organization/vehicles/contacts?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&include_history=true'),
         api('/organization/contacts?organization='+encodeURIComponent(org)).catch(()=>({contacts:[]}))
       ]);
-      if(currentOrg!==org||detailVehicleId!==vehicleId)return;
+      if(reqId!==vehicleContactsReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+      list.replaceChildren();
       if(sel){
         sel.replaceChildren();
         const active=(contactsRes.contacts||[]).filter(c=>c.status==='active');
