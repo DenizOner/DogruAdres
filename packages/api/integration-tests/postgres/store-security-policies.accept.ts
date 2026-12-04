@@ -289,14 +289,40 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
     return {status:r.status,body:await r.json()}})()`)
   assert.equal(stale.status,409);assertPrivateResponses();assert.deepEqual(await digest(),saved)
   mark("Stale HTTP409 with unchanged PG16 settings")
+  // F15: establish authorized, populated private state in the SAME document
+  // before a genuine backend rejection. Reload-only checks cannot prove reset.
+  const stageUnsavedSmtp=async()=>{
+    await browser.send("Page.bringToFront")
+    await browser.wait("document.visibilityState==='visible' && location.pathname==='/platform' && !document.getElementById('workspace').hidden && !document.getElementById('smtp-platform').hidden")
+    await replace("#smtp-form input[name=host]","unsaved.b22.example.invalid")
+    await replace("#smtp-form input[name=password]",secret)
+    await replace("#smtp-test-form input[name=target_recipient]","unsaved@example.invalid")
+    assert.equal(await browser.eval("document.querySelector('#smtp-form input[name=host]').value==='unsaved.b22.example.invalid' && document.querySelector('#smtp-form input[name=password]').value.length>0 && document.querySelector('#smtp-test-form input[name=target_recipient]').value==='unsaved@example.invalid'"),true)
+    await browser.eval("window.__b22SmtpDenialDocument=true")
+  }
+  const assertSameDocumentSmtpDenied=async(status:number)=>{
+    const start=browser.http.length
+    // Call the shipped refresh function in real Chrome. This is lifecycle
+    // verification, not a claim that a separate refresh button was clicked.
+    await browser.eval("refreshSmtp()")
+    await until(async()=>browser.http.slice(start).some(r=>r.path==='/platform/smtp'&&r.method==='GET'&&r.status===status),
+      20000,"Existing authorized document SMTP denial")
+    assert.equal(await browser.eval("window.__b22SmtpDenialDocument===true && location.pathname==='/platform' && document.getElementById('smtp-platform').hidden && ['host','username','password','from_email','from_name'].every(name=>document.getElementById('smtp-form').elements[name].value==='') && document.getElementById('smtp-test-form').elements.target_recipient.value==='' && document.getElementById('smtp-status').textContent==='' && document.getElementById('smtp-test-result').textContent===''"),true,"Denied refresh must erase private form fields, password, recipient and status in the existing document")
+    assertPrivateResponses()
+    assert.equal(browser.secretLeaks,false)
+    await browser.eval("delete window.__b22SmtpDenialDocument")
+  }
+  await stageUnsavedSmtp()
   // Real database read failure, not a mocked successful API or component.
   // G-01 (OWASP #376): route now returns 503 (service unavailable) instead of 500
   // for unhandled DB-layer errors — both indicate server-side failure non-retryable by client.
   await q("alter table da_platform_smtp_settings rename to b22_smtp_settings_fault")
   try {
+    await assertSameDocumentSmtpDenied(503)
     await reload(browser,503);await hidden(browser)
     assert.equal((await read(browser)).status,503)
   } finally {await q("alter table b22_smtp_settings_fault rename to da_platform_smtp_settings")}
+  mark("Authorized existing document GET503 clears unsaved SMTP values and hides panel")
   const enabled=process.env.DOGRUADRES_IDENTITY_ENABLED
   try {
     process.env.DOGRUADRES_IDENTITY_ENABLED="false"
@@ -307,12 +333,17 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
     await browser.wait("!document.querySelector('#smtp-form')")
     assert.equal((await read(browser)).status,503)
   } finally {process.env.DOGRUADRES_IDENTITY_ENABLED=enabled}
-  mark("Real GET500 and GET503 keep configuration form hidden")
+  mark("Real database GET503 and disabled document GET503 keep configuration form hidden")
+  // Restore the real authorized document before exercising a live grant loss.
+  await open(browser)
+  await browser.wait("!document.getElementById('smtp-platform').hidden && document.querySelector('#smtp-form input[name=host]').value==='smtp.b22.example.invalid'")
+  await stageUnsavedSmtp()
   // Revoked grant denies even the original strong, genuine session.
   await q("update da_platform_staff_grant set revoked_at=clock_timestamp() where id=$1",[grant])
+  await assertSameDocumentSmtpDenied(403)
   await reload(browser,403);await hidden(browser)
   assert.equal((await read(browser)).status,403)
-  mark("Revoked platform grant GET403 and form hidden")
+  mark("Revoked platform grant GET403 clears unsaved SMTP values in the existing document and remains hidden after reload")
   // Give B an explicit grant, prove its real MFA session, then expire it.
   await q(`insert into da_platform_staff_grant(id,person_id,task,resource,granted_by_person_id,reason)
     values($1,$2,'platform.smtp.manage','platform',$2,'B22 disposable expiry fixture')`,[grant+"_b",otherPerson])
@@ -352,10 +383,10 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
     source:process.env.GITHUB_SHA,sameOrigin:true,nativeModule:"admin_ui",servingMode:"static",
     syntheticOnly:true,smtpEnabled:false,versionBefore:0,versionAfter:1,
     scenarios:["MFA and explicit grant GET200","browser save and PostgreSQL readback","refresh",
-      "stale409 unchanged","unauthorized403","expired403","revoked403","GET500 form hidden","GET503 form hidden"],
+      "stale409 unchanged","unauthorized403","expired403","revoked403","real database and disabled document GET503 form hidden","authorized existing document GET403/503 clears unsaved private form values"],
     http:[...browser.http,...denied.http].map(({method,path,status,tls})=>({method,path,status,tls})),
   },null,2))
-  process.stdout.write("PASS B22 Chrome: native Admin SMTP same-origin MFA/grant GET200, browser save/version/PG16/refresh, stale409 unchanged, unauthorized/expired/revoked403, real500/503 form hidden; disabled synthetic SMTP, no send\n")
+  process.stdout.write("PASS B22 Chrome: native Admin SMTP same-origin MFA/grant GET200, browser save/version/PG16/refresh, stale409 unchanged, unauthorized/expired/revoked403, real503 form hidden and same-document private reset; disabled synthetic SMTP, no send\n")
 }
 
 export async function verifyMembershipNonDisclosure({
