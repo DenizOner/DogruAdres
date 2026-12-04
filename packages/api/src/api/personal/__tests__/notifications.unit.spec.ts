@@ -1,3 +1,4 @@
+import {scriptNotifications} from "../console/scripts/notifications"
 import { GET, POST } from '../../organization/notifications/route'
 import { access, csrf, enabled, sessionToken } from '../security'
 import { IdentityAccessDenied, IdentitySessions } from '../../../modules/dogruadres-access/identity-session'
@@ -253,5 +254,90 @@ describe('notification context in shipped UI (VM scheduling, not browser/PG auth
     await detached.onclick()
     expect(h.calls).toHaveLength(2)
     expect(h.el('notification-list').children).toHaveLength(0)
+  })
+})
+
+describe("Notification preference write ownership (actual client functions in VM)",()=>{
+  function fixture(){
+    const nodes=new Map<string,any>()
+    const make=(tag="div")=>({tag,hidden:false,disabled:false,textContent:"",children:[] as any[],
+      setAttribute(){},replaceChildren(){this.children=[]},append(...items:any[]){this.children.push(...items)},
+      querySelectorAll(){return []}})
+    const el=(id:string)=>{if(!nodes.has(id))nodes.set(id,make());return nodes.get(id)}
+    const calls:Array<{path:string;options:any;resolve:(v:any)=>void;reject:(e:any)=>void}>=[]
+    const ctx=createContext({el,document:{hidden:false,createElement:make},
+      currentPersonId:"A",viewEpoch:1,api:(path:string,options:any)=>new Promise((resolve,reject)=>calls.push({path,options,resolve,reject}))})
+    const start=scriptNotifications.indexOf("  let notifPrefVersion=")
+    const end=scriptNotifications.indexOf("  let mobileVersion=",start)
+    expect(start).toBeGreaterThanOrEqual(0);expect(end).toBeGreaterThan(start)
+    runInContext(scriptNotifications.slice(start,end),ctx)
+    const run=(s:string)=>runInContext(s,ctx)
+    const data=(version:number,email="immediate")=>({version,categories:[{id:"buyer_orders",critical:false}],
+      preferences:{buyer_orders:{platform:true,email,mobile:false}}})
+    const read=async(version:number)=>{const p=run("refreshNotificationPreferences()");calls[calls.length-1].resolve(data(version));await p}
+    const save=()=>run("saveNotificationPreferences('update')")
+    const status=()=>el("notif-pref-status").textContent
+    const disabled=()=>el("notif-pref-save").disabled
+    return {el,ctx,calls,run,data,read,save,status,disabled}
+  }
+  it.each(["success","failure","conflict"] as const)("late old %s cannot modify the new Person's pending write",async kind=>{
+    const f=fixture();await f.read(1)
+    const old=f.save(),oldCall=f.calls[1]
+    f.run("clearNotificationPreferences();currentPersonId='B';viewEpoch++")
+    await f.read(8)
+    const next=f.save(),nextCall=f.calls[3]
+    f.el("notif-pref-status").textContent="new pending"
+    if(kind==="success")oldCall.resolve(f.data(2,"off"))
+    else oldCall.reject(Object.assign(Error("old"),{httpStatus:kind==="conflict"?409:400}))
+    await old
+    expect(f.disabled()).toBe(true);expect(f.status()).toBe("new pending")
+    expect(f.calls).toHaveLength(4)
+    expect(f.run("notifPrefVersion")).toBe(8)
+    nextCall.resolve(f.data(9));await next
+    expect(f.disabled()).toBe(false);expect(f.run("notifPrefVersion")).toBe(9)
+  })
+  it("conflict read that becomes stale cannot overwrite or unlock the next write",async()=>{
+    const f=fixture();await f.read(1)
+    const old=f.save()
+    f.calls[1].reject(Object.assign(Error("conflict"),{httpStatus:409}))
+    await new Promise<void>(resolve=>setImmediate(resolve))
+    expect(f.calls[2].options).toBeUndefined()
+    f.run("clearNotificationPreferences();viewEpoch++")
+    await f.read(5);const next=f.save()
+    f.calls[2].resolve(f.data(3,"off"));await old
+    expect(f.disabled()).toBe(true);expect(f.status()).toBe("")
+    expect(f.run("notifPrefVersion")).toBe(5)
+    f.calls[4].resolve(f.data(6));await next
+    expect(f.run("notifPrefVersion")).toBe(6)
+  })
+  it("same-context double save/reset and refresh cannot race the pending POST",async()=>{
+    const f=fixture();await f.read(1);const p=f.save()
+    await f.run("saveNotificationPreferences('reset_defaults')")
+    expect(await f.run("refreshNotificationPreferences()")).toBe(false)
+    expect(f.calls).toHaveLength(2)
+    f.calls[1].resolve(f.data(2));await p
+    expect(f.disabled()).toBe(false);expect(f.status()).toContain("kaydedildi")
+  })
+  it("current conflict reloads before unlocking; no repeated POST",async()=>{
+    const f=fixture();await f.read(1);const p=f.save()
+    f.calls[1].reject(Object.assign(Error("conflict"),{httpStatus:409}))
+    await new Promise<void>(resolve=>setImmediate(resolve))
+    expect(f.disabled()).toBe(true)
+    f.calls[2].resolve(f.data(4));await p
+    expect(f.status()).toContain("başka bir oturumda");expect(f.disabled()).toBe(false)
+    expect(f.run("notifPrefVersion")).toBe(4)
+    expect(f.calls.filter(x=>x.options?.method==="POST")).toHaveLength(1)
+  })
+  it("failed conflict read clears private form and keeps writes disabled",async()=>{
+    const f=fixture();await f.read(1);const p=f.save()
+    f.calls[1].reject(Object.assign(Error("conflict"),{httpStatus:409}))
+    await new Promise<void>(resolve=>setImmediate(resolve))
+    f.calls[2].reject(Object.assign(Error("denied"),{httpStatus:403}));await p
+    expect(f.disabled()).toBe(true);expect(f.el("notification-preferences-section").hidden).toBe(true)
+    expect(f.run("notifPrefData")).toBeNull()
+  })
+  it("epoch changes before refresh cannot use the old version",async()=>{
+    const f=fixture();await f.read(1);f.run("viewEpoch++")
+    await f.save();expect(f.calls).toHaveLength(1)
   })
 })
