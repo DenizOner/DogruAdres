@@ -36,3 +36,22 @@ test('B06 organization selection transports exact names and roles only as CDP da
   assert.match(source,/arguments:values\.map\(value=>\(\{value\}\)\)/)
   assert.match(select,/await this\.click\(/)
 })
+
+
+test('B06 re-enters concealed or wrong workspace via one real document navigation (source contract)',()=>{
+  const source=readFileSync(new URL('./b06-ui-browser.ts',import.meta.url),'utf8')
+  const start=source.indexOf("  async openWorkspace(path:")
+  const end=source.indexOf("  async select(name:",start)
+  assert.ok(start>=0&&end>start)
+  const open=source.slice(start,end)
+  assert.match(open,/Page\.bringToFront/)
+  assert.match(open,/workspace:not\(\[hidden\]\)/)
+  assert.match(open,/if\(await ready\(\)===true\)return/)
+  assert.equal(open.split("Page.navigate").length-1,1)
+  assert.match(open,/__b06PreviousWorkspace!==true/)
+  assert.doesNotMatch(open,/\.hidden\s*=/)
+  assert.match(open,/35000,'B06 fresh workspace document'/)
+  const select=source.slice(end,source.indexOf("  async ready(){",end))
+  assert.match(select,/Page\.bringToFront/)
+  assert.match(select,/await this\.openWorkspace\('\/personal'\)/)
+})

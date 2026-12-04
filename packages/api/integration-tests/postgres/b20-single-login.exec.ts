@@ -113,6 +113,8 @@ export default async function({container}:any){
     results['no-binding-denied']={status:'PASS',http:403}
     // Ownership is independently proved through the real existing UI, not a synthetic binding insert.
     for(const [actor,s] of [[a,sa],[b,sb]] as const){
+      await s.chrome.send('Page.bringToFront')
+      await s.chrome.wait("location.pathname==='/personal' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !!document.getElementById('link-account')")
       await s.chrome.input('#link-account input[name=email]',actor.secondary.email);await s.chrome.input('#link-account input[name=password]',actor.secondary.password);await s.chrome.click('#link-account button')
       await s.chrome.wait("!document.getElementById('link-confirm').hidden")
       await s.chrome.input('#link-confirm input[name=code]',otp(actor.secondary.secret));await s.chrome.click('#link-confirm button')
@@ -186,6 +188,12 @@ export default async function({container}:any){
     assert.equal((await call(aContext,{cookie:sa.cookie})).status,200,'Restored real native and legal authority')
     results['inactive-member-and-seller-denied']={status:'PASS'}
     const privacyProbe="({local:Object.keys(localStorage),session:Object.keys(sessionStorage),jwtInDom:/eyJ[A-Za-z0-9_-]+\\.eyJ/.test(document.body.innerText),vendorLinks:Array.from(document.querySelectorAll('a[href]')).filter(a=>{const u=new URL(a.href);return /(?:^|\\/)(?:vendor|seller)(?:\\/|$)/i.test(u.pathname)||u.origin==='http://localhost:7001'}).length})"
+    // A role mutation may conceal the old document. Prove the actual
+    // authorized company shell again before the DOM/token privacy assertions.
+    await sa.chrome.send('Page.bringToFront')
+    await sa.chrome.send('Page.navigate',{url:origin+'/organization?organization='+encodeURIComponent(a.organization)})
+    await until(async()=>await sa.chrome.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization'&&currentOrg===org&&d.id===org&&d.role==='owner'&&!document.getElementById('workspace').hidden&&!document.getElementById('company-launcher-panel').hidden}catch{return false}}",a.organization),25000,'Revalidated company privacy boundary')
+    assert.equal('da_session='+await sa.chrome.cookie(),sa.cookie,'Company navigation must preserve opaque session')
     const companyPrivacy=await sa.chrome.eval(privacyProbe)
     await sa.chrome.send('Page.navigate',{url:origin+'/personal'})
     await sa.chrome.wait("location.pathname==='/personal' && !!document.getElementById('personal-entry') && !document.getElementById('workspace').hidden")

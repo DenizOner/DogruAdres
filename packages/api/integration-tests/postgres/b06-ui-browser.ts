@@ -159,14 +159,28 @@ export class B06Chrome {
   }
   /** Load the actual separate authenticated document, never relabel another shell. */
   async openWorkspace(path:'/personal'|'/platform'){
+    assert.ok(path==='/personal'||path==='/platform','Known workspace route required')
+    await this.send('Page.bringToFront')
+    await this.wait("document.visibilityState==='visible'",'B06 workspace foreground')
     const marker=path==='/personal'?'personal-entry':'platform-launcher-panel'
-    if(!await this.eval("location.pathname==="+JSON.stringify(path)+" && !!document.getElementById("+JSON.stringify(marker)+")")){
-      await this.send('Page.navigate',{url:this.origin+path})
-    }
-    await this.wait("location.pathname==="+JSON.stringify(path)+" && !!document.getElementById("+JSON.stringify(marker)+") && !!document.querySelector('#workspace:not([hidden])')",'B06 workspace document')
+    const ready=()=>this.callFunction(
+      "function(path,marker){return location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'}",
+      path,marker)
+    if(await ready()===true)return
+    // The privacy lifecycle may have concealed an otherwise correct shell.
+    // Re-enter through a single actual document load, not hidden-flag changes
+    // or a retry after a failed selector. Server authorization remains decisive.
+    await this.eval("window.__b06PreviousWorkspace=true")
+    await this.send('Page.navigate',{url:this.origin+path})
+    await until(async()=>await this.callFunction(
+      "function(path,marker){return window.__b06PreviousWorkspace!==true&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'}",
+      path,marker)===true,35000,'B06 fresh workspace document')
   }
   async select(name:string,role:string){
-    if(await this.eval("location.pathname==='/platform'"))await this.openWorkspace('/personal')
+    await this.send('Page.bringToFront')
+    await this.wait("document.visibilityState==='visible'",'B06 organization-select foreground')
+    if(!await this.eval("['/personal','/organization'].includes(location.pathname)&&!!document.querySelector('#workspace:not([hidden])')"))
+      await this.openWorkspace('/personal')
     // Wait for the specific organization button to appear before querying its index.
     // The #organizations list is populated asynchronously; querying immediately
     // after bringToFront or login can race against the first render.
