@@ -47,7 +47,17 @@ export async function verifyB20CompanyLauncher(input:{
   assert.equal(otherOrganizations.length,1,
     "Real Person X needs a second independently active Owner Organization")
   const secondOrg=otherOrganizations[0]
-  const scopes=[organizationId,secondOrg.id]
+  // Reuse a real active non-Owner membership from the existing B22 fixture.
+  // No role demotion, synthetic grant, or fabricated API response.
+  const ordinary=await q(
+    "select o.id,o.name,m.role from da_organization o join da_organization_membership m on m.organization_id=o.id "+
+    "where m.person_id=$1 and m.role in ('member','admin') and m.status='active' and m.revoked_at is null "+
+    "and m.deleted_at is null and o.status='active' and o.deleted_at is null and o.id not in ($2,$3) "+
+    "order by o.id limit 1",[ownerPersonId,organizationId,secondOrg.id])
+  assert.equal(ordinary.length,1,"Real non-Owner fixture required for six-function acceptance")
+  const ordinaryOrg=ordinary[0]
+  assert.equal((await q("select count(*)::int n from da_company_launcher_preference where person_id=$1 and organization_id=$2",[ownerPersonId,ordinaryOrg.id]))[0].n,0,
+    "Never overwrite a prior non-Owner preference")
   const legacyBefore=await q(
     "select person_id,app_ids,collapsed_ids,version from da_launcher_preference "+
     "where person_id in ($1,$2) order by person_id",[ownerPersonId,otherPersonId])
@@ -100,6 +110,18 @@ export async function verifyB20CompanyLauncher(input:{
     const xGamma=await get(owner,organizationId)
     const xSecond=await get(owner,secondOrg.id)
     const yGamma=await get(other,organizationId)
+    const ordinaryDefaults=defaults.filter(id=>id!=="memberships"&&id!=="audit-timeline")
+    assert.equal(ordinaryDefaults.length,6)
+    const nonOwner=await get(owner,ordinaryOrg.id)
+    assert.equal(nonOwner.status,200)
+    assert.deepEqual(nonOwner.body.app_ids,ordinaryDefaults)
+    assert.deepEqual(nonOwner.body.available_ids,ordinaryDefaults)
+    assert.equal(nonOwner.body.version,0)
+    assert.equal((await post(owner,{organization:ordinaryOrg.id,app_ids:defaults,collapsed_ids:[],expected_version:0})).status,400,
+      "Active non-Owner cannot persist Owner-only IDs")
+    assert.equal((await post(owner,{organization:ordinaryOrg.id,app_ids:ordinaryDefaults,collapsed_ids:["memberships"],expected_version:0})).status,400)
+    assert.equal((await get(owner,ordinaryOrg.id)).body.version,0)
+    assert.equal((await q("select count(*)::int n from da_company_launcher_preference where person_id=$1 and organization_id=$2",[ownerPersonId,ordinaryOrg.id]))[0].n,0)
     for(const value of [xGamma,xSecond,yGamma]){
       assert.equal(value.status,200,"Only active protected Owner sees existing functions")
       assert.deepEqual(value.body.app_ids,defaults)
@@ -562,6 +584,29 @@ export async function verifyB20CompanyLauncher(input:{
     assert.equal(launcherPostCount(),beforeLoss+1,"Readback must never repeat the write")
     assert.deepEqual((await get(other,organizationId)).body.app_ids,otherOrder)
     assert.equal((await get(owner,secondOrg.id)).body.version,1)
+    // Actual six-ID GET -> real Chrome handle -> POST -> DB readback under
+    // the live non-Owner membership, separate from the eight-ID Owner route.
+    await owner.select(ordinaryOrg.name,ordinaryOrg.role)
+    await owner.wait("!document.getElementById('company-launcher-panel').hidden && document.querySelectorAll('#company-launcher-list > li').length===6")
+    const visibleOrdinary=await owner.eval("Array.from(document.querySelectorAll('#company-launcher-list > li')).map(x=>x.dataset.companyApp)")
+    assert.deepEqual(visibleOrdinary,ordinaryDefaults)
+    assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list [data-company-action=move]').length"),6)
+    const ordinaryPostCount=launcherPostCount()
+    await tabTo("#company-launcher-list > li[data-company-app=vehicles] button[data-company-action=move]")
+    await key(" ","Space",32)
+    await owner.wait("document.activeElement?.getAttribute('aria-pressed')==='true'")
+    await key("ArrowUp","ArrowUp",38)
+    await key(" ","Space",32)
+    const ordinaryOrdered=["vehicles","organization",...ordinaryDefaults.slice(2)]
+    await until(async()=>{const v=await get(owner,ordinaryOrg.id);return v.status===200&&v.body.version===1},15000,"Real six-ID non-Owner preference")
+    assert.deepEqual((await get(owner,ordinaryOrg.id)).body.app_ids,ordinaryOrdered)
+    assert.equal(launcherPostCount(),ordinaryPostCount+1)
+    const [ordinaryRow]=await q("select app_ids,version from da_company_launcher_preference where person_id=$1 and organization_id=$2",[ownerPersonId,ordinaryOrg.id])
+    assert.equal(Number(ordinaryRow.version),1)
+    assert.deepEqual(typeof ordinaryRow.app_ids==="string"?JSON.parse(ordinaryRow.app_ids):ordinaryRow.app_ids,ordinaryOrdered)
+    await owner.select(organizationName,"owner")
+    await verifyDrag(10,reordered)
+    assert.equal((await get(owner,secondOrg.id)).body.version,1)
     assert.deepEqual(await permissionSnapshot(),permissionsBefore,
       "Launcher operations cannot add, remove or change membership, actor binding or Staff grant")
     assert.deepEqual(await q(
@@ -569,13 +614,14 @@ export async function verifyB20CompanyLauncher(input:{
       "where person_id in ($1,$2) order by person_id",
       [ownerPersonId,otherPersonId]),legacyBefore,
       "Legacy Person-only data must remain bit-for-bit unchanged")
-    process.stdout.write("PASS B20 Chrome/HTTPS/PG16: Person X two real Organizations, Person Y same Org private standard, owner-only existing apps, accessible reorder/collapse, A-B-A DB persistence, CSRF403/foreign403/no-cookie403/forged400/CAS409, legacy preferences untouched\n")
+    process.stdout.write("PASS B20 Chrome/HTTPS/PG16: eight/six live role apps, Person x Organization separate writes, keyboard/mouse/touch/RTL and Escape zero POST, real MFA re-login, uncertain response recovery, DB permission invariance, CSRF/Origin/foreign/no-cookie/revoked/forged/CAS negatives, legacy preferences untouched\n")
   }finally{
-    // All three exact Person+Org rows were absent at the verified start of
+    // All four exact Person+Org rows were absent at the verified start of
     // this CI-only test; do not delete preexisting/unknown or legacy data.
     await q("delete from da_company_launcher_preference "+
       "where person_id=$1 and organization_id in ($2,$3)",
       [ownerPersonId,organizationId,secondOrg.id])
     await q("delete from da_company_launcher_preference where person_id=$1 and organization_id=$2",[otherPersonId,organizationId])
+    await q("delete from da_company_launcher_preference where person_id=$1 and organization_id=$2",[ownerPersonId,ordinaryOrg.id])
   }
 }
