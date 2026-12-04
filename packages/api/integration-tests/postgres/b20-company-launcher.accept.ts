@@ -136,7 +136,7 @@ export async function verifyB20CompanyLauncher(input:{
     assert.deepEqual(entry,{
       authenticated:true,inside:true,
       links:['#organizations-title','#organization-draft-title','#bindings','#personal-appearance-panel'],
-      jobUnavailable:false,targetOrg:true,targetDraft:true,
+      jobUnavailable:true,targetOrg:true,targetDraft:true,
     })
     // Protect unsaved private Organization DRAFT inputs through both real
     // keyboard navigations. Snapshot/restore only DOM state in the disposable
@@ -193,7 +193,7 @@ export async function verifyB20CompanyLauncher(input:{
       assert.equal(await owner.eval(
         "document.getElementById('organization-draft-panel').hidden"),false,
         "Keyboard navigation opens the existing allowed company application form")
-      // Neither fragment navigation nor absence of a Job Board adds authority.
+      // Fragment navigation and unavailable Job Board status never add authority.
       assert.equal((await get(owner,organizationId)).status,200)
     }finally{
       // Restore even on test failure, never write these synthetic values to DB.

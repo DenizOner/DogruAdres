@@ -4,6 +4,7 @@ import { htmlProfileSecurity, htmlPlatformSecurity } from "./profile-security";
 import { htmlInvitations } from "./invitations";
 import {
   htmlPersonalOrgDrafts,
+  htmlClosingEmailRecipient,
   htmlPlatformPanels,
   htmlOrganizationsList,
   htmlOrganizationLauncherAndDetail,
@@ -29,6 +30,7 @@ export const personalConsoleHtml: string = [
   htmlAuth,
   htmlProfileSecurity,
   htmlInvitations,
+  htmlClosingEmailRecipient,
   htmlPersonalOrgDrafts,
   htmlOrganizationsList,
   htmlPersonalBindings,

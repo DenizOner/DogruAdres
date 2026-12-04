@@ -126,7 +126,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
         el('organizations').append(b);
       }
     }
-    if(isPlatRoute&&platformMailLinkToken&&!document.hidden&&
+    if(isPersRoute&&platformMailLinkToken&&!document.hidden&&
        (!platformMailLinkPreservedPerson||platformMailLinkPreservedPerson===me.person_id))
       setHidden('platform-closing-email-link-panel',false);
     setHidden('login',true);setHidden('register-details',true);setHidden('session-lock',false);if(el('session-lock'))el('session-lock').disabled=false;setHidden('notification-bell',false);void notifications();setHidden('workspace',false);resetIdleTimer();status('Oturum açık');
