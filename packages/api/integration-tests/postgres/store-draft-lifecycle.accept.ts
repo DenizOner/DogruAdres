@@ -813,7 +813,7 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   assert.equal((await native.listSellers({id:seller.id}))[0].status,"pending_approval")
   await reviewer.send("Page.bringToFront")
   await reviewer.wait("document.visibilityState==='visible'")
-  await reviewer.click("#store-approval-refresh")
+  await reviewer.openWorkspace("/platform")  await reviewer.click("#store-approval-refresh")
   await reviewer.wait("document.querySelector('#store-approval-list p')?.textContent.includes("+JSON.stringify(seller.name)+")")
   assert.equal(await reviewer.eval("document.querySelector('#store-approval-list p button')?.disabled"),true,
     "Approval is paused even though reasoned rejection is permitted")
@@ -902,7 +902,7 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   // An uncertain successful write must be reconciled with a fresh
   // authorized GET. Its terminated Seller must disappear from the
   // pending-review UI; there must be no retry of the write.
-  await reviewer.click("#store-approval-refresh")
+  await reviewer.openWorkspace("/platform")  await reviewer.click("#store-approval-refresh")
   await reviewer.wait("!document.getElementById('store-approval-list').textContent.includes("+JSON.stringify(seller.id)+")")
   assert.equal(await reviewer.eval("window.__b22RejectPostCount"),1,
     "Readback must not issue another platform Store decision")
@@ -971,6 +971,7 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   // their authorized visible state before the caller resumes policy review.
   await reviewer.send("Page.bringToFront")
   await reviewer.wait("document.visibilityState==='visible'")
+  await reviewer.openWorkspace("/platform")
   if(!await reviewer.eval("!document.getElementById('workspace').hidden && "+
       "!document.getElementById('platform-store-policy-panel').hidden")){
     // A page reload restores the authenticated workspace, NOT a panel that

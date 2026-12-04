@@ -397,6 +397,7 @@ async function assertStaffBlockers(staff:B06Chrome,sellerId:string,
 async function verifyStaffMailRealHttpSelectionRace(
   staff:B06Chrome,sellerId:string,sellerPage:number):Promise<void>{
   await staff.send("Page.bringToFront")
+  await staff.openWorkspace("/platform")
   await staff.wait("document.visibilityState==='visible' && "+
     "!document.getElementById('platform-closing-panel').hidden")
   // Find a genuine second Staff-visible Store without a closing record.
@@ -2341,6 +2342,8 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
   const noDecision=await q("select review_decision_request_id from da_store_platform_closing "+
     "where seller_id=$1",[reviewSellerId])
   assert.equal(noDecision[0].review_decision_request_id,null)
+  // Enter the actual Staff document after independent native MFA and grant.
+  await independent.openWorkspace("/platform")
   // Trigger the already-bound refresh from an authorized real Chrome session.
   await independent.eval("document.getElementById('platform-closing-review-refresh').onclick()")
   await independent.wait("!document.getElementById('platform-closing-review-panel').hidden && "+

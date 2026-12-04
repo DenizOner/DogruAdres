@@ -2639,10 +2639,9 @@ export default async function({container}:any){
     // Reload the real former Member on a stale Organization-specific URL.
     // Company authorization must still fail, but the personal bell must
     // return as an unscoped Person resource, not require the old membership.
-    await reviewer.eval(`history.replaceState(null,'','/personal?organization='+encodeURIComponent(${JSON.stringify(rejoinOrg.id)}))`)
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
-    await reviewer.send("Page.reload",{ignoreCache:true})
+    await reviewer.send("Page.navigate",{url:reviewer.origin+"/personal?organization="+encodeURIComponent(rejoinOrg.id)})
     try{
       await reviewer.wait("location.pathname==='/personal' && location.search==='' && !document.getElementById('notification-bell').hidden")
     }catch{
@@ -3531,7 +3530,7 @@ export default async function({container}:any){
     // A background tab deliberately conceals private Buyer content.
     // Re-enter the real HTTPS page with the authorized Organization.
     await reviewer.send("Page.bringToFront")
-    const buyerPersonalUrl=reviewer.origin+"/personal?organization="+
+    const buyerPersonalUrl=reviewer.origin+"/organization?organization="+
       encodeURIComponent(organizations[1].id)
     await reviewer.send("Page.navigate",{url:buyerPersonalUrl})
     await reviewer.wait("document.visibilityState==='visible'&&"+
