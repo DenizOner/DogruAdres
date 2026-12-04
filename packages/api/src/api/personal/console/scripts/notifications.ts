@@ -73,12 +73,20 @@ export const scriptNotifications: string = `  let recoveryCodes=[];
     el('notification-panel').hidden=true;
     el('notification-bell').setAttribute('aria-expanded','false');
     const sec=el('notification-preferences-section');
-    if(sec&&!sec.hidden){
+    if(!sec){
+      if(typeof location.assign==='function')location.assign('/personal?section=notification-preferences');
+      return;
+    }
+    focusNotificationPreferences();
+  };
+  function focusNotificationPreferences(){
+    const sec=el('notification-preferences-section');
+    if(sec&&!sec.hidden&&!document.hidden&&!el('workspace').hidden){
       el('notif-pref-advanced').open=true;
       sec.scrollIntoView?.({behavior:'smooth',block:'start'});
       sec.focus();
     }
-  };
+  }
   el('notification-panel').onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closeNotifications()}};
   function clearMfaCodes(){recoveryCodes=[];const value=el("mfa-codes-value"),panel=el("mfa-codes");if(value){value.textContent="";value.hidden=true;}if(panel)panel.hidden=true;}
   let currentOrg='',currentPersonId='',linkIntent='',organizationRequest=0,storeRequest=0,mfaState=null,timelineCursor=null,timelineOrg='',timelineRequest=0;

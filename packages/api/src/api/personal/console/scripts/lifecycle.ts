@@ -133,7 +133,9 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     if(isPersRoute){
       if(typeof refreshOrganizationDrafts==='function')void refreshOrganizationDrafts();
       if(typeof refreshPersonMobile==='function')void refreshPersonMobile();
-      if(typeof refreshNotificationPreferences==='function')void refreshNotificationPreferences();
+      if(typeof refreshNotificationPreferences==='function')void refreshNotificationPreferences().then(ok=>{
+        if(ok&&epoch===viewEpoch&&new URLSearchParams(location.search).get('section')==='notification-preferences')focusNotificationPreferences();
+      });
       if(typeof links==='function')await links();
       if(typeof refreshMfa==='function')await refreshMfa();
       if(typeof loadPlatformLauncherEntry==='function')void loadPlatformLauncherEntry();

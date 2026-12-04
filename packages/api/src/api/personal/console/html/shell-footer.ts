@@ -20,7 +20,7 @@ export const htmlOrgActorContext: string = `  <h2 style="grid-column:1/-1;margin
 
 export const htmlPersonalBindings: string = `  <h2 style="grid-column:1/-1;margin:1.5rem 0 .25rem;font-size:1rem;font-weight:700;color:var(--da-ink)">Kişisel giriş ve doğrulanmış hesaplar</h2>
   <p style="grid-column:1/-1;margin:0 0 .5rem;font-size:.875rem;color:var(--da-ink-muted)">Giriş hesabına bağlı kayıt korunur; yalnız ayrıca doğrulanmış ek hesap bağlantıları kaldırılabilir.</p>
-  <div id="bindings" style="grid-column:1/-1"></div>
+  <div id="bindings" tabindex="-1" aria-label="Bağlı hesaplarım" style="grid-column:1/-1"></div>
   <form id="link-account" style="grid-column:1/-1;padding:1.125rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
     <label>Bağlanacak hesap türü<select name="actor_type"><option>member</option><option>customer</option></select></label>
     <label>İkincil hesap e-postası<input name="email" type="email" autocomplete="off" required></label>

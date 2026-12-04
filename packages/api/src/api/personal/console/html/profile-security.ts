@@ -68,7 +68,7 @@ export const htmlProfileSecurity: string = `  <section id="workspace" hidden>
       <p id="personal-badge-mfa" style="margin:.2rem 0;font-size:.8125rem;color:var(--da-ink-muted)">MFA durumu yükleniyor…</p>
       <p id="personal-badge-phone" style="margin:.2rem 0;font-size:.8125rem;color:var(--da-ink-muted)">Cep telefonu durumu yükleniyor…</p>
     </section>
-    <form id="personal-appearance-panel" style="grid-column:1/-1;margin-top:.75rem;padding:1rem 1.25rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+    <form id="personal-appearance-panel" tabindex="-1" style="grid-column:1/-1;margin-top:.75rem;padding:1rem 1.25rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
       <h3 style="margin:0 0 .375rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Kişisel Görünüm, Dil ve Gösterim Tercihleri</h3>
       <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Arayüz dili, gösterim para birimi, gezinme ülkesi ve üç modlu tema tercihleri yalnızca kişisel hesabınıza aittir; mağaza fiyatlarını veya şirket yetkilerini değiştirmez.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.75rem">

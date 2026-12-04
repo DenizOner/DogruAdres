@@ -193,6 +193,17 @@ export async function verifyB20CompanyLauncher(input:{
       assert.equal(await owner.eval(
         "document.getElementById('organization-draft-panel').hidden"),false,
         "Keyboard navigation opens the existing allowed company application form")
+      await owner.eval(`document.querySelector('#personal-entry a[href="#organization-draft-title"]').focus()`)
+      for(const target of ['bindings','personal-appearance-panel']){
+        await key("Tab","Tab",9)
+        await owner.wait("document.activeElement?.getAttribute('href')==='#"+target+"'")
+        await key("Enter","Enter",13)
+        assert.equal(await owner.eval("location.href"),initialEntryUrl)
+        assert.equal(await owner.eval("document.activeElement?.id"),target)
+        assert.equal(await draftInputPreserved(),true)
+        // Continue Tab order from the actual navigation control.
+        await owner.callFunction("function(target){Array.from(document.querySelectorAll('#personal-entry a')).find(a=>a.getAttribute('href')==='#'+target).focus()}",target)
+      }
       // Fragment navigation and unavailable Job Board status never add authority.
       assert.equal((await get(owner,organizationId)).status,200)
     }finally{
