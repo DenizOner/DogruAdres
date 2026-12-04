@@ -48,6 +48,9 @@ export class B06Chrome {
   // Count actual outbound launcher writes, including a lost/failed response.
   // No request headers, body, query, URL or token is retained.
   companyLauncherPosts=0
+  // Browser-session lifetime, including document navigation and failed responses.
+  // Count only same-origin Store decision POSTs; retain no request data.
+  platformStoreDecisionPosts=0
   private companyLauncherResponseFault:{dropped:number;finished:boolean;failed:boolean}|null=null
   // Test-only bounded fault: discard exactly one successful real server
   // response, after HTTP 200 is observed. Never synthesize a server result.
@@ -119,6 +122,7 @@ export class B06Chrome {
           try{
             const url=new URL(m.params.request.url)
             if(url.origin===this.origin&&url.pathname==='/organization/launcher')this.companyLauncherPosts++
+            if(url.origin===this.origin&&url.pathname==='/platform/stores')this.platformStoreDecisionPosts++
           }catch{}
         }
       }

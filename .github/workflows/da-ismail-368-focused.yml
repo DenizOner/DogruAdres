@@ -10,6 +10,7 @@ on:
       - ".github/workflows/da-ismail-368-focused.yml"
       - "quality/e2e/ismail-368-person-mfa-ui-negative.unit.test.mjs"
       - "packages/api/src/api/personal/route.ts"
+      - "packages/api/src/api/personal/console/scripts/mfa.ts"
 
 permissions:
   contents: read
@@ -63,6 +64,7 @@ jobs:
           test "${parents[1]}" = "$EXPECTED_HEAD"
           test -f quality/e2e/ismail-368-person-mfa-ui-negative.unit.test.mjs
           test -f packages/api/src/api/personal/route.ts
+          test -f packages/api/src/api/personal/console/scripts/mfa.ts
           echo "Verified PR #456 merge parent HEAD and base; synthetic UI source only"
 
       - name: Setup fixed supported Node 24 (no dependency install)
