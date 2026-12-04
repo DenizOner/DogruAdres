@@ -13,6 +13,7 @@ import { scriptVehicles } from "./vehicles";
 import { scriptInvitations } from "./invitations";
 import { scriptLaunchers } from "./launchers";
 import { scriptPlatform } from "./platform";
+import { scriptOrganizationClosingOwner } from "./organization-closing-owner";
 import { scriptPlatformExtras } from "./platform-extras";
 import { scriptProfile } from "./profile";
 import { scriptMfa } from "./mfa";
@@ -40,6 +41,7 @@ export const organizationConsoleScripts: string = [
   scriptMemberships,
   scriptAudit,
   scriptStores,
+  scriptOrganizationClosingOwner,
   scriptBuyer,
   scriptContacts,
   scriptInventory,
@@ -69,6 +71,7 @@ export const consoleScripts: string = [
   scriptMemberships,
   scriptAudit,
   scriptStores,
+  scriptOrganizationClosingOwner,
   scriptBuyer,
   scriptContacts,
   scriptInventory,
@@ -92,6 +95,7 @@ export {
   scriptMemberships,
   scriptAudit,
   scriptStores,
+  scriptOrganizationClosingOwner,
   scriptBuyer,
   scriptContacts,
   scriptInventory,

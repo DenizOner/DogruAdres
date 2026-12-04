@@ -10,7 +10,7 @@ test('validated diagnostic survives a long stdout without losing original error'
   assert.equal(result.remainder.slice(-2500),'x'.repeat(2500))
 })
 test('invalid fields and arbitrary prefixes never enter forwarded diagnostic or remainder',()=>{
-  const bad=[valid+' secret',valid.replace('false','"secret"'),valid.replace('}',',"token":"secret"}'),'extra '+valid,prefix+'unavailable secret']
+  const bad=[valid+' secret',valid.replace('false','"secret"'),valid.slice(0,-1)+',"token":"secret"}','extra '+valid,prefix+'unavailable secret']
   const result=splitB06Diagnostic([valid,...bad,'original failure'].join('\n'))
   assert.equal(result.diagnostic,valid)
   assert.equal(result.remainder,'original failure')

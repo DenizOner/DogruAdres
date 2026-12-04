@@ -57,6 +57,34 @@ export const scriptMemberships: string = `  function clearMemberships(){
       if(request===organizationRequest&&currentOrg===org){el('memberships').ariaBusy='false';el('memberships-refresh').disabled=false;}
     }
   }
+  el('invite-member').onsubmit=async e=>{
+    e.preventDefault();
+    const orgId = currentOrg || new URLSearchParams(location.search).get('organization');
+    if(!orgId)return;
+    const b=e.target.querySelector('button');b.disabled=true;
+    el('invite-result').textContent='Davet oluşturuluyor ve e-posta iletiliyor...';
+    try{
+      const inviteData=new FormData(e.target);
+      const email=inviteData.get('email');
+      const role=inviteData.get('role');
+      const res=await api('/organization/invitations',{method:'POST',body:JSON.stringify({action:'create',organization_id:orgId,email,role})});
+      if(res.delivery?.status==='sent'){
+        el('invite-result').textContent='Davet oluşturuldu. E-posta gönderim için kabul edildi.';
+        status('Davet e-postası gönderim için kabul edildi');
+      }else if(res.delivery?.status==='failed'){
+        el('invite-result').textContent='Davet oluşturuldu ancak e-posta gönderilemedi. Lütfen platform yöneticisine bildirin.';
+        status('Davet oluşturuldu (e-posta teslimi başarısız)');
+      }else{
+        el('invite-result').textContent='Davet oluşturuldu.';
+        status('Kuruluş üyelik daveti oluşturuldu');
+      }
+      e.target.reset();
+      await pendingInvitations(orgId,organizationRequest);
+    }catch(err){
+      el('invite-result').textContent='Davet oluşturulamadı: '+err.message;
+      status(err.message);
+    }finally{b.disabled=false}
+  };
   el('memberships-refresh').onclick=async()=>{if(currentOrg)await selectOrg(currentOrg)};
   el('org-stores-refresh').onclick=()=>{if(currentOrg)void organizationStores(currentOrg,organizationRequest)};
 `;

@@ -19,7 +19,7 @@ describe('MFA settings shell contract (not browser acceptance)',()=>{
    for(const name of ['required','optional','disabled'])expect(platHtml).toContain('type="radio" name="platform_mode" value="'+name+'"')
    expect(orgHtml).toContain('<option value="member">Üye</option>')
    expect(orgHtml).not.toContain('<option value="admin">Yönetici</option>')
-   expect(platHtml).toContain('const role=inviteData.get(\'role\')')
+   expect(orgHtml).toContain('const role=inviteData.get(\'role\')');expect(platHtml).not.toContain('const role=inviteData.get(\'role\')')
    expect(html).not.toMatch(/localStorage|sessionStorage|console\.log/)
    const code=trustedInlineScripts(html).join('\n')
    expect(()=>new Function(code)).not.toThrow()

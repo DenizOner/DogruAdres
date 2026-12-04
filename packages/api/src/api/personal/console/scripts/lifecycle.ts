@@ -177,14 +177,14 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
           : mfaState.platform.platform_mode!=='optional');
     }
   }
-  el('mfa-person').onsubmit=async e=>{
+  if(el('mfa-person'))el('mfa-person').onsubmit=async e=>{
     e.preventDefault();if(!mfaState||mfaState.platform.platform_mode!=='optional')return;
     await updateMfaForm(e.target,{
       action:'personal',user_enabled:new FormData(e.target).get('user_enabled')==='true',
       expected_version:mfaState.personal.version,
     });
   };
-  el('mfa-platform').onsubmit=async e=>{
+  if(el('mfa-platform'))el('mfa-platform').onsubmit=async e=>{
     e.preventDefault();if(!mfaState||!mfaState.can_manage_platform)return;
     if(!confirm('Platform MFA politikasını değiştirmek istiyor musunuz? Etkin native faktörler doğrulanmış kaldırma tamamlanmadan atlanamaz.'))return;
     await updateMfaForm(e.target,{
@@ -192,7 +192,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       expected_version:mfaState.platform.version,
     });
   };
-  el('mfa-enroll-launch').onclick=()=>{
+  if(el('mfa-enroll-launch'))el('mfa-enroll-launch').onclick=()=>{
     if(!mfaState||mfaState.platform.platform_mode==='disabled'||mfaState.native_factor_state==='enabled')return;
     el('workspace').hidden=true;el('mfa-enrollment').hidden=false;
     el('mfa-enroll-start').hidden=false;el('mfa-enroll-verify').hidden=true;
@@ -299,10 +299,10 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     field.autocomplete=recovery?'off':'one-time-code';
   };
   el('challenge').onsubmit=async e=>{e.preventDefault();try{const data=await api('challenge',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});csrf=data.csrf_token;e.target.reset();el('challenge').hidden=true;await load()}catch(e){status(e.message)}};
-  el('link-account').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const values=Object.fromEntries(new FormData(e.target));const result=await api('links',{method:'POST',body:JSON.stringify({action:'begin',...values})});linkIntent=result.intent;e.target.reset();el('link-confirm').reset();el('link-confirm').querySelector('button').disabled=false;el('link-confirm').hidden=false;el('link-confirm').elements.code.required=result.challenge_required;status(result.challenge_required?'İkincil hesap için MFA gerekli':'İkincil sahiplik doğrulandı; bağlantıyı tamamlayın')}catch(err){status(err.message)}finally{b.disabled=false}};
-  el('link-confirm').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const code=new FormData(e.target).get('code');await api('links',{method:'POST',body:JSON.stringify({action:'complete',intent:linkIntent,...(code?{code}:{})})});linkIntent='';e.target.reset();e.target.hidden=true;await links();status('Hesap bağlantısı tamamlandı')}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
+  if(el('link-account'))el('link-account').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const values=Object.fromEntries(new FormData(e.target));const result=await api('links',{method:'POST',body:JSON.stringify({action:'begin',...values})});linkIntent=result.intent;e.target.reset();el('link-confirm').reset();el('link-confirm').querySelector('button').disabled=false;el('link-confirm').hidden=false;el('link-confirm').elements.code.required=result.challenge_required;status(result.challenge_required?'İkincil hesap için MFA gerekli':'İkincil sahiplik doğrulandı; bağlantıyı tamamlayın')}catch(err){status(err.message)}finally{b.disabled=false}};
+  if(el('link-confirm'))el('link-confirm').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const code=new FormData(e.target).get('code');await api('links',{method:'POST',body:JSON.stringify({action:'complete',intent:linkIntent,...(code?{code}:{})})});linkIntent='';e.target.reset();e.target.hidden=true;await links();status('Hesap bağlantısı tamamlandı')}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
   if(el('provision'))el('provision').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button'),v=new FormData(e.target);b.disabled=true;try{const result=await api('/platform',{method:'POST',body:JSON.stringify({name:v.get('name'),initial_owners:[{actor_type:v.get('type1'),actor_id:v.get('owner1')},{actor_type:v.get('type2'),actor_id:v.get('owner2')}]})});el('provision-result').textContent=JSON.stringify(result,null,2);status('Kuruluş oluşturuldu');e.target.reset()}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
-  el('seller').onsubmit=async e=>{
+  if(el('seller'))el('seller').onsubmit=async e=>{
     e.preventDefault();
     const org=currentOrg,request=organizationRequest;
     const seller=String(new FormData(e.target).get('seller')||'');
@@ -324,16 +324,16 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       status(error.message);
     }
   };
-  el('customer').onclick=async()=>{try{const result=await api('contexts?type=customer');el('actor-result').textContent=JSON.stringify(result,null,2);status('Müşteri bağlamı doğrulandı')}catch(e){el('actor-result').textContent='';status(e.message)}};
-  el('mfa-recovery').onclick=async()=>{
+  if(el('customer'))el('customer').onclick=async()=>{try{const result=await api('contexts?type=customer');el('actor-result').textContent=JSON.stringify(result,null,2);status('Müşteri bağlamı doğrulandı')}catch(e){el('actor-result').textContent='';status(e.message)}};
+  if(el('mfa-recovery'))el('mfa-recovery').onclick=async()=>{
     if(!confirm('Yeni kodlar önceki kurtarma kodlarını geçersiz kılar. Devam edilsin mi?'))return;
     const button=el('mfa-recovery');button.disabled=true;clearMfaCodes();
     try{const data=await api('mfa/manage',{method:'POST',body:JSON.stringify({action:'recovery_codes'})});recoveryCodes=data.recovery_codes;el('mfa-codes').hidden=false;status('Kurtarma kodları oluşturuldu; yalnız bu ekranda gösterilebilir.');}
     catch(error){status(error.message);if(!error.uncertain)button.disabled=false}
   };
-  el('mfa-codes-reveal').onclick=()=>{el('mfa-codes-value').textContent=recoveryCodes.join('\\n');el('mfa-codes-value').hidden=false};
-  el('mfa-codes-clear').onclick=()=>clearMfaCodes();
-  el('mfa-disable').onsubmit=async event=>{
+  if(el('mfa-codes-reveal'))el('mfa-codes-reveal').onclick=()=>{el('mfa-codes-value').textContent=recoveryCodes.join('\\n');el('mfa-codes-value').hidden=false};
+  if(el('mfa-codes-clear'))el('mfa-codes-clear').onclick=()=>clearMfaCodes();
+  if(el('mfa-disable'))el('mfa-disable').onsubmit=async event=>{
     event.preventDefault();if(!confirm('Native faktör kaldırılacak ve tüm oturumlar kapanacak. Devam edilsin mi?'))return;
     const button=event.target.querySelector('button');button.disabled=true;
     try{await api('mfa/manage',{method:'POST',body:JSON.stringify({action:'disable',...Object.fromEntries(new FormData(event.target))})});event.target.reset();clearMfaCodes();await load();status('Native faktör kaldırıldı; yeniden giriş yapın.');}

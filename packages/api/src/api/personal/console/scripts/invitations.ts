@@ -32,9 +32,9 @@ export const scriptInvitations: string = `  async function links(){
     }
   }
   function clearPendingInvitations(){
-    el('pending-invitations-panel').hidden=true;
-    el('pending-invitations').replaceChildren();
-    el('pending-invitations-status').textContent='';
+    if(el('pending-invitations-panel'))el('pending-invitations-panel').hidden=true;
+    if(el('pending-invitations'))el('pending-invitations').replaceChildren();
+    if(el('pending-invitations-status'))el('pending-invitations-status').textContent='';
   }
   async function pendingInvitations(org,request){
     if(request!==organizationRequest||currentOrg!==org)return;
