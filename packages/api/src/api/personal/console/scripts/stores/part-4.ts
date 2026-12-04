@@ -76,7 +76,7 @@ export const scriptStoresPart4: string = `    ownerPausePending=false;ownerPause
       void refreshPlatformClosingOwner(currentOrg,organizationRequest);
     }
   };
-  el('store-owner-pause-refresh').onclick=()=>{
+  if(el('store-owner-pause-refresh'))el('store-owner-pause-refresh').onclick=()=>{
     if(currentOrg){
       void refreshOwnerPause(currentOrg,organizationRequest);
       void refreshOwnerClosing(currentOrg,organizationRequest);
@@ -276,10 +276,10 @@ export const scriptStoresPart4: string = `    ownerPausePending=false;ownerPause
     const ack=ownerClosingForm.elements.namedItem('consequences_acknowledged');
     if(ack)ack.onchange=ownerClosingButtons;
   }
-  el('store-owner-closing-refresh').onclick=()=>{
+  if(el('store-owner-closing-refresh'))el('store-owner-closing-refresh').onclick=()=>{
     if(currentOrg)void refreshOwnerClosing(currentOrg,organizationRequest);
   };
-  ownerClosingForm.onsubmit=async event=>{
+  if(ownerClosingForm)ownerClosingForm.onsubmit=async event=>{
     event.preventDefault();
     const action=event.submitter?.value,org=currentOrg,request=organizationRequest;
     const epoch=viewEpoch,choice=el('store-owner-pause-form').elements.namedItem('seller_id');

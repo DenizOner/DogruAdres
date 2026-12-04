@@ -13,6 +13,7 @@ export const scriptStoresPart1: string = `  function clearProductPermissions(){
     }
   }
   function clearOrganizationStores(){
+    if(!el('org-stores-panel'))return;
     clearStoreRename();
     clearStoreBlock();
     clearProductPermissions();

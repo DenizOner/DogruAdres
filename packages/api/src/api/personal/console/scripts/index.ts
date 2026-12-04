@@ -54,6 +54,7 @@ export const platformConsoleScripts: string = [
   scriptNotifications,
   scriptInvitations,
   scriptLaunchers,
+  scriptStores,
   scriptPlatform,
   scriptPlatformExtras,
   scriptMfa,
