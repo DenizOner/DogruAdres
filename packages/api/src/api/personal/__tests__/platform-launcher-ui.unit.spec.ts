@@ -1,6 +1,7 @@
 import { GET } from "../../platform/route"
 import { enabled } from "../security"
 import { scriptLaunchers } from "../console/scripts/launchers"
+import { platformConsoleHtml } from "../console/html"
 import { runInNewContext } from "node:vm"
 
 jest.mock("../security", () => ({
@@ -31,10 +32,11 @@ describe("Platform admin launcher frontdoor UI contract", () => {
     await GET(htmlReq, res)
     const html = String(res.send.mock.calls[0]?.[0] ?? "")
 
-    // Test the rendered markup, not script strings or incidental CSS classes.
-    // The design refresh added attributes without changing the semantic contract.
-    const markup = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
-      .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    // The production renderer composes this exact HTML fragment between its
+    // style and script blocks. Check that it is actually in the HTTP response;
+    // inspect its structure directly instead of attempting HTML sanitization.
+    const markup = platformConsoleHtml
+    expect(html).toContain('\n  </style>\n'+markup+'\n  <script nonce="')
     const sections: string[] = []
     let panel = ""
     let panelOffset = -1
@@ -109,7 +111,7 @@ describe("Platform admin launcher frontdoor UI contract", () => {
     expect(html).toContain("function validPlatformLauncherResponse(data)")
     expect(html).toContain("async function loadPlatformLauncher()")
     expect(html).toContain("async function savePlatformLauncher(apps,collapsed,notice)")
-    expect(html).toContain("function renderPlatformLauncher()")
+    expect(html).toContain("function renderPlatformLauncher(restore=null)")
 
     expect(html).toContain("void loadPlatformLauncher()")
     expect(html).toContain("clearPlatformLauncher()")
@@ -186,5 +188,78 @@ describe("Platform launcher write ownership and readback (VM client tests)",()=>
     const next=f.write();f.notice.textContent="new pending";settle();await old
     expect(f.notice.textContent).toBe("new pending");expect(f.client.state().pending).toBe(true)
     resolve(saved);await next;expect(f.client.state().busy).toBe(false)
+  })
+})
+
+describe("Platform launcher focus ownership through real render and save (DOM double)",()=>{
+  const ids=["organization-review","store-approvals"]
+  const initial={available_ids:ids,app_ids:ids,collapsed_ids:[],version:3}
+  function fixture(){
+    const doc:any={hidden:false,activeElement:null}
+    const make=(tag:string):any=>{
+      const n:any={tag,dataset:{},children:[],parent:null,disabled:false,hidden:false,
+        textContent:"",setAttribute:jest.fn(),classList:{toggle:jest.fn()},
+        append(...children:any[]){for(const c of children){c.parent=n;n.children.push(c)}},
+        contains(c:any):boolean{return c===n||n.children.some((x:any)=>x.contains(c))},
+        replaceChildren(){if(n.contains(doc.activeElement))doc.activeElement=body;n.children=[]},
+        closest(){return n.tag==="li"?n:n.parent?.closest()??null},
+        querySelectorAll(tag:string):any[]{return n.children.flatMap((c:any)=>[...(c.tag===tag?[c]:[]),...c.querySelectorAll(tag)])},
+        focus(){if(!n.disabled&&!n.hidden)doc.activeElement=n}
+      };return n
+    }
+    const body=make("body"),reset=make("button"),panel=make("section"),workspace=make("section")
+    const notice=make("p"),list=make("ol"),other=make("button"),publicStatus=make("p")
+    panel.append(notice,list,reset);workspace.append(panel,other);body.append(workspace,publicStatus)
+    doc.activeElement=body;doc.createElement=make;doc.getElementById=()=>null
+    const api=jest.fn().mockResolvedValueOnce(initial)
+    const ctx:any={viewEpoch:1,currentPersonId:"person_A",document:doc,
+      el:(id:string)=>({"platform-launcher-panel":panel,"platform-launcher-list":list,
+        "platform-launcher-reset":reset,"platform-launcher-status":notice,workspace,status:publicStatus} as Record<string,unknown>)[id],
+      api,status:(text:string)=>{publicStatus.textContent=text}}
+    const start=scriptLaunchers.indexOf("  // Platform admin launcher:")
+    expect(start).toBeGreaterThanOrEqual(0)
+    const client=runInNewContext(scriptLaunchers.slice(start)+
+      ";({load:loadPlatformLauncher,clear:clearPlatformLauncher,save:savePlatformLauncher})",ctx)
+    const control=(id:string,action:string)=>list.children.find((c:any)=>c.dataset.platformApp===id)
+      .querySelectorAll("button").find((c:any)=>c.dataset.platformAction===action)
+    return {doc,api,ctx,client,control,reset,notice,list,other,publicStatus,panel}
+  }
+  it.each(["toggle","down","reset"])("restores %s focus after a valid write with real render",async action=>{
+    const f=fixture();await f.client.load()
+    const original=action==="reset"?f.reset:f.control(ids[0],action)
+    original.focus()
+    let resolve!: (v:unknown)=>void
+    f.api.mockImplementationOnce(()=>new Promise(r=>{resolve=r}))
+    const apps=action==="down"?[...ids].reverse():ids
+    const collapsed=action==="toggle"?[ids[0]]:[]
+    const pending=f.client.save(apps,collapsed,"saved")
+    expect(f.doc.activeElement).toBe(f.notice)
+    expect(f.reset.disabled).toBe(true)
+    expect(f.list.querySelectorAll("button").every((b:any)=>b.disabled)).toBe(true)
+    await f.client.save(apps,collapsed,"repeat");expect(f.api).toHaveBeenCalledTimes(2)
+    resolve({...initial,app_ids:apps,collapsed_ids:collapsed,version:4});await pending
+    // After moving to the bottom, Down is unavailable: use the same card's toggle.
+    expect(f.doc.activeElement).toBe(action==="reset"?f.reset:f.control(ids[0],"toggle"))
+    expect(f.notice.textContent).toBe("saved")
+  })
+  it.each(["uncertain","conflict","denied","definite"])("safe accessible focus on %s",async kind=>{
+    const f=fixture();await f.client.load();f.control(ids[0],"toggle").focus()
+    f.api.mockRejectedValueOnce(Object.assign(Error("fault"),kind==="uncertain"?{uncertain:true}:
+      {httpStatus:kind==="conflict"?409:kind==="denied"?403:400}))
+    await f.client.save(ids,[ids[0]],"saved")
+    expect(f.doc.activeElement).toBe(kind==="denied"?f.publicStatus:kind==="definite"?f.control(ids[0],"toggle"):f.notice)
+    expect(f.reset.disabled).toBe(kind!=="definite")
+  })
+  it.each(["move elsewhere","new Person"])("does not steal focus after %s",async mode=>{
+    const f=fixture();await f.client.load();f.control(ids[0],"toggle").focus()
+    let resolve!: (v:unknown)=>void
+    f.api.mockImplementationOnce(()=>new Promise(r=>{resolve=r}))
+    const pending=f.client.save(ids,[ids[0]],"saved")
+    if(mode==="new Person"){
+      f.client.clear();f.ctx.viewEpoch++;f.ctx.currentPersonId="person_B"
+      f.api.mockResolvedValueOnce(initial);await f.client.load()
+    }
+    f.other.focus();resolve({...initial,collapsed_ids:[ids[0]],version:4});await pending
+    expect(f.doc.activeElement).toBe(f.other)
   })
 })

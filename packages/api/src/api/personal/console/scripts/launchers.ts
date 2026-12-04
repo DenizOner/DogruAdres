@@ -384,6 +384,20 @@ export const scriptLaunchers: string = `  let companyMove=null;
       if(el('platform-launcher-list'))el('platform-launcher-list').replaceChildren();
     }
   }
+  function platformLauncherFocus(){
+    const active=document.activeElement;
+    if(!active)return null;
+    if(active===el('platform-launcher-reset'))return {reset:true};
+    const card=typeof active.closest==='function'?active.closest('#platform-launcher-list > li'):null;
+    return card&&active.dataset?.platformAction?
+      {app:card.dataset.platformApp,action:active.dataset.platformAction}:null;
+  }
+  function focusPlatformLauncherNotice(){
+    const message=el('platform-launcher-status');
+    if(message&&typeof message.focus==='function'){
+      message.setAttribute('tabindex','-1');message.focus();
+    }
+  }
   async function savePlatformLauncher(apps,collapsed,notice){
     const current=platformLauncherData;
     const epoch=viewEpoch,person=currentPersonId,seq=platformLauncherRequest;
@@ -392,7 +406,12 @@ export const scriptLaunchers: string = `  let companyMove=null;
     const ownsView=()=>seq===platformLauncherRequest&&epoch===viewEpoch&&
       person===currentPersonId&&!document.hidden&&!el('workspace').hidden&&
       !el('platform-launcher-panel').hidden;
+    // Hold focus on the persistent live status before disabling/removing its
+    // original control. Restore only if the user has not moved focus elsewhere.
+    const focus=platformLauncherFocus(),message=el('platform-launcher-status');
     platformLauncherBusy=true;platformLauncherPending=true;
+    message.textContent='Düzen kaydediliyor…';
+    if(focus)focusPlatformLauncherNotice();
     el('platform-launcher-reset').disabled=true;renderPlatformLauncher();
     let needsRead=false;
     try{
@@ -412,7 +431,13 @@ export const scriptLaunchers: string = `  let companyMove=null;
     }catch(error){
       if(!ownsView())return;
       if(error.httpStatus===401||error.httpStatus===403){
-        clearPlatformLauncher();status('Platform düzenine erişim yeniden doğrulanmalı.');return;
+        const ownedFocus=!!focus&&document.activeElement===message;
+        clearPlatformLauncher();status('Platform düzenine erişim yeniden doğrulanmalı.');
+        const publicStatus=el('status');
+        if(ownedFocus&&publicStatus&&typeof publicStatus.focus==='function'){
+          publicStatus.setAttribute('tabindex','-1');publicStatus.focus();
+        }
+        return;
       }
       needsRead=error.uncertain===true||error.httpStatus===409;
       el('platform-launcher-status').textContent=error.uncertain
@@ -421,17 +446,16 @@ export const scriptLaunchers: string = `  let companyMove=null;
         :'Düzen kaydedilemedi: '+error.message;
     }finally{
       if(ownsView()){
-        platformLauncherPending=false;platformLauncherBusy=needsRead;renderPlatformLauncher();
+        platformLauncherPending=false;platformLauncherBusy=needsRead;
+        const restore=focus&&document.activeElement===message?focus:null;
+        renderPlatformLauncher(needsRead?null:restore);
       }
     }
   }
-  function renderPlatformLauncher(){
+  function renderPlatformLauncher(restore=null){
     const list=el('platform-launcher-list');
-    const active=document.activeElement;
-    const oldCard=active&&typeof active.closest==='function'?
-      active.closest('#platform-launcher-list > li'):null;
-    const focusApp=oldCard&&oldCard.dataset.platformApp;
-    const focusAction=active&&active.dataset&&active.dataset.platformAction;
+    const focus=restore||platformLauncherFocus();
+    const focusApp=focus?.app,focusAction=focus?.action;
     list.replaceChildren();
     const data=platformLauncherData;
     if(!data)return;
@@ -535,6 +559,9 @@ export const scriptLaunchers: string = `  let companyMove=null;
         button.dataset.platformAction==='toggle' && !button.disabled);
       const target=intended||fallback;
       if(target&&typeof target.focus==='function')target.focus();
+      else if(restore)focusPlatformLauncherNotice();
+    }else if(focus?.reset&&!platformLauncherBusy){
+      el('platform-launcher-reset').focus();
     }
   }
   if(el('platform-launcher-reset'))el('platform-launcher-reset').onclick=()=>{
