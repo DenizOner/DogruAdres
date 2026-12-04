@@ -3,6 +3,9 @@ import {GET as orgGET} from "../../organization/route"
 import {GET as platformGET} from "../../platform/route"
 import {enabled} from "../security"
 import {trustedInlineScripts} from "./trusted-inline-scripts"
+import {createContext,runInContext} from "node:vm"
+import {renderPersonalConsole,renderOrganizationConsole,renderPlatformConsole} from "../console-view"
+import {personalConsoleHtml,organizationConsoleHtml,platformConsoleHtml} from "../console/html"
 // This fixture is exercised via the existing Foundation Jest entry point.
 import "./platform-closing-mail-stale.unit.spec"
 jest.mock("../security",()=>({access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(()=>true),sessionToken:jest.fn()}))
@@ -88,4 +91,67 @@ describe('MFA settings shell contract (not browser acceptance)',()=>{
    expect(html).toContain("fetch('/personal/session?action=lock'");
  })
 
+})
+
+// Unlike the older scenario harness, this fixture never invents a DOM node
+// for an ID absent from the actual rendered shell. It exercises shipped
+// initialization and concealment, not a browser or backend authorization.
+describe('split workspace shell startup (script regression only)',()=>{
+  const cases=[
+    {path:'/personal',html:personalConsoleHtml,render:renderPersonalConsole,handlers:['mfa-person','link-account','notif-pref-save'],absent:['smtp-form','invite-member','store-approval-refresh','organization-review-refresh']},
+    {path:'/organization',html:organizationConsoleHtml,render:renderOrganizationConsole,handlers:['invite-member','seller','store-platform-appeal-form'],absent:['mfa-person','link-account','smtp-form','store-approval-refresh']},
+    {path:'/platform',html:platformConsoleHtml,render:renderPlatformConsole,handlers:['smtp-form','store-approval-refresh','organization-review-refresh'],absent:['mfa-person','link-account','invite-member','store-platform-appeal-form']},
+  ]
+  const makeNode=()=>{
+    const fields=new Map<string,any>()
+    const field=(name:string)=>{
+      if(!fields.has(name))fields.set(name,{value:'',checked:false,disabled:false,options:[]})
+      return fields.get(name)
+    }
+    const button={disabled:false,hidden:false,focus(){}}
+    return {
+      hidden:false,disabled:false,value:'',textContent:'',children:[] as any[],dataset:{},style:{},
+      elements:new Proxy({namedItem:field},{get:(target:any,key:string)=>key in target?target[key]:field(key)}),
+      setAttribute(){},removeAttribute(){},getAttribute(){return null},focus(){},
+      replaceChildren(){this.children=[];this.textContent=''},append(...items:any[]){this.children.push(...items)},
+      prepend(...items:any[]){this.children.unshift(...items)},reset(){},
+      querySelectorAll(){return []},querySelector(){return button},
+    }
+  }
+  for(const item of cases){
+    it('initializes, rejects anonymous access, binds scoped controls and conceals '+item.path,async()=>{
+      const nodes=new Map<string,ReturnType<typeof makeNode>>()
+      for(const match of item.html.matchAll(/<[a-z][a-z0-9-]*\b[^>]*\sid="([^"]+)"[^>]*>/gi)){
+        const node=makeNode();node.hidden=/\shidden(?:\s|>)/.test(match[0]);nodes.set(match[1],node)
+      }
+      const el=(id:string)=>nodes.get(id)??null
+      const requests:{path:string,method:string}[]=[]
+      const listeners=new Map<string,Function>()
+      const context=createContext({
+        document:{hidden:false,cookie:'',getElementById:el,createElement:makeNode,addEventListener:(n:string,f:Function)=>listeners.set(n,f)},
+        window:{addEventListener:(n:string,f:Function)=>listeners.set(n,f)},
+        location:new URL('https://app.example.invalid'+item.path),URL,URLSearchParams,
+        history:{replaceState(){}},setInterval:()=>1,setTimeout:()=>1,clearTimeout(){},
+        fetch:async(path:string,options:any)=>{
+          requests.push({path,method:options?.method??'GET'})
+          return {ok:false,status:403,json:async()=>({message:'Denied fixture'})}
+        },
+      })
+      for(const script of trustedInlineScripts(item.render('test-nonce')))await runInContext(script,context)
+      expect(requests.some(x=>x.path==='/personal/session')).toBe(true)
+      expect(requests.every(x=>x.method==='GET')).toBe(true)
+      expect(el('login')?.hidden).toBe(false)
+      expect(el('workspace')?.hidden).toBe(true)
+      for(const id of item.handlers){
+        const node=el(id) as any
+        expect(node).not.toBeNull()
+        expect(typeof (node.onsubmit??node.onclick)).toBe('function')
+      }
+      for(const id of item.absent)expect(el(id)).toBeNull()
+      runInContext("csrf='synthetic';currentPersonId='synthetic';recoveryCodes=['synthetic'];el('workspace').hidden=false",context)
+      expect(()=>listeners.get('pagehide')!()).not.toThrow()
+      expect(runInContext("csrf===''&&currentPersonId===''&&recoveryCodes.length===0",context)).toBe(true)
+      expect(el('workspace')?.hidden).toBe(true)
+    })
+  }
 })
