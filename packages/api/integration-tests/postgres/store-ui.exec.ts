@@ -3533,7 +3533,7 @@ export default async function({container}:any){
     // A background tab deliberately conceals private Buyer content.
     // Re-enter the real HTTPS page with the authorized Organization.
     await reviewer.send("Page.bringToFront")
-    const buyerPersonalUrl=reviewer.origin+"/personal?organization="+
+    const buyerPersonalUrl=reviewer.origin+"/organization?organization="+
       encodeURIComponent(organizations[1].id)
     await reviewer.send("Page.navigate",{url:buyerPersonalUrl})
     await reviewer.wait("document.visibilityState==='visible'&&"+
