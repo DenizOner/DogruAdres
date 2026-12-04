@@ -136,7 +136,7 @@ export async function verifyCustomerUnlinkRace({reviewer,q,person,host,crt,priva
       assert.deepEqual(outcome.body,{message:"Access denied"})
       assert.equal(await reviewer.eval("document.getElementById('person').textContent"),"Person: "+person)
       assert.equal(await reviewer.eval("!document.getElementById('workspace').hidden"),true)
-      process.stdout.write("PASS B22 Chrome: real secondary Customer unlink control, authorized POST and refreshed GET, PG16 revocation and retired credential, stale native GET denied\n")
+      process.stdout.write("\nPASS B22 Chrome: real secondary Customer unlink control, authorized POST and refreshed GET, PG16 revocation and retired credential, stale native GET denied\n")
       process.stdout.write("PASS F-02 actual native Customer GET held: supported unlink committed PG16; stale public context denied and credentials retired\n")
     }finally{
       if(!gateReleased)releaseNative()

@@ -284,9 +284,9 @@ export default async function({container}:any){
     assert.equal(preparing,false)
     assert.equal(process.env.DOGRUADRES_B22_PG_LOCK_TEST,"true")
     assert.match(secondaryCartId,/^cart_[A-Za-z0-9_-]+$/)
-    process.stdout.write("B22_SECONDARY_SCOPE_READY\\n")
+    process.stdout.write("B22_SECONDARY_SCOPE_READY\n")
     const locking=container.resolve("locking")
-    process.stdout.write("B22_SECONDARY_PROVIDER_READY\\n")
+    process.stdout.write("B22_SECONDARY_PROVIDER_READY\n")
     let acquired=false
     try{
       await locking.acquire(secondaryCartId)
@@ -601,7 +601,7 @@ export default async function({container}:any){
     assert.equal(Number((await q(
       "select count(*)::int n from da_audit_event where actor_person_id=$1 and action='person.mobile_updated'",
       [A.person]))[0].n),mobileAuditBefore+1)
-    process.stdout.write("PASS B22 Chrome: M0 canonical Person private mobile GET, real UI save and PG16 readback, audit/outbox privacy, foreign query400, CSRF403, stale409, no duplicate mutation\\n")
+    process.stdout.write("PASS B22 Chrome: M0 canonical Person private mobile GET, real UI save and PG16 readback, audit/outbox privacy, foreign query400, CSRF403, stale409, no duplicate mutation\n")
 
     // Real PG16 row-lock ordering: pause the Person row while a profile POST
     // and an independent internal enrollment-session creation contend.
@@ -660,7 +660,7 @@ export default async function({container}:any){
       await foundation.closePersonalSession(createdResult.value.token,false)
       assert.deepEqual(await q("select mobile_phone,mobile_version from da_person where id=$1",[A.person]),
         [{mobile_phone:personalPhone,mobile_version:1}])
-      process.stdout.write("PASS B22 PG16: concurrent Person session creation and mobile POST obey Person-first lock; one no-op write, no deadlock\\n")
+      process.stdout.write("PASS B22 PG16: concurrent Person session creation and mobile POST obey Person-first lock; one no-op write, no deadlock\n")
     }finally {
       if(mobileProbeHeld)await mobileProbe.query("ROLLBACK")
       if(mobileBarrierHeld)await mobileBarrier.query("ROLLBACK")
@@ -744,7 +744,7 @@ export default async function({container}:any){
     assert.equal((await get(selected(organizations[0].id))).status,403)
     assert.equal((await q("select count(*)::int n from da_verified_actor_binding where person_id=$1",[A.person]))[0].n,0)
     await notificationSettingsJourney(browser,"/organization",A.person)
-    process.stdout.write("PASS B22 Chrome: Organization notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus\n")
+    process.stdout.write("\nPASS B22 Chrome: Organization notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus\n")
     // Exercise supported real secondary password and native TOTP in the personal document.
     await browser.openWorkspace("/personal")
     await browser.input("#link-account input[name=email]",memberEmail)
@@ -1107,7 +1107,7 @@ export default async function({container}:any){
     await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.openWorkspace("/platform")
     await notificationSettingsJourney(reviewer,"/platform",B.person)
-    process.stdout.write("PASS B22 Chrome: Platform notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus\n")
+    process.stdout.write("\nPASS B22 Chrome: Platform notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus\n")
     await reviewer.openWorkspace("/platform")
     await reviewer.click("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
@@ -2577,11 +2577,11 @@ export default async function({container}:any){
     assert.equal((await q("select count(*)::int n from da_store_application where organization_id=$1",
       [largeMemberOrg.id]))[0].n,0,"A contact-based revoke never starts native Seller submission")
     process.stdout.write(
-      "PASS B22 Chrome: same-name active Members with distinct canonical mobiles on pages 1 and 4: Owner revokes only selected page-4 member, other grant remains; exactly one revoke audit/outbox, zero Seller\\n")
+      "PASS B22 Chrome: same-name active Members with distinct canonical mobiles on pages 1 and 4: Owner revokes only selected page-4 member, other grant remains; exactly one revoke audit/outbox, zero Seller\n")
 
     await browser.select(organizations[0].name,"owner")
-    process.stdout.write("PASS B22 Chrome: two existing active grants with identical later name across page 1 and 4: no ambiguous individual revoke UI/HTTP/audit, both grants intact, zero Seller\\n")
-    process.stdout.write("PASS B22 Chrome: 101 active Members; cross-page identical no-invite names disabled, zero unauthorized grants/audit/outbox, unrelated Organization ignored; last identifiable Member grant/revoke and uncertain POST recovery, audit/outbox, foreign Person 403, invalid cursor 400, zero Seller\\n")
+    process.stdout.write("PASS B22 Chrome: two existing active grants with identical later name across page 1 and 4: no ambiguous individual revoke UI/HTTP/audit, both grants intact, zero Seller\n")
+    process.stdout.write("PASS B22 Chrome: 101 active Members; cross-page identical no-invite names disabled, zero unauthorized grants/audit/outbox, unrelated Organization ignored; last identifiable Member grant/revoke and uncertain POST recovery, audit/outbox, foreign Person 403, invalid cursor 400, zero Seller\n")
 
     // B was originally an isolated no-phone fixture. Restore a standard
     // current contact for the distinct existing Member rejoin test.
@@ -2895,7 +2895,7 @@ export default async function({container}:any){
     assert.equal((await cartService.listCarts({
       id:customerCart.id,customer_id:nativeCustomer.id
     })).length,1,"Read-only preflight must not mutate cart")
-    process.stdout.write("PASS B22 native cart ownership: real Medusa Cart belongs to verified Customer, foreign and missing carts denied, Org not attributed, no payment or checkout\\n")
+    process.stdout.write("PASS B22 native cart ownership: real Medusa Cart belongs to verified Customer, foreign and missing carts denied, Org not attributed, no payment or checkout\n")
 
     // Bind this real native Customer Cart once to legal Organization Alpha.
     // This is a Foundation audit transaction, NOT native cart metadata.
@@ -3031,7 +3031,7 @@ export default async function({container}:any){
       new Set([ownerStoreId,secondOwnerStoreId]),
       "Both platform-linked native approved Stores belong to Alpha only")
     assert.deepEqual((await get(selected(organizations[1].id))).body.stores,[])
-    process.stdout.write("PASS B22 second Owner Store: real application and separate platform approval, two audited Org→Store links, native pending denied then approved; no automatic permission\\n")
+    process.stdout.write("PASS B22 second Owner Store: real application and separate platform approval, two audited Org→Store links, native pending denied then approved; no automatic permission\n")
 
     // Positive REAL native multi-Store Cart, no synthetic Graph mocks:
     // Medusa published master variant, Mercur's per-Seller Offer workflow,
@@ -3591,7 +3591,7 @@ export default async function({container}:any){
     assert.equal(Number((await q(
       "select count(*)::int n from da_audit_event"))[0].n),privateReadAuditStart,
       "Native catalogue page navigation must be read-only")
-    process.stdout.write("PASS B22 Chrome: Buyer catalogue native Seller page 1 and back to 0, bounded no-count HTTP and page 5 rejected, private TRY remains scoped, PG16 audit unchanged\\n")
+    process.stdout.write("PASS B22 Chrome: Buyer catalogue native Seller page 1 and back to 0, bounded no-count HTTP and page 5 rejected, private TRY remains scoped, PG16 audit unchanged\n")
 
     // F-01: a suspended or de-approved Seller must not disclose whether
     // a Buyer Organization has an active membership. Cleanup revoke remains
@@ -4287,11 +4287,11 @@ export default async function({container}:any){
       seller_id:secondOwnerStoreId,
       reason:"B22 task-only second Store isolated from later fixture"
     }})
-    process.stdout.write("PASS B22 native Seller suspension: one Store suspends -> entire two-Store scope 403, native reopen -> 200; no checkout\\n")
-    process.stdout.write("PASS B22 real two-Store Offer Cart: native Mercur Offers and Medusa addToCartWorkflow persist 2 separate Seller links; Chrome read-only scope counts 2 with both Store origin links verified and checkout closed\\n")
+    process.stdout.write("PASS B22 native Seller suspension: one Store suspends -> entire two-Store scope 403, native reopen -> 200; no checkout\n")
+    process.stdout.write("PASS B22 real two-Store Offer Cart: native Mercur Offers and Medusa addToCartWorkflow persist 2 separate Seller links; Chrome read-only scope counts 2 with both Store origin links verified and checkout closed\n")
 
 
-    process.stdout.write("PASS B22 audited Buyer Organization Cart attribution: real Chrome POST + Foundation PG16 audit/outbox, exact replay, foreign Customer/Organization denied, no Medusa cart mutation or checkout\\n")
+    process.stdout.write("PASS B22 audited Buyer Organization Cart attribution: real Chrome POST + Foundation PG16 audit/outbox, exact replay, foreign Customer/Organization denied, no Medusa cart mutation or checkout\n")
 
     const wrongCustomerOrg=await reviewer.eval(`(async()=>{
       const r=await fetch(${JSON.stringify(customerContext(sellerGamma.id))})
@@ -4318,11 +4318,11 @@ export default async function({container}:any){
     }
     await reviewer.click('#buyer-customer-check')
     await reviewer.wait("document.getElementById('buyer-customer-status').textContent.includes('Kuruluş izni ve mevcut müşteri bağınız doğrulandı')")
-    process.stdout.write("PASS B22 linked Customer profile reload and buyer Organization privacy-safe UI check\\n")
+    process.stdout.write("PASS B22 linked Customer profile reload and buyer Organization privacy-safe UI check\n")
     assert.equal((await q(`select count(*)::int n from da_verified_actor_binding
       where person_id=$1 and actor_type='customer' and revoked_at is null`,
       [B.person]))[0].n,1)
-    process.stdout.write("PASS B22 Chrome: native Customer dual-proof, Alpha Member grant and independent Beta Owner eligibility; forged Customer 400, immutable Buyer attribution\\n")
+    process.stdout.write("PASS B22 Chrome: native Customer dual-proof, Alpha Member grant and independent Beta Owner eligibility; forged Customer 400, immutable Buyer attribution\n")
     // B is Alpha Member with a scoped explicit grant and independently Beta
     // protected Owner. Both may be eligible; an attributed Cart cannot switch.
     const verifiedBuyer=await reviewer.eval(`(async()=>{
@@ -4710,7 +4710,7 @@ export default async function({container}:any){
     assert.equal(afterDenied.items?.length,2)
     assert.equal((await readNativeCart(betaScopeUrl)).status,200,
       "A denied native checkout must not damage valid read-only Buyer scope")
-    process.stdout.write("PASS B22 Mercur native split-order POST ingress: real Buyer/Owner/forged Bearer 401, zero OrderGroups, unchanged two-item Cart; no payment or checkout writer\\n")
+    process.stdout.write("PASS B22 Mercur native split-order POST ingress: real Buyer/Owner/forged Bearer 401, zero OrderGroups, unchanged two-item Cart; no payment or checkout writer\n")
 
     // Mercur 2.3.7 processPaymentWorkflow can capture BEFORE the split-order
     // validate hook. Verify the active native HTTP callback boundary itself
@@ -4833,7 +4833,7 @@ export default async function({container}:any){
     assert.equal((await q(`select organization_id from
       da_buyer_cart_attribution where cart_id=$1`,
       [betaTwoSellerCart.id]))[0].organization_id,organizations[1].id)
-    process.stdout.write("PASS B22 Alpha/Gamma separate legal Seller Organizations and Beta legal Buyer: two native Offers/Cart, two platform-approved Owner-origin links, wrong issuer 403, each Store block denies full scope, cross-Buyer isolation, independent unblock and audit history, checkout closed\\n")
+    process.stdout.write("PASS B22 Alpha/Gamma separate legal Seller Organizations and Beta legal Buyer: two native Offers/Cart, two platform-approved Owner-origin links, wrong issuer 403, each Store block denies full scope, cross-Buyer isolation, independent unblock and audit history, checkout closed\n")
     // Prepare a real, fully authorized Beta cart against Gamma while Beta buyer.purchase is still active.
     // The same cart will be completed only after the subsequent real Owner revocation.
     const hookProbeSku="B22-HOOK-REVOKED-GRANT-"+rand
@@ -5019,7 +5019,7 @@ export default async function({container}:any){
     assert.equal(zeroAttribution.length,1)
     assert.equal(zeroAttribution[0].organization_id,organizations[1].id)
     assert.equal(zeroAttribution[0].customer_id,nativeCustomer.id)
-    process.stdout.write("PASS B22 Chrome: authorized zero-value native Mercur split-order persisted one OrderGroup/Order and completed Cart with immutable Beta attribution; no payment or visitor checkout\\n")
+    process.stdout.write("PASS B22 Chrome: authorized zero-value native Mercur split-order persisted one OrderGroup/Order and completed Cart with immutable Beta attribution; no payment or visitor checkout\n")
 
     // Reuse this one already completed, attributed zero-amount OrderGroup.
     // New historical-reader acceptance performs only HTTPS GET and real
@@ -5854,12 +5854,12 @@ export default async function({container}:any){
     await reviewer.wait("document.getElementById('buyer-context-panel').hidden===true")
     await browser.send("Page.bringToFront")
     await browser.wait("document.visibilityState==='visible'")
-    process.stdout.write("PASS B22 Chrome: explicit buyer.purchase remains mandatory for Alpha Member; cross-Organization, forged actor and revoked Member denied; protected Owner independent\\n")
+    process.stdout.write("PASS B22 Chrome: explicit buyer.purchase remains mandatory for Alpha Member; cross-Organization, forged actor and revoked Member denied; protected Owner independent\n")
 
     assert.equal((await q(`select count(*)::int n from da_organization_buyer_permission
       where person_id=$1 and organization_id=$2 and revoked_at is null`,
       [B.person,organizations[0].id]))[0].n,0)
-    process.stdout.write("PASS B22 Chrome: Owner grants and revokes Alpha Member buyer.purchase with real audit/outbox, idempotent replay; independent protected Owner authority creates no self-grant\\n")
+    process.stdout.write("PASS B22 Chrome: Owner grants and revokes Alpha Member buyer.purchase with real audit/outbox, idempotent replay; independent protected Owner authority creates no self-grant\n")
     await verifyCustomerUnlinkRace({reviewer,q,person:B.person,host,crt,
       privateOrigin:topology.privateOrigin,publishableToken:b22PublishableKey.token})
 
@@ -6670,7 +6670,7 @@ export default async function({container}:any){
     assert.equal((await q("select status from da_product_draft_request where id=$1",[absentKey]))[0].status,"reserved")
     assert.equal((await q("select count(*)::int n from product where id=$1",
       ["prod_"+absentKey.slice(5)]))[0].n,0)
-    process.stdout.write("PASS B22 native reconciliation confirmed: real Mercur draft already committed, Foundation reserved, authenticated Chrome repair with canonical audit/outbox and zero duplicate products; absent native record stays reserved\\n")
+    process.stdout.write("PASS B22 native reconciliation confirmed: real Mercur draft already committed, Foundation reserved, authenticated Chrome repair with canonical audit/outbox and zero duplicate products; absent native record stays reserved\n")
     assert.equal((await draftPost({...productRequest,title:draftTitle+" changed"})).status,403)
     assert.equal((await draftPost({...productRequest,organization_id:organizations[1].id})).status,403)
     assert.equal((await q("select count(*)::int n from product where title=$1",[draftTitle]))[0].n,1)
@@ -6696,7 +6696,7 @@ export default async function({container}:any){
       encodeURIComponent(organizations[0].id)+'&seller_id='+
       encodeURIComponent(ownerStoreId)+'&request_id='+encodeURIComponent(requestId))).status,200)
     assert.equal((await q("select count(*)::int n from product where title=$1",[draftTitle]))[0].n,1)
-    process.stdout.write("PASS B22 Chrome: protected Owner native draft without self grant, PG16 product_seller/audit/outbox, exact replay no duplicate, conflicting key/foreign Member denied\\n")
+    process.stdout.write("PASS B22 Chrome: protected Owner native draft without self grant, PG16 product_seller/audit/outbox, exact replay no duplicate, conflicting key/foreign Member denied\n")
 
     // B22 PG16 negative race: the native INSERT is held while a current
     // protected Owner revokes a different ordinary Member's products.edit.
@@ -7451,7 +7451,7 @@ export default async function({container}:any){
       assert.equal(lock.lock_status,200,"Real same-origin CSRF-protected lock must succeed")
       await browser.send("Page.reload",{ignoreCache:true})
       await browser.wait("document.getElementById('login').hidden===false && document.getElementById('workspace').hidden===true && document.getElementById('org-stores-panel').hidden===true && document.getElementById('org-stores').children.length===0")
-      process.stdout.write("PASS B22 Chrome: observer concealed stale Organization UI; same session explicitly locked over CSRF-protected HTTP and fresh Chrome reload\\n")
+      process.stdout.write("PASS B22 Chrome: observer concealed stale Organization UI; same session explicitly locked over CSRF-protected HTTP and fresh Chrome reload\n")
     }
     // The cookie is no longer set in Chrome. Probe the OLD exact opaque
     // credential explicitly over task-owned HTTPS to rule out UI-only hiding.
@@ -10262,7 +10262,7 @@ export default async function({container}:any){
         await signupChrome.wait("document.getElementById('organization-draft-status').textContent.includes('Başvuru platform incelemesine başarıyla gönderildi')")
         assert.deepEqual(await q('select status,version from da_organization_application where id=$1',[documentedReviewId]),
           [{status:'submitted',version:4}])
-        process.stdout.write("PASS B22 Chrome/HTTP/PG16: details-only edit preserves scanned document, submit UI and one private revision\\n")
+        process.stdout.write("PASS B22 Chrome/HTTP/PG16: details-only edit preserves scanned document, submit UI and one private revision\n")
         const firstReviewPage=await reviewChrome.eval(`(async()=>{
           const r=await fetch('/platform/organization-applications?action=review_queue');
           const body=await r.json();
@@ -10309,7 +10309,7 @@ export default async function({container}:any){
         const previewAfterMore=await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.includes('B22 Pagination Edited Document'));const image=row?.querySelector('img');const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='İşletmeyi Onayla');return {imageVisible:!!image&&!image.hidden,approveReady:!!button&&!button.disabled&&!button.hidden};})()")
         assert.deepEqual(previewAfterMore,{imageVisible:true,approveReady:true},
           'Page-1 scanned preview and gated approval must work after appending page 2')
-        process.stdout.write("PASS B22 Chrome/HTTP/PG16: page-1 safe document preview still works after page-2 pagination\\n")
+        process.stdout.write("PASS B22 Chrome/HTTP/PG16: page-1 safe document preview still works after page-2 pagination\n")
 
         // Real authorized staff button starts review, never provisions an Org.
         // Use only an isolated task-owned application and no protected data.
@@ -10383,7 +10383,7 @@ export default async function({container}:any){
         assert.deepEqual(await q(
           "select status,version from da_organization_application where id=$1",[stagedId]),
           [{status:"withdrawn",version:3}])
-        process.stdout.write("PASS B22 Chrome/HTTP/PG16: stale staff reject HTTP409 shows visible conflict and never overwrites withdrawn application\\n")
+        process.stdout.write("PASS B22 Chrome/HTTP/PG16: stale staff reject HTTP409 shows visible conflict and never overwrites withdrawn application\n")
         const documentedWithdraw=await signupChrome.callFunction(
           `async function(id){
             const s=await (await fetch('/personal/session')).json();

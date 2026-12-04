@@ -355,8 +355,8 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: |
-          node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs
-          bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs
+          node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs integration-tests/postgres/b22-marker-lines.test.mjs
+          bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs integration-tests/postgres/b22-marker-lines.test.mjs
       - name: Focused security and authorization unit tests
         id: asvs_authz_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
