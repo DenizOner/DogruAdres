@@ -278,6 +278,71 @@ export class IdentitySessions {
     return { person_id:s.person_id, actor_type:rows[0]?.actor_type as string|undefined, actor_id:rows[0]?.actor_id as string|undefined, organizations: rows }
   }
 
+  /** Single-statement MVCC snapshot decision for Policy A buyer.purchase authorization. */
+  async buyerOrganizationDecision(token: string, organizationId: string): Promise<{
+    person_id: string
+    organization_id: string
+    actor_type: string
+    actor_id: string
+    role: string
+    protected_owner: boolean
+    has_buyer_grant: boolean
+  } | null> {
+    if (!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId)) throw new IdentityAccessDenied()
+    const s = await this.current(token, false, false)
+    if (!s) return null
+    const rows = await this.db.execute(
+      `select o.id, m.role, m.protected_owner, s.actor_type, s.actor_id,
+        exists(
+          select 1 from da_organization_buyer_permission g
+          join da_audit_event ae on ae.id = g.source_audit_event_id
+            and ae.deleted_at is null and ae.module = 'dogruadres-access'
+            and ae.actor_person_id = g.issued_by_person_id
+            and ae.organization_id = g.organization_id
+            and ae.target_id = g.person_id
+            and ae.action = 'organization.buyer_permission_granted'
+            and ae.resource = 'buyer-permission'
+            and ae.new_values->>'grant_id' = g.id
+            and ae.new_values->>'person_id' = g.person_id
+            and ae.new_values->>'permission' = g.permission
+          join da_audit_outbox ax on ax.source_audit_event_id = ae.id
+            and ax.source_module = 'dogruadres-access' and ax.deleted_at is null
+          where g.person_id = p.id and g.organization_id = o.id
+            and g.permission = 'buyer.purchase' and g.revoked_at is null
+            and (g.expires_at is null or g.expires_at > statement_timestamp())
+        ) as has_buyer_grant
+      from da_organization o
+      join da_organization_membership m on m.organization_id = o.id
+      join da_person p on p.id = m.person_id
+      join da_browser_session s on s.person_id = p.id and s.id = ? and s.status = 'active'
+      join da_person_security e on e.person_id = p.id and e.epoch = s.epoch
+      join da_login_binding b on b.auth_identity_id = s.auth_identity_id and b.person_id = p.id
+        and b.actor_type = s.actor_type and b.actor_id = s.actor_id
+        and b.revoked_at is null and b.verified_at is not null
+      join da_actor_mapping a on a.person_id = p.id
+        and a.actor_type = s.actor_type and a.actor_id = s.actor_id and a.deleted_at is null
+      join da_session_policy q on q.id = 'current'
+      where p.id = ? and p.disabled_at is null and p.deleted_at is null
+        and o.id = ? and o.status = 'active' and o.deleted_at is null
+        and m.status = 'active' and m.revoked_at is null and m.deleted_at is null
+        and statement_timestamp() < s.created_at + q.absolute_lifetime_seconds * interval '1 second'
+        and statement_timestamp() < s.last_activity_at + q.idle_timeout_seconds * interval '1 second'
+      for share of m`,
+      [s.id, s.person_id, organizationId]
+    )
+    if (rows.length !== 1) return null
+    const row = rows[0]
+    return {
+      person_id: s.person_id,
+      organization_id: organizationId,
+      actor_type: typeof row.actor_type === "string" ? row.actor_type : "",
+      actor_id: typeof row.actor_id === "string" ? row.actor_id : "",
+      role: typeof row.role === "string" ? row.role : "",
+      protected_owner: row.protected_owner === true,
+      has_buyer_grant: row.has_buyer_grant === true,
+    }
+  }
+
   async staff(token: string, task: string, resource: string) {
     const s = await this.current(token, true)
     if (!s) return null

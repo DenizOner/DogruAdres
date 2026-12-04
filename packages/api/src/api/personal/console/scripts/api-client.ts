@@ -20,7 +20,8 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
     const grantWrite=path==='/organization/store-draft-permissions'&&options.method==='POST';
     const platformStoreWrite=(path==='/platform/stores'||path==='platform/stores')&&options.method==='POST';
     const closingWrite=['/organization/store-owner-closing','/organization/store-platform-closing','/organization/store-platform-closing-final-review','/platform/store-closings','platform/store-closings','/platform/store-closing-reviews','platform/store-closing-reviews','/organization/store-platform-closing-email-visit'].includes(path)&&options.method==='POST';
-    const write=groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
+    const vehicleWrite=(path.startsWith('/organization/vehicles/contacts')||path.startsWith('/organization/vehicles/orders'))&&(options.method==='POST'||options.method==='DELETE');
+    const write=groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||vehicleWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
     let data;
     if(r.status===204&&!write){
       data={};
@@ -38,7 +39,7 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
     if(epoch!==viewEpoch)throw new Error('Görünüm yenilendi');
     if(!r.ok){
       const e=new Error(data?.message||'İşlem reddedildi');
-      e.httpStatus=r.status;e.uncertain=r.status>=500;throw e
+      e.httpStatus=r.status;e.uncertain=r.status>=500;e.data=data;throw e
     }
     return data;
   }

@@ -286,7 +286,12 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     )
     expect(res1.status).toHaveBeenCalledWith(500)
     expect(res1.json).toHaveBeenCalledWith(
-      expect.objectContaining({ compensation_status: "failed", compensated: false, link_id: "davcl_fail" })
+      expect.objectContaining({
+        compensation_status: "failed",
+        compensated: false,
+        live_link_present: "unknown",
+        link_id: "davcl_fail",
+      })
     )
 
     // Case 2: Compensation returns null (unverified link mismatch / missing unlinked_at)
