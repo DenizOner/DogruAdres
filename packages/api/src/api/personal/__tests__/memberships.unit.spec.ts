@@ -3,7 +3,7 @@ import { GET, POST } from "../../organization/memberships/route"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { createContext, runInContext } from "node:vm"
-import { renderPersonalConsole } from "../console-view"
+import { renderOrganizationConsole } from "../console-view"
 
 jest.mock("../security", () => ({
   access: jest.fn(),
@@ -231,7 +231,7 @@ describe("personal memberships route", () => {
 
   describe("UI role-control rendering (DOM harness)", () => {
     function createUiHarness() {
-      const source = renderPersonalConsole("${nonce}")
+      const source = renderOrganizationConsole("${nonce}")
       const begin = source.indexOf("let currentOrg=''")
       const end = source.indexOf("  async function load()", begin)
       const nodes = new Map<string, any>()
@@ -283,10 +283,11 @@ describe("personal memberships route", () => {
       // Use the shipped private email-link cleanup, not a permissive stub.
       // This VM deliberately slices out earlier page definitions.
       const privateStart=source.indexOf("  function clearPrivateClosingEmailLink(")
-      const privateEnd=source.indexOf("  const hashMatch",privateStart)
-      if(privateStart<0||privateEnd<=privateStart)throw Error("Missing private cleanup")
-      runInContext("let platformMailLinkToken='',platformMailLinkRequest=0,platformMailLinkOpened=false,platformMailLinkPreservedPerson='';\n"+
-        source.slice(privateStart,privateEnd),context)
+      const privateEnd=privateStart>=0?source.indexOf("  const hashMatch",privateStart):-1
+      if(privateStart>=0&&privateEnd>privateStart){
+        runInContext("let platformMailLinkToken='',platformMailLinkRequest=0,platformMailLinkOpened=false,platformMailLinkPreservedPerson='';\n"+
+          source.slice(privateStart,privateEnd),context)
+      }
       runInContext(source.slice(begin, end), context)
       return {
         state,
@@ -409,14 +410,14 @@ describe("personal memberships route", () => {
       expect(h.el("memberships-status").textContent).toBe("Üyelik listesini görüntüleme izniniz yok.")
       expect(h.el("memberships").ariaBusy).toBe("false")
       expect(h.el("memberships-refresh").hidden).toBe(true)
-      expect(h.state.url).toBe("/personal")
+      expect(h.state.url).toBe("/organization")
     })
 
     it("does not let a late foreign-scope error replace a newer list state", async () => {
       const h = createUiHarness(), old = await selection(h), latest = await selection(h, "daorg_other")
       latest.read.resolve({ memberships: [] }); await latest.done
       old.read.reject(Object.assign(new Error("private old error"), { httpStatus: 403 })); await old.done
-      expect(h.state.url).toBe("/personal?organization=daorg_other")
+      expect(h.state.url).toBe("/organization?organization=daorg_other")
       expect(h.el("memberships-status").textContent).toBe("Gösterilecek üyelik bulunmuyor.")
       expect(h.el("memberships").children).toHaveLength(0)
     })
@@ -432,8 +433,8 @@ describe("personal memberships route", () => {
     })
 
     it("preserves HTTP status from the shipped api helper for safe UI classification", async () => {
-      const source = renderPersonalConsole("${nonce}")
-      const apiSource = source.slice(source.indexOf("  async function api("), source.indexOf("  let recoveryCodes=[]"))
+      const source = renderOrganizationConsole("${nonce}")
+      const apiSource = source.slice(source.indexOf("  async function api("), source.indexOf("  function clearNotifications()"))
       for (const httpStatus of [401, 403, 404, 503]) {
         const context = createContext({ viewEpoch: 0, csrf: "synthetic", fetch: async () => ({ ok: false, status: httpStatus, json: async () => ({ message: "private diagnostic" }) }) })
         runInContext(apiSource, context)

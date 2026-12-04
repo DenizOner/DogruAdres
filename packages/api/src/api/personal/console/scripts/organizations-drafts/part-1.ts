@@ -1,7 +1,5 @@
 // Kişisel konsol istemci betiği alt modülü: organizations-drafts/part-1.ts
-export const scriptOrganizationsDraftsPart1: string = `  let recoveryCodes=[];
-  let notificationRequest=0,notificationOffset=0,notificationNext=null;
-  function setOrgStep(n){
+export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
     for(var i=1;i<=3;i++){
       var li=document.getElementById('org-step-'+i);if(!li)continue;
       if(typeof li.removeAttribute==='function'){li.removeAttribute('aria-current');li.removeAttribute('data-done');}

@@ -51,7 +51,7 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
   function clearPrivateClosingEmailLink(preserveUnopened=false){
     const msg=el('platform-closing-email-link-status');
     const keep=preserveUnopened===true&&!!platformMailLinkToken&&
-      !platformMailLinkOpened&&!msg.textContent;
+      !platformMailLinkOpened&&!(msg&&msg.textContent);
     platformMailLinkRequest++; // invalidate every pending async response
     if(keep){
       if(!platformMailLinkPreservedPerson)
@@ -61,10 +61,11 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
       platformMailLinkPreservedPerson='';
     }
     platformMailLinkOpened=false;
-    msg.textContent='';
-    el('platform-closing-email-link-panel').hidden=true;
+    if(msg)msg.textContent='';
+    const panel=el('platform-closing-email-link-panel');
+    if(panel)panel.hidden=true;
     const button=el('platform-closing-email-link-open');
-    button.hidden=false;button.disabled=false;
+    if(button){button.hidden=false;button.disabled=false;}
   }
   const hashMatch=typeof location!=='undefined'&&typeof location.hash==='string'?
     location.hash.match(/^#closing_notice=([a-f0-9]{64})$/):null;
@@ -72,7 +73,8 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
     platformMailLinkToken=hashMatch[1];
     if(typeof history!=='undefined'&&typeof history.replaceState==='function')
       history.replaceState(null,'',location.pathname+location.search);
-    el('platform-closing-email-link-panel').hidden=false;
+    const panel=el('platform-closing-email-link-panel');
+    if(panel)panel.hidden=false;
   }
   if(typeof el==='function' && el('platform-closing-email-link-open'))
     el('platform-closing-email-link-open').onclick=async()=>{

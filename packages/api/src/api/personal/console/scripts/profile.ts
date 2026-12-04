@@ -20,9 +20,11 @@ export const scriptProfile: string = `  function clearPersonMobile(){
       mobileVersion=result.version;
       form.elements.mobile_phone.value=result.mobile_phone||'';
       form.querySelector('button').disabled=false;
-      el('person-mobile-status').textContent=result.mobile_phone
+      const phoneMsg=result.mobile_phone
         ?'Kişisel cep telefonu kayıtlı; numaranın sahipliği doğrulanmadı.'
         :'Kişisel cep telefonu henüz kaydedilmedi.';
+      el('person-mobile-status').textContent=phoneMsg;
+      if(el('personal-badge-phone'))el('personal-badge-phone').textContent=phoneMsg;
       form.hidden=false;
       return true;
     }catch{

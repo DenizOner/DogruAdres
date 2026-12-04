@@ -1,16 +1,16 @@
 // Kişisel konsol istemci betiği: launchers.ts
 export const scriptLaunchers: string = `  function clearCompanyLauncher(){
     ++companyLauncherRequest;companyLauncherData=null;companyLauncherBusy=false;
-    el('company-launcher-panel').hidden=true;
-    el('company-launcher-list').replaceChildren();
-    el('company-launcher-status').textContent='';
-    el('company-launcher-reset').disabled=true;
+    if(el('company-launcher-panel'))el('company-launcher-panel').hidden=true;
+    if(el('company-launcher-list'))el('company-launcher-list').replaceChildren();
+    if(el('company-launcher-status'))el('company-launcher-status').textContent='';
+    if(el('company-launcher-reset'))el('company-launcher-reset').disabled=true;
   }
   function validCompanyLauncherResponse(data,org){
     return data && data.organization_id===org &&
       Number.isSafeInteger(data.version) && data.version>=0 &&
       Array.isArray(data.available_ids) && data.available_ids.length>=1 &&
-      data.available_ids.length<=3 &&
+      data.available_ids.length<=8 &&
       Array.isArray(data.app_ids) &&
       data.app_ids.length===data.available_ids.length &&
       Array.isArray(data.collapsed_ids) &&
@@ -120,6 +120,8 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       toggle.type='button';
       toggle.dataset.companyAction='toggle';
       const hidden=data.collapsed_ids.includes(id);
+      const sectionEl=document.getElementById(meta.target);
+      if(sectionEl&&sectionEl.classList)sectionEl.classList.toggle('da-collapsed-section',hidden);
       toggle.textContent=hidden?'Bölümü aç':'Bölümü katla';
       toggle.setAttribute('aria-expanded',String(!hidden));
       toggle.setAttribute('aria-label',meta.label+' — '+toggle.textContent);
@@ -176,7 +178,7 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       if(target&&typeof target.focus==='function')target.focus();
     }
   }
-  el('company-launcher-reset').onclick=()=>{
+  if(el('company-launcher-reset'))el('company-launcher-reset').onclick=()=>{
     const data=companyLauncherData;
     if(!data||companyLauncherBusy)return;
     void saveCompanyLauncher(data.available_ids.slice(),[],
@@ -186,21 +188,24 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
   let platformLauncherData=null,platformLauncherRequest=0,platformLauncherBusy=false;
   const platformLauncherTargets={
     'organization-review':{label:'İşletme başvuruları incelemesi',target:'organization-review-panel'},
+    'organization-provision':{label:'Kuruluş oluşturma',target:'provision'},
     'store-approvals':{label:'Platform mağaza onayları',target:'store-approval-panel'},
     'store-renames':{label:'Mağaza ad/bağlantı değişiklikleri',target:'store-rename-review-panel'},
+    'store-name-transfers':{label:'Mağaza ad/bağlantı hakkı devri',target:'platform-store-name-transfer-panel'},
     'store-closings':{label:'Platform mağaza kapatma süreci',target:'platform-closing-panel'},
     'store-closing-reviews':{label:'Bağımsız mağaza kapatma incelemesi',target:'platform-closing-review-panel'},
     'platform-mfa':{label:'Platform için MFA politikası',target:'mfa-platform'},
+    'session-policy':{label:'Oturum zaman aşımı politikası',target:'platform-session-policy-panel'},
     'platform-smtp':{label:'Platform SMTP ve bildirim ayarları',target:'smtp-platform'},
     'store-policy':{label:'Şirket mağaza başvuru hakkı yönetimi',target:'platform-store-policy-panel'},
     'catalog-merges':{label:'Kanonik ürün eşleme',target:'catalog-merges-panel',href:'/dashboard/catalog-merges'}
   };
   function clearPlatformLauncher(){
     ++platformLauncherRequest;platformLauncherData=null;platformLauncherBusy=false;
-    el('platform-launcher-panel').hidden=true;
-    el('platform-launcher-list').replaceChildren();
-    el('platform-launcher-status').textContent='';
-    el('platform-launcher-reset').disabled=true;
+    if(el('platform-launcher-panel'))el('platform-launcher-panel').hidden=true;
+    if(el('platform-launcher-list'))el('platform-launcher-list').replaceChildren();
+    if(el('platform-launcher-status'))el('platform-launcher-status').textContent='';
+    if(el('platform-launcher-reset'))el('platform-launcher-reset').disabled=true;
     const existingPlatBtn=document.getElementById('org-platform-launcher-btn');
     if(existingPlatBtn && typeof existingPlatBtn.remove === 'function')existingPlatBtn.remove();
   }
@@ -208,7 +213,7 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
     return data &&
       Number.isSafeInteger(data.version) && data.version>=0 &&
       Array.isArray(data.available_ids) && data.available_ids.length>=1 &&
-      data.available_ids.length<=9 &&
+      data.available_ids.length<=12 &&
       Array.isArray(data.app_ids) &&
       data.app_ids.length===data.available_ids.length &&
       Array.isArray(data.collapsed_ids) &&
@@ -220,39 +225,41 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       new Set(data.collapsed_ids).size===data.collapsed_ids.length &&
       data.collapsed_ids.every(id=>data.app_ids.includes(id));
   }
+  async function loadPlatformLauncherEntry(){
+    if(typeof viewEpoch!=='number'||typeof currentPersonId!=='string'||!currentPersonId||document.hidden)return;
+    const existingPlatBtn=document.getElementById('org-platform-launcher-btn');
+    if(existingPlatBtn && typeof existingPlatBtn.remove === 'function')existingPlatBtn.remove();
+    try{
+      const data=await api('/platform/launcher');
+      if(!validPlatformLauncherResponse(data))return;
+      const orgRoot=el('organizations');if(!orgRoot)return;
+      const platBtn=document.createElement('button');
+      platBtn.type='button';platBtn.id='org-platform-launcher-btn';
+      platBtn.textContent='★ DogruAdres — Platform Yönetimi';
+      platBtn.style.fontWeight='bold';platBtn.style.borderColor='#1d4ed8';platBtn.style.color='#1d4ed8';
+      platBtn.onclick=()=>location.assign('/platform');
+      orgRoot.prepend(platBtn);
+    }catch{}
+  }
   async function loadPlatformLauncher(){
     if(typeof viewEpoch!=='number'||typeof currentPersonId!=='string')return;
     const seq=++platformLauncherRequest,epoch=viewEpoch,person=currentPersonId;
     platformLauncherData=null;platformLauncherBusy=false;
-    el('platform-launcher-panel').hidden=true;
-    el('platform-launcher-list').replaceChildren();
+    if(el('platform-launcher-panel'))el('platform-launcher-panel').hidden=true;
+    if(el('platform-launcher-list'))el('platform-launcher-list').replaceChildren();
     if(!person||document.hidden)return;
     try{
       const data=await api('/platform/launcher');
       if(seq!==platformLauncherRequest||epoch!==viewEpoch||person!==currentPersonId||
          document.hidden||el('workspace').hidden)return;
       if(!validPlatformLauncherResponse(data))throw Error('Geçersiz platform başlatıcısı');
-      platformLauncherData=data;el('platform-launcher-panel').hidden=false;
-      el('platform-launcher-status').textContent='Yalnız bu platform yöneticisi için kayıtlı düzen.';
+      platformLauncherData=data;if(el('platform-launcher-panel'))el('platform-launcher-panel').hidden=false;
+      if(el('platform-launcher-status'))el('platform-launcher-status').textContent='Yalnız bu platform yöneticisi için kayıtlı düzen.';
       renderPlatformLauncher();
-      const existingPlatBtn=document.getElementById('org-platform-launcher-btn');
-      if(existingPlatBtn && typeof existingPlatBtn.remove === 'function')existingPlatBtn.remove();
-      const platBtn=document.createElement('button');
-      platBtn.type='button';platBtn.id='org-platform-launcher-btn';
-      platBtn.textContent='★ DogruAdres — Platform Yönetimi';
-      platBtn.style.fontWeight='bold';platBtn.style.borderColor='#1d4ed8';platBtn.style.color='#1d4ed8';
-      platBtn.onclick=()=>{
-        el('platform-launcher-panel').hidden=false;
-        el('platform-launcher-panel').scrollIntoView({behavior:'smooth'});
-        const title=el('platform-launcher-title');if(title)title.focus();
-      };
-      el('organizations').prepend(platBtn);
     }catch{
       if(seq!==platformLauncherRequest||epoch!==viewEpoch||person!==currentPersonId)return;
-      platformLauncherData=null;el('platform-launcher-panel').hidden=true;
-      el('platform-launcher-list').replaceChildren();
-      const existingPlatBtn=document.getElementById('org-platform-launcher-btn');
-      if(existingPlatBtn && typeof existingPlatBtn.remove === 'function')existingPlatBtn.remove();
+      platformLauncherData=null;if(el('platform-launcher-panel'))el('platform-launcher-panel').hidden=true;
+      if(el('platform-launcher-list'))el('platform-launcher-list').replaceChildren();
     }
   }
   async function savePlatformLauncher(apps,collapsed,notice){
@@ -321,6 +328,8 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       toggle.type='button';
       toggle.dataset.platformAction='toggle';
       const hidden=data.collapsed_ids.includes(id);
+      const platSectionEl=document.getElementById(meta.target);
+      if(platSectionEl&&platSectionEl.classList)platSectionEl.classList.toggle('da-collapsed-section',hidden);
       toggle.textContent=hidden?'Bölümü aç':'Bölümü katla';
       toggle.setAttribute('aria-expanded',String(!hidden));
       toggle.setAttribute('aria-label',meta.label+' — '+toggle.textContent);
@@ -384,7 +393,7 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       if(target&&typeof target.focus==='function')target.focus();
     }
   }
-  el('platform-launcher-reset').onclick=()=>{
+  if(el('platform-launcher-reset'))el('platform-launcher-reset').onclick=()=>{
     const data=platformLauncherData;
     if(!data||platformLauncherBusy)return;
     void savePlatformLauncher(data.available_ids.slice(),[],

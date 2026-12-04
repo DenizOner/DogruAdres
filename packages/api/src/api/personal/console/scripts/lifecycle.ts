@@ -1,7 +1,8 @@
 // Kişisel konsol istemci betiği: lifecycle.ts
 export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerId=null;
   function currentReturnPath(){
-    const path=(location&&typeof location.pathname==='string'&&location.pathname.startsWith('/personal'))?location.pathname:'/personal';
+    const p=location&&typeof location.pathname==='string'?location.pathname:'/personal';
+    const path=(p.startsWith('/personal')||p.startsWith('/organization')||p.startsWith('/platform'))?p:'/personal';
     return path+(location&&typeof location.search==='string'?location.search:'')+(location&&typeof location.hash==='string'?location.hash:'');
   }
   function clearIdleTimer(){
@@ -61,22 +62,103 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       el('personal-appearance-status').textContent='Kişisel görünüm tercihleri kaydedildi.';
     };
   }
-  async function load(){if(document.hidden){concealPrivateView(true);return}const epoch=++viewEpoch;clearOrganizationReviews();try{el('smtp-platform').hidden=true;smtpSettings=null;const me=await api('session');if(platformMailLinkPreservedPerson&&
-       platformMailLinkPreservedPerson!==me.person_id)clearPrivateClosingEmailLink();
-    if(currentPersonId&&currentPersonId!==me.person_id){concealPrivateView();el('login').hidden=false;status('Oturum kimliği değişti. Erişimi yeniden doğrulayın.');return}csrf=me.csrf_token;currentPersonId=me.person_id;if(typeof me.idle_timeout_seconds==='number'&&me.idle_timeout_seconds>=300)idleTimeoutSeconds=me.idle_timeout_seconds;el('person').textContent='Person: '+me.person_id;el('verification-email').textContent=me.email_verification==='verified'?'E-posta: Native doğrulama kaydı mevcut.':me.email_verification==='not_verified'?'E-posta: Doğrulanmış kayıt bulunamadı.':'E-posta: Doğrulama durumu şu anda okunamıyor.';const data=await api('organizations');loadedScope=JSON.stringify(data);
-    if(platformMailLinkToken&&!document.hidden&&
+  function setHidden(id,v){const n=el(id);if(n)n.hidden=v;}
+  function setText(id,v){const n=el(id);if(n)n.textContent=v;}
+  function concealPrivateView(preserveUnopenedClosingLink=false){
+    clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();setHidden('company-vehicles-panel',true);
+    viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;if(typeof clearMfaCodes==='function')clearMfaCodes();timelineCursor=null;timelineOrg='';
+    if(typeof clearPlatformStorePolicy==='function')clearPlatformStorePolicy();
+    if(typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink(preserveUnopenedClosingLink);
+    currentPersonId='';
+    if(typeof clearPersonMobile==='function')clearPersonMobile();if(typeof clearNotificationPreferences==='function')clearNotificationPreferences();if(typeof clearOrganizationDrafts==='function')clearOrganizationDrafts();setHidden('workspace',true);setHidden('session-lock',true);setHidden('invitation-section',true);setHidden('mfa-enrollment',true);setHidden('challenge',true);setHidden('audit-timeline-section',true);if(typeof clearMemberships==='function')clearMemberships();if(typeof clearOrganizationStores==='function')clearOrganizationStores();if(typeof clearStoreApprovals==='function')clearStoreApprovals();if(typeof clearPlatformClosings==='function')clearPlatformClosings();if(typeof clearPlatformClosingReviews==='function')clearPlatformClosingReviews();if(typeof clearStoreRenameReviews==='function')clearStoreRenameReviews();if(typeof clearPendingInvitations==='function')clearPendingInvitations();if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();
+    for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings','invite-result','invitation-result','mfa-info','smtp-status','smtp-test-result','mfa-enroll-secret','audit-timeline-entries','audit-timeline-status']){const n=el(id);if(n)n.replaceChildren();}
+    if(el('workspace'))for(const form of el('workspace').querySelectorAll('form'))form.reset();
+    if(el('mfa-seed'))el('mfa-seed').value='';setHidden('invite-member',true);status('Erişim yeniden doğrulanıyor');
+  }
+  async function observeAccess(){
+    if(observing||document.hidden||!el('workspace')||el('workspace').hidden)return;
+    observing=true;const epoch=viewEpoch;
+    try{const data=await api('organizations',{headers:{'x-da-observe':'1'}});
+      if(epoch!==viewEpoch)return;
+      if(loadedScope&&JSON.stringify(data)!==loadedScope){concealPrivateView();status('Erişim değişti. Güncel çalışma alanı için sayfayı yenileyin.')}
+    }catch{if(epoch===viewEpoch){concealPrivateView();setHidden('login',false);status('Erişim yeniden doğrulanmalı')}}
+    finally{observing=false}
+  }
+  if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
+    window.addEventListener('pagehide',()=>concealPrivateView());
+    window.addEventListener('pageshow',event=>{if(event.persisted){concealPrivateView();void load()}});
+    window.addEventListener('focus',()=>{if(el('workspace')&&el('workspace').hidden&&loadedScope==='')void load();else void observeAccess()});
+    window.addEventListener('popstate',()=>{concealPrivateView();void load()});
+  }
+  if(typeof document!=='undefined'&&typeof document.addEventListener==='function'){
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)concealPrivateView(true);else void load()});
+  }
+  if(typeof setInterval==='function')setInterval(()=>void observeAccess(),5000);
+  if(el('personal-entry'))el('personal-entry').onclick=event=>{
+    if(el('workspace').hidden)return;
+    const node=event.target;
+    const link=node instanceof Element?node.closest('a[href^="#"]'):null;
+    if(!link||!el('personal-entry').contains(link))return;
+    const hash=link.getAttribute('href');
+    if(hash!=='#organizations-title'&&hash!=='#organization-draft-title'&&hash!=='#bindings'&&hash!=='#personal-appearance-panel')return;
+    const heading=el(hash.slice(1));if(!heading)return;
+    event.preventDefault();
+    heading.scrollIntoView({block:'start'});
+    heading.focus({preventScroll:true});
+  };
+  if(el('audit-timeline-refresh'))el('audit-timeline-refresh').onclick=async()=>{timelineCursor=null;await loadTimeline(currentOrg);};
+  if(el('audit-timeline-next'))el('audit-timeline-next').onclick=async()=>{if(timelineCursor&&currentOrg)await loadTimeline(currentOrg,timelineCursor,true);};
+  if(el('select-org'))el('select-org').onsubmit=async e=>{e.preventDefault();if(typeof selectOrg==='function')await selectOrg(new FormData(e.target).get('organization'))};
+  if(typeof lockCurrentSession==='function'&&el('session-lock'))el('session-lock').onclick=lockCurrentSession;
+  if(typeof logout==='function'&&el('logout'))el('logout').onclick=()=>logout(false);
+  if(typeof logout==='function'&&el('logout-all'))el('logout-all').onclick=()=>logout(true);
+  async function load(){if(document.hidden){concealPrivateView(true);return}const epoch=++viewEpoch;if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();try{setHidden('smtp-platform',true);smtpSettings=null;const me=await api('session');if(platformMailLinkPreservedPerson&&
+       platformMailLinkPreservedPerson!==me.person_id&&typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink();
+    if(currentPersonId&&currentPersonId!==me.person_id){concealPrivateView();setHidden('login',false);status('Oturum kimliği değişti. Erişimi yeniden doğrulayın.');return}csrf=me.csrf_token;currentPersonId=me.person_id;if(typeof me.idle_timeout_seconds==='number'&&me.idle_timeout_seconds>=300)idleTimeoutSeconds=me.idle_timeout_seconds;setText('person','Person: '+me.person_id);const emailStatus=me.email_verification==='verified'?'E-posta: Native doğrulama kaydı mevcut.':me.email_verification==='not_verified'?'E-posta: Doğrulanmış kayıt bulunamadı.':'E-posta: Doğrulama durumu şu anda okunamıyor.';setText('verification-email',emailStatus);setText('personal-badge-email',emailStatus);
+    const p=location&&typeof location.pathname==='string'?location.pathname:'/personal';
+    const isOrgRoute=p.startsWith('/organization'),isPlatRoute=p.startsWith('/platform'),isPersRoute=!isOrgRoute&&!isPlatRoute;
+    if(el('organizations')){
+      const data=await api('organizations');loadedScope=JSON.stringify(data);
+      el('organizations').replaceChildren();
+      for(const o of data.organizations){
+        const b=document.createElement('button');b.type='button';b.textContent=o.name+' — '+o.role;
+        b.onclick=()=>{if(isOrgRoute&&typeof selectOrg==='function')void selectOrg(o.id);else location.assign('/organization?organization='+encodeURIComponent(o.id));};
+        el('organizations').append(b);
+      }
+    }
+    if(isPlatRoute&&platformMailLinkToken&&!document.hidden&&
        (!platformMailLinkPreservedPerson||platformMailLinkPreservedPerson===me.person_id))
-      el('platform-closing-email-link-panel').hidden=false;
-    el('organizations').replaceChildren();for(const o of data.organizations){const b=document.createElement('button');b.type='button';b.textContent=o.name+' — '+o.role;b.onclick=()=>selectOrg(o.id);el('organizations').append(b)}el('login').hidden=true;el('register-details').hidden=true;el('session-lock').hidden=false;el('session-lock').disabled=false;el('notification-bell').hidden=false;void notifications();el('workspace').hidden=false;resetIdleTimer();void refreshOrganizationDrafts();status('Oturum açık');void refreshPersonMobile();void refreshNotificationPreferences();await links();await refreshMfa();await refreshSmtp();void refreshStoreApprovals();void refreshPlatformClosings();void refreshPlatformClosingReviews();void refreshStoreRenameReviews();void refreshOrganizationReviews();void loadPlatformLauncher();
-    const inviteToken=invitationToken;
-    if(inviteToken){el('invitation-section').hidden=false;el('invitation-card').hidden=false;el('invitation-mismatch-banner').hidden=true;el('invitation-result').textContent='';}
-    else{el('invitation-section').hidden=true;}
-    const selected=new URLSearchParams(location.search).get('organization');if(selected)await selectOrg(selected)}catch{if(epoch!==viewEpoch)return;clearIdleTimer();if(currentPersonId)clearPrivateClosingEmailLink();clearNotifications();clearCompanyLauncher();clearPlatformLauncher();organizationRequest++;csrf='';currentOrg='';currentPersonId='';    el('login').hidden=false;el('register-details').hidden=false;if(new URLSearchParams(location.search).get('action')==='register'||location.hash==='#register-details'||location.hash==='#register'){el('register-details').open=true;}el('session-lock').hidden=true;el('workspace').hidden=true;el('mfa-enrollment').hidden=true;el('mfa-enroll-secret').textContent='';el('mfa-seed').value='';el('mfa-seed-region').hidden=true;mfaState=null;clearMfaCodes();el('mfa-management').hidden=true;el('mfa-person').hidden=true;el('mfa-platform').hidden=true;el('smtp-platform').hidden=true;smtpSettings=null;el('invite-member').hidden=true;clearPersonMobile();clearNotificationPreferences();clearOrganizationDrafts();clearPendingInvitations();el('invite-result').textContent='';
+      setHidden('platform-closing-email-link-panel',false);
+    setHidden('login',true);setHidden('register-details',true);setHidden('session-lock',false);if(el('session-lock'))el('session-lock').disabled=false;setHidden('notification-bell',false);void notifications();setHidden('workspace',false);resetIdleTimer();status('Oturum açık');
+    if(isPersRoute){
+      if(typeof refreshOrganizationDrafts==='function')void refreshOrganizationDrafts();
+      if(typeof refreshPersonMobile==='function')void refreshPersonMobile();
+      if(typeof refreshNotificationPreferences==='function')void refreshNotificationPreferences();
+      if(typeof links==='function')await links();
+      if(typeof refreshMfa==='function')await refreshMfa();
+      if(typeof loadPlatformLauncherEntry==='function')void loadPlatformLauncherEntry();
+      const inviteToken=invitationToken;
+      if(inviteToken){setHidden('invitation-section',false);setHidden('invitation-card',false);setHidden('invitation-mismatch-banner',true);setText('invitation-result','');}
+      else{setHidden('invitation-section',true);}
+    }else if(isOrgRoute){
+      const selected=new URLSearchParams(location.search).get('organization');
+      if(selected&&typeof selectOrg==='function')await selectOrg(selected);
+    }else if(isPlatRoute){
+      if(typeof refreshMfa==='function')await refreshMfa();
+      if(typeof refreshSmtp==='function')await refreshSmtp();
+      if(typeof refreshPlatformSessionPolicy==='function')void refreshPlatformSessionPolicy();
+      if(typeof refreshStoreApprovals==='function')void refreshStoreApprovals();
+      if(typeof refreshPlatformClosings==='function')void refreshPlatformClosings();
+      if(typeof refreshPlatformClosingReviews==='function')void refreshPlatformClosingReviews();
+      if(typeof refreshStoreRenameReviews==='function')void refreshStoreRenameReviews();
+      if(typeof refreshOrganizationReviews==='function')void refreshOrganizationReviews();
+      if(typeof loadPlatformLauncher==='function')void loadPlatformLauncher();
+    }}catch{if(epoch!==viewEpoch)return;clearIdleTimer();if(currentPersonId&&typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink();clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();organizationRequest++;csrf='';currentOrg='';currentPersonId='';setHidden('login',false);setHidden('register-details',false);if(el('register-details')&&(new URLSearchParams(location.search).get('action')==='register'||location.hash==='#register-details'||location.hash==='#register')){el('register-details').open=true;}setHidden('session-lock',true);setHidden('workspace',true);setHidden('mfa-enrollment',true);setText('mfa-enroll-secret','');if(el('mfa-seed'))el('mfa-seed').value='';setHidden('mfa-seed-region',true);mfaState=null;if(typeof clearMfaCodes==='function')clearMfaCodes();setHidden('mfa-management',true);setHidden('mfa-person',true);setHidden('mfa-platform',true);setHidden('smtp-platform',true);smtpSettings=null;setHidden('invite-member',true);if(typeof clearPersonMobile==='function')clearPersonMobile();if(typeof clearNotificationPreferences==='function')clearNotificationPreferences();if(typeof clearOrganizationDrafts==='function')clearOrganizationDrafts();if(typeof clearPendingInvitations==='function')clearPendingInvitations();setText('invite-result','');
     if(typeof location.assign==='function'){try{const lr=await fetch('/personal/lock',{credentials:'same-origin'});if(lr.ok){const ld=await lr.json();if(ld&&ld.locked){location.assign('/lock-screen?return_to='+encodeURIComponent(currentReturnPath()));return;}}}catch{}}
     const inviteToken=invitationToken;
-    if(inviteToken){el('invitation-section').hidden=false;el('invitation-card').hidden=true;el('invitation-mismatch-banner').hidden=false;el('invitation-mismatch-text').textContent='Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.';}
-    else{el('invitation-section').hidden=true;}
-    clearMemberships();clearOrganizationStores();clearStoreApprovals();clearPlatformClosingReviews();clearStoreRenameReviews();for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings'])el(id).replaceChildren();status('Giriş gerekli')}}
+    if(inviteToken){setHidden('invitation-section',false);setHidden('invitation-card',true);setHidden('invitation-mismatch-banner',false);setText('invitation-mismatch-text','Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.');}
+    else{setHidden('invitation-section',true);}
+    if(typeof clearMemberships==='function')clearMemberships();if(typeof clearOrganizationStores==='function')clearOrganizationStores();if(typeof clearStoreApprovals==='function')clearStoreApprovals();if(typeof clearPlatformClosingReviews==='function')clearPlatformClosingReviews();if(typeof clearStoreRenameReviews==='function')clearStoreRenameReviews();for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings']){const n=el(id);if(n)n.replaceChildren();}status('Giriş gerekli')}}
   async function updateMfaForm(form,body){
     const button=form.querySelector('button');button.disabled=true;
     let uncertain=false;
@@ -219,7 +301,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   el('challenge').onsubmit=async e=>{e.preventDefault();try{const data=await api('challenge',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});csrf=data.csrf_token;e.target.reset();el('challenge').hidden=true;await load()}catch(e){status(e.message)}};
   el('link-account').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const values=Object.fromEntries(new FormData(e.target));const result=await api('links',{method:'POST',body:JSON.stringify({action:'begin',...values})});linkIntent=result.intent;e.target.reset();el('link-confirm').reset();el('link-confirm').querySelector('button').disabled=false;el('link-confirm').hidden=false;el('link-confirm').elements.code.required=result.challenge_required;status(result.challenge_required?'İkincil hesap için MFA gerekli':'İkincil sahiplik doğrulandı; bağlantıyı tamamlayın')}catch(err){status(err.message)}finally{b.disabled=false}};
   el('link-confirm').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const code=new FormData(e.target).get('code');await api('links',{method:'POST',body:JSON.stringify({action:'complete',intent:linkIntent,...(code?{code}:{})})});linkIntent='';e.target.reset();e.target.hidden=true;await links();status('Hesap bağlantısı tamamlandı')}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
-  el('provision').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button'),v=new FormData(e.target);b.disabled=true;try{const result=await api('platform',{method:'POST',body:JSON.stringify({name:v.get('name'),initial_owners:[{actor_type:v.get('type1'),actor_id:v.get('owner1')},{actor_type:v.get('type2'),actor_id:v.get('owner2')}]})});el('provision-result').textContent=JSON.stringify(result,null,2);status('Kuruluş oluşturuldu');e.target.reset()}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
+  if(el('provision'))el('provision').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button'),v=new FormData(e.target);b.disabled=true;try{const result=await api('/platform',{method:'POST',body:JSON.stringify({name:v.get('name'),initial_owners:[{actor_type:v.get('type1'),actor_id:v.get('owner1')},{actor_type:v.get('type2'),actor_id:v.get('owner2')}]})});el('provision-result').textContent=JSON.stringify(result,null,2);status('Kuruluş oluşturuldu');e.target.reset()}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
   el('seller').onsubmit=async e=>{
     e.preventDefault();
     const org=currentOrg,request=organizationRequest;
