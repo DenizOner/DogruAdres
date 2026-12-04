@@ -109,8 +109,9 @@ export const scriptPlatformPart2: string = `          e.httpStatus===403?'Bu maÄ
     platformFinalReviewPending=false;platformFinalReviewUncertain=false;
     el('store-platform-appeal-panel').hidden=true;
     el('store-platform-final-review-form').hidden=true;
-    el('store-platform-final-review-form').reset();
-    el('store-platform-final-review-form').querySelector('button').disabled=true;
+    if(typeof el('store-platform-final-review-form')?.reset==='function')el('store-platform-final-review-form').reset();
+    const finalReviewBtn=typeof el('store-platform-final-review-form')?.querySelector==='function'?el('store-platform-final-review-form').querySelector('button'):null;
+    if(finalReviewBtn)finalReviewBtn.disabled=true;
     el('store-platform-appeal-reason').textContent='';
     el('store-platform-appeal-status').textContent='';
     el('store-platform-review-decision').textContent='';
