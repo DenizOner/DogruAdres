@@ -410,14 +410,14 @@ describe("personal memberships route", () => {
       expect(h.el("memberships-status").textContent).toBe("Üyelik listesini görüntüleme izniniz yok.")
       expect(h.el("memberships").ariaBusy).toBe("false")
       expect(h.el("memberships-refresh").hidden).toBe(true)
-      expect(h.state.url).toBe("/personal")
+      expect(h.state.url).toBe("/organization")
     })
 
     it("does not let a late foreign-scope error replace a newer list state", async () => {
       const h = createUiHarness(), old = await selection(h), latest = await selection(h, "daorg_other")
       latest.read.resolve({ memberships: [] }); await latest.done
       old.read.reject(Object.assign(new Error("private old error"), { httpStatus: 403 })); await old.done
-      expect(h.state.url).toBe("/personal?organization=daorg_other")
+      expect(h.state.url).toBe("/organization?organization=daorg_other")
       expect(h.el("memberships-status").textContent).toBe("Gösterilecek üyelik bulunmuyor.")
       expect(h.el("memberships").children).toHaveLength(0)
     })

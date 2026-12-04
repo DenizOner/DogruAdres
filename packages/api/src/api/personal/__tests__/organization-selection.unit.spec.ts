@@ -63,7 +63,7 @@ describe('Organization selection response ordering (UI-only)',()=>{
     h.pending.find(p=>p.path==='/organization/memberships?organization=B')!.resolve({memberships:[]});await b
     h.pending.find(p=>p.path==='/organization/memberships?organization=A')!.resolve({memberships:[{person_id:'old-person',role:'member',status:'active',id:'old-member'}]});await a
     expect(h.el('memberships').children).toHaveLength(0)
-    expect(h.state.url).toBe('/personal?organization=B')
+    expect(h.state.url).toBe('/organization?organization=B')
   })
 })
 
