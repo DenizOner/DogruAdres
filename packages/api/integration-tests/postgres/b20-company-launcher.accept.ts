@@ -94,15 +94,9 @@ export async function verifyB20CompanyLauncher(input:{
     // which intentionally suppresses asynchronous private launcher rendering.
     await owner.send("Page.bringToFront")
     await owner.wait("document.visibilityState==='visible'")
-    await owner.select(organizationName,"owner")
-    await owner.wait("!document.getElementById('company-launcher-panel').hidden && "+
-      "document.querySelectorAll('#company-launcher-list > li').length===3")
-    const accessible=await owner.eval("(()=>{const list=document.getElementById('company-launcher-list');"+
-      "const p=document.getElementById('company-launcher-status');"+
-      "return {list:!!list,role:p.getAttribute('role'),"+
-      "controls:Array.from(list.querySelectorAll('button')).filter(b=>"+
-      "b.textContent==='Yukarı'||b.textContent==='Aşağı').length}})()")
-    assert.deepEqual(accessible,{list:true,role:"status",controls:6})
+    // #482/#675 separate documents: start private fragment journey on /personal.
+    await owner.send("Page.navigate",{url:owner.origin+"/personal"})
+    await owner.wait("location.pathname==='/personal' && !!document.querySelector('#workspace:not([hidden])') && !!document.getElementById('personal-entry')")
     // Real CDP keyboard activation rather than a mouse click: traverse the
     // actual tab order, activate the app control, and retain usable focus.
     // This guards WCAG 2.2 focus after re-rendering the saved arrangement.
@@ -135,10 +129,12 @@ export async function verifyB20CompanyLauncher(input:{
       "jobUnavailable:nav.textContent.includes('İş İlanları Panosu — henüz kullanıma açık değil.'),"+
       "targetOrg:!!document.getElementById('organizations-title'),"+
       "targetDraft:!!document.getElementById('organization-draft-title')}})()")
+    assert.equal(await owner.eval("!!document.getElementById('company-launcher-panel')"),false)
+    assert.equal(await owner.eval("!!document.getElementById('smtp-platform')"),false)
     assert.deepEqual(entry,{
       authenticated:true,inside:true,
-      links:['#organizations-title','#organization-draft-title'],
-      jobUnavailable:true,targetOrg:true,targetDraft:true,
+      links:['#organizations-title','#organization-draft-title','#bindings','#personal-appearance-panel'],
+      jobUnavailable:false,targetOrg:true,targetDraft:true,
     })
     // Protect unsaved private Organization DRAFT inputs through both real
     // keyboard navigations. Snapshot/restore only DOM state in the disposable
@@ -195,7 +191,7 @@ export async function verifyB20CompanyLauncher(input:{
       assert.equal(await owner.eval(
         "document.getElementById('organization-draft-panel').hidden"),false,
         "Keyboard navigation opens the existing allowed company application form")
-      // Neither fragment navigation nor showing the missing Job Board adds authority.
+      // Neither fragment navigation nor absence of a Job Board adds authority.
       assert.equal((await get(owner,organizationId)).status,200)
     }finally{
       // Restore even on test failure, never write these synthetic values to DB.
@@ -208,6 +204,19 @@ export async function verifyB20CompanyLauncher(input:{
     }
 
 
+    // Select the real Organization button; it opens a separate company document.
+    await owner.select(organizationName,"owner")
+    await owner.wait("location.pathname==='/organization' && !!document.querySelector('#workspace:not([hidden])')")
+    assert.equal(await owner.eval("new URLSearchParams(location.search).get('organization')"),organizationId)
+    assert.equal(await owner.eval("!!document.getElementById('personal-entry')"),false)
+    await owner.wait("!document.getElementById('company-launcher-panel').hidden && "+
+      "document.querySelectorAll('#company-launcher-list > li').length===3")
+    const accessible=await owner.eval("(()=>{const list=document.getElementById('company-launcher-list');"+
+      "const p=document.getElementById('company-launcher-status');"+
+      "return {list:!!list,role:p.getAttribute('role'),"+
+      "controls:Array.from(list.querySelectorAll('button')).filter(b=>"+
+      "b.textContent==='Yukarı'||b.textContent==='Aşağı').length}})()")
+    assert.deepEqual(accessible,{list:true,role:"status",controls:6})
     await tabTo("#company-launcher-list > li:nth-child(3) button[data-company-action='up']")
     await key("Enter","Enter",13)
     await until(async()=> {

@@ -129,7 +129,7 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
   // can expire on navigation. Retain separate Chrome console leak checks.
   assert.equal(guard.secret,secret)
   const assertPrivateResponses=()=>guard.assertNoLeaks()
-  const path="/personal"
+  const path="/platform"
   const evidence=process.env.B06_EVIDENCE_DIR!
   assert.equal(evidence,join(process.env.RUNNER_TEMP!,"b22-admin-smtp-evidence"))
   mkdirSync(evidence,{recursive:true})
@@ -142,20 +142,21 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
     assertPrivateResponses()
     b.phase='native-admin-smtp-navigation'
     await b.send("Page.navigate",{url:b.origin+path})
-    try {await b.wait("location.pathname==='/personal' && !!document.querySelector('#workspace:not([hidden])') && document.body.textContent.includes('Platform SMTP ve Bildirim Ayarları')")}
+    try {await b.wait("location.pathname==='/platform' && !!document.querySelector('#workspace:not([hidden])') && !!document.querySelector('#smtp-platform #smtp-form') && document.body.textContent.includes('Platform SMTP ve Bildirim Ayarları')")}
     catch(error){
       // Before any SMTP secret input: bounded diagnostics of this one native
       // navigation. No cookies, headers, HTML source or input values retained.
       await b.screenshot(join(evidence,"native-navigation-failed.png"))
       writeFileSync(join(evidence,"native-navigation-failed.json"),JSON.stringify({
         source:process.env.GITHUB_SHA,
-        document:await b.eval("({onExpectedPath:location.pathname==='/personal',headingPresent:document.body.textContent.includes('Platform SMTP ve Bildirim Ayarları')})"),
+        document:await b.eval("({onExpectedPath:location.pathname==='/platform',headingPresent:document.body.textContent.includes('Platform SMTP ve Bildirim Ayarları')})"),
         errors:b.runtimeErrors,
         http:b.http.filter(r=>r.phase===b.phase).map(({method,path,status})=>({method,path,status})),
       },null,2))
       throw error
     }
     assert.equal(await b.eval("location.pathname"),path)
+    assert.equal(await b.eval("!!document.getElementById('personal-entry')"),false,"Platform shell excludes private personal workspace")
   }
   const read=async(b:B06Chrome)=>{
     const response=await b.eval(`(async()=>{const r=await fetch('/platform/smtp');return {status:r.status,body:await r.json()}})()`)
@@ -177,13 +178,18 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
   assert.deepEqual(before,[],"Fresh dedicated SMTP database")
   // Negative checks precede any valid settings write.
   await verifyPanelCspModes(denied,container)
-  await open(denied);await hidden(denied)
-  // Test the actual production /personal CSP header, not a mocked header.
+  // Preserve personal document CSP and separately test the platform document.
+  await denied.send("Page.navigate",{url:denied.origin+"/personal"})
+  await denied.wait("location.pathname==='/personal' && !!document.querySelector('#workspace:not([hidden])') && !!document.getElementById('personal-entry')")
+  assert.equal(await denied.eval("!!document.querySelector('#smtp-form')"),false,"Personal shell excludes platform SMTP controls")
+  // Test actual document CSP headers, not mocked headers.
   // Only a synthetic .invalid host is attempted; no private information is
   // submitted to Mercur or any real remote service during this check.
-  const policy=await denied.eval("(async()=>{const r=await fetch('/personal',{cache:'no-store'});return r.headers.get('content-security-policy')||''})()")
-  assert.ok(policy.includes("connect-src 'self'"),"Personal console CSP must restrict external connections")
-  const externalDenied=await denied.eval(`(async()=>{
+  const verifyDocumentCsp=async(b:B06Chrome,documentPath:string)=>{
+    assert.equal(await b.eval("location.pathname"),documentPath)
+    const policy=await b.callFunction("async function(path){const r=await fetch(path,{cache:'no-store',headers:{accept:'text/html'}});return r.headers.get('content-security-policy')||''}",documentPath)
+    assert.ok(policy.includes("connect-src 'self'"),documentPath+" console CSP must restrict external connections")
+    const externalDenied=await b.eval(`(async()=>{
     const testOrigin='https://dogruadres-csp-check.invalid';
     return await new Promise(resolve=>{
       let observed=false;
@@ -199,8 +205,11 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
       setTimeout(()=>{document.removeEventListener('securitypolicyviolation',onViolation);resolve(observed)},700);
     });
   })()`)
-  assert.equal(externalDenied,true,
-    'Real Chrome must deny synthetic external Feedback-like POST via CSP')
+    assert.equal(externalDenied,true,documentPath+' real Chrome must deny synthetic external Feedback-like POST via CSP')
+  }
+  await verifyDocumentCsp(denied,'/personal')
+  await open(denied);await hidden(denied)
+  await verifyDocumentCsp(denied,path)
   assert.equal((await read(denied)).status,403)
   assert.deepEqual(await digest(),before)
   mark("Unauthorized real MFA session GET403; no SMTP rows")
@@ -293,8 +302,8 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
     process.env.DOGRUADRES_IDENTITY_ENABLED="false"
     const start503=browser.http.length
     await browser.send("Page.reload",{ignoreCache:true})
-    await until(async()=>browser.http.slice(start503).some(r=>r.path==='/personal'&&r.method==='GET'&&r.status===503),
-      20000,'New document /personal GET 503')
+    await until(async()=>browser.http.slice(start503).some(r=>r.path===path&&r.method==='GET'&&r.status===503),
+      20000,'New document /platform GET 503')
     await browser.wait("!document.querySelector('#smtp-form')")
     assert.equal((await read(browser)).status,503)
   } finally {process.env.DOGRUADRES_IDENTITY_ENABLED=enabled}
