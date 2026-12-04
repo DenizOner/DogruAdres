@@ -1,0 +1,291 @@
+import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { z } from "@medusajs/framework/zod"
+import { access, csrf, enabled, sessionToken } from "../../../personal/security"
+import { DOGRUADRES_VEHICLE_MODULE } from "../../../../modules/dogruadres-vehicle"
+import type VehicleModuleService from "../../../../modules/dogruadres-vehicle/service"
+import type { VehicleAuthorizationAdapter } from "../../../../modules/dogruadres-vehicle/service"
+
+export const AUTHENTICATE = false
+
+const orgIdSchema = z.string().regex(/^daorg_[A-Za-z0-9_-]{1,80}$/)
+const vehicleIdSchema = z.string().regex(/^daveh_[A-Za-z0-9_-]{1,80}$/)
+const orderGroupIdSchema = z.string().regex(/^og_[A-Za-z0-9_-]{1,123}$/)
+const orderIdSchema = z.string().regex(/^order_[A-Za-z0-9_-]{1,123}$/)
+const orderItemIdSchema = z.string().regex(/^[A-Za-z0-9_-]{4,128}$/)
+
+const assignBodySchema = z
+  .object({
+    organization_id: orgIdSchema,
+    vehicle_id: vehicleIdSchema,
+    order_group_id: orderGroupIdSchema,
+    order_id: orderIdSchema,
+    order_item_id: orderItemIdSchema,
+    quantity: z.number().int().min(1).max(100000),
+    notes: z.string().max(300).nullable().optional(),
+  })
+  .strict()
+
+const unassignBodySchema = z
+  .object({
+    organization_id: orgIdSchema,
+    vehicle_id: vehicleIdSchema,
+    order_item_id: orderItemIdSchema,
+  })
+  .strict()
+
+function buildPolicyAAdapter(
+  accessSvc: ReturnType<typeof access>,
+  token: string,
+  orgParam: string
+): VehicleAuthorizationAdapter {
+  return async (_operation, orgId) => {
+    let orgDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
+    try {
+      orgDecision = await accessSvc.personalOrganizations(token, orgParam)
+    } catch {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    const activeOrg = orgDecision.organizations[0]
+    if (orgId !== activeOrg.id) throw new Error("VEHICLE_ACCESS_DENIED")
+    const actorType = orgDecision.actor_type ?? ""
+    const actorId = orgDecision.actor_id ?? ""
+    if (!["user", "member", "customer"].includes(actorType)) throw new Error("VEHICLE_ACCESS_DENIED")
+    if (!["owner", "admin", "member"].includes(activeOrg.role)) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    return {
+      organizationId: activeOrg.id,
+      personId: orgDecision.person_id,
+      actorType: actorType as "user" | "member" | "customer",
+      actorId,
+      role: activeOrg.role as "owner" | "admin" | "member",
+    }
+  }
+}
+
+export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled()) return res.status(503).json({ message: "Unavailable" })
+
+  const token = sessionToken(req)
+  const orgParam = req.query.organization
+  const vehicleParam = req.query.vehicle_id
+  if (typeof orgParam !== "string" || !orgIdSchema.safeParse(orgParam).success) {
+    return res.status(400).json({ message: "Invalid organization ID" })
+  }
+  if (vehicleParam !== undefined && (typeof vehicleParam !== "string" || !vehicleIdSchema.safeParse(vehicleParam).success)) {
+    return res.status(400).json({ message: "Invalid vehicle ID" })
+  }
+
+  const svc = access(req)
+  const orgDecision = await svc.personalOrganizations(token, orgParam)
+  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  const activeOrg = orgDecision.organizations[0]
+  if (!["owner", "admin", "member"].includes(activeOrg.role)) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+
+  const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
+  const includeHistory = req.query.include_history === "true"
+
+  if (typeof vehicleParam === "string") {
+    const vehicles = await vehicleSvc.listVehicles(
+      { id: vehicleParam, organization_id: activeOrg.id },
+      { withDeleted: includeHistory, take: 1 }
+    )
+    if (!vehicles || vehicles.length !== 1) {
+      return res.status(404).json({ message: "Vehicle not found" })
+    }
+  }
+
+  const rows = await vehicleSvc.listVehicleOrderAssignments(activeOrg.id, {
+    vehicle_id: typeof vehicleParam === "string" ? vehicleParam : undefined,
+    include_history: includeHistory,
+  })
+
+  const assignments = rows.map((row: any) => ({
+    assignment_id: row.id,
+    organization_id: row.organization_id,
+    vehicle_id: row.vehicle_id,
+    order_group_id: row.order_group_id,
+    order_id: row.order_id,
+    order_item_id: row.order_item_id,
+    quantity: Number(row.quantity),
+    item_title_snapshot: row.item_title_snapshot,
+    order_display_id_snapshot: row.order_display_id_snapshot ?? null,
+    order_status_snapshot: row.order_status_snapshot ?? null,
+    unit_price_snapshot_try: row.unit_price_snapshot_try ?? null,
+    notes: row.notes ?? null,
+    assigned_by_person_id: row.assigned_by_person_id,
+    unassigned_at: row.unassigned_at ?? null,
+    created_at: row.created_at ?? null,
+  }))
+
+  return res.status(200).json({
+    organization_id: activeOrg.id,
+    vehicle_id: typeof vehicleParam === "string" ? vehicleParam : null,
+    fitment_claimed: false,
+    assignments,
+  })
+}
+
+export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled()) return res.status(503).json({ message: "Unavailable" })
+  if (!(await csrf(req))) return res.status(403).json({ message: "Access denied" })
+
+  const parsed = assignBodySchema.safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ message: "Invalid input" })
+
+  const {
+    organization_id: orgId,
+    vehicle_id: vehicleId,
+    order_group_id: orderGroupId,
+    order_id: orderId,
+    order_item_id: orderItemId,
+    quantity,
+    notes,
+  } = parsed.data
+  const token = sessionToken(req)
+  const svc = access(req)
+
+  let orgDecision: Awaited<ReturnType<typeof svc.personalOrganizations>>
+  try {
+    orgDecision = await svc.personalOrganizations(token, orgId)
+  } catch {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  const activeOrg = orgDecision.organizations[0]
+  if (!["owner", "admin", "member"].includes(activeOrg.role)) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+
+  // Verify the OrderGroup, Order, and LineItem belong to this Buyer Organization
+  const buyer = await svc.personalBuyerOrganization(token, orgId)
+  const binding = await svc.personalActorBinding(token, "customer")
+  const customerId = binding?.actor_id
+  if (
+    !buyer ||
+    buyer.organization_id !== orgId ||
+    !binding ||
+    binding.person_id !== buyer.person_id ||
+    binding.revoked_at ||
+    typeof customerId !== "string"
+  ) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+
+  const sellerSvc = req.scope.resolve<{
+    listOrderGroups(filter: { id: string }, config?: object): Promise<Array<{ id: string; cart_id: string; customer_id?: string | null }>>
+  }>("seller")
+  const groupRows = await sellerSvc.listOrderGroups({ id: orderGroupId }, { take: 2 })
+  if (
+    groupRows.length !== 1 ||
+    groupRows[0]?.id !== orderGroupId ||
+    groupRows[0].customer_id !== customerId ||
+    !groupRows[0].cart_id
+  ) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+
+  const cartAttributed = await svc.personalBuyerCartAttribution(token, orgId, groupRows[0].cart_id, customerId)
+  if (cartAttributed !== true) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+
+  const query = req.scope.resolve<{ graph(input: object): Promise<{ data: any[] }> }>("query")
+  const response = await query.graph({
+    entity: "order_group",
+    filters: { id: orderGroupId },
+    fields: [
+      "id",
+      "cart_id",
+      "customer_id",
+      "orders.id",
+      "orders.display_id",
+      "orders.status",
+      "orders.items.id",
+      "orders.items.title",
+      "orders.items.quantity",
+      "orders.items.unit_price",
+    ],
+  })
+  const og = response?.data?.[0]
+  if (!og || og.id !== orderGroupId || og.customer_id !== customerId || !Array.isArray(og.orders)) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+  const order = og.orders.find((o: any) => o?.id === orderId)
+  const item = order && Array.isArray(order.items) ? order.items.find((i: any) => i?.id === orderItemId) : null
+  if (!order || !item || !Number.isSafeInteger(item.quantity) || item.quantity < 1) {
+    return res.status(404).json({ message: "Order line item not found" })
+  }
+
+  const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
+  const adapter = buildPolicyAAdapter(svc, token, orgId)
+
+  try {
+    const assignment = await vehicleSvc.assignOrderItemToVehicle(
+      {
+        organizationId: orgId,
+        vehicleId,
+        orderGroupId,
+        orderId,
+        orderItemId,
+        quantity,
+        lineItemTotalQuantity: item.quantity,
+        itemTitleSnapshot: typeof item.title === "string" && item.title.length > 0 ? item.title.slice(0, 500) : orderItemId,
+        orderDisplayIdSnapshot: Number.isSafeInteger(order.display_id) ? order.display_id : null,
+        orderStatusSnapshot: typeof order.status === "string" ? order.status.slice(0, 60) : null,
+        unitPriceSnapshotTry: item.unit_price != null ? String(item.unit_price) : null,
+        notes: notes ?? null,
+      },
+      adapter
+    )
+    return res.status(200).json({ assignment, fitment_claimed: false })
+  } catch (err: any) {
+    const msg = err?.message || ""
+    if (msg === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
+    if (msg === "VEHICLE_NOT_FOUND") return res.status(404).json({ message: "Vehicle not found" })
+    if (msg === "VEHICLE_ORDER_QUANTITY_EXCEEDED") {
+      return res.status(409).json({ message: "Assigned quantity exceeds order line item quantity" })
+    }
+    if (msg === "VEHICLE_ORDER_QUANTITY_INVALID") return res.status(400).json({ message: "Invalid quantity" })
+    return res.status(500).json({ message: "Failed to assign order item to vehicle" })
+  }
+}
+
+export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled()) return res.status(503).json({ message: "Unavailable" })
+  if (!(await csrf(req))) return res.status(403).json({ message: "Access denied" })
+
+  const parsed = unassignBodySchema.safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ message: "Invalid input" })
+
+  const { organization_id: orgId, vehicle_id: vehicleId, order_item_id: orderItemId } = parsed.data
+  const token = sessionToken(req)
+  const svc = access(req)
+  const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
+  const adapter = buildPolicyAAdapter(svc, token, orgId)
+
+  try {
+    const assignment = await vehicleSvc.unassignOrderItemFromVehicle(orgId, vehicleId, orderItemId, adapter)
+    return res.status(200).json({ assignment })
+  } catch (err: any) {
+    const msg = err?.message || ""
+    if (msg === "VEHICLE_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
+    if (msg === "VEHICLE_NOT_FOUND") return res.status(404).json({ message: "Vehicle not found" })
+    if (msg === "VEHICLE_ORDER_ASSIGNMENT_NOT_FOUND") {
+      return res.status(404).json({ message: "Order assignment not found" })
+    }
+    return res.status(500).json({ message: "Failed to unassign order item from vehicle" })
+  }
+}

@@ -213,8 +213,32 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
           <button type="submit" class="da-btn da-btn-sm da-btn-primary">Araca Bağla</button>
         </form>
       </div>
+      <div id="company-vehicle-orders-section" class="da-card da-card-inset" style="margin:.75rem 0">
+        <h4 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700">Satın Alma Geçmişi ve Sipariş Kalemi Ataması</h4>
+        <p class="da-muted-note" style="margin:0 0 .5rem;font-size:.8125rem">Satın alma geçmişi yalnızca bu araca atanan sipariş kalemlerini gösterir; teknik parça uyumluluğu iddiası içermez.</p>
+        <p id="company-vehicle-orders-status" role="status" aria-live="polite" class="da-status-text"></p>
+        <ul id="company-vehicle-orders-list" class="da-list-container" style="margin:.5rem 0"></ul>
+        <form id="company-vehicle-order-assign-form" class="da-form da-form-inline" style="margin-top:.5rem">
+          <label class="da-label">Sipariş Grubu ID
+            <input name="order_group_id" type="text" required placeholder="og_…" class="da-input">
+          </label>
+          <label class="da-label">Sipariş ID
+            <input name="order_id" type="text" required placeholder="order_…" class="da-input">
+          </label>
+          <label class="da-label">Kalem ID
+            <input name="order_item_id" type="text" required placeholder="ordli_…" class="da-input">
+          </label>
+          <label class="da-label">Adet
+            <input name="quantity" type="number" min="1" value="1" required class="da-input" style="width:5rem">
+          </label>
+          <label class="da-label">Not
+            <input name="notes" type="text" maxlength="300" placeholder="İsteğe bağlı not" class="da-input">
+          </label>
+          <button type="submit" class="da-btn da-btn-sm da-btn-primary">Araca Ata</button>
+        </form>
+      </div>
       <div class="da-info-box" style="margin:.75rem 0">
-        <strong>Ekosistem Entegrasyonları:</strong> Sipariş / satın alma geçmişi ve teklif bağlantıları bir sonraki dilimde etkinleştirilecektir.
+        <strong>Ekosistem Entegrasyonları:</strong> Teklif bağlantıları bir sonraki dilimde etkinleştirilecektir.
       </div>
       <div class="da-action-row">
         <button type="button" id="company-vehicle-detail-edit" class="da-btn da-btn-sm">Düzenle</button>

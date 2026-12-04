@@ -1,7 +1,7 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 import { randomBytes } from "node:crypto"
-import { Vehicle, VehicleAuditEvent, VehicleAuditOutbox, VehicleContactLink } from "./models"
+import { Vehicle, VehicleAuditEvent, VehicleAuditOutbox, VehicleContactLink, VehicleOrderAssignment } from "./models"
 import { vehicleValues, changedFields, type VehicleValues } from "./validation"
 import { projectVehicleAudit, VEHICLE_SOURCE } from "./audit-envelope"
 import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
@@ -19,7 +19,7 @@ export type VehicleAuthorizationAdapter = (operation: Operation, organizationId:
 // mutationActor (injected by internal workflows only; external API callers use adapter).
 export type VehicleMutationContext = Context & { mutationActor?: VerifiedMutation }
 
-const VehicleBaseService = MedusaService({ Vehicle, VehicleAuditEvent, VehicleAuditOutbox, VehicleContactLink }) as unknown as {
+const VehicleBaseService = MedusaService({ Vehicle, VehicleAuditEvent, VehicleAuditOutbox, VehicleContactLink, VehicleOrderAssignment }) as unknown as {
   new (...args: any[]): any
 }
 
@@ -242,6 +242,182 @@ export default class VehicleModuleService extends VehicleBaseService {
     }, sharedContext)
     if (!outbox?.id || outbox.source_audit_event_id !== audit.id) throw new Error("VEHICLE_OUTBOX_CARDINALITY")
     return link
+  }
+
+  private async listVehicleOrderAssignments_(filter: Record<string, unknown>, sharedContext: Context) {
+    const fn = (this as any).listVehicleOrderAssignmentsBase
+      ? (f: Record<string, unknown>, c: Record<string, unknown>) => (this as any).listVehicleOrderAssignmentsBase(f, c, sharedContext)
+      : (f: Record<string, unknown>, c: Record<string, unknown>) => super.listVehicleOrderAssignments(f, c, sharedContext)
+    const all: any[] = []
+    let skip = 0
+    const take = 100
+    while (true) {
+      const batch = await fn(filter, { take, skip })
+      if (!Array.isArray(batch) || batch.length === 0) break
+      all.push(...batch)
+      if (batch.length < take) break
+      skip += batch.length
+    }
+    return all
+  }
+
+  async listVehicleOrderAssignments(
+    organizationId: string,
+    options: { vehicle_id?: string; order_item_id?: string; include_history?: boolean } = {},
+    @MedusaContext() sharedContext: Context = {}
+  ) {
+    const filter: Record<string, unknown> = { organization_id: organizationId, deleted_at: null }
+    if (options.vehicle_id) filter.vehicle_id = options.vehicle_id
+    if (options.order_item_id) filter.order_item_id = options.order_item_id
+    if (!options.include_history) filter.unassigned_at = null
+    return this.listVehicleOrderAssignments_(filter, sharedContext)
+  }
+
+  private async recordVehicleAudit_(
+    actor: VerifiedMutation,
+    organizationId: string,
+    vehicleId: string,
+    action: "vehicle.order_assigned" | "vehicle.order_unassigned",
+    changedFieldsPayload: Record<string, unknown>,
+    sharedContext: VehicleMutationContext
+  ) {
+    const audit = await this.createVehicleAuditEvents({
+      module: VEHICLE_SOURCE,
+      organization_id: organizationId,
+      actor_person_id: actor.personId,
+      actor_type: actor.actorType,
+      actor_id: actor.actorId,
+      role_context: actor.role,
+      action,
+      resource: "vehicle",
+      target_id: vehicleId,
+      occurred_at: new Date(),
+      changed_fields: changedFieldsPayload,
+    }, sharedContext)
+    if (!audit?.id || audit.target_id !== vehicleId || audit.organization_id !== organizationId) throw new Error("VEHICLE_AUDIT_CARDINALITY")
+    const outbox = await this.createVehicleAuditOutboxes({
+      source_audit_event_id: audit.id,
+      source_module: VEHICLE_SOURCE,
+      envelope_version: 1,
+      envelope: projectVehicleAudit(audit),
+      status: "pending",
+    }, sharedContext)
+    if (!outbox?.id || outbox.source_audit_event_id !== audit.id) throw new Error("VEHICLE_OUTBOX_CARDINALITY")
+  }
+
+  @InjectTransactionManager()
+  async assignOrderItemToVehicle(
+    input: {
+      organizationId: string
+      vehicleId: string
+      orderGroupId: string
+      orderId: string
+      orderItemId: string
+      quantity: number
+      lineItemTotalQuantity: number
+      itemTitleSnapshot: string
+      orderDisplayIdSnapshot: number | null
+      orderStatusSnapshot: string | null
+      unitPriceSnapshotTry: string | null
+      notes: string | null
+    },
+    adapter?: VehicleAuthorizationAdapter,
+    @MedusaContext() sharedContext: VehicleMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
+    if (!Number.isSafeInteger(input.quantity) || input.quantity < 1 ||
+        !Number.isSafeInteger(input.lineItemTotalQuantity) || input.lineItemTotalQuantity < 1) {
+      throw new Error("VEHICLE_ORDER_QUANTITY_INVALID")
+    }
+    const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
+    await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', [input.vehicleId, input.organizationId])
+    const actor = await this.authorizeMutation_("update", input.organizationId, adapter, sharedContext)
+    if (actor.organizationId !== input.organizationId || !actor.personId || !actor.actorId ||
+      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    const vehicles = await this.listVehicles({ id: input.vehicleId, organization_id: input.organizationId }, { take: 2 }, sharedContext)
+    if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
+    await manager.execute(
+      'SELECT id FROM da_vehicle_order_assignment WHERE organization_id = ? AND order_item_id = ? AND deleted_at IS NULL AND unassigned_at IS NULL FOR UPDATE',
+      [input.organizationId, input.orderItemId]
+    )
+    const liveForItem = await this.listVehicleOrderAssignments_(
+      { organization_id: input.organizationId, order_item_id: input.orderItemId, unassigned_at: null, deleted_at: null },
+      sharedContext
+    )
+    const otherQty = liveForItem
+      .filter((row: any) => row.vehicle_id !== input.vehicleId)
+      .reduce((sum: number, row: any) => sum + Number(row.quantity || 0), 0)
+    if (otherQty + input.quantity > input.lineItemTotalQuantity) {
+      throw new Error("VEHICLE_ORDER_QUANTITY_EXCEEDED")
+    }
+    const existing = liveForItem.filter((row: any) => row.vehicle_id === input.vehicleId)
+    const assignment = existing.length === 1
+      ? await this.updateVehicleOrderAssignments({
+          id: existing[0].id,
+          quantity: input.quantity,
+          item_title_snapshot: input.itemTitleSnapshot,
+          order_display_id_snapshot: input.orderDisplayIdSnapshot,
+          order_status_snapshot: input.orderStatusSnapshot,
+          unit_price_snapshot_try: input.unitPriceSnapshotTry,
+          notes: input.notes,
+        }, sharedContext)
+      : await this.createVehicleOrderAssignments({
+          organization_id: input.organizationId,
+          vehicle_id: input.vehicleId,
+          order_group_id: input.orderGroupId,
+          order_id: input.orderId,
+          order_item_id: input.orderItemId,
+          quantity: input.quantity,
+          item_title_snapshot: input.itemTitleSnapshot,
+          order_display_id_snapshot: input.orderDisplayIdSnapshot,
+          order_status_snapshot: input.orderStatusSnapshot,
+          unit_price_snapshot_try: input.unitPriceSnapshotTry,
+          notes: input.notes,
+          assigned_by_person_id: actor.personId,
+          unassigned_at: null,
+        }, sharedContext)
+    await this.recordVehicleAudit_(actor, input.organizationId, input.vehicleId, "vehicle.order_assigned", {
+      fields: ["order_assignments"],
+      order_group_id: input.orderGroupId,
+      order_id: input.orderId,
+      order_item_id: input.orderItemId,
+      quantity: input.quantity,
+    }, sharedContext)
+    return assignment
+  }
+
+  @InjectTransactionManager()
+  async unassignOrderItemFromVehicle(
+    organizationId: string,
+    vehicleId: string,
+    orderItemId: string,
+    adapter?: VehicleAuthorizationAdapter,
+    @MedusaContext() sharedContext: VehicleMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
+    const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
+    await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', [vehicleId, organizationId])
+    const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
+      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
+    const existing = await super.listVehicleOrderAssignments(
+      { organization_id: organizationId, vehicle_id: vehicleId, order_item_id: orderItemId, unassigned_at: null, deleted_at: null },
+      { take: 1 },
+      sharedContext
+    )
+    if (existing.length !== 1) throw new Error("VEHICLE_ORDER_ASSIGNMENT_NOT_FOUND")
+    const updated = await this.updateVehicleOrderAssignments({ id: existing[0].id, unassigned_at: new Date() }, sharedContext)
+    await this.recordVehicleAudit_(actor, organizationId, vehicleId, "vehicle.order_unassigned", {
+      fields: ["order_assignments"],
+      order_item_id: orderItemId,
+    }, sharedContext)
+    return updated
   }
 
   private values_(row: any): VehicleValues {

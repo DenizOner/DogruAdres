@@ -66,6 +66,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     el('company-vehicle-detail-edit').onclick=()=>openVehicleForm(v);
     delBtn.onclick=()=>void archiveCompanyVehicle(v);
     if(typeof loadVehicleContacts==='function')void loadVehicleContacts(v.id);
+    if(typeof loadVehicleOrders==='function')void loadVehicleOrders(v.id);
   }
   let vehicleContactsReq=0;
   async function loadVehicleContacts(vehicleId){
@@ -130,6 +131,71 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         })});
         if(currentOrg===org&&detailVehicleId===vid)await loadVehicleContacts(vid);
       }catch(err){if(st)st.textContent=err?.message||'Kişi araca bağlanamadı.';}
+    };
+  }
+  let vehicleOrdersReq=0;
+  async function loadVehicleOrders(vehicleId){
+    const org=currentOrg,list=el('company-vehicle-orders-list'),st=el('company-vehicle-orders-status');
+    if(!org||!vehicleId||!list||!st||detailVehicleId!==vehicleId)return;
+    const reqId=++vehicleOrdersReq;
+    list.replaceChildren();st.textContent='Satın alma geçmişi yükleniyor…';
+    try{
+      const res=await api('/organization/vehicles/orders?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&include_history=true');
+      if(reqId!==vehicleOrdersReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+      list.replaceChildren();
+      const items=res.assignments||[];
+      st.textContent=items.length?'Toplam '+items.length+' sipariş kalemi ataması.':'Bu araca atanmış sipariş kalemi yok.';
+      for(const item of items){
+        const li=document.createElement('li');
+        const disp=item.order_display_id_snapshot!=null?'#'+item.order_display_id_snapshot:item.order_id;
+        const price=item.unit_price_snapshot_try!=null?' ('+item.unit_price_snapshot_try+' TRY)':'';
+        const note=item.notes?' — '+item.notes:'';
+        const hist=item.unassigned_at?' [Geçmiş Kayıt]':'';
+        const span=document.createElement('span');
+        span.textContent=disp+' — '+item.item_title_snapshot+' × '+item.quantity+price+note+hist;
+        li.append(span);
+        if(!item.unassigned_at){
+          const rm=document.createElement('button');rm.type='button';rm.className='da-btn da-btn-sm';rm.textContent='Atamayı Kaldır';
+          rm.onclick=async()=>{
+            rm.disabled=true;
+            try{
+              await api('/organization/vehicles/orders',{method:'DELETE',body:JSON.stringify({
+                organization_id:org,vehicle_id:vehicleId,order_item_id:item.order_item_id
+              })});
+              if(currentOrg===org&&detailVehicleId===vehicleId)await loadVehicleOrders(vehicleId);
+            }catch(err){st.textContent=err?.message||'Atama kaldırılamadı.';rm.disabled=false;}
+          };
+          li.append(rm);
+        }
+        list.append(li);
+      }
+    }catch(err){
+      if(currentOrg!==org||detailVehicleId!==vehicleId)return;
+      st.textContent=err?.message||'Satın alma geçmişi okunamadı.';
+    }
+  }
+  if(el('company-vehicle-order-assign-form')){
+    el('company-vehicle-order-assign-form').onsubmit=async e=>{
+      e.preventDefault();
+      const org=currentOrg,vid=detailVehicleId,st=el('company-vehicle-orders-status');
+      if(!org||!vid)return;
+      const fd=new FormData(e.target);
+      const ogId=String(fd.get('order_group_id')||'').trim();
+      const ordId=String(fd.get('order_id')||'').trim();
+      const itemId=String(fd.get('order_item_id')||'').trim();
+      const qty=Number(fd.get('quantity')||1);
+      const notesRaw=String(fd.get('notes')||'').trim();
+      if(!ogId||!ordId||!itemId||!Number.isSafeInteger(qty)||qty<1){
+        if(st)st.textContent='Lütfen geçerli sipariş grubu, sipariş, kalem ve adet girin.';return;
+      }
+      try{
+        await api('/organization/vehicles/orders',{method:'POST',body:JSON.stringify({
+          organization_id:org,vehicle_id:vid,order_group_id:ogId,order_id:ordId,order_item_id:itemId,
+          quantity:qty,notes:notesRaw||null
+        })});
+        if(typeof e.target.reset==='function')e.target.reset();
+        if(currentOrg===org&&detailVehicleId===vid)await loadVehicleOrders(vid);
+      }catch(err){if(st)st.textContent=err?.message||'Sipariş kalemi araca atanamadı.';}
     };
   }
   function openVehicleForm(v){
