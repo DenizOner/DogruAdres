@@ -13,6 +13,8 @@ import { scriptVehicles } from "./vehicles";
 import { scriptInvitations } from "./invitations";
 import { scriptLaunchers } from "./launchers";
 import { scriptPlatform } from "./platform";
+import { scriptPlatformStoreReviews } from "./platform-store-reviews";
+import { scriptPlatformOrganizationReviews } from "./platform-organization-reviews";
 import { scriptOrganizationClosingOwner } from "./organization-closing-owner";
 import { scriptPlatformExtras } from "./platform-extras";
 import { scriptProfile } from "./profile";
@@ -57,6 +59,8 @@ export const platformConsoleScripts: string = [
   scriptInvitations,
   scriptLaunchers,
   scriptPlatform,
+  scriptPlatformStoreReviews,
+  scriptPlatformOrganizationReviews,
   scriptPlatformExtras,
   scriptMfa,
   scriptLifecycle,
@@ -79,6 +83,8 @@ export const consoleScripts: string = [
   scriptInvitations,
   scriptLaunchers,
   scriptPlatform,
+  scriptPlatformStoreReviews,
+  scriptPlatformOrganizationReviews,
   scriptPlatformExtras,
   scriptProfile,
   scriptMfa,
@@ -103,6 +109,8 @@ export {
   scriptInvitations,
   scriptLaunchers,
   scriptPlatform,
+  scriptPlatformStoreReviews,
+  scriptPlatformOrganizationReviews,
   scriptPlatformExtras,
   scriptProfile,
   scriptMfa,
