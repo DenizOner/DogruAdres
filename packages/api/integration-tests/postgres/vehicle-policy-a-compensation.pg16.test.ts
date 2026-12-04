@@ -217,6 +217,11 @@ async function run() {
     const adapterForTx = (tx: Query) => async (_op: string, oId: string) => {
       const d = await authorizedBuyerOrganizationDecision({ execute: (q, p = []) => sql(tx, q, p) }, token, oId)
       if (!d || d.organization_id !== oId || !["owner", "admin", "member"].includes(d.role)) {
+        const { IdentitySessions } = await import("../../src/modules/dogruadres-access/identity-session")
+        const isess = new IdentitySessions({ execute: (q, p = []) => sql(tx, q, p) })
+        const cur = await isess.current(token, false, false).catch((e: any) => ({ err: e?.message }))
+        const dec = await isess.buyerOrganizationDecision(token, oId).catch((e: any) => ({ err: e?.message }))
+        console.error("DEBUG_POLICY_A_NULL", JSON.stringify({ cur, dec, mfaEnv: [process.env.DOGRUADRES_IDENTITY_ENABLED, process.env.DOGRUADRES_MFA_RUNTIME_ENABLED] }))
         throw new Error("VEHICLE_ACCESS_DENIED")
       }
       return {
