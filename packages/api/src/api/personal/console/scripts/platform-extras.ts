@@ -56,29 +56,45 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
       }
     };
   }
-  let transferRequest=0,transferBusy=false,transferAllowed=false;
+  let transferRequest=0,transferBusy=false,transferAllowed=false,transferOpening=false;
+  // A pending/uncertain write is a document-local fence, independent of
+  // visibility and Person/epoch changes. Retain no old form or response data.
+  let transferPendingWrite=false,transferUncertain=false;
+  function transferControls(){
+    const preview=el('platform-store-name-transfer-preview'),submit=el('platform-store-name-transfer-submit');
+    const disabled=!transferAllowed||transferOpening||transferBusy||transferPendingWrite;
+    if(preview)preview.disabled=disabled;
+    if(submit)submit.disabled=disabled||transferUncertain;
+  }
   function clearNameTransfer(){
-    ++transferRequest;transferBusy=false;transferAllowed=false;
+    ++transferRequest;transferBusy=false;transferAllowed=false;transferOpening=false;
     const panel=el('platform-store-name-transfer-panel'),form=el('platform-store-name-transfer-form');
     if(panel)panel.hidden=true;
     if(form)form.reset();
     if(el('platform-store-name-transfer-status'))el('platform-store-name-transfer-status').textContent='';
-    for(const id of ['platform-store-name-transfer-preview','platform-store-name-transfer-submit'])if(el(id))el(id).disabled=false;
+    transferControls();
   }
   async function openNameTransfer(){
     const panel=el('platform-store-name-transfer-panel');
     if(!panel||!currentPersonId||document.hidden||el('workspace').hidden)return false;
+    // Re-entry must not invalidate the request which owns the busy state.
+    // The already-visible panel stays intact while its operation completes.
+    if(transferBusy||transferOpening||transferPendingWrite)return false;
     const epoch=viewEpoch,person=currentPersonId,seq=++transferRequest;
     const current=()=>seq===transferRequest&&epoch===viewEpoch&&person===currentPersonId&&!document.hidden&&!el('workspace').hidden;
-    transferAllowed=false;panel.hidden=true;
+    transferOpening=true;transferAllowed=false;panel.hidden=true;transferControls();
     try{
       const data=await api('/platform/launcher');
       if(!current())return false;
       if(!validPlatformLauncherResponse(data)||!data.available_ids.includes('store-name-transfers'))throw Error('Denied');
-      transferAllowed=true;panel.hidden=false;return true;
+      transferAllowed=true;panel.hidden=false;
+      if(transferUncertain)el('platform-store-name-transfer-status').textContent='Kayıt sonucu belirsiz. Denetim kaydını doğrulamadan yeniden göndermeyin; doğrulama sonrası sayfayı yenileyin.';
+      return true;
     }catch{
       if(current()){clearNameTransfer();el('platform-launcher-status').textContent='Güncel devir yetkisi doğrulanamadı.';}
       return false;
+    }finally{
+      if(current()){transferOpening=false;transferControls();}
     }
   }
   function transferCurrent(seq,epoch,person){
@@ -87,10 +103,10 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
   if(el('platform-store-name-transfer-preview')){
     el('platform-store-name-transfer-preview').onclick=async()=>{
       const form=el('platform-store-name-transfer-form'),statusEl=el('platform-store-name-transfer-status');
-      if(!form||!statusEl||transferBusy||!transferAllowed)return;
+      if(!form||!statusEl||transferBusy||transferOpening||transferPendingWrite||!transferAllowed)return;
       const seq=++transferRequest,epoch=viewEpoch,person=currentPersonId;
       if(!transferCurrent(seq,epoch,person))return;
-      transferBusy=true;
+      transferBusy=true;transferControls();
       const fd=new FormData(form);
       const q=new URLSearchParams({
         source_application_id:String(fd.get('source_application_id')||'').trim(),
@@ -106,25 +122,26 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
         if(Array.from(q.entries()).some(([key,value])=>String(currentForm.get(key)||'').trim()!==value))return;
         if(data?.source?.name)form.elements.expected_name.value=data.source.name;
         if(data?.source?.handle)form.elements.expected_handle.value=data.source.handle;
-        statusEl.textContent='Uygun: '+data.source?.name+' ('+data.source?.handle+') → '+data.target?.name+'. '+data.warning;
+        statusEl.textContent='Uygun: '+data.source?.name+' ('+data.source?.handle+') → '+data.target?.name+'. '+data.warning+(transferUncertain?' Önceki devir kaydının denetim doğrulaması gereklidir.':'');
       }catch(err){
         if(!transferCurrent(seq,epoch,person))return;
         if([401,403].includes(err.httpStatus)){clearNameTransfer();return;}
         statusEl.textContent=err?.message||'Devir önizlemesi alınamadı.';
-      }finally{if(transferCurrent(seq,epoch,person))transferBusy=false;}
+      }finally{if(transferCurrent(seq,epoch,person)){transferBusy=false;transferControls();}}
     };
   }
   if(el('platform-store-name-transfer-form')){
     el('platform-store-name-transfer-form').onsubmit=async e=>{
       e.preventDefault();
       const form=e.target,statusEl=el('platform-store-name-transfer-status');
-      if(transferBusy||!transferAllowed)return;
+      if(transferBusy||transferOpening||transferPendingWrite||transferUncertain||!transferAllowed)return;
       const seq=++transferRequest,epoch=viewEpoch,person=currentPersonId;
       if(!transferCurrent(seq,epoch,person))return;
-      transferBusy=true;
       const fd=new FormData(form);
       const hex=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+      transferBusy=true;transferPendingWrite=true;transferControls();
       statusEl.textContent='Ad hakkı devri gönderiliyor…';
+      let acknowledged=false,definiteRejection=false;
       try{
         const res=await api('/platform/store-name-transfers',{method:'POST',body:JSON.stringify({
           transfer_id:'dastr_'+hex,
@@ -136,15 +153,26 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
           expected_handle:String(fd.get('expected_handle')||'').trim(),
           reason:String(fd.get('reason')||'').trim()
         })});
+        if(res?.status!=='assigned'||res.transfer_id!=='dastr_'+hex||
+           res.native_status!=='suspended'||res.awaiting_source_rename!==true)
+          throw Object.assign(Error('Devir sonucu doğrulanamadı.'),{uncertain:true});
+        acknowledged=true;
         if(!transferCurrent(seq,epoch,person))return;
-        if(res.status!=='assigned'||res.transfer_id!=='dastr_'+hex)throw Error('Devir sonucu doğrulanamadı; yeniden göndermeden önce kayıt kontrolü gerekli.');
         statusEl.textContent='Ad hakkı devri kaydedildi ('+res.transfer_id+').';
         form.reset();
       }catch(err){
+        definiteRejection=!err?.uncertain&&[400,401,403,409].includes(err?.httpStatus);
         if(!transferCurrent(seq,epoch,person))return;
-        if([401,403].includes(err.httpStatus)){clearNameTransfer();return;}
-        statusEl.textContent=err?.message||'Ad hakkı devri tamamlanamadı.';
-      }finally{if(transferCurrent(seq,epoch,person))transferBusy=false;}
+        if(definiteRejection&&[401,403].includes(err.httpStatus)){clearNameTransfer();return;}
+        statusEl.textContent=definiteRejection?(err?.message||'Ad hakkı devri reddedildi.'):
+          'Kayıt sonucu belirsiz (dastr_'+hex+'). Denetim kaydını doğrulamadan yeniden göndermeyin; doğrulama sonrası sayfayı yenileyin.';
+      }finally{
+        // The old completion may release only its document-local write fence,
+        // never publish form/status or clear a newer view's busy state.
+        transferPendingWrite=false;
+        if(!acknowledged&&!definiteRejection)transferUncertain=true;
+        if(transferCurrent(seq,epoch,person)){transferBusy=false;transferControls();}
+      }
     };
   }
 `;
