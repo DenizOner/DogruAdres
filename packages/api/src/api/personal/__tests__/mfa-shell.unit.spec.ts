@@ -137,7 +137,7 @@ describe('split workspace shell startup (script regression only)',()=>{
           return {ok:false,status:403,json:async()=>({message:'Denied fixture'})}
         },
       })
-      for(const script of trustedInlineScripts(item.render('test-nonce')))await runInContext(script,context)
+      for(const script of trustedInlineScripts(item.render('dGVzdC1ub25jZQ==')))await runInContext(script,context)
       expect(requests.some(x=>x.path==='/personal/session')).toBe(true)
       expect(requests.every(x=>x.method==='GET')).toBe(true)
       expect(el('login')?.hidden).toBe(false)
