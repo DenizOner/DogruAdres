@@ -1,5 +1,14 @@
 // Kişisel konsol istemci betiği: vehicles.ts
-export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,vehicleSubmitSeq=0,vehicleItems=[],vehicleOrgRole='',editingVehicleId='',detailVehicleId='',vehicleSubmitting=false;
+export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,vehicleSubmitSeq=0,vehicleContactsReq=0,vehicleOrdersReq=0,vehicleContactSubmitSeq=0,vehicleOrderSubmitSeq=0,vehicleItems=[],vehicleOrgRole='',editingVehicleId='',detailVehicleId='',contactsLoadedVehicleId='',ordersLoadedVehicleId='',vehicleSubmitting=false;
+  function setDetailFormState(formId,enabled){
+    const f=el(formId);
+    if(!f)return;
+    f.hidden=!enabled;
+    f.disabled=!enabled;
+    if(typeof f.querySelectorAll==='function'){
+      for(const c of f.querySelectorAll('select,input,button'))c.disabled=!enabled;
+    }
+  }
   const P1_RE=/^[A-Za-z0-9 \\u00a0-]*$/,C1_RE=/^[A-Za-z0-9./-]*$/,AUX_RE=/[\\p{Cc}\\p{Cf}\\p{Cs}\\p{Zl}\\p{Zp}\\u034f\\u115f\\u1160\\u17b4\\u17b5\\u3164\\ufe00-\\ufe0f\\uffa0\\u{e0100}-\\u{e01ef}]/u;
   function platePreviewKey(v){
     if(!v||[...v].length>64||!P1_RE.test(v))return '';
@@ -19,9 +28,20 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     vp.hidden=!vk;vp.textContent=vk?'Normalize şasi anahtarı: '+vk:'';
   }
   function closeVehicleDetail(){
-    detailVehicleId='';
+    ++vehicleContactsReq;++vehicleOrdersReq;++vehicleContactSubmitSeq;++vehicleOrderSubmitSeq;
+    detailVehicleId='';contactsLoadedVehicleId='';ordersLoadedVehicleId='';
     el('company-vehicle-detail-card').hidden=true;
     el('company-vehicle-detail-fields').replaceChildren();
+    for(const id of ['company-vehicle-contacts-list','company-vehicle-contact-select','company-vehicle-orders-list','company-vehicle-order-item-select']){
+      const n=el(id);if(n&&typeof n.replaceChildren==='function')n.replaceChildren();
+    }
+    for(const id of ['company-vehicle-contacts-status','company-vehicle-orders-status']){
+      const n=el(id);if(n)n.textContent='';
+    }
+    for(const fid of ['company-vehicle-contact-link-form','company-vehicle-order-assign-form']){
+      const f=el(fid);if(f&&typeof f.reset==='function')f.reset();
+      setDetailFormState(fid,false);
+    }
   }
   function closeVehicleForm(){
     ++vehicleFormSeq;
@@ -35,7 +55,8 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     updateVehiclePreviews();
   }
   function clearCompanyVehicles(){
-    ++vehicleRequest;++vehicleFormSeq;++vehicleSubmitSeq;vehicleItems=[];vehicleOrgRole='';vehicleSubmitting=false;
+    ++vehicleRequest;++vehicleFormSeq;++vehicleSubmitSeq;++vehicleContactsReq;++vehicleOrdersReq;++vehicleContactSubmitSeq;++vehicleOrderSubmitSeq;
+    vehicleItems=[];vehicleOrgRole='';vehicleSubmitting=false;contactsLoadedVehicleId='';ordersLoadedVehicleId='';
     el('company-vehicles-search').value='';
     el('company-vehicles-status').textContent='';
     el('company-vehicles-list').replaceChildren();
@@ -66,19 +87,23 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     el('company-vehicle-detail-edit').onclick=()=>openVehicleForm(v);
     delBtn.onclick=()=>void archiveCompanyVehicle(v);
     if(typeof loadVehicleContacts==='function')void loadVehicleContacts(v.id);
+    if(typeof loadVehicleOrders==='function')void loadVehicleOrders(v.id);
   }
-  let vehicleContactsReq=0;
   async function loadVehicleContacts(vehicleId){
-    const org=currentOrg,list=el('company-vehicle-contacts-list'),st=el('company-vehicle-contacts-status'),sel=el('company-vehicle-contact-select');
+    const org=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),orgReq=(typeof organizationRequest!=='undefined'?organizationRequest:0);
+    const list=el('company-vehicle-contacts-list'),st=el('company-vehicle-contacts-status'),sel=el('company-vehicle-contact-select');
     if(!org||!vehicleId||!list||!st||detailVehicleId!==vehicleId)return;
     const reqId=++vehicleContactsReq;
-    list.replaceChildren();st.textContent='Bağlı kişiler yükleniyor…';
+    contactsLoadedVehicleId='';
+    setDetailFormState('company-vehicle-contact-link-form',false);
+    list.replaceChildren();if(sel&&typeof sel.replaceChildren==='function')sel.replaceChildren();
+    st.textContent='Bağlı kişiler yükleniyor…';
     try{
       const [linksRes,contactsRes]=await Promise.all([
         api('/organization/vehicles/contacts?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&include_history=true'),
         api('/organization/contacts?organization='+encodeURIComponent(org)).catch(()=>({contacts:[]}))
       ]);
-      if(reqId!==vehicleContactsReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||reqId!==vehicleContactsReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
       list.replaceChildren();
       if(sel){
         sel.replaceChildren();
@@ -101,35 +126,177 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         if(!item.unlinked_at){
           const rm=document.createElement('button');rm.type='button';rm.className='da-btn da-btn-sm';rm.textContent='Bağı Kaldır';
           rm.onclick=async()=>{
+            const subSeq=++vehicleContactSubmitSeq;
             rm.disabled=true;
             try{
               await api('/organization/vehicles/contacts?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&contact_id='+encodeURIComponent(item.contact_id),{method:'DELETE'});
-              if(currentOrg===org&&detailVehicleId===vehicleId)await loadVehicleContacts(vehicleId);
-            }catch(err){st.textContent=err?.message||'Bağ kaldırılamadı.';rm.disabled=false;}
+              if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||subSeq!==vehicleContactSubmitSeq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+              await loadVehicleContacts(vehicleId);
+            }catch(err){
+              if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||subSeq!==vehicleContactSubmitSeq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+              st.textContent=err?.message||'Bağ kaldırılamadı.';rm.disabled=false;
+            }
           };
           li.append(rm);
         }
         list.append(li);
       }
+      contactsLoadedVehicleId=vehicleId;
+      setDetailFormState('company-vehicle-contact-link-form',true);
     }catch(err){
-      if(currentOrg!==org||detailVehicleId!==vehicleId)return;
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||reqId!==vehicleContactsReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+      contactsLoadedVehicleId='';
+      setDetailFormState('company-vehicle-contact-link-form',false);
+      list.replaceChildren();if(sel&&typeof sel.replaceChildren==='function')sel.replaceChildren();
       st.textContent=err?.message||'Bağlı kişiler okunamadı.';
     }
   }
   if(el('company-vehicle-contact-link-form')){
     el('company-vehicle-contact-link-form').onsubmit=async e=>{
       e.preventDefault();
-      const org=currentOrg,vid=detailVehicleId,st=el('company-vehicle-contacts-status');
-      if(!org||!vid)return;
+      const org=currentOrg,vid=detailVehicleId,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),orgReq=(typeof organizationRequest!=='undefined'?organizationRequest:0),st=el('company-vehicle-contacts-status');
+      if(!org||!vid||contactsLoadedVehicleId!==vid)return;
+      const subSeq=++vehicleContactSubmitSeq;
       const fd=new FormData(e.target);
       const cid=String(fd.get('contact_id')||'').trim();
       if(!cid){if(st)st.textContent='Lütfen geçerli bir rehber kişisi seçin.';return;}
+      setDetailFormState('company-vehicle-contact-link-form',false);
       try{
         await api('/organization/vehicles/contacts',{method:'POST',body:JSON.stringify({
           organization_id:org,vehicle_id:vid,contact_id:cid,role_label:String(fd.get('role_label')||'contact')
         })});
-        if(currentOrg===org&&detailVehicleId===vid)await loadVehicleContacts(vid);
-      }catch(err){if(st)st.textContent=err?.message||'Kişi araca bağlanamadı.';}
+        if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||subSeq!==vehicleContactSubmitSeq||currentOrg!==org||detailVehicleId!==vid)return;
+        await loadVehicleContacts(vid);
+      }catch(err){
+        if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||subSeq!==vehicleContactSubmitSeq||currentOrg!==org||detailVehicleId!==vid)return;
+        if(contactsLoadedVehicleId===vid)setDetailFormState('company-vehicle-contact-link-form',true);
+        if(st)st.textContent=err?.message||'Kişi araca bağlanamadı.';
+      }
+    };
+  }
+  async function loadVehicleOrders(vehicleId){
+    const org=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),orgReq=(typeof organizationRequest!=='undefined'?organizationRequest:0);
+    const list=el('company-vehicle-orders-list'),st=el('company-vehicle-orders-status'),sel=el('company-vehicle-order-item-select');
+    if(!org||!vehicleId||!list||!st||detailVehicleId!==vehicleId)return;
+    const reqId=++vehicleOrdersReq;
+    ordersLoadedVehicleId='';
+    setDetailFormState('company-vehicle-order-assign-form',false);
+    list.replaceChildren();if(sel&&typeof sel.replaceChildren==='function')sel.replaceChildren();
+    st.textContent='Satın alma geçmişi yükleniyor…';
+    try{
+      const res=await api('/organization/vehicles/orders?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&include_history=true&include_available=true');
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||reqId!==vehicleOrdersReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+      const items=res.assignments||[];
+      const liveByItem=new Map();
+      for(const a of items){if(a&&!a.unassigned_at&&a.order_item_id)liveByItem.set(a.order_item_id,a);}
+      if(sel){
+        sel.replaceChildren();
+        const avail=Array.isArray(res.available_items)?res.available_items:[];
+        if(!avail.length){
+          const opt=document.createElement('option');opt.value='';opt.textContent='Atanabilir tamamlanmış sipariş kalemi yok';sel.append(opt);
+        }else{
+          const ph=document.createElement('option');ph.value='';ph.textContent='Sipariş kalemi seçin…';sel.append(ph);
+          for(const item of avail){
+            const opt=document.createElement('option');
+            opt.value=JSON.stringify({order_group_id:item.order_group_id,order_id:item.order_id,order_item_id:item.order_item_id});
+            const disp=item.order_display_id!=null?'#'+item.order_display_id+' — ':'';
+            const cur=liveByItem.get(item.order_item_id);
+            const curTag=cur?' [Bu araçta: '+cur.quantity+' adet — seçince güncellenir]':'';
+            opt.textContent=disp+item.item_title+' (Kalan: '+item.remaining_quantity+'/'+item.total_quantity+' adet)'+curTag;
+            sel.append(opt);
+          }
+        }
+        sel.onchange=()=>{
+          const f=el('company-vehicle-order-assign-form');
+          const btn=f&&typeof f.querySelector==='function'?f.querySelector('button[type="submit"]'):null;
+          const qtyIn=f&&typeof f.querySelector==='function'?f.querySelector('input[name="quantity"]'):null;
+          const noteIn=f&&typeof f.querySelector==='function'?f.querySelector('input[name="notes"]'):null;
+          let ref=null;try{ref=JSON.parse(String(sel.value||''));}catch{}
+          const cur=ref&&ref.order_item_id?liveByItem.get(ref.order_item_id):null;
+          if(cur){
+            if(qtyIn)qtyIn.value=String(cur.quantity);
+            if(noteIn)noteIn.value=cur.notes||'';
+            if(btn)btn.textContent='Mevcut Atamayı Güncelle';
+            if(st)st.textContent='Bu kalem bu araca zaten '+cur.quantity+' adet atanmış; gönderilen adet toplam miktarı günceller.';
+          }else{
+            if(qtyIn)qtyIn.value='1';
+            if(noteIn)noteIn.value='';
+            if(btn)btn.textContent='Araca Ata';
+          }
+        };
+      }
+      list.replaceChildren();
+      st.textContent=items.length?'Toplam '+items.length+' sipariş kalemi ataması.':'Bu araca atanmış sipariş kalemi yok.';
+      for(const item of items){
+        const li=document.createElement('li');
+        const disp=item.order_display_id_snapshot!=null?'#'+item.order_display_id_snapshot:item.order_id;
+        const price=item.unit_price_snapshot_try!=null?' ('+item.unit_price_snapshot_try+' TRY)':'';
+        const note=item.notes?' — '+item.notes:'';
+        const hist=item.unassigned_at?' [Geçmiş Kayıt]':'';
+        const span=document.createElement('span');
+        span.textContent=disp+' — '+item.item_title_snapshot+' × '+item.quantity+price+note+hist;
+        li.append(span);
+        if(!item.unassigned_at){
+          const rm=document.createElement('button');rm.type='button';rm.className='da-btn da-btn-sm';rm.textContent='Atamayı Kaldır';
+          rm.onclick=async()=>{
+            const subSeq=++vehicleOrderSubmitSeq;
+            rm.disabled=true;
+            try{
+              await api('/organization/vehicles/orders',{method:'DELETE',body:JSON.stringify({
+                organization_id:org,vehicle_id:vehicleId,order_item_id:item.order_item_id
+              })});
+              if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||subSeq!==vehicleOrderSubmitSeq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+              await loadVehicleOrders(vehicleId);
+            }catch(err){
+              if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||subSeq!==vehicleOrderSubmitSeq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+              st.textContent=err?.message||'Atama kaldırılamadı.';rm.disabled=false;
+            }
+          };
+          li.append(rm);
+        }
+        list.append(li);
+      }
+      ordersLoadedVehicleId=vehicleId;
+      setDetailFormState('company-vehicle-order-assign-form',true);
+    }catch(err){
+      if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||reqId!==vehicleOrdersReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+      ordersLoadedVehicleId='';
+      setDetailFormState('company-vehicle-order-assign-form',false);
+      list.replaceChildren();if(sel&&typeof sel.replaceChildren==='function')sel.replaceChildren();
+      st.textContent=err?.message||'Satın alma geçmişi okunamadı.';
+    }
+  }
+  if(el('company-vehicle-order-assign-form')){
+    el('company-vehicle-order-assign-form').onsubmit=async e=>{
+      e.preventDefault();
+      const org=currentOrg,vid=detailVehicleId,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),orgReq=(typeof organizationRequest!=='undefined'?organizationRequest:0),st=el('company-vehicle-orders-status');
+      if(!org||!vid||ordersLoadedVehicleId!==vid)return;
+      const subSeq=++vehicleOrderSubmitSeq;
+      const fd=new FormData(e.target);
+      let refObj=null;
+      try{refObj=JSON.parse(String(fd.get('order_item_ref')||''));}catch{}
+      const ogId=String(refObj&&refObj.order_group_id||'').trim();
+      const ordId=String(refObj&&refObj.order_id||'').trim();
+      const itemId=String(refObj&&refObj.order_item_id||'').trim();
+      const qty=Number(fd.get('quantity')||1);
+      const notesRaw=String(fd.get('notes')||'').trim();
+      if(!ogId||!ordId||!itemId||!Number.isSafeInteger(qty)||qty<1){
+        if(st)st.textContent='Lütfen geçerli bir sipariş kalemi ve adet seçin.';return;
+      }
+      setDetailFormState('company-vehicle-order-assign-form',false);
+      try{
+        await api('/organization/vehicles/orders',{method:'POST',body:JSON.stringify({
+          organization_id:org,vehicle_id:vid,order_group_id:ogId,order_id:ordId,order_item_id:itemId,
+          quantity:qty,notes:notesRaw||null
+        })});
+        if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||subSeq!==vehicleOrderSubmitSeq||currentOrg!==org||detailVehicleId!==vid)return;
+        if(typeof e.target.reset==='function')e.target.reset();
+        await loadVehicleOrders(vid);
+      }catch(err){
+        if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||orgReq!==(typeof organizationRequest!=='undefined'?organizationRequest:0)||subSeq!==vehicleOrderSubmitSeq||currentOrg!==org||detailVehicleId!==vid)return;
+        if(ordersLoadedVehicleId===vid)setDetailFormState('company-vehicle-order-assign-form',true);
+        if(st)st.textContent=err?.message||'Sipariş kalemi araca atanamadı.';
+      }
     };
   }
   function openVehicleForm(v){

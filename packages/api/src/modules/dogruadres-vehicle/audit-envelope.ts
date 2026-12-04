@@ -4,7 +4,7 @@ const reference = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,127}$/)
 const timestamp = z.string().refine(v => { const d = new Date(v); return Number.isFinite(d.getTime()) && d.toISOString() === v })
 const schema = z.object({ version: z.literal(1), source_module: z.literal(VEHICLE_SOURCE), source_event_id: reference,
   organization_id: reference, actor: z.object({ person_id: reference, type: z.enum(["user", "member", "customer"]), id: reference,
-    role_context: z.enum(["owner", "admin", "member"]) }).strict(), action: z.enum(["vehicle.created", "vehicle.updated", "vehicle.deleted", "vehicle.contact_linked", "vehicle.contact_unlinked"]),
+    role_context: z.enum(["owner", "admin", "member"]) }).strict(), action: z.enum(["vehicle.created", "vehicle.updated", "vehicle.deleted", "vehicle.contact_linked", "vehicle.contact_unlinked", "vehicle.order_assigned", "vehicle.order_unassigned"]),
   resource: z.literal("vehicle"), target_id: reference, occurred_at: timestamp }).strict()
 export type VehicleEnvelope = z.infer<typeof schema>
 export function validateVehicleEnvelope(value: unknown): VehicleEnvelope {
