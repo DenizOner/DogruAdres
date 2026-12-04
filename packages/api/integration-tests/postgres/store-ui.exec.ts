@@ -1102,6 +1102,8 @@ export default async function({container}:any){
     // The pending Seller remains pending and must not be auto-approved on reopen.
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.eval("if(location.pathname!=='/platform')location.assign('/platform')")
+    await reviewer.wait("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !!document.getElementById('platform-store-policy-open')")
     await reviewer.click("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
     await reviewer.input("#platform-store-policy-form input[name=organization_id]",
@@ -9609,6 +9611,8 @@ export default async function({container}:any){
       // A real privileged queue response arrives after privacy concealment.
       // The refresh button starts hidden until the new staff grant is observed.
       // Trigger its actual handler once; subsequent clicks use the visible UI.
+      await reviewChrome.eval("if(location.pathname!=='/platform')location.assign('/platform')")
+      await reviewChrome.wait("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !!document.getElementById('organization-review-refresh')")
       await reviewChrome.eval("document.getElementById('organization-review-refresh').onclick()")
       await reviewChrome.wait("document.getElementById('organization-review-list').textContent.includes('B22 Vergi Levhası Test Şirketi')")
       const delayedReviewReady=await reviewChrome.eval(`(()=>{
