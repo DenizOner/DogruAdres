@@ -517,7 +517,8 @@ export default async function({container}:any){
     const nativePort=(privateServer.address() as {port:number}).port
     process.env.DOGRUADRES_PRIVATE_API="http://127.0.0.1:"+nativePort
     if(process.env.B22_ADMIN_SMTP==="true"){
-      const {SmtpResponsePrivacyGuard}=await import("./smtp-response-privacy-guard.mjs")
+      const guardModule="./smtp-response-privacy-guard.mts"
+      const {SmtpResponsePrivacyGuard}=await import("./smtp-response-privacy-guard.mjs").catch(()=>import(guardModule))
       smtpGuard=new SmtpResponsePrivacyGuard(process.env.B22_SMTP_CANARY??"")
     }
     server=tlsServer({cert:readFileSync(crt),key:readFileSync(key),minVersion:"TLSv1.2"},
