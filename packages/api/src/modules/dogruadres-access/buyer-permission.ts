@@ -40,6 +40,27 @@ export async function authorizedBuyerOrganizationDecision(
 ):Promise<{person_id:string;organization_id:string;actor_type:string;actor_id:string;role:string}|null>{
   if(!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId))
     throw new IdentityAccessDenied()
+  const row=await new IdentitySessions(db).buyerOrganizationDecision(token,organizationId)
+  if(!row||row.organization_id!==organizationId)return null
+  const owner=row.role==="owner"&&row.protected_owner===true
+  // A protected Owner must still pass the default role action policy;
+  // narrowing it cannot fall through to a personal Member grant.
+  const grant=row.role==="owner"?false:row.has_buyer_grant===true
+  if(!organizationActionAllowed(row.role,"buyer.purchase",owner,grant))return null
+  return {
+    person_id:row.person_id,
+    organization_id:organizationId,
+    actor_type:row.actor_type,
+    actor_id:row.actor_id,
+    role:row.role,
+  }
+}
+
+export async function authorizedBuyerOrganization(
+  db:SecuritySql,token:string,organizationId:string
+):Promise<{person_id:string;organization_id:string}|null>{
+  if(!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId))
+    throw new IdentityAccessDenied()
   const membership=await new IdentitySessions(db).organizations(token,organizationId,false)
   if(!membership||membership.organizations.length!==1||
      membership.organizations[0].id!==organizationId)return null
@@ -51,18 +72,5 @@ export async function authorizedBuyerOrganizationDecision(
   const grant=role==="owner"?false:
     await verifiedBuyerPurchaseGrant(db,membership.person_id,organizationId)
   if(!organizationActionAllowed(role,"buyer.purchase",owner,grant))return null
-  return {
-    person_id:membership.person_id,
-    organization_id:organizationId,
-    actor_type:membership.actor_type??"",
-    actor_id:membership.actor_id??"",
-    role,
-  }
-}
-
-export async function authorizedBuyerOrganization(
-  db:SecuritySql,token:string,organizationId:string
-):Promise<{person_id:string;organization_id:string}|null>{
-  const decision=await authorizedBuyerOrganizationDecision(db,token,organizationId)
-  return decision?{person_id:decision.person_id,organization_id:decision.organization_id}:null
+  return {person_id:membership.person_id,organization_id:organizationId}
 }

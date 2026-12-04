@@ -208,12 +208,24 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
           link_id: link?.id ?? null,
         })
       }
+      let liveLinkPresent: boolean | "unknown" = "unknown"
+      if (typeof vehicleSvc.listVehicleContactLinks === "function") {
+        try {
+          const liveLinks = await vehicleSvc.listVehicleContactLinks(activeOrg.id, vehicle_id, false)
+          liveLinkPresent = Array.isArray(liveLinks)
+            ? liveLinks.some((l: any) => l && (link?.id ? l.id === link.id : l.contact_id === contact_id) && !l.unlinked_at)
+            : "unknown"
+        } catch {
+          liveLinkPresent = "unknown"
+        }
+      }
       return res.status(500).json({
         message: afterCheckFailed
           ? "Contact status could not be verified and automatic link rollback could not be completed"
           : "Contact was archived or deleted concurrently and automatic link rollback could not be completed",
         compensation_status: compStatus,
         compensated: false,
+        live_link_present: liveLinkPresent,
         link_id: link?.id ?? null,
       })
     }
