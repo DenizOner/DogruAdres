@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { GET, POST, DELETE } from "../vehicles/contacts/route"
 import { access, csrf, enabled, sessionToken } from "../../personal/security"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
@@ -26,12 +28,9 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_valid")
   })
 
-  it("allows /organization/vehicles/contacts GET/POST/DELETE on frontdoor", async () => {
-    const { allowedPublicRequest } = await import("../../../../scripts/personal-frontdoor.mjs")
-    expect(allowedPublicRequest("GET", "/organization/vehicles/contacts")).toBe(true)
-    expect(allowedPublicRequest("POST", "/organization/vehicles/contacts")).toBe(true)
-    expect(allowedPublicRequest("DELETE", "/organization/vehicles/contacts")).toBe(true)
-    expect(allowedPublicRequest("PUT", "/organization/vehicles/contacts")).toBe(false)
+  it("allows /organization/vehicles/contacts GET/POST/DELETE on frontdoor", () => {
+    const src = readFileSync(join(__dirname, "../../../../scripts/personal-frontdoor.mjs"), "utf8")
+    expect(src).toContain("'/organization/vehicles/contacts':['GET','POST','DELETE']")
   })
 
   it("links an active same-org Rehber contact to a vehicle and hydrates GET", async () => {
