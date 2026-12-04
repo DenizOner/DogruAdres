@@ -310,6 +310,8 @@ export async function verifyB22TwoStoreIndependentStaffApproval(input:{
       "403 after revoked Member creates no Store application")
     // Re-link ONLY through the supported password+native TOTP browser UI.
     // No direct actor-binding INSERT, unrevocation or inherited Seller rights.
+    await browser.eval("if(location.pathname!=='/personal')location.assign('/personal')")
+    await browser.wait("location.pathname==='/personal' && !document.getElementById('workspace').hidden && !!document.getElementById('link-account')")
     await browser.input("#link-account input[name=email]",memberEmail)
     await browser.input("#link-account input[name=password]",memberPassword)
     await browser.click("#link-account button")
