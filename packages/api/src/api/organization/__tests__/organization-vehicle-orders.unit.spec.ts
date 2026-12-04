@@ -68,6 +68,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
         actor_id: "mem_01",
         organizations: [{ id: orgId, role: "member" }],
       }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
     })
     const vehicleSvc = {
       listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: new Date() }]),
@@ -104,6 +105,99 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(res.body.assignments[0].unit_price_snapshot_try).toBe("1250.50")
   })
 
+  it("GET returns 403 when caller lacks buyer.purchase permission (personalBuyerOrganization)", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockRejectedValue(new Error("FORBIDDEN")),
+    })
+    const req: any = {
+      query: { organization: orgId, vehicle_id: vehicleId },
+      scope: { resolve: jest.fn() },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(res.statusCode).toBe(403)
+  })
+
+  it("GET with include_available=true returns completed Buyer Org items with remaining_quantity", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+      personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
+    })
+    const vehicleSvc = {
+      listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
+      listVehicleOrderAssignments: jest.fn().mockResolvedValue([
+        { id: "davoa_01", organization_id: orgId, vehicle_id: "daveh_other", order_item_id: orderItemId, quantity: 2, unassigned_at: null },
+      ]),
+    }
+    const sellerSvc = {
+      listOrderGroups: jest.fn().mockResolvedValue([{ id: orderGroupId, cart_id: "cart_01", customer_id: "cus_01" }]),
+    }
+    const cartSvc = {
+      listCarts: jest.fn().mockResolvedValue([{ id: "cart_01", customer_id: "cus_01", completed_at: "2026-12-04T09:00:00Z" }]),
+    }
+    const querySvc = {
+      graph: jest.fn().mockImplementation(async ({ entity }: { entity: string }) => {
+        if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+        return {
+          data: [
+            {
+              id: orderGroupId,
+              cart_id: "cart_01",
+              customer_id: "cus_01",
+              orders: [
+                {
+                  id: orderId,
+                  display_id: 42,
+                  status: "completed",
+                  items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
+                },
+              ],
+            },
+          ],
+        }
+      }),
+    }
+    const req: any = {
+      query: { organization: orgId, vehicle_id: vehicleId, include_available: "true" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
+          if (name === "seller") return sellerSvc
+          if (name === "cart") return cartSvc
+          if (name === "query") return querySvc
+          return null
+        },
+      },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.available_items).toHaveLength(1)
+    expect(res.body.available_items[0]).toEqual(
+      expect.objectContaining({
+        order_group_id: orderGroupId,
+        order_id: orderId,
+        order_item_id: orderItemId,
+        total_quantity: 5,
+        assigned_quantity: 2,
+        remaining_quantity: 3,
+      })
+    )
+  })
+
   it("POST rejects missing CSRF with 403", async () => {
     ;(csrf as jest.Mock).mockResolvedValue(false)
     const req: any = { body: {}, scope: { resolve: jest.fn() } }
@@ -127,23 +221,29 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const sellerSvc = {
       listOrderGroups: jest.fn().mockResolvedValue([{ id: orderGroupId, cart_id: "cart_01", customer_id: "cus_01" }]),
     }
+    const cartSvc = {
+      listCarts: jest.fn().mockResolvedValue([{ id: "cart_01", customer_id: "cus_01", completed_at: "2026-12-04T09:00:00Z" }]),
+    }
     const querySvc = {
-      graph: jest.fn().mockResolvedValue({
-        data: [
-          {
-            id: orderGroupId,
-            cart_id: "cart_01",
-            customer_id: "cus_01",
-            orders: [
-              {
-                id: orderId,
-                display_id: 42,
-                status: "completed",
-                items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
-              },
-            ],
-          },
-        ],
+      graph: jest.fn().mockImplementation(async ({ entity }: { entity: string }) => {
+        if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+        return {
+          data: [
+            {
+              id: orderGroupId,
+              cart_id: "cart_01",
+              customer_id: "cus_01",
+              orders: [
+                {
+                  id: orderId,
+                  display_id: 42,
+                  status: "completed",
+                  items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
+                },
+              ],
+            },
+          ],
+        }
       }),
     }
     const vehicleSvc = {
@@ -162,6 +262,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       scope: {
         resolve: (name: string) => {
           if (name === "seller") return sellerSvc
+          if (name === "cart") return cartSvc
           if (name === "query") return querySvc
           if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
           return null
@@ -201,23 +302,29 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const sellerSvc = {
       listOrderGroups: jest.fn().mockResolvedValue([{ id: orderGroupId, cart_id: "cart_01", customer_id: "cus_01" }]),
     }
+    const cartSvc = {
+      listCarts: jest.fn().mockResolvedValue([{ id: "cart_01", customer_id: "cus_01", completed_at: "2026-12-04T09:00:00Z" }]),
+    }
     const querySvc = {
-      graph: jest.fn().mockResolvedValue({
-        data: [
-          {
-            id: orderGroupId,
-            cart_id: "cart_01",
-            customer_id: "cus_01",
-            orders: [
-              {
-                id: orderId,
-                display_id: 42,
-                status: "completed",
-                items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
-              },
-            ],
-          },
-        ],
+      graph: jest.fn().mockImplementation(async ({ entity }: { entity: string }) => {
+        if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+        return {
+          data: [
+            {
+              id: orderGroupId,
+              cart_id: "cart_01",
+              customer_id: "cus_01",
+              orders: [
+                {
+                  id: orderId,
+                  display_id: 42,
+                  status: "completed",
+                  items: [{ id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 }],
+                },
+              ],
+            },
+          ],
+        }
       }),
     }
     const vehicleSvc = {
@@ -235,6 +342,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       scope: {
         resolve: (name: string) => {
           if (name === "seller") return sellerSvc
+          if (name === "cart") return cartSvc
           if (name === "query") return querySvc
           if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
           return null
@@ -244,6 +352,46 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     const res = makeRes()
     await POST(req, res)
     expect(res.statusCode).toBe(409)
+  })
+
+  it("POST rejects uncompleted cart or missing order_cart link with 403", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "owner",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "owner" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+      personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
+    })
+    const sellerSvc = {
+      listOrderGroups: jest.fn().mockResolvedValue([{ id: orderGroupId, cart_id: "cart_01", customer_id: "cus_01" }]),
+    }
+    const cartSvc = {
+      listCarts: jest.fn().mockResolvedValue([{ id: "cart_01", customer_id: "cus_01", completed_at: null }]),
+    }
+    const req: any = {
+      body: {
+        organization_id: orgId,
+        vehicle_id: vehicleId,
+        order_group_id: orderGroupId,
+        order_id: orderId,
+        order_item_id: orderItemId,
+        quantity: 1,
+      },
+      scope: {
+        resolve: (name: string) => {
+          if (name === "seller") return sellerSvc
+          if (name === "cart") return cartSvc
+          return null
+        },
+      },
+    }
+    const res = makeRes()
+    await POST(req, res)
+    expect(res.statusCode).toBe(403)
   })
 
   it("DELETE unassigns order item and preserves history", async () => {
@@ -349,12 +497,18 @@ describe("VehicleModuleService order assignment & split-qty logic", () => {
     expect(svc.createVehicleAuditEvents).not.toHaveBeenCalled()
   })
 
-  it("unassigns by setting unassigned_at and emits vehicle.order_unassigned audit/outbox", async () => {
+  it("unassigns by setting unassigned_at and emits vehicle.order_unassigned audit/outbox (even on archived vehicle)", async () => {
     const { svc, ctx } = makeServiceFixture([
       { id: "davoa_02", organization_id: "daorg_01", vehicle_id: "daveh_02", order_item_id: "ordli_01", quantity: 2 },
     ])
+    svc.listVehicles = jest.fn(async () => [{ id: "daveh_02", organization_id: "daorg_01", deleted_at: new Date() }])
     const res = await svc.unassignOrderItemFromVehicle("daorg_01", "daveh_02", "ordli_01", undefined, ctx)
     expect(res.unassigned_at).toBeInstanceOf(Date)
+    expect(svc.listVehicles).toHaveBeenCalledWith(
+      { id: "daveh_02", organization_id: "daorg_01" },
+      { withDeleted: true, take: 2 },
+      ctx
+    )
     expect(svc.createVehicleAuditEvents).toHaveBeenCalledWith(
       expect.objectContaining({ action: "vehicle.order_unassigned", target_id: "daveh_02" }),
       ctx

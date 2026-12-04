@@ -219,14 +219,10 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
         <p id="company-vehicle-orders-status" role="status" aria-live="polite" class="da-status-text"></p>
         <ul id="company-vehicle-orders-list" class="da-list-container" style="margin:.5rem 0"></ul>
         <form id="company-vehicle-order-assign-form" class="da-form da-form-inline" style="margin-top:.5rem">
-          <label class="da-label">Sipariş Grubu ID
-            <input name="order_group_id" type="text" required placeholder="og_…" class="da-input">
-          </label>
-          <label class="da-label">Sipariş ID
-            <input name="order_id" type="text" required placeholder="order_…" class="da-input">
-          </label>
-          <label class="da-label">Kalem ID
-            <input name="order_item_id" type="text" required placeholder="ordli_…" class="da-input">
+          <label class="da-label">Sipariş Kalemi
+            <select id="company-vehicle-order-item-select" name="order_item_ref" class="da-input" required>
+              <option value="">Atanabilir tamamlanmış sipariş kalemi yok</option>
+            </select>
           </label>
           <label class="da-label">Adet
             <input name="quantity" type="number" min="1" value="1" required class="da-input" style="width:5rem">

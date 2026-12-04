@@ -66,6 +66,121 @@ function buildPolicyAAdapter(
   }
 }
 
+async function verifyCompletedOrderLineItem(
+  req: MedusaRequest,
+  svc: ReturnType<typeof access>,
+  token: string,
+  orgId: string,
+  orderGroupId: string,
+  orderId: string,
+  orderItemId: string
+): Promise<
+  | { ok: false; status: 403 | 404; message: string }
+  | {
+      ok: true
+      itemTitle: string
+      itemQuantity: number
+      orderDisplayId: number | null
+      orderStatus: string | null
+      unitPrice: string | null
+    }
+> {
+  const buyer = await svc.personalBuyerOrganization(token, orgId)
+  const binding = await svc.personalActorBinding(token, "customer")
+  const customerId = binding?.actor_id
+  if (
+    !buyer ||
+    buyer.organization_id !== orgId ||
+    !binding ||
+    binding.person_id !== buyer.person_id ||
+    binding.revoked_at ||
+    typeof customerId !== "string"
+  ) {
+    return { ok: false, status: 403, message: "Access denied" }
+  }
+
+  const sellerSvc = req.scope.resolve<{
+    listOrderGroups(filter: { id: string }, config?: object): Promise<Array<{ id: string; cart_id: string; customer_id?: string | null }>>
+  }>("seller")
+  const groupRows = await sellerSvc.listOrderGroups({ id: orderGroupId }, { take: 2 })
+  if (
+    groupRows.length !== 1 ||
+    groupRows[0]?.id !== orderGroupId ||
+    groupRows[0].customer_id !== customerId ||
+    !groupRows[0].cart_id
+  ) {
+    return { ok: false, status: 403, message: "Access denied" }
+  }
+  const cartId = groupRows[0].cart_id
+
+  if ((await svc.personalBuyerCartAttribution(token, orgId, cartId, customerId)) !== true) {
+    return { ok: false, status: 403, message: "Access denied" }
+  }
+
+  const carts = req.scope.resolve<{
+    listCarts(filter: { id: string; customer_id: string }): Promise<Array<{ id: string; customer_id?: string | null; completed_at?: string | Date | null }>>
+  }>("cart")
+  const cartRows = await carts.listCarts({ id: cartId, customer_id: customerId })
+  if (
+    cartRows.length !== 1 ||
+    cartRows[0]?.id !== cartId ||
+    cartRows[0].customer_id !== customerId ||
+    cartRows[0].completed_at == null
+  ) {
+    return { ok: false, status: 403, message: "Access denied" }
+  }
+
+  const query = req.scope.resolve<{ graph(input: object): Promise<{ data: any[] }> }>("query")
+  const linked = await query.graph({
+    entity: "order_cart",
+    filters: { cart_id: cartId },
+    fields: ["cart_id", "order_id"],
+  })
+  const linkedOrderIds = new Set(
+    (Array.isArray(linked?.data) ? linked.data : [])
+      .filter((entry: any) => entry?.cart_id === cartId && typeof entry?.order_id === "string")
+      .map((entry: any) => entry.order_id as string)
+  )
+  if (!linkedOrderIds.has(orderId)) {
+    return { ok: false, status: 403, message: "Access denied" }
+  }
+
+  const response = await query.graph({
+    entity: "order_group",
+    filters: { id: orderGroupId },
+    fields: [
+      "id",
+      "cart_id",
+      "customer_id",
+      "orders.id",
+      "orders.display_id",
+      "orders.status",
+      "orders.items.id",
+      "orders.items.title",
+      "orders.items.quantity",
+      "orders.items.unit_price",
+    ],
+  })
+  const og = response?.data?.[0]
+  if (!og || og.id !== orderGroupId || og.cart_id !== cartId || og.customer_id !== customerId || !Array.isArray(og.orders)) {
+    return { ok: false, status: 403, message: "Access denied" }
+  }
+  const order = og.orders.find((o: any) => o?.id === orderId)
+  const item = order && Array.isArray(order.items) ? order.items.find((i: any) => i?.id === orderItemId) : null
+  if (!order || !item || !Number.isSafeInteger(item.quantity) || item.quantity < 1) {
+    return { ok: false, status: 404, message: "Order line item not found" }
+  }
+
+  return {
+    ok: true,
+    itemTitle: typeof item.title === "string" && item.title.length > 0 ? item.title.slice(0, 500) : orderItemId,
+    itemQuantity: item.quantity,
+    orderDisplayId: Number.isSafeInteger(order.display_id) ? order.display_id : null,
+    orderStatus: typeof order.status === "string" ? order.status.slice(0, 60) : null,
+    unitPrice: item.unit_price != null ? String(item.unit_price) : null,
+  }
+}
+
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")
   if (!enabled()) return res.status(503).json({ message: "Unavailable" })
@@ -81,12 +196,23 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   const svc = access(req)
-  const orgDecision = await svc.personalOrganizations(token, orgParam)
+  let orgDecision: Awaited<ReturnType<typeof svc.personalOrganizations>>
+  try {
+    orgDecision = await svc.personalOrganizations(token, orgParam)
+  } catch {
+    return res.status(403).json({ message: "Access denied" })
+  }
   if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
     return res.status(403).json({ message: "Access denied" })
   }
   const activeOrg = orgDecision.organizations[0]
   if (!["owner", "admin", "member"].includes(activeOrg.role)) {
+    return res.status(403).json({ message: "Access denied" })
+  }
+
+  // Require current buyer.purchase authorization before exposing order history, prices, and notes
+  const buyer = await svc.personalBuyerOrganization(token, activeOrg.id)
+  if (!buyer || buyer.organization_id !== activeOrg.id) {
     return res.status(403).json({ message: "Access denied" })
   }
 
@@ -126,11 +252,82 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     created_at: row.created_at ?? null,
   }))
 
+  let availableItems: Array<{
+    order_group_id: string
+    order_id: string
+    order_item_id: string
+    order_display_id: number | null
+    item_title: string
+    total_quantity: number
+    assigned_quantity: number
+    remaining_quantity: number
+  }> | undefined
+
+  if (req.query.include_available === "true") {
+    availableItems = []
+    try {
+      const binding = await svc.personalActorBinding(token, "customer")
+      const customerId = binding?.actor_id
+      if (binding && binding.person_id === buyer.person_id && !binding.revoked_at && typeof customerId === "string") {
+        const allLive = await vehicleSvc.listVehicleOrderAssignments(activeOrg.id, { include_history: false })
+        const assignedByItem = new Map<string, number>()
+        for (const row of allLive) {
+          assignedByItem.set(row.order_item_id, (assignedByItem.get(row.order_item_id) || 0) + Number(row.quantity || 0))
+        }
+        const sellerSvc = req.scope.resolve<{
+          listOrderGroups(filter: { customer_id: string }, config?: object): Promise<Array<{ id: string; cart_id: string; customer_id?: string | null }>>
+        }>("seller")
+        const carts = req.scope.resolve<{
+          listCarts(filter: { id: string; customer_id: string }): Promise<Array<{ id: string; completed_at?: string | Date | null }>>
+        }>("cart")
+        const query = req.scope.resolve<{ graph(input: object): Promise<{ data: any[] }> }>("query")
+        const groups = await sellerSvc.listOrderGroups({ customer_id: customerId }, { take: 50 })
+        for (const g of groups) {
+          if (!g?.id || !g.cart_id) continue
+          if ((await svc.personalBuyerCartAttribution(token, activeOrg.id, g.cart_id, customerId)) !== true) continue
+          const cartRows = await carts.listCarts({ id: g.cart_id, customer_id: customerId })
+          if (cartRows.length !== 1 || cartRows[0]?.completed_at == null) continue
+          const linked = await query.graph({ entity: "order_cart", filters: { cart_id: g.cart_id }, fields: ["cart_id", "order_id"] })
+          const linkedOrderIds = new Set((linked?.data || []).map((e: any) => e?.order_id).filter(Boolean))
+          const ogRes = await query.graph({
+            entity: "order_group",
+            filters: { id: g.id },
+            fields: ["id", "orders.id", "orders.display_id", "orders.items.id", "orders.items.title", "orders.items.quantity"],
+          })
+          const og = ogRes?.data?.[0]
+          for (const ord of og?.orders || []) {
+            if (!ord?.id || !linkedOrderIds.has(ord.id)) continue
+            for (const item of ord.items || []) {
+              if (!item?.id || !Number.isSafeInteger(item.quantity) || item.quantity < 1) continue
+              const assigned = assignedByItem.get(item.id) || 0
+              const remaining = item.quantity - assigned
+              if (remaining > 0) {
+                availableItems.push({
+                  order_group_id: g.id,
+                  order_id: ord.id,
+                  order_item_id: item.id,
+                  order_display_id: Number.isSafeInteger(ord.display_id) ? ord.display_id : null,
+                  item_title: typeof item.title === "string" && item.title ? item.title : item.id,
+                  total_quantity: item.quantity,
+                  assigned_quantity: assigned,
+                  remaining_quantity: remaining,
+                })
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      availableItems = []
+    }
+  }
+
   return res.status(200).json({
     organization_id: activeOrg.id,
     vehicle_id: typeof vehicleParam === "string" ? vehicleParam : null,
     fitment_claimed: false,
     assignments,
+    ...(availableItems !== undefined ? { available_items: availableItems } : {}),
   })
 }
 
@@ -168,65 +365,8 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(403).json({ message: "Access denied" })
   }
 
-  // Verify the OrderGroup, Order, and LineItem belong to this Buyer Organization
-  const buyer = await svc.personalBuyerOrganization(token, orgId)
-  const binding = await svc.personalActorBinding(token, "customer")
-  const customerId = binding?.actor_id
-  if (
-    !buyer ||
-    buyer.organization_id !== orgId ||
-    !binding ||
-    binding.person_id !== buyer.person_id ||
-    binding.revoked_at ||
-    typeof customerId !== "string"
-  ) {
-    return res.status(403).json({ message: "Access denied" })
-  }
-
-  const sellerSvc = req.scope.resolve<{
-    listOrderGroups(filter: { id: string }, config?: object): Promise<Array<{ id: string; cart_id: string; customer_id?: string | null }>>
-  }>("seller")
-  const groupRows = await sellerSvc.listOrderGroups({ id: orderGroupId }, { take: 2 })
-  if (
-    groupRows.length !== 1 ||
-    groupRows[0]?.id !== orderGroupId ||
-    groupRows[0].customer_id !== customerId ||
-    !groupRows[0].cart_id
-  ) {
-    return res.status(403).json({ message: "Access denied" })
-  }
-
-  const cartAttributed = await svc.personalBuyerCartAttribution(token, orgId, groupRows[0].cart_id, customerId)
-  if (cartAttributed !== true) {
-    return res.status(403).json({ message: "Access denied" })
-  }
-
-  const query = req.scope.resolve<{ graph(input: object): Promise<{ data: any[] }> }>("query")
-  const response = await query.graph({
-    entity: "order_group",
-    filters: { id: orderGroupId },
-    fields: [
-      "id",
-      "cart_id",
-      "customer_id",
-      "orders.id",
-      "orders.display_id",
-      "orders.status",
-      "orders.items.id",
-      "orders.items.title",
-      "orders.items.quantity",
-      "orders.items.unit_price",
-    ],
-  })
-  const og = response?.data?.[0]
-  if (!og || og.id !== orderGroupId || og.customer_id !== customerId || !Array.isArray(og.orders)) {
-    return res.status(403).json({ message: "Access denied" })
-  }
-  const order = og.orders.find((o: any) => o?.id === orderId)
-  const item = order && Array.isArray(order.items) ? order.items.find((i: any) => i?.id === orderItemId) : null
-  if (!order || !item || !Number.isSafeInteger(item.quantity) || item.quantity < 1) {
-    return res.status(404).json({ message: "Order line item not found" })
-  }
+  const verified = await verifyCompletedOrderLineItem(req, svc, token, orgId, orderGroupId, orderId, orderItemId)
+  if (!verified.ok) return res.status(verified.status).json({ message: verified.message })
 
   const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
   const adapter = buildPolicyAAdapter(svc, token, orgId)
@@ -240,11 +380,11 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         orderId,
         orderItemId,
         quantity,
-        lineItemTotalQuantity: item.quantity,
-        itemTitleSnapshot: typeof item.title === "string" && item.title.length > 0 ? item.title.slice(0, 500) : orderItemId,
-        orderDisplayIdSnapshot: Number.isSafeInteger(order.display_id) ? order.display_id : null,
-        orderStatusSnapshot: typeof order.status === "string" ? order.status.slice(0, 60) : null,
-        unitPriceSnapshotTry: item.unit_price != null ? String(item.unit_price) : null,
+        lineItemTotalQuantity: verified.itemQuantity,
+        itemTitleSnapshot: verified.itemTitle,
+        orderDisplayIdSnapshot: verified.orderDisplayId,
+        orderStatusSnapshot: verified.orderStatus,
+        unitPriceSnapshotTry: verified.unitPrice,
         notes: notes ?? null,
       },
       adapter

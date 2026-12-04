@@ -140,8 +140,25 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     const reqId=++vehicleOrdersReq;
     list.replaceChildren();st.textContent='Satın alma geçmişi yükleniyor…';
     try{
-      const res=await api('/organization/vehicles/orders?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&include_history=true');
+      const res=await api('/organization/vehicles/orders?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&include_history=true&include_available=true');
       if(reqId!==vehicleOrdersReq||currentOrg!==org||detailVehicleId!==vehicleId)return;
+      const sel=el('company-vehicle-order-item-select');
+      if(sel){
+        sel.replaceChildren();
+        const avail=Array.isArray(res.available_items)?res.available_items:[];
+        if(!avail.length){
+          const opt=document.createElement('option');opt.value='';opt.textContent='Atanabilir tamamlanmış sipariş kalemi yok';sel.append(opt);
+        }else{
+          const ph=document.createElement('option');ph.value='';ph.textContent='Sipariş kalemi seçin…';sel.append(ph);
+          for(const item of avail){
+            const opt=document.createElement('option');
+            opt.value=JSON.stringify({order_group_id:item.order_group_id,order_id:item.order_id,order_item_id:item.order_item_id});
+            const disp=item.order_display_id!=null?'#'+item.order_display_id+' — ':'';
+            opt.textContent=disp+item.item_title+' (Kalan: '+item.remaining_quantity+'/'+item.total_quantity+' adet)';
+            sel.append(opt);
+          }
+        }
+      }
       list.replaceChildren();
       const items=res.assignments||[];
       st.textContent=items.length?'Toplam '+items.length+' sipariş kalemi ataması.':'Bu araca atanmış sipariş kalemi yok.';
@@ -180,13 +197,15 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       const org=currentOrg,vid=detailVehicleId,st=el('company-vehicle-orders-status');
       if(!org||!vid)return;
       const fd=new FormData(e.target);
-      const ogId=String(fd.get('order_group_id')||'').trim();
-      const ordId=String(fd.get('order_id')||'').trim();
-      const itemId=String(fd.get('order_item_id')||'').trim();
+      let refObj=null;
+      try{refObj=JSON.parse(String(fd.get('order_item_ref')||''));}catch{}
+      const ogId=String(refObj&&refObj.order_group_id||'').trim();
+      const ordId=String(refObj&&refObj.order_id||'').trim();
+      const itemId=String(refObj&&refObj.order_item_id||'').trim();
       const qty=Number(fd.get('quantity')||1);
       const notesRaw=String(fd.get('notes')||'').trim();
       if(!ogId||!ordId||!itemId||!Number.isSafeInteger(qty)||qty<1){
-        if(st)st.textContent='Lütfen geçerli sipariş grubu, sipariş, kalem ve adet girin.';return;
+        if(st)st.textContent='Lütfen geçerli bir sipariş kalemi ve adet seçin.';return;
       }
       try{
         await api('/organization/vehicles/orders',{method:'POST',body:JSON.stringify({
