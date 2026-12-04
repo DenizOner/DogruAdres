@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
 import { splitB06Diagnostic } from './b06-diagnostic-output.mjs'
 const prefix='B06 organization-select diagnostic: '
 const valid=prefix+'{"documentVisible":true,"workspaceVisible":false,"listPresent":true,"listVisible":false,"buttonsPresent":true,"matchingButton":false,"matchingVisible":false}'
@@ -18,4 +19,20 @@ test('invalid fields and arbitrary prefixes never enter forwarded diagnostic or 
 test('unavailable and CRLF accepted; only the latest exact record retained',()=>{
   assert.deepEqual(splitB06Diagnostic(valid+'\r\n'+prefix+'unavailable\r\nerror'),{diagnostic:prefix+'unavailable',remainder:'error'})
   assert.deepEqual(splitB06Diagnostic('ordinary error'),{diagnostic:'',remainder:'ordinary error'})
+})
+
+test('B06 organization selection transports exact names and roles only as CDP data (source contract)',()=>{
+  const source=readFileSync(new URL('./b06-ui-browser.ts',import.meta.url),'utf8')
+  const start=source.indexOf('  async select(name:string,role:string){')
+  const end=source.indexOf('  async ready(){',start)
+  assert.ok(start>=0&&end>start)
+  const select=source.slice(start,end)
+  assert.doesNotMatch(select,/JSON\.stringify\((?:name|role)|\$\{(?:label|name|role)\}/)
+  assert.match(select,/\.some\(b=>b\.textContent===expected\)/)
+  assert.match(select,/\.findIndex\(b=>b\.textContent===expected\)/)
+  assert.match(select,/location\.pathname!==\x27\/organization\x27/)
+  assert.match(select,/d\.role===expectedRole&&d\.name===expectedName/)
+  assert.match(select,/role,name\)===true,35000,\x27B06 selected organization document\x27/)
+  assert.match(source,/arguments:values\.map\(value=>\(\{value\}\)\)/)
+  assert.match(select,/await this\.click\(/)
 })

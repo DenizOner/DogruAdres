@@ -170,9 +170,11 @@ export class B06Chrome {
     // Wait for the specific organization button to appear before querying its index.
     // The #organizations list is populated asynchronously; querying immediately
     // after bringToFront or login can race against the first render.
-    const label=JSON.stringify(name+' — '+role)
+    const label=name+' — '+role
     try {
-      await this.wait(`Array.from(document.querySelectorAll('#organizations button')).some(b=>b.textContent===${label})`,'B06 organization-select button')
+      await until(async()=>await this.callFunction(
+        "function(expected){return Array.from(document.querySelectorAll('#organizations button')).some(b=>b.textContent===expected)}",
+        label)===true,35000,'B06 organization-select button')
     } catch (error) {
       // Failure-only, bounded diagnostics: no identities, DOM text, URLs,
       // session data, payloads or raw CDP error details are emitted.
@@ -197,10 +199,15 @@ export class B06Chrome {
       }
       throw error
     }
-    const n=await this.eval(`Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===${label})`)
-    assert.ok(n>=0)
+    const n=await this.callFunction(
+      "function(expected){return Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===expected)}",label)
+    assert.ok(Number.isInteger(n)&&n>=0)
     await this.click(`#organizations button:nth-child(${n+1})`)
-    await this.wait(`location.pathname==='/organization' && !!document.querySelector('#workspace:not([hidden])') && (()=>{try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===${JSON.stringify(role)}&&d.name===${JSON.stringify(name)}}catch{return false}})()`,'B06 selected organization document')
+    // Use the same data-only CDP channel for the actual post-navigation check.
+    // Names and roles must never become executable browser source.
+    await until(async()=>await this.callFunction(
+      "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+      role,name)===true,35000,'B06 selected organization document')
   }
   async ready(){await this.wait("document.getElementById('memberships-status').textContent==='Üyelik listesi güncellendi.'")}
   async post(body:object,badCsrf=false){
