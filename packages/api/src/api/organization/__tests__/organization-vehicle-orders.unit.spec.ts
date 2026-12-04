@@ -580,6 +580,77 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(res.body.available_items).toHaveLength(1)
     expect(res.body.available_items[0].order_item_id).toBe("ordli_page2")
   })
+
+  it("GET with include_available=true keeps fully assigned item editable for the selected vehicle", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+      personalBuyerCartAttribution: jest.fn().mockResolvedValue(true),
+    })
+    const vehicleSvc = {
+      listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
+      listVehicleOrderAssignments: jest.fn().mockResolvedValue([
+        { id: "davoa_self", organization_id: orgId, vehicle_id: vehicleId, order_item_id: orderItemId, quantity: 5, unassigned_at: null },
+        { id: "davoa_other", organization_id: orgId, vehicle_id: "daveh_other", order_item_id: "ordli_other", quantity: 3, unassigned_at: null },
+      ]),
+    }
+    const sellerSvc = {
+      listOrderGroups: jest.fn().mockResolvedValue([{ id: orderGroupId, cart_id: "cart_01", customer_id: "cus_01" }]),
+    }
+    const cartSvc = {
+      listCarts: jest.fn().mockResolvedValue([{ id: "cart_01", customer_id: "cus_01", completed_at: "2026-12-04T09:00:00Z" }]),
+    }
+    const querySvc = {
+      graph: jest.fn().mockImplementation(async ({ entity }: { entity: string }) => {
+        if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+        return {
+          data: [
+            {
+              id: orderGroupId,
+              cart_id: "cart_01",
+              customer_id: "cus_01",
+              orders: [
+                {
+                  id: orderId,
+                  display_id: 42,
+                  status: "completed",
+                  items: [
+                    { id: orderItemId, title: "Filtre Seti", quantity: 5, unit_price: 450 },
+                    { id: "ordli_other", title: "Başka Araçtaki Parça", quantity: 3, unit_price: 100 },
+                  ],
+                },
+              ],
+            },
+          ],
+        }
+      }),
+    }
+    const req: any = {
+      query: { organization: orgId, vehicle_id: vehicleId, include_available: "true" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
+          if (name === "seller") return sellerSvc
+          if (name === "cart") return cartSvc
+          if (name === "query") return querySvc
+          return null
+        },
+      },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(res.body.available_items).toHaveLength(1)
+    expect(res.body.available_items[0]).toEqual(
+      expect.objectContaining({ order_item_id: orderItemId, remaining_quantity: 0 })
+    )
+  })
 })
 
 describe("VehicleModuleService order assignment & split-qty logic", () => {

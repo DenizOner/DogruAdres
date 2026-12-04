@@ -289,8 +289,12 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       if (binding && binding.person_id === buyer.person_id && !binding.revoked_at && typeof customerId === "string") {
         const allLive = await vehicleSvc.listVehicleOrderAssignments(activeOrg.id, { include_history: false })
         const assignedByItem = new Map<string, number>()
+        const assignedToCurrentVehicle = new Set<string>()
         for (const row of allLive) {
           assignedByItem.set(row.order_item_id, (assignedByItem.get(row.order_item_id) || 0) + Number(row.quantity || 0))
+          if (typeof vehicleParam === "string" && row.vehicle_id === vehicleParam) {
+            assignedToCurrentVehicle.add(row.order_item_id)
+          }
         }
         const sellerSvc = req.scope.resolve<{
           listOrderGroups(filter: { customer_id: string }, config?: object): Promise<Array<{ id: string; cart_id: string; customer_id?: string | null }>>
@@ -321,8 +325,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
             for (const item of ord.items || []) {
               if (!item?.id || !Number.isSafeInteger(item.quantity) || item.quantity < 1) continue
               const assigned = assignedByItem.get(item.id) || 0
-              const remaining = item.quantity - assigned
-              if (remaining > 0) {
+              const remaining = Math.max(0, item.quantity - assigned)
+              if (remaining > 0 || assignedToCurrentVehicle.has(item.id)) {
                 availableItems.push({
                   order_group_id: g.id,
                   order_id: ord.id,
