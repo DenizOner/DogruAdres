@@ -117,6 +117,15 @@ function makeVehicleService(tx: Query) {
     return rows[0]
   }
 
+  svc.listVehicleContactLinks_ = async (filter: Record<string, any>) => {
+    const clauses = ["organization_id = $1", "deleted_at is null"]
+    const params: unknown[] = [filter.organization_id]
+    if (filter.vehicle_id) { params.push(filter.vehicle_id); clauses.push(`vehicle_id = $${params.length}`) }
+    if (filter.contact_id) { params.push(filter.contact_id); clauses.push(`contact_id = $${params.length}`) }
+    if (filter.unlinked_at === null) clauses.push("unlinked_at is null")
+    return tx.unsafe(`select * from da_vehicle_contact_link where ${clauses.join(" and ")} limit 2`, params)
+  }
+
   svc.createVehicleContactLinks = async (data: Record<string, any>) => {
     const id = `davcl_${randomUUID()}`
     const rows = await tx.unsafe(
@@ -213,9 +222,11 @@ async function run() {
   })
 
   try {
-    // 1. Single-statement MVCC Policy A decision & split-qty create + update + overflow rollback + unassign
-    const adapterForTx = (tx: Query) => async (_op: string, oId: string) => {
-      const d = await authorizedBuyerOrganizationDecision({ execute: (q, p = []) => sql(tx, q, p) }, token, oId)
+    // 1. Single-statement MVCC Policy A decision in a SEPARATE Foundation-owned transaction
+    const foundationAdapter = async (_op: string, oId: string) => {
+      const d = await db.begin((fTx: Query) =>
+        authorizedBuyerOrganizationDecision({ execute: (q, p = []) => sql(fTx, q, p) }, token, oId)
+      )
       if (!d || d.organization_id !== oId || !["owner", "admin", "member"].includes(d.role)) {
         throw new Error("VEHICLE_ACCESS_DENIED")
       }
@@ -237,7 +248,7 @@ async function run() {
           itemTitleSnapshot: "PG16 Balata", orderDisplayIdSnapshot: 101, orderStatusSnapshot: "completed",
           unitPriceSnapshotTry: "950.00", notes: "İlk atama",
         },
-        adapterForTx(tx),
+        foundationAdapter,
         ctx
       )
       assert.equal(created.quantity, 3)
@@ -250,7 +261,7 @@ async function run() {
           itemTitleSnapshot: "PG16 Balata", orderDisplayIdSnapshot: 101, orderStatusSnapshot: "completed",
           unitPriceSnapshotTry: "950.00", notes: "Güncel 2",
         },
-        adapterForTx(tx),
+        foundationAdapter,
         ctx
       )
       assert.equal(updated.quantity, 2)
@@ -263,7 +274,7 @@ async function run() {
           itemTitleSnapshot: "PG16 Balata", orderDisplayIdSnapshot: 101, orderStatusSnapshot: "completed",
           unitPriceSnapshotTry: "950.00", notes: "Bölünmüş",
         },
-        adapterForTx(tx),
+        foundationAdapter,
         ctx
       )
       assert.equal(split.quantity, 3)
@@ -280,7 +291,7 @@ async function run() {
             itemTitleSnapshot: "PG16 Balata", orderDisplayIdSnapshot: 101, orderStatusSnapshot: "completed",
             unitPriceSnapshotTry: "950.00", notes: null,
           },
-          adapterForTx(tx),
+          foundationAdapter,
           ctx
         )
       }),
@@ -290,9 +301,9 @@ async function run() {
     // 2. Revocation AFTER L (within transaction after L-point observation) vs Revocation BEFORE L
     await db.begin(async (tx: Query) => {
       const { svc, ctx } = makeVehicleService(tx)
-      // Lock vehicle & observe L via Policy A, THEN revoke grant in concurrent connection
+      // Lock vehicle & observe L via Policy A (separate Foundation tx), THEN revoke grant
       const adapterAfterL = async (_op: string, oId: string) => {
-        const res = await adapterForTx(tx)(_op, oId)
+        const res = await foundationAdapter(_op, oId)
         await db.unsafe(`update da_organization_buyer_permission set revoked_at = now() where id = $1`, [grantId])
         return res
       }
@@ -302,24 +313,24 @@ async function run() {
 
     // Revocation BEFORE L: all three paths (create, update, unassign) must fail with VEHICLE_ACCESS_DENIED
     for (const [label, fn] of [
-      ["create", (svc: any, ctx: any, tx: Query) => svc.assignOrderItemToVehicle({
+      ["create", (svc: any, ctx: any) => svc.assignOrderItemToVehicle({
         organizationId: orgId, vehicleId: veh2, orderGroupId: "og_pg1", orderId: "order_pg1",
         orderItemId: "ordli_pg1", quantity: 1, lineItemTotalQuantity: 5,
         itemTitleSnapshot: "X", orderDisplayIdSnapshot: 101, orderStatusSnapshot: "completed",
         unitPriceSnapshotTry: "100", notes: null,
-      }, adapterForTx(tx), ctx)],
-      ["update", (svc: any, ctx: any, tx: Query) => svc.assignOrderItemToVehicle({
+      }, foundationAdapter, ctx)],
+      ["update", (svc: any, ctx: any) => svc.assignOrderItemToVehicle({
         organizationId: orgId, vehicleId: veh1, orderGroupId: "og_pg1", orderId: "order_pg1",
         orderItemId: "ordli_pg1", quantity: 1, lineItemTotalQuantity: 5,
         itemTitleSnapshot: "X", orderDisplayIdSnapshot: 101, orderStatusSnapshot: "completed",
         unitPriceSnapshotTry: "100", notes: null,
-      }, adapterForTx(tx), ctx)],
-      ["unassign", (svc: any, ctx: any, tx: Query) => svc.unassignOrderItemFromVehicle(orgId, veh1, "ordli_pg1", adapterForTx(tx), ctx)],
+      }, foundationAdapter, ctx)],
+      ["unassign", (svc: any, ctx: any) => svc.unassignOrderItemFromVehicle(orgId, veh1, "ordli_pg1", foundationAdapter, ctx)],
     ] as const) {
       await assert.rejects(
         db.begin(async (tx: Query) => {
           const { svc, ctx } = makeVehicleService(tx)
-          await fn(svc, ctx, tx)
+          await fn(svc, ctx)
         }),
         /VEHICLE_ACCESS_DENIED/,
         `Revocation before L must deny ${label}`
@@ -331,24 +342,14 @@ async function run() {
     const contactId = `dacnt_pg_${suffix}`
     const linkRow = await db.begin(async (tx: Query) => {
       const { svc, ctx } = makeVehicleService(tx)
-      return svc.linkContactToVehicle(orgId, veh1, contactId, "driver", null, adapterForTx(tx), ctx)
+      return svc.linkContactToVehicle(orgId, veh1, contactId, "driver", null, foundationAdapter, ctx)
     })
     assert.ok(linkRow.id)
-    // Compensate (unlink) via PG16 atomic transaction + audit/outbox
+    // Compensate via real unlinkContactFromVehicle + PG16 atomic audit/outbox
     await db.begin(async (tx: Query) => {
       const { svc, ctx } = makeVehicleService(tx)
-      const unlinked = await svc.updateVehicleContactLinks({ id: linkRow.id, unlinked_at: new Date() })
+      const unlinked = await svc.unlinkContactFromVehicle(orgId, veh1, contactId, foundationAdapter, ctx, linkRow.id)
       assert.ok(unlinked?.unlinked_at)
-      const aud = await svc.createVehicleAuditEvents({
-        module: "dogruadres-vehicle", organization_id: orgId, actor_person_id: memberId,
-        actor_type: "member", actor_id: `mem_${suffix}`, role_context: "member",
-        action: "vehicle.contact_unlinked", resource: "vehicle", target_id: veh1,
-        occurred_at: new Date(), changed_fields: { fields: ["contact_links"], contact_id: contactId },
-      })
-      await svc.createVehicleAuditOutboxes({
-        source_audit_event_id: aud.id, source_module: "dogruadres-vehicle",
-        envelope_version: 1, envelope: {}, status: "pending",
-      })
     })
     const liveLinks = await db.unsafe(`select * from da_vehicle_contact_link where id = $1 and unlinked_at is null`, [linkRow.id])
     assert.equal(liveLinks.length, 0, "Compensated link must not remain live in PG16")
