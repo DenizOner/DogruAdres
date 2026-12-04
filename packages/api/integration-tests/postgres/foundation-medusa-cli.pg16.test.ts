@@ -8,6 +8,7 @@ import { verifyB22OwnedSellerConstraints } from "./ownership.pg16.test"
 import { createHash, randomBytes } from "node:crypto"
 import { Migration20261106090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261106090000"
 import { spawnSync } from "node:child_process"
+import { splitB06Diagnostic } from "./b06-diagnostic-output.mjs"
 import { mkdtempSync, readdirSync, unlinkSync, rmdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -435,8 +436,10 @@ async function run(){
             const nativeStatus="exit="+String(child.status??"null")+
               " signal="+String(child.signal??"none")+
               " child_code="+String(childCode)+" b22_source_line="+b22SourceLine
+            const diagnostic=splitB06Diagnostic(String(child.stderr??"")+"\n"+String(child.stdout??""))
+            if(diagnostic.diagnostic)process.stderr.write(diagnostic.diagnostic+"\n")
             throw Error("B22 dedicated task-only child stage failed ["+nativeStatus+"]: "+sanitized(
-              String(child.error??"exit "+child.status)+"\n"+String(child.stderr??"")+"\n"+String(child.stdout??"")))
+              String(child.error??"exit "+child.status)+"\n"+diagnostic.remainder))
           }
           process.stdout.write(valid+"\n")
           return valid
