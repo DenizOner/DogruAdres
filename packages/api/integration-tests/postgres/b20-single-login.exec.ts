@@ -11,6 +11,7 @@ import {spawn,type ChildProcess} from 'node:child_process'
 import {Client} from '@medusajs/framework/pg'
 import {ApiLoader,expressLoader} from '@medusajs/framework/http'
 import {B19Chrome,otp,until} from './b19-browser'
+import {approveSellerWorkflow,suspendSellerWorkflow,unsuspendSellerWorkflow} from '@mercurjs/core/workflows'
 
 const TLS='D:/DogruAdres/.worktrees/m0-vertical-evidence-20261020-a7f1/chrome-recovery-tls-20261021'
 const port=()=>new Promise<number>((resolve,reject)=>{const s=netServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const n=(s.address() as any).port;s.close(()=>resolve(n))})})
@@ -66,10 +67,26 @@ export default async function({container}:any){
       await f.createActorMappings([{actor_type:'user',actor_id:user.id,person_id:person.id,created_by_actor_type:'user',created_by_actor_id:user.id}])
       await q("insert into da_login_binding(auth_identity_id,person_id,actor_type,actor_id,verified_at) values($1,$2,'user',$3,now())",[primary.id,person.id,user.id])
       const [member]=await sellers.createMembers([{email:'b20-member-'+suffix+'@example.invalid',is_active:true}]),secondary=await identity('member',member.id,member.email)
-      const [seller]=await sellers.createSellers([{name:'B20 synthetic '+label,email:'b20-shop-'+suffix+'@example.invalid',currency_code:'eur',status:'open'}])
+      const [seller]=await sellers.createSellers([{name:'B20 synthetic '+label,email:'b20-shop-'+suffix+'@example.invalid',currency_code:'eur'}])
+      const before=await sellers.listSellers({id:seller.id})
+      assert.equal(before.length,1);assert.equal(before[0].status,'pending_approval');assert.equal(before[0].approved_at,null)
       await sellers.createSellerMembers([{seller_id:seller.id,member_id:member.id,is_owner:true}])
-      const [org]=await f.createOrganizations([{name:'B20 organization '+label}]);await f.createMemberships([{organization_id:org.id,person_id:person.id,role:'member'}])
-      return {primary,secondary,person:person.id,member:member.id,seller:seller.id,organization:org.id}
+      const [org]=await f.createOrganizations([{name:'B20 organization '+label,status:'active'}])
+      const [membership]=await f.createMemberships([{organization_id:org.id,person_id:person.id,role:'owner',status:'active',protected_owner:true}])
+      return {primary,secondary,person:person.id,user:user.id,member:member.id,seller:seller.id,organization:org.id,membership:membership.id}
+    }
+    // ONLY isolated synthetic Foundation origin records, with the same
+    // canonical audit/outbox shape as the B22 disposable association fixture.
+    // No production grant or actual approval is inferred by these records.
+    async function associate(actor:Awaited<ReturnType<typeof fixture>>){
+      const suffix=randomBytes(12).toString('hex'),event='daaud_b20_'+suffix
+      await q(`insert into da_audit_event
+        (id,actor_person_id,actor_type,actor_id,organization_id,action,module,resource,target_id,occurred_at)
+        values($1,$2,'user',$3,$4,'organization.store_association_approved','dogruadres-access','store-association',$5,now())`,
+        [event,actor.person,actor.user,actor.organization,actor.seller])
+      await q("insert into da_audit_outbox(id,source_audit_event_id,source_module,envelope) values($1,$2,'dogruadres-access','{}'::jsonb)",['daaob_b20_'+suffix,event])
+      await q("insert into da_organization_seller_ownership(id,organization_id,seller_id,verification_audit_event_id,verified_at) values($1,$2,$3,$4,now())",
+        ['daown_b20_'+suffix,actor.organization,actor.seller,event])
     }
     const a=await fixture('A'),b=await fixture('B')
     await q("update da_mfa_policy set platform_mode='required' where id='current'");await q("update da_session_policy set mfa_activated=true where id='current'")
@@ -88,8 +105,11 @@ export default async function({container}:any){
       return {chrome,cookie,csrf}
     }
     const sa=await login(a,'B20 single-login A'),sb=await login(b,'B20 single-login B')
-    const context=(seller:string)=>'/personal/contexts?type=member&seller='+seller
-    assert.equal((await call(context(a.seller),{cookie:sa.cookie})).status,403)
+    const context=(seller:string,organization:string)=>'/personal/contexts?'+new URLSearchParams({type:'member',seller,organization})
+    const aContext=context(a.seller,a.organization),bContext=context(b.seller,b.organization)
+    assert.equal((await call(aContext,{cookie:sa.cookie})).status,403)
+    assert.equal((await call('/personal/contexts?type=member&seller='+encodeURIComponent(a.seller),{cookie:sa.cookie})).status,400)
+    assert.equal(privateHttp.length,0,'No native request before dual ownership proof')
     results['no-binding-denied']={status:'PASS',http:403}
     // Ownership is independently proved through the real existing UI, not a synthetic binding insert.
     for(const [actor,s] of [[a,sa],[b,sb]] as const){
@@ -98,10 +118,28 @@ export default async function({container}:any){
       await s.chrome.input('#link-confirm input[name=code]',otp(actor.secondary.secret));await s.chrome.click('#link-confirm button')
       await s.chrome.wait("document.getElementById('link-confirm').hidden && document.getElementById('status').textContent==='Hesap bağlantısı tamamlandı'")
     }
+    // Native membership + verified binding + protected Owner is not itself
+    // the legal Store origin. Prove both chains independently before success.
+    await approveSellerWorkflow(container).run({input:{seller_id:a.seller}})
+    const approved=await sellers.listSellers({id:a.seller})
+    assert.equal(approved.length,1);assert.equal(approved[0].status,'open');assert.ok(approved[0].approved_at)
+    const beforeNative=privateHttp.length
+    assert.equal((await call(aContext,{cookie:sa.cookie})).status,403,'Missing canonical Organization Store origin')
+    await associate(a);await associate(b)
+    assert.equal((await call(bContext,{cookie:sb.cookie})).status,403,'Legal origin cannot replace native approval')
+    assert.equal(privateHttp.length,beforeNative,'Denials must not delegate a native credential')
+    await approveSellerWorkflow(container).run({input:{seller_id:b.seller}})
+    const approvedB=await sellers.listSellers({id:b.seller})
+    assert.equal(approvedB.length,1);assert.equal(approvedB[0].status,'open');assert.ok(approvedB[0].approved_at)
+    results['separate-legal-and-native-approval']={status:'PASS',missingOrigin:403,unapprovedNative:403,noDelegation:true}
+    assert.equal(await sa.chrome.eval("location.pathname==='/personal' && !document.getElementById('seller')"),true)
+    await sa.chrome.send('Page.bringToFront')
+    await sa.chrome.send('Page.navigate',{url:origin+'/organization?organization='+encodeURIComponent(a.organization)})
+    await until(async()=>await sa.chrome.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization'&&currentOrg===org&&d.id===org&&d.role==='owner'&&!document.getElementById('workspace').hidden&&!document.getElementById('seller').hidden}catch{return false}}",a.organization),25000,'Verified company document for native adapter')
     await sa.chrome.input('#seller input[name=seller]',a.seller);await sa.chrome.click('#seller button')
     await sa.chrome.wait("document.getElementById('status').textContent==='Satıcı erişimi doğrulandı'")
     const dto=await sa.chrome.eval("JSON.parse(document.getElementById('actor-result').textContent)")
-    assert.deepEqual(Object.keys(dto).sort(),['actor_id','context','person_id','seller']);assert.equal(dto.person_id,a.person);assert.equal(dto.actor_id,a.member);assert.equal(dto.seller.id,a.seller)
+    assert.deepEqual(Object.keys(dto).sort(),['actor_id','context','organization_id','person_id','seller']);assert.equal(dto.organization_id,a.organization);assert.equal(dto.person_id,a.person);assert.equal(dto.actor_id,a.member);assert.equal(dto.seller.id,a.seller)
     assert.ok(privateHttp.some(r=>r.status===200&&r.serverBearer))
     results['personal-mfa-to-native-member']={status:'PASS',dto,privateHttp:[...privateHttp]}
     await sa.chrome.screenshot(join(dir,'personal-native-member.png'))
@@ -122,25 +160,46 @@ export default async function({container}:any){
     for(const path of ['/vendor/members/me','/vendor/sellers/me'])assert.equal((await fetch(backend+path,{headers:{authorization:'Bearer '+raw,'x-seller-id':a.seller}})).status,401)
     for(const path of ['/auth/member/emailpass','/auth/token/refresh','/vendor/members/me'])assert.equal((await call(path,{method:path==='/vendor/members/me'?'GET':'POST',body:path==='/vendor/members/me'?undefined:{}})).status,401)
     results['raw-bearer-and-public-native-denied']={status:'PASS',http:401}
-    assert.equal((await call(context(b.seller),{cookie:sa.cookie})).status,403);assert.equal((await call(context(a.seller),{cookie:sb.cookie})).status,403)
+    assert.equal((await call(bContext,{cookie:sa.cookie})).status,403);assert.equal((await call(aContext,{cookie:sb.cookie})).status,403)
+    assert.equal((await call(context(b.seller,a.organization),{cookie:sa.cookie})).status,403)
+    assert.equal((await call(context(a.seller,b.organization),{cookie:sa.cookie})).status,403)
     assert.equal((await call('/personal/organizations?id='+b.organization,{cookie:sa.cookie})).status,403)
-    assert.equal((await call(context(a.seller)+'&person_id='+b.person,{cookie:sa.cookie})).status,400)
-    assert.equal((await call(context('bad'),{cookie:sa.cookie})).status,400)
+    assert.equal((await call(aContext+'&person_id='+b.person,{cookie:sa.cookie})).status,400)
+    assert.equal((await call(context('bad',a.organization),{cookie:sa.cookie})).status,400)
+    assert.equal((await call(context(a.seller,'bad'),{cookie:sa.cookie})).status,400)
+    assert.equal((await call(aContext,{cookie:sa.cookie,headers:{'x-seller-id':a.seller}})).status,400)
+    const orgBefore=await q("select role,protected_owner,status from da_organization_membership where id=$1",[a.membership])
+    try{
+      await q("update da_organization_membership set role='member',protected_owner=false where id=$1",[a.membership])
+      assert.equal((await call(aContext,{cookie:sa.cookie})).status,403,'Native owner flag cannot replace legal role')
+    }finally{
+      await q("update da_organization_membership set role='owner',protected_owner=true where id=$1",[a.membership])
+    }
+    assert.deepEqual(await q("select role,protected_owner,status from da_organization_membership where id=$1",[a.membership]),orgBefore)
     results['foreign-person-seller-org-and-injection-denied']={status:'PASS'}
-    await sellers.updateMembers([{id:a.member,is_active:false}]);assert.equal((await call(context(a.seller),{cookie:sa.cookie})).status,403);await sellers.updateMembers([{id:a.member,is_active:true}])
-    await sellers.updateSellers([{id:a.seller,status:'suspended'}]);assert.equal((await call(context(a.seller),{cookie:sa.cookie})).status,403);await sellers.updateSellers([{id:a.seller,status:'open'}])
+    try{
+      await sellers.updateMembers([{id:a.member,is_active:false}]);assert.equal((await call(aContext,{cookie:sa.cookie})).status,403)
+    }finally{await sellers.updateMembers([{id:a.member,is_active:true}])}
+    await suspendSellerWorkflow(container).run({input:{seller_id:a.seller,reason:'B20 isolated negative'}})
+    try{assert.equal((await call(aContext,{cookie:sa.cookie})).status,403)}
+    finally{await unsuspendSellerWorkflow(container).run({input:{seller_id:a.seller}})}
+    assert.equal((await call(aContext,{cookie:sa.cookie})).status,200,'Restored real native and legal authority')
     results['inactive-member-and-seller-denied']={status:'PASS'}
+    const privacyProbe="({local:Object.keys(localStorage),session:Object.keys(sessionStorage),jwtInDom:/eyJ[A-Za-z0-9_-]+\\.eyJ/.test(document.body.innerText),vendorLinks:Array.from(document.querySelectorAll('a[href]')).filter(a=>{const u=new URL(a.href);return /(?:^|\\/)(?:vendor|seller)(?:\\/|$)/i.test(u.pathname)||u.origin==='http://localhost:7001'}).length})"
+    const companyPrivacy=await sa.chrome.eval(privacyProbe)
     await sa.chrome.send('Page.navigate',{url:origin+'/personal'})
-    await sa.chrome.wait("!!document.querySelector('#launcher-list li[data-id=vendor]')")
+    await sa.chrome.wait("location.pathname==='/personal' && !!document.getElementById('personal-entry') && !document.getElementById('workspace').hidden")
     sa.csrf=await sa.chrome.eval('csrf')
-    assert.ok((await sa.chrome.eval("document.querySelector('#launcher-list li[data-id=vendor]').textContent")).includes('tek oturumla henüz kullanılamıyor'))
-    const privacy=await sa.chrome.eval("({local:Object.keys(localStorage),session:Object.keys(sessionStorage),jwtInDom:/eyJ[A-Za-z0-9_-]+\\.eyJ/.test(document.body.innerText),vendorLinks:document.querySelectorAll('#launcher-list li[data-id=vendor] a').length})")
-    assert.deepEqual(privacy.local,[]);assert.deepEqual(privacy.session,[]);assert.equal(privacy.jwtInDom,false)
-    assert.equal(privacy.vendorLinks,0,'An unsupported native login must not be offered as a working single-login target')
-    results['no-browser-actor-token']={status:'PASS',privacy}
+    assert.equal(await sa.chrome.eval("!!document.getElementById('company-launcher-panel')||!!document.getElementById('seller')"),false)
+    const privacy=await sa.chrome.eval(privacyProbe)
+    for(const view of [privacy,companyPrivacy]){
+      assert.deepEqual(view.local,[]);assert.deepEqual(view.session,[]);assert.equal(view.jwtInDom,false)
+      assert.equal(view.vendorLinks,0,'Unsupported native login must not be offered as a working single-login target')
+    }
+    results['no-browser-actor-token']={status:'PASS',privacy,companyPrivacy}
     // Revoke binding through the approved existing endpoint; do not resurrect it.
     assert.equal((await call('/personal/links',{method:'POST',cookie:sa.cookie,csrf:sa.csrf,body:{action:'unlink',binding_id:bindings[0].id}})).status,200)
-    assert.equal((await call(context(a.seller),{cookie:sa.cookie})).status,403)
+    assert.equal((await call(aContext,{cookie:sa.cookie})).status,403)
     assert.equal((await fetch(backend+'/vendor/members/me',{headers:{authorization:'Bearer '+held,'x-seller-id':a.seller}})).status,401)
     const retired=await q('select b.revoked_at,c.retired_at from da_verified_actor_binding b join da_actor_credential c on c.binding_id=b.id where b.id=$1',[bindings[0].id]);assert.ok(retired.every(r=>r.revoked_at&&r.retired_at))
     results['binding-revoke-native-replay-denied']={status:'PASS',retired}
@@ -148,28 +207,28 @@ export default async function({container}:any){
     const lastWindow=Math.floor(Date.now()/30000)
     await until(async()=>Math.floor(Date.now()/30000)>lastWindow,35000,'fresh TOTP for independent lock session')
     const locked=await login(b,'B20 independent lock session')
-    assert.equal((await call(context(b.seller),{cookie:locked.cookie})).status,200)
+    assert.equal((await call(bContext,{cookie:locked.cookie})).status,200)
     const lockHash=createHash('sha256').update(locked.cookie.slice('da_session='.length)).digest('hex')
     const lockCredential=decrypt((await q('select ciphertext from da_actor_credential where session_id=$1 and retired_at is null',[lockHash]))[0].ciphertext)
     await locked.chrome.click('#session-lock');await locked.chrome.wait("!document.getElementById('login').hidden")
-    const lockedDenied=await call(context(b.seller),{cookie:locked.cookie})
+    const lockedDenied=await call(bContext,{cookie:locked.cookie})
     assert.ok([401,403].includes(lockedDenied.status),'A locked session cannot return protected data')
     assert.equal((await q('select status from da_browser_session where id=$1',[lockHash]))[0].status,'revoked')
     for(const [path,method] of [['/vendor/members/me','GET'],['/auth/token/refresh','POST']])assert.equal((await fetch(backend+path,{method,headers:{authorization:'Bearer '+lockCredential,'x-seller-id':b.seller}})).status,401)
     results['locked-session-denied']={status:'PASS',http:lockedDenied.status,activeBindingRetained:true,nativeReplay:401}
-    assert.equal((await call(context(b.seller),{cookie:sb.cookie})).status,200)
+    assert.equal((await call(bContext,{cookie:sb.cookie})).status,200)
     // Stop this page's normal activity polling. Model a valid old session,
     // not activity before creation (which the policy correctly rejects as invalid).
     await sb.chrome.send('Page.navigate',{url:'about:blank'})
     const expiryCredential=decrypt((await q('select ciphertext from da_actor_credential where session_id=$1 and retired_at is null',[sessionHash]))[0].ciphertext)
     await q("update da_browser_session set created_at=clock_timestamp()-interval '2000 seconds',last_activity_at=clock_timestamp()-interval '1801 seconds' where id=$1",[sessionHash])
-    const expiredDenied=await call(context(b.seller),{cookie:sb.cookie})
+    const expiredDenied=await call(bContext,{cookie:sb.cookie})
     assert.ok([401,403].includes(expiredDenied.status),'An expired session cannot return protected data')
     assert.equal((await q('select status from da_browser_session where id=$1',[sessionHash]))[0].status,'expired')
     assert.equal((await fetch(backend+'/vendor/members/me',{headers:{authorization:'Bearer '+expiryCredential,'x-seller-id':b.seller}})).status,401)
     await sb.chrome.send('Page.navigate',{url:origin+'/personal'});await sb.chrome.wait("!document.getElementById('login').hidden")
     results['expired-session-denied']={status:'PASS',http:expiredDenied.status,sql:'expired',nativeReplay:401,browser:'login required'}
-    record('single-login-result',{head:process.env.B20_HEAD,status:'PASS',scope:'personal MFA + dual ownership + existing server-only native Member adapter; NOT full Vendor frontend',origin,backend,results,privateHttp,browserHttp:browsers.map(b=>b.http),fullB20:'BLOCKED - native Vendor frontend integration not established'})
+    record('single-login-result',{head:process.env.B20_HEAD,status:'PASS',scope:'personal MFA + dual ownership + verified Organization Store origin + real native approval + server-only Member adapter; NOT full commerce journey',origin,backend,results,privateHttp,browserHttp:browsers.map(b=>b.http),fullB20:'NOT TESTED - separate current company workspace acceptance required; standalone Vendor frontend is not the approved target'})
   }catch(e){record('single-login-failure',{message:e instanceof Error?e.message:String(e),results,privateHttp,browserHttp:browsers.map(b=>b.http)});throw e}
   finally{
     await Promise.allSettled(browsers.map(b=>b.close()))
