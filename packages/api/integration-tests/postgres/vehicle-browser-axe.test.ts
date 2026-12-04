@@ -92,7 +92,7 @@ async function run() {
       const orgId = u.searchParams.get("organization") || ""
       res.end(JSON.stringify({
         organization_id: orgId,
-        contacts: orgId === "daorg_1"
+        contacts: orgId === "daorg_alpha"
           ? [{ link_id: "davcl_1", contact_id: "dacnt_1", role_label: "driver", contact: { id: "dacnt_1", display_name: "Ali Kaya", status: "active" }, unlinked_at: null }]
           : [],
       }))
@@ -100,7 +100,7 @@ async function run() {
     }
     if (u.pathname === "/organization/contacts" && req.method === "GET") {
       const orgId = u.searchParams.get("organization") || ""
-      if (orgId === "daorg_2") {
+      if (orgId === "daorg_beta") {
         res.writeHead(403)
         res.end(JSON.stringify({ message: "Access denied" }))
         return
@@ -115,10 +115,10 @@ async function run() {
       res.end(JSON.stringify({
         organization_id: orgId,
         fitment_claimed: false,
-        assignments: orgId === "daorg_1"
+        assignments: orgId === "daorg_alpha"
           ? [{ id: "davoa_1", order_id: "order_1", order_item_id: "ordli_1", item_title_snapshot: "Ön Fren Balatası", quantity: 2, unit_price_snapshot_try: "950.00", unassigned_at: null }]
           : [],
-        available_items: orgId === "daorg_1"
+        available_items: orgId === "daorg_alpha"
           ? [{ order_group_id: "og_1", order_id: "order_1", order_item_id: "ordli_1", order_display_id: 101, item_title: "Ön Fren Balatası", total_quantity: 5, assigned_quantity: 2, remaining_quantity: 3 }]
           : [],
       }))

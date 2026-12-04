@@ -14,6 +14,7 @@ import { Migration20261020230000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261020230300 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230300"
 import { Migration20261021230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261021230000"
 import { Migration20261025120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261025120000"
+import { Migration20261030130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261030130000"
 import { Migration20261019000000 } from "../../src/modules/dogruadres-vehicle/migrations/Migration20261019000000"
 import { Migration20261204000001 } from "../../src/modules/dogruadres-vehicle/migrations/Migration20261204000001"
 import { Migration20261204000002 } from "../../src/modules/dogruadres-vehicle/migrations/Migration20261204000002"
@@ -172,6 +173,7 @@ async function run() {
     await migrate(tx, Migration20261020230300)
     await migrate(tx, Migration20261021230000)
     await migrate(tx, Migration20261025120000)
+    await migrate(tx, Migration20261030130000)
     await migrate(tx, Migration20261019000000)
     await migrate(tx, Migration20261204000001)
     await migrate(tx, Migration20261204000002)
