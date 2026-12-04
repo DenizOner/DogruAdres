@@ -36,7 +36,7 @@ import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staf
 import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
 import {verifyB22NativeOwnerMailRetry} from "./native-owner-mail-retry.accept"
 import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingNotice} from "./native-member-private-notice.accept"
-import {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard"
+import type {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard.mjs" with { "resolution-mode": "import" }
 import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
 import {otp,until} from "./b19-browser"
@@ -515,8 +515,10 @@ export default async function({container}:any){
     })
     const nativePort=(privateServer.address() as {port:number}).port
     process.env.DOGRUADRES_PRIVATE_API="http://127.0.0.1:"+nativePort
-    if(process.env.B22_ADMIN_SMTP==="true")
+    if(process.env.B22_ADMIN_SMTP==="true"){
+      const {SmtpResponsePrivacyGuard}=await import("./smtp-response-privacy-guard.mjs")
       smtpGuard=new SmtpResponsePrivacyGuard(process.env.B22_SMTP_CANARY??"")
+    }
     server=tlsServer({cert:readFileSync(crt),key:readFileSync(key),minVersion:"TLSv1.2"},
       (req,res)=>{smtpGuard?.observe(req,res);app!.app(req,res)})
     await new Promise<void>((resolve,reject)=>{server!.once("error",reject);server!.listen(0,"127.0.0.1",resolve)})

@@ -3,11 +3,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer,request} from 'node:http'
 import {createRequire} from 'node:module'
-import {SmtpResponsePrivacyGuard} from './smtp-response-privacy-guard.ts'
+import {SmtpResponsePrivacyGuard} from './smtp-response-privacy-guard.mts'
 
-test('native ESM and CommonJS consumers share the same guard constructor',()=>{
+test('explicit ESM named, dynamic and CommonJS consumers share one guard constructor',async()=>{
   const require=createRequire(import.meta.url)
-  assert.equal(require('./smtp-response-privacy-guard.ts').SmtpResponsePrivacyGuard,SmtpResponsePrivacyGuard)
+  assert.equal(require('./smtp-response-privacy-guard.mts').SmtpResponsePrivacyGuard,SmtpResponsePrivacyGuard)
+  assert.equal((await import('./smtp-response-privacy-guard.mts')).SmtpResponsePrivacyGuard,SmtpResponsePrivacyGuard)
+  // Actual Bun source runner uses the emitted .mjs specifier; Bun resolves
+  // it to .mts, while compiled Node16 output contains the real .mjs.
+  if(process.versions.bun)assert.equal((await import('./smtp-response-privacy-guard.mjs')).SmtpResponsePrivacyGuard,SmtpResponsePrivacyGuard)
 })
 
 const secret='b22-smtp-'+'a'.repeat(48)
