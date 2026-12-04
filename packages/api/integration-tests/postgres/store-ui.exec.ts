@@ -23,6 +23,7 @@ import {requireOrganizationAccess} from "../../src/api/dogruadres/authorization"
 import {completeCartWithSplitOrdersWorkflow,approveSellerWorkflow,suspendSellerWorkflow,unsuspendSellerWorkflow,createProductsWorkflow,createOffersWorkflow,createSellerCustomerGroupsWorkflow,createSellerPriceListsWorkflow,linkSellerRegionsWorkflow} from "@mercurjs/core/workflows"
 import {createShippingProfilesWorkflow,addToCartWorkflow,createApiKeysWorkflow,linkSalesChannelsToApiKeyWorkflow,createRegionsWorkflow,updateRegionsWorkflow,createPaymentCollectionForCartWorkflow,createPaymentSessionsWorkflow,capturePaymentWorkflow} from "@medusajs/medusa/core-flows"
 import {B06Chrome} from "./b06-ui-browser"
+import {notificationSettingsJourney,verifySecondaryCustomerUnlink} from "./b22-personal-journeys.accept"
 import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
 import {verifyB22TransferredRecovery,verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
 import {verifyB22ScheduledSellerWindow} from "./scheduled-seller-window.accept"
@@ -713,33 +714,6 @@ export default async function({container}:any){
         return {status:r.status,body:await r.json(),cache:r.headers.get("cache-control"),
           robots:r.headers.get("x-robots-tag"),vary:r.headers.get("vary")}
       })()`)
-    }
-    // Real keyboard activation from the shared header of each separate
-    // document; only initial focus is placed by the test, not the click.
-    const notificationSettingsJourney=async(client:B06Chrome,source:"/organization"|"/platform",person:string)=>{
-      await client.wait("location.pathname==="+JSON.stringify(source)+"&&!!document.querySelector('#workspace:not([hidden])')&&!!document.querySelector('#notification-bell:not([hidden])')&& !document.getElementById('notification-preferences-section')")
-      assert.equal(await client.eval("document.getElementById('notification-panel').hidden"),true)
-      await client.eval("document.getElementById('notification-bell').focus()")
-      assert.equal(await client.eval("document.activeElement.id"),"notification-bell")
-      const key=async(key:"Enter"|"Tab")=>{
-        const code=key==="Enter"?13:9
-        await client.send("Input.dispatchKeyEvent",{type:"keyDown",key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code})
-        await client.send("Input.dispatchKeyEvent",{type:"keyUp",key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code})
-      }
-      await key("Enter")
-      await client.wait("!document.getElementById('notification-panel').hidden&&document.activeElement.id==='notification-heading'")
-      await key("Tab")
-      assert.equal(await client.eval("document.activeElement.id"),"notification-settings-link")
-      await client.eval("window.__b22NotificationSourceDocument=true")
-      const start=client.http.length
-      await key("Enter")
-      await client.wait("window.__b22NotificationSourceDocument!==true&&location.pathname==='/personal'&&new URLSearchParams(location.search).get('section')==='notification-preferences'&&!!document.querySelector('#workspace:not([hidden]) #notification-preferences-section:not([hidden])')?.getClientRects().length&&document.getElementById('notif-pref-advanced').open&&document.activeElement.id==='notification-preferences-section'")
-      await until(async()=>["/personal","/personal/notification-preferences"].every(path=>
-        client.http.slice(start).some(r=>r.method==="GET"&&r.path===path&&r.status===200&&r.tls&&
-          client.finishedRequests.has(r.requestId)&&!client.failedRequests.has(r.requestId))),
-        35000,"F17 actual HTTPS document and preferences GET")
-      assert.equal(await client.eval("document.getElementById('person').textContent"),"Person: "+person)
-      assert.equal(await client.eval("new URLSearchParams(location.search).has('organization')"),false)
     }
     const selected=(org:string)=>"/organization/stores?organization="+encodeURIComponent(org)
     // Native SellerMember is NOT a verified human association. Nothing visible.
@@ -5943,22 +5917,7 @@ export default async function({container}:any){
       })
       await until(async()=>nativeResponseReceived,10000,
         "F-02 actual Medusa Customer HTTP response held before public reply")
-      const label="Bağı kaldır "+customerBindingRows[0].id
-      await until(async()=>await reviewer.callFunction(
-        "function(label){const buttons=Array.from(document.querySelectorAll('#bindings button'));return buttons.filter(b=>b.textContent===label&&!b.disabled&&b.getClientRects().length>0).length===1}",label)===true,
-        35000,"F17 removable secondary Customer control")
-      const index=await reviewer.callFunction(
-        "function(label){return Array.from(document.querySelectorAll('#bindings > *')).findIndex(b=>b.tagName==='BUTTON'&&b.textContent===label&&!b.disabled)}",label)
-      assert.ok(Number.isInteger(index)&&index>=0)
-      const readStart=reviewer.http.length
-      await reviewer.click("#bindings > button:nth-child("+(index+1)+")")
-      await reviewer.wait("document.getElementById('status').textContent==='Hesap bağı kaldırıldı'")
-      assert.equal(await reviewer.callFunction(
-        "function(label){return Array.from(document.querySelectorAll('#bindings button')).some(b=>b.textContent===label)}",label),false)
-      await until(async()=>["POST","GET"].every(method=>reviewer.http.slice(readStart).some(r=>
-        r.method===method&&r.path==="/personal/links"&&r.status===200&&r.tls&&
-        reviewer.finishedRequests.has(r.requestId)&&!reviewer.failedRequests.has(r.requestId))),
-        35000,"F17 real secondary unlink and refreshed HTTPS binding list")
+      await verifySecondaryCustomerUnlink(reviewer,customerBindingRows[0].id)
       const revokedBinding=await q(
         "select revoked_at from da_verified_actor_binding where id=$1",
         [customerBindingRows[0].id])
