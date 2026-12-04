@@ -116,7 +116,7 @@ export class B06Chrome {
     assert.ok(!r.exceptionDetails,'Browser function call failed');
     return r.result?.value;
   }
-  async wait(expression:string){await until(async()=>await this.eval(expression)===true,35000,'B06 '+this.phase)}
+  async wait(expression:string,description='B06 '+this.phase){await until(async()=>await this.eval(expression)===true,35000,description)}
   async click(selector:string){const p=await this.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView();const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
   async input(selector:string,value:string){await this.click(selector);await this.send('Input.insertText',{text:value})}
   async login(email:string,password:string,person:string){
@@ -158,7 +158,31 @@ export class B06Chrome {
     // The #organizations list is populated asynchronously; querying immediately
     // after bringToFront or login can race against the first render.
     const label=JSON.stringify(name+' — '+role)
-    await this.wait(`Array.from(document.querySelectorAll('#organizations button')).some(b=>b.textContent===${label})`)
+    try {
+      await this.wait(`Array.from(document.querySelectorAll('#organizations button')).some(b=>b.textContent===${label})`,'B06 organization-select button')
+    } catch (error) {
+      // Failure-only, bounded diagnostics: no identities, DOM text, URLs,
+      // session data, payloads or raw CDP error details are emitted.
+      try {
+        const state=await this.callFunction(
+          "function(expected){const list=document.getElementById('organizations');"+
+          "const workspace=document.getElementById('workspace');"+
+          "const buttons=Array.from(list?.querySelectorAll('button')??[]);"+
+          "const matching=buttons.filter(b=>b.textContent===expected);"+
+          "return {documentVisible:document.visibilityState==='visible',"+
+          "workspaceVisible:!!workspace?.getClientRects().length,listPresent:!!list,"+
+          "listVisible:!!list?.getClientRects().length,buttonsPresent:buttons.length>0,"+
+          "matchingButton:matching.length>0,matchingVisible:matching.some(b=>b.getClientRects().length>0)}}",
+          name+' — '+role)
+        const keys=['documentVisible','workspaceVisible','listPresent','listVisible','buttonsPresent','matchingButton','matchingVisible'] as const
+        if(!state||!keys.every(key=>typeof state[key]==='boolean'))throw Error('Invalid diagnostic')
+        const safe=Object.fromEntries(keys.map(key=>[key,state[key]===true]))
+        console.error('B06 organization-select diagnostic: '+JSON.stringify(safe))
+      } catch {
+        console.error('B06 organization-select diagnostic: unavailable')
+      }
+      throw error
+    }
     const n=await this.eval(`Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===${label})`)
     assert.ok(n>=0)
     await this.click(`#organizations button:nth-child(${n+1})`)
