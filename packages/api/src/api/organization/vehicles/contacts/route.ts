@@ -172,6 +172,17 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       notes ?? null,
       policyAdapter
     )
+    const afterContacts = await rehberSvc.listOrgContacts({
+      id: contact_id,
+      organization_id: activeOrg.id,
+      deleted_at: null,
+    })
+    if (afterContacts.length !== 1 || afterContacts[0].status !== "active") {
+      try {
+        await vehicleSvc.unlinkContactFromVehicle(activeOrg.id, vehicle_id, contact_id, policyAdapter)
+      } catch {}
+      return res.status(409).json({ message: "Contact was archived or deleted concurrently" })
+    }
     return res.status(201).json({ link })
   } catch (err: any) {
     if (err?.message === "VEHICLE_NOT_FOUND") return res.status(404).json({ message: "Vehicle not found" })

@@ -207,6 +207,43 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     expect(getRes.status).toHaveBeenCalledWith(403)
   })
 
+  it("compensates with unlink and returns 409 if contact is archived/deleted concurrently", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_1",
+        actor_type: "user",
+        actor_id: "usr_1",
+        organizations: [{ id: "daorg_1", role: "owner" }],
+      }),
+    })
+    const linkContactToVehicle = jest.fn().mockResolvedValue({ id: "davcl_race" })
+    const unlinkContactFromVehicle = jest.fn().mockResolvedValue({ id: "davcl_race", unlinked_at: "2026-12-04T01:00:00Z" })
+    const listOrgContacts = jest
+      .fn()
+      .mockResolvedValueOnce([{ id: "dacnt_1", status: "active" }])
+      .mockResolvedValueOnce([{ id: "dacnt_1", status: "archived" }])
+    const res = makeRes()
+    await POST(
+      {
+        body: {
+          organization_id: "daorg_1",
+          vehicle_id: "daveh_1",
+          contact_id: "dacnt_1",
+          role_label: "driver",
+        },
+        scope: {
+          resolve: (key: string) =>
+            key === DOGRUADRES_VEHICLE_MODULE
+              ? { linkContactToVehicle, unlinkContactFromVehicle }
+              : { listOrgContacts },
+        },
+      } as any,
+      res
+    )
+    expect(unlinkContactFromVehicle).toHaveBeenCalledTimes(1)
+    expect(res.status).toHaveBeenCalledWith(409)
+  })
+
   it("preserves history on DELETE (unlink) and rejects missing CSRF", async () => {
     const unlinkContactFromVehicle = jest.fn().mockResolvedValue({
       id: "davcl_1",
