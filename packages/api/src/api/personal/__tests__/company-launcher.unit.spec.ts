@@ -149,3 +149,99 @@ describe("Company drag proposal order",()=>{
     expect(order(["organization","vehicles","memberships"],id as string,to as number)).toBeNull()
   })
 })
+
+
+describe("Company gesture scope and cancellation (client unit, not Chrome acceptance)",()=>{
+  function fixture(){
+    const ids=["organization","vehicles","memberships"]
+    const cards=ids.map(id=>{
+      const classes=new Set<string>()
+      const card={dataset:{companyApp:id},classList:{
+        add:(v:string)=>classes.add(v),remove:(v:string)=>classes.delete(v),contains:(v:string)=>classes.has(v)
+      }}
+      return {...card,closest:()=>card}
+    })
+    const fields=new Map<string,string>()
+    const capture=new Set<number>()
+    const handle:any={
+      isConnected:true,closest:()=>cards[1],focus:jest.fn(),
+      setAttribute:(k:string,v:string)=>fields.set(k,v),
+      setPointerCapture:(id:number)=>capture.add(id),
+      hasPointerCapture:(id:number)=>capture.has(id),
+      releasePointerCapture:(id:number)=>capture.delete(id),
+    }
+    const status={textContent:""}
+    const panel={hidden:false},workspace={hidden:false}
+    const data={organization_id:"daorg_A",app_ids:ids,collapsed_ids:["memberships"],version:2}
+    const save=jest.fn()
+    const document={hidden:false,elementFromPoint:jest.fn(()=>cards[0])}
+    const context:any={
+      companyLauncherData:data,companyLauncherBusy:false,companyLauncherRequest:3,organizationRequest:4,
+      currentOrg:"daorg_A",currentPersonId:"daprs_A",viewEpoch:5,
+      document,companyLauncherTargets:Object.fromEntries(ids.map(id=>[id,{label:id}])),
+      el:(id:string)=>({"company-launcher-list":{children:cards},"company-launcher-status":status,
+        "company-launcher-panel":panel,workspace} as Record<string,unknown>)[id],
+      saveCompanyLauncher:save,
+    }
+    const start=scriptLaunchers.indexOf("  function companyMoveCurrent(")
+    const end=scriptLaunchers.indexOf("  function renderCompanyLauncher(",start)
+    expect(start).toBeGreaterThanOrEqual(0);expect(end).toBeGreaterThan(start)
+    const wire=runInNewContext("let companyMove=null;"+scriptLaunchers.slice(start,end)+";wireCompanyHandle",context)
+    wire(handle,data,"vehicles")
+    const click=()=>handle.onclick({detail:0})
+    const key=(name:string,repeat=false)=>handle.onkeydown({key:name,repeat,preventDefault:jest.fn()})
+    const pointer={pointerId:7,clientX:1,clientY:1,button:0,isPrimary:true}
+    return {data,handle,fields,context,cards,status,save,capture,click,key,pointer}
+  }
+  it("only a completed keyboard proposal saves once, retaining collapse",()=>{
+    const f=fixture();f.click();f.key("ArrowUp")
+    expect(f.fields.get("aria-pressed")).toBe("true")
+    expect(f.cards[0].classList.contains("da-company-drop-target")).toBe(true)
+    expect(f.save).not.toHaveBeenCalled()
+    f.click()
+    expect(f.save).toHaveBeenCalledTimes(1)
+    expect(f.save.mock.calls[0].slice(0,2)).toEqual([["vehicles","organization","memberships"],["memberships"]])
+    expect(f.fields.get("aria-pressed")).toBe("false")
+    expect(f.data.app_ids).toEqual(["organization","vehicles","memberships"])
+  })
+  it("Escape and keyboard blur discard a local proposal",()=>{
+    const f=fixture();f.click();f.key("ArrowUp");f.key("Escape")
+    expect(f.fields.get("aria-pressed")).toBe("false")
+    expect(f.cards[0].classList.contains("da-company-drop-target")).toBe(false)
+    f.click();f.key("ArrowUp");f.handle.onblur()
+    expect(f.save).not.toHaveBeenCalled()
+  })
+  it("pointer cancellation or lost capture cannot commit on a late pointerup",()=>{
+    const f=fixture()
+    for(const cancel of ["onpointercancel","onlostpointercapture"]){
+      f.handle.onpointerdown(f.pointer);f.handle.onpointermove(f.pointer)
+      expect(f.capture.has(7)).toBe(true)
+      f.handle[cancel](f.pointer);f.handle.onpointerup(f.pointer)
+      expect(f.capture.has(7)).toBe(false)
+    }
+    expect(f.save).not.toHaveBeenCalled()
+  })
+  it.each(["currentOrg","currentPersonId","viewEpoch","organizationRequest","companyLauncherRequest"] as const)(
+    "late pointer release after %s changes never saves or publishes stale status",key=>{
+      const f=fixture();f.handle.onpointerdown(f.pointer);f.handle.onpointermove(f.pointer)
+      f.status.textContent="new scope"
+      f.context[key]=typeof f.context[key]==="number"?99:"other"
+      f.handle.onpointerup(f.pointer)
+      expect(f.save).not.toHaveBeenCalled()
+      expect(f.status.textContent).toBe("new scope")
+      expect(f.capture.size).toBe(0)
+    })
+  it("a real pointer completion saves once; following physical click does not save or grab",()=>{
+    const f=fixture();f.handle.onpointerdown(f.pointer);f.handle.onpointermove(f.pointer)
+    f.handle.onpointerup(f.pointer);f.handle.onclick({detail:1})
+    expect(f.save).toHaveBeenCalledTimes(1)
+    expect(f.fields.get("aria-pressed")).toBe("false")
+    expect(f.capture.size).toBe(0)
+  })
+  it("release outside the launcher is a cancellation",()=>{
+    const f=fixture();f.handle.onpointerdown(f.pointer);f.handle.onpointermove(f.pointer)
+    f.context.document.elementFromPoint.mockReturnValue(null)
+    f.handle.onpointerup(f.pointer)
+    expect(f.save).not.toHaveBeenCalled();expect(f.capture.size).toBe(0)
+  })
+})

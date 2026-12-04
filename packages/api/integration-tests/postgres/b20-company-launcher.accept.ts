@@ -55,6 +55,14 @@ export async function verifyB20CompanyLauncher(input:{
     [ownerPersonId,otherPersonId,organizationId,secondOrg.id])
   assert.equal(before.length,0,
     "Task acceptance must never overwrite an existing company preference")
+  // Preferences must not write membership, native actor binding or platform
+  // grants. Capture only security-relevant columns, never credential bytes.
+  const permissionSnapshot=async()=>({
+    memberships:await q("select id,person_id,organization_id,role,status,protected_owner,revoked_at from da_organization_membership where person_id in ($1,$2) order by id",[ownerPersonId,otherPersonId]),
+    bindings:await q("select id,person_id,actor_type,actor_id,revoked_at from da_verified_actor_binding where person_id in ($1,$2) order by id",[ownerPersonId,otherPersonId]),
+    grants:await q("select id,person_id,task,resource,revoked_at from da_platform_staff_grant where person_id in ($1,$2) order by id",[ownerPersonId,otherPersonId]),
+  })
+  const permissionsBefore=await permissionSnapshot()
   const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
   const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
   const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
@@ -432,6 +440,8 @@ export async function verifyB20CompanyLauncher(input:{
     await verifyDrag(7,defaults)
     assert.equal((await get(owner,secondOrg.id)).body.version,1)
     assert.equal((await get(other,organizationId)).body.version,0)
+    assert.deepEqual(await permissionSnapshot(),permissionsBefore,
+      "Launcher operations cannot add, remove or change membership, actor binding or Staff grant")
     assert.deepEqual(await q(
       "select person_id,app_ids,collapsed_ids,version from da_launcher_preference "+
       "where person_id in ($1,$2) order by person_id",
