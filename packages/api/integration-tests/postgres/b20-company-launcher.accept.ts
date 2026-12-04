@@ -55,7 +55,7 @@ export async function verifyB20CompanyLauncher(input:{
     [ownerPersonId,otherPersonId,organizationId,secondOrg.id])
   assert.equal(before.length,0,
     "Task acceptance must never overwrite an existing company preference")
-  const defaults=["organization","store-applications","memberships"]
+  const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
   try{
     const xGamma=await get(owner,organizationId)
     const xSecond=await get(owner,secondOrg.id)
@@ -73,14 +73,14 @@ export async function verifyB20CompanyLauncher(input:{
     assert.equal((await get(owner,"daorg_UNAUTHORIZED_NOT_REAL")).status,403,
       "A fabricated or foreign Organization cannot expose a company launcher")
     assert.equal((await post(owner,{
-      organization:organizationId,app_ids:["organization","store-applications","memberships"],
+      organization:organizationId,app_ids:defaults,
       collapsed_ids:[],expected_version:0,person_id:otherPersonId
     })).status,400,"Never accept a forged Person selector")
     assert.equal((await post(owner,{
       organization:organizationId,app_ids:defaults,collapsed_ids:[],expected_version:0
     },true)).status,403,"CSRF denied before a preference write")
     assert.equal((await post(owner,{
-      organization:organizationId,app_ids:["vendor","organization","memberships"],
+      organization:organizationId,app_ids:["vendor",...defaults.slice(1)],
       collapsed_ids:[],expected_version:0
     })).status,400,"Legacy Vendor navigation cannot become a company app")
     const anonymous=await owner.callFunction(
@@ -96,7 +96,7 @@ export async function verifyB20CompanyLauncher(input:{
     await owner.wait("document.visibilityState==='visible'")
     await owner.select(organizationName,"owner")
     await owner.wait("!document.getElementById('company-launcher-panel').hidden && "+
-      "document.querySelectorAll('#company-launcher-list > li').length===3")
+      "document.querySelectorAll('#company-launcher-list > li').length===8")
     const accessible=await owner.eval("(()=>{const list=document.getElementById('company-launcher-list');"+
       "const p=document.getElementById('company-launcher-status');"+
       "return {list:!!list,role:p.getAttribute('role'),"+
@@ -142,6 +142,8 @@ export async function verifyB20CompanyLauncher(input:{
     })
     // Protect unsaved private Organization DRAFT inputs through both real
     // keyboard navigations. Snapshot/restore only DOM state in the disposable
+    await owner.eval("if(location.pathname!=='/personal')location.assign('/personal')")
+    await owner.wait("location.pathname==='/personal' && !document.getElementById('workspace').hidden && !document.getElementById('organization-draft-panel')?.hidden")
     // Chrome fixture; never submit, create an Org, or alter protected data.
     const draftSelectors=[
       '#organization-draft-form input[name=legal_name]',
@@ -208,6 +210,9 @@ export async function verifyB20CompanyLauncher(input:{
     }
 
 
+    await owner.select(organizationName,"owner")
+    await owner.wait("!document.getElementById('company-launcher-panel').hidden && "+
+      "document.querySelectorAll('#company-launcher-list > li').length===8")
     await tabTo("#company-launcher-list > li:nth-child(3) button[data-company-action='up']")
     await key("Enter","Enter",13)
     await until(async()=> {
@@ -216,7 +221,7 @@ export async function verifyB20CompanyLauncher(input:{
     },15000,"Real Chrome B20 keyboard reorder persisted")
     const ordered=await get(owner,organizationId)
     assert.deepEqual(ordered.body.app_ids,
-      ["organization","memberships","store-applications"])
+      ["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"])
     await owner.wait("document.activeElement?.closest('#company-launcher-list > li')?."+
       "dataset.companyApp==='memberships' && document.activeElement?."+
       "dataset.companyAction==='up' && !document.activeElement?.disabled")
@@ -261,13 +266,13 @@ export async function verifyB20CompanyLauncher(input:{
     })).status,409,"Stale update cannot overwrite newer version")
     const savedOther=await post(owner,{
       organization:secondOrg.id,
-      app_ids:["memberships","organization","store-applications"],
+      app_ids:["memberships","organization",...defaults.slice(2)],
       collapsed_ids:["organization"],expected_version:0
     })
     assert.equal(savedOther.status,200)
     assert.equal(savedOther.body.version,1)
     assert.deepEqual((await get(owner,organizationId)).body.app_ids,
-      ["organization","memberships","store-applications"],
+      ["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"],
       "Changing Organization B must never overwrite Person X/Organization A")
     assert.equal((await get(other,organizationId)).body.version,0,
       "Person Y's preference for Organization A must be independent")
