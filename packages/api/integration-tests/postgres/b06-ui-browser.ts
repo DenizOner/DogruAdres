@@ -82,6 +82,7 @@ export class B06Chrome {
   }
   // Task-owned native MFA seed only; never logged or exported as evidence.
   private mfaSeed='';private lastLoginOtpCounter=-1;
+  private expectedPlatformPerson=''
   secretCanary='';secretLeaks=false
   runtimeErrors:string[]=[]
   constructor(readonly origin:string,readonly actor:'A'|'B'){}
@@ -165,23 +166,15 @@ export class B06Chrome {
   }
   async wait(expression:string,description='B06 '+this.phase){await until(async()=>await this.eval(expression)===true,35000,description)}
   async click(selector:string){const p=await this.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView();const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
-  /** Platform shell readiness is not the authorized panel's async GET readiness.
-   * Wait without mutation or retrying a click. Denied or concealed controls
-   * must time out; only the original real pointer activation can continue.
-   */
+  /** Bind refresh clicks to the Person proven by the real native login. */
   async clickPlatformControlWhenReady(selector:string){
-    await until(async()=>await this.callFunction(
-      "function(selector){const e=document.querySelector(selector);"+
-      "return location.pathname==='/platform'&&!document.hidden&&"+
-      "!!document.querySelector('#workspace:not([hidden])')&&!!e&&"+
-      "!e.closest('[hidden]')&&!e.matches(':disabled')&&"+
-      "getComputedStyle(e).visibility==='visible'&&"+
-      "Array.from(e.getClientRects()).some(r=>r.width>0&&r.height>0)}",
-      selector)===true,35000,'B06 visible enabled Platform control '+selector)
-    await this.click(selector)
+    const {clickPlatformPointer}=await import('./b06-platform-pointer.mjs')
+    await clickPlatformPointer({send:this.send.bind(this),origin:this.origin,
+      person:this.expectedPlatformPerson,selector})
   }
   async input(selector:string,value:string){await this.click(selector);await this.send('Input.insertText',{text:value})}
   async login(email:string,password:string,person:string){
+    this.expectedPlatformPerson=''
     this.phase='enrollment-login'
     await this.input('#login input[name=email]',email);await this.input('#login input[name=password]',password);await this.click('#login button')
     await this.wait("!document.getElementById('mfa-enrollment').hidden")
@@ -205,6 +198,7 @@ export class B06Chrome {
     this.mfaSeed=seed;this.lastLoginOtpCounter=loginCounter;seed='';
     await this.click('#challenge button')
     await this.wait(`!document.getElementById('workspace').hidden&&document.getElementById('person').textContent===${JSON.stringify('Person: '+person)}`)
+    this.expectedPlatformPerson=person
   }
   async nextLoginOtp(){
     assert.ok(this.mfaSeed,"Only a genuinely enrolled B22 Person can supply native MFA")
@@ -311,5 +305,5 @@ export class B06Chrome {
   }
   async reload(role:string){await this.send('Page.reload',{ignoreCache:true});await this.wait(`JSON.parse(document.getElementById('detail').textContent||'{}').role===${JSON.stringify(role)}`);assert.ok(await this.eval("location.protocol==='https:'"))}
   async screenshot(file:string){const r=await this.send('Page.captureScreenshot',{format:'png'});writeFileSync(file,Buffer.from(r.data,'base64'))}
-  async close(){this.mfaSeed='';for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(Error('Closing'))}this.pending.clear();this.ws?.close();if(this.chrome){killProcess(this.chrome);await until(async()=>this.chrome!.exitCode!==null||this.chrome!.signalCode!==null,8000,'B06 Chrome child termination')}rmSync(this.root,{recursive:true,force:true});assert.ok(!existsSync(this.root));this.cleanup=true}
+  async close(){this.expectedPlatformPerson='';this.mfaSeed='';for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(Error('Closing'))}this.pending.clear();this.ws?.close();if(this.chrome){killProcess(this.chrome);await until(async()=>this.chrome!.exitCode!==null||this.chrome!.signalCode!==null,8000,'B06 Chrome child termination')}rmSync(this.root,{recursive:true,force:true});assert.ok(!existsSync(this.root));this.cleanup=true}
 }

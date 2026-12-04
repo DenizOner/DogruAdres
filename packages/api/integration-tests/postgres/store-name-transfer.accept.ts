@@ -398,7 +398,7 @@ export async function verifyB22ExceptionalNameRight(input:{
   await reviewer.send("Page.bringToFront")
   await reviewer.wait("document.visibilityState==='visible'")
   await reviewer.openWorkspace("/platform")
-  await reviewer.click("#store-approval-refresh")
+  await reviewer.clickPlatformControlWhenReady("#store-approval-refresh")
   // The panel can remain visible with STALE rows during a real HTTPS refresh.
   // Await the completed response, not merely the existing panel's visibility.
   await reviewer.wait("!document.getElementById('store-approval-panel').hidden && "+
@@ -764,7 +764,7 @@ export async function verifyAssignedRecipientUse(input:{
     await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.openWorkspace("/platform")
-    await reviewer.click("#store-rename-review-refresh")
+    await reviewer.clickPlatformControlWhenReady("#store-rename-review-refresh")
     await reviewer.wait("document.getElementById('store-rename-review-list').textContent.includes('Onay işlemi belirsiz')")
     const staffUI=await reviewer.callFunction(
       "function(name){const row=Array.from(document.querySelectorAll("+
@@ -782,7 +782,7 @@ export async function verifyAssignedRecipientUse(input:{
   await reviewer.send("Page.bringToFront")
   await reviewer.wait("document.visibilityState==='visible'")
   await reviewer.openWorkspace("/platform")
-  await reviewer.click("#store-rename-review-refresh")
+  await reviewer.clickPlatformControlWhenReady("#store-rename-review-refresh")
   // A previous 'approving' readback row stays in the DOM while the
   // authorized pending-review GET refresh is running. Never treat that stale
   // read-only row as a freshly actionable approval target.

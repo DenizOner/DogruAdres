@@ -57,27 +57,90 @@ test('B06 re-enters concealed or wrong workspace via one real document navigatio
 })
 
 
-test('B06 authorized platform panel readiness precedes one real refresh click (source contract)',()=>{
+test('B06 Platform refresh callers use one guarded CDP pointer path (source contract)',()=>{
   const source=readFileSync(new URL('./b06-ui-browser.ts',import.meta.url),'utf8')
   const start=source.indexOf('  async clickPlatformControlWhenReady(selector:string){')
   const end=source.indexOf('  async input(',start)
   assert.ok(start>=0&&end>start)
   const method=source.slice(start,end)
-  assert.match(method,/await until\(async\(\)=>await this\.callFunction\(/)
-  assert.match(method,/location\.pathname==='\/platform'/)
-  assert.match(method,/!document\.hidden/)
-  assert.match(method,/#workspace:not\(\[hidden\]\)/)
-  assert.match(method,/!e\.closest\('\[hidden\]'\)/)
-  assert.match(method,/!e\.matches\(':disabled'\)/)
-  assert.match(method,/getComputedStyle\(e\)\.visibility==='visible'/)
-  assert.match(method,/getClientRects\(\)\)\.some\(r=>r\.width>0&&r\.height>0\)/)
-  assert.match(method,/selector\)===true,35000,/)
-  assert.match(method,/await this\.click\(selector\)\s*\}/)
-  assert.equal((method.match(/this\.click\(/g)??[]).length,1)
-  assert.doesNotMatch(method,/\.hidden\s*=|Page\.navigate|Page\.reload|\.click\(\)|catch\s*\(/)
-  for(const [file,expected] of [['store-rename-lifecycle.accept.ts',10],['store-draft-lifecycle.accept.ts',2]]){
+  assert.match(method,/clickPlatformPointer/)
+  assert.match(method,/person:this.expectedPlatformPerson,selector/)
+  assert.match(source,/this.expectedPlatformPerson=person/)
+  for(const [file,expected] of [['store-rename-lifecycle.accept.ts',10],['store-draft-lifecycle.accept.ts',2],['store-name-transfer.accept.ts',3]]){
     const callers=readFileSync(new URL('./'+file,import.meta.url),'utf8')
     assert.equal((callers.match(/reviewer\.clickPlatformControlWhenReady\("#store-(?:rename-review|approval)-refresh"\)/g)??[]).length,expected)
     assert.doesNotMatch(callers,/reviewer\.click\("#store-(?:rename-review|approval)-refresh"\)/)
   }
+})
+
+// Execute the actual serialized probe and dispatch orchestration against a
+// deterministic CDP/DOM double. This is behavior coverage, not Chrome E2E.
+import {platformPointerProbe,clickPlatformPointer} from './b06-platform-pointer.mjs'
+function platformHarness(){
+  let clock=0,visible=true,disabled=false,covered=false,detached=false,wrongPerson=false,
+    wrongOrigin=false,wrongPath=false,hiddenDocument=false,workspaceHidden=false,
+    afterReady=()=>{},onScroll=()=>{},dispatchFailure=false,documentLost=false,replaced=false
+  const events=[]
+  const rect={x:10,y:20,width:30,height:40}
+  const win={location:{origin:'https://fixture.invalid',pathname:'/platform'},innerWidth:800,innerHeight:600,
+    getComputedStyle:()=>({visibility:'visible'})}
+  const workspace={isConnected:true,get hidden(){return workspaceHidden},
+    getClientRects:()=>workspaceHidden?[]:[rect],contains:e=>e===target||e===replacement}
+  const person={get textContent(){return wrongPerson?'Person: different':'Person: expected'}}
+  const doc={defaultView:win,get hidden(){return hiddenDocument},
+    get visibilityState(){return hiddenDocument?'hidden':'visible'},
+    querySelector:s=>s==='#person'?person:s==='#workspace:not([hidden])'?(workspaceHidden?null:workspace):s==='#store-approval-refresh'?(replaced?replacement:target):null,
+    elementFromPoint:()=>covered?{}:replaced?replacement:target}
+  win.document=doc
+  const target={ownerDocument:doc,get isConnected(){return !detached},
+    closest:()=>visible?null:{},matches:()=>disabled,getAttribute:()=>null,
+    getClientRects:()=>visible?[rect]:[],getBoundingClientRect:()=>rect,
+    scrollIntoView:()=>onScroll(),contains:()=>false}
+  const replacement={...target}
+  const send=async(method,params)=>{
+    if(method==='Runtime.evaluate')return {result:{objectId:'doc'}}
+    if(method==='Runtime.releaseObjectGroup')return {}
+    if(method==='Runtime.callFunctionOn'){
+      assert.equal(params.functionDeclaration,platformPointerProbe.toString())
+      if(documentLost)return {exceptionDetails:{}}
+      const args=params.arguments.map(x=>x.value)
+      const result=platformPointerProbe.call(params.objectId==='doc'?win:target,...args)
+      if(args[3]==='ready'&&result){afterReady();return {result:{objectId:'target'}}}
+      return {result:result===null?{subtype:'null',value:null}:{value:result}}
+    }
+    assert.equal(method,'Input.dispatchMouseEvent')
+    events.push(params)
+    if(dispatchFailure)throw Error('synthetic uncertain dispatch')
+    return {}
+  }
+  const run=()=>clickPlatformPointer({send,origin:'https://fixture.invalid',person:'expected',
+    selector:'#store-approval-refresh',timeoutMs:250,now:()=>clock,pause:async ms=>{clock+=ms;if(clock>=100&&delayed)visible=true}})
+  let delayed=false
+  return {events,run,delay(){visible=false;delayed=true},hide(){visible=false},
+    disable(){disabled=true},cover(){covered=true},detach(){detached=true},
+    wrongPerson(){wrongPerson=true},wrongOrigin(){wrongOrigin=true;win.location.origin='https://other.invalid'},
+    wrongPath(){wrongPath=true;win.location.pathname='/personal'},hideDocument(){hiddenDocument=true},
+    hideWorkspace(){workspaceHidden=true},afterReady(fn){afterReady=fn},
+    onScroll(fn){onScroll=fn},loseDocument(){documentLost=true},replace(){replaced=true},
+    failDispatch(){dispatchFailure=true}}
+}
+test('B06 delayed Platform control sends exactly one real-CDP command pair in the model',async()=>{
+  const h=platformHarness();h.delay();await h.run()
+  assert.deepEqual(h.events.map(e=>[e.type,e.x,e.y]),[['mousePressed',25,40],['mouseReleased',25,40]])
+})
+for(const state of ['hide','disable','wrongPerson','wrongOrigin','wrongPath','hideDocument','hideWorkspace']){
+  test('B06 rejects '+state+' before dispatch',async()=>{
+    const h=platformHarness();h[state]();await assert.rejects(h.run());assert.equal(h.events.length,0)
+  })
+}
+for(const state of ['hide','disable','cover','detach','wrongPerson','wrongOrigin','wrongPath','hideDocument','hideWorkspace','loseDocument','replace']){
+  test('B06 rejects '+state+' after readiness without reselection',async()=>{
+    const h=platformHarness();h.afterReady(()=>h[state]());await assert.rejects(h.run());assert.equal(h.events.length,0)
+  })
+}
+test('B06 revalidates the hit target after scrolling',async()=>{
+  const h=platformHarness();h.onScroll(()=>h.cover());await assert.rejects(h.run());assert.equal(h.events.length,0)
+})
+test('B06 never retries an uncertain press',async()=>{
+  const h=platformHarness();h.failDispatch();await assert.rejects(h.run());assert.deepEqual(h.events.map(e=>e.type),['mousePressed'])
 })
