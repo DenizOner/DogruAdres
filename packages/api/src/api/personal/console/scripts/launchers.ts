@@ -330,8 +330,6 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       const hidden=data.collapsed_ids.includes(id);
       const platSectionEl=document.getElementById(meta.target);
       if(platSectionEl&&platSectionEl.classList)platSectionEl.classList.toggle('da-collapsed-section',hidden);
-      const sectionEl=document.getElementById(meta.target);
-      if(sectionEl&&sectionEl.classList)sectionEl.classList.toggle('da-collapsed-section',hidden);
       toggle.textContent=hidden?'Bölümü aç':'Bölümü katla';
       toggle.setAttribute('aria-expanded',String(!hidden));
       toggle.setAttribute('aria-label',meta.label+' — '+toggle.textContent);
