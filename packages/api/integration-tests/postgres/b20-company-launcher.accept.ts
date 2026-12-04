@@ -100,8 +100,20 @@ export async function verifyB20CompanyLauncher(input:{
     assert.deepEqual(legacy,{get:403,post:403,getNoStore:true,postNoStore:true})
     const badWrite=await post(owner,{organization:organizationId,app_ids:[...defaults.slice(0,-1),"../etc"],collapsed_ids:[],expected_version:0})
     assert.equal(badWrite.status,400,"Unknown legacy/path-like app cannot be saved")
-    assert.equal((await post(other,{organization:secondOrg.id,app_ids:defaults,collapsed_ids:[],expected_version:0})).status,403,
+    // The other Person can also hold a Member role in the second Org.
+    // Use an actual active Organization proven foreign by live membership,
+    // rather than mistaking a valid Member's role-specific 400 for denial.
+    const [foreignOrg]=await q(
+      "select o.id from da_organization o where o.status='active' and o.deleted_at is null "+
+      "and not exists (select 1 from da_organization_membership m where m.organization_id=o.id "+
+      "and m.person_id=$1 and m.status='active' and m.revoked_at is null and m.deleted_at is null) "+
+      "order by o.id limit 1",[otherPersonId])
+    assert.ok(foreignOrg,"Real fixture must provide an inaccessible Organization")
+    assert.equal((await get(other,foreignOrg.id)).status,403)
+    const foreignBefore=await q("select * from da_company_launcher_preference where person_id=$1 and organization_id=$2",[otherPersonId,foreignOrg.id])
+    assert.equal((await post(other,{organization:foreignOrg.id,app_ids:defaults,collapsed_ids:[],expected_version:0})).status,403,
       "Another Person cannot write a foreign company preference")
+    assert.deepEqual(await q("select * from da_company_launcher_preference where person_id=$1 and organization_id=$2",[otherPersonId,foreignOrg.id]),foreignBefore)
     assert.equal((await get(owner,organizationId)).body.version,0,"Denied writes must not create a preference")
 
     // A real Owner selects its Organization in the genuine Chrome UI. The
