@@ -11,6 +11,7 @@ jest.mock("../../personal/security", () => ({
 import { access, csrf, enabled } from "../../personal/security"
 import { GET, POST, DELETE } from "../vehicles/orders/route"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
+import VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
 
 function makeRes() {
   const res: any = {
@@ -258,5 +259,106 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     await DELETE(req, res)
     expect(res.statusCode).toBe(200)
     expect(res.body.assignment.unassigned_at).toBeTruthy()
+  })
+})
+
+describe("VehicleModuleService order assignment & split-qty logic", () => {
+  function makeServiceFixture(liveRows: any[] = []) {
+    const svc = Object.create(VehicleModuleService.prototype) as any
+    const execute = jest.fn(async () => [])
+    const ctx = { transactionManager: { execute } }
+    const actor = {
+      organizationId: "daorg_01",
+      personId: "daprs_01",
+      actorType: "member" as const,
+      actorId: "mem_01",
+      role: "member" as const,
+    }
+    svc.authorizeMutation_ = jest.fn(async () => actor)
+    svc.listVehicles = jest.fn(async () => [{ id: "daveh_02", organization_id: "daorg_01", deleted_at: null }])
+    svc.listVehicleOrderAssignmentsBase = jest.fn(async () => liveRows)
+    svc.createVehicleOrderAssignments = jest.fn(async (data: any) => ({ id: "davoa_new", ...data }))
+    svc.updateVehicleOrderAssignments = jest.fn(async (data: any) => ({ ...liveRows[0], ...data }))
+    svc.createVehicleAuditEvents = jest.fn(async (data: any) => ({ id: "davaud_01", ...data }))
+    svc.createVehicleAuditOutboxes = jest.fn(async (data: any) => ({ id: "davob_01", ...data }))
+    return { svc, ctx, execute }
+  }
+
+  it("acquires pg_advisory_xact_lock and allows split-qty within lineItemTotalQuantity", async () => {
+    const { svc, ctx, execute } = makeServiceFixture([
+      { id: "davoa_01", organization_id: "daorg_01", vehicle_id: "daveh_01", order_item_id: "ordli_01", quantity: 3 },
+    ])
+    const res = await svc.assignOrderItemToVehicle(
+      {
+        organizationId: "daorg_01",
+        vehicleId: "daveh_02",
+        orderGroupId: "og_01",
+        orderId: "order_01",
+        orderItemId: "ordli_01",
+        quantity: 2,
+        lineItemTotalQuantity: 5,
+        itemTitleSnapshot: "Filtre",
+        orderDisplayIdSnapshot: 10,
+        orderStatusSnapshot: "completed",
+        unitPriceSnapshotTry: "450",
+        notes: null,
+      },
+      undefined,
+      ctx
+    )
+    expect(res.id).toBe("davoa_new")
+    expect(execute).toHaveBeenCalledWith(
+      expect.stringContaining("pg_advisory_xact_lock"),
+      ["daorg_01:ordli_01"]
+    )
+    expect(svc.createVehicleAuditEvents).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "vehicle.order_assigned", target_id: "daveh_02" }),
+      ctx
+    )
+    expect(svc.createVehicleAuditOutboxes).toHaveBeenCalledWith(
+      expect.objectContaining({ source_audit_event_id: "davaud_01", status: "pending" }),
+      ctx
+    )
+  })
+
+  it("rejects split-qty exceeding lineItemTotalQuantity with VEHICLE_ORDER_QUANTITY_EXCEEDED", async () => {
+    const { svc, ctx } = makeServiceFixture([
+      { id: "davoa_01", organization_id: "daorg_01", vehicle_id: "daveh_01", order_item_id: "ordli_01", quantity: 3 },
+    ])
+    await expect(
+      svc.assignOrderItemToVehicle(
+        {
+          organizationId: "daorg_01",
+          vehicleId: "daveh_02",
+          orderGroupId: "og_01",
+          orderId: "order_01",
+          orderItemId: "ordli_01",
+          quantity: 3,
+          lineItemTotalQuantity: 5,
+          itemTitleSnapshot: "Filtre",
+          orderDisplayIdSnapshot: 10,
+          orderStatusSnapshot: "completed",
+          unitPriceSnapshotTry: "450",
+          notes: null,
+        },
+        undefined,
+        ctx
+      )
+    ).rejects.toThrow("VEHICLE_ORDER_QUANTITY_EXCEEDED")
+    expect(svc.createVehicleOrderAssignments).not.toHaveBeenCalled()
+    expect(svc.createVehicleAuditEvents).not.toHaveBeenCalled()
+  })
+
+  it("unassigns by setting unassigned_at and emits vehicle.order_unassigned audit/outbox", async () => {
+    const { svc, ctx } = makeServiceFixture([
+      { id: "davoa_02", organization_id: "daorg_01", vehicle_id: "daveh_02", order_item_id: "ordli_01", quantity: 2 },
+    ])
+    const res = await svc.unassignOrderItemFromVehicle("daorg_01", "daveh_02", "ordli_01", undefined, ctx)
+    expect(res.unassigned_at).toBeInstanceOf(Date)
+    expect(svc.createVehicleAuditEvents).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "vehicle.order_unassigned", target_id: "daveh_02" }),
+      ctx
+    )
+    expect(svc.createVehicleAuditOutboxes).toHaveBeenCalledTimes(1)
   })
 })

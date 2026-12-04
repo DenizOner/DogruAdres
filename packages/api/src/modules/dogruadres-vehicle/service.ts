@@ -339,6 +339,10 @@ export default class VehicleModuleService extends VehicleBaseService {
     const vehicles = await this.listVehicles({ id: input.vehicleId, organization_id: input.organizationId }, { take: 2 }, sharedContext)
     if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
     await manager.execute(
+      `SELECT pg_advisory_xact_lock(hashtext('da_vehicle_order_item'), hashtext(?))`,
+      [`${input.organizationId}:${input.orderItemId}`]
+    )
+    await manager.execute(
       'SELECT id FROM da_vehicle_order_assignment WHERE organization_id = ? AND order_item_id = ? AND deleted_at IS NULL AND unassigned_at IS NULL FOR UPDATE',
       [input.organizationId, input.orderItemId]
     )
@@ -406,9 +410,8 @@ export default class VehicleModuleService extends VehicleBaseService {
     }
     const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
     if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
-    const existing = await super.listVehicleOrderAssignments(
+    const existing = await this.listVehicleOrderAssignments_(
       { organization_id: organizationId, vehicle_id: vehicleId, order_item_id: orderItemId, unassigned_at: null, deleted_at: null },
-      { take: 1 },
       sharedContext
     )
     if (existing.length !== 1) throw new Error("VEHICLE_ORDER_ASSIGNMENT_NOT_FOUND")
