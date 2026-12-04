@@ -264,7 +264,7 @@ export async function verifyB20CompanyLauncher(input:{
       "separate:list.querySelectorAll('button[data-company-action=up],button[data-company-action=down]').length}})()")
     assert.deepEqual(accessible,{list:true,role:"status",handles:8,separate:0})
     const moveHandle="#company-launcher-list > li[data-company-app=memberships] button[data-company-action=move]"
-    const launcherPostCount=()=>owner.http.filter(r=>r.method==="POST"&&r.path==="/organization/launcher").length
+    const launcherPostCount=()=>owner.companyLauncherPosts
     const beforeCancel=launcherPostCount()
     await tabTo(moveHandle)
     await key(" ","Space",32)
@@ -285,6 +285,7 @@ export async function verifyB20CompanyLauncher(input:{
       const result=await get(owner,organizationId)
       return result.status===200 && result.body.version===1
     },15000,"Real Chrome B20 keyboard reorder persisted")
+    assert.equal(launcherPostCount(),beforeCancel+1,"One completed keyboard drop must submit exactly one POST")
     const ordered=await get(owner,organizationId)
     assert.deepEqual(ordered.body.app_ids,
       reordered)
@@ -434,10 +435,13 @@ export async function verifyB20CompanyLauncher(input:{
       assert.deepEqual(typeof row.app_ids==="string"?JSON.parse(row.app_ids):row.app_ids,order)
     }
     await owner.wait("!document.getElementById('company-launcher-reset').disabled")
+    const beforePointer=launcherPostCount()
     await drag(false,"vehicles","organization")
     await verifyDrag(6,["vehicles","organization",...defaults.slice(2)])
+    assert.equal(launcherPostCount(),beforePointer+1,"Mouse drop sends exactly one POST")
     await drag(true,"organization","vehicles")
     await verifyDrag(7,defaults)
+    assert.equal(launcherPostCount(),beforePointer+2,"Touch drop sends exactly one additional POST")
     assert.equal((await get(owner,secondOrg.id)).body.version,1)
     assert.equal((await get(other,organizationId)).body.version,0)
     assert.deepEqual(await permissionSnapshot(),permissionsBefore,

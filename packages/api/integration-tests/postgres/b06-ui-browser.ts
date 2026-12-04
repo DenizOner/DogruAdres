@@ -45,6 +45,9 @@ export class B06Chrome {
   readonly finishedRequests=new Set<string>()
   readonly failedRequests=new Set<string>()
   http:any[]=[]; phase='setup'; cleanup=false
+  // Count actual outbound launcher writes, including a lost/failed response.
+  // No request headers, body, query, URL or token is retained.
+  companyLauncherPosts=0
   // Enabled only for disposable Staff A recovery diagnosis. Unknown events
   // remain unknown; no raw Cookie or header values are retained.
   captureSessionProof=false
@@ -82,7 +85,15 @@ export class B06Chrome {
     this.ws=new WebSocket(tabs.find((t:any)=>t.type==='page').webSocketDebuggerUrl)
     await new Promise<void>((resolve,reject)=>{this.ws!.onopen=()=>resolve();this.ws!.onerror=()=>reject(Error('CDP unavailable'))})
     this.ws.onmessage=e=>{const m=JSON.parse(e.data.toString());if(this.secretCanary&&['Runtime.consoleAPICalled','Log.entryAdded'].includes(m.method)&&JSON.stringify(m).includes(this.secretCanary))this.secretLeaks=true;if(m.id){const p=this.pending.get(m.id);if(p){clearTimeout(p.timer);this.pending.delete(m.id);m.error?p.reject(Error(`CDP rejected method=${p.method} code=${Number.isInteger(m.error.code)?m.error.code:'unknown'}`)):p.resolve(m.result)}}
-      if(m.method==='Network.requestWillBeSent')this.methods.set(m.params.requestId,m.params.request.method)
+      if(m.method==='Network.requestWillBeSent'){
+        this.methods.set(m.params.requestId,m.params.request.method)
+        if(m.params.request.method==='POST'){
+          try{
+            const url=new URL(m.params.request.url)
+            if(url.origin===this.origin&&url.pathname==='/organization/launcher')this.companyLauncherPosts++
+          }catch{}
+        }
+      }
       if(m.method==='Network.requestWillBeSentExtraInfo')
         this.recordRequestSessionProof(m.params.requestId,m.params?.headers)
       if(m.method==='Network.loadingFinished')this.finishedRequests.add(m.params.requestId)
