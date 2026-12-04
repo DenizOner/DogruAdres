@@ -59,7 +59,34 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
   let transferRequest=0,transferBusy=false,transferAllowed=false,transferOpening=false;
   // A pending/uncertain write is a document-local fence, independent of
   // visibility and Person/epoch changes. Retain no old form or response data.
-  let transferPendingWrite=false,transferUncertain=false;
+  let transferPendingWrite=false,transferUncertain=false,transferWriteRevision=0;
+  function syncNameTransferControls(){
+    transferControls();
+    // Only live DOM rows register a renderer; never retain detached rows or
+    // their private previews in a document-level callback collection.
+    document.querySelectorAll?.('[data-transfer-source]').forEach(box=>box.syncTransferControls?.());
+  }
+  async function writeNameTransfer(payload){
+    if(transferPendingWrite||transferUncertain)throw Error('Önceki devir sonucu doğrulanmalı.');
+    transferPendingWrite=true;++transferWriteRevision;syncNameTransferControls();
+    let acknowledged=false,definiteRejection=false;
+    try{
+      const res=await api('/platform/store-name-transfers',{method:'POST',body:JSON.stringify(payload)});
+      if(res?.status!=='assigned'||res.transfer_id!==payload.transfer_id||
+         res.native_status!=='suspended'||res.awaiting_source_rename!==true)
+        throw Object.assign(Error('Devir sonucu doğrulanamadı.'),{uncertain:true});
+      acknowledged=true;return res;
+    }catch(err){
+      definiteRejection=!err?.uncertain&&[400,401,403,409].includes(err?.httpStatus);
+      throw err;
+    }finally{
+      // This document-local fence has only one writer, regardless of surface.
+      // No response or private identity survives a change of view in it.
+      transferPendingWrite=false;
+      if(!acknowledged&&!definiteRejection)transferUncertain=true;
+      syncNameTransferControls();
+    }
+  }
   function transferControls(){
     const preview=el('platform-store-name-transfer-preview'),submit=el('platform-store-name-transfer-submit');
     const disabled=!transferAllowed||transferOpening||transferBusy||transferPendingWrite;
@@ -139,11 +166,10 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
       if(!transferCurrent(seq,epoch,person))return;
       const fd=new FormData(form);
       const hex=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-      transferBusy=true;transferPendingWrite=true;transferControls();
+      transferBusy=true;transferControls();
       statusEl.textContent='Ad hakkı devri gönderiliyor…';
-      let acknowledged=false,definiteRejection=false;
       try{
-        const res=await api('/platform/store-name-transfers',{method:'POST',body:JSON.stringify({
+        const res=await writeNameTransfer({
           transfer_id:'dastr_'+hex,
           source_application_id:String(fd.get('source_application_id')||'').trim(),
           source_seller_id:String(fd.get('source_seller_id')||'').trim(),
@@ -152,25 +178,17 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
           expected_name:String(fd.get('expected_name')||'').trim(),
           expected_handle:String(fd.get('expected_handle')||'').trim(),
           reason:String(fd.get('reason')||'').trim()
-        })});
-        if(res?.status!=='assigned'||res.transfer_id!=='dastr_'+hex||
-           res.native_status!=='suspended'||res.awaiting_source_rename!==true)
-          throw Object.assign(Error('Devir sonucu doğrulanamadı.'),{uncertain:true});
-        acknowledged=true;
+        });
         if(!transferCurrent(seq,epoch,person))return;
         statusEl.textContent='Ad hakkı devri kaydedildi ('+res.transfer_id+').';
         form.reset();
       }catch(err){
-        definiteRejection=!err?.uncertain&&[400,401,403,409].includes(err?.httpStatus);
+        const definiteRejection=!err?.uncertain&&[400,401,403,409].includes(err?.httpStatus);
         if(!transferCurrent(seq,epoch,person))return;
         if(definiteRejection&&[401,403].includes(err.httpStatus)){clearNameTransfer();return;}
         statusEl.textContent=definiteRejection?(err?.message||'Ad hakkı devri reddedildi.'):
           'Kayıt sonucu belirsiz (dastr_'+hex+'). Denetim kaydını doğrulamadan yeniden göndermeyin; doğrulama sonrası sayfayı yenileyin.';
       }finally{
-        // The old completion may release only its document-local write fence,
-        // never publish form/status or clear a newer view's busy state.
-        transferPendingWrite=false;
-        if(!acknowledged&&!definiteRejection)transferUncertain=true;
         if(transferCurrent(seq,epoch,person)){transferBusy=false;transferControls();}
       }
     };

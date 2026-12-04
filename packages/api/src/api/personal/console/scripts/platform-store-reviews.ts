@@ -47,89 +47,112 @@ export const scriptPlatformStoreReviews: string = `  let storeApprovalRequest=0,
     decideBtn.dataset.transferDecide=entry.seller_id;
     const status=document.createElement('p');status.setAttribute('role','status');
     box.prepend(legend);box.append(previewBtn,decideBtn,status);
-    let verified=null,uncertain=false,key='';
+    let verified=null,verifiedRevision=-1,localBusy=false,previewRevision=0;
+    const ownerRequest=storeApprovalRequest,ownerEpoch=viewEpoch,ownerPerson=currentPersonId;
+    const live=()=>ownerRequest===storeApprovalRequest&&ownerEpoch===viewEpoch&&
+      ownerPerson===currentPersonId&&!!ownerPerson&&!document.hidden&&!el('workspace').hidden&&
+      !el('store-approval-panel').hidden&&box.isConnected&&list.contains(box);
+    const current=()=>live()&&!box.hidden;
+    const sync=()=>{
+      const active=current();
+      previewBtn.disabled=!active||localBusy||transferPendingWrite;
+      decideBtn.disabled=!active||localBusy||transferPendingWrite||transferUncertain||
+        !verified||verifiedRevision!==transferWriteRevision;
+    };
+    box.syncTransferControls=sync;
     const reset=()=>{
-      verified=null;decideBtn.disabled=true;status.textContent='Hedefi yeniden doğrulayın.';
+      ++previewRevision;verified=null;
+      if(!current())return;
+      status.textContent='Hedefi yeniden doğrulayın.'+
+        (transferUncertain?' Önceki devir kaydını doğrulamadan yeniden göndermeyin.':'');
+      sync();
     };
     targetApp.oninput=reset;targetSeller.oninput=reset;
     reveal.onclick=()=>{
-      box.hidden=!box.hidden;
-      if(!box.hidden)targetApp.focus();
+      if(!live()||localBusy)return;
+      box.hidden=!box.hidden;sync();
+      if(!box.hidden){
+        if(transferUncertain)status.textContent='Devir sonucu belirsiz. Denetim kaydını doğrulamadan yeniden göndermeyin.';
+        targetApp.focus();
+      }
     };
     previewBtn.onclick=async()=>{
+      if(!current()||localBusy||transferPendingWrite)return;
       if(!targetApp.checkValidity()||!targetSeller.checkValidity()||
          targetSeller.value===entry.seller_id){
         status.textContent='Geçerli ve farklı bir hedef mağaza ve başvuru kimliği girin.';
         return;
       }
-      verified=null;decideBtn.disabled=true;previewBtn.disabled=true;
-      const previewAt=viewEpoch;
+      verified=null;localBusy=true;sync();
+      const previewAt=++previewRevision,writeAt=transferWriteRevision,
+        app=targetApp.value,seller=targetSeller.value;
       try{
         const params=new URLSearchParams({
           source_application_id:entry.application_id,source_seller_id:entry.seller_id,
-          target_application_id:targetApp.value,target_seller_id:targetSeller.value
+          target_application_id:app,target_seller_id:seller
         });
         const result=await api('/platform/store-name-transfers?'+params.toString());
-        if(previewAt!==viewEpoch||document.hidden)return;
+        if(!current()||previewAt!==previewRevision||writeAt!==transferWriteRevision||
+           app!==targetApp.value||seller!==targetSeller.value)return;
         if(result?.source?.seller_id!==entry.seller_id||
            result?.source?.application_id!==entry.application_id||
-           result?.target?.seller_id!==targetSeller.value||
-           result?.target?.application_id!==targetApp.value||
+           result?.target?.seller_id!==seller||result?.target?.application_id!==app||
            result?.source?.status!=='suspended'||
-           typeof result.source.name!=='string'||
-           typeof result.source.handle!=='string'||
-           typeof result.target.organization_name!=='string'||
-           typeof result.target.name!=='string')
+           typeof result.source.name!=='string'||typeof result.source.handle!=='string'||
+           typeof result.target.organization_name!=='string'||typeof result.target.name!=='string')
           throw new Error('Hedef doğrulanamadı');
-        verified=result;uncertain=false;key='';
+        verified=result;verifiedRevision=writeAt;
         status.textContent='Kaynak: '+result.source.organization_name+' / '+result.source.name+
           ' ('+result.source.handle+'). Hedef: '+
           result.target.organization_name+' / '+result.target.name+
-          '. Ad ve URL hakkı dışında hiçbir veri taşınmayacak. Kaynak askıda kalacak.';
-        decideBtn.disabled=false;
+          '. Ad ve URL hakkı dışında hiçbir veri taşınmayacak. Kaynak askıda kalacak.'+
+          (transferUncertain?' Devir sonucu belirsiz; önceki denetim kaydı doğrulanmadan yeni karar gönderilemez.':'');
       }catch(e){
-        if([401,403].includes(e.httpStatus)){clearStoreApprovals();return}
-        status.textContent='Kaynak/hedef yetkisi veya ad hakkı doğrulanamadı; hiçbir karar oluşturulmadı.';
-      }finally{previewBtn.disabled=false}
+        if(!current()||previewAt!==previewRevision)return;
+        if([401,403].includes(e?.httpStatus)){clearStoreApprovals();return}
+        status.textContent='Kaynak/hedef yetkisi veya ad hakkı doğrulanamadı; bu önizleme karar oluşturmadı.';
+      }finally{if(current()){localBusy=false;sync();}}
     };
     decideBtn.onclick=async()=>{
+      if(!current()||localBusy||transferPendingWrite||transferUncertain||
+         !verified||verifiedRevision!==transferWriteRevision)return;
       const explanation=reason.value.trim();
-      if(!verified||uncertain||explanation.length<10||explanation.length>500||
+      if(explanation.length<10||explanation.length>500||
          [...explanation.matchAll(/[\\p{L}\\p{N}]/gu)].length<10){
         status.textContent='Önce hedefi doğrulayın; 10–500 karakterlik okunabilir gerekçe girin.';
         return;
       }
-      if(!window.confirm('Kaynak '+verified.source.name+' mağazasının ad ve URL hakkını '+
-        verified.target.organization_name+' / '+verified.target.name+
+      const decision=verified;
+      if(decision.target.application_id!==targetApp.value||decision.target.seller_id!==targetSeller.value)return;
+      if(!window.confirm('Kaynak '+decision.source.name+' mağazasının ad ve URL hakkını '+
+        decision.target.organization_name+' / '+decision.target.name+
         ' mağazasına devredilsin mi? Kaynak mağaza askıda kalır; geçmiş veriler devredilmez.'))return;
-      decideBtn.disabled=true;previewBtn.disabled=true;
-      if(!key)key='dastr_'+crypto.randomUUID().replaceAll('-','');
-      const decisionAt=viewEpoch;
+      if(!current()||localBusy||transferPendingWrite||transferUncertain||verified!==decision||
+         verifiedRevision!==transferWriteRevision)return;
+      const key='dastr_'+crypto.randomUUID().replaceAll('-','');
+      localBusy=true;sync();
       try{
-        const result=await api('/platform/store-name-transfers',{method:'POST',body:JSON.stringify({
-          transfer_id:key,source_application_id:verified.source.application_id,
-          source_seller_id:verified.source.seller_id,
-          target_application_id:verified.target.application_id,
-          target_seller_id:verified.target.seller_id,
-          expected_name:verified.source.name,expected_handle:verified.source.handle,
+        await writeNameTransfer({
+          transfer_id:key,source_application_id:decision.source.application_id,
+          source_seller_id:decision.source.seller_id,
+          target_application_id:decision.target.application_id,
+          target_seller_id:decision.target.seller_id,
+          expected_name:decision.source.name,expected_handle:decision.source.handle,
           reason:explanation
-        })});
-        if(decisionAt!==viewEpoch||document.hidden)return;
-        if(result.transfer_id!==key||result.status!=='assigned'||
-           result.native_status!=='suspended'||result.awaiting_source_rename!==true){
-          uncertain=true;throw new Error('Sonuç belirsiz');
-        }
+        });
+        if(!current())return;
+        verified=null;
         status.textContent='Ad hakkı kararı kaydedildi. Eski Store askıdadır; Owner yeni ad ve URL önerip ayrı onay almalıdır.';
         message.textContent=status.textContent;
         void refreshStoreApprovals(true);
       }catch(e){
-        if(decisionAt!==viewEpoch||document.hidden)return;
-        uncertain=true;
-        status.textContent='Devir sonucu belirsiz. Yeniden göndermeyin; denetim kaydını ve güncel mağaza haklarını kontrol edin.';
-      }finally{
-        previewBtn.disabled=false;
-        if(!uncertain&&verified)decideBtn.disabled=false;
-      }
+        if(!current())return;
+        verified=null;
+        if(!transferUncertain&&[401,403].includes(e?.httpStatus)){clearStoreApprovals();return}
+        status.textContent=transferUncertain?
+          'Devir sonucu belirsiz ('+key+'). Yeniden göndermeyin; denetim kaydını ve güncel mağaza haklarını kontrol edin.':
+          'Devir kararı reddedildi; hedefi yeniden doğrulayın.';
+      }finally{if(current()){localBusy=false;sync();}}
     };
     row.append(reveal);list.append(box);
   }
