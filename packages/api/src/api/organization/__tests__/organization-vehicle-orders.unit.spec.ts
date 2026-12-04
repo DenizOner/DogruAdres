@@ -395,9 +395,20 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
   })
 
   it("DELETE unassigns order item and preserves history", async () => {
-    ;(access as jest.Mock).mockReturnValue({})
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+    })
     const vehicleSvc = {
-      unassignOrderItemFromVehicle: jest.fn().mockResolvedValue({ id: "davoa_01", unassigned_at: "2026-12-04T12:00:00Z" }),
+      unassignOrderItemFromVehicle: jest.fn().mockImplementation(async (_org, _veh, _item, adapter) => {
+        await adapter("update", orgId)
+        return { id: "davoa_01", unassigned_at: "2026-12-04T12:00:00Z" }
+      }),
     }
     const req: any = {
       body: { organization_id: orgId, vehicle_id: vehicleId, order_item_id: orderItemId },
@@ -407,6 +418,97 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     await DELETE(req, res)
     expect(res.statusCode).toBe(200)
     expect(res.body.assignment.unassigned_at).toBeTruthy()
+  })
+
+  it("DELETE rejects caller lacking buyer.purchase permission (revoked or missing) with 403", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockRejectedValue(new Error("FORBIDDEN")),
+    })
+    const vehicleSvc = {
+      unassignOrderItemFromVehicle: jest.fn().mockImplementation(async (_org, _veh, _item, adapter) => {
+        await adapter("update", orgId)
+        return { id: "davoa_01" }
+      }),
+    }
+    const req: any = {
+      body: { organization_id: orgId, vehicle_id: vehicleId, order_item_id: orderItemId },
+      scope: { resolve: (name: string) => (name === DOGRUADRES_VEHICLE_MODULE ? vehicleSvc : null) },
+    }
+    const res = makeRes()
+    await DELETE(req, res)
+    expect(res.statusCode).toBe(403)
+  })
+
+  it("GET with include_available=true paginates beyond 50 order groups", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_01",
+        actor_type: "member",
+        actor_id: "mem_01",
+        organizations: [{ id: orgId, role: "member" }],
+      }),
+      personalBuyerOrganization: jest.fn().mockResolvedValue({ person_id: "daprs_01", organization_id: orgId }),
+      personalActorBinding: jest.fn().mockResolvedValue({ person_id: "daprs_01", actor_id: "cus_01", revoked_at: null }),
+      personalBuyerCartAttribution: jest.fn().mockImplementation(async (_tok, _org, cartId) => cartId === "cart_page2"),
+    })
+    const vehicleSvc = {
+      listVehicles: jest.fn().mockResolvedValue([{ id: vehicleId, organization_id: orgId, deleted_at: null }]),
+      listVehicleOrderAssignments: jest.fn().mockResolvedValue([]),
+    }
+    const page1 = Array.from({ length: 50 }, (_, i) => ({ id: `og_other_${i}`, cart_id: `cart_other_${i}`, customer_id: "cus_01" }))
+    const page2 = [{ id: "og_page2", cart_id: "cart_page2", customer_id: "cus_01" }]
+    const sellerSvc = {
+      listOrderGroups: jest.fn().mockImplementation(async (_filter, cfg) => (cfg?.skip === 50 ? page2 : page1)),
+    }
+    const cartSvc = {
+      listCarts: jest.fn().mockResolvedValue([{ id: "cart_page2", customer_id: "cus_01", completed_at: "2026-12-04T09:00:00Z" }]),
+    }
+    const querySvc = {
+      graph: jest.fn().mockImplementation(async ({ entity }: { entity: string }) => {
+        if (entity === "order_cart") return { data: [{ cart_id: "cart_page2", order_id: "order_page2" }] }
+        return {
+          data: [
+            {
+              id: "og_page2",
+              cart_id: "cart_page2",
+              customer_id: "cus_01",
+              orders: [
+                {
+                  id: "order_page2",
+                  display_id: 99,
+                  status: "completed",
+                  items: [{ id: "ordli_page2", title: "Sayfa 2 Parça", quantity: 4, unit_price: 200 }],
+                },
+              ],
+            },
+          ],
+        }
+      }),
+    }
+    const req: any = {
+      query: { organization: orgId, vehicle_id: vehicleId, include_available: "true" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
+          if (name === "seller") return sellerSvc
+          if (name === "cart") return cartSvc
+          if (name === "query") return querySvc
+          return null
+        },
+      },
+    }
+    const res = makeRes()
+    await GET(req, res)
+    expect(res.statusCode).toBe(200)
+    expect(sellerSvc.listOrderGroups).toHaveBeenCalledTimes(2)
+    expect(res.body.available_items).toHaveLength(1)
+    expect(res.body.available_items[0].order_item_id).toBe("ordli_page2")
   })
 })
 

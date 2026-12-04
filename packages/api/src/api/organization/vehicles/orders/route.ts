@@ -56,6 +56,15 @@ function buildPolicyAAdapter(
     if (!["owner", "admin", "member"].includes(activeOrg.role)) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
+    let buyer: Awaited<ReturnType<typeof accessSvc.personalBuyerOrganization>>
+    try {
+      buyer = await accessSvc.personalBuyerOrganization(token, orgId)
+    } catch {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
+    if (!buyer || buyer.organization_id !== orgId || buyer.person_id !== orgDecision.person_id) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
     return {
       organizationId: activeOrg.id,
       personId: orgDecision.person_id,
@@ -298,8 +307,11 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
           listCarts(filter: { id: string; customer_id: string }): Promise<Array<{ id: string; completed_at?: string | Date | null }>>
         }>("cart")
         const query = req.scope.resolve<{ graph(input: object): Promise<{ data: any[] }> }>("query")
-        const groups = await sellerSvc.listOrderGroups({ customer_id: customerId }, { take: 50 })
-        for (const g of groups) {
+        const pageSize = 50
+        for (let skip = 0; skip < 5000; skip += pageSize) {
+          const groups = await sellerSvc.listOrderGroups({ customer_id: customerId }, { take: pageSize, skip })
+          if (!Array.isArray(groups) || groups.length === 0) break
+          for (const g of groups) {
           if (!g?.id || !g.cart_id) continue
           if ((await svc.personalBuyerCartAttribution(token, activeOrg.id, g.cart_id, customerId)) !== true) continue
           const cartRows = await carts.listCarts({ id: g.cart_id, customer_id: customerId })
@@ -332,6 +344,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
               }
             }
           }
+          }
+          if (groups.length < pageSize) break
         }
       }
     } catch {
