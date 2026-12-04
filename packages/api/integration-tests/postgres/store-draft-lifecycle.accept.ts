@@ -904,8 +904,17 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   // authorized GET. Its terminated Seller must disappear from the
   // pending-review UI; there must be no retry of the write.
   await reviewer.openWorkspace("/platform")
+  const readbackStart=reviewer.http.length
   await reviewer.click("#store-approval-refresh")
-  await reviewer.wait("!document.getElementById('store-approval-list').textContent.includes("+JSON.stringify(seller.id)+")")
+  // A concealed or failed list can be empty too. Require real completed
+  // authorized HTTPS GET and the successfully rendered current page.
+  await reviewer.wait("!!document.querySelector('#workspace:not([hidden]) #store-approval-panel:not([hidden])')?.getClientRects().length&&"+
+    "['Mağaza inceleme listesi (sayfa 1):','Bu sayfada bekleyen mağaza yok; önceki başvurulara bakın.','Bu sayfada onay bekleyen mağaza yok.'].includes(document.getElementById('store-approval-status').textContent)&&"+
+    "!document.getElementById('store-approval-list').textContent.includes("+JSON.stringify(seller.id)+")",
+    "B22 authorized Store rejection readback rendered")
+  const readback=reviewer.http.slice(readbackStart).filter(r=>r.method==="GET"&&r.path==="/platform/stores")
+  assert.ok(readback.some(r=>r.status===200&&r.tls&&reviewer.finishedRequests.has(r.requestId)&&
+    !reviewer.failedRequests.has(r.requestId)),"Fresh completed authorized Store GET200 over HTTPS required")
   assert.equal(reviewer.platformStoreDecisionPosts,decisionPostsBefore+3,
     "Readback across document navigation must not issue another platform Store decision")
   // P1 #323: a historical application must not confer live Seller status

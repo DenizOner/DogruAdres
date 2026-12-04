@@ -304,7 +304,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
       'Standart düzen yalnız bu şirkette kaydedildi.');
   };
   // Platform admin launcher: navigation only among server-verified platform functions
-  let platformLauncherData=null,platformLauncherRequest=0,platformLauncherBusy=false;
+  let platformLauncherData=null,platformLauncherRequest=0,platformLauncherBusy=false,platformLauncherPending=false;
   const platformLauncherTargets={
     'organization-review':{label:'İşletme başvuruları incelemesi',target:'organization-review-panel'},
     'organization-provision':{label:'Kuruluş oluşturma',target:'provision'},
@@ -321,7 +321,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
   };
   function clearPlatformLauncher(){
     if(typeof clearNameTransfer==='function')clearNameTransfer();
-    ++platformLauncherRequest;platformLauncherData=null;platformLauncherBusy=false;
+    ++platformLauncherRequest;platformLauncherData=null;platformLauncherBusy=false;platformLauncherPending=false;
     if(el('platform-launcher-panel'))el('platform-launcher-panel').hidden=true;
     if(el('platform-launcher-list'))el('platform-launcher-list').replaceChildren();
     if(el('platform-launcher-status'))el('platform-launcher-status').textContent='';
@@ -362,11 +362,12 @@ export const scriptLaunchers: string = `  let companyMove=null;
     }catch{}
   }
   async function loadPlatformLauncher(){
-    if(typeof viewEpoch!=='number'||typeof currentPersonId!=='string')return;
+    if(typeof viewEpoch!=='number'||typeof currentPersonId!=='string'||platformLauncherPending)return;
     const seq=++platformLauncherRequest,epoch=viewEpoch,person=currentPersonId;
     platformLauncherData=null;platformLauncherBusy=false;
     if(el('platform-launcher-panel'))el('platform-launcher-panel').hidden=true;
     if(el('platform-launcher-list'))el('platform-launcher-list').replaceChildren();
+    if(el('platform-launcher-reset'))el('platform-launcher-reset').disabled=true;
     if(!person||document.hidden)return;
     try{
       const data=await api('/platform/launcher');
@@ -386,27 +387,41 @@ export const scriptLaunchers: string = `  let companyMove=null;
   async function savePlatformLauncher(apps,collapsed,notice){
     const current=platformLauncherData;
     const epoch=viewEpoch,person=currentPersonId,seq=platformLauncherRequest;
-    if(!current||platformLauncherBusy||document.hidden||el('workspace').hidden)return;
-    platformLauncherBusy=true;
-    el('platform-launcher-reset').disabled=true;
+    if(!current||!person||platformLauncherBusy||platformLauncherPending||
+       document.hidden||el('workspace').hidden||el('platform-launcher-panel').hidden)return;
+    const ownsView=()=>seq===platformLauncherRequest&&epoch===viewEpoch&&
+      person===currentPersonId&&!document.hidden&&!el('workspace').hidden&&
+      !el('platform-launcher-panel').hidden;
+    platformLauncherBusy=true;platformLauncherPending=true;
+    el('platform-launcher-reset').disabled=true;renderPlatformLauncher();
+    let needsRead=false;
     try{
       const saved=await api('/platform/launcher',{method:'POST',body:JSON.stringify({
         app_ids:apps,collapsed_ids:collapsed,expected_version:current.version
       })});
-      if(seq!==platformLauncherRequest||epoch!==viewEpoch||person!==currentPersonId||
-         document.hidden||el('workspace').hidden)return;
-      if(!validPlatformLauncherResponse(saved))throw Error('Geçersiz kayıt yanıtı');
+      if(!ownsView())return;
+      if(!validPlatformLauncherResponse(saved)||saved.version!==current.version+1||
+         JSON.stringify(saved.app_ids)!==JSON.stringify(apps)||
+         saved.collapsed_ids.length!==collapsed.length||
+         !collapsed.every(id=>saved.collapsed_ids.includes(id))){
+        const error=Error('Geçersiz kayıt yanıtı');error.uncertain=true;throw error;
+      }
       platformLauncherData=saved;
       if(!saved.available_ids.includes('store-name-transfers')&&typeof clearNameTransfer==='function')clearNameTransfer();
       el('platform-launcher-status').textContent=notice;
     }catch(error){
-      if(seq!==platformLauncherRequest||epoch!==viewEpoch||person!==currentPersonId)return;
+      if(!ownsView())return;
+      if(error.httpStatus===401||error.httpStatus===403){
+        clearPlatformLauncher();status('Platform düzenine erişim yeniden doğrulanmalı.');return;
+      }
+      needsRead=error.uncertain===true||error.httpStatus===409;
       el('platform-launcher-status').textContent=error.uncertain
-        ?'Kayıt sonucu belirsiz. Yeniden göndermeden önce güncel düzeni okuyun.'
+        ?'Kayıt sonucu belirsiz. Yeniden göndermeden önce sayfayı yenileyip güncel düzeni okuyun.'
+        :error.httpStatus===409?'Düzen değişti. Yeniden kaydetmeden önce sayfayı yenileyin.'
         :'Düzen kaydedilemedi: '+error.message;
     }finally{
-      if(seq===platformLauncherRequest&&epoch===viewEpoch){
-        platformLauncherBusy=false;renderPlatformLauncher();
+      if(ownsView()){
+        platformLauncherPending=false;platformLauncherBusy=needsRead;renderPlatformLauncher();
       }
     }
   }
@@ -420,6 +435,8 @@ export const scriptLaunchers: string = `  let companyMove=null;
     list.replaceChildren();
     const data=platformLauncherData;
     if(!data)return;
+    const live=()=>platformLauncherData===data&&!platformLauncherBusy&&!!currentPersonId&&
+      !document.hidden&&!el('workspace').hidden&&!el('platform-launcher-panel').hidden;
     el('platform-launcher-reset').disabled=platformLauncherBusy;
     for(let idx=0;idx<data.app_ids.length;idx++){
       const id=data.app_ids[idx],meta=platformLauncherTargets[id];
@@ -440,6 +457,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
         control.disabled=platformLauncherBusy||idx+direction<0||
           idx+direction>=data.app_ids.length;
         control.onclick=()=>{
+          if(!live()||control.disabled)return;
           const next=data.app_ids.slice(),other=idx+direction;
           [next[idx],next[other]]=[next[other],next[idx]];
           void savePlatformLauncher(next,data.collapsed_ids,'Sıra platform yöneticisinde kaydedildi.');
@@ -457,6 +475,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
       toggle.setAttribute('aria-label',meta.label+' — '+toggle.textContent);
       toggle.disabled=platformLauncherBusy;
       toggle.onclick=()=>{
+         if(!live()||toggle.disabled)return;
         const next=hidden?data.collapsed_ids.filter(item=>item!==id):
           [...data.collapsed_ids,id];
         void savePlatformLauncher(data.app_ids,next,'Görünüm platform yöneticisinde kaydedildi.');
@@ -467,8 +486,9 @@ export const scriptLaunchers: string = `  let companyMove=null;
       link.textContent=meta.label+' bölümüne git';
       link.hidden=hidden;link.disabled=platformLauncherBusy;
       link.onclick=async()=>{
-        if(!currentPersonId||document.hidden||el('workspace').hidden||!platformLauncherData?.available_ids.includes(id))return;
+        if(!live()||link.disabled||link.hidden||!data.available_ids.includes(id))return;
         if(id==='store-name-transfers'&&!await openNameTransfer())return;
+        if(!live())return;
         if(meta.href){
           window.location.assign(meta.href);
           return;
@@ -488,14 +508,14 @@ export const scriptLaunchers: string = `  let companyMove=null;
       };
       card.append(link);
       card.ondragstart=event=>{
-        if(platformLauncherBusy||!event.dataTransfer){event.preventDefault();return}
+        if(!live()||!event.dataTransfer){event.preventDefault();return}
         event.dataTransfer.setData('text/plain',id);
         event.dataTransfer.effectAllowed='move';
       };
-      card.ondragover=event=>{if(!platformLauncherBusy)event.preventDefault()};
+      card.ondragover=event=>{if(live())event.preventDefault()};
       card.ondrop=event=>{
         event.preventDefault();
-        if(platformLauncherBusy||!event.dataTransfer)return;
+        if(!live()||!event.dataTransfer)return;
         const moving=event.dataTransfer.getData('text/plain');
         if(!data.app_ids.includes(moving)||moving===id)return;
         const next=data.app_ids.filter(item=>item!==moving);

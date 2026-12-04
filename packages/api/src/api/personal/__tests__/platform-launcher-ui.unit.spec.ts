@@ -1,5 +1,7 @@
 import { GET } from "../../platform/route"
 import { enabled } from "../security"
+import { scriptLaunchers } from "../console/scripts/launchers"
+import { runInNewContext } from "node:vm"
 
 jest.mock("../security", () => ({
   access: jest.fn(),
@@ -90,5 +92,71 @@ describe("Platform admin launcher frontdoor UI contract", () => {
     const res = response()
     await GET(htmlReq, res)
     expect(res.status).toHaveBeenCalledWith(503)
+  })
+})
+
+describe("Platform launcher write ownership and readback (VM client tests)",()=>{
+  const ids=["organization-review","store-approvals"]
+  const initial={available_ids:ids,app_ids:ids,collapsed_ids:[],version:3}
+  const saved={...initial,app_ids:[...ids].reverse(),collapsed_ids:[ids[0]],version:4}
+  function fixture(){
+    const reset={disabled:false},panel={hidden:true},workspace={hidden:false}
+    const notice={textContent:""},list={replaceChildren:jest.fn()},render=jest.fn()
+    const api=jest.fn().mockResolvedValueOnce(initial)
+    const ctx:any={viewEpoch:1,currentPersonId:"person_A",document:{hidden:false,getElementById:()=>null},
+      el:(id:string)=>({"platform-launcher-panel":panel,"platform-launcher-list":list,
+        "platform-launcher-reset":reset,"platform-launcher-status":notice,workspace} as Record<string,unknown>)[id],
+      api,status:jest.fn(),renderPlatformLauncher:render}
+    const start=scriptLaunchers.indexOf("  // Platform admin launcher:")
+    const end=scriptLaunchers.indexOf("  function renderPlatformLauncher(",start)
+    expect(start).toBeGreaterThanOrEqual(0);expect(end).toBeGreaterThan(start)
+    const client=runInNewContext(scriptLaunchers.slice(start,end)+
+      ";({load:loadPlatformLauncher,clear:clearPlatformLauncher,save:savePlatformLauncher,"+
+      "state:()=>({data:platformLauncherData,busy:platformLauncherBusy,pending:platformLauncherPending})})",ctx)
+    return {ctx,client,api,notice,reset,panel,render,write:()=>client.save(saved.app_ids,saved.collapsed_ids,"saved")}
+  }
+  it.each(["uncertain","conflict","version","order","collapse","malformed"])(
+    "%s blocks repeat POST until a valid fresh GET",async kind=>{
+      const f=fixture();await f.client.load()
+      if(kind==="uncertain"||kind==="conflict")f.api.mockRejectedValueOnce(Object.assign(Error("fault"),
+        kind==="uncertain"?{uncertain:true}:{httpStatus:409}))
+      else f.api.mockResolvedValueOnce(kind==="version"?{...saved,version:3}:kind==="order"?
+        {...saved,app_ids:ids}:kind==="collapse"?{...saved,collapsed_ids:[]}:null)
+      await f.write();expect(f.client.state().busy).toBe(true)
+      expect(f.client.state().data).toBe(initial);await f.write();expect(f.api).toHaveBeenCalledTimes(2)
+      f.api.mockRejectedValueOnce(Error("read failure"));await f.client.load()
+      expect(f.client.state().data).toBeNull();await f.write();expect(f.api).toHaveBeenCalledTimes(3)
+      f.api.mockResolvedValueOnce(saved);await f.client.load()
+      expect(f.client.state()).toEqual({data:saved,busy:false,pending:false})
+    })
+  it("exact acknowledgement updates the layout; concurrent read and write do not supersede pending POST",async()=>{
+    const f=fixture();await f.client.load()
+    let resolve!: (v:unknown)=>void
+    f.api.mockImplementationOnce(()=>new Promise(r=>{resolve=r}))
+    const pending=f.write();await f.client.load();await f.write()
+    expect(f.api).toHaveBeenCalledTimes(2);expect(f.reset.disabled).toBe(true)
+    resolve(saved);await pending
+    expect(f.client.state()).toEqual({data:saved,busy:false,pending:false})
+    expect(f.notice.textContent).toBe("saved")
+  })
+  it.each([401,403])("HTTP %i clears private launcher state",async code=>{
+    const f=fixture();await f.client.load()
+    f.api.mockRejectedValueOnce(Object.assign(Error("denied"),{httpStatus:code}))
+    await f.write();expect(f.client.state().data).toBeNull();expect(f.panel.hidden).toBe(true)
+    expect(f.reset.disabled).toBe(true)
+  })
+  it.each(["success","failure"])("old Person %s cannot repaint or unlock a new pending write",async outcome=>{
+    const f=fixture();await f.client.load()
+    let settle!: ()=>void
+    f.api.mockImplementationOnce(()=>new Promise((resolve,reject)=>{
+      settle=()=>outcome==="success"?resolve(saved):reject(Error("old failure"))
+    }))
+    const old=f.write();f.client.clear();f.ctx.viewEpoch++;f.ctx.currentPersonId="person_B"
+    f.api.mockResolvedValueOnce(initial);await f.client.load()
+    let resolve!: (v:unknown)=>void
+    f.api.mockImplementationOnce(()=>new Promise(r=>{resolve=r}))
+    const next=f.write();f.notice.textContent="new pending";settle();await old
+    expect(f.notice.textContent).toBe("new pending");expect(f.client.state().pending).toBe(true)
+    resolve(saved);await next;expect(f.client.state().busy).toBe(false)
   })
 })
