@@ -278,6 +278,7 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
          document.hidden||el('workspace').hidden)return;
       if(!validPlatformLauncherResponse(saved))throw Error('Geçersiz kayıt yanıtı');
       platformLauncherData=saved;
+      if(!saved.available_ids.includes('store-name-transfers')&&typeof clearNameTransfer==='function')clearNameTransfer();
       el('platform-launcher-status').textContent=notice;
     }catch(error){
       if(seq!==platformLauncherRequest||epoch!==viewEpoch||person!==currentPersonId)return;

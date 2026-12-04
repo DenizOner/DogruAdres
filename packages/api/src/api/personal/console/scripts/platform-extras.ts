@@ -1,12 +1,22 @@
 // Platform konsolu ek betikleri: platform-extras.ts
-export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=null;
+export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=null,sessionPolicyRead=0,sessionPolicyWrite=0,sessionPolicyBusy=false;
+  function clearPlatformSessionPolicy(){
+    ++sessionPolicyRead;++sessionPolicyWrite;platformSessionPolicyVersion=null;sessionPolicyBusy=false;
+    el('platform-session-policy-panel').hidden=true;
+    el('platform-session-policy-status').textContent='';
+    el('platform-session-policy-idle').value='';
+    el('platform-session-policy-save').disabled=true;
+  }
   async function refreshPlatformSessionPolicy(){
     const panel=el('platform-session-policy-panel'),statusEl=el('platform-session-policy-status');
     const input=el('platform-session-policy-idle'),saveBtn=el('platform-session-policy-save');
-    if(!panel||!statusEl||!input||!saveBtn)return;
+    if(!panel||!statusEl||!input||!saveBtn||!currentPersonId||document.hidden||el('workspace').hidden||sessionPolicyBusy)return;
+    const seq=++sessionPolicyRead,epoch=viewEpoch,person=currentPersonId;
+    const current=()=>seq===sessionPolicyRead&&epoch===viewEpoch&&person===currentPersonId&&!document.hidden&&!el('workspace').hidden;
     platformSessionPolicyVersion=null;saveBtn.disabled=true;
     try{
       const p=await api('/platform/session-policy');
+      if(!current())return;
       if(!p||!Number.isSafeInteger(p.version)||!Number.isSafeInteger(p.idle_timeout_seconds))throw Error('Geçersiz politika yanıtı');
       platformSessionPolicyVersion=p.version;
       input.value=String(p.idle_timeout_seconds);
@@ -14,7 +24,7 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
       panel.hidden=false;
       statusEl.textContent='Sürüm '+p.version+' — Boşta kalma: '+p.idle_timeout_seconds+' sn, Mutlak: '+p.absolute_lifetime_seconds+' sn, Yakın doğrulama: '+p.recent_auth_seconds+' sn.';
     }catch{
-      panel.hidden=true;statusEl.textContent='';
+      if(current())clearPlatformSessionPolicy();
     }
   }
   if(el('platform-session-policy-refresh')){
@@ -25,17 +35,23 @@ export const scriptPlatformExtras: string = `  let platformSessionPolicyVersion=
       e.preventDefault();
       const saveBtn=el('platform-session-policy-save'),statusEl=el('platform-session-policy-status');
       const idle=Number(el('platform-session-policy-idle')?.value);
-      if(platformSessionPolicyVersion===null||!Number.isSafeInteger(idle))return;
-      saveBtn.disabled=true;
+      if(platformSessionPolicyVersion===null||!Number.isSafeInteger(idle)||sessionPolicyBusy||!currentPersonId||document.hidden||el('workspace').hidden||el('platform-session-policy-panel').hidden)return;
+      const seq=++sessionPolicyWrite,epoch=viewEpoch,person=currentPersonId;
+      const current=()=>seq===sessionPolicyWrite&&epoch===viewEpoch&&person===currentPersonId&&!document.hidden&&!el('workspace').hidden;
+      sessionPolicyBusy=true;++sessionPolicyRead;saveBtn.disabled=true;
       try{
         const out=await api('/platform/session-policy',{method:'POST',body:JSON.stringify({
           idle_timeout_seconds:idle,expected_version:platformSessionPolicyVersion
         })});
-        platformSessionPolicyVersion=out.version ?? (platformSessionPolicyVersion+1);
+        if(!current())return;
+        if(!Number.isSafeInteger(out?.version))throw Object.assign(Error('Politika sonucu doğrulanamadı'),{uncertain:true});
+        platformSessionPolicyVersion=out.version;sessionPolicyBusy=false;
         statusEl.textContent='Oturum politikası güncellendi.';
         await refreshPlatformSessionPolicy();
       }catch(err){
-        statusEl.textContent=err?.message||'Oturum politikası güncellenemedi.';
+        if(!current())return;
+        if([401,403].includes(err.httpStatus)||err.uncertain){clearPlatformSessionPolicy();return;}
+        sessionPolicyBusy=false;statusEl.textContent=err?.message||'Oturum politikası güncellenemedi.';
         saveBtn.disabled=false;
       }
     };

@@ -70,6 +70,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;if(typeof clearMfaCodes==='function')clearMfaCodes();timelineCursor=null;timelineOrg='';
     if(typeof clearSmtp==='function')clearSmtp();
     if(typeof clearNameTransfer==='function')clearNameTransfer();
+    if(typeof clearPlatformSessionPolicy==='function')clearPlatformSessionPolicy();
     if(typeof clearPlatformStorePolicy==='function')clearPlatformStorePolicy();
     if(typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink(preserveUnopenedClosingLink);
     if(typeof clearInvitationForm==='function')clearInvitationForm();
@@ -135,6 +136,12 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       setHidden('platform-closing-email-link-panel',false);
     setHidden('login',true);setHidden('register-details',true);setHidden('session-lock',false);if(el('session-lock'))el('session-lock').disabled=false;setHidden('notification-bell',false);void notifications();setHidden('workspace',false);resetIdleTimer();status('Oturum açık');
     if(isPersRoute){
+      // A legacy personal URL must not retain or imply an Organization scope.
+      const personalQuery=new URLSearchParams(location.search);
+      if(personalQuery.has('organization')){
+        personalQuery.delete('organization');const qs=personalQuery.toString();
+        history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+location.hash);
+      }
       if(typeof refreshOrganizationDrafts==='function')void refreshOrganizationDrafts();
       if(typeof refreshPersonMobile==='function')void refreshPersonMobile();
       if(typeof refreshNotificationPreferences==='function')void refreshNotificationPreferences().then(ok=>{
