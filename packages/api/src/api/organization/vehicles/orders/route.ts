@@ -85,8 +85,14 @@ async function verifyCompletedOrderLineItem(
       unitPrice: string | null
     }
 > {
-  const buyer = await svc.personalBuyerOrganization(token, orgId)
-  const binding = await svc.personalActorBinding(token, "customer")
+  let buyer: Awaited<ReturnType<typeof svc.personalBuyerOrganization>>
+  let binding: Awaited<ReturnType<typeof svc.personalActorBinding>>
+  try {
+    buyer = await svc.personalBuyerOrganization(token, orgId)
+    binding = await svc.personalActorBinding(token, "customer")
+  } catch {
+    return { ok: false, status: 403, message: "Access denied" }
+  }
   const customerId = binding?.actor_id
   if (
     !buyer ||
@@ -113,7 +119,13 @@ async function verifyCompletedOrderLineItem(
   }
   const cartId = groupRows[0].cart_id
 
-  if ((await svc.personalBuyerCartAttribution(token, orgId, cartId, customerId)) !== true) {
+  let cartAttributed = false
+  try {
+    cartAttributed = (await svc.personalBuyerCartAttribution(token, orgId, cartId, customerId)) === true
+  } catch {
+    cartAttributed = false
+  }
+  if (!cartAttributed) {
     return { ok: false, status: 403, message: "Access denied" }
   }
 
@@ -211,7 +223,12 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   // Require current buyer.purchase authorization before exposing order history, prices, and notes
-  const buyer = await svc.personalBuyerOrganization(token, activeOrg.id)
+  let buyer: Awaited<ReturnType<typeof svc.personalBuyerOrganization>>
+  try {
+    buyer = await svc.personalBuyerOrganization(token, activeOrg.id)
+  } catch {
+    return res.status(403).json({ message: "Access denied" })
+  }
   if (!buyer || buyer.organization_id !== activeOrg.id) {
     return res.status(403).json({ message: "Access denied" })
   }

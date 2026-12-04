@@ -402,14 +402,14 @@ export default class VehicleModuleService extends VehicleBaseService {
   ) {
     if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
     const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
-    await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', [vehicleId, organizationId])
+    await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? FOR UPDATE', [vehicleId, organizationId])
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
       !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
-    const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
-    if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
+    const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { withDeleted: true, take: 2 }, sharedContext)
+    if (vehicles.length !== 1) throw new Error("VEHICLE_NOT_FOUND")
     const existing = await this.listVehicleOrderAssignments_(
       { organization_id: organizationId, vehicle_id: vehicleId, order_item_id: orderItemId, unassigned_at: null, deleted_at: null },
       sharedContext
