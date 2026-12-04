@@ -740,6 +740,9 @@ export default async function({container}:any){
     await browser.wait("document.getElementById('org-stores-status').textContent.includes('erişim izniniz yok')")
     assert.equal((await get(selected(organizations[0].id))).status,403)
     assert.equal((await q("select count(*)::int n from da_verified_actor_binding where person_id=$1",[A.person]))[0].n,0)
+    // #link-account lives on /personal; navigate back from /organization, link, then re-enter /organization.
+    await browser.eval("location.assign('/personal')")
+    await browser.wait("location.pathname==='/personal' && !document.getElementById('workspace').hidden && !!document.getElementById('link-account')")
     // Exercise supported real secondary password and native TOTP via UI.
     await browser.input("#link-account input[name=email]",memberEmail)
     await browser.input("#link-account input[name=password]",memberPassword)
@@ -754,6 +757,7 @@ export default async function({container}:any){
     await browser.wait("document.getElementById('status').textContent==='Hesap bağlantısı tamamlandı'")
     const verified=await q("select proof_reference from da_verified_actor_binding where person_id=$1 and actor_type='member' and revoked_at is null",[A.person])
     assert.equal(verified.length,1);assert.match(verified[0].proof_reference,/^dual-proof:/)
+    await browser.select(organizations[0].name,"owner")
     // The real Owner UI submits via native Mercur createSellerAccountWorkflow.
     // No extra Store-to-Organization approval or native dashboard login.
     await verifyStoreApplicationInitialReadRetry({
@@ -1363,11 +1367,11 @@ export default async function({container}:any){
     // The secure workspace conceals private Staff panels in background tabs.
     // Wait for its live, authorized re-render; if still hidden, navigate
     // afresh through the actual session and Store Staff HTTP checks.
-    if(!await reviewer.eval("!document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")){
+    if(!await reviewer.eval("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel')?.hidden")){
       await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible'")
-    await reviewer.send("Page.reload",{ignoreCache:true})
-      await reviewer.wait("document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
+      await reviewer.wait("document.visibilityState==='visible'")
+      await reviewer.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+      await reviewer.wait("location.pathname==='/platform' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
     }
     await reviewer.click("#store-approval-refresh")
     await reviewer.wait("document.getElementById('store-approval-list').textContent.includes('inceleme bekletiliyor')")

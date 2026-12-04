@@ -26,8 +26,8 @@ export class Migration20261204000001 extends Migration {
   }
 
   override async down(): Promise<void> {
-    this.addSql(`ALTER TABLE "da_vehicle_audit_event" DROP CONSTRAINT IF EXISTS "da_vehicle_audit_event_action_check";`)
-    this.addSql(`ALTER TABLE "da_vehicle_audit_event" ADD CONSTRAINT "da_vehicle_audit_event_action_check" CHECK ("action" in ('vehicle.created','vehicle.updated','vehicle.deleted'));`)
-    this.addSql(`DROP TABLE IF EXISTS "da_vehicle_contact_link";`)
+    throw new Error(
+      "Migration20261204000001 down() requires an approved audit-preservation operation plan; existing vehicle.contact_linked/vehicle.contact_unlinked rows cannot be narrowed safely."
+    )
   }
 }

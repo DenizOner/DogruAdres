@@ -129,7 +129,7 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
   // can expire on navigation. Retain separate Chrome console leak checks.
   assert.equal(guard.secret,secret)
   const assertPrivateResponses=()=>guard.assertNoLeaks()
-  const path="/personal"
+  const path="/platform"
   const evidence=process.env.B06_EVIDENCE_DIR!
   assert.equal(evidence,join(process.env.RUNNER_TEMP!,"b22-admin-smtp-evidence"))
   mkdirSync(evidence,{recursive:true})
@@ -142,14 +142,14 @@ export async function verifyAdminSmtp(browser:B06Chrome, denied:B06Chrome, conta
     assertPrivateResponses()
     b.phase='native-admin-smtp-navigation'
     await b.send("Page.navigate",{url:b.origin+path})
-    try {await b.wait("location.pathname==='/personal' && !!document.querySelector('#workspace:not([hidden])') && document.body.textContent.includes('Platform SMTP ve Bildirim Ayarları')")}
+    try {await b.wait("location.pathname==='/platform' && !!document.querySelector('#workspace:not([hidden])') && document.body.textContent.includes('Platform SMTP ve Bildirim Ayarları')")}
     catch(error){
       // Before any SMTP secret input: bounded diagnostics of this one native
       // navigation. No cookies, headers, HTML source or input values retained.
       await b.screenshot(join(evidence,"native-navigation-failed.png"))
       writeFileSync(join(evidence,"native-navigation-failed.json"),JSON.stringify({
         source:process.env.GITHUB_SHA,
-        document:await b.eval("({onExpectedPath:location.pathname==='/personal',headingPresent:document.body.textContent.includes('Platform SMTP ve Bildirim Ayarları')})"),
+        document:await b.eval("({onExpectedPath:location.pathname==='/platform',headingPresent:document.body.textContent.includes('Platform SMTP ve Bildirim Ayarları')})"),
         errors:b.runtimeErrors,
         http:b.http.filter(r=>r.phase===b.phase).map(({method,path,status})=>({method,path,status})),
       },null,2))
