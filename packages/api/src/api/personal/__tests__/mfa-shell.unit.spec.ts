@@ -125,7 +125,7 @@ describe('split workspace shell startup (script regression only)',()=>{
       elements:new Proxy({namedItem:field},{get:(target:any,key:string)=>key in target?target[key]:field(key)}),
       setAttribute(){},removeAttribute(){},getAttribute(){return null},focus(){},
       replaceChildren(){this.children=[];this.textContent=''},append(...items:any[]){this.children.push(...items)},
-      prepend(...items:any[]){this.children.unshift(...items)},reset(){},
+      prepend(...items:any[]){this.children.unshift(...items)},reset(){for(const f of fields.values()){f.value='';f.checked=false;}},
       querySelectorAll(){return []},querySelector(){return button},
     }
   }
@@ -171,6 +171,21 @@ describe('split workspace shell startup (script regression only)',()=>{
         expect(el('company-vehicles-panel')?.hidden).toBe(true)
       }
       expect(el('workspace')?.hidden).toBe(true)
+      if(item.path==='/platform'){
+        runInContext("currentPersonId='synthetic';csrf='synthetic';smtpSettings={version:1};platformClosingRows=[{seller_id:'synthetic-private'}];platformStorePolicy={organization_id:'synthetic-private'};el('workspace').hidden=false;el('smtp-platform').hidden=false;el('smtp-form').elements.password.value='synthetic-private';el('smtp-test-form').elements.target_recipient.value='synthetic-private'",context)
+        await runInContext('load()',context)
+        expect(runInContext("smtpSettings===null&&platformClosingRows.length===0&&platformStorePolicy===null&&csrf===''",context)).toBe(true)
+        expect((el('smtp-form') as any).elements.password.value).toBe('')
+        expect((el('smtp-test-form') as any).elements.target_recipient.value).toBe('')
+        expect(el('smtp-platform')?.hidden).toBe(true)
+        expect(el('workspace')?.hidden).toBe(true)
+        runInContext("currentPersonId='synthetic';csrf='synthetic';smtpSettings={version:1};el('workspace').hidden=false;el('smtp-platform').hidden=false;el('smtp-form').elements.password.value='synthetic-private';el('smtp-test-form').elements.target_recipient.value='synthetic-private'",context)
+        await runInContext('refreshSmtp()',context)
+        expect(runInContext('smtpSettings===null',context)).toBe(true)
+        expect((el('smtp-form') as any).elements.password.value).toBe('')
+        expect((el('smtp-test-form') as any).elements.target_recipient.value).toBe('')
+        expect(el('smtp-platform')?.hidden).toBe(true)
+      }
     })
   }
 })

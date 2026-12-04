@@ -65,8 +65,10 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   function setHidden(id,v){const n=el(id);if(n)n.hidden=v;}
   function setText(id,v){const n=el(id);if(n)n.textContent=v;}
   function concealPrivateView(preserveUnopenedClosingLink=false){
+    setHidden('workspace',true);clearIdleTimer();
     clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();setHidden('company-vehicles-panel',true);
     viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;if(typeof clearMfaCodes==='function')clearMfaCodes();timelineCursor=null;timelineOrg='';
+    if(typeof clearSmtp==='function')clearSmtp();
     if(typeof clearPlatformStorePolicy==='function')clearPlatformStorePolicy();
     if(typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink(preserveUnopenedClosingLink);
     if(typeof clearInvitationForm==='function')clearInvitationForm();
@@ -156,12 +158,31 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       if(typeof refreshStoreRenameReviews==='function')void refreshStoreRenameReviews();
       if(typeof refreshOrganizationReviews==='function')void refreshOrganizationReviews();
       if(typeof loadPlatformLauncher==='function')void loadPlatformLauncher();
-    }}catch{if(epoch!==viewEpoch)return;clearIdleTimer();if(currentPersonId&&typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink();clearNotifications();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();setHidden('company-vehicles-panel',true);if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();organizationRequest++;csrf='';currentOrg='';currentPersonId='';setHidden('login',false);setHidden('register-details',false);if(el('register-details')&&(new URLSearchParams(location.search).get('action')==='register'||location.hash==='#register-details'||location.hash==='#register')){el('register-details').open=true;}setHidden('session-lock',true);setHidden('workspace',true);setHidden('mfa-enrollment',true);setText('mfa-enroll-secret','');if(el('mfa-seed'))el('mfa-seed').value='';setHidden('mfa-seed-region',true);mfaState=null;if(typeof clearMfaCodes==='function')clearMfaCodes();setHidden('mfa-management',true);setHidden('mfa-person',true);setHidden('mfa-platform',true);setHidden('smtp-platform',true);smtpSettings=null;setHidden('invite-member',true);if(typeof clearInvitationForm==='function')clearInvitationForm();if(typeof clearPersonMobile==='function')clearPersonMobile();if(typeof clearNotificationPreferences==='function')clearNotificationPreferences();if(typeof clearOrganizationDrafts==='function')clearOrganizationDrafts();if(typeof clearPendingInvitations==='function')clearPendingInvitations();setText('invite-result','');
-    if(typeof location.assign==='function'){try{const lr=await fetch('/personal/lock',{credentials:'same-origin'});if(lr.ok){const ld=await lr.json();if(ld&&ld.locked){location.assign('/lock-screen?return_to='+encodeURIComponent(currentReturnPath()));return;}}}catch{}}
-    const inviteToken=invitationToken;
-    if(inviteToken){setHidden('invitation-section',false);setHidden('invitation-card',true);setHidden('invitation-mismatch-banner',false);setText('invitation-mismatch-text','Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.');}
-    else{setHidden('invitation-section',true);}
-    if(typeof clearMemberships==='function')clearMemberships();if(typeof clearOrganizationStores==='function')clearOrganizationStores();if(typeof clearStoreApprovals==='function')clearStoreApprovals();if(typeof clearPlatformClosingReviews==='function')clearPlatformClosingReviews();if(typeof clearStoreRenameReviews==='function')clearStoreRenameReviews();for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings']){const n=el(id);if(n)n.replaceChildren();}status('Giriş gerekli')}}
+    }}catch{
+      if(epoch!==viewEpoch)return;
+      // Preserve only a never-opened notice while anonymous; clear authenticated
+      // private state before any further lock-status network request.
+      concealPrivateView(!currentPersonId);
+      const failureEpoch=viewEpoch;
+      setHidden('login',false);setHidden('register-details',false);
+      if(el('register-details')&&(new URLSearchParams(location.search).get('action')==='register'||location.hash==='#register-details'||location.hash==='#register'))el('register-details').open=true;
+      setHidden('mfa-seed-region',true);setHidden('mfa-management',true);setHidden('mfa-person',true);setHidden('mfa-platform',true);
+      if(typeof location.assign==='function'){
+        try{
+          const lr=await fetch('/personal/lock',{credentials:'same-origin'});
+          if(lr.ok){
+            const ld=await lr.json();
+            if(failureEpoch!==viewEpoch)return;
+            if(ld&&ld.locked){location.assign('/lock-screen?return_to='+encodeURIComponent(currentReturnPath()));return;}
+          }
+        }catch{}
+      }
+      if(failureEpoch!==viewEpoch)return;
+      if(invitationToken){setHidden('invitation-section',false);setHidden('invitation-card',true);setHidden('invitation-mismatch-banner',false);setText('invitation-mismatch-text','Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.');}
+      else setHidden('invitation-section',true);
+      status('Giriş gerekli');
+    }
+  }
   async function updateMfaForm(form,body){
     const button=form.querySelector('button');button.disabled=true;
     let uncertain=false;

@@ -1,7 +1,21 @@
 // Kişisel konsol istemci betiği alt modülü: platform/part-1.ts
-export const scriptPlatformPart1: string = `  async function refreshSmtp(){
+export const scriptPlatformPart1: string = `  let smtpRead=0,smtpWrite=0,smtpBusy=false;
+  function clearSmtp(){
+    ++smtpRead;++smtpWrite;smtpBusy=false;smtpSettings=null;
+    el('smtp-platform').hidden=true;
+    for(const id of ['smtp-form','smtp-test-form']){
+      const form=el(id);form.reset();
+      const b=form.querySelector('button');if(b)b.disabled=false;
+    }
+    el('smtp-form').elements.password.value='';
+    el('smtp-status').textContent='';el('smtp-test-result').textContent='';
+  }
+  async function refreshSmtp(){
+    const request=++smtpRead,epoch=viewEpoch,person=currentPersonId;
+    const current=()=>request===smtpRead&&epoch===viewEpoch&&person===currentPersonId&&!document.hidden&&!el('workspace').hidden;
     try{
       const data=await api('/platform/smtp');
+      if(!current())return;
       if(data&&data.can_manage&&data.settings){
         smtpSettings=data.settings;
         el('smtp-platform').hidden=false;
@@ -16,14 +30,18 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
         form.elements.from_email.value=smtpSettings.from_email||'';
         form.elements.from_name.value=smtpSettings.from_name||'';
       }else{
-        smtpSettings=null;el('smtp-platform').hidden=true;
+        clearSmtp();
       }
     }catch{
-      smtpSettings=null;el('smtp-platform').hidden=true;
+      if(current())clearSmtp();
     }
   }
   el('smtp-form').onsubmit=async e=>{
-    e.preventDefault();if(!smtpSettings)return;
+    e.preventDefault();
+    if(!currentPersonId||document.hidden||el('workspace').hidden||el('smtp-platform').hidden||!smtpSettings||smtpBusy)return;
+    const seq=++smtpWrite,epoch=viewEpoch,person=currentPersonId;
+    const current=()=>seq===smtpWrite&&epoch===viewEpoch&&person===currentPersonId&&!document.hidden&&!el('workspace').hidden&&!el('smtp-platform').hidden;
+    smtpBusy=true;
     const b=e.target.querySelector('button');b.disabled=true;
     try{
       const fd=new FormData(e.target);
@@ -41,15 +59,20 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
       const pw=fd.get('password');
       if(pw)payload.password=pw;
       const res=await api('/platform/smtp',{method:'POST',body:JSON.stringify(payload)});
+      if(!current())return;
       if(res.settings){
         smtpSettings=res.settings;
         await refreshSmtp();
-        status('SMTP ayarları kaydedildi (Sürüm: '+res.settings.version+')');
+        if(current())status('SMTP ayarları kaydedildi (Sürüm: '+res.settings.version+')');
       }
-    }catch(err){status(err.message)}finally{b.disabled=false}
+    }catch(err){if(current()){if([401,403].includes(err.httpStatus))clearSmtp();else status(err.message)}}finally{if(current()){smtpBusy=false;b.disabled=false;}}
   };
   el('smtp-test-form').onsubmit=async e=>{
     e.preventDefault();
+    if(!currentPersonId||document.hidden||el('workspace').hidden||el('smtp-platform').hidden||!smtpSettings||smtpBusy)return;
+    const seq=++smtpWrite,epoch=viewEpoch,person=currentPersonId;
+    const current=()=>seq===smtpWrite&&epoch===viewEpoch&&person===currentPersonId&&!document.hidden&&!el('workspace').hidden&&!el('smtp-platform').hidden;
+    smtpBusy=true;
     const b=e.target.querySelector('button');b.disabled=true;
     el('smtp-test-result').textContent='Test e-postası gönderiliyor...';
     try{
@@ -75,6 +98,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
           candidate_settings:candidate,
         }),
       });
+      if(!current())return;
       if(res.ok){
         el('smtp-test-result').textContent='SMTP sunucusu e-postayı gönderim için kabul etti. Teslimatı alıcının gelen kutusundan kontrol edin.';
         status('Test e-postası başarıyla kabul edildi');
@@ -83,10 +107,12 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
         status('Test e-postası gönderilemedi');
       }
     }catch(err){
+      if(!current())return;
+      if([401,403].includes(err.httpStatus)){clearSmtp();return;}
       el('smtp-test-result').textContent='Test hatası: '+err.message;
       status('Test hatası: '+err.message);
     }finally{
-      b.disabled=false;
+      if(current()){smtpBusy=false;b.disabled=false;}
     }
   };
 
