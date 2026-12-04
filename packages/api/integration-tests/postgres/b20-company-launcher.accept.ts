@@ -55,7 +55,9 @@ export async function verifyB20CompanyLauncher(input:{
     [ownerPersonId,otherPersonId,organizationId,secondOrg.id])
   assert.equal(before.length,0,
     "Task acceptance must never overwrite an existing company preference")
-  const defaults=["organization","store-applications","memberships"]
+  const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
+  const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
+  const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
   try{
     const xGamma=await get(owner,organizationId)
     const xSecond=await get(owner,secondOrg.id)
@@ -73,7 +75,7 @@ export async function verifyB20CompanyLauncher(input:{
     assert.equal((await get(owner,"daorg_UNAUTHORIZED_NOT_REAL")).status,403,
       "A fabricated or foreign Organization cannot expose a company launcher")
     assert.equal((await post(owner,{
-      organization:organizationId,app_ids:["organization","store-applications","memberships"],
+      organization:organizationId,app_ids:defaults,
       collapsed_ids:[],expected_version:0,person_id:otherPersonId
     })).status,400,"Never accept a forged Person selector")
     assert.equal((await post(owner,{
@@ -210,13 +212,13 @@ export async function verifyB20CompanyLauncher(input:{
     assert.equal(await owner.eval("new URLSearchParams(location.search).get('organization')"),organizationId)
     assert.equal(await owner.eval("!!document.getElementById('personal-entry')"),false)
     await owner.wait("!document.getElementById('company-launcher-panel').hidden && "+
-      "document.querySelectorAll('#company-launcher-list > li').length===3")
+      "document.querySelectorAll('#company-launcher-list > li').length===8")
     const accessible=await owner.eval("(()=>{const list=document.getElementById('company-launcher-list');"+
       "const p=document.getElementById('company-launcher-status');"+
       "return {list:!!list,role:p.getAttribute('role'),"+
       "controls:Array.from(list.querySelectorAll('button')).filter(b=>"+
       "b.textContent==='Yukarı'||b.textContent==='Aşağı').length}})()")
-    assert.deepEqual(accessible,{list:true,role:"status",controls:6})
+    assert.deepEqual(accessible,{list:true,role:"status",controls:16})
     await tabTo("#company-launcher-list > li:nth-child(3) button[data-company-action='up']")
     await key("Enter","Enter",13)
     await until(async()=> {
@@ -225,7 +227,7 @@ export async function verifyB20CompanyLauncher(input:{
     },15000,"Real Chrome B20 keyboard reorder persisted")
     const ordered=await get(owner,organizationId)
     assert.deepEqual(ordered.body.app_ids,
-      ["organization","memberships","store-applications"])
+      reordered)
     await owner.wait("document.activeElement?.closest('#company-launcher-list > li')?."+
       "dataset.companyApp==='memberships' && document.activeElement?."+
       "dataset.companyAction==='up' && !document.activeElement?.disabled")
@@ -270,13 +272,13 @@ export async function verifyB20CompanyLauncher(input:{
     })).status,409,"Stale update cannot overwrite newer version")
     const savedOther=await post(owner,{
       organization:secondOrg.id,
-      app_ids:["memberships","organization","store-applications"],
+      app_ids:otherOrder,
       collapsed_ids:["organization"],expected_version:0
     })
     assert.equal(savedOther.status,200)
     assert.equal(savedOther.body.version,1)
     assert.deepEqual((await get(owner,organizationId)).body.app_ids,
-      ["organization","memberships","store-applications"],
+      reordered,
       "Changing Organization B must never overwrite Person X/Organization A")
     assert.equal((await get(other,organizationId)).body.version,0,
       "Person Y's preference for Organization A must be independent")
@@ -287,21 +289,26 @@ export async function verifyB20CompanyLauncher(input:{
       [ownerPersonId,organizationId,secondOrg.id])
     assert.equal(stored.length,2,"Person X has exactly two separate DB preferences")
     assert.deepEqual(stored.map(x=>Number(x.version)).sort(),[1,4])
+    for(const row of stored){
+      const gamma=row.organization_id===organizationId
+      assert.deepEqual(typeof row.app_ids==="string"?JSON.parse(row.app_ids):row.app_ids,gamma?reordered:otherOrder)
+      assert.deepEqual(typeof row.collapsed_ids==="string"?JSON.parse(row.collapsed_ids):row.collapsed_ids,gamma?["memberships"]:["organization"])
+    }
     assert.equal((await q(
       "select count(*)::int n from da_company_launcher_preference "+
       "where person_id=$1 and organization_id=$2",
       [otherPersonId,organizationId]))[0].n,0,
       "Another Person's read never creates a preference row")
     await owner.select(secondOrg.name,"owner")
-    await owner.wait("!document.getElementById('company-launcher-panel').hidden")
+    await owner.wait("new URLSearchParams(location.search).get('organization')==="+JSON.stringify(secondOrg.id)+" && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li')?.dataset.companyApp==='memberships'")
     await owner.select(organizationName,"owner")
-    await owner.wait("!document.getElementById('company-launcher-panel').hidden")
+    await owner.wait("new URLSearchParams(location.search).get('organization')==="+JSON.stringify(organizationId)+" && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li:nth-child(2)')?.dataset.companyApp==='memberships'")
     const restored=await owner.eval("({names:Array.from(document.querySelectorAll("+
       "'#company-launcher-list li strong')).map(x=>x.textContent),"+
       "folded:document.querySelector('#company-launcher-list li:nth-child(2) "+
       "button[aria-expanded]')?.getAttribute('aria-expanded')})")
     assert.deepEqual(restored,{
-      names:["Kuruluş bilgileri","Üyelik yönetimi","Mağaza başvuruları"],
+      names:["Kuruluş bilgileri","Üyelik yönetimi","Kurumsal araçlar","Mağaza başvuruları","Mağazalar","Ürün taslakları","Satın alma","Denetim zaman çizelgesi"],
       folded:"false"
     },"A→B→A restores only the original company's saved visible order/collapse")
     assert.deepEqual(await q(

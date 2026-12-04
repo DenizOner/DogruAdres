@@ -1,4 +1,6 @@
 import { GET, POST } from "../../platform/route"
+// Exercise the launcher route schema in the existing Foundation selection.
+import "./platform-launcher.unit.spec"
 import { access, csrf, enabled, sessionToken } from "../security"
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 

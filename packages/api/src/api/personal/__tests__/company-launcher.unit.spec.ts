@@ -1,6 +1,6 @@
 import { GET, POST } from "../../organization/launcher/route"
 import { access, csrf, enabled, sessionToken } from "../security"
-import { CompanyLauncherConflict, CompanyLauncherInvalid } from "../../../modules/dogruadres-access/company-launcher"
+import { CompanyLauncherConflict, CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject, companyLauncherValidate } from "../../../modules/dogruadres-access/company-launcher"
 
 jest.mock("../security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),
@@ -12,8 +12,8 @@ describe("B20 company launcher current Person x Organization HTTP contract", () 
     personalSaveCompanyLauncher: jest.fn(),
   }
   const org = "daorg_TEST_A"
-  const entry = { organization_id: org, app_ids: ["organization","store-applications","memberships"],
-    available_ids: ["organization","store-applications","memberships"], collapsed_ids: [], version: 1 }
+  const ownerApps=companyLauncherAvailable("owner")
+  const entry = { organization_id: org, ...companyLauncherProject({app_ids:ownerApps,collapsed_ids:[],version:1},ownerApps) }
   const request = (query: unknown = {organization:org},body: unknown = {}) => ({
     query,body,headers:{},scope:{resolve:jest.fn()},
   }) as any
@@ -98,6 +98,25 @@ describe("B20 company launcher current Person x Organization HTTP contract", () 
     await POST(request({},data),res)
     expect(res.status).toHaveBeenCalledWith(400)
     expect(res.json).toHaveBeenCalledWith({message:"Invalid preference"})
+  })
+
+  it.each([["owner",8],["member",6]] as const)("round trips real %s projection and live-role validator (%i apps)",async(role,count)=>{
+    const allowed=companyLauncherAvailable(role)
+    expect(allowed).toHaveLength(count)
+    service.personalCompanyLauncher.mockResolvedValue({organization_id:org,...companyLauncherProject(null,allowed)})
+    service.personalSaveCompanyLauncher.mockImplementation(async(_token,data)=>{
+      const checked=companyLauncherValidate(data.app_ids,data.collapsed_ids,data.expected_version,allowed)
+      return {organization_id:org,...companyLauncherProject({...checked,version:1},allowed)}
+    })
+    const read=response();await GET(request(),read)
+    const projected=read.json.mock.calls[0][0]
+    const data={organization:org,app_ids:[...projected.app_ids].reverse(),collapsed_ids:[projected.app_ids[0]],expected_version:projected.version}
+    const saved=response();await POST(request({},data),saved)
+    expect(saved.status).toHaveBeenCalledWith(200)
+    expect(saved.json).toHaveBeenCalledWith({organization_id:org,app_ids:data.app_ids,collapsed_ids:data.collapsed_ids,available_ids:allowed,version:1})
+    const denied=response();await POST(request({}, {...data,app_ids:role==="member"?ownerApps:data.app_ids.slice(1)}),denied)
+    expect(denied.status).toHaveBeenCalledWith(400)
+    expect(denied.json).toHaveBeenCalledWith({message:"Invalid preference"})
   })
 
   it("unavailable service never claims a successful save",async()=>{

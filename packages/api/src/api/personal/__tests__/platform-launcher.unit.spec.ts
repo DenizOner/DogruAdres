@@ -3,6 +3,9 @@ import { GET, POST } from "../../platform/launcher/route"
 import {
   PlatformLauncherConflict,
   PlatformLauncherInvalid,
+  platformLauncherAvailable,
+  platformLauncherProject,
+  platformLauncherValidate,
 } from "../../../modules/dogruadres-access/platform-launcher"
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
 
@@ -95,6 +98,28 @@ describe("GET & POST /personal/platform/launcher route contract", () => {
       expect(service.personalSavePlatformLauncher).toHaveBeenCalledWith("t".repeat(43), validBody)
       expect(res.status).toHaveBeenCalledWith(200)
       expect(res.json).toHaveBeenCalledWith({ ...entry, version: 2 })
+    })
+
+    it.each([
+      [["organization.review","organization.provision","store.approve","store.closing.manage","store.closing.review","security.mfa.manage","platform.smtp.manage","store.application.policy.manage","catalog.merge"],12],
+      [["organization.review"],1],
+    ] as const)("round trips real task projection and live-grant validator",async(tasks,count)=>{
+      const allowed=platformLauncherAvailable(tasks)
+      expect(allowed).toHaveLength(count)
+      service.personalPlatformLauncher.mockResolvedValue(platformLauncherProject(null,allowed))
+      service.personalSavePlatformLauncher.mockImplementation(async(_token,data)=>{
+        const checked=platformLauncherValidate(data.app_ids,data.collapsed_ids,data.expected_version,allowed)
+        return platformLauncherProject({...checked,version:1},allowed)
+      })
+      const read=response();await GET(request(),read)
+      const projected=read.json.mock.calls[0][0]
+      const data={app_ids:[...projected.app_ids].reverse(),collapsed_ids:[projected.app_ids[0]],expected_version:projected.version}
+      const saved=response();await POST(request({},data),saved)
+      expect(saved.status).toHaveBeenCalledWith(200)
+      expect(saved.json).toHaveBeenCalledWith({app_ids:data.app_ids,collapsed_ids:data.collapsed_ids,available_ids:allowed,version:1})
+      const denied=response();await POST(request({}, {...data,app_ids:count===1?["organization-review","platform-smtp"]:data.app_ids.slice(1)}),denied)
+      expect(denied.status).toHaveBeenCalledWith(400)
+      expect(denied.json).toHaveBeenCalledWith({message:"Invalid preference"})
     })
 
     it("rejects request when CSRF check fails or seller context provided", async () => {
