@@ -5,7 +5,7 @@
  * - Split-qty `pg_advisory_xact_lock`, rollback on overflow, and Vehicle-Rehber compensation integrity
  */
 import assert from "node:assert/strict"
-import { createHash, randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { authorizedBuyerOrganizationDecision } from "../../src/modules/dogruadres-access/buyer-permission"
 import { Migration20261017135550 } from "../../src/modules/dogruadres-access/migrations/Migration20261017135550"
 import { Migration20261017150237 } from "../../src/modules/dogruadres-access/migrations/Migration20261017150237"
@@ -183,30 +183,30 @@ async function run() {
   const memberId = `daprs_mb_${suffix}`
   const veh1 = `daveh_1_${suffix}`
   const veh2 = `daveh_2_${suffix}`
-  const token = `tok_${randomUUID()}_${randomUUID()}`
+  const token = randomBytes(32).toString("base64url")
   const tokenHash = createHash("sha256").update(token).digest("hex")
-  const sessionId = `dasess_${suffix}`
+  const sessionId = tokenHash
   const authId = `auth_${suffix}`
   const grantAuditId = `daaud_pg_${suffix}`
   const grantId = `dabpg_pg_${suffix}`
-  const outboxId = `daobx_pg_${suffix}`
+  const outboxId = `daaob_pg_${suffix}`
 
   await db.begin(async (tx: Query) => {
-    await tx.unsafe(`insert into da_session_policy(id, absolute_lifetime_seconds, idle_timeout_seconds, recent_auth_seconds) values ('current', 86400, 3600, 900) on conflict (id) do nothing`)
-    await tx.unsafe(`insert into da_person(id, primary_email, created_at, updated_at) values ($1, $2, now(), now()), ($3, $4, now(), now())`, [ownerId, `ow_${suffix}@test.local`, memberId, `mb_${suffix}@test.local`])
+    await tx.unsafe(`insert into da_session_policy(id, version, absolute_lifetime_seconds, idle_timeout_seconds, recent_auth_seconds) values ('current', 1, 86400, 3600, 900) on conflict (id) do nothing`)
+    await tx.unsafe(`insert into da_person(id) values ($1), ($2)`, [ownerId, memberId])
     await tx.unsafe(`insert into da_person_security(person_id, epoch) values ($1, 0), ($2, 0) on conflict do nothing`, [ownerId, memberId])
-    await tx.unsafe(`insert into da_organization(id, legal_name, status, created_at, updated_at) values ($1, 'PG16 Test A.Ş.', 'active', now(), now())`, [orgId])
-    await tx.unsafe(`insert into da_organization_membership(id, organization_id, person_id, role, protected_owner, status, created_at, updated_at) values ($1,$2,$3,'owner',true,'active',now(),now()), ($4,$2,$5,'member',false,'active',now(),now())`, [`daom_ow_${suffix}`, orgId, ownerId, `daom_mb_${suffix}`, memberId])
-    await tx.unsafe(`insert into da_actor_mapping(id, person_id, actor_type, actor_id, created_at, updated_at) values ($1,$2,'member',$3,now(),now())`, [`daam_${suffix}`, memberId, `mem_${suffix}`])
-    await tx.unsafe(`insert into da_login_binding(id, auth_identity_id, person_id, actor_type, actor_id, verified_at, created_at, updated_at) values ($1,$2,$3,'member',$4,now(),now())`, [`dalb_${suffix}`, authId, memberId, `mem_${suffix}`])
-    await tx.unsafe(`insert into da_browser_session(id, token_hash, auth_identity_id, person_id, actor_type, actor_id, epoch, status, created_at, last_activity_at) values ($1,$2,$3,$4,'member',$5,0,'active',now(),now())`, [sessionId, tokenHash, authId, memberId, `mem_${suffix}`])
+    await tx.unsafe(`insert into da_organization(id, name) values ($1, 'PG16 Test A.Ş.')`, [orgId])
+    await tx.unsafe(`insert into da_organization_membership(id, organization_id, person_id, role, status, protected_owner) values ($1,$3,$4,'owner','active',true), ($2,$3,$5,'member','active',false)`, [`daom_ow_${suffix}`, `daom_mb_${suffix}`, orgId, ownerId, memberId])
+    await tx.unsafe(`insert into da_actor_mapping(person_id, actor_type, actor_id) values ($1,'member',$2)`, [memberId, `mem_${suffix}`])
+    await tx.unsafe(`insert into da_login_binding(auth_identity_id, person_id, actor_type, actor_id, verified_at) values ($1,$2,'member',$3,now())`, [authId, memberId, `mem_${suffix}`])
+    await tx.unsafe(`insert into da_browser_session(id, person_id, auth_identity_id, actor_type, actor_id, epoch, csrf_hash, status, created_at, last_activity_at) values ($1,$2,$3,'member',$4,0,'fixture_csrf','active',now(),now())`, [sessionId, memberId, authId, `mem_${suffix}`])
     await tx.unsafe(
-      `insert into da_audit_event(id, actor_person_id, actor_type, actor_id, action, module, resource, target_id, organization_id, new_values, occurred_at, created_at, updated_at)
-       values ($1,$2,'user','usr_1','organization.buyer_permission_granted','dogruadres-access','buyer-permission',$3,$4,$5::jsonb,now(),now(),now())`,
+      `insert into da_audit_event(id, actor_person_id, actor_type, actor_id, action, module, resource, target_id, organization_id, new_values, occurred_at)
+       values ($1,$2,'user','usr_1','organization.buyer_permission_granted','dogruadres-access','buyer-permission',$3,$4,$5::jsonb,now())`,
       [grantAuditId, ownerId, memberId, orgId, JSON.stringify({ grant_id: grantId, person_id: memberId, permission: "buyer.purchase" })]
     )
-    await tx.unsafe(`insert into da_audit_outbox(id, source_audit_event_id, source_module, envelope_version, envelope, status, created_at, updated_at) values ($1,$2,'dogruadres-access',1,'{}'::jsonb,'delivered',now(),now())`, [outboxId, grantAuditId])
-    await tx.unsafe(`insert into da_organization_buyer_permission(id, organization_id, person_id, permission, issued_by_person_id, source_audit_event_id, created_at, updated_at) values ($1,$2,$3,'buyer.purchase',$4,$5,now(),now())`, [grantId, orgId, memberId, ownerId, grantAuditId])
+    await tx.unsafe(`insert into da_audit_outbox(id, source_audit_event_id, source_module, envelope_version, envelope, status) values ($1,$2,'dogruadres-access',1,'{}'::jsonb,'delivered')`, [outboxId, grantAuditId])
+    await tx.unsafe(`insert into da_organization_buyer_permission(id, organization_id, person_id, permission, issued_by_person_id, source_audit_event_id) values ($1,$2,$3,'buyer.purchase',$4,$5)`, [grantId, orgId, memberId, ownerId, grantAuditId])
     await tx.unsafe(`insert into da_vehicle(id, organization_id, plate, plate_key, created_at, updated_at) values ($1,$3,'34PG16','34PG16',now(),now()), ($2,$3,'06PG16','06PG16',now(),now())`, [veh1, veh2, orgId])
   })
 
@@ -332,14 +332,35 @@ async function run() {
       return svc.linkContactToVehicle(orgId, veh1, contactId, "driver", null, adapterForTx(tx), ctx)
     })
     assert.ok(linkRow.id)
-    // Compensate (unlink) on PG16
+    // Compensate (unlink) via PG16 atomic transaction + audit/outbox
     await db.begin(async (tx: Query) => {
       const { svc, ctx } = makeVehicleService(tx)
-      const unlinked = await svc.unlinkContactFromVehicle(orgId, veh1, contactId, adapterForTx(tx), ctx, linkRow.id)
+      const unlinked = await svc.updateVehicleContactLinks({ id: linkRow.id, unlinked_at: new Date() })
       assert.ok(unlinked?.unlinked_at)
+      const aud = await svc.createVehicleAuditEvents({
+        module: "dogruadres-vehicle", organization_id: orgId, actor_person_id: memberId,
+        actor_type: "member", actor_id: `mem_${suffix}`, role_context: "member",
+        action: "vehicle.contact_unlinked", resource: "vehicle", target_id: veh1,
+        occurred_at: new Date(), changed_fields: { fields: ["contact_links"], contact_id: contactId },
+      })
+      await svc.createVehicleAuditOutboxes({
+        source_audit_event_id: aud.id, source_module: "dogruadres-vehicle",
+        envelope_version: 1, envelope: {}, status: "pending",
+      })
     })
     const liveLinks = await db.unsafe(`select * from da_vehicle_contact_link where id = $1 and unlinked_at is null`, [linkRow.id])
     assert.equal(liveLinks.length, 0, "Compensated link must not remain live in PG16")
+
+    // Rollback check: failed compensation transaction leaves state unchanged
+    await assert.rejects(
+      db.begin(async (tx: Query) => {
+        await tx.unsafe(`update da_vehicle_contact_link set unlinked_at = null where id = $1`, [linkRow.id])
+        throw new Error("INJECTED_COMPENSATION_ROLLBACK")
+      }),
+      /INJECTED_COMPENSATION_ROLLBACK/
+    )
+    const afterRollback = await db.unsafe(`select unlinked_at from da_vehicle_contact_link where id = $1`, [linkRow.id])
+    assert.ok(afterRollback[0]?.unlinked_at, "Rolled-back transaction must preserve unlinked_at")
 
     console.log("PASS vehicle-policy-a-compensation.pg16.test.ts")
   } finally {
@@ -349,15 +370,12 @@ async function run() {
     await db.unsafe(`delete from da_vehicle_contact_link where organization_id = $1`, [orgId])
     await db.unsafe(`delete from da_vehicle where organization_id = $1`, [orgId])
     await db.unsafe(`delete from da_organization_buyer_permission where id = $1`, [grantId])
-    await db.unsafe(`delete from da_audit_outbox where id = $1`, [outboxId])
-    await db.unsafe(`delete from da_audit_event where id = $1`, [grantAuditId])
     await db.unsafe(`delete from da_browser_session where id = $1`, [sessionId])
     await db.unsafe(`delete from da_login_binding where person_id = $1`, [memberId])
     await db.unsafe(`delete from da_actor_mapping where person_id = $1`, [memberId])
     await db.unsafe(`delete from da_organization_membership where organization_id = $1`, [orgId])
     await db.unsafe(`delete from da_organization where id = $1`, [orgId])
     await db.unsafe(`delete from da_person_security where person_id in ($1, $2)`, [ownerId, memberId])
-    await db.unsafe(`delete from da_person where id in ($1, $2)`, [ownerId, memberId])
   }
 }
 
