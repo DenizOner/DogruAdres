@@ -1,8 +1,13 @@
-import { GET } from "../route"
+import { GET } from "../../platform/route"
 import { enabled } from "../security"
 import { trustedInlineScripts } from "./trusted-inline-scripts"
 
-jest.mock("../security", () => ({ enabled: jest.fn(() => true) }))
+jest.mock("../security", () => ({
+  access: jest.fn(),
+  csrf: jest.fn(),
+  enabled: jest.fn(() => true),
+  sessionToken: jest.fn(),
+}))
 
 type Deferred = {
   promise: Promise<any>
@@ -42,7 +47,7 @@ describe("Staff platform-closing mail status: stale replies do not cross Store s
       send: jest.fn(),
     }
     ;(enabled as jest.Mock).mockReturnValue(true)
-    await GET({} as any, response)
+    await GET({ headers: { accept: "text/html" } } as any, response)
     const html = response.send.mock.calls[0][0] as string
     const code = trustedInlineScripts(html).join("\n")
     const start = code.indexOf("  let platformClosingPage=0,platformClosingRead=0,platformClosingMailRead=0;")

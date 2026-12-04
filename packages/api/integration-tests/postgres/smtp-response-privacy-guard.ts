@@ -185,4 +185,4 @@ const GuardImplementation = class SmtpResponsePrivacyGuard {
 // below is the actual named CommonJS export, also available to ESM importers.
 export type SmtpResponsePrivacyGuard = InstanceType<typeof GuardImplementation>
 export declare const SmtpResponsePrivacyGuard: typeof GuardImplementation
-exports.SmtpResponsePrivacyGuard = GuardImplementation
+module.exports.SmtpResponsePrivacyGuard = GuardImplementation

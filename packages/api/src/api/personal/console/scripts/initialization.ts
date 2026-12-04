@@ -1,6 +1,6 @@
 // Kişisel konsol istemci betiği: initialization.ts
-export const scriptInitialization: string = `  el('platform-store-policy-read').onclick=()=>void readPlatformStorePolicy();
-  policyForm.onsubmit=async event=>{
+export const scriptInitialization: string = `  if(el('platform-store-policy-read'))el('platform-store-policy-read').onclick=()=>void readPlatformStorePolicy();
+  if(typeof policyForm!=='undefined'&&policyForm)policyForm.onsubmit=async event=>{
     event.preventDefault();
     const org=String(policyInput.value||'').trim(),current=platformStorePolicy,
       reason=String(el('platform-store-policy-reason').value||'').trim(),
@@ -40,14 +40,14 @@ export const scriptInitialization: string = `  el('platform-store-policy-read').
         'Başvuru hakkı değiştirilemedi. Yetkinizi ve şirket kaydını kontrol edin.';
     }
   };
-  el('platform-store-policy-open').onclick=()=>{
+  if(el('platform-store-policy-open'))el('platform-store-policy-open').onclick=()=>{
     clearPlatformStorePolicy();
     el('platform-store-policy-panel').hidden=false;
     policyStatus.textContent='Şirket kimliğini yazıp mevcut durumu doğrulayın. Yalnız yetkili platform görevlileri işlem yapabilir.';
   };
-  el('staff').onclick=async()=>{
+  if(el('staff'))el('staff').onclick=async()=>{
     try{
-      const allowed=await api('platform');
+      const allowed=await api('/platform');
       if(allowed.allowed!==true)throw Error('Platform görevi doğrulanamadı');
       status('Kuruluş oluşturma için platform görevi doğrulandı');
     }catch{
