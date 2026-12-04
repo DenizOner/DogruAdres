@@ -252,10 +252,26 @@ export async function verifyB20CompanyLauncher(input:{
     const accessible=await owner.eval("(()=>{const list=document.getElementById('company-launcher-list');"+
       "const p=document.getElementById('company-launcher-status');"+
       "return {list:!!list,role:p.getAttribute('role'),"+
-      "controls:Array.from(list.querySelectorAll('button')).filter(b=>"+
-      "b.textContent==='Yukarı'||b.textContent==='Aşağı').length}})()")
-    assert.deepEqual(accessible,{list:true,role:"status",controls:16})
-    await tabTo("#company-launcher-list > li:nth-child(3) button[data-company-action='up']")
+      "handles:list.querySelectorAll('button[data-company-action=move][aria-pressed=false]').length,"+
+      "separate:list.querySelectorAll('button[data-company-action=up],button[data-company-action=down]').length}})()")
+    assert.deepEqual(accessible,{list:true,role:"status",handles:8,separate:0})
+    const moveHandle="#company-launcher-list > li[data-company-app=memberships] button[data-company-action=move]"
+    const launcherPostCount=()=>owner.http.filter(r=>r.method==="POST"&&r.path==="/organization/launcher").length
+    const beforeCancel=launcherPostCount()
+    await tabTo(moveHandle)
+    await key(" ","Space",32)
+    await owner.wait("document.activeElement?.getAttribute('aria-pressed')==='true'")
+    await key("ArrowUp","ArrowUp",38)
+    await owner.wait("document.querySelector('#company-launcher-list > li:nth-child(2)').classList.contains('da-company-drop-target')")
+    await key("Escape","Escape",27)
+    await owner.wait("document.activeElement?.getAttribute('aria-pressed')==='false' && !document.querySelector('.da-company-drop-target')")
+    assert.equal(launcherPostCount(),beforeCancel,"Escape must submit no preference write")
+    assert.equal((await get(owner,organizationId)).body.version,0)
+    assert.deepEqual((await get(owner,organizationId)).body.app_ids,defaults)
+    assert.equal((await q("select count(*)::int n from da_company_launcher_preference where person_id=$1 and organization_id=$2",[ownerPersonId,organizationId]))[0].n,0)
+    await key("Enter","Enter",13)
+    await owner.wait("document.activeElement?.getAttribute('aria-pressed')==='true'")
+    await key("ArrowUp","ArrowUp",38)
     await key("Enter","Enter",13)
     await until(async()=> {
       const result=await get(owner,organizationId)
@@ -266,7 +282,7 @@ export async function verifyB20CompanyLauncher(input:{
       reordered)
     await owner.wait("document.activeElement?.closest('#company-launcher-list > li')?."+
       "dataset.companyApp==='memberships' && document.activeElement?."+
-      "dataset.companyAction==='up' && !document.activeElement?.disabled")
+      "dataset.companyAction==='move' && document.activeElement?.getAttribute('aria-pressed')==='false' && !document.activeElement?.disabled")
     await tabTo("#company-launcher-list > li:nth-child(2) button[data-company-action='toggle']")
     await key(" ","Space",32)
     await until(async()=> {
@@ -366,6 +382,55 @@ export async function verifyB20CompanyLauncher(input:{
     assert.deepEqual(typeof resetRow.collapsed_ids==="string"?JSON.parse(resetRow.collapsed_ids):resetRow.collapsed_ids,[])
     assert.equal((await get(owner,secondOrg.id)).body.version,1,"Reset only affects selected company")
     assert.deepEqual((await get(owner,secondOrg.id)).body.app_ids,otherOrder)
+    assert.equal((await get(other,organizationId)).body.version,0)
+    // Real mouse and mobile touch on the same handle; DOM events are never
+    // manufactured by evaluate/dispatchEvent. Adjacent cards fit the viewport.
+    const drag=async(touch:boolean,from:string,to:string)=>{
+      if(touch){
+        await owner.send("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true})
+        await owner.send("Emulation.setTouchEmulationEnabled",{enabled:true,maxTouchPoints:1})
+      }
+      try{
+        const points=await owner.callFunction(
+          "function(from,to){const list=document.getElementById('company-launcher-list');"+
+          "const a=Array.from(list.children).find(c=>c.dataset.companyApp===from);"+
+          "const b=Array.from(list.children).find(c=>c.dataset.companyApp===to);"+
+          "a.scrollIntoView({block:'center'});const h=a.querySelector('[data-company-action=move]').getBoundingClientRect();"+
+          "const t=b.getBoundingClientRect();const start={x:h.x+h.width/2,y:h.y+h.height/2};"+
+          "const end={x:t.x+t.width/2,y:t.y+t.height/2};"+
+          "return {start,end,visible:[start,end].every(p=>p.x>=0&&p.x<innerWidth&&p.y>=0&&p.y<innerHeight)}}",from,to)
+        assert.equal(points.visible,true,"Both actual drag endpoints must be visible")
+        const {start,end}=points
+        if(touch)await owner.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[start]})
+        else await owner.send("Input.dispatchMouseEvent",{type:"mousePressed",...start,button:"left",buttons:1,clickCount:1})
+        for(let i=1;i<=12;i++){
+          const point={x:start.x+(end.x-start.x)*i/12,y:start.y+(end.y-start.y)*i/12}
+          if(touch)await owner.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[point]})
+          else await owner.send("Input.dispatchMouseEvent",{type:"mouseMoved",...point,button:"left",buttons:1})
+        }
+        if(touch)await owner.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]})
+        else await owner.send("Input.dispatchMouseEvent",{type:"mouseReleased",...end,button:"left",buttons:0,clickCount:1})
+      }finally{
+        if(touch){
+          await owner.send("Emulation.setTouchEmulationEnabled",{enabled:false})
+          await owner.send("Emulation.clearDeviceMetricsOverride")
+        }
+      }
+    }
+    const verifyDrag=async(version:number,order:string[])=>{
+      await until(async()=>{const v=await get(owner,organizationId);return v.status===200&&v.body.version===version},15000,"Real pointer reorder persisted")
+      assert.deepEqual((await get(owner,organizationId)).body.app_ids,order)
+      await until(async()=>JSON.stringify(await owner.eval("Array.from(document.querySelectorAll('#company-launcher-list > li')).map(x=>x.dataset.companyApp)"))===JSON.stringify(order),15000,"Visible pointer reorder")
+      const [row]=await q("select app_ids,version from da_company_launcher_preference where person_id=$1 and organization_id=$2",[ownerPersonId,organizationId])
+      assert.equal(Number(row.version),version)
+      assert.deepEqual(typeof row.app_ids==="string"?JSON.parse(row.app_ids):row.app_ids,order)
+    }
+    await owner.wait("!document.getElementById('company-launcher-reset').disabled")
+    await drag(false,"vehicles","organization")
+    await verifyDrag(6,["vehicles","organization",...defaults.slice(2)])
+    await drag(true,"organization","vehicles")
+    await verifyDrag(7,defaults)
+    assert.equal((await get(owner,secondOrg.id)).body.version,1)
     assert.equal((await get(other,organizationId)).body.version,0)
     assert.deepEqual(await q(
       "select person_id,app_ids,collapsed_ids,version from da_launcher_preference "+

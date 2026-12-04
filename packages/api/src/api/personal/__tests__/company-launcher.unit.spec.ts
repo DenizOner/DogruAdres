@@ -1,4 +1,6 @@
 import { GET, POST } from "../../organization/launcher/route"
+import { scriptLaunchers } from "../console/scripts/launchers"
+import { runInNewContext } from "node:vm"
 import { access, csrf, enabled, sessionToken } from "../security"
 import { CompanyLauncherConflict, CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject, companyLauncherValidate } from "../../../modules/dogruadres-access/company-launcher"
 
@@ -128,5 +130,22 @@ describe("B20 company launcher current Person x Organization HTTP contract", () 
     expect(res.json).toHaveBeenCalledWith({
       message:"Outcome uncertain; read current launcher before retrying",
     })
+  })
+})
+
+
+describe("Company drag proposal order",()=>{
+  const start=scriptLaunchers.indexOf("  function companyOrderAt(")
+  const end=scriptLaunchers.indexOf("  function beginCompanyMove(",start)
+  const order=runInNewContext(scriptLaunchers.slice(start,end)+";companyOrderAt") as
+    (ids:string[],id:string,to:number)=>string[]|null
+  it("moves in both directions without changing the saved response",()=>{
+    const initial=Object.freeze(["organization","vehicles","memberships"])
+    expect(order([...initial],"organization",2)).toEqual(["vehicles","memberships","organization"])
+    expect(order([...initial],"memberships",0)).toEqual(["memberships","organization","vehicles"])
+    const saved=[...initial];order(saved,"vehicles",0);expect(saved).toEqual(initial)
+  })
+  it.each([["vehicles",1],["foreign",0],["vehicles",-1],["vehicles",3],["vehicles",0.5]])("rejects unchanged or invalid proposal %s/%s",(id,to)=>{
+    expect(order(["organization","vehicles","memberships"],id as string,to as number)).toBeNull()
   })
 })

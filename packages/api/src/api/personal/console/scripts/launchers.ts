@@ -1,5 +1,7 @@
 // Kişisel konsol istemci betiği: launchers.ts
-export const scriptLaunchers: string = `  function clearCompanyLauncher(){
+export const scriptLaunchers: string = `  let companyMove=null;
+  function clearCompanyLauncher(){
+    cancelCompanyMove();
     ++companyLauncherRequest;companyLauncherData=null;companyLauncherBusy=false;
     if(el('company-launcher-panel'))el('company-launcher-panel').hidden=true;
     if(el('company-launcher-list'))el('company-launcher-list').replaceChildren();
@@ -26,6 +28,7 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
     // Older isolated UI harnesses exercise Organization selection without the
     // full personal page's viewEpoch; only the real full page has B20 context.
     if(typeof viewEpoch!=='number'||typeof currentPersonId!=='string')return;
+    cancelCompanyMove();
     const seq=++companyLauncherRequest,epoch=viewEpoch,person=currentPersonId;
     companyLauncherData=null;companyLauncherBusy=false;
     el('company-launcher-panel').hidden=true;
@@ -52,6 +55,7 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
     const epoch=viewEpoch,person=currentPersonId,seq=companyLauncherRequest;
     if(!current||companyLauncherBusy||!org||document.hidden||
        el('workspace').hidden)return;
+    cancelCompanyMove();
     companyLauncherBusy=true;
     el('company-launcher-reset').disabled=true;
     try{
@@ -79,7 +83,120 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       }
     }
   }
+  // A gesture is a local proposal only. Every event is owned by the
+  // exact response, Person, Organization and view/request epoch it began in.
+  function companyMoveCurrent(move){
+    return !!move&&companyMove===move&&companyLauncherData===move.data&&
+      companyLauncherRequest===move.seq&&organizationRequest===move.orgRequest&&
+      viewEpoch===move.epoch&&currentPersonId===move.person&&currentOrg===move.org&&
+      !companyLauncherBusy&&!document.hidden&&!el('workspace').hidden&&
+      !el('company-launcher-panel').hidden&&move.handle.isConnected;
+  }
+  function cancelCompanyMove(announce=false){
+    const move=companyMove;companyMove=null;
+    if(!move)return;
+    move.handle.setAttribute('aria-pressed','false');
+    move.handle.closest('li')?.classList.remove('da-company-moving');
+    move.target?.classList.remove('da-company-drop-target');
+    if(move.pointer!==null&&move.handle.hasPointerCapture(move.pointer))
+      move.handle.releasePointerCapture(move.pointer);
+    if(announce&&companyLauncherData===move.data&&
+       currentOrg===move.org&&currentPersonId===move.person&&
+       viewEpoch===move.epoch&&!document.hidden&&!el('workspace').hidden)
+      el('company-launcher-status').textContent='Taşıma iptal edildi. Kayıt değiştirilmedi.';
+  }
+  function companyOrderAt(ids,id,to){
+    const from=ids.indexOf(id);
+    if(from<0||!Number.isInteger(to)||to<0||to>=ids.length||to===from)return null;
+    const next=ids.slice();next.splice(from,1);next.splice(to,0,id);return next;
+  }
+  function beginCompanyMove(handle,data,id,pointer){
+    if(companyMove||companyLauncherBusy||companyLauncherData!==data||
+       !currentPersonId||!currentOrg||document.hidden||el('workspace').hidden||
+       el('company-launcher-panel').hidden||!handle.isConnected)return null;
+    const from=data.app_ids.indexOf(id);
+    if(from<0)return null;
+    const move={handle,data,id,pointer,to:from,target:null,seq:companyLauncherRequest,
+      orgRequest:organizationRequest,epoch:viewEpoch,person:currentPersonId,org:currentOrg};
+    companyMove=move;
+    handle.setAttribute('aria-pressed','true');
+    handle.closest('li').classList.add('da-company-moving');
+    el('company-launcher-status').textContent=companyLauncherTargets[id].label+
+      ' tutuldu. Ok tuşlarıyla taşıyın, Space veya Enter ile bırakın, Escape ile iptal edin.';
+    return move;
+  }
+  function previewCompanyMove(move,to){
+    if(!companyMoveCurrent(move))return;
+    if(!Number.isInteger(to)||to<0||to>=move.data.app_ids.length)return;
+    move.target?.classList.remove('da-company-drop-target');
+    move.to=to;
+    const list=el('company-launcher-list');
+    move.target=list.children[to];
+    if(to!==move.data.app_ids.indexOf(move.id))move.target.classList.add('da-company-drop-target');
+    el('company-launcher-status').textContent=companyLauncherTargets[move.id].label+
+      ' — hedef sıra '+(to+1)+' / '+move.data.app_ids.length+'.';
+  }
+  function finishCompanyMove(move){
+    if(!companyMoveCurrent(move)){if(companyMove===move)cancelCompanyMove();return;}
+    const next=companyOrderAt(move.data.app_ids,move.id,move.to);
+    if(!next){cancelCompanyMove(true);return;}
+    const collapsed=move.data.collapsed_ids.slice();
+    cancelCompanyMove();
+    void saveCompanyLauncher(next,collapsed,'Sıra bu şirkette kaydedildi.');
+  }
+  function companyPointerTarget(move,event){
+    if(!companyMoveCurrent(move))return -1;
+    const card=document.elementFromPoint(event.clientX,event.clientY)?.closest('#company-launcher-list > li');
+    return card?move.data.app_ids.indexOf(card.dataset.companyApp):-1;
+  }
+  function wireCompanyHandle(handle,data,id){
+    handle.onclick=event=>{
+      // Native button activation also serves assistive technology. Physical
+      // pointer drops are handled once by pointerup, never again by click.
+      if(event.detail!==0)return;
+      if(companyMove?.handle===handle&&companyMove.pointer===null)finishCompanyMove(companyMove);
+      else if(!companyMove)beginCompanyMove(handle,data,id,null);
+    };
+    handle.onkeydown=event=>{
+      const move=companyMove;
+      if(!move||move.handle!==handle)return;
+      if(event.key==='Escape'){event.preventDefault();cancelCompanyMove(true);return;}
+      if(move.pointer!==null||!companyMoveCurrent(move))return;
+      if(event.key==='ArrowUp'||event.key==='ArrowDown'){
+        event.preventDefault();
+        previewCompanyMove(move,Math.max(0,Math.min(data.app_ids.length-1,
+          move.to+(event.key==='ArrowUp'?-1:1))));
+      }
+      // The ordered list is vertical in both LTR and RTL.
+    };
+    handle.onblur=()=>{if(companyMove?.handle===handle&&companyMove.pointer===null)cancelCompanyMove(true);};
+    handle.onpointerdown=event=>{
+      if(event.button!==0||!event.isPrimary)return;
+      if(companyMove?.pointer===null)cancelCompanyMove(true);
+      handle.focus();
+      const move=beginCompanyMove(handle,data,id,event.pointerId);
+      if(!move)return;
+      try{handle.setPointerCapture(event.pointerId);}catch{cancelCompanyMove(true);}
+    };
+    handle.onpointermove=event=>{
+      const move=companyMove;
+      if(!move||move.handle!==handle||move.pointer!==event.pointerId)return;
+      const to=companyPointerTarget(move,event);
+      if(to>=0)previewCompanyMove(move,to);
+    };
+    handle.onpointerup=event=>{
+      const move=companyMove;
+      if(!move||move.handle!==handle||move.pointer!==event.pointerId)return;
+      const to=companyPointerTarget(move,event);
+      if(to<0){cancelCompanyMove(true);return;}
+      previewCompanyMove(move,to);finishCompanyMove(move);
+    };
+    handle.onpointercancel=handle.onlostpointercapture=event=>{
+      if(companyMove?.handle===handle&&companyMove.pointer===event.pointerId)cancelCompanyMove(true);
+    };
+  }
   function renderCompanyLauncher(){
+    cancelCompanyMove();
     const list=el('company-launcher-list');
     // Re-rendering after a keyboard action must not drop focus into <body>.
     const active=document.activeElement;
@@ -95,27 +212,19 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
       const id=data.app_ids[idx],meta=companyLauncherTargets[id];
       if(!meta)continue;
       const card=document.createElement('li'),row=document.createElement('div');
-      card.draggable=!companyLauncherBusy;
       card.dataset.companyApp=id;
       card.setAttribute('aria-label',meta.label);
       const heading=document.createElement('strong');
       heading.textContent=meta.label;
       row.append(heading);
-      for(const direction of [-1,1]){
-        const control=document.createElement('button');
-        control.type='button';
-        control.dataset.companyAction=direction<0?'up':'down';
-        control.textContent=direction<0?'Yukarı':'Aşağı';
-        control.setAttribute('aria-label',meta.label+' — '+control.textContent);
-        control.disabled=companyLauncherBusy||idx+direction<0||
-          idx+direction>=data.app_ids.length;
-        control.onclick=()=>{
-          const next=data.app_ids.slice(),other=idx+direction;
-          [next[idx],next[other]]=[next[other],next[idx]];
-          void saveCompanyLauncher(next,data.collapsed_ids,'Sıra bu şirkette kaydedildi.');
-        };
-        row.append(control);
-      }
+      const handle=document.createElement('button');
+      handle.type='button';handle.dataset.companyAction='move';
+      handle.className='da-company-drag-handle';handle.textContent='Sırala ↕';
+      handle.setAttribute('aria-label',meta.label+' — sırala');
+      handle.setAttribute('aria-pressed','false');
+      handle.disabled=companyLauncherBusy;
+      wireCompanyHandle(handle,data,id);
+      row.append(handle);
       const toggle=document.createElement('button');
       toggle.type='button';
       toggle.dataset.companyAction='toggle';
@@ -148,22 +257,6 @@ export const scriptLaunchers: string = `  function clearCompanyLauncher(){
         if(typeof target.focus==='function')target.focus();
       };
       card.append(link);
-      card.ondragstart=event=>{
-        if(companyLauncherBusy||!event.dataTransfer){event.preventDefault();return}
-        event.dataTransfer.setData('text/plain',id);
-        event.dataTransfer.effectAllowed='move';
-      };
-      card.ondragover=event=>{if(!companyLauncherBusy)event.preventDefault()};
-      card.ondrop=event=>{
-        event.preventDefault();
-        if(companyLauncherBusy||!event.dataTransfer)return;
-        const moving=event.dataTransfer.getData('text/plain');
-        if(!data.app_ids.includes(moving)||moving===id)return;
-        const next=data.app_ids.filter(item=>item!==moving);
-        next.splice(next.indexOf(id),0,moving);
-        void saveCompanyLauncher(next,data.collapsed_ids,
-          'Sürükle-bırak sırası bu şirkette kaydedildi.');
-      };
       list.append(card);
     }
     if(focusApp&&focusAction){
