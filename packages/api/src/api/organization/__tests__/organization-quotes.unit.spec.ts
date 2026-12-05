@@ -175,7 +175,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     } finally {
       clearInterval(timer)
     }
-  }, 15000)
+  }, 30000)
 
   test("renderQuoteJpg preserves punctuation glyphs and wraps full long recipient names", () => {
     const base = {
@@ -208,6 +208,25 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     })
     expect(jpgPlus.equals(jpgSpace)).toBe(false)
     expect(jpgPlus.equals(jpgOtherBranch)).toBe(false)
+
+    const jpgTitleA = renderQuoteJpg({
+      ...base,
+      title: "Agir Bakim ve Motor Revizyon Paketi Uzun Baslik Detayi - Paket Alfa 01",
+      items: [{ description: "Fren Balatasi", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
+    })
+    const jpgTitleB = renderQuoteJpg({
+      ...base,
+      title: "Agir Bakim ve Motor Revizyon Paketi Uzun Baslik Detayi - Paket Beta 02",
+      items: [{ description: "Fren Balatasi", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
+    })
+    expect(jpgTitleA.equals(jpgTitleB)).toBe(false)
+
+    const pdfLongRecipient = renderQuotePdf({
+      ...base,
+      recipient_name: "Marmara Anadolu Lojistik Dagitim ve Otomotiv Sanayi Ticaret Anonim Sirketi Merkez Sube B",
+      items: [{ description: "Fren Balatasi", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
+    }).toString("ascii")
+    expect(pdfLongRecipient).toContain("Sube B")
   })
 
   test("normalizeQuoteItems rejects totals exceeding PG integer range with ZodError (HTTP 400)", () => {

@@ -151,8 +151,10 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
         y -= 14
       }
       if (input.recipient_name) {
-        currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Alici: ${input.recipient_name}`) + ") Tj ET")
-        y -= 14
+        for (const rLine of wrapText(`Alici: ${input.recipient_name}`, 78)) {
+          currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(rLine) + ") Tj ET")
+          y -= 14
+        }
       }
       y -= 8
     }
@@ -828,10 +830,11 @@ function buildQuoteRgbRaster(input: QuoteRenderInput): { rgb: Uint8Array; width:
       priceSummary: `X${item.quantity} | ${formatTry(item.line_total_kurus)}`,
     }
   })
+  const titleLines = wrapText(`BASLIK: ${input.title}`, 48)
   const recipientLines = input.recipient_name ? wrapText(`ALICI: ${input.recipient_name}`, 48) : []
   const noteLines = input.notes ? wrapText(`NOT: ${input.notes}`, 48) : []
   const totalItemRows = wrappedItems.reduce((acc, it) => acc + it.lines.length + 1, 0)
-  const itemsStartY = 110 + recipientLines.length * 20
+  const itemsStartY = 90 + titleLines.length * 20 + recipientLines.length * 20
   const notesHeight = noteLines.length > 0 ? noteLines.length * 20 + 12 : 0
   const rawHeight = Math.max(480, itemsStartY + totalItemRows * 20 + notesHeight + 96)
   const height = Math.ceil(rawHeight / 8) * 8
@@ -850,8 +853,11 @@ function buildQuoteRgbRaster(input: QuoteRenderInput): { rgb: Uint8Array; width:
   drawBitmapText(rgb, width, height, 16, 14, `DOGRUADRES TEKLIF: ${input.quote_number}`, 2, [255, 255, 255])
 
   let cy = 58
-  drawBitmapText(rgb, width, height, 16, cy, `BASLIK: ${input.title}`.slice(0, 48), 2, [20, 24, 32])
-  cy += 22
+  for (const tLine of titleLines) {
+    drawBitmapText(rgb, width, height, 16, cy, tLine, 2, [20, 24, 32])
+    cy += 20
+  }
+  cy += 2
   drawBitmapText(rgb, width, height, 16, cy, `DURUM: ${input.status}  GECERLILIK: ${formatDateIso(input.valid_until)}`, 2, [55, 65, 81])
   cy += 22
   for (const rLine of recipientLines) {
