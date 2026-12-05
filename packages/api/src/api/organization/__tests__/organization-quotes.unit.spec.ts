@@ -4,6 +4,7 @@ import {
   addBusinessDays,
   renderQuotePdf,
   renderQuoteJpg,
+  renderQuoteJpgAsync,
   shouldRenderDraftWatermark,
   wrapText,
 } from "../../../modules/dogruadres-quote/document-renderer"
@@ -133,7 +134,48 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       items: [{ description: "Motor Blogu", quantity: 100000, unit_price_kurus: 12344, line_total_kurus: 1234400000 }],
     })
     expect(bufLargeA.equals(bufLargeB)).toBe(false)
+
+    // Notes field must be rendered into JPG output
+    const bufNoteA = renderQuoteJpg({ ...common, quote_number: "TKL-2026-0022", title: "Not Testi", notes: "Montaj dahildir." })
+    const bufNoteB = renderQuoteJpg({ ...common, quote_number: "TKL-2026-0022", title: "Not Testi", notes: "Montaj dahil degildir." })
+    expect(bufNoteA.equals(bufNoteB)).toBe(false)
   })
+
+  test("renderQuoteJpgAsync yields to event loop while encoding 100 long items", async () => {
+    const items100 = Array.from({ length: 100 }, (_, i) => ({
+      description: `Uzun Parca Aciklamasi ${i + 1} `.padEnd(180, "X"),
+      part_code: `OEM-${i}`.padEnd(40, "0"),
+      quantity: 1,
+      unit_price_kurus: 1000,
+      line_total_kurus: 1000,
+    }))
+    let ticks = 0
+    const timer = setInterval(() => {
+      ticks++
+    }, 5)
+    try {
+      const buf = await renderQuoteJpgAsync({
+        quote_number: "TKL-2026-0100",
+        title: "100 Kalem Async",
+        status: "draft",
+        currency: "TRY",
+        active_version: 1,
+        subtotal_kurus: 100000,
+        tax_kurus: 20000,
+        total_kurus: 120000,
+        valid_until: "2026-12-16T09:00:00.000Z",
+        draft_watermark_enabled: true,
+        watermark_text: "TASLAK",
+        notes: "100 kalemlik teklif notu",
+        items: items100,
+      })
+      expect(buf[0]).toBe(0xff)
+      expect(buf[1]).toBe(0xd8)
+      expect(ticks).toBeGreaterThan(0)
+    } finally {
+      clearInterval(timer)
+    }
+  }, 15000)
 
   test("normalizeQuoteItems rejects totals exceeding PG integer range with ZodError (HTTP 400)", () => {
     expect(() =>

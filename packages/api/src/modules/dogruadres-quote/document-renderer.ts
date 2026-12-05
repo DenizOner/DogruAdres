@@ -464,22 +464,24 @@ function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer
     prevDc: number,
     dcTbl: Array<[number, number]>,
     acTbl: Array<[number, number]>,
-    quant: number[]
+    quant: number[],
+    tmp: Float64Array
   ): number => {
-    for (let v = 0; v < 8; v++) {
-      const cv = v === 0 ? 1 / Math.SQRT2 : 1
+    // Separable 2D-DCT (8x 1D row pass + 8x 1D col pass)
+    for (let r = 0; r < 8; r++) {
+      const ro = r * 8
       for (let u = 0; u < 8; u++) {
-        const cu = u === 0 ? 1 / Math.SQRT2 : 1
-        let sum = 0
-        for (let y = 0; y < 8; y++) {
-          const cy = COS_TABLE[v][y]
-          for (let x = 0; x < 8; x++) {
-            sum += block[y * 8 + x] * COS_TABLE[u][x] * cy
-          }
-        }
-        const coeff = 0.25 * cu * cv * sum
-        const idx = v * 8 + u
-        du[ZIGZAG[idx]] = Math.round(coeff / quant[idx])
+        let s = 0
+        for (let x = 0; x < 8; x++) s += block[ro + x] * COS_TABLE[u][x]
+        tmp[ro + u] = s * (u === 0 ? 1 / Math.SQRT2 : 1)
+      }
+    }
+    for (let u = 0; u < 8; u++) {
+      for (let v = 0; v < 8; v++) {
+        let s = 0
+        for (let y = 0; y < 8; y++) s += tmp[y * 8 + u] * COS_TABLE[v][y]
+        const coeff = 0.25 * (v === 0 ? 1 / Math.SQRT2 : 1) * s
+        du[ZIGZAG[v * 8 + u]] = Math.round(coeff / quant[v * 8 + u])
       }
     }
     const dcQ = du[0]
@@ -521,25 +523,68 @@ function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer
     return dcQ
   }
 
+  const tmpDct = new Float64Array(64)
+  const emitFlat = (val: number, prev: number, dcTbl: Array<[number, number]>, acTbl: Array<[number, number]>, quant: number[]) => {
+    const dcQ = Math.round((8 * val) / quant[0])
+    const diff = dcQ - prev
+    if (diff === 0) writeBits(dcTbl[0][0], dcTbl[0][1])
+    else { const sz = bitSize(diff); writeBits(dcTbl[sz][0], dcTbl[sz][1]); writeVal(diff, sz) }
+    writeBits(acTbl[0][0], acTbl[0][1])
+    return dcQ
+  }
+  const stride = width * 3
   for (let by = 0; by < height; by += 8) {
+    const insideY = by + 8 <= height
     for (let bx = 0; bx < width; bx += 8) {
-      for (let py = 0; py < 8; py++) {
-        for (let px = 0; px < 8; px++) {
-          const sx = Math.min(width - 1, bx + px)
-          const sy = Math.min(height - 1, by + py)
-          const idx = (sy * width + sx) * 3
-          const r = rgb[idx]
-          const g = rgb[idx + 1]
-          const b = rgb[idx + 2]
-          const k = py * 8 + px
-          blkY[k] = 0.299 * r + 0.587 * g + 0.114 * b - 128
-          blkCb[k] = -0.16874 * r - 0.33126 * g + 0.5 * b
-          blkCr[k] = 0.5 * r - 0.41869 * g - 0.08131 * b
+      const baseIdx = by * stride + bx * 3
+      const r0 = rgb[baseIdx], g0 = rgb[baseIdx + 1], b0 = rgb[baseIdx + 2]
+      let uniform = true
+      if (insideY && bx + 8 <= width) {
+        for (let py = 0; py < 8 && uniform; py++) {
+          let idx = baseIdx + py * stride
+          for (let px = 0; px < 8; px++, idx += 3) {
+            if (rgb[idx] !== r0 || rgb[idx + 1] !== g0 || rgb[idx + 2] !== b0) {
+              uniform = false
+              break
+            }
+          }
+        }
+      } else {
+        for (let py = 0; py < 8 && uniform; py++) {
+          const sy = py + by < height ? by + py : height - 1
+          const rowBase = sy * stride
+          for (let px = 0; px < 8; px++) {
+            const sx = px + bx < width ? bx + px : width - 1
+            const idx = rowBase + sx * 3
+            if (rgb[idx] !== r0 || rgb[idx + 1] !== g0 || rgb[idx + 2] !== b0) {
+              uniform = false
+              break
+            }
+          }
         }
       }
-      prevY = encodeBlock(blkY, prevY, dcLum, acLum, qY)
-      prevCb = encodeBlock(blkCb, prevCb, dcChr, acChr, qC)
-      prevCr = encodeBlock(blkCr, prevCr, dcChr, acChr, qC)
+      if (uniform) {
+        prevY = emitFlat(0.299 * r0 + 0.587 * g0 + 0.114 * b0 - 128, prevY, dcLum, acLum, qY)
+        prevCb = emitFlat(-0.16874 * r0 - 0.33126 * g0 + 0.5 * b0, prevCb, dcChr, acChr, qC)
+        prevCr = emitFlat(0.5 * r0 - 0.41869 * g0 - 0.08131 * b0, prevCr, dcChr, acChr, qC)
+      } else {
+        for (let py = 0; py < 8; py++) {
+          const sy = py + by < height ? by + py : height - 1
+          const rowBase = sy * stride
+          for (let px = 0; px < 8; px++) {
+            const sx = px + bx < width ? bx + px : width - 1
+            const idx = rowBase + sx * 3
+            const r = rgb[idx], g = rgb[idx + 1], b = rgb[idx + 2]
+            const k = py * 8 + px
+            blkY[k] = 0.299 * r + 0.587 * g + 0.114 * b - 128
+            blkCb[k] = -0.16874 * r - 0.33126 * g + 0.5 * b
+            blkCr[k] = 0.5 * r - 0.41869 * g - 0.08131 * b
+          }
+        }
+        prevY = encodeBlock(blkY, prevY, dcLum, acLum, qY, tmpDct)
+        prevCb = encodeBlock(blkCb, prevCb, dcChr, acChr, qC, tmpDct)
+        prevCr = encodeBlock(blkCr, prevCr, dcChr, acChr, qC, tmpDct)
+      }
     }
   }
 
@@ -548,7 +593,207 @@ function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer
   return Buffer.from(out)
 }
 
-export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
+async function encodeRgbToJpegAsync(rgb: Uint8Array, width: number, height: number): Promise<Buffer> {
+  // Yield once per 16 block rows so large 100-item documents never stall the HTTP event loop
+  const dcLum = buildHuffmanTable(STD_DC_LUM_NRCODES, STD_DC_LUM_VALUES)
+  const acLum = buildHuffmanTable(STD_AC_LUM_NRCODES, STD_AC_LUM_VALUES)
+  const dcChr = buildHuffmanTable(STD_DC_CHROM_NRCODES, STD_DC_CHROM_VALUES)
+  const acChr = buildHuffmanTable(STD_AC_CHROM_NRCODES, STD_AC_CHROM_VALUES)
+  const qY = new Array(64).fill(8)
+  const qC = new Array(64).fill(8)
+
+  const out: number[] = []
+  const w16 = (v: number) => out.push((v >> 8) & 0xff, v & 0xff)
+  out.push(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00)
+  out.push(0xff, 0xdb, 0x00, 0x84, 0x00, ...qY, 0x01, ...qC)
+  out.push(0xff, 0xc0, 0x00, 0x11, 0x08)
+  w16(height)
+  w16(width)
+  out.push(0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01)
+  const writeDht = (clsAndId: number, nr: number[], vals: number[]) => {
+    out.push(0xff, 0xc4)
+    w16(3 + 16 + vals.length)
+    out.push(clsAndId)
+    for (let i = 1; i <= 16; i++) out.push(nr[i])
+    for (const v of vals) out.push(v)
+  }
+  writeDht(0x00, STD_DC_LUM_NRCODES, STD_DC_LUM_VALUES)
+  writeDht(0x10, STD_AC_LUM_NRCODES, STD_AC_LUM_VALUES)
+  writeDht(0x01, STD_DC_CHROM_NRCODES, STD_DC_CHROM_VALUES)
+  writeDht(0x11, STD_AC_CHROM_NRCODES, STD_AC_CHROM_VALUES)
+  out.push(0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00)
+
+  let bitBuf = 0
+  let bitPos = 0
+  const writeBits = (code: number, len: number) => {
+    for (let i = len - 1; i >= 0; i--) {
+      bitBuf = (bitBuf << 1) | ((code >> i) & 1)
+      bitPos++
+      if (bitPos === 8) {
+        out.push(bitBuf)
+        if (bitBuf === 0xff) out.push(0x00)
+        bitBuf = 0
+        bitPos = 0
+      }
+    }
+  }
+  const bitSize = (v: number) => {
+    let a = Math.abs(v)
+    let n = 0
+    while (a > 0) {
+      a >>= 1
+      n++
+    }
+    return n
+  }
+  const writeVal = (v: number, bits: number) => writeBits(v >= 0 ? v : v + (1 << bits) - 1, bits)
+
+  let prevY = 0
+  let prevCb = 0
+  let prevCr = 0
+  const blkY = new Float64Array(64)
+  const blkCb = new Float64Array(64)
+  const blkCr = new Float64Array(64)
+  const du = new Int32Array(64)
+  const tmpDct = new Float64Array(64)
+
+  const encodeBlock = (
+    block: Float64Array,
+    prevDc: number,
+    dcTbl: Array<[number, number]>,
+    acTbl: Array<[number, number]>,
+    quant: number[]
+  ): number => {
+    for (let r = 0; r < 8; r++) {
+      const ro = r * 8
+      for (let u = 0; u < 8; u++) {
+        let s = 0
+        for (let x = 0; x < 8; x++) s += block[ro + x] * COS_TABLE[u][x]
+        tmpDct[ro + u] = s * (u === 0 ? 1 / Math.SQRT2 : 1)
+      }
+    }
+    for (let u = 0; u < 8; u++) {
+      for (let v = 0; v < 8; v++) {
+        let s = 0
+        for (let y = 0; y < 8; y++) s += tmpDct[y * 8 + u] * COS_TABLE[v][y]
+        const coeff = 0.25 * (v === 0 ? 1 / Math.SQRT2 : 1) * s
+        du[ZIGZAG[v * 8 + u]] = Math.round(coeff / quant[v * 8 + u])
+      }
+    }
+    const dcQ = du[0]
+    const diff = dcQ - prevDc
+    if (diff === 0) {
+      writeBits(dcTbl[0][0], dcTbl[0][1])
+    } else {
+      const sz = bitSize(diff)
+      writeBits(dcTbl[sz][0], dcTbl[sz][1])
+      writeVal(diff, sz)
+    }
+    let endPos = 63
+    while (endPos > 0 && du[endPos] === 0) endPos--
+    if (endPos === 0) {
+      writeBits(acTbl[0][0], acTbl[0][1])
+      return dcQ
+    }
+    let p = 1
+    while (p <= endPos) {
+      let zeros = 0
+      while (p <= endPos && du[p] === 0) {
+        zeros++
+        p++
+      }
+      while (zeros >= 16) {
+        writeBits(acTbl[0xf0][0], acTbl[0xf0][1])
+        zeros -= 16
+      }
+      const val = du[p]
+      const sz = bitSize(val)
+      const sym = (zeros << 4) | sz
+      writeBits(acTbl[sym][0], acTbl[sym][1])
+      writeVal(val, sz)
+      p++
+    }
+    if (endPos !== 63) {
+      writeBits(acTbl[0][0], acTbl[0][1])
+    }
+    return dcQ
+  }
+
+  const emitFlat = (val: number, prev: number, dcTbl: Array<[number, number]>, acTbl: Array<[number, number]>, quant: number[]) => {
+    const dcQ = Math.round((8 * val) / quant[0])
+    const diff = dcQ - prev
+    if (diff === 0) writeBits(dcTbl[0][0], dcTbl[0][1])
+    else { const sz = bitSize(diff); writeBits(dcTbl[sz][0], dcTbl[sz][1]); writeVal(diff, sz) }
+    writeBits(acTbl[0][0], acTbl[0][1])
+    return dcQ
+  }
+  const stride = width * 3
+  let rowIdx = 0
+  for (let by = 0; by < height; by += 8) {
+    const insideY = by + 8 <= height
+    for (let bx = 0; bx < width; bx += 8) {
+      const baseIdx = by * stride + bx * 3
+      const r0 = rgb[baseIdx], g0 = rgb[baseIdx + 1], b0 = rgb[baseIdx + 2]
+      let uniform = true
+      if (insideY && bx + 8 <= width) {
+        for (let py = 0; py < 8 && uniform; py++) {
+          let idx = baseIdx + py * stride
+          for (let px = 0; px < 8; px++, idx += 3) {
+            if (rgb[idx] !== r0 || rgb[idx + 1] !== g0 || rgb[idx + 2] !== b0) {
+              uniform = false
+              break
+            }
+          }
+        }
+      } else {
+        for (let py = 0; py < 8 && uniform; py++) {
+          const sy = py + by < height ? by + py : height - 1
+          const rowBase = sy * stride
+          for (let px = 0; px < 8; px++) {
+            const sx = px + bx < width ? bx + px : width - 1
+            const idx = rowBase + sx * 3
+            if (rgb[idx] !== r0 || rgb[idx + 1] !== g0 || rgb[idx + 2] !== b0) {
+              uniform = false
+              break
+            }
+          }
+        }
+      }
+      if (uniform) {
+        prevY = emitFlat(0.299 * r0 + 0.587 * g0 + 0.114 * b0 - 128, prevY, dcLum, acLum, qY)
+        prevCb = emitFlat(-0.16874 * r0 - 0.33126 * g0 + 0.5 * b0, prevCb, dcChr, acChr, qC)
+        prevCr = emitFlat(0.5 * r0 - 0.41869 * g0 - 0.08131 * b0, prevCr, dcChr, acChr, qC)
+      } else {
+        for (let py = 0; py < 8; py++) {
+          const sy = py + by < height ? by + py : height - 1
+          const rowBase = sy * stride
+          for (let px = 0; px < 8; px++) {
+            const sx = px + bx < width ? bx + px : width - 1
+            const idx = rowBase + sx * 3
+            const r = rgb[idx], g = rgb[idx + 1], b = rgb[idx + 2]
+            const k = py * 8 + px
+            blkY[k] = 0.299 * r + 0.587 * g + 0.114 * b - 128
+            blkCb[k] = -0.16874 * r - 0.33126 * g + 0.5 * b
+            blkCr[k] = 0.5 * r - 0.41869 * g - 0.08131 * b
+          }
+        }
+        prevY = encodeBlock(blkY, prevY, dcLum, acLum, qY)
+        prevCb = encodeBlock(blkCb, prevCb, dcChr, acChr, qC)
+        prevCr = encodeBlock(blkCr, prevCr, dcChr, acChr, qC)
+      }
+    }
+    rowIdx++
+    if (rowIdx % 16 === 0) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+  }
+
+  if (bitPos > 0) writeBits((1 << (8 - bitPos)) - 1, 8 - bitPos)
+  out.push(0xff, 0xd9)
+  return Buffer.from(out)
+}
+
+function buildQuoteRgbRaster(input: QuoteRenderInput): { rgb: Uint8Array; width: number; height: number } {
   const width = 640
   const wrappedItems = input.items.map((item) => {
     const codePart = item.part_code ? `[${item.part_code}] ` : ""
@@ -558,9 +803,11 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
       priceSummary: `X${item.quantity} | ${formatTry(item.line_total_kurus)}`,
     }
   })
+  const noteLines = input.notes ? wrapText(`NOT: ${input.notes}`, 48) : []
   const totalItemRows = wrappedItems.reduce((acc, it) => acc + it.lines.length + 1, 0)
   const itemsStartY = input.recipient_name ? 132 : 110
-  const rawHeight = Math.max(480, itemsStartY + totalItemRows * 20 + 96)
+  const notesHeight = noteLines.length > 0 ? noteLines.length * 20 + 12 : 0
+  const rawHeight = Math.max(480, itemsStartY + totalItemRows * 20 + notesHeight + 96)
   const height = Math.ceil(rawHeight / 8) * 8
   const rgb = new Uint8Array(width * height * 3)
   rgb.fill(255)
@@ -576,7 +823,6 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
   }
   drawBitmapText(rgb, width, height, 16, 14, `DOGRUADRES TEKLIF: ${input.quote_number}`, 2, [255, 255, 255])
 
-  // Quote metadata
   let cy = 58
   drawBitmapText(rgb, width, height, 16, cy, `BASLIK: ${input.title}`.slice(0, 48), 2, [20, 24, 32])
   cy += 22
@@ -587,7 +833,6 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
     cy += 22
   }
 
-  // Render every accepted line item with full wrapped description, part_code, and full-width price line
   cy += 8
   for (const item of wrappedItems) {
     for (const line of item.lines) {
@@ -598,7 +843,14 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
     cy += 20
   }
 
-  // Totals footer
+  if (noteLines.length > 0) {
+    cy += 6
+    for (const nLine of noteLines) {
+      drawBitmapText(rgb, width, height, 16, cy, nLine, 2, [55, 65, 81])
+      cy += 20
+    }
+  }
+
   drawBitmapText(
     rgb,
     width,
@@ -611,11 +863,20 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
   )
   drawBitmapText(rgb, width, height, 16, height - 34, `GENEL TOPLAM: ${formatTry(input.total_kurus)}`, 2, [17, 24, 39])
 
-  // Configurable red Draft watermark text
   if (shouldRenderDraftWatermark(input)) {
     const wmText = (input.watermark_text || "TASLAK").slice(0, 16)
     drawBitmapText(rgb, width, height, 150, Math.floor(height / 2) - 20, wmText, 5, [215, 32, 32])
   }
 
+  return { rgb, width, height }
+}
+
+export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
+  const { rgb, width, height } = buildQuoteRgbRaster(input)
   return encodeRgbToJpeg(rgb, width, height)
+}
+
+export async function renderQuoteJpgAsync(input: QuoteRenderInput): Promise<Buffer> {
+  const { rgb, width, height } = buildQuoteRgbRaster(input)
+  return encodeRgbToJpegAsync(rgb, width, height)
 }

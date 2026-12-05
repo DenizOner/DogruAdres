@@ -10,7 +10,7 @@ import {
   updateSettingsSchema,
   normalizeQuoteItems,
 } from "./validation"
-import { addBusinessDays, renderQuotePdf, renderQuoteJpg } from "./document-renderer"
+import { addBusinessDays, renderQuotePdf, renderQuoteJpgAsync } from "./document-renderer"
 import { projectQuoteAudit } from "./audit-envelope"
 import { QUOTE_SOURCE } from "./constants"
 import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
@@ -628,7 +628,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       notes: quote.notes,
       items: (latest?.items_json ?? []) as any[],
     }
-    const buffer = format === "pdf" ? renderQuotePdf(renderInput) : renderQuoteJpg(renderInput)
+    const buffer = format === "pdf" ? renderQuotePdf(renderInput) : await renderQuoteJpgAsync(renderInput)
     await this.emitAudit_(organizationId, actor, "quote.exported", "quote", quote.id, [`export_${format}`], sharedContext)
     return {
       buffer,
