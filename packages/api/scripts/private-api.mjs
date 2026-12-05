@@ -1,6 +1,8 @@
 import {spawn} from 'node:child_process'
+import {createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
-import {ingressConfig} from '../src/utils/ingress-config.ts'
+const require=createRequire(import.meta.url)
+const {ingressConfig}=require('../src/utils/ingress-config.ts')
 // Use the installed, supported CLI host/port flags. No framework hook/patch.
 const config=ingressConfig(process.env),target=new URL(config.privateOrigin)
 const mode=process.env.NODE_ENV==='production'?'start':'dev'
