@@ -35,6 +35,27 @@ export async function verifiedBuyerPurchaseGrant(
 }
 
 /** Foundation-only candidate. NOT permission to complete a Mercur cart. */
+export async function authorizedBuyerOrganizationDecision(
+  db:SecuritySql,token:string,organizationId:string
+):Promise<{person_id:string;organization_id:string;actor_type:string;actor_id:string;role:string}|null>{
+  if(!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId))
+    throw new IdentityAccessDenied()
+  const row=await new IdentitySessions(db).buyerOrganizationDecision(token,organizationId)
+  if(!row||row.organization_id!==organizationId)return null
+  const owner=row.role==="owner"&&row.protected_owner===true
+  // A protected Owner must still pass the default role action policy;
+  // narrowing it cannot fall through to a personal Member grant.
+  const grant=row.role==="owner"?false:row.has_buyer_grant===true
+  if(!organizationActionAllowed(row.role,"buyer.purchase",owner,grant))return null
+  return {
+    person_id:row.person_id,
+    organization_id:organizationId,
+    actor_type:row.actor_type,
+    actor_id:row.actor_id,
+    role:row.role,
+  }
+}
+
 export async function authorizedBuyerOrganization(
   db:SecuritySql,token:string,organizationId:string
 ):Promise<{person_id:string;organization_id:string}|null>{

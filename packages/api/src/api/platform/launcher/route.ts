@@ -3,27 +3,19 @@ import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../personal/security"
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
 import {
+  ALL_PLATFORM_LAUNCHER_IDS,
   PlatformLauncherConflict,
   PlatformLauncherInvalid,
 } from "../../../modules/dogruadres-access/platform-launcher"
 
 export const AUTHENTICATE = false
 
-const app = z.enum([
-  "organization-review",
-  "store-approvals",
-  "store-renames",
-  "store-closings",
-  "store-closing-reviews",
-  "platform-mfa",
-  "platform-smtp",
-  "store-policy",
-])
+const app = z.enum(ALL_PLATFORM_LAUNCHER_IDS)
 
 const writeBody = z
   .object({
-    app_ids: z.array(app).max(8),
-    collapsed_ids: z.array(app).max(8),
+    app_ids: z.array(app).max(ALL_PLATFORM_LAUNCHER_IDS.length),
+    collapsed_ids: z.array(app).max(ALL_PLATFORM_LAUNCHER_IDS.length),
     expected_version: z.number().int().min(0).max(2147483646),
   })
   .strict()

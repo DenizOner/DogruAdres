@@ -11,7 +11,7 @@ import {
   type SecuritySql,
 } from "./identity-session"
 import { platformApprovedSellerIds } from "./legal-store-ownership"
-import { authorizedBuyerOrganization } from "./buyer-permission"
+import { authorizedBuyerOrganization, authorizedBuyerOrganizationDecision } from "./buyer-permission"
 import { organizationActionAllowed } from "./role-action-policy"
 import type { FoundationAuditInput } from "./service"
 import { DOGRUADRES_AUDIT_MODULE } from "./service"
@@ -195,6 +195,12 @@ export class BuyerFollowAndCheckoutOperations {
     token:string,organizationId:string,context:Context={}
   ){
     return authorizedBuyerOrganization(securitySql(context.transactionManager),token,organizationId)
+  }
+
+  async personalBuyerOrganizationDecision(
+    token:string,organizationId:string,context:Context={}
+  ){
+    return authorizedBuyerOrganizationDecision(securitySql(context.transactionManager),token,organizationId)
   }
 
 

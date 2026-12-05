@@ -76,17 +76,23 @@ export async function verifyB05Ui(p: {
     const input = async (selector: string, value: string) => { await click(selector); await send("Input.insertText", { text: value }) }
     const select = async (org: typeof p.org1) => {
       const role = p.actor === "Owner" ? "owner" : org === p.org1 ? "admin" : "member"
-      const index = await evaluate(`Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===${JSON.stringify(org.name + " — " + role)})`)
+      const label = org.name + " — " + role
+      await until(async () => {
+        const labels = await evaluate("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
+        return Array.isArray(labels) && labels.includes(label)
+      }, 20000, "exact authorized Organization chooser entry")
+      const labels = await evaluate("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
+      const index = labels.indexOf(label)
       assert.ok(index >= 0, "Chooser entry missing"); await click(`#organizations button:nth-child(${index + 1})`)
     }
     const status = (text: string) => `document.getElementById('memberships-status').textContent===${JSON.stringify(text)}`
-    const ready = (n: number) => wait(`${status('Üyelik listesi güncellendi.')}&&document.querySelectorAll('#memberships p').length===${n}&&document.getElementById('memberships').ariaBusy==='false'`, "B05 visible list")
+    const ready = (n: number) => wait(`location.pathname==='/organization'&&${status('Üyelik listesi güncellendi.')}&&document.querySelectorAll('#memberships p').length===${n}&&document.getElementById('memberships').ariaBusy==='false'`, "B05 visible list")
     const arm = () => { assert.ok(!held && !holdNext, "Interception already armed"); holdNext = true }
     const paused = async () => { await until(async () => !!held, 20000, "B05 membership request pause"); return held }
     const release = async () => { const req = await paused(); held = undefined; await send("Fetch.continueRequest", { requestId: req.requestId }) }
     const loading = async () => {
       await paused()
-      assert.equal(await evaluate(`${status('Üyelikler yükleniyor…')}&&document.getElementById('memberships').ariaBusy==='true'&&document.querySelectorAll('#memberships p').length===0&&document.getElementById('memberships-status').getAttribute('role')==='status'&&document.getElementById('memberships-status').getAttribute('aria-live')==='polite'`), true, "Accessible loading and stale-list removal")
+      assert.equal(await evaluate(`location.pathname==='/organization'&&${status('Üyelikler yükleniyor…')}&&document.getElementById('memberships').ariaBusy==='true'&&document.querySelectorAll('#memberships p').length===0&&document.getElementById('memberships-status').getAttribute('role')==='status'&&document.getElementById('memberships-status').getAttribute('aria-live')==='polite'`), true, "Accessible loading and stale-list removal")
     }
     const realList = async (n: number) => {
       await ready(n)
@@ -114,10 +120,10 @@ export async function verifyB05Ui(p: {
             const refHidden = !document.getElementById('memberships-refresh')?.getClientRects().length;
             const invHidden = !document.getElementById('invite-member')?.getClientRects().length;
             const auditHidden = !document.getElementById('audit-timeline-section')?.getClientRects().length;
-            return { id: d.id, role: d.role, concealed: noControls && refHidden && invHidden && auditHidden };
+            return { path: location.pathname, id: d.id, role: d.role, concealed: noControls && refHidden && invHidden && auditHidden };
           } catch { return null; }
         })()`)
-        return !!(state && state.id === org.id && state.role === role.toLowerCase() && state.concealed)
+        return !!(state && state.path === '/organization' && state.id === org.id && state.role === role.toLowerCase() && state.concealed)
       }, 20000, role + " scope DOM and concealed panels")
       const forbidden = await evaluate(`fetch('/organization/memberships?organization=' + ${JSON.stringify(org.id)}).then(r => r.status)`)
       assert.equal(forbidden, 403, role + " genuine HTTP403")
@@ -127,9 +133,9 @@ export async function verifyB05Ui(p: {
     await send("Page.enable"); await send("Runtime.enable"); await send("Network.enable")
     assert.equal((await send("Network.getCookies", { urls: [p.origin] })).cookies.length, 0, "Fresh isolated Chrome profile")
     await send("Fetch.enable", { patterns: [{ urlPattern: p.origin + "/organization/memberships*", requestStage: "Request" }] })
-    await send("Page.navigate", { url: p.origin + "/personal" }); await wait(visible("login"), "B05 login UI")
+    await send("Page.navigate", { url: p.origin + "/personal" }); await wait(`location.pathname==='/personal'&&${visible("login")}`, "B05 personal login UI")
     await input('#login input[name="email"]', p.email); await input('#login input[name="password"]', p.password); await click("#login button")
-    await wait(`${visible('workspace')}&&document.getElementById('person').textContent===${JSON.stringify('Person: ' + p.personId)}&&document.querySelectorAll('#organizations button').length===2`, "Exact isolated actor identity")
+    await wait(`location.pathname==='/personal'&&${visible('workspace')}&&document.getElementById('person').textContent===${JSON.stringify('Person: ' + p.personId)}&&document.querySelectorAll('#organizations button').length===2`, "Exact isolated actor identity")
     if (p.actor === "Admin") {
       phase = "admin-denied"; await select(p.org1); await denied(p.org1, "Admin")
       note("Org1 Admin meaningful denial, no membership/Owner controls or stale rows")

@@ -225,6 +225,256 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(getEl("company-vehicle-plate").value).toBe("")
   })
 
+  it("F23: clears contact/order detail state on close/conceal and keeps forms disabled until authorized load completes", async () => {
+    const elements = new Map<string, any>()
+    const makeEl = (id = "") => ({
+      id,
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      children: [] as any[],
+      style: {},
+      className: "",
+      replaceChildren(...args: any[]) {
+        this.children = args
+      },
+      append(...args: any[]) {
+        this.children.push(...args)
+      },
+      reset() {
+        this.value = ""
+      },
+      focus() {},
+      setAttribute() {},
+      querySelectorAll() {
+        return []
+      },
+    })
+    const getEl = (id: string) => {
+      if (!elements.has(id)) elements.set(id, makeEl(id))
+      return elements.get(id)
+    }
+
+    let currentOrg = "daorg_1"
+    let organizationRequest = 1
+    let viewEpoch = 1
+    let resolveContacts: ((v: any) => void) | null = null
+    let failOrders = false
+
+    const context: Record<string, any> = {
+      el: getEl,
+      document: {
+        hidden: false,
+        getElementById: getEl,
+        createElement: (tag: string) => makeEl(tag),
+      },
+      get viewEpoch() {
+        return viewEpoch
+      },
+      set viewEpoch(v: number) {
+        viewEpoch = v
+      },
+      get currentOrg() {
+        return currentOrg
+      },
+      set currentOrg(v: string) {
+        currentOrg = v
+      },
+      get organizationRequest() {
+        return organizationRequest
+      },
+      set organizationRequest(v: number) {
+        organizationRequest = v
+      },
+      api: async (path: string) => {
+        if (path.startsWith("/organization/vehicles/contacts")) {
+          return await new Promise((resolve) => {
+            resolveContacts = resolve
+          })
+        }
+        if (path.startsWith("/organization/contacts")) {
+          return { contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }] }
+        }
+        if (path.startsWith("/organization/vehicles/orders")) {
+          if (failOrders) {
+            const err: any = new Error("Access denied")
+            err.httpStatus = 403
+            throw err
+          }
+          return { assignments: [{ id: "davoa_1", order_id: "order_1", item_title_snapshot: "Balata", quantity: 1 }], available_items: [] }
+        }
+        return {}
+      },
+    }
+
+    const vmCtx = vm.createContext(context)
+    vm.runInContext(
+      `${scriptVehicles}\nthis.__test = { openVehicleDetail, closeVehicleDetail, clearCompanyVehicles };`,
+      vmCtx
+    )
+
+    // 1. Before authorized data arrives, forms must be disabled & hidden
+    vmCtx.__test.openVehicleDetail({ id: "daveh_1", plate: "34 ABC 123" })
+    expect(getEl("company-vehicle-contact-link-form").disabled).toBe(true)
+    expect(getEl("company-vehicle-contact-link-form").hidden).toBe(true)
+    expect(getEl("company-vehicle-order-assign-form").disabled).toBe(true)
+    expect(getEl("company-vehicle-order-assign-form").hidden).toBe(true)
+
+    // 2. Context switch while contacts request is in-flight must discard stale response and wipe DOM
+    currentOrg = "daorg_2"
+    organizationRequest = 2
+    vmCtx.__test.clearCompanyVehicles()
+    resolveContacts!({ contacts: [{ id: "davcl_1", contact_id: "dacnt_1", role_label: "driver", contact: { display_name: "Ali Kaya", status: "active" } }] })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(getEl("company-vehicle-contacts-list").children).toHaveLength(0)
+    expect(getEl("company-vehicle-contact-link-form").disabled).toBe(true)
+    expect(getEl("company-vehicle-order-assign-form").disabled).toBe(true)
+
+    // 3. 403 on orders keeps order assign form disabled & clears order list
+    failOrders = true
+    vmCtx.__test.openVehicleDetail({ id: "daveh_2", plate: "06 XYZ 99" })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(getEl("company-vehicle-orders-list").children).toHaveLength(0)
+    expect(getEl("company-vehicle-order-assign-form").disabled).toBe(true)
+    expect(getEl("company-vehicle-order-assign-form").hidden).toBe(true)
+
+    // 4. concealPrivateView in lifecycle.ts must invoke clearCompanyVehicles
+    expect(organizationConsoleScripts).toContain("clearCompanyVehicles")
+    const { scriptLifecycle } = require("../console/scripts/lifecycle")
+    expect(scriptLifecycle).toContain("clearCompanyVehicles()")
+  })
+
+  it("F23/F24: separates Rehber GET failure from empty result, discards stale same-vehicle reopen, clears handlers, and preserves uncertain mutation message", async () => {
+    const elements = new Map<string, any>()
+    const makeEl = (id = "") => ({
+      id,
+      hidden: false,
+      disabled: false,
+      value: "",
+      textContent: "",
+      children: [] as any[],
+      style: {},
+      className: "",
+      onclick: null as any,
+      onchange: null as any,
+      onsubmit: null as any,
+      replaceChildren(...args: any[]) {
+        this.children = args
+      },
+      append(...args: any[]) {
+        this.children.push(...args)
+      },
+      reset() {
+        this.value = ""
+      },
+      focus() {},
+      setAttribute() {},
+      querySelectorAll() {
+        return []
+      },
+      querySelector() {
+        return null
+      },
+    })
+    const getEl = (id: string) => {
+      if (!elements.has(id)) elements.set(id, makeEl(id))
+      return elements.get(id)
+    }
+
+    let failRehber = true
+    let postContactsCount = 0
+    const pendingLinksResolvers: Array<(v: any) => void> = []
+
+    const context: Record<string, any> = {
+      el: getEl,
+      document: {
+        hidden: false,
+        getElementById: getEl,
+        createElement: (tag: string) => makeEl(tag),
+      },
+      FormData: class {
+        constructor(private form: any) {}
+        get(k: string) {
+          return this.form._vals?.[k] ?? ""
+        }
+      },
+      viewEpoch: 1,
+      currentOrg: "daorg_1",
+      organizationRequest: 1,
+      api: async (path: string, opts?: any) => {
+        if (path.startsWith("/organization/vehicles/contacts") && opts?.method === "POST") {
+          postContactsCount++
+          const err: any = new Error("Telafi doğrulanamadı")
+          err.httpStatus = 500
+          err.uncertain = true
+          err.data = { compensated: false, compensation_status: "failed" }
+          throw err
+        }
+        if (path.startsWith("/organization/vehicles/contacts")) {
+          return await new Promise((resolve) => pendingLinksResolvers.push(resolve))
+        }
+        if (path.startsWith("/organization/contacts")) {
+          if (failRehber) {
+            const err: any = new Error("Rehber erişim reddedildi")
+            err.httpStatus = 403
+            throw err
+          }
+          return { contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }] }
+        }
+        if (path.startsWith("/organization/vehicles/orders")) {
+          return { assignments: [], available_items: [] }
+        }
+        return {}
+      },
+    }
+
+    const vmCtx = vm.createContext(context)
+    vm.runInContext(
+      `${scriptVehicles}\nthis.__test = { openVehicleDetail, closeVehicleDetail };`,
+      vmCtx
+    )
+
+    // A. Rehber GET 403 error must NOT be treated as empty contacts; form stays disabled & error is shown
+    vmCtx.__test.openVehicleDetail({ id: "daveh_1", plate: "34 ABC 123" })
+    pendingLinksResolvers.shift()!({ contacts: [] })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(getEl("company-vehicle-contact-link-form").disabled).toBe(true)
+    expect(getEl("company-vehicle-contacts-status").textContent).toBe("Rehber erişim reddedildi")
+
+    // B. Reopening the SAME vehicle invalidates earlier in-flight response
+    failRehber = false
+    vmCtx.__test.openVehicleDetail({ id: "daveh_1", plate: "34 ABC 123" })
+    const staleResolver = pendingLinksResolvers.shift()!
+    vmCtx.__test.openVehicleDetail({ id: "daveh_1", plate: "34 ABC 123" })
+    const freshResolver = pendingLinksResolvers.shift()!
+    staleResolver({ contacts: [{ link_id: "stale", contact_id: "dacnt_stale", role_label: "driver", contact: { display_name: "Eski Kişi", status: "active" } }] })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(getEl("company-vehicle-contacts-list").children).toHaveLength(0)
+
+    freshResolver({ contacts: [] })
+    await new Promise((r) => setTimeout(r, 0))
+    expect(getEl("company-vehicle-contact-link-form").disabled).toBe(false)
+
+    // C. Uncertain 500 mutation triggers single readback and preserves uncertain message without blind retry
+    const linkForm = getEl("company-vehicle-contact-link-form")
+    linkForm._vals = { contact_id: "dacnt_1", role_label: "driver" }
+    const submitPromise = linkForm.onsubmit({ preventDefault() {}, target: linkForm })
+    await new Promise((r) => setTimeout(r, 0))
+    pendingLinksResolvers.shift()!({ contacts: [] })
+    await submitPromise
+    expect(postContactsCount).toBe(1)
+    expect(getEl("company-vehicle-contacts-status").textContent).toBe("Telafi doğrulanamadı")
+
+    // D. closeVehicleDetail clears onclick & onchange handlers
+    vmCtx.__test.closeVehicleDetail()
+    expect(getEl("company-vehicle-detail-edit").onclick).toBeNull()
+    expect(getEl("company-vehicle-detail-delete").onclick).toBeNull()
+    expect(getEl("company-vehicle-order-item-select").onchange).toBeNull()
+  })
+
   it("compiles full organizationConsoleScripts cleanly in JS syntax check", () => {
     expect(() => new vm.Script(organizationConsoleScripts)).not.toThrow()
   })

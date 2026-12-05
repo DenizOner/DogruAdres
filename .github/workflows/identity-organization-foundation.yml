@@ -349,14 +349,14 @@ jobs:
       - name: Storefront security headers and configuration unit tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/storefront
-        run: bun test next.config.headers.test.ts
+        run: bun test next.config.headers.test.ts src/lib/auth/safe-workspace-return.test.ts
       - name: Native SMTP HTTPS privacy negative regressions
         id: asvs_smtp_http
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: |
-          node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs
-          bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs
+          node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs integration-tests/postgres/b22-marker-lines.test.mjs
+          bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs integration-tests/postgres/b22-marker-lines.test.mjs
       - name: Focused security and authorization unit tests
         id: asvs_authz_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -408,23 +408,27 @@ jobs:
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: bun run jest --runInBand --forceExit --runTestsByPath src/modules/dogruadres-access/__tests__/identity-session.unit.spec.ts src/modules/dogruadres-access/__tests__/person-mobile.unit.spec.ts src/modules/dogruadres-access/__tests__/person-registration.unit.spec.ts src/modules/dogruadres-access/__tests__/legal-store-ownership.unit.spec.ts src/modules/dogruadres-access/__tests__/memberships-service.unit.spec.ts src/modules/dogruadres-access/__tests__/invitation-resend-service.unit.spec.ts src/modules/dogruadres-access/__tests__/actor-delegation.unit.spec.ts src/modules/dogruadres-access/__tests__/account-linking.unit.spec.ts src/utils/__tests__/ingress-config.unit.spec.ts src/api/personal/__tests__/ingress.unit.spec.ts src/api/personal/__tests__/profile.unit.spec.ts src/api/personal/__tests__/register.unit.spec.ts src/api/personal/__tests__/organization-applications.unit.spec.ts src/api/platform/__tests__/platform-organization-applications.unit.spec.ts src/api/organization/__tests__/organization-return-requests.unit.spec.ts src/modules/dogruadres-access/__tests__/tax-certificate-policy.unit.spec.ts src/modules/dogruadres-access/__tests__/tax-certificate-scanner.unit.spec.ts src/api/personal/__tests__/organization-selection.unit.spec.ts src/api/personal/__tests__/organization-stores.unit.spec.ts src/api/personal/__tests__/store-owner-pause.unit.spec.ts src/api/personal/__tests__/store-owner-closing.unit.spec.ts src/api/personal/__tests__/store-approvals.unit.spec.ts src/api/personal/__tests__/store-product-permissions.unit.spec.ts src/api/personal/__tests__/store-member-connections.unit.spec.ts src/api/personal/__tests__/buyer-permissions.unit.spec.ts src/api/personal/__tests__/buyer-context.unit.spec.ts src/api/personal/__tests__/catalog.unit.spec.ts src/api/personal/__tests__/native-try-list-price.unit.spec.ts src/api/personal/__tests__/native-group-try-reference.unit.spec.ts src/api/personal/__tests__/store-price-groups.unit.spec.ts src/api/personal/__tests__/product-drafts.unit.spec.ts src/api/personal/__tests__/launcher.unit.spec.ts src/api/personal/__tests__/workspace-lifetime.unit.spec.ts src/api/personal/__tests__/notifications.unit.spec.ts src/api/personal/__tests__/memberships.unit.spec.ts src/api/personal/__tests__/invitations.unit.spec.ts src/api/dogruadres/__tests__/audit-timeline.unit.spec.ts src/api/personal/__tests__/audit-timeline.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-policy.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-login-decision.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-persistence.unit.spec.ts src/modules/dogruadres-access/__tests__/audit-persistence.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/envelope.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/relay.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-settings-service.unit.spec.ts src/modules/dogruadres-access/__tests__/native-mfa-summary.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-enrollment-ticket.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-session-scope.unit.spec.ts src/api/personal/__tests__/mfa-settings.unit.spec.ts src/api/personal/__tests__/mfa-management.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-management.unit.spec.ts src/api/personal/__tests__/mfa-shell.unit.spec.ts src/api/personal/__tests__/mfa-enrollment.unit.spec.ts src/api/personal/__tests__/mfa-login-runtime.unit.spec.ts src/api/personal/__tests__/mfa-challenge-recovery.unit.spec.ts src/modules/dogruadres-access/__tests__/provision-personal-organization.unit.spec.ts src/api/personal/__tests__/platform.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-client.unit.spec.ts src/api/personal/__tests__/platform-smtp.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-settings.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-crypto.unit.spec.ts src/api/personal/__tests__/store-applications.unit.spec.ts src/api/personal/__tests__/store-rename-requests.unit.spec.ts src/api/personal/__tests__/platform-store-renames.unit.spec.ts
+        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/identity-session.unit.spec.ts src/modules/dogruadres-access/__tests__/person-mobile.unit.spec.ts src/modules/dogruadres-access/__tests__/person-registration.unit.spec.ts src/modules/dogruadres-access/__tests__/legal-store-ownership.unit.spec.ts src/modules/dogruadres-access/__tests__/memberships-service.unit.spec.ts src/modules/dogruadres-access/__tests__/invitation-resend-service.unit.spec.ts src/modules/dogruadres-access/__tests__/actor-delegation.unit.spec.ts src/modules/dogruadres-access/__tests__/account-linking.unit.spec.ts src/utils/__tests__/ingress-config.unit.spec.ts src/api/personal/__tests__/ingress.unit.spec.ts src/api/personal/__tests__/profile.unit.spec.ts src/api/personal/__tests__/register.unit.spec.ts src/api/personal/__tests__/organization-applications.unit.spec.ts src/api/platform/__tests__/platform-organization-applications.unit.spec.ts src/api/organization/__tests__/organization-return-requests.unit.spec.ts src/modules/dogruadres-access/__tests__/tax-certificate-policy.unit.spec.ts src/modules/dogruadres-access/__tests__/tax-certificate-scanner.unit.spec.ts src/api/personal/__tests__/organization-selection.unit.spec.ts src/api/personal/__tests__/organization-stores.unit.spec.ts src/api/personal/__tests__/store-owner-pause.unit.spec.ts src/api/personal/__tests__/store-owner-closing.unit.spec.ts src/api/personal/__tests__/store-approvals.unit.spec.ts src/api/personal/__tests__/store-product-permissions.unit.spec.ts src/api/personal/__tests__/store-member-connections.unit.spec.ts src/api/personal/__tests__/buyer-permissions.unit.spec.ts src/api/personal/__tests__/buyer-context.unit.spec.ts src/api/personal/__tests__/catalog.unit.spec.ts src/api/personal/__tests__/native-try-list-price.unit.spec.ts src/api/personal/__tests__/native-group-try-reference.unit.spec.ts src/api/personal/__tests__/store-price-groups.unit.spec.ts src/api/personal/__tests__/product-drafts.unit.spec.ts src/api/personal/__tests__/launcher.unit.spec.ts src/api/personal/__tests__/platform-launcher-ui.unit.spec.ts src/api/personal/__tests__/workspace-lifetime.unit.spec.ts src/api/personal/__tests__/notifications.unit.spec.ts src/api/personal/__tests__/memberships.unit.spec.ts src/api/personal/__tests__/invitations.unit.spec.ts src/api/dogruadres/__tests__/audit-timeline.unit.spec.ts src/api/personal/__tests__/audit-timeline.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-policy.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-login-decision.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-persistence.unit.spec.ts src/modules/dogruadres-access/__tests__/audit-persistence.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/envelope.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/relay.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-settings-service.unit.spec.ts src/modules/dogruadres-access/__tests__/native-mfa-summary.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-enrollment-ticket.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-session-scope.unit.spec.ts src/api/personal/__tests__/mfa-settings.unit.spec.ts src/api/personal/__tests__/mfa-management.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-management.unit.spec.ts src/api/personal/__tests__/mfa-shell.unit.spec.ts src/api/personal/__tests__/mfa-enrollment.unit.spec.ts src/api/personal/__tests__/mfa-login-runtime.unit.spec.ts src/api/personal/__tests__/mfa-challenge-recovery.unit.spec.ts src/modules/dogruadres-access/__tests__/provision-personal-organization.unit.spec.ts src/api/personal/__tests__/platform.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-client.unit.spec.ts src/api/personal/__tests__/platform-smtp.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-settings.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-crypto.unit.spec.ts src/api/personal/__tests__/store-applications.unit.spec.ts src/api/personal/__tests__/store-rename-requests.unit.spec.ts src/api/personal/__tests__/platform-store-renames.unit.spec.ts
       - name: Vehicle module unit tests (#221, ADR-0006)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: bun run jest --runInBand --forceExit --runTestsByPath src/api/dogruadres/__tests__/vehicle-routes.unit.spec.ts src/api/organization/__tests__/organization-vehicles-ingress.unit.spec.ts src/api/organization/__tests__/organization-vehicles-route.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/service.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/validation.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/vehicle-relay.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/authorization.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/vehicle-uow.unit.spec.ts src/jobs/__tests__/dogruadres-audit-relay.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/service.unit.spec.ts
+        run: bun run jest --runInBand --runTestsByPath src/api/dogruadres/__tests__/vehicle-routes.unit.spec.ts src/api/personal/__tests__/company-vehicles-console.unit.spec.ts src/api/organization/__tests__/organization-vehicles-ingress.unit.spec.ts src/api/organization/__tests__/organization-vehicles-route.unit.spec.ts src/api/organization/__tests__/organization-vehicle-contacts.unit.spec.ts src/api/organization/__tests__/organization-vehicle-orders.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/service.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/validation.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/vehicle-relay.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/authorization.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/vehicle-uow.unit.spec.ts src/jobs/__tests__/dogruadres-audit-relay.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/service.unit.spec.ts
       - name: DA-CAT unit tests (Rehber, Canonical Merge & Inventory)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: bun run jest --runInBand --forceExit --runTestsByPath src/modules/dogruadres-rehber/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-rehber/__tests__/service.unit.spec.ts src/modules/dogruadres-rehber/__tests__/validation.unit.spec.ts src/api/organization/__tests__/organization-contacts-access.unit.spec.ts src/modules/dogruadres-catalog-merge/__tests__/service.unit.spec.ts src/api/platform/__tests__/platform-catalog-merges.unit.spec.ts src/modules/dogruadres-inventory/__tests__/service.unit.spec.ts src/api/organization/__tests__/organization-inventory-access.unit.spec.ts src/modules/dogruadres-access/__tests__/platform-launcher.unit.spec.ts src/modules/dogruadres-access/__tests__/security.unit.spec.ts
+        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-rehber/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-rehber/__tests__/service.unit.spec.ts src/modules/dogruadres-rehber/__tests__/validation.unit.spec.ts src/api/organization/__tests__/organization-contacts-access.unit.spec.ts src/modules/dogruadres-catalog-merge/__tests__/service.unit.spec.ts src/api/platform/__tests__/platform-catalog-merges.unit.spec.ts src/modules/dogruadres-inventory/__tests__/service.unit.spec.ts src/api/organization/__tests__/organization-inventory-access.unit.spec.ts src/modules/dogruadres-access/__tests__/platform-launcher.unit.spec.ts src/modules/dogruadres-access/__tests__/security.unit.spec.ts
       - name: Closed public front door unit contract
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: node --test integration-tests/session-vertical/frontdoor.unit.test.mjs
+      - name: Buyer OrderGroup source isolation regression (#377)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: .
+        run: node --test quality/e2e/baris-377-commerce-same-person-two-org-order.unit.test.mjs
       - name: Native HTTP test syntax only
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
@@ -629,6 +633,7 @@ jobs:
           bun integration-tests/postgres/mfa-persistence.pg16.test.ts
           bun integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts
           bun integration-tests/postgres/foundation-membership-transaction.pg16.test.ts
+          bun integration-tests/postgres/vehicle-policy-a-compensation.pg16.test.ts
           # Focused B22 delivery-clock PG16 acceptance is independent of the
           # later, still-MANDATORY ClamAV/Chrome gates. An upstream APT mirror
           # outage must not erase the evidence for this isolated user risk.
@@ -669,7 +674,7 @@ jobs:
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b02-evidence.log"
       - name: Preserve sanitized B02 execution evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b02'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b02-native-http-sql
           path: ${{ runner.temp }}/b02-evidence.log
@@ -688,7 +693,7 @@ jobs:
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b04-evidence.log"
       - name: Preserve sanitized B04 execution evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b04'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b04-native-http-sql
           path: ${{ runner.temp }}/b04-evidence.log
@@ -754,7 +759,7 @@ jobs:
         id: date
         run: echo "date=$(date +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
       - name: Cache ClamAV virus signatures
-        uses: actions/cache@d4323d4df104b026a6aa633fdb11d772146be0bf # v4.2.2
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: /home/runner/.clamav-cache
           key: clamav-signatures-${{ runner.os }}-${{ steps.date.outputs.date }}
@@ -887,7 +892,13 @@ jobs:
           B22_UI_AUTO_SCOPE: b22-ui
         run: |
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
-          bun integration-tests/postgres/vehicle-browser-axe.test.ts
+      - name: Vehicle workspace real Chrome and axe acceptance
+        if: github.event_name != 'workflow_dispatch'
+        working-directory: packages/api
+        timeout-minutes: 3
+        env:
+          CI: 'true'
+        run: bun integration-tests/postgres/vehicle-browser-axe.test.ts
       - name: Prepare existing Admin and Vendor assets for browser privacy acceptance
         if: github.event_name != 'workflow_dispatch'
         working-directory: .
@@ -921,6 +932,7 @@ jobs:
           }
           NODE
       - name: Native Admin SMTP real Chrome and disposable PG16
+        id: admin_smtp_browser
         if: github.event_name != 'workflow_dispatch'
         working-directory: packages/api
         timeout-minutes: 10
@@ -933,14 +945,16 @@ jobs:
           B22_ADMIN_SMTP: 'true'
         run: |
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
-          bun integration-tests/postgres/vehicle-browser-axe.test.ts
+      - name: Report Admin SMTP browser evidence not executed
+        if: ${{ always() && github.event_name != 'workflow_dispatch' && steps.admin_smtp_browser.outcome == 'skipped' }}
+        run: echo 'Admin SMTP browser evidence NOT EXECUTED (producer skipped)' >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve synthetic Admin SMTP browser evidence
-        if: ${{ always() && github.event_name != 'workflow_dispatch' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: ${{ always() && github.event_name != 'workflow_dispatch' && (steps.admin_smtp_browser.outcome == 'success' || steps.admin_smtp_browser.outcome == 'failure' || steps.admin_smtp_browser.outcome == 'cancelled') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b22-admin-smtp-chrome-http-pg16
           path: ${{ runner.temp }}/b22-admin-smtp-evidence
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
       - name: Full Medusa CLI module migration on disposable PG16
         if: github.event_name != 'workflow_dispatch'
@@ -953,7 +967,6 @@ jobs:
           PG_MFA_TEST_SCOPE: verification
         run: |
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
-          bun integration-tests/postgres/vehicle-browser-axe.test.ts
       - name: B04-UI-only real Chrome and native HTTP/SQL acceptance
         if: github.event_name == 'workflow_dispatch' && inputs.scope == 'b04-ui'
         working-directory: packages/api
@@ -970,7 +983,7 @@ jobs:
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b04-ui-evidence.log"
       - name: Preserve sanitized B04-UI execution evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b04-ui'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b04-ui-chrome-http-sql
           path: ${{ runner.temp }}/b04-ui-evidence.log
@@ -991,7 +1004,7 @@ jobs:
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b05-ui-evidence.log"
       - name: Preserve sanitized B05-UI execution evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b05-ui'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b05-ui-chrome-http-sql
           path: ${{ runner.temp }}/b05-ui-evidence.log
@@ -1021,7 +1034,7 @@ jobs:
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b06-ui-evidence.log"
       - name: Preserve sanitized B06-only acceptance evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b06-ui'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b06-ui-chrome-mfa-http-sql
           path: |
@@ -1053,7 +1066,7 @@ jobs:
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b07-ui-evidence.log"
       - name: Preserve sanitized B07-only acceptance evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b07-ui'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b07-ui-chrome-mfa-http-sql
           path: |
@@ -1085,7 +1098,7 @@ jobs:
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b08-ui-evidence.log"
       - name: Preserve sanitized B08-only acceptance evidence
         if: always() && github.event_name == 'workflow_dispatch' && inputs.scope == 'b08-ui'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b08-ui-chrome-mfa-http-sql
           path: |

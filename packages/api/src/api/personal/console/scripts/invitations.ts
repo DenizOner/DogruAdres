@@ -1,6 +1,6 @@
 // Kişisel konsol istemci betiği: invitations.ts
 export const scriptInvitations: string = `  async function links(){
-    const root=el('bindings');root.replaceChildren();
+    const root=el('bindings');if(!root)return;root.replaceChildren();
     const data=await api('links');
     if(!Array.isArray(data.bindings)||data.bindings.some(item=>
       !item||typeof item.is_primary!=='boolean'||
@@ -23,7 +23,7 @@ export const scriptInvitations: string = `  async function links(){
           b.disabled=true;
           try{
             await api('links',{method:'POST',body:JSON.stringify({action:'unlink',binding_id:item.id})});
-            await links();el('actor-result').textContent='';
+            await links();
             status('Hesap bağı kaldırıldı');
           }catch(e){status(e.message);if(!e.uncertain)b.disabled=false}
         };
@@ -32,9 +32,9 @@ export const scriptInvitations: string = `  async function links(){
     }
   }
   function clearPendingInvitations(){
-    el('pending-invitations-panel').hidden=true;
-    el('pending-invitations').replaceChildren();
-    el('pending-invitations-status').textContent='';
+    if(el('pending-invitations-panel'))el('pending-invitations-panel').hidden=true;
+    if(el('pending-invitations'))el('pending-invitations').replaceChildren();
+    if(el('pending-invitations-status'))el('pending-invitations-status').textContent='';
   }
   async function pendingInvitations(org,request){
     if(request!==organizationRequest||currentOrg!==org)return;

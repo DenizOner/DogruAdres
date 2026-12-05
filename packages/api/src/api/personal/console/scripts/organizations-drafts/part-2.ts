@@ -1,66 +1,8 @@
 // Kişisel konsol istemci betiği alt modülü: organizations-drafts/part-2.ts
-export const scriptOrganizationsDraftsPart2: string = `            previewBtn.disabled=true;safeImage.hidden=true;previewBox.hidden=true;
-            previewBox.scrollTop=0;
-            previewNote.textContent=' — ClamAV güncelliği kontrol ediliyor; gerekirse yeniden taranıyor ve güvenli görsel hazırlanıyor.';
-            safeImage.onload=()=>{
-              if(!currentReviewView()||!row.isConnected)return;
-              safeImage.hidden=false;previewBox.hidden=false;
-              previewBtn.disabled=false;
-              updateCompletePreview();
-            };
-            safeImage.onerror=()=>{
-              if(!currentReviewView()||!row.isConnected)return;
-              previewReady=false;safeImage.hidden=true;previewBox.hidden=true;
-              approveBtn.hidden=true;approveBtn.disabled=true;
-              previewBtn.disabled=false;
-              previewNote.textContent=' — Virüs taraması doğrulanamadı veya güvenli görsel açılamadı. Tarama veya güvenli önizleme kullanılamıyor; onay kapalı. Belgeyi açmayın; yeniden deneyin.';
-            };
-            safeImage.src='/platform/organization-applications?action=review_preview&application_id='+
-              encodeURIComponent(item.id);
-          };
-          approveBtn.onclick=async()=>{
-            if(!previewReady||approveBtn.disabled||!currentReviewView()||!row.isConnected)return;
-            previewReady=false;approveBtn.disabled=true;
-            try{
-              await api('/platform/organization-applications',{method:'POST',body:JSON.stringify({
-                action:'review_decision',application_id:item.id,
-                expected_version:item.version,decision:'approve',
-                notes:notesInput.value.trim()||undefined
-              })});
-              await refreshOrganizationReviews();
-            }catch{
-              // Authorization, scan freshness, preview failure and stale
-              // document versions never produce optimistic UI success.
-              if(currentReviewView()&&row.isConnected){
-                safeImage.hidden=true;previewBox.hidden=true;approveBtn.hidden=true;
-                previewNote.textContent=' — Onay tamamlanamadı; güvenli incelemeyi yeniden başlatın.';
-                previewBtn.disabled=false;
-              }
-            }
-          };
-          row.append(previewBtn,previewBox,approveBtn);
-        }
-        list.append(row);
-      }
-      organizationReviewCursor=data.next_cursor;
-      more.hidden=!organizationReviewCursor;
-      el('organization-review-status').textContent=list.children.length?
-        list.children.length+' başvuru listelendi.':'İnceleme bekleyen başvuru yok.';
-    }catch{
-      if(stillAuthorizedView()){
-        // Fail closed if authorization, connectivity or cursor validity is uncertain.
-        clearOrganizationReviews();
-      }
-    }finally{
-      if(stillAuthorizedView())more.disabled=false;
-    }
-  }
-  el('organization-review-refresh').onclick=()=>void refreshOrganizationReviews();
-  el('organization-review-more').onclick=()=>void refreshOrganizationReviews(true);
-  el('organization-draft-refresh').onclick=()=>{
+export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-draft-refresh'))el('organization-draft-refresh').onclick=()=>{
     if(!organizationDraftSaving)void refreshOrganizationDrafts();
   };
-  el('organization-draft-more').onclick=()=>{
+  if(el('organization-draft-more'))el('organization-draft-more').onclick=()=>{
     if(!organizationDraftSaving)void refreshOrganizationDrafts(true);
   };
   async function withdrawOrganizationApplication(id,version){
@@ -101,9 +43,9 @@ export const scriptOrganizationsDraftsPart2: string = `            previewBtn.di
       }
     }
   }
-  el('organization-draft-withdraw').onclick=()=>
+  if(el('organization-draft-withdraw'))el('organization-draft-withdraw').onclick=()=>
     void withdrawOrganizationApplication(organizationDraftId,organizationDraftVersion);
-  el('organization-draft-form').onsubmit=async e=>{
+  if(el('organization-draft-form'))el('organization-draft-form').onsubmit=async e=>{
     e.preventDefault();
     const form=e.currentTarget,button=form.querySelector('button');
     if(organizationDraftSaving||button.disabled||document.hidden||el('workspace').hidden)return;
@@ -184,7 +126,7 @@ export const scriptOrganizationsDraftsPart2: string = `            previewBtn.di
       }
     }
   };
-  el('organization-document-upload').onclick=async()=>{
+  if(el('organization-document-upload'))el('organization-document-upload').onclick=async()=>{
     const fileInput=el('organization-document-file');
     const file=organizationDocumentSelection||fileInput.files?.[0];
     if(!file){
@@ -259,27 +201,29 @@ export const scriptOrganizationsDraftsPart2: string = `            previewBtn.di
     el('organization-application-submit').hidden=true;
     el('organization-document-status').textContent='Dosya seçildi: '+file.name+'. Henüz virüs taramasından geçirilmedi. Belgeyi yükle düğmesine basınca tarama başlayacak.';
   }
-  el('organization-document-file').onchange=e=>chooseOrganizationDocument(e.currentTarget.files?.[0]);
+  if(el('organization-document-file'))el('organization-document-file').onchange=e=>chooseOrganizationDocument(e.currentTarget.files?.[0]);
   const taxDropzone=el('organization-document-dropzone');
-  taxDropzone.ondragover=e=>{
-    e.preventDefault();
-    if(!organizationDraftSaving&&!document.hidden&&!el('organization-document-section').hidden)
-      taxDropzone.style.outline='2px dashed currentColor';
-  };
-  taxDropzone.ondragleave=()=>{taxDropzone.style.outline='';};
-  taxDropzone.ondrop=e=>{
-    e.preventDefault();taxDropzone.style.outline='';
-    if(!e.dataTransfer||e.dataTransfer.files.length!==1){
-      organizationDocumentSelection=null;
+  if(taxDropzone){
+    taxDropzone.ondragover=e=>{
+      e.preventDefault();
+      if(!organizationDraftSaving&&!document.hidden&&!el('organization-document-section').hidden)
+        taxDropzone.style.outline='2px dashed currentColor';
+    };
+    taxDropzone.ondragleave=()=>{taxDropzone.style.outline='';};
+    taxDropzone.ondrop=e=>{
+      e.preventDefault();taxDropzone.style.outline='';
+      if(!e.dataTransfer||e.dataTransfer.files.length!==1){
+        organizationDocumentSelection=null;
+        el('organization-document-file').value='';
+        el('organization-document-status').textContent='Lütfen aynı anda yalnız bir belge bırakın.';
+        return;
+      }
       el('organization-document-file').value='';
-      el('organization-document-status').textContent='Lütfen aynı anda yalnız bir belge bırakın.';
-      return;
-    }
-    el('organization-document-file').value='';
-    chooseOrganizationDocument(e.dataTransfer.files[0]);
-  };
+      chooseOrganizationDocument(e.dataTransfer.files[0]);
+    };
+  }
 
-  el('organization-application-submit').onclick=async()=>{
+  if(el('organization-application-submit'))el('organization-application-submit').onclick=async()=>{
     if(organizationDraftSaving||!organizationDraftId||organizationDraftVersion<1||
        document.hidden||el('workspace').hidden)return;
     const id=organizationDraftId,version=organizationDraftVersion,epoch=viewEpoch;

@@ -3,21 +3,7 @@
  * Navigation only among existing, server-verified Platform Admin functions.
  * Never grant staff, actor, Store, Buyer or permission privilege.
  */
-export type PlatformLauncherId =
-  | "organization-review"
-  | "organization-provision"
-  | "store-approvals"
-  | "store-renames"
-  | "store-name-transfers"
-  | "store-closings"
-  | "store-closing-reviews"
-  | "platform-mfa"
-  | "session-policy"
-  | "platform-smtp"
-  | "store-policy"
-  | "catalog-merges"
-
-export const ALL_PLATFORM_LAUNCHER_IDS: readonly PlatformLauncherId[] = [
+export const ALL_PLATFORM_LAUNCHER_IDS = [
   "organization-review",
   "organization-provision",
   "store-approvals",
@@ -31,6 +17,7 @@ export const ALL_PLATFORM_LAUNCHER_IDS: readonly PlatformLauncherId[] = [
   "store-policy",
   "catalog-merges",
 ] as const
+export type PlatformLauncherId = typeof ALL_PLATFORM_LAUNCHER_IDS[number]
 
 export class PlatformLauncherInvalid extends Error {
   constructor() {

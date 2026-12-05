@@ -13,6 +13,7 @@ export const htmlProfileSecurity: string = `  <section id="workspace" hidden>
         <a href="#organization-draft-title" style="display:inline-flex;align-items:center;gap:.375rem;padding:.5rem 1rem;background:var(--da-blue-pale);color:var(--da-blue-dark);border:1.5px solid var(--da-blue-muted);border-radius:.5rem;font-size:.875rem;font-weight:600;text-decoration:none">Yeni Şirket Oluştur</a>
         <a href="#bindings" style="display:inline-flex;align-items:center;gap:.375rem;padding:.5rem 1rem;background:var(--da-blue-pale);color:var(--da-blue-dark);border:1.5px solid var(--da-blue-muted);border-radius:.5rem;font-size:.875rem;font-weight:600;text-decoration:none">Bağlı Hesaplarım</a>
         <a href="#personal-appearance-panel" style="display:inline-flex;align-items:center;gap:.375rem;padding:.5rem 1rem;background:var(--da-blue-pale);color:var(--da-blue-dark);border:1.5px solid var(--da-blue-muted);border-radius:.5rem;font-size:.875rem;font-weight:600;text-decoration:none">Görünüm ve Dil Tercihleri</a>
+        <span style="display:inline-flex;align-items:center;gap:.375rem;padding:.5rem 1rem;background:#f1f5f9;color:#94a3b8;border:1.5px solid #e2e8f0;border-radius:.5rem;font-size:.875rem;font-weight:600;cursor:not-allowed" title="Yakında aktif olacak">İş İlanları Panosu — henüz kullanıma açık değil.</span>
       </div>
     </nav>
     <form id="person-mobile-form" hidden style="grid-column:1/-1;padding:1.25rem 1.375rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
@@ -67,7 +68,7 @@ export const htmlProfileSecurity: string = `  <section id="workspace" hidden>
       <p id="personal-badge-mfa" style="margin:.2rem 0;font-size:.8125rem;color:var(--da-ink-muted)">MFA durumu yükleniyor…</p>
       <p id="personal-badge-phone" style="margin:.2rem 0;font-size:.8125rem;color:var(--da-ink-muted)">Cep telefonu durumu yükleniyor…</p>
     </section>
-    <form id="personal-appearance-panel" style="grid-column:1/-1;margin-top:.75rem;padding:1rem 1.25rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+    <form id="personal-appearance-panel" tabindex="-1" style="grid-column:1/-1;margin-top:.75rem;padding:1rem 1.25rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
       <h3 style="margin:0 0 .375rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Kişisel Görünüm, Dil ve Gösterim Tercihleri</h3>
       <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Arayüz dili, gösterim para birimi, gezinme ülkesi ve üç modlu tema tercihleri yalnızca kişisel hesabınıza aittir; mağaza fiyatlarını veya şirket yetkilerini değiştirmez.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.75rem">

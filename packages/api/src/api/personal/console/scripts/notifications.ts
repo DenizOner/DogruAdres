@@ -73,16 +73,24 @@ export const scriptNotifications: string = `  let recoveryCodes=[];
     el('notification-panel').hidden=true;
     el('notification-bell').setAttribute('aria-expanded','false');
     const sec=el('notification-preferences-section');
-    if(!sec.hidden){
+    if(!sec){
+      if(typeof location.assign==='function')location.assign('/personal?section=notification-preferences');
+      return;
+    }
+    focusNotificationPreferences();
+  };
+  function focusNotificationPreferences(){
+    const sec=el('notification-preferences-section');
+    if(sec&&!sec.hidden&&!document.hidden&&!el('workspace').hidden){
       el('notif-pref-advanced').open=true;
       sec.scrollIntoView?.({behavior:'smooth',block:'start'});
       sec.focus();
     }
-  };
+  }
   el('notification-panel').onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();closeNotifications()}};
-  function clearMfaCodes(){recoveryCodes=[];el("mfa-codes-value").textContent="";el("mfa-codes-value").hidden=true;el("mfa-codes").hidden=true}
+  function clearMfaCodes(){recoveryCodes=[];const value=el("mfa-codes-value"),panel=el("mfa-codes");if(value){value.textContent="";value.hidden=true;}if(panel)panel.hidden=true;}
   let currentOrg='',currentPersonId='',linkIntent='',organizationRequest=0,storeRequest=0,mfaState=null,timelineCursor=null,timelineOrg='',timelineRequest=0;
-  let notifPrefVersion=null,notifPrefData=null,notifPrefRequest=0;
+  let notifPrefVersion=null,notifPrefData=null,notifPrefRequest=0,notifPrefBusy=false,notifPrefScope=null;
   const notifCategoryLabels={
     security_account:'Güvenlik, Hesap ve Oturum (Zorunlu)',
     owner_closing:'Owner Yetkisi ve Mağaza Kapatma (Zorunlu)',
@@ -94,10 +102,12 @@ export const scriptNotifications: string = `  let recoveryCodes=[];
     marketing_promotions:'Tanıtım ve Pazarlama',
   };
   function clearNotificationPreferences(){
-    notifPrefRequest++;notifPrefVersion=null;notifPrefData=null;
-    el('notification-preferences-section').hidden=true;
-    el('notif-pref-rows').replaceChildren();
-    el('notif-pref-status').textContent='';
+    notifPrefRequest++;notifPrefVersion=null;notifPrefData=null;notifPrefBusy=false;notifPrefScope=null;
+    if(el('notif-pref-save'))el('notif-pref-save').disabled=true;
+    if(el('notif-pref-reset'))el('notif-pref-reset').disabled=true;
+    if(el('notification-preferences-section'))el('notification-preferences-section').hidden=true;
+    if(el('notif-pref-rows'))el('notif-pref-rows').replaceChildren();
+    if(el('notif-pref-status'))el('notif-pref-status').textContent='';
   }
   function renderNotificationPreferences(){
     const tbody=el('notif-pref-rows');
@@ -136,56 +146,86 @@ export const scriptNotifications: string = `  let recoveryCodes=[];
       tbody.append(tr);
     }
   }
+  function notifPrefCurrent(req,epoch,person){
+    return req===notifPrefRequest&&epoch===viewEpoch&&person===currentPersonId&&!!person&&
+      !document.hidden&&!el('workspace').hidden;
+  }
+  function notifPrefControls(disabled){
+    el('notif-pref-save').disabled=disabled;el('notif-pref-reset').disabled=disabled;
+    if(disabled)el('notif-pref-table')?.querySelectorAll('input, select').forEach(c=>{c.disabled=true;});
+  }
+  function publishNotificationPreferences(result,epoch,person){
+    if(!Number.isSafeInteger(result?.version)||result.version<0||
+       !Array.isArray(result.categories)||!result.preferences||typeof result.preferences!=='object'||
+       result.categories.some(cat=>!result.preferences[cat.id]))throw Error('Geçersiz tercih yanıtı');
+    notifPrefVersion=result.version;notifPrefData=result;notifPrefScope={epoch,person};
+    renderNotificationPreferences();el('notification-preferences-section').hidden=false;
+  }
   async function refreshNotificationPreferences(){
-    const reqId=++notifPrefRequest,epoch=viewEpoch,person=currentPersonId;
-    el('notification-preferences-section').hidden=true;
+    const epoch=viewEpoch,person=currentPersonId;
+    if(!el('notification-preferences-section')||!person||document.hidden||el('workspace').hidden)return false;
+    if(notifPrefBusy&&notifPrefScope?.epoch===epoch&&notifPrefScope?.person===person)return false;
+    clearNotificationPreferences();
+    const req=notifPrefRequest,current=()=>notifPrefCurrent(req,epoch,person);
     try{
       const result=await api('notification-preferences');
-      if(reqId!==notifPrefRequest||epoch!==viewEpoch||person!==currentPersonId||document.hidden||el('workspace').hidden)return false;
-      notifPrefVersion=result.version;
-      notifPrefData=result;
-      renderNotificationPreferences();
-      el('notification-preferences-section').hidden=false;
+      if(!current())return false;
+      publishNotificationPreferences(result,epoch,person);notifPrefControls(false);
       return true;
     }catch{
-      if(reqId!==notifPrefRequest||epoch!==viewEpoch||person!==currentPersonId)return false;
+      if(!current())return false;
       clearNotificationPreferences();
       el('notif-pref-status').textContent='Bildirim tercihleri şu anda okunamıyor.';
       return false;
     }
   }
   async function saveNotificationPreferences(action){
-    if(notifPrefVersion===null||!notifPrefData||el('workspace').hidden)return;
-    const saveBtn=el('notif-pref-save'),resetBtn=el('notif-pref-reset');
-    saveBtn.disabled=true;resetBtn.disabled=true;
-    const table=el('notif-pref-table');
-    const tableControls=table?Array.from(table.querySelectorAll('input, select')):null;
-    if(tableControls)tableControls.forEach(c=>{c.disabled=true;});
+    const epoch=viewEpoch,person=currentPersonId;
+    if(notifPrefBusy||notifPrefVersion===null||!notifPrefData||
+       notifPrefScope?.epoch!==epoch||notifPrefScope?.person!==person||
+       !person||document.hidden||el('workspace').hidden||el('notification-preferences-section').hidden)return;
+    const req=++notifPrefRequest,current=()=>notifPrefCurrent(req,epoch,person);
+    const expected=notifPrefVersion;
+    const payload=action==='reset_defaults'
+      ?{action:'reset_defaults',expected_version:expected}
+      :{action:'update',preferences:notifPrefData.preferences,expected_version:expected};
+    notifPrefBusy=true;notifPrefControls(true);
     try{
-      const payload=action==='reset_defaults'
-        ?{action:'reset_defaults',expected_version:notifPrefVersion}
-        :{action:'update',preferences:notifPrefData.preferences,expected_version:notifPrefVersion};
       const result=await api('notification-preferences',{method:'POST',body:JSON.stringify(payload)});
-      notifPrefVersion=result.version;
-      notifPrefData=result;
-      renderNotificationPreferences();
+      if(!current())return;
+      if(result?.version!==expected+1)throw Object.assign(Error('Geçersiz kayıt yanıtı'),{uncertain:true});
+      publishNotificationPreferences(result,epoch,person);
       el('notif-pref-status').textContent=action==='reset_defaults'
         ?'Bildirim tercihleriniz varsayılanlara döndürüldü.'
         :'Bildirim tercihleriniz kaydedildi.';
     }catch(err){
-      if(err?.httpStatus===409){
-        await refreshNotificationPreferences();
-        el('notif-pref-status').textContent='Tercihler başka bir oturumda değişti. Güncel ayarlar yeniden yüklendi.';
+      if(!current())return;
+      if([401,403].includes(err?.httpStatus)){clearNotificationPreferences();return;}
+      if(err?.httpStatus===409||err?.uncertain||err?.httpStatus===undefined){
+        // Conflict and ambiguous outcomes require a fresh authorized read,
+        // owned by this very write; do not publish a false success or retry.
+        const conflict=err?.httpStatus===409;
+        try{
+          const result=await api('notification-preferences');
+          if(!current())return;
+          publishNotificationPreferences(result,epoch,person);
+          el('notif-pref-status').textContent=conflict?
+            'Tercihler başka bir oturumda değişti. Güncel ayarlar yeniden yüklendi.':
+            'Kayıt sonucu belirsizdi. Güncel ayarlar yeniden okundu; tekrar göndermeden önce kontrol edin.';
+        }catch{
+          if(!current())return;
+          clearNotificationPreferences();
+          el('notif-pref-status').textContent='Güncel tercihler doğrulanamadı; sayfayı yenileyin.';
+        }
       }else{
         el('notif-pref-status').textContent='Bildirim tercihleri kaydedilemedi.';
       }
     }finally{
-      saveBtn.disabled=false;resetBtn.disabled=false;
-      renderNotificationPreferences();
+      if(current()){notifPrefBusy=false;renderNotificationPreferences();notifPrefControls(false);}
     }
   }
-  el('notif-pref-save').onclick=()=>void saveNotificationPreferences('update');
-  el('notif-pref-reset').onclick=()=>void saveNotificationPreferences('reset_defaults');
+  if(el('notif-pref-save'))el('notif-pref-save').onclick=()=>void saveNotificationPreferences('update');
+  if(el('notif-pref-reset'))el('notif-pref-reset').onclick=()=>void saveNotificationPreferences('reset_defaults');
   let mobileVersion=null,mobileRequest=0;
 `;
 

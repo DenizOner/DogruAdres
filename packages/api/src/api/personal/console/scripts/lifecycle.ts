@@ -2,8 +2,8 @@
 export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerId=null;
   function currentReturnPath(){
     const p=location&&typeof location.pathname==='string'?location.pathname:'/personal';
-    const path=(p.startsWith('/personal')||p.startsWith('/organization')||p.startsWith('/platform'))?p:'/personal';
-    return path+(location&&typeof location.search==='string'?location.search:'')+(location&&typeof location.hash==='string'?location.hash:'');
+    if(!['/personal','/personal/','/organization','/organization/','/platform','/platform/'].includes(p))return '/personal';
+    return p+(typeof location.search==='string'?location.search:'')+(typeof location.hash==='string'?location.hash:'');
   }
   function clearIdleTimer(){
     if(idleTimerId!==null&&typeof clearTimeout==='function'){clearTimeout(idleTimerId);idleTimerId=null;}
@@ -65,10 +65,15 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   function setHidden(id,v){const n=el(id);if(n)n.hidden=v;}
   function setText(id,v){const n=el(id);if(n)n.textContent=v;}
   function concealPrivateView(preserveUnopenedClosingLink=false){
-    clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();setHidden('company-vehicles-panel',true);
+    setHidden('workspace',true);clearIdleTimer();
+    clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();setHidden('company-vehicles-panel',true);
     viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;if(typeof clearMfaCodes==='function')clearMfaCodes();timelineCursor=null;timelineOrg='';
+    if(typeof clearSmtp==='function')clearSmtp();
+    if(typeof clearNameTransfer==='function')clearNameTransfer();
+    if(typeof clearPlatformSessionPolicy==='function')clearPlatformSessionPolicy();
     if(typeof clearPlatformStorePolicy==='function')clearPlatformStorePolicy();
     if(typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink(preserveUnopenedClosingLink);
+    if(typeof clearInvitationForm==='function')clearInvitationForm();
     currentPersonId='';
     if(typeof clearPersonMobile==='function')clearPersonMobile();if(typeof clearNotificationPreferences==='function')clearNotificationPreferences();if(typeof clearOrganizationDrafts==='function')clearOrganizationDrafts();setHidden('workspace',true);setHidden('session-lock',true);setHidden('invitation-section',true);setHidden('mfa-enrollment',true);setHidden('challenge',true);setHidden('audit-timeline-section',true);if(typeof clearMemberships==='function')clearMemberships();if(typeof clearOrganizationStores==='function')clearOrganizationStores();if(typeof clearStoreApprovals==='function')clearStoreApprovals();if(typeof clearPlatformClosings==='function')clearPlatformClosings();if(typeof clearPlatformClosingReviews==='function')clearPlatformClosingReviews();if(typeof clearStoreRenameReviews==='function')clearStoreRenameReviews();if(typeof clearPendingInvitations==='function')clearPendingInvitations();if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();
     for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings','invite-result','invitation-result','mfa-info','smtp-status','smtp-test-result','mfa-enroll-secret','audit-timeline-entries','audit-timeline-status']){const n=el(id);if(n)n.replaceChildren();}
@@ -126,14 +131,22 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
         el('organizations').append(b);
       }
     }
-    if(isPlatRoute&&platformMailLinkToken&&!document.hidden&&
+    if(isPersRoute&&platformMailLinkToken&&!document.hidden&&
        (!platformMailLinkPreservedPerson||platformMailLinkPreservedPerson===me.person_id))
       setHidden('platform-closing-email-link-panel',false);
     setHidden('login',true);setHidden('register-details',true);setHidden('session-lock',false);if(el('session-lock'))el('session-lock').disabled=false;setHidden('notification-bell',false);void notifications();setHidden('workspace',false);resetIdleTimer();status('Oturum açık');
     if(isPersRoute){
+      // A legacy personal URL must not retain or imply an Organization scope.
+      const personalQuery=new URLSearchParams(location.search);
+      if(personalQuery.has('organization')&&typeof history!=='undefined'&&typeof history.replaceState==='function'){
+        personalQuery.delete('organization');const qs=personalQuery.toString();
+        history.replaceState(null,'',location.pathname+(qs?'?'+qs:'')+location.hash);
+      }
       if(typeof refreshOrganizationDrafts==='function')void refreshOrganizationDrafts();
       if(typeof refreshPersonMobile==='function')void refreshPersonMobile();
-      if(typeof refreshNotificationPreferences==='function')void refreshNotificationPreferences();
+      if(typeof refreshNotificationPreferences==='function')void refreshNotificationPreferences().then(ok=>{
+        if(ok&&epoch===viewEpoch&&new URLSearchParams(location.search).get('section')==='notification-preferences')focusNotificationPreferences();
+      });
       if(typeof links==='function')await links();
       if(typeof refreshMfa==='function')await refreshMfa();
       if(typeof loadPlatformLauncherEntry==='function')void loadPlatformLauncherEntry();
@@ -153,12 +166,31 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       if(typeof refreshStoreRenameReviews==='function')void refreshStoreRenameReviews();
       if(typeof refreshOrganizationReviews==='function')void refreshOrganizationReviews();
       if(typeof loadPlatformLauncher==='function')void loadPlatformLauncher();
-    }}catch{if(epoch!==viewEpoch)return;clearIdleTimer();if(currentPersonId&&typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink();clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();organizationRequest++;csrf='';currentOrg='';currentPersonId='';setHidden('login',false);setHidden('register-details',false);if(el('register-details')&&(new URLSearchParams(location.search).get('action')==='register'||location.hash==='#register-details'||location.hash==='#register')){el('register-details').open=true;}setHidden('session-lock',true);setHidden('workspace',true);setHidden('mfa-enrollment',true);setText('mfa-enroll-secret','');if(el('mfa-seed'))el('mfa-seed').value='';setHidden('mfa-seed-region',true);mfaState=null;if(typeof clearMfaCodes==='function')clearMfaCodes();setHidden('mfa-management',true);setHidden('mfa-person',true);setHidden('mfa-platform',true);setHidden('smtp-platform',true);smtpSettings=null;setHidden('invite-member',true);if(typeof clearPersonMobile==='function')clearPersonMobile();if(typeof clearNotificationPreferences==='function')clearNotificationPreferences();if(typeof clearOrganizationDrafts==='function')clearOrganizationDrafts();if(typeof clearPendingInvitations==='function')clearPendingInvitations();setText('invite-result','');
-    if(typeof location.assign==='function'){try{const lr=await fetch('/personal/lock',{credentials:'same-origin'});if(lr.ok){const ld=await lr.json();if(ld&&ld.locked){location.assign('/lock-screen?return_to='+encodeURIComponent(currentReturnPath()));return;}}}catch{}}
-    const inviteToken=invitationToken;
-    if(inviteToken){setHidden('invitation-section',false);setHidden('invitation-card',true);setHidden('invitation-mismatch-banner',false);setText('invitation-mismatch-text','Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.');}
-    else{setHidden('invitation-section',true);}
-    if(typeof clearMemberships==='function')clearMemberships();if(typeof clearOrganizationStores==='function')clearOrganizationStores();if(typeof clearStoreApprovals==='function')clearStoreApprovals();if(typeof clearPlatformClosingReviews==='function')clearPlatformClosingReviews();if(typeof clearStoreRenameReviews==='function')clearStoreRenameReviews();for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings']){const n=el(id);if(n)n.replaceChildren();}status('Giriş gerekli')}}
+    }}catch{
+      if(epoch!==viewEpoch)return;
+      // Preserve only a never-opened notice while anonymous; clear authenticated
+      // private state before any further lock-status network request.
+      concealPrivateView(!currentPersonId);
+      const failureEpoch=viewEpoch;
+      setHidden('login',false);setHidden('register-details',false);
+      if(el('register-details')&&(new URLSearchParams(location.search).get('action')==='register'||location.hash==='#register-details'||location.hash==='#register'))el('register-details').open=true;
+      setHidden('mfa-seed-region',true);setHidden('mfa-management',true);setHidden('mfa-person',true);setHidden('mfa-platform',true);
+      if(typeof location.assign==='function'){
+        try{
+          const lr=await fetch('/personal/lock',{credentials:'same-origin'});
+          if(lr.ok){
+            const ld=await lr.json();
+            if(failureEpoch!==viewEpoch)return;
+            if(ld&&ld.locked){location.assign('/lock-screen?return_to='+encodeURIComponent(currentReturnPath()));return;}
+          }
+        }catch{}
+      }
+      if(failureEpoch!==viewEpoch)return;
+      if(invitationToken){setHidden('invitation-section',false);setHidden('invitation-card',true);setHidden('invitation-mismatch-banner',false);setText('invitation-mismatch-text','Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.');}
+      else setHidden('invitation-section',true);
+      status('Giriş gerekli');
+    }
+  }
   async function updateMfaForm(form,body){
     const button=form.querySelector('button');button.disabled=true;
     let uncertain=false;
@@ -177,14 +209,14 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
           : mfaState.platform.platform_mode!=='optional');
     }
   }
-  el('mfa-person').onsubmit=async e=>{
+  if(el('mfa-person'))el('mfa-person').onsubmit=async e=>{
     e.preventDefault();if(!mfaState||mfaState.platform.platform_mode!=='optional')return;
     await updateMfaForm(e.target,{
       action:'personal',user_enabled:new FormData(e.target).get('user_enabled')==='true',
       expected_version:mfaState.personal.version,
     });
   };
-  el('mfa-platform').onsubmit=async e=>{
+  if(el('mfa-platform'))el('mfa-platform').onsubmit=async e=>{
     e.preventDefault();if(!mfaState||!mfaState.can_manage_platform)return;
     if(!confirm('Platform MFA politikasını değiştirmek istiyor musunuz? Etkin native faktörler doğrulanmış kaldırma tamamlanmadan atlanamaz.'))return;
     await updateMfaForm(e.target,{
@@ -192,7 +224,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       expected_version:mfaState.platform.version,
     });
   };
-  el('mfa-enroll-launch').onclick=()=>{
+  if(el('mfa-enroll-launch'))el('mfa-enroll-launch').onclick=()=>{
     if(!mfaState||mfaState.platform.platform_mode==='disabled'||mfaState.native_factor_state==='enabled')return;
     el('workspace').hidden=true;el('mfa-enrollment').hidden=false;
     el('mfa-enroll-start').hidden=false;el('mfa-enroll-verify').hidden=true;
@@ -201,7 +233,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     el('mfa-enroll-start').elements.setup_action.value=mfaState.native_factor_state==='pending'?'resume':'start';
     status('Kuruluma başlamak veya devam etmek için parolanızı yeniden girin.');
   };
-  el('mfa-seed-toggle').onclick=()=>{el('mfa-seed').type=el('mfa-seed').type==='password'?'text':'password'};
+  if(el('mfa-seed-toggle'))el('mfa-seed-toggle').onclick=()=>{el('mfa-seed').type=el('mfa-seed').type==='password'?'text':'password'};
   el('mfa-enroll-start').onsubmit=async e=>{
     e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;
     try{
@@ -299,10 +331,10 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     field.autocomplete=recovery?'off':'one-time-code';
   };
   el('challenge').onsubmit=async e=>{e.preventDefault();try{const data=await api('challenge',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});csrf=data.csrf_token;e.target.reset();el('challenge').hidden=true;await load()}catch(e){status(e.message)}};
-  el('link-account').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const values=Object.fromEntries(new FormData(e.target));const result=await api('links',{method:'POST',body:JSON.stringify({action:'begin',...values})});linkIntent=result.intent;e.target.reset();el('link-confirm').reset();el('link-confirm').querySelector('button').disabled=false;el('link-confirm').hidden=false;el('link-confirm').elements.code.required=result.challenge_required;status(result.challenge_required?'İkincil hesap için MFA gerekli':'İkincil sahiplik doğrulandı; bağlantıyı tamamlayın')}catch(err){status(err.message)}finally{b.disabled=false}};
-  el('link-confirm').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const code=new FormData(e.target).get('code');await api('links',{method:'POST',body:JSON.stringify({action:'complete',intent:linkIntent,...(code?{code}:{})})});linkIntent='';e.target.reset();e.target.hidden=true;await links();status('Hesap bağlantısı tamamlandı')}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
+  if(el('link-account'))el('link-account').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const values=Object.fromEntries(new FormData(e.target));const result=await api('links',{method:'POST',body:JSON.stringify({action:'begin',...values})});linkIntent=result.intent;e.target.reset();el('link-confirm').reset();el('link-confirm').querySelector('button').disabled=false;el('link-confirm').hidden=false;el('link-confirm').elements.code.required=result.challenge_required;status(result.challenge_required?'İkincil hesap için MFA gerekli':'İkincil sahiplik doğrulandı; bağlantıyı tamamlayın')}catch(err){status(err.message)}finally{b.disabled=false}};
+  if(el('link-confirm'))el('link-confirm').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const code=new FormData(e.target).get('code');await api('links',{method:'POST',body:JSON.stringify({action:'complete',intent:linkIntent,...(code?{code}:{})})});linkIntent='';e.target.reset();e.target.hidden=true;await links();status('Hesap bağlantısı tamamlandı')}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
   if(el('provision'))el('provision').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button'),v=new FormData(e.target);b.disabled=true;try{const result=await api('/platform',{method:'POST',body:JSON.stringify({name:v.get('name'),initial_owners:[{actor_type:v.get('type1'),actor_id:v.get('owner1')},{actor_type:v.get('type2'),actor_id:v.get('owner2')}]})});el('provision-result').textContent=JSON.stringify(result,null,2);status('Kuruluş oluşturuldu');e.target.reset()}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
-  el('seller').onsubmit=async e=>{
+  if(el('seller'))el('seller').onsubmit=async e=>{
     e.preventDefault();
     const org=currentOrg,request=organizationRequest;
     const seller=String(new FormData(e.target).get('seller')||'');
@@ -324,16 +356,16 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       status(error.message);
     }
   };
-  el('customer').onclick=async()=>{try{const result=await api('contexts?type=customer');el('actor-result').textContent=JSON.stringify(result,null,2);status('Müşteri bağlamı doğrulandı')}catch(e){el('actor-result').textContent='';status(e.message)}};
-  el('mfa-recovery').onclick=async()=>{
+  if(el('customer'))el('customer').onclick=async()=>{try{const result=await api('contexts?type=customer');el('actor-result').textContent=JSON.stringify(result,null,2);status('Müşteri bağlamı doğrulandı')}catch(e){el('actor-result').textContent='';status(e.message)}};
+  if(el('mfa-recovery'))el('mfa-recovery').onclick=async()=>{
     if(!confirm('Yeni kodlar önceki kurtarma kodlarını geçersiz kılar. Devam edilsin mi?'))return;
     const button=el('mfa-recovery');button.disabled=true;clearMfaCodes();
     try{const data=await api('mfa/manage',{method:'POST',body:JSON.stringify({action:'recovery_codes'})});recoveryCodes=data.recovery_codes;el('mfa-codes').hidden=false;status('Kurtarma kodları oluşturuldu; yalnız bu ekranda gösterilebilir.');}
     catch(error){status(error.message);if(!error.uncertain)button.disabled=false}
   };
-  el('mfa-codes-reveal').onclick=()=>{el('mfa-codes-value').textContent=recoveryCodes.join('\\n');el('mfa-codes-value').hidden=false};
-  el('mfa-codes-clear').onclick=()=>clearMfaCodes();
-  el('mfa-disable').onsubmit=async event=>{
+  if(el('mfa-codes-reveal'))el('mfa-codes-reveal').onclick=()=>{el('mfa-codes-value').textContent=recoveryCodes.join('\\n');el('mfa-codes-value').hidden=false};
+  if(el('mfa-codes-clear'))el('mfa-codes-clear').onclick=()=>clearMfaCodes();
+  if(el('mfa-disable'))el('mfa-disable').onsubmit=async event=>{
     event.preventDefault();if(!confirm('Native faktör kaldırılacak ve tüm oturumlar kapanacak. Devam edilsin mi?'))return;
     const button=event.target.querySelector('button');button.disabled=true;
     try{await api('mfa/manage',{method:'POST',body:JSON.stringify({action:'disable',...Object.fromEntries(new FormData(event.target))})});event.target.reset();clearMfaCodes();await load();status('Native faktör kaldırıldı; yeniden giriş yapın.');}
@@ -346,9 +378,12 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     finally{
       // Conceal the outgoing actor's private data even if logout is uncertain.
       concealPrivateView();
-      history.replaceState(null,'','/personal');
     }
     if(error){status('Çıkış doğrulanamadı. Sunucu oturumu hâlâ açık olabilir.');return}
+    if(location.pathname!=='/personal'){
+      location.assign('/personal');return;
+    }
+    history.replaceState(null,'','/personal');
     await load()
   }
   // Existing server-side single-session revocation is the lock authority.
@@ -360,7 +395,6 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     clearIdleTimer();
     concealPrivateView();
     el('login').reset();el('login').hidden=false;
-    history.replaceState(null,'','/personal');
     let locked=false;
     try{
       const response=await fetch('/personal/lock',{
@@ -388,7 +422,6 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     button.disabled=true;
     concealPrivateView();
     el('login').reset();el('login').hidden=false;
-    history.replaceState(null,'','/personal');
     let locked=false;
     try{
       const response=await fetch('/personal/session?action=lock',{

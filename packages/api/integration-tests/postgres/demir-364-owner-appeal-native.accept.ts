@@ -356,6 +356,7 @@ export default async function({container}:any){
         seller_id:nativeStores[0]}).toString()
     assert.equal((await browserGet(owner,ownerPreLink)).status,403,
       "Legal Owner alone cannot bypass native Member linkage")
+    await owner.openWorkspace("/personal")
     await owner.input("#link-account input[name=email]",memberEmail)
     await owner.input("#link-account input[name=password]",memberPassword)
     await owner.click("#link-account button")
@@ -375,6 +376,7 @@ export default async function({container}:any){
     assert.equal(ownerLinked.status,200,
       "Native Member+Person dual MFA must unlock only own current approved Store")
     assert.equal(ownerLinked.body?.state,"none")
+    await owner.select(orgs[2].name,"owner")
     marker("STEP DEMIR364 scenario: member-link-verified")
     await staff.start(crt,45000)
     marker("STEP DEMIR364 scenario: staff-browser-started")
