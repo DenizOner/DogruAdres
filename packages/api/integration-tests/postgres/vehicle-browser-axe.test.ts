@@ -464,14 +464,15 @@ async function run() {
       const archToggle = document.getElementById('company-vehicles-show-archived');
       archToggle.checked = true;
       archToggle.onchange();
-      await waitFor(() => document.getElementById('company-vehicles-list').textContent.includes('35 ARCH 99 [Arşivli]'), 'Archived vehicle listed');
-      const archRow = [...document.querySelectorAll('#company-vehicles-list li')].find(li => li.textContent.includes('35 ARCH 99 [Arşivli]'));
+      await waitFor(() => [...document.querySelectorAll('#company-vehicles-list li')].some(li => li.textContent.includes('35 ARCH 99') && li.textContent.includes('[Arşivli]')), 'Archived vehicle listed');
+      const archRow = [...document.querySelectorAll('#company-vehicles-list li')].find(li => li.textContent.includes('35 ARCH 99') && li.textContent.includes('[Arşivli]'));
       [...archRow.querySelectorAll('button')].find(b => b.textContent === 'Detay').click();
       await waitFor(() => document.getElementById('company-vehicle-detail-fields').textContent.includes('Arşivli (Salt Okunur)'), 'Archived detail card opened read-only');
       await waitFor(() => document.getElementById('company-vehicle-orders-list').textContent.includes('Ön Fren Balatası'), 'Archived purchase history loaded');
       if (!document.getElementById('company-vehicle-order-assign-form').hidden) throw new Error('Order assign form must stay hidden on archived vehicle');
       if (!document.getElementById('company-vehicle-contact-link-form').hidden) throw new Error('Contact link form must stay hidden on archived vehicle');
       if (!document.getElementById('company-vehicle-quote-create-form').hidden) throw new Error('Quote create form must stay hidden on archived vehicle');
+      if (document.querySelectorAll('#company-vehicle-contacts-list button').length !== 0 || document.querySelectorAll('#company-vehicle-orders-list button').length !== 0) throw new Error('Archived vehicle must not expose unlink/remove buttons');
 
       // Org switch clears previous org vehicles + scan empty state
       const betaBtn = [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Beta Lojistik'));

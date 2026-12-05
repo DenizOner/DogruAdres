@@ -669,6 +669,11 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (existing.status !== "approved" && existing.status !== "sent") {
       throw new Error("QUOTE_APPROVAL_REQUIRED")
     }
+    const nextContactId =
+      parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id
+    if (!existing.vehicle_id && !nextContactId) {
+      throw new Error("QUOTE_TARGET_REQUIRED")
+    }
     const updated = await this.updateQuotes(
       {
         id: existing.id,

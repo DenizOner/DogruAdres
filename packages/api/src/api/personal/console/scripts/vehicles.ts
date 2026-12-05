@@ -137,7 +137,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         const li=document.createElement('li');
         const label=(item.contact?item.contact.display_name:item.contact_id)+' — '+(roleLabels[item.role_label]||item.role_label)+(item.contact&&item.contact.status==='archived'?' [Arşivli Kişi]':'')+(item.unlinked_at?' [Geçmiş Bağ]':'');
         const span=document.createElement('span');span.textContent=label;li.append(span);
-        if(!item.unlinked_at){
+        if(!item.unlinked_at&&!detailVehicleArchived){
           const rm=document.createElement('button');rm.type='button';rm.className='da-btn da-btn-sm';rm.textContent='Bağı Kaldır';
           rm.onclick=async()=>{
             const subSeq=++vehicleContactSubmitSeq;

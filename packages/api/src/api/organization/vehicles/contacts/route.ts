@@ -84,9 +84,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
 
   const includeHistory = req.query.include_history === "true"
   const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
-  const vehicle = includeHistory
-    ? (await vehicleSvc.listVehicles({ id: vehicleParam, organization_id: activeOrg.id }, { withDeleted: true, take: 1 }))[0] ?? null
-    : await vehicleSvc.getLiveVehicle(activeOrg.id, vehicleParam)
+  const vehicle =
+    includeHistory && typeof vehicleSvc.listVehicles === "function"
+      ? (await vehicleSvc.listVehicles({ id: vehicleParam, organization_id: activeOrg.id }, { withDeleted: true, take: 1 }))[0] ?? null
+      : await vehicleSvc.getLiveVehicle(activeOrg.id, vehicleParam)
   if (!vehicle) return res.status(404).json({ message: "Vehicle not found" })
 
   const links = await vehicleSvc.listVehicleContactLinks(activeOrg.id, vehicleParam, includeHistory)

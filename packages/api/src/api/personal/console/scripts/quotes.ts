@@ -53,8 +53,8 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
     const title=document.createElement('strong');title.textContent=q.quote_number+' — '+q.title+' (v'+q.active_version+')';
     const badge=document.createElement('span');badge.className='da-status-text';badge.style.marginLeft='.5rem';
     const attrParts=[];
-    if(q.created_by_person_id)attrParts.push('Oluşturan: '+q.created_by_person_id);
-    if(q.approved_by_person_id)attrParts.push('Onaylayan: '+q.approved_by_person_id);
+    if(q.created_by_display_name||q.created_by_person_id)attrParts.push('Oluşturan: '+(q.created_by_display_name||'Yetkili Üye'));
+    if(q.approved_by_display_name||q.approved_by_person_id)attrParts.push('Onaylayan: '+(q.approved_by_display_name||'Yetkili Onaylayıcı'));
     if(q.sent_at)attrParts.push('Gönderildi: '+(q.recipient_name||'—')+' ('+(q.recipient_channel||'')+')');
     badge.textContent='['+q.status+'] '+formatTryKurus(q.total_kurus)+(q.draft_watermark_enabled&&q.status==='draft'?' • Filigran: '+q.watermark_text:'')+(attrParts.length?' • '+attrParts.join(' • '):'');
     meta.append(title,badge);
