@@ -118,6 +118,21 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       items: [{ description: prefix + "SAG ON", part_code: "OEM-SAG-2", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
     })
     expect(bufLeft.equals(bufRight)).toBe(false)
+
+    // Large quantities & amounts (e.g. X100000 12345000.00 TRY vs 12344000.00 TRY) must not clip trailing digits/currency
+    const bufLargeA = renderQuoteJpg({
+      ...common,
+      quote_number: "TKL-2026-0021",
+      title: "Buyuk Tutar",
+      items: [{ description: "Motor Blogu", quantity: 100000, unit_price_kurus: 12345, line_total_kurus: 1234500000 }],
+    })
+    const bufLargeB = renderQuoteJpg({
+      ...common,
+      quote_number: "TKL-2026-0021",
+      title: "Buyuk Tutar",
+      items: [{ description: "Motor Blogu", quantity: 100000, unit_price_kurus: 12344, line_total_kurus: 1234400000 }],
+    })
+    expect(bufLargeA.equals(bufLargeB)).toBe(false)
   })
 
   test("normalizeQuoteItems rejects totals exceeding PG integer range with ZodError (HTTP 400)", () => {
@@ -212,6 +227,32 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const page2 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 100 })
     expect(page2.quotes.length).toBe(20)
     expect(page2.has_more).toBe(false)
+
+    // recordSend preserves existing.recipient_contact_id when omitted, and clears on explicit null
+    let updatedSendPayload: any = null
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_send", status: "draft", recipient_contact_id: "dact_keep_1", deleted_at: null }]
+    ;(svc as any).updateQuotes = async (d: any) => {
+      updatedSendPayload = d
+      return d
+    }
+    ;(svc as any).emitAudit_ = async () => {}
+    await svc.recordSend(
+      "daorg_01",
+      "daqt_send",
+      { recipient_name: "Ali", recipient_channel: "manual" },
+      async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(updatedSendPayload.recipient_contact_id).toBe("dact_keep_1")
+
+    await svc.recordSend(
+      "daorg_01",
+      "daqt_send",
+      { recipient_name: "Ali", recipient_channel: "manual", recipient_contact_id: null },
+      async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(updatedSendPayload.recipient_contact_id).toBeNull()
   })
 
   test("POST, PATCH, DELETE /organization/quotes fail closed on invalid CSRF without invoking QuoteModuleService", async () => {

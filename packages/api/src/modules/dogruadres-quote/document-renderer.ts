@@ -552,13 +552,13 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
   const width = 640
   const wrappedItems = input.items.map((item) => {
     const codePart = item.part_code ? `[${item.part_code}] ` : ""
-    const lines = wrapText(`${codePart}${item.description}`, 32)
+    const lines = wrapText(`${codePart}${item.description}`, 48)
     return {
       lines,
-      priceSummary: `X${item.quantity} ${formatTry(item.line_total_kurus)}`,
+      priceSummary: `X${item.quantity} | ${formatTry(item.line_total_kurus)}`,
     }
   })
-  const totalItemRows = wrappedItems.reduce((acc, it) => acc + it.lines.length, 0)
+  const totalItemRows = wrappedItems.reduce((acc, it) => acc + it.lines.length + 1, 0)
   const itemsStartY = input.recipient_name ? 132 : 110
   const rawHeight = Math.max(480, itemsStartY + totalItemRows * 20 + 96)
   const height = Math.ceil(rawHeight / 8) * 8
@@ -587,16 +587,15 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
     cy += 22
   }
 
-  // Render every accepted line item with part_code and full wrapped description
+  // Render every accepted line item with full wrapped description, part_code, and full-width price line
   cy += 8
   for (const item of wrappedItems) {
-    item.lines.forEach((line, idx) => {
+    for (const line of item.lines) {
       drawBitmapText(rgb, width, height, 20, cy, line, 2, [31, 41, 55])
-      if (idx === 0) {
-        drawBitmapText(rgb, width, height, 416, cy, item.priceSummary, 2, [31, 41, 55])
-      }
       cy += 20
-    })
+    }
+    drawBitmapText(rgb, width, height, 28, cy, item.priceSummary, 2, [55, 65, 81])
+    cy += 20
   }
 
   // Totals footer

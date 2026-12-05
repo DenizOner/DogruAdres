@@ -572,7 +572,8 @@ export default class QuoteModuleService extends QuoteBaseService {
         id: existing.id,
         status: existing.status === "draft" ? "sent" : existing.status,
         recipient_name: parsed.recipient_name,
-        recipient_contact_id: parsed.recipient_contact_id ?? null,
+        recipient_contact_id:
+          parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id,
         recipient_channel: parsed.recipient_channel,
         sent_at: new Date(),
         sent_by_person_id: actor.personId,
