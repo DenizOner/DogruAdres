@@ -758,7 +758,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       draft_watermark_enabled: versionRow.draft_watermark_enabled ?? quote.draft_watermark_enabled,
       watermark_text: versionRow.watermark_text ?? quote.watermark_text,
       vehicle_label: options?.vehicleLabel ?? null,
-      recipient_name: versionRow.recipient_name ?? (isActive ? quote.recipient_name : null),
+      recipient_name: isActive ? quote.recipient_name : (versionRow.recipient_name ?? null),
       notes: versionRow.notes ?? null,
       items: (versionRow.items_json ?? []) as any[],
     }
