@@ -715,12 +715,13 @@ export default class QuoteModuleService extends QuoteBaseService {
         organization_id: organizationId,
         version_number: Number(existing.active_version || 1),
       },
-      { take: 1 },
+      { take: 2 },
       sharedContext
     )
-    if (activeVerRows?.[0]?.id) {
+    const activeVer = (activeVerRows || []).find((v: any) => !v.deleted_at)
+    if (activeVer?.id) {
       await this.updateQuoteVersions(
-        { id: activeVerRows[0].id, recipient_name: parsed.recipient_name },
+        { id: activeVer.id, recipient_name: parsed.recipient_name },
         sharedContext
       )
     }

@@ -158,6 +158,12 @@ function bindQuoteServiceToTx(tx: Query) {
     return rows[0]
   }
   svc.listQuoteVersions = async (filter: Record<string, any>) => {
+    if (filter.version_number !== undefined) {
+      return tx.unsafe(
+        `SELECT * FROM "da_quote_version" WHERE organization_id = $1 AND quote_id = $2 AND version_number = $3 AND deleted_at IS NULL ORDER BY version_number DESC`,
+        [filter.organization_id, filter.quote_id, filter.version_number]
+      )
+    }
     return tx.unsafe(
       `SELECT * FROM "da_quote_version" WHERE organization_id = $1 AND quote_id = $2 AND deleted_at IS NULL ORDER BY version_number DESC`,
       [filter.organization_id, filter.quote_id]
@@ -166,8 +172,8 @@ function bindQuoteServiceToTx(tx: Query) {
   svc.createQuoteVersions = async (data: Record<string, any>) => {
     const id = `daqtv_${randomUUID().slice(0, 12)}`
     const rows = await tx.unsafe(
-      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, draft_watermark_enabled, watermark_text, notes, created_by_person_id)
-       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, draft_watermark_enabled, watermark_text, recipient_name, notes, created_by_person_id)
+       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
       [
         id,
         data.organization_id,
@@ -181,9 +187,17 @@ function bindQuoteServiceToTx(tx: Query) {
         data.valid_until instanceof Date ? data.valid_until.toISOString() : data.valid_until,
         data.draft_watermark_enabled,
         data.watermark_text,
+        data.recipient_name ?? null,
         data.notes,
         data.created_by_person_id,
       ]
+    )
+    return rows[0]
+  }
+  svc.updateQuoteVersions = async (data: Record<string, any>) => {
+    const rows = await tx.unsafe(
+      `UPDATE "da_quote_version" SET recipient_name = COALESCE($2, recipient_name) WHERE id = $1 RETURNING *`,
+      [data.id, data.recipient_name ?? null]
     )
     return rows[0]
   }
