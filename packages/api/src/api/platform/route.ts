@@ -1,11 +1,24 @@
+import { randomBytes } from "node:crypto"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { access, csrf, enabled, sessionToken } from "../personal/security"
+import { renderPlatformConsole } from "../personal/console-view"
 import { provisionOrganizationBody } from "../dogruadres/validators"
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 export const AUTHENTICATE = false
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control","no-store")
   if (!enabled()) return res.status(503).json({message:"Unavailable"})
+  const accept = String(req.headers?.accept || "")
+  if (accept.includes("text/html")) {
+    res.setHeader("Referrer-Policy", "no-referrer")
+    res.setHeader("X-Content-Type-Options", "nosniff")
+    const nonce = randomBytes(16).toString("base64")
+    res.setHeader(
+      "Content-Security-Policy",
+      `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`
+    )
+    return res.type("html").send(renderPlatformConsole(nonce))
+  }
   const grant = await access(req).personalStaff(sessionToken(req),"organization.provision","platform")
   return grant ? res.json({allowed:true}) : res.status(403).json({message:"Access denied or strong authentication required"})
 }

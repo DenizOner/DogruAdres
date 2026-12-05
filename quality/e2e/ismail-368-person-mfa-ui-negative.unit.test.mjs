@@ -3,25 +3,23 @@
 // These tests evaluate only the real /personal HTML refreshMfa handler with
 // synthetic server-response objects; a passing test is NOT native MFA acceptance.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const consolePath = new URL('../../packages/api/src/api/personal/console-view.ts', import.meta.url);
-const routePath = new URL('../../packages/api/src/api/personal/route.ts', import.meta.url);
-const source = readFileSync(existsSync(consolePath) ? consolePath : routePath, 'utf8');
+const scriptPath = new URL('../../packages/api/src/api/personal/console/scripts/mfa.ts', import.meta.url);
+const source = readFileSync(scriptPath, 'utf8');
+// Use the exact template exported to the real console, never a copied sentinel.
+const declarations = [...source.matchAll(/^export const scriptMfa: string = (`[\s\S]*?`);$/gm)];
+assert.equal(declarations.length, 1, 'Exactly one production MFA script template required');
+const productionScript = new Function('return ' + declarations[0][1])();
 const begin = '  async function refreshMfa(){';
-const end = '\n  async function links(){';
-const start = source.indexOf(begin);
-assert.ok(start >= 0, 'Canonical Person UI refreshMfa missing; fail closed');
-assert.equal(source.indexOf(begin, start + begin.length), -1,
-  'Ambiguous Person UI refreshMfa definition');
-const stop = source.indexOf(end, start + begin.length);
-assert.ok(stop > start, 'Cannot safely isolate Person UI refreshMfa');
+assert.ok(productionScript.startsWith(begin), 'Canonical Person UI refreshMfa missing; fail closed');
+assert.equal(productionScript.indexOf(begin, begin.length), -1, 'Ambiguous Person UI refreshMfa definition');
 
 // Exact project-owned browser function: no reimplementation of the behavior.
 // The existing project mfa-settings Jest suite uses this source-isolation pattern.
 const makeRefresh = new Function('api', 'el', 'clearMfaCodes',
-  `let mfaState=null;let smtpSettings=null;${source.slice(start, stop)};` +
+  `let mfaState=null;let smtpSettings=null;${productionScript};` +
   'return {refreshMfa, state:()=>mfaState};');
 
 const valid = Object.freeze({

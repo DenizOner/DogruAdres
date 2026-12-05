@@ -1,5 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {spawnSync} from 'node:child_process'
 import http from 'node:http'
 import {once} from 'node:events'
 import {allowedPublicRequest,startFrontdoor} from '../../scripts/personal-frontdoor.mjs'
@@ -503,4 +504,20 @@ test('scoped route exports match actual public HTTP relay and deny unexported me
     for (const server of servers) server.closeAllConnections()
     await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))))
   }
+})
+
+test('frontdoor and private-api ESM entrypoints load .ts contracts without MODULE_TYPELESS_PACKAGE_JSON warning',()=>{
+  const frontdoor=spawnSync(process.execPath,['--input-type=module','-e',"import('./scripts/personal-frontdoor.mjs').then(m=>{if(typeof m.allowedPublicRequest!=='function')process.exit(2)})"],{
+    cwd:new URL('../../',import.meta.url),
+    encoding:'utf8',
+  })
+  assert.equal(frontdoor.status,0,frontdoor.stderr)
+  assert.equal(frontdoor.stderr.includes('MODULE_TYPELESS_PACKAGE_JSON'),false,frontdoor.stderr)
+  const priv=spawnSync(process.execPath,['scripts/private-api.mjs'],{
+    cwd:new URL('../../',import.meta.url),
+    env:{...process.env,DOGRUADRES_PUBLIC_ORIGIN:'',DOGRUADRES_PRIVATE_API:''},
+    encoding:'utf8',
+  })
+  assert.notEqual(priv.status,0)
+  assert.equal(priv.stderr.includes('MODULE_TYPELESS_PACKAGE_JSON'),false,priv.stderr)
 })

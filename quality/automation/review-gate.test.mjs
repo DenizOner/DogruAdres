@@ -285,7 +285,7 @@ test('material PR body changes invalidate learning without hashing the slot itse
 })
 
 test('trusted CI classification and validation precede PR-authored review code', () => {
-  const workflow = readFileSync(new URL('../../.github/workflows/identity-organization-foundation.yml', import.meta.url), 'utf8')
+  const workflow = readFileSync(new URL('../../.github/workflows/identity-organization-foundation.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   const names = [
     'Checkout protected PR base for trusted classifier',
     'Classify files with protected-base-only script',

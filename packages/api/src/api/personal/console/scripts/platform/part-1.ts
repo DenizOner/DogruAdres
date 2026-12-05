@@ -1,7 +1,21 @@
 // Kişisel konsol istemci betiği alt modülü: platform/part-1.ts
-export const scriptPlatformPart1: string = `  async function refreshSmtp(){
+export const scriptPlatformPart1: string = `  let smtpRead=0,smtpWrite=0,smtpBusy=false;
+  function clearSmtp(){
+    ++smtpRead;++smtpWrite;smtpBusy=false;smtpSettings=null;
+    el('smtp-platform').hidden=true;
+    for(const id of ['smtp-form','smtp-test-form']){
+      const form=el(id);form.reset();
+      const b=form.querySelector('button');if(b)b.disabled=false;
+    }
+    el('smtp-form').elements.password.value='';
+    el('smtp-status').textContent='';el('smtp-test-result').textContent='';
+  }
+  async function refreshSmtp(){
+    const request=++smtpRead,epoch=viewEpoch,person=currentPersonId;
+    const current=()=>request===smtpRead&&epoch===viewEpoch&&person===currentPersonId&&!document.hidden&&!el('workspace').hidden;
     try{
       const data=await api('/platform/smtp');
+      if(!current())return;
       if(data&&data.can_manage&&data.settings){
         smtpSettings=data.settings;
         el('smtp-platform').hidden=false;
@@ -16,14 +30,18 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
         form.elements.from_email.value=smtpSettings.from_email||'';
         form.elements.from_name.value=smtpSettings.from_name||'';
       }else{
-        smtpSettings=null;el('smtp-platform').hidden=true;
+        clearSmtp();
       }
     }catch{
-      smtpSettings=null;el('smtp-platform').hidden=true;
+      if(current())clearSmtp();
     }
   }
-  el('smtp-form').onsubmit=async e=>{
-    e.preventDefault();if(!smtpSettings)return;
+  if(el('smtp-form'))el('smtp-form').onsubmit=async e=>{
+    e.preventDefault();
+    if(!currentPersonId||document.hidden||el('workspace').hidden||el('smtp-platform').hidden||!smtpSettings||smtpBusy)return;
+    const seq=++smtpWrite,epoch=viewEpoch,person=currentPersonId;
+    const current=()=>seq===smtpWrite&&epoch===viewEpoch&&person===currentPersonId&&!document.hidden&&!el('workspace').hidden&&!el('smtp-platform').hidden;
+    smtpBusy=true;
     const b=e.target.querySelector('button');b.disabled=true;
     try{
       const fd=new FormData(e.target);
@@ -41,15 +59,20 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
       const pw=fd.get('password');
       if(pw)payload.password=pw;
       const res=await api('/platform/smtp',{method:'POST',body:JSON.stringify(payload)});
+      if(!current())return;
       if(res.settings){
         smtpSettings=res.settings;
         await refreshSmtp();
-        status('SMTP ayarları kaydedildi (Sürüm: '+res.settings.version+')');
+        if(current())status('SMTP ayarları kaydedildi (Sürüm: '+res.settings.version+')');
       }
-    }catch(err){status(err.message)}finally{b.disabled=false}
+    }catch(err){if(current()){if([401,403].includes(err.httpStatus))clearSmtp();else status(err.message)}}finally{if(current()){smtpBusy=false;b.disabled=false;}}
   };
-  el('smtp-test-form').onsubmit=async e=>{
+  if(el('smtp-test-form'))el('smtp-test-form').onsubmit=async e=>{
     e.preventDefault();
+    if(!currentPersonId||document.hidden||el('workspace').hidden||el('smtp-platform').hidden||!smtpSettings||smtpBusy)return;
+    const seq=++smtpWrite,epoch=viewEpoch,person=currentPersonId;
+    const current=()=>seq===smtpWrite&&epoch===viewEpoch&&person===currentPersonId&&!document.hidden&&!el('workspace').hidden&&!el('smtp-platform').hidden;
+    smtpBusy=true;
     const b=e.target.querySelector('button');b.disabled=true;
     el('smtp-test-result').textContent='Test e-postası gönderiliyor...';
     try{
@@ -75,6 +98,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
           candidate_settings:candidate,
         }),
       });
+      if(!current())return;
       if(res.ok){
         el('smtp-test-result').textContent='SMTP sunucusu e-postayı gönderim için kabul etti. Teslimatı alıcının gelen kutusundan kontrol edin.';
         status('Test e-postası başarıyla kabul edildi');
@@ -83,87 +107,23 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
         status('Test e-postası gönderilemedi');
       }
     }catch(err){
+      if(!current())return;
+      if([401,403].includes(err.httpStatus)){clearSmtp();return;}
       el('smtp-test-result').textContent='Test hatası: '+err.message;
       status('Test hatası: '+err.message);
     }finally{
-      b.disabled=false;
+      if(current()){smtpBusy=false;b.disabled=false;}
     }
   };
 
-  el('invite-member').onsubmit=async e=>{
-    e.preventDefault();
-    const orgId = currentOrg || new URLSearchParams(location.search).get('organization');
-    if(!orgId)return;
-    const b=e.target.querySelector('button');b.disabled=true;
-    el('invite-result').textContent='Davet oluşturuluyor ve e-posta iletiliyor...';
-    try{
-      const inviteData=new FormData(e.target);
-      const email=inviteData.get('email');
-      const role=inviteData.get('role');
-      const res=await api('/organization/invitations',{method:'POST',body:JSON.stringify({action:'create',organization_id:orgId,email,role})});
-      if(res.delivery?.status==='sent'){
-        el('invite-result').textContent='Davet oluşturuldu. E-posta gönderim için kabul edildi.';
-        status('Davet e-postası gönderim için kabul edildi');
-      }else if(res.delivery?.status==='failed'){
-        el('invite-result').textContent='Davet oluşturuldu ancak e-posta gönderilemedi. Lütfen platform yöneticisine bildirin.';
-        status('Davet oluşturuldu (e-posta teslimi başarısız)');
-      }else{
-        el('invite-result').textContent='Davet oluşturuldu.';
-        status('Kuruluş üyelik daveti oluşturuldu');
-      }
-      e.target.reset();
-      await pendingInvitations(orgId,organizationRequest);
-    }catch(err){
-      el('invite-result').textContent='Davet oluşturulamadı: '+err.message;
-      status(err.message);
-    }finally{b.disabled=false}
-  };
-  el('accept-invitation-btn').onclick=async()=>{
-    const token=invitationToken;
-    if(!token)return;
-    const btn=el('accept-invitation-btn');btn.disabled=true;
-    el('invitation-result').textContent='Davet kabul ediliyor...';
-    try{
-      await api('/organization/invitations',{method:'POST',body:JSON.stringify({action:'accept',token})});
-      // Discard the consumed token from page memory before refreshing.
-      invitationToken=null;
-      await load();
-      status('Kuruluş üyeliğiniz başarıyla aktifleştirildi.');
-    }catch(err){
-      el('invitation-card').hidden=true;
-      el('invitation-mismatch-banner').hidden=false;
-      el('invitation-mismatch-text').textContent='Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.';
-      status('Bu bağlantıyla mevcut oturumda devam edilemiyor.');
-    }finally{btn.disabled=false}
-  };
-  // Conceal before browser history or hidden-page restoration; pending reads
-  // belong to a view epoch and cannot repopulate a concealed private workspace.
-  function concealPrivateView(preserveUnopenedClosingLink=false){
-    clearNotifications();clearCompanyLauncher();clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();el('company-vehicles-panel').hidden=true;
-    viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;clearMfaCodes();timelineCursor=null;timelineOrg='';
-    clearPlatformStorePolicy();
-    clearPrivateClosingEmailLink(preserveUnopenedClosingLink);
-    currentPersonId='';
-    clearPersonMobile();clearNotificationPreferences();clearOrganizationDrafts();el('workspace').hidden=true;el('session-lock').hidden=true;el('invitation-section').hidden=true;el('mfa-enrollment').hidden=true;el('challenge').hidden=true;el('audit-timeline-section').hidden=true;clearMemberships();clearOrganizationStores();clearStoreApprovals();clearPlatformClosings();clearPlatformClosingReviews();clearStoreRenameReviews();clearPendingInvitations();clearOrganizationReviews();
-    for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings','invite-result','invitation-result','mfa-info','smtp-status','smtp-test-result','mfa-enroll-secret','audit-timeline-entries','audit-timeline-status'])el(id).replaceChildren();
-    for(const form of el('workspace').querySelectorAll('form'))form.reset();
-    el('mfa-seed').value='';el('invite-member').hidden=true;status('Erişim yeniden doğrulanıyor');
-  }
-  async function observeAccess(){
-    if(observing||document.hidden||el('workspace').hidden)return;
-    observing=true;const epoch=viewEpoch;
-    try{const data=await api('organizations',{headers:{'x-da-observe':'1'}});
-      if(epoch!==viewEpoch)return;
-      if(JSON.stringify(data)!==loadedScope){concealPrivateView();status('Erişim değişti. Güncel çalışma alanı için sayfayı yenileyin.')}
-    }catch{if(epoch===viewEpoch){concealPrivateView();el('login').hidden=false;status('Erişim yeniden doğrulanmalı')}}
-    finally{observing=false}
-  }
+  // Shared concealPrivateView, observeAccess & accept-invitation-btn moved to lifecycle.ts and invitations.ts
 
   // A platform closing initiator is NOT an independent reviewer. This
   // workspace is populated only after an explicit store.closing.review grant.
   let platformReviewRead=0,platformReviewPage=0,platformReviewBusy=false;
   function clearPlatformClosingReviews(){
     platformReviewRead++;platformReviewPage=0;platformReviewBusy=false;
+    if(!el('platform-closing-review-panel'))return;
     el('platform-closing-review-panel').hidden=true;
     el('platform-closing-review-status').textContent='';
     el('platform-closing-review-list').replaceChildren();
@@ -275,10 +235,10 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
       statusEl.textContent='İnceleme kaydı doğrulanamadı. Karar verilemez.';
     }
   }
-  el('platform-closing-review-refresh').onclick=()=>{
+  if(el('platform-closing-review-refresh'))el('platform-closing-review-refresh').onclick=()=>{
     platformReviewPage=0;void refreshPlatformClosingReviews();
   };
-  el('platform-closing-review-more').onclick=()=>{
+  if(el('platform-closing-review-more'))el('platform-closing-review-more').onclick=()=>{
     if(platformReviewPage<1000){platformReviewPage++;void refreshPlatformClosingReviews()}
   };
 
@@ -292,6 +252,7 @@ export const scriptPlatformPart1: string = `  async function refreshSmtp(){
     platformClosingRead++;platformClosingPage=0;platformClosingRows=[];
     platformClosingFocusSeller='';
     platformClosingBusy=false;platformClosingUncertain=false;
+    if(!el('platform-closing-panel'))return;
     el('platform-closing-panel').hidden=true;
     el('platform-closing-status').textContent='';
     el('platform-closing-mail-status').textContent='';

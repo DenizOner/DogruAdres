@@ -28,7 +28,6 @@ import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staf
 import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
 import {verifyB22NativeOwnerMailRetry} from "./native-owner-mail-retry.accept"
 import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingNotice} from "./native-member-private-notice.accept"
-import {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard"
 import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
 import {otp,until} from "./b19-browser"
@@ -813,7 +812,8 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   assert.equal((await native.listSellers({id:seller.id}))[0].status,"pending_approval")
   await reviewer.send("Page.bringToFront")
   await reviewer.wait("document.visibilityState==='visible'")
-  await reviewer.click("#store-approval-refresh")
+  await reviewer.openWorkspace("/platform")
+  await reviewer.clickPlatformControlWhenReady("#store-approval-refresh")
   await reviewer.wait("document.querySelector('#store-approval-list p')?.textContent.includes("+JSON.stringify(seller.name)+")")
   assert.equal(await reviewer.eval("document.querySelector('#store-approval-list p button')?.disabled"),true,
     "Approval is paused even though reasoned rejection is permitted")
@@ -821,15 +821,14 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   // Let the real POST complete, then corrupt only its browser-visible 200
   // body. This proves the native decision persists while the UI refuses a
   // blind second write. The disposable CI page is the only interception scope.
+  const decisionPostsBefore=reviewer.platformStoreDecisionPosts
   await reviewer.eval(`(()=>{
     const original=window.fetch;
     window.__b22RejectOriginalFetch=original;
-    window.__b22RejectPostCount=0;
     window.fetch=async(...args)=>{
       const url=String(args[0]),method=args[1]?.method;
       if(url!=='/platform/stores'||method!=='POST')
         return original(...args);
-      window.__b22RejectPostCount++;
       const response=await original(...args);
       if(response.status!==200)return response;
       return new Response('{broken JSON',{
@@ -840,12 +839,12 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   await reviewer.input("#store-approval-list p textarea",reason)
   await reviewer.click("#store-approval-list p button[data-store-reject]")
   await reviewer.wait("document.getElementById('store-approval-status').textContent.includes('Ret sonucu belirsiz')")
-  assert.equal(await reviewer.eval("window.__b22RejectPostCount"),1)
+  assert.equal(reviewer.platformStoreDecisionPosts,decisionPostsBefore+1)
   assert.equal(await reviewer.eval("document.querySelector('#store-approval-list p button[data-store-reject]').disabled"),true,
     "Malformed success response must keep the rejection action disabled")
   assert.equal(await reviewer.eval("document.querySelector('#store-approval-list p button').disabled"),true,
     "Malformed success response must keep approval disabled too")
-  assert.equal(await reviewer.eval("window.__b22RejectPostCount"),1,
+  assert.equal(reviewer.platformStoreDecisionPosts,decisionPostsBefore+1,
     "Chrome must not issue a second Store decision")
   // The injection is disposable: restore the genuine browser transport
   // before subsequent unrelated platform decision scenarios execute.
@@ -860,6 +859,8 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
     "A terminally rejected Seller cannot be rejected a second time")
   assert.equal((await direct(reviewer,target)).status,409,
     "The same rejected Seller cannot later be approved")
+  assert.equal(reviewer.platformStoreDecisionPosts,decisionPostsBefore+3,
+    "Exactly one UI write and two explicit negative POSTs must reach the transport")
   const audits=await q(`select e.actor_person_id,e.new_values,x.id as outbox_id
     from da_audit_event e join da_audit_outbox x on x.source_audit_event_id=e.id
     where e.action='organization.store_application_rejected'
@@ -902,10 +903,21 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   // An uncertain successful write must be reconciled with a fresh
   // authorized GET. Its terminated Seller must disappear from the
   // pending-review UI; there must be no retry of the write.
-  await reviewer.click("#store-approval-refresh")
-  await reviewer.wait("!document.getElementById('store-approval-list').textContent.includes("+JSON.stringify(seller.id)+")")
-  assert.equal(await reviewer.eval("window.__b22RejectPostCount"),1,
-    "Readback must not issue another platform Store decision")
+  await reviewer.openWorkspace("/platform")
+  const readbackStart=reviewer.http.length
+  await reviewer.clickPlatformControlWhenReady("#store-approval-refresh")
+  // A concealed or failed list can be empty too. Require real completed
+  // authorized HTTPS GET and the successfully rendered current page.
+  await reviewer.wait("!!document.querySelector('#workspace:not([hidden]) #store-approval-panel:not([hidden])')?.getClientRects().length&&"+
+    "['Mağaza inceleme listesi (sayfa 1):','Bu sayfada bekleyen mağaza yok; önceki başvurulara bakın.','Bu sayfada onay bekleyen mağaza yok.'].includes(document.getElementById('store-approval-status').textContent)&&"+
+    "!document.getElementById('store-approval-list').textContent.includes("+JSON.stringify(seller.id)+")",
+    "B22 authorized Store rejection readback rendered")
+  await waitForLoopback(async()=>reviewer.http.slice(readbackStart).some(r=>
+    r.method==="GET"&&r.path==="/platform/stores"&&r.status===200&&r.tls&&
+    reviewer.finishedRequests.has(r.requestId)&&!reviewer.failedRequests.has(r.requestId)),
+    35000,"Fresh completed authorized Store GET200 over HTTPS required")
+  assert.equal(reviewer.platformStoreDecisionPosts,decisionPostsBefore+3,
+    "Readback across document navigation must not issue another platform Store decision")
   // P1 #323: a historical application must not confer live Seller status
   // after its Organization↔Seller provenance is revoked. Use the same signed-in
   // Owner and real HTTPS GET backed by this disposable native PG16 database.
@@ -971,6 +983,7 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
   // their authorized visible state before the caller resumes policy review.
   await reviewer.send("Page.bringToFront")
   await reviewer.wait("document.visibilityState==='visible'")
+  await reviewer.openWorkspace("/platform")
   if(!await reviewer.eval("!document.getElementById('workspace').hidden && "+
       "!document.getElementById('platform-store-policy-panel').hidden")){
     // A page reload restores the authenticated workspace, NOT a panel that

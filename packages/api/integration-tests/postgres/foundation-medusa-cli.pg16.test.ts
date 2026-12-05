@@ -8,6 +8,7 @@ import { verifyB22OwnedSellerConstraints } from "./ownership.pg16.test"
 import { createHash, randomBytes } from "node:crypto"
 import { Migration20261106090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261106090000"
 import { spawnSync } from "node:child_process"
+import { splitB06Diagnostic } from "./b06-diagnostic-output.mjs"
 import { mkdtempSync, readdirSync, unlinkSync, rmdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -296,7 +297,9 @@ async function run(){
         const exceptionalRecipientMarker="PASS B22 Chrome/HTTPS/PG16: recipient B native name and URL adopted after source A vacates, historical 30-day hold retained, unrelated Store C HTTP409 before/after, Staff approval and audit/outbox durable"
         const postHoldRecipientMarker="PASS B22 Chrome/HTTPS/PG16: transferred old name remains reserved for B after source hold day 30, C HTTPS409 without request/audit, original timestamp restored, B native adoption succeeds"
         const independentStaffRaceMarker="PASS B22 Chrome/HTTPS/PG16: two independent strong Staff Persons race same first Store name-right transfer on observed PG advisory lock; HTTP201+409, one transfer/audit/outbox, replay200, both native Seller IDs unchanged"
-        const platformCrossSessionMarker="PASS B22 Chrome/HTTPS/PG16: Owner A real private closing GET, same-page logout clears old reason and synthetic email-result DOM; Person B real password+MFA login sees no private text and Gamma GET403; Owner A fresh login re-reads authorized reason"
+        const platformCrossSessionMarker="PASS B22 Chrome/HTTPS/PG16: Owner A real private closing GET, split document pagehide and real logout clear old reason and synthetic email-result DOM; Person B real password+MFA login sees no private text and Gamma GET403; Owner A fresh login re-reads authorized reason"
+        const companyLauncherMarker="PASS B20 Chrome/HTTPS/PG16: eight/six live role apps, Person x Organization separate writes, keyboard/mouse/touch/RTL and Escape zero POST, real MFA re-login, uncertain response recovery, DB permission invariance, CSRF/Origin/foreign/no-cookie/revoked/forged/CAS negatives, legacy preferences untouched"
+        const companyPositionMarker="PASS B20 Chrome/HTTPS/PG16: discrete mouse and touch position choice without drag, cancel zero POST, exact order and version, Person x Organization isolation"
         const dualRoleLockMarker="PASS B22 Chrome/HTTPS/PG16: same strong Person dual Staff/Owner, Owner Seller-lock wait before Staff session wait; HTTP403+409, no deadlock/503, closing/audit/outbox unchanged"
         const legacyPlatformClosingMarker="PASS B22 Chrome/HTTPS/PG16: legacy approved Store association with native Seller and strong Staff; revoked and foreign Origin HTTP403; single closing/audit/outbox and Owner notice durable; original application proof restored"
         const ownerPlatformClosedUiMarker="PASS B22 Chrome/HTTPS/PG16: platform-closed native-open Seller Owner sale-status accessible and consistent, pause/resume/second closing disabled, direct HTTP403+409, zero voluntary audit/outbox"
@@ -398,7 +401,7 @@ async function run(){
                x===platformClosingAppealMarker || x===nativeFinanceGraphMarker || x===nativeMultiSellerOrderMarker || x===platformClosingEmailLinkMarker ||
                x===ownerNativeProofMarker || x===ownerMailNativeRetryMarker || x===ownerRealSmtpReadbackMarker || x===ownerNativeMemberReadbackMarker || x===ownerLateClosingRecipientMarker || x===platformFinalReviewMarker || x===platformStaffReviewMarker ||
                x===platformPreflightBoundaryMarker || x===nativeSellerDay31Marker ||
-               x===day31RejectedReviewMarker)).join("\n")
+               x===day31RejectedReviewMarker || x===companyLauncherMarker || x===companyPositionMarker)).join("\n")
           if(child.error||child.status!==0){
             // The long B22 child can legitimately fail at the still-blocked
             // tax-document approval. Do not bury *completed* earlier native
@@ -435,8 +438,10 @@ async function run(){
             const nativeStatus="exit="+String(child.status??"null")+
               " signal="+String(child.signal??"none")+
               " child_code="+String(childCode)+" b22_source_line="+b22SourceLine
+            const diagnostic=splitB06Diagnostic(String(child.stderr??"")+"\n"+String(child.stdout??""))
+            if(diagnostic.diagnostic)process.stderr.write(diagnostic.diagnostic+"\n")
             throw Error("B22 dedicated task-only child stage failed ["+nativeStatus+"]: "+sanitized(
-              String(child.error??"exit "+child.status)+"\n"+String(child.stderr??"")+"\n"+String(child.stdout??"")))
+              String(child.error??"exit "+child.status)+"\n"+diagnostic.remainder))
           }
           process.stdout.write(valid+"\n")
           return valid
@@ -450,6 +455,15 @@ async function run(){
           assert.ok(result.includes("PASS B22 Chrome: native Admin SMTP same-origin MFA/grant GET200"))
           return
         }
+        for(const marker of [
+          "PASS B22 Chrome: Organization notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus",
+          "PASS B22 Chrome: Platform notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus",
+          "PASS B22 Chrome: real secondary Customer unlink control, authorized POST and refreshed GET, PG16 revocation and retired credential, stale native GET denied"
+        ])assert.ok(result.split("\n").includes(marker),"Required F17 browser journey missing: "+marker)
+        assert.ok(result.split("\n").includes(companyLauncherMarker),
+          "Missing exact real B20 Chrome/HTTPS/PG16 company launcher interaction and isolation acceptance evidence")
+        assert.ok(result.split("\n").includes(companyPositionMarker),
+          "Missing exact real B20 discrete mouse and touch position choice acceptance evidence")
         assert.ok(result.split("\n").includes(exceptionalStoreTransferMarker),
           "Missing exact Chrome/HTTPS/PG16 exceptional Store name-right assignment and same-ID Owner recovery acceptance evidence")
         assert.ok(result.split("\n").includes(sharedRenameHandleMarker),
@@ -479,7 +493,7 @@ async function run(){
         assert.ok(result.split("\n").includes(ownerPlatformClosedUiMarker),
           "Missing real platform-closed native-open Owner UI/HTTP403+409 and zero-side-effect evidence")
         assert.ok(result.split("\n").includes(platformCrossSessionMarker),
-          "Missing same-page two native Person logins, private DOM clear and foreign 403")
+          "Missing split-document pagehide, real logout, two native Person logins, private DOM clear and foreign 403")
         assert.ok(result.split("\n").includes(nativeMultiSellerOrderMarker),
           "Missing real two-Seller OrderGroup, per-Order native Seller links and group filter non-isolation proof")
         assert.ok(result.split("\n").includes(nativeFinanceGraphMarker),

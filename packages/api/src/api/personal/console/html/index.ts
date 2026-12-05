@@ -1,23 +1,84 @@
-import { htmlShellHeader } from "./shell-header"
-import { htmlInvitations } from "./invitations"
-import { htmlAuth } from "./auth"
-import { htmlProfileSecurity } from "./profile-security"
-import { htmlOrganizationsLaunchers } from "./organizations-launchers"
-import { htmlStores } from "./stores"
-import { htmlBuyer } from "./buyer"
-import { htmlAudit } from "./audit"
-import { htmlMemberships } from "./memberships"
-import { htmlShellFooter } from "./shell-footer"
+import { renderShellHeader, htmlShellHeader } from "./shell-header";
+import { htmlAuth } from "./auth";
+import { htmlProfileSecurity, htmlPlatformSecurity } from "./profile-security";
+import { htmlInvitations } from "./invitations";
+import {
+  htmlPersonalOrgDrafts,
+  htmlClosingEmailRecipient,
+  htmlPlatformPanels,
+  htmlOrganizationsList,
+  htmlOrganizationLauncherAndDetail,
+  htmlPlatformClosingPanels,
+  htmlCompanyModules,
+  htmlOrganizationsLaunchers,
+} from "./organizations-launchers";
+import { htmlOrgMemberships, htmlPlatformMemberships, htmlMemberships } from "./memberships";
+import { htmlPlatformStores, htmlOrgStores, htmlStores } from "./stores";
+import { htmlBuyer } from "./buyer";
+import { htmlAudit } from "./audit";
+import { htmlPlatformExtras } from "./platform-extras";
+import {
+  htmlPlatformProvision,
+  htmlOrgActorContext,
+  htmlPersonalBindings,
+  htmlShellLogoutClose,
+  htmlShellFooter,
+} from "./shell-footer";
 
-export const consoleHtml: string = [
-  htmlShellHeader,
-  htmlInvitations,
+export const personalConsoleHtml: string = [
+  renderShellHeader("Kişisel çalışma alanı", false),
   htmlAuth,
   htmlProfileSecurity,
+  htmlInvitations,
+  htmlClosingEmailRecipient,
+  htmlPersonalOrgDrafts,
+  htmlOrganizationsList,
+  htmlPersonalBindings,
+  htmlShellLogoutClose,
+].join("\n");
+
+export const organizationConsoleHtml: string = [
+  renderShellHeader("Şirket (Kuruluş) çalışma alanı", true),
+  htmlAuth,
+  `  <section id="workspace" hidden>\n    <p id="person" style="grid-column:1/-1;margin:0;font-size:.9375rem;font-weight:600;color:var(--da-ink)"></p>`,
+  htmlOrganizationsList,
+  htmlOrganizationLauncherAndDetail,
+  htmlCompanyModules,
+  htmlOrgStores,
+  htmlBuyer,
+  htmlAudit,
+  htmlOrgMemberships,
+  htmlOrgActorContext,
+  htmlShellLogoutClose,
+].join("\n");
+
+export const platformConsoleHtml: string = [
+  renderShellHeader("Platform yönetimi çalışma alanı", true),
+  htmlAuth,
+  `  <section id="workspace" hidden>\n    <p id="person" style="grid-column:1/-1;margin:0;font-size:.9375rem;font-weight:600;color:var(--da-ink)"></p>`,
+  htmlPlatformSecurity,
+  htmlPlatformPanels,
+  htmlPlatformClosingPanels,
+  htmlPlatformStores,
+  htmlPlatformMemberships,
+  htmlPlatformExtras,
+  htmlPlatformProvision,
+  htmlShellLogoutClose,
+].join("\n");
+
+export const consoleHtml: string = personalConsoleHtml;
+
+export {
+  htmlShellHeader,
+  htmlAuth,
+  htmlProfileSecurity,
+  htmlPlatformSecurity,
+  htmlInvitations,
   htmlOrganizationsLaunchers,
+  htmlMemberships,
   htmlStores,
   htmlBuyer,
   htmlAudit,
-  htmlMemberships,
-  htmlShellFooter
-].join("");
+  htmlPlatformExtras,
+  htmlShellFooter,
+};

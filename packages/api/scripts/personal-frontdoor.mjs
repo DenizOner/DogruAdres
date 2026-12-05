@@ -1,10 +1,12 @@
 import http from 'node:http'
 import https from 'node:https'
 import {readFileSync} from 'node:fs'
+import {createRequire} from 'node:module'
 import {pathToFileURL} from 'node:url'
-// Node 24's supported type-stripping loads this dependency-free shared contract.
-import {ingressConfig} from '../src/utils/ingress-config.ts'
-import {signVisitorRateSource,VISITOR_RATE_HEADER} from '../src/utils/visitor-rate-source.ts'
+// Node 24's supported type-stripping loads these CJS .ts contracts via createRequire without MODULE_TYPELESS_PACKAGE_JSON reparsing.
+const require=createRequire(import.meta.url)
+const {ingressConfig}=require('../src/utils/ingress-config.ts')
+const {signVisitorRateSource,VISITOR_RATE_HEADER}=require('../src/utils/visitor-rate-source.ts')
 
 /** Closed method/path relay, never a general-purpose reverse proxy. */
 export function allowedPublicRequest(method,path){
@@ -23,7 +25,10 @@ export function allowedPublicRequest(method,path){
   if(personal[path]?.includes(method))return true
   // #482 Aşama 1–2: Organization-scoped routes; extended per phase of the routing refactor.
   const organization={
+    '/organization':['GET'],
     '/organization/vehicles':['GET','POST','PATCH','DELETE'],
+    '/organization/vehicles/contacts':['GET','POST','DELETE'],
+    '/organization/vehicles/orders':['GET','POST','DELETE'],
     '/organization/memberships':['GET','POST'],
     '/organization/invitations':['GET','POST'],
     '/organization/launcher':['GET','POST'],

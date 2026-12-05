@@ -1,5 +1,5 @@
 // Kişisel konsol HTML parçası: organizations-launchers.ts
-export const htmlOrganizationsLaunchers: string = `  <section id="organization-draft-panel" class="da-card">
+export const htmlPersonalOrgDrafts: string = `  <section id="organization-draft-panel" class="da-card">
     <div class="da-card-header">
       <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/></svg>
       <h2 id="organization-draft-title" tabindex="-1" class="da-card-header-title">Yeni Şirket Oluştur — özel başvuru taslağı</h2>
@@ -74,8 +74,9 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
     <div id="organization-draft-list" class="da-list-container" style="margin-top:1rem"></div>
     <button id="organization-draft-more" type="button" class="da-btn da-btn-sm" hidden>Daha eski taslakları göster</button>
   </section>
+`;
 
-  <section id="platform-launcher-panel" class="da-card" hidden aria-labelledby="platform-launcher-title">
+export const htmlPlatformPanels: string = `  <section id="platform-launcher-panel" class="da-card" hidden aria-labelledby="platform-launcher-title">
     <div class="da-card-header">
       <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
       <h2 id="platform-launcher-title" class="da-card-header-title">Platform çalışma alanı başlatıcısı</h2>
@@ -100,7 +101,9 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
     </div>
   </section>
 
-  <section id="platform-closing-email-link-panel" class="da-card" hidden aria-labelledby="platform-closing-email-link-title">
+`;
+
+export const htmlClosingEmailRecipient: string = `  <section id="platform-closing-email-link-panel" class="da-card" hidden aria-labelledby="platform-closing-email-link-title">
     <div class="da-card-header">
       <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
       <h2 id="platform-closing-email-link-title" class="da-card-header-title">E-posta güvenlik bildirimi</h2>
@@ -109,17 +112,20 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
     <button type="button" id="platform-closing-email-link-open" class="da-btn da-btn-primary">Kapatma bildirimini güvenle aç</button>
     <p id="platform-closing-email-link-status" role="status" aria-live="polite" class="da-status-text"></p>
   </section>
+`;
 
-  <div class="da-section-heading-row">
+export const htmlOrganizationsList: string = `  <div class="da-section-heading-row">
     <h2 id="organizations-title" tabindex="-1">Kuruluşlarım</h2>
   </div>
   <div id="organizations" class="da-list-container"></div>
-  <div class="da-card da-card-compact">
+`;
+
+export const htmlOrganizationLauncherAndDetail: string = `  <div class="da-card da-card-compact">
     <form id="select-org" class="da-form da-form-inline">
       <label class="da-label da-label-inline">Kuruluş kimliği<input class="da-input" name="organization" required></label>
       <button class="da-btn da-btn-primary da-btn-sm">Kuruluş erişimini kontrol et</button>
     </form>
-    <pre id="detail" class="da-pre" style="display:none"></pre>
+    <pre id="detail" class="da-pre"></pre>
   </div>
 
   <section id="company-launcher-panel" class="da-card" hidden aria-labelledby="company-launcher-title">
@@ -128,12 +134,14 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
       <h2 id="company-launcher-title" class="da-card-header-title">Şirket çalışma alanı başlatıcısı</h2>
     </div>
     <p class="da-muted-note">Yalnız mevcut, seçili kuruluşta yetkili olduğunuz işlevleri sıralayın ve katlayın. Bu tercih yeni yetki vermez.</p>
+    <p id="company-launcher-move-help" class="da-muted-note">Sıralamak için aynı tutamacı fare veya dokunarak sürükleyin. Klavyede Tab ile tutamaca gelin, Boşluk veya Enter ile tutun, Yukarı/Aşağı oklarıyla taşıyın, Boşluk veya Enter ile bırakın. Escape ile iptal edin. Sürüklemeden sıralamak için Konum seç düğmesine, ardından istediğiniz sıraya tıklayın veya dokunun.</p>
     <p id="company-launcher-status" role="status" aria-live="polite" class="da-status-text"></p>
     <ol id="company-launcher-list" class="da-launcher-list"></ol>
     <button id="company-launcher-reset" type="button" class="da-btn da-btn-sm" style="margin-top:.75rem">Standart düzeni geri yükle</button>
   </section>
+`;
 
-  <section id="platform-closing-panel" class="da-card da-card-warn" hidden aria-labelledby="platform-closing-title">
+export const htmlPlatformClosingPanels: string = `  <section id="platform-closing-panel" class="da-card da-card-warn" hidden aria-labelledby="platform-closing-title">
     <div class="da-card-header">
       <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
       <h2 id="platform-closing-title" class="da-card-header-title">Platform mağaza kapatma süreci</h2>
@@ -166,8 +174,9 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
       <button type="button" id="platform-closing-review-more" class="da-btn da-btn-sm" hidden>Diğer dosyalar</button>
     </div>
   </section>
+`;
 
-  <section id="company-vehicles-panel" class="da-card" hidden aria-labelledby="company-vehicles-title">
+export const htmlCompanyModules: string = `  <section id="company-vehicles-panel" class="da-card" hidden aria-labelledby="company-vehicles-title">
     <div class="da-card-header">
       <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="1" y="3" width="15" height="13"/><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"/><circle cx="5.5" cy="18.5" r="2.5"/><circle cx="18.5" cy="18.5" r="2.5"/></svg>
       <h2 id="company-vehicles-title" class="da-card-header-title">Araçlar (Şirket Filo Çalışma Alanı)</h2>
@@ -188,8 +197,47 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
         <h3 id="company-vehicle-detail-title" class="da-card-header-title">Araç Detay Kartı</h3>
       </div>
       <dl id="company-vehicle-detail-fields" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.5rem 1rem;margin:.5rem 0"></dl>
+      <div id="company-vehicle-contacts-section" class="da-card da-card-inset" style="margin:.75rem 0">
+        <h4 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700">Bağlı Rehber Kişileri</h4>
+        <p id="company-vehicle-contacts-status" role="status" aria-live="polite" class="da-status-text"></p>
+        <ul id="company-vehicle-contacts-list" class="da-list-container" style="margin:.5rem 0"></ul>
+        <form id="company-vehicle-contact-link-form" class="da-form da-form-inline" style="margin-top:.5rem">
+          <label class="da-label">Rehber Kişisi
+            <select id="company-vehicle-contact-select" name="contact_id" class="da-input" required></select>
+          </label>
+          <label class="da-label">Araç İlişkisi
+            <select name="role_label" class="da-input">
+              <option value="driver">Sürücü</option>
+              <option value="owner">Araç Sahibi</option>
+              <option value="manager">Filo Sorumlusu</option>
+              <option value="contact">İlgili Kişi</option>
+            </select>
+          </label>
+          <button type="submit" class="da-btn da-btn-sm da-btn-primary">Araca Bağla</button>
+        </form>
+      </div>
+      <div id="company-vehicle-orders-section" class="da-card da-card-inset" style="margin:.75rem 0">
+        <h4 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700">Satın Alma Geçmişi ve Sipariş Kalemi Ataması</h4>
+        <p class="da-muted-note" style="margin:0 0 .5rem;font-size:.8125rem">Satın alma geçmişi yalnızca bu araca atanan sipariş kalemlerini gösterir; teknik parça uyumluluğu iddiası içermez.</p>
+        <p id="company-vehicle-orders-status" role="status" aria-live="polite" class="da-status-text"></p>
+        <ul id="company-vehicle-orders-list" class="da-list-container" style="margin:.5rem 0"></ul>
+        <form id="company-vehicle-order-assign-form" class="da-form da-form-inline" style="margin-top:.5rem">
+          <label class="da-label">Sipariş Kalemi
+            <select id="company-vehicle-order-item-select" name="order_item_ref" class="da-input" required>
+              <option value="">Atanabilir tamamlanmış sipariş kalemi yok</option>
+            </select>
+          </label>
+          <label class="da-label">Adet
+            <input name="quantity" type="number" min="1" value="1" required class="da-input" style="width:5rem">
+          </label>
+          <label class="da-label">Not
+            <input name="notes" type="text" maxlength="300" placeholder="İsteğe bağlı not" class="da-input">
+          </label>
+          <button type="submit" class="da-btn da-btn-sm da-btn-primary">Araca Ata</button>
+        </form>
+      </div>
       <div class="da-info-box" style="margin:.75rem 0">
-        <strong>Ekosistem Entegrasyonları:</strong> Sipariş / satın alma geçmişi ve teklif bağlantıları Ürün Sahibi kapsam onayı (#633, #587) beklemektedir.
+        <strong>Ekosistem Entegrasyonları:</strong> Teklif bağlantıları bir sonraki dilimde etkinleştirilecektir.
       </div>
       <div class="da-action-row">
         <button type="button" id="company-vehicle-detail-edit" class="da-btn da-btn-sm">Düzenle</button>
@@ -281,3 +329,11 @@ export const htmlOrganizationsLaunchers: string = `  <section id="organization-d
     <div id="company-inventory-list" class="da-list-container"></div>
   </section>
 `;
+export const htmlOrganizationsLaunchers: string =
+  htmlPersonalOrgDrafts +
+  htmlPlatformPanels +
+  htmlClosingEmailRecipient +
+  htmlOrganizationsList +
+  htmlOrganizationLauncherAndDetail +
+  htmlPlatformClosingPanels +
+  htmlCompanyModules;

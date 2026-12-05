@@ -1,6 +1,6 @@
 // Kişisel konsol istemci betiği: invitations.ts
 export const scriptInvitations: string = `  async function links(){
-    const root=el('bindings');root.replaceChildren();
+    const root=el('bindings');if(!root)return;root.replaceChildren();
     const data=await api('links');
     if(!Array.isArray(data.bindings)||data.bindings.some(item=>
       !item||typeof item.is_primary!=='boolean'||
@@ -23,7 +23,7 @@ export const scriptInvitations: string = `  async function links(){
           b.disabled=true;
           try{
             await api('links',{method:'POST',body:JSON.stringify({action:'unlink',binding_id:item.id})});
-            await links();el('actor-result').textContent='';
+            await links();
             status('Hesap bağı kaldırıldı');
           }catch(e){status(e.message);if(!e.uncertain)b.disabled=false}
         };
@@ -32,9 +32,9 @@ export const scriptInvitations: string = `  async function links(){
     }
   }
   function clearPendingInvitations(){
-    el('pending-invitations-panel').hidden=true;
-    el('pending-invitations').replaceChildren();
-    el('pending-invitations-status').textContent='';
+    if(el('pending-invitations-panel'))el('pending-invitations-panel').hidden=true;
+    if(el('pending-invitations'))el('pending-invitations').replaceChildren();
+    if(el('pending-invitations-status'))el('pending-invitations-status').textContent='';
   }
   async function pendingInvitations(org,request){
     if(request!==organizationRequest||currentOrg!==org)return;
@@ -78,7 +78,7 @@ export const scriptInvitations: string = `  async function links(){
       el('pending-invitations-status').textContent='Davetler görüntülenemiyor. Yeniden yükleyin.';
     }
   }
-  el('pending-invitations-refresh').onclick=async()=>{
+  if(el('pending-invitations-refresh'))el('pending-invitations-refresh').onclick=async()=>{
     if(currentOrg)await pendingInvitations(currentOrg,organizationRequest);
   };
   // B20 company launcher is navigation only; server remains the sole authority
@@ -86,8 +86,31 @@ export const scriptInvitations: string = `  async function links(){
   let companyLauncherData=null,companyLauncherRequest=0,companyLauncherBusy=false;
   const companyLauncherTargets={
     organization:{label:'Kuruluş bilgileri',target:'detail'},
+    vehicles:{label:'Kurumsal araçlar',target:'company-vehicles-panel'},
+    memberships:{label:'Üyelik yönetimi',target:'memberships'},
     'store-applications':{label:'Mağaza başvuruları',target:'store-application-panel'},
-    memberships:{label:'Üyelik yönetimi',target:'memberships'}
+    'org-stores':{label:'Mağazalar',target:'org-stores-panel'},
+    'product-drafts':{label:'Ürün taslakları',target:'product-draft-panel'},
+    buyer:{label:'Satın alma',target:'buyer-context-panel'},
+    'audit-timeline':{label:'Denetim zaman çizelgesi',target:'audit-timeline-section'}
+  };
+  if(el('accept-invitation-btn'))el('accept-invitation-btn').onclick=async()=>{
+    const token=invitationToken;
+    if(!token)return;
+    const btn=el('accept-invitation-btn');btn.disabled=true;
+    el('invitation-result').textContent='Davet kabul ediliyor...';
+    try{
+      await api('/organization/invitations',{method:'POST',body:JSON.stringify({action:'accept',token})});
+      // Discard the consumed token from page memory before refreshing.
+      invitationToken=null;
+      await load();
+      status('Kuruluş üyeliğiniz başarıyla aktifleştirildi.');
+    }catch(err){
+      el('invitation-card').hidden=true;
+      el('invitation-mismatch-banner').hidden=false;
+      el('invitation-mismatch-text').textContent='Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.';
+      status('Bu bağlantıyla mevcut oturumda devam edilemiyor.');
+    }finally{btn.disabled=false}
   };
 `;
 

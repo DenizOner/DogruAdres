@@ -516,6 +516,9 @@ export class BuyerOperations {
   personalBuyerOrganization(token: string, organizationId: string, context: Context = {}) {
     return this.followAndCheckout_(context).personalBuyerOrganization(token, organizationId, context)
   }
+  personalBuyerOrganizationDecision(token: string, organizationId: string, context: Context = {}) {
+    return this.followAndCheckout_(context).personalBuyerOrganizationDecision(token, organizationId, context)
+  }
   personalClaimBuyerCart(...args: Parameters<BuyerFollowAndCheckoutOperations["personalClaimBuyerCart"]>) {
     return this.followAndCheckout_(args[4]).personalClaimBuyerCart(...args)
   }

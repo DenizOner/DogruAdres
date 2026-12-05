@@ -1,42 +1,119 @@
-export { consoleEarlyTokenScript } from "./token-capture"
-export { scriptApiClient } from "./api-client"
-export { scriptVehicles } from "./vehicles"
-import { scriptApiClient } from "./api-client"
-import { scriptOrganizationsDrafts } from "./organizations-drafts"
-import { scriptNotifications } from "./notifications"
-import { scriptProfile } from "./profile"
-import { scriptAudit } from "./audit"
-import { scriptMfa } from "./mfa"
-import { scriptInvitations } from "./invitations"
-import { scriptLaunchers } from "./launchers"
-import { scriptVehicles } from "./vehicles"
-import { scriptOrganizationsSelect } from "./organizations-select"
-import { scriptStores } from "./stores"
-import { scriptBuyer } from "./buyer"
-import { scriptMemberships } from "./memberships"
-import { scriptLifecycle } from "./lifecycle"
-import { scriptContacts } from "./contacts"
-import { scriptInventory } from "./inventory"
-import { scriptPlatform } from "./platform"
-import { scriptInitialization } from "./initialization"
+import { consoleEarlyTokenScript } from "./token-capture";
+import { scriptApiClient } from "./api-client";
+import { scriptNotifications } from "./notifications";
+import { scriptOrganizationsDrafts } from "./organizations-drafts";
+import { scriptOrganizationsSelect } from "./organizations-select";
+import { scriptMemberships } from "./memberships";
+import { scriptAudit } from "./audit";
+import { scriptStores } from "./stores";
+import { scriptBuyer } from "./buyer";
+import { scriptContacts } from "./contacts";
+import { scriptInventory } from "./inventory";
+import { scriptVehicles } from "./vehicles";
+import { scriptInvitations } from "./invitations";
+import { scriptLaunchers } from "./launchers";
+import { scriptPlatform } from "./platform";
+import { scriptPlatformStoreReviews } from "./platform-store-reviews";
+import { scriptPlatformOrganizationReviews } from "./platform-organization-reviews";
+import { scriptOrganizationClosingOwner } from "./organization-closing-owner";
+import { scriptPlatformExtras } from "./platform-extras";
+import { scriptProfile } from "./profile";
+import { scriptMfa } from "./mfa";
+import { scriptLifecycle } from "./lifecycle";
+import { scriptInitialization } from "./initialization";
+
+export const personalConsoleScripts: string = [
+  scriptApiClient,
+  scriptNotifications,
+  scriptOrganizationsDrafts,
+  scriptInvitations,
+  scriptLaunchers,
+  scriptProfile,
+  scriptMfa,
+  scriptLifecycle,
+  scriptInitialization,
+].join("\n");
+
+export const organizationConsoleScripts: string = [
+  scriptApiClient,
+  scriptNotifications,
+  scriptInvitations,
+  scriptLaunchers,
+  scriptOrganizationsSelect,
+  scriptMemberships,
+  scriptAudit,
+  scriptStores,
+  scriptOrganizationClosingOwner,
+  scriptBuyer,
+  scriptContacts,
+  scriptInventory,
+  scriptVehicles,
+  scriptMfa,
+  scriptLifecycle,
+  scriptInitialization,
+].join("\n");
+
+export const platformConsoleScripts: string = [
+  scriptApiClient,
+  scriptNotifications,
+  scriptInvitations,
+  scriptLaunchers,
+  scriptPlatform,
+  scriptPlatformStoreReviews,
+  scriptPlatformOrganizationReviews,
+  scriptPlatformExtras,
+  scriptMfa,
+  scriptLifecycle,
+  scriptInitialization,
+].join("\n");
 
 export const consoleScripts: string = [
   scriptApiClient,
-  scriptOrganizationsDrafts,
   scriptNotifications,
-  scriptProfile,
-  scriptAudit,
-  scriptMfa,
-  scriptInvitations,
-  scriptLaunchers,
-  scriptVehicles,
+  scriptOrganizationsDrafts,
   scriptOrganizationsSelect,
-  scriptStores,
-  scriptBuyer,
   scriptMemberships,
-  scriptLifecycle,
+  scriptAudit,
+  scriptStores,
+  scriptOrganizationClosingOwner,
+  scriptBuyer,
   scriptContacts,
   scriptInventory,
+  scriptVehicles,
+  scriptInvitations,
+  scriptLaunchers,
   scriptPlatform,
-  scriptInitialization
-].join("");
+  scriptPlatformStoreReviews,
+  scriptPlatformOrganizationReviews,
+  scriptPlatformExtras,
+  scriptProfile,
+  scriptMfa,
+  scriptLifecycle,
+  scriptInitialization,
+].join("\n");
+
+export {
+  consoleEarlyTokenScript,
+  scriptApiClient,
+  scriptNotifications,
+  scriptOrganizationsDrafts,
+  scriptOrganizationsSelect,
+  scriptMemberships,
+  scriptAudit,
+  scriptStores,
+  scriptOrganizationClosingOwner,
+  scriptBuyer,
+  scriptContacts,
+  scriptInventory,
+  scriptVehicles,
+  scriptInvitations,
+  scriptLaunchers,
+  scriptPlatform,
+  scriptPlatformStoreReviews,
+  scriptPlatformOrganizationReviews,
+  scriptPlatformExtras,
+  scriptProfile,
+  scriptMfa,
+  scriptLifecycle,
+  scriptInitialization,
+};

@@ -4,12 +4,26 @@
  * Assembled from modular domain components in ./console/
  */
 import { consoleStyles } from "./console/styles"
-import { consoleHtml } from "./console/html"
-import { consoleEarlyTokenScript, consoleScripts } from "./console/scripts"
+import {
+  personalConsoleHtml,
+  organizationConsoleHtml,
+  platformConsoleHtml,
+} from "./console/html"
+import {
+  consoleEarlyTokenScript,
+  personalConsoleScripts,
+  organizationConsoleScripts,
+  platformConsoleScripts,
+} from "./console/scripts"
 
-export function renderPersonalConsole(nonce: string): string {
+function renderConsoleShell(
+  nonce: string,
+  title: string,
+  html: string,
+  scripts: string,
+): string {
   return [
-    '<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>DoğruAdres kişisel çalışma alanı</title>\n  <script nonce="',
+    `<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${title}</title>\n  <script nonce="`,
     nonce,
     '">\n',
     consoleEarlyTokenScript,
@@ -18,13 +32,40 @@ export function renderPersonalConsole(nonce: string): string {
     '">\n',
     consoleStyles,
     '\n  </style>\n',
-    consoleHtml,
+    html,
     '\n  <script nonce="',
     nonce,
     '">\n',
-    consoleScripts,
+    scripts,
     '\n  </script></html>'
   ].join("")
+}
+
+export function renderPersonalConsole(nonce: string): string {
+  return renderConsoleShell(
+    nonce,
+    "DoğruAdres kişisel çalışma alanı",
+    personalConsoleHtml,
+    personalConsoleScripts,
+  )
+}
+
+export function renderOrganizationConsole(nonce: string): string {
+  return renderConsoleShell(
+    nonce,
+    "DoğruAdres şirket çalışma alanı",
+    organizationConsoleHtml,
+    organizationConsoleScripts,
+  )
+}
+
+export function renderPlatformConsole(nonce: string): string {
+  return renderConsoleShell(
+    nonce,
+    "DoğruAdres platform yönetimi",
+    platformConsoleHtml,
+    platformConsoleScripts,
+  )
 }
 
 // Preserves backward compatibility for static source test readers (e.g. Ismail #368)

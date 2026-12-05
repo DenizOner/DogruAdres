@@ -63,7 +63,7 @@ jobs:
           fi
           test "$actual_head" = "$EXPECTED_HEAD"
           test -f quality/e2e/baris-377-commerce-same-person-two-org-order.unit.test.mjs
-          test -f packages/api/src/api/personal/order-groups/route.ts
+          test -f packages/api/src/api/organization/order-groups/route.ts
           printf 'Verified task-only PR merge HEAD=%s base=%s\n' "$actual_head" "$actual_base"
 
       - name: Set up pinned Node 24
