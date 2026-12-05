@@ -78,6 +78,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       | "quote.updated"
       | "quote.version_created"
       | "quote.cloned"
+      | "quote.approved"
       | "quote.status_changed"
       | "quote.sent_recorded"
       | "quote.settings_updated"
@@ -321,6 +322,8 @@ export default class QuoteModuleService extends QuoteBaseService {
         recipient_name: parsed.recipient_name ?? null,
         recipient_contact_id: parsed.recipient_contact_id ?? null,
         recipient_channel: null,
+        approved_by_person_id: null,
+        approved_at: null,
         sent_at: null,
         sent_by_person_id: null,
         cloned_from_quote_id: null,
@@ -409,9 +412,25 @@ export default class QuoteModuleService extends QuoteBaseService {
     const title = parsed.title ?? existing.title
     const notes = parsed.notes !== undefined ? parsed.notes : existing.notes
 
+    const nextContactId =
+      parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id
+    if (!existing.vehicle_id && !nextContactId) {
+      throw new Error("QUOTE_TARGET_REQUIRED")
+    }
+    const resetToDraft = existing.status !== "draft"
+
     const updated = await this.updateQuotes(
       {
         id: existing.id,
+        ...(resetToDraft
+          ? {
+              status: "draft",
+              approved_by_person_id: null,
+              approved_at: null,
+              sent_at: null,
+              sent_by_person_id: null,
+            }
+          : {}),
         title,
         subtotal_kurus: totals.subtotal_kurus,
         tax_kurus: totals.tax_kurus,
@@ -421,8 +440,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         draft_watermark_enabled: draftWatermark,
         watermark_text: watermarkText,
         recipient_name: parsed.recipient_name !== undefined ? parsed.recipient_name : existing.recipient_name,
-        recipient_contact_id:
-          parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id,
+        recipient_contact_id: nextContactId,
         notes,
         active_version: nextVersionNumber,
       },
@@ -523,6 +541,48 @@ export default class QuoteModuleService extends QuoteBaseService {
   }
 
   @InjectTransactionManager()
+  async approveQuote(
+    organizationId: string,
+    quoteId: string,
+    adapter?: QuoteAuthorizationAdapter,
+    @MedusaContext() sharedContext: QuoteMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
+      [quoteId, organizationId]
+    )
+    const rows = await this.listQuotes({ id: quoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    const existing = (rows || []).find((r: any) => !r.deleted_at)
+    if (!existing) throw new Error("QUOTE_NOT_FOUND")
+    const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "update")
+    if (existing.status !== "draft") {
+      throw new Error("QUOTE_APPROVAL_INVALID_STATE")
+    }
+    const updated = await this.updateQuotes(
+      {
+        id: existing.id,
+        status: "approved",
+        approved_by_person_id: actor.personId,
+        approved_at: new Date(),
+      },
+      sharedContext
+    )
+    await this.emitAudit_(
+      organizationId,
+      actor,
+      "quote.approved",
+      "quote",
+      existing.id,
+      ["status", "approved_by_person_id", "approved_at"],
+      sharedContext
+    )
+    return updated
+  }
+
+  @InjectTransactionManager()
   async transitionStatus(
     organizationId: string,
     quoteId: string,
@@ -542,6 +602,31 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!existing) throw new Error("QUOTE_NOT_FOUND")
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "update")
+    if (parsed.status === "sent" && existing.status === "draft") {
+      throw new Error("QUOTE_APPROVAL_REQUIRED")
+    }
+    if (parsed.status === "approved") {
+      if (existing.status !== "draft") throw new Error("QUOTE_APPROVAL_INVALID_STATE")
+      const updatedApproved = await this.updateQuotes(
+        {
+          id: existing.id,
+          status: "approved",
+          approved_by_person_id: actor.personId,
+          approved_at: new Date(),
+        },
+        sharedContext
+      )
+      await this.emitAudit_(
+        organizationId,
+        actor,
+        "quote.approved",
+        "quote",
+        existing.id,
+        ["status", "approved_by_person_id", "approved_at"],
+        sharedContext
+      )
+      return updatedApproved
+    }
     const updated = await this.updateQuotes({ id: existing.id, status: parsed.status }, sharedContext)
     await this.emitAudit_(organizationId, actor, "quote.status_changed", "quote", existing.id, ["status"], sharedContext)
     return updated
@@ -567,10 +652,13 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!existing) throw new Error("QUOTE_NOT_FOUND")
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "update")
+    if (existing.status !== "approved" && existing.status !== "sent") {
+      throw new Error("QUOTE_APPROVAL_REQUIRED")
+    }
     const updated = await this.updateQuotes(
       {
         id: existing.id,
-        status: existing.status === "draft" ? "sent" : existing.status,
+        status: "sent",
         recipient_name: parsed.recipient_name,
         recipient_contact_id:
           parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id,

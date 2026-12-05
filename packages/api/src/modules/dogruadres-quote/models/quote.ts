@@ -7,7 +7,7 @@ export const Quote = model.define("da_quote", {
   quote_number: model.text(),
   title: model.text(),
   status: model
-    .enum(["draft", "sent", "accepted", "rejected", "expired", "cancelled"])
+    .enum(["draft", "approved", "sent", "accepted", "rejected", "expired", "cancelled"])
     .default("draft"),
   currency: model.enum(["TRY"]).default("TRY"),
   subtotal_kurus: model.number().default(0),
@@ -20,6 +20,8 @@ export const Quote = model.define("da_quote", {
   recipient_name: model.text().nullable(),
   recipient_contact_id: model.text().nullable(),
   recipient_channel: model.enum(["email", "phone", "whatsapp", "manual"]).nullable(),
+  approved_by_person_id: model.text().nullable(),
+  approved_at: model.dateTime().nullable(),
   sent_at: model.dateTime().nullable(),
   sent_by_person_id: model.text().nullable(),
   cloned_from_quote_id: model.text().nullable(),

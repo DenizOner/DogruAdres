@@ -81,8 +81,14 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   // field check would read 'undefined' and would incorrectly block all valid users.
   // SQL contract reference: packages/api/src/modules/dogruadres-access/identity-session.ts:232-249
 
+  const includeDeleted = req.query?.include_deleted === "true" || req.query?.include_deleted === "1"
   const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
-  const vehicles = await vehicleService.listLiveVehicles(activeOrg.id)
+  const vehicles = includeDeleted
+    ? await vehicleService.listVehicles(
+        { organization_id: activeOrg.id },
+        { withDeleted: true, order: { created_at: "DESC" } }
+      )
+    : await vehicleService.listLiveVehicles(activeOrg.id)
   return res.json({
     vehicles: vehicles.map((v: any) => ({
       id: v.id,
@@ -97,6 +103,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       model_year: v.model_year,
       created_at: v.created_at,
       updated_at: v.updated_at,
+      deleted_at: v.deleted_at ?? null,
     })),
   })
 }

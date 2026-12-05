@@ -8,6 +8,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { Migration20261205000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261205000001"
+import { Migration20261205030000 } from "../../src/modules/dogruadres-quote/migrations/Migration20261205030000"
 import { Migration20261205020000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261205020000"
 import QuoteModuleService from "../../src/modules/dogruadres-quote/service"
 
@@ -119,23 +120,35 @@ function bindQuoteServiceToTx(tx: Query) {
     const rows = await tx.unsafe(
       `UPDATE "da_quote"
        SET status = COALESCE($2, status),
-           recipient_name = COALESCE($3, recipient_name),
-           recipient_contact_id = $4,
-           recipient_channel = COALESCE($5, recipient_channel),
-           sent_at = COALESCE($6, sent_at),
-           sent_by_person_id = COALESCE($7, sent_by_person_id),
-           active_version = COALESCE($8, active_version),
+           recipient_name = CASE WHEN $3::boolean THEN $4 ELSE recipient_name END,
+           recipient_contact_id = CASE WHEN $5::boolean THEN $6 ELSE recipient_contact_id END,
+           recipient_channel = COALESCE($7, recipient_channel),
+           approved_by_person_id = CASE WHEN $8::boolean THEN $9 ELSE approved_by_person_id END,
+           approved_at = CASE WHEN $10::boolean THEN $11::timestamptz ELSE approved_at END,
+           sent_at = CASE WHEN $12::boolean THEN $13::timestamptz ELSE sent_at END,
+           sent_by_person_id = CASE WHEN $14::boolean THEN $15 ELSE sent_by_person_id END,
+           active_version = COALESCE($16, active_version),
+           title = COALESCE($17, title),
            updated_at = now()
        WHERE id = $1 RETURNING *`,
       [
         data.id,
         data.status ?? null,
+        "recipient_name" in data,
         data.recipient_name ?? null,
+        "recipient_contact_id" in data,
         data.recipient_contact_id ?? null,
         data.recipient_channel ?? null,
+        "approved_by_person_id" in data,
+        data.approved_by_person_id ?? null,
+        "approved_at" in data,
+        data.approved_at instanceof Date ? data.approved_at.toISOString() : (data.approved_at ?? null),
+        "sent_at" in data,
         data.sent_at instanceof Date ? data.sent_at.toISOString() : (data.sent_at ?? null),
+        "sent_by_person_id" in data,
         data.sent_by_person_id ?? null,
         data.active_version ?? null,
+        data.title ?? null,
       ]
     )
     return rows[0]
@@ -223,6 +236,7 @@ async function applyMigration(mig: { up(): Promise<void> }) {
 
 async function run() {
   await applyMigration(new Migration20261205000001(null as any, null as any))
+  await applyMigration(new Migration20261205030000(null as any, null as any))
   await applyMigration(new Migration20261205020000(null as any, null as any))
 
   const orgId = `daorg_qt_${randomUUID().slice(0, 8)}`
@@ -253,10 +267,22 @@ async function run() {
       ctx as any
     )
     quoteId = created.id
+    await assert.rejects(
+      () => svc.recordSend(orgId, quoteId, { recipient_name: "Mehmet", recipient_channel: "whatsapp" }, allowOwner, ctx as any),
+      /QUOTE_APPROVAL_REQUIRED/
+    )
+    await svc.approveQuote(orgId, quoteId, allowOwner, ctx as any)
     await svc.recordSend(orgId, quoteId, { recipient_name: "Mehmet", recipient_channel: "whatsapp" }, allowOwner, ctx as any)
-    const [qRow] = await tx.unsafe(`SELECT recipient_contact_id, status FROM "da_quote" WHERE id = $1`, [quoteId])
+    const [qRow] = await tx.unsafe(`SELECT recipient_contact_id, status, approved_by_person_id FROM "da_quote" WHERE id = $1`, [quoteId])
     assert.equal(qRow.status, "sent")
     assert.equal(qRow.recipient_contact_id, "dact_keep_99")
+    assert.equal(qRow.approved_by_person_id, personId)
+
+    await svc.updateQuoteVersion(orgId, quoteId, { title: "Fren Bakim Teklifi v2" }, allowOwner, ctx as any)
+    const [qRowV2] = await tx.unsafe(`SELECT status, approved_by_person_id, active_version FROM "da_quote" WHERE id = $1`, [quoteId])
+    assert.equal(qRowV2.status, "draft")
+    assert.equal(qRowV2.approved_by_person_id, null)
+    assert.equal(Number(qRowV2.active_version), 2)
 
     const claim = await svc.claimQuoteAuditOutbox(ctx as any)
     assert.ok(claim)
@@ -274,7 +300,7 @@ async function run() {
         const { svc, ctx } = bindQuoteServiceToTx(tx)
         await svc.createQuote(
           rollbackOrgId,
-          { title: "Revoked Actor Quote", items: [{ description: "Balata", quantity: 1, unit_price_kurus: 5000 }] },
+          { vehicle_id: "daveh_rb1", title: "Revoked Actor Quote", items: [{ description: "Balata", quantity: 1, unit_price_kurus: 5000 }] },
           async () => {
             throw new Error("QUOTE_ACCESS_DENIED")
           },

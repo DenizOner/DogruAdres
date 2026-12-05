@@ -41,7 +41,7 @@
     "detailCreatedAt": "Created At",
     "detailUpdatedAt": "Updated At",
     "detailIntegrationsTitle": "Ecosystem Integrations",
-    "detailIntegrationsPending": "Order, purchase history, and quote links are awaiting Product Owner scope approval (#633, #587).",
+    "detailIntegrationsPending": "Order assignments, purchase history, Rehber contact links, and manual quotes are managed in the Organization Console; automatic VIN/OEM part compatibility lookup (DA-AUTO-003/004/005) remains out of scope.",
     "closeBtn": "Close",
     "deleteAriaLabel": "Delete vehicle {{identifier}}",
     "deleteDisabledTitle": "Only business owners or administrators can delete vehicle records.",

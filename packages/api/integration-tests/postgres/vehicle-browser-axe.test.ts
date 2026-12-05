@@ -119,7 +119,7 @@ async function run() {
         organization_id: orgId,
         fitment_claimed: false,
         assignments: orgId === "daorg_alpha"
-          ? [{ id: "davoa_1", order_id: "order_1", order_item_id: "ordli_1", item_title_snapshot: "Ön Fren Balatası", quantity: 2, unit_price_snapshot_try: "950.00", unassigned_at: null }]
+          ? [{ id: "davoa_1", order_id: "order_1", order_item_id: "ordli_1", item_title_snapshot: "Ön Fren Balatası", quantity: 2, unit_price_snapshot_try: "950.00", order_status_snapshot: "canceled", unassigned_at: null }]
           : [],
         available_items: orgId === "daorg_alpha"
           ? [{ order_group_id: "og_1", order_id: "order_1", order_item_id: "ordli_1", order_display_id: 101, item_title: "Ön Fren Balatası", total_quantity: 5, assigned_quantity: 2, remaining_quantity: 3 }]
@@ -127,11 +127,85 @@ async function run() {
       }))
       return
     }
+    if (u.pathname === "/organization/quotes") {
+      const orgId = u.searchParams.get("organization") || ""
+      if (!(globalThis as any).__mockQuotes) (globalThis as any).__mockQuotes = []
+      const qList: any[] = (globalThis as any).__mockQuotes
+      if (req.method === "GET") {
+        const vid = u.searchParams.get("vehicle_id")
+        const items = qList.filter((q) => q.organization_id === orgId && (!vid || q.vehicle_id === vid))
+        res.end(JSON.stringify({
+          organization_id: orgId,
+          role: "owner",
+          settings: { default_validity_business_days: 7, default_draft_watermark: true, watermark_text: "TASLAK" },
+          quotes: items,
+          total: items.length,
+          limit: 100,
+          offset: 0,
+          has_more: false,
+        }))
+        return
+      }
+      let body = ""
+      req.on("data", (c) => (body += c))
+      req.on("end", () => {
+        const parsed = body ? JSON.parse(body) : {}
+        if (req.method === "POST") {
+          const item = {
+            id: `daqt_${qList.length + 1}`,
+            organization_id: orgId,
+            vehicle_id: parsed.vehicle_id ?? null,
+            quote_number: `TKL-2026-000${qList.length + 1}`,
+            title: parsed.title || "Teklif",
+            status: "draft",
+            total_kurus: 120000,
+            draft_watermark_enabled: true,
+            watermark_text: "TASLAK",
+            recipient_name: parsed.recipient_name ?? "Ali Kaya",
+            recipient_contact_id: parsed.recipient_contact_id ?? null,
+            active_version: 1,
+            created_by_person_id: "daper_1",
+            approved_by_person_id: null,
+          }
+          qList.push(item)
+          res.writeHead(201)
+          res.end(JSON.stringify({ quote: item }))
+          return
+        }
+        if (req.method === "PATCH") {
+          const qid = u.searchParams.get("quote_id")
+          const target = qList.find((q) => q.id === qid && q.organization_id === orgId)
+          if (!target) { res.writeHead(404); res.end(JSON.stringify({ message: "Not found" })); return }
+          if (parsed.action === "approve") {
+            target.status = "approved"
+            target.approved_by_person_id = "daper_1"
+          } else if (parsed.action === "record_send") {
+            target.status = "sent"
+            target.sent_at = new Date().toISOString()
+            target.recipient_channel = parsed.recipient_channel || "manual"
+          } else {
+            target.title = parsed.title || target.title
+            target.active_version += 1
+            target.status = "draft"
+            target.approved_by_person_id = null
+          }
+          res.end(JSON.stringify({ quote: target }))
+          return
+        }
+        res.writeHead(400)
+        res.end(JSON.stringify({ message: "Unsupported" }))
+      })
+      return
+    }
     if (u.pathname === "/organization/vehicles") {
       const orgId = u.searchParams.get("organization") || ""
       const list = vehiclesByOrg[orgId] || []
       if (req.method === "GET") {
-        res.end(JSON.stringify({ vehicles: list }))
+        const incDel = u.searchParams.get("include_deleted") === "1"
+        const out = incDel && orgId === "daorg_alpha"
+          ? [...list, { id: "daveh_arch_1", organization_id: orgId, plate: "35 ARCH 99", plate_key: "35ARCH99", make: "Ford", model: "Transit", deleted_at: "2026-12-04T10:00:00.000Z" }]
+          : list
+        res.end(JSON.stringify({ vehicles: out }))
         return
       }
       if (req.method === "POST") vehiclePostRequests++
@@ -327,6 +401,7 @@ async function run() {
       if (!detailText.includes('34ABC123')) throw new Error('Detail card missing plate_key');
       if (!document.getElementById('company-vehicle-contacts-list').textContent.includes('Ali Kaya')) throw new Error('Detail card missing contact');
       if (!document.getElementById('company-vehicle-orders-list').textContent.includes('Ön Fren Balatası')) throw new Error('Detail card missing order');
+      if (!document.getElementById('company-vehicle-orders-list').textContent.includes('İptal Edildi')) throw new Error('Detail card missing order cancellation status badge');
       const checkedDetail = await runAxe('populated-list-and-detail');
       document.getElementById('company-vehicle-detail-close').click();
       if (!document.getElementById('company-vehicle-detail-card').hidden) throw new Error('Detail card did not close');
@@ -365,6 +440,31 @@ async function run() {
       const row = [...document.querySelectorAll('#company-vehicles-list li')].find(li => li.textContent.includes('06 def 456'));
       [...row.querySelectorAll('button')].find(b => b.textContent === 'Arşivle').click();
       await waitFor(() => !document.getElementById('company-vehicles-list').textContent.includes('06 def 456'), 'Archived 06 def 456');
+
+      // Quote panel: create with Rehber contact -> approve -> record_send -> verified in DOM
+      await waitFor(() => !document.getElementById('company-quotes-panel').hidden && !document.getElementById('company-quote-create-form').hidden, 'Quote panel ready');
+      const qForm = document.getElementById('company-quote-create-form');
+      const qContactSel = document.getElementById('company-quote-contact-select');
+      qContactSel.value = 'dacnt_1';
+      qForm.elements.title.value = 'Bakim Teklifi E2E';
+      qForm.elements.item_description.value = 'Fren Seti';
+      qForm.elements.unit_price_tl.value = '1200';
+      qForm.querySelector('button[type="submit"]').click();
+      await waitFor(() => document.getElementById('company-quotes-list').textContent.includes('Bakim Teklifi E2E'), 'Quote created in panel');
+      const approveBtn = [...document.querySelectorAll('#company-quotes-list button')].find(b => b.textContent === 'Onayla');
+      if (!approveBtn) throw new Error('Missing Onayla button on draft quote');
+      approveBtn.click();
+      await waitFor(() => document.getElementById('company-quotes-list').textContent.includes('[approved]'), 'Quote approved before send');
+      const sendBtn = [...document.querySelectorAll('#company-quotes-list button')].find(b => b.textContent === 'Gönderildi İşaretle');
+      if (!sendBtn) throw new Error('Missing Gonderildi Isaretle button after approval');
+      sendBtn.click();
+      await waitFor(() => document.getElementById('company-quotes-list').textContent.includes('[sent]'), 'Quote marked sent');
+
+      // Archived vehicle read-only toggle + purchase history check
+      const archToggle = document.getElementById('company-vehicles-show-archived');
+      archToggle.checked = true;
+      archToggle.onchange();
+      await waitFor(() => document.getElementById('company-vehicles-list').textContent.includes('35 ARCH 99 [Arşivli]'), 'Archived vehicle listed');
 
       // Org switch clears previous org vehicles + scan empty state
       const betaBtn = [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Beta Lojistik'));
