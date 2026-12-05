@@ -102,6 +102,22 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(bufMany[0]).toBe(0xff)
     expect(bufMany[1]).toBe(0xd8)
     expect(bufMany.length).toBeGreaterThan(buf1.length)
+
+    // Descriptions >26 chars differing only in trailing qualifier + part_code must produce distinct JPEGs
+    const prefix = "Yuksek Basinc Fren Hortumu Takimi "
+    const bufLeft = renderQuoteJpg({
+      ...common,
+      quote_number: "TKL-2026-0020",
+      title: "Ayni Baslik",
+      items: [{ description: prefix + "SOL ON", part_code: "OEM-SOL-1", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
+    })
+    const bufRight = renderQuoteJpg({
+      ...common,
+      quote_number: "TKL-2026-0020",
+      title: "Ayni Baslik",
+      items: [{ description: prefix + "SAG ON", part_code: "OEM-SAG-2", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
+    })
+    expect(bufLeft.equals(bufRight)).toBe(false)
   })
 
   test("normalizeQuoteItems rejects totals exceeding PG integer range with ZodError (HTTP 400)", () => {

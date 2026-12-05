@@ -256,6 +256,8 @@ const FONT_5X7: Record<string, number[]> = {
   ":": [0x00, 0x36, 0x36, 0x00, 0x00],
   "/": [0x20, 0x10, 0x08, 0x04, 0x02],
   "|": [0x00, 0x00, 0x7f, 0x00, 0x00],
+  "[": [0x00, 0x7f, 0x41, 0x41, 0x00],
+  "]": [0x00, 0x41, 0x41, 0x7f, 0x00],
   "0": [0x3e, 0x51, 0x49, 0x45, 0x3e],
   "1": [0x00, 0x42, 0x7f, 0x40, 0x00],
   "2": [0x42, 0x61, 0x51, 0x49, 0x46],
@@ -548,8 +550,17 @@ function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer
 
 export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
   const width = 640
+  const wrappedItems = input.items.map((item) => {
+    const codePart = item.part_code ? `[${item.part_code}] ` : ""
+    const lines = wrapText(`${codePart}${item.description}`, 32)
+    return {
+      lines,
+      priceSummary: `X${item.quantity} ${formatTry(item.line_total_kurus)}`,
+    }
+  })
+  const totalItemRows = wrappedItems.reduce((acc, it) => acc + it.lines.length, 0)
   const itemsStartY = input.recipient_name ? 132 : 110
-  const rawHeight = Math.max(480, itemsStartY + input.items.length * 20 + 90)
+  const rawHeight = Math.max(480, itemsStartY + totalItemRows * 20 + 96)
   const height = Math.ceil(rawHeight / 8) * 8
   const rgb = new Uint8Array(width * height * 3)
   rgb.fill(255)
@@ -576,12 +587,16 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
     cy += 22
   }
 
-  // Render every accepted line item without silent truncation
+  // Render every accepted line item with part_code and full wrapped description
   cy += 8
-  for (const item of input.items) {
-    const line = `${item.description.slice(0, 26)} X${item.quantity} ${formatTry(item.line_total_kurus)}`
-    drawBitmapText(rgb, width, height, 20, cy, line, 2, [31, 41, 55])
-    cy += 20
+  for (const item of wrappedItems) {
+    item.lines.forEach((line, idx) => {
+      drawBitmapText(rgb, width, height, 20, cy, line, 2, [31, 41, 55])
+      if (idx === 0) {
+        drawBitmapText(rgb, width, height, 416, cy, item.priceSummary, 2, [31, 41, 55])
+      }
+      cy += 20
+    })
   }
 
   // Totals footer
