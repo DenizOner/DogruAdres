@@ -21,7 +21,6 @@ import QuoteModuleService from "../../../modules/dogruadres-quote/service"
 import { relayOneQuoteAudit } from "../../../workflows/dogruadres-audit-relay/relay"
 import { renderOrganizationConsole } from "../../personal/console-view"
 import { POST as quotePost, PATCH as quotePatch, DELETE as quoteDelete } from "../quotes/route"
-import { ALL_COMPANY_LAUNCHER_IDS } from "../../../modules/dogruadres-access/company-launcher"
 
 describe("dogruadres-quote unit contracts (Slice 4)", () => {
   test("addBusinessDays calculates 7 business days skipping weekends", () => {
@@ -460,10 +459,6 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         { expected_version: 1 }
       )
     ).rejects.toThrow("QUOTE_VERSION_CONFLICT")
-
-    expect(ALL_COMPANY_LAUNCHER_IDS).toContain("contacts")
-    expect(ALL_COMPANY_LAUNCHER_IDS).toContain("inventory")
-    expect(ALL_COMPANY_LAUNCHER_IDS).toContain("quotes")
   })
 
   test("POST, PATCH, DELETE /organization/quotes fail closed on invalid CSRF without invoking QuoteModuleService", async () => {

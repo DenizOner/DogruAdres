@@ -54,7 +54,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const parsedQuote = quoteIdSchema.safeParse(req.query?.quote_id)
   const parsedFmt = formatSchema.safeParse(req.query?.format ?? "pdf")
   const rawVer = req.query?.version
-  const parsedVer = rawVer !== undefined && rawVer !== "" ? z.coerce.number().int().min(1).safeParse(rawVer) : { success: true as const, data: undefined }
+  const parsedVer = rawVer !== undefined && rawVer !== "" ? z.coerce.number().int().min(1).max(2147483647).safeParse(rawVer) : { success: true as const, data: undefined }
   if (!parsedOrg.success || !parsedQuote.success || !parsedFmt.success || !parsedVer.success) {
     return res.status(400).json({ message: "Geçerli kuruluş, teklif kimliği ve format (pdf|jpg) gerekli" })
   }

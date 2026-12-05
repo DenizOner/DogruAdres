@@ -47,6 +47,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
     kdvLbl.append(kdvSel);row.append(kdvLbl);
     if(allowRemove){
       const rm=document.createElement('button');rm.type='button';rm.className='da-btn da-btn-sm';rm.textContent='Kalemi Kaldır';
+      rm.setAttribute('aria-label','Teklif kalemini kaldır');
       rm.onclick=()=>row.remove();
       row.append(rm);
     }
@@ -73,13 +74,15 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
   }
   function resetCreateItems(){
     const c=el('company-quote-items-container');
-    if(!c||typeof c.replaceChildren!=='function')return;
+    if(!c||typeof c.replaceChildren!=='function'||typeof document.createElement!=='function')return;
+    const probe=document.createElement('div');
+    if(!probe||typeof probe.append!=='function')return;
     c.replaceChildren(buildItemRow(null,false));
   }
   function clearVehicleQuotes(){
     ++vehicleQuotesReq;++quoteSubmitSeq;
     vehicleQuotesLoadedId='';quoteSubmitting=false;
-    const list=el('company-vehicle-quotes-list');if(list)list.replaceChildren();
+    const list=el('company-vehicle-quotes-list');if(list&&typeof list.replaceChildren==='function')list.replaceChildren();
     const st=el('company-vehicle-quotes-status');if(st)st.textContent='';
     const f=el('company-vehicle-quote-create-form');if(f&&typeof f.reset==='function')f.reset();
     setQuoteFormState('company-vehicle-quote-create-form',false);
@@ -88,7 +91,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
     ++quoteReq;++vehicleQuotesReq;++quoteSubmitSeq;
     quoteOrgRole='';quotesLoadedOrg='';vehicleQuotesLoadedId='';quoteSubmitting=false;editingQuoteObj=null;sendingQuoteObj=null;cachedQuoteContacts=[];
     const panel=el('company-quotes-panel');if(panel)panel.hidden=true;
-    for(const id of ['company-quotes-list','company-quote-edit-items-container']){const n=el(id);if(n)n.replaceChildren();}
+    for(const id of ['company-quotes-list','company-quote-edit-items-container']){const n=el(id);if(n&&typeof n.replaceChildren==='function')n.replaceChildren();}
     for(const id of ['company-quotes-status','company-quote-settings-status','company-quote-form-error','company-quote-edit-error','company-quote-send-error']){const n=el(id);if(n)n.textContent='';}
     for(const fid of ['company-quote-settings-form','company-quote-create-form','company-quote-edit-form','company-quote-send-form']){
       const f=el(fid);if(f&&typeof f.reset==='function')f.reset();
@@ -134,7 +137,14 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
     const errEl=el('company-quote-edit-error');if(errEl)errEl.textContent='';
     populateQuoteSelect('company-quote-edit-contact-select',cachedQuoteContacts,'Rehber kişisi seçilmedi',c=>c.display_name);
     if(f.elements.title)f.elements.title.value=q.title||'';
-    if(f.elements.recipient_contact_id)f.elements.recipient_contact_id.value=q.recipient_contact_id||'';
+    if(f.elements.recipient_contact_id){
+      const cid=String(q.recipient_contact_id||'');
+      if(cid&&![...f.elements.recipient_contact_id.options].some(o=>o.value===cid)){
+        const opt=document.createElement('option');opt.value=cid;opt.textContent=(q.recipient_name?q.recipient_name+' (Kayıtlı)':'Kayıtlı kişi');
+        f.elements.recipient_contact_id.append(opt);
+      }
+      f.elements.recipient_contact_id.value=cid;
+    }
     if(f.elements.recipient_name)f.elements.recipient_name.value=q.recipient_name||'';
     if(f.elements.validity_business_days)f.elements.validity_business_days.value=String(q.validity_business_days||7);
     if(f.elements.watermark_text)f.elements.watermark_text.value=q.watermark_text||'TASLAK';
@@ -156,7 +166,14 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
     const errEl=el('company-quote-send-error');if(errEl)errEl.textContent='';
     const lbl=el('company-quote-send-label');if(lbl)lbl.textContent=q.quote_number+' (v'+q.active_version+') Gönderim Kaydı';
     populateQuoteSelect('company-quote-send-contact-select',cachedQuoteContacts,'Rehber kişisi seçilmedi',c=>c.display_name);
-    if(f.elements.recipient_contact_id)f.elements.recipient_contact_id.value=q.recipient_contact_id||'';
+    if(f.elements.recipient_contact_id){
+      const cid=String(q.recipient_contact_id||'');
+      if(cid&&![...f.elements.recipient_contact_id.options].some(o=>o.value===cid)){
+        const opt=document.createElement('option');opt.value=cid;opt.textContent=(q.recipient_name?q.recipient_name+' (Kayıtlı)':'Kayıtlı kişi');
+        f.elements.recipient_contact_id.append(opt);
+      }
+      f.elements.recipient_contact_id.value=cid;
+    }
     if(f.elements.recipient_name)f.elements.recipient_name.value=q.recipient_name||'';
     if(f.elements.recipient_channel)f.elements.recipient_channel.value=q.recipient_channel||'manual';
     setQuoteFormState('company-quote-send-form',true);
@@ -397,10 +414,20 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
     };
   }
   if(el('company-quote-edit-cancel')){
-    el('company-quote-edit-cancel').onclick=()=>{editingQuoteObj=null;setQuoteFormState('company-quote-edit-form',false);};
+    el('company-quote-edit-cancel').onclick=()=>{
+      editingQuoteObj=null;
+      const focusTarget=el('company-quotes-refresh')||el('company-quotes-panel');
+      if(focusTarget&&typeof focusTarget.focus==='function')focusTarget.focus();
+      setQuoteFormState('company-quote-edit-form',false);
+    };
   }
   if(el('company-quote-send-cancel')){
-    el('company-quote-send-cancel').onclick=()=>{sendingQuoteObj=null;setQuoteFormState('company-quote-send-form',false);};
+    el('company-quote-send-cancel').onclick=()=>{
+      sendingQuoteObj=null;
+      const focusTarget=el('company-quotes-refresh')||el('company-quotes-panel');
+      if(focusTarget&&typeof focusTarget.focus==='function')focusTarget.focus();
+      setQuoteFormState('company-quote-send-form',false);
+    };
   }
   if(el('company-quote-send-contact-select')){
     el('company-quote-send-contact-select').onchange=e=>{

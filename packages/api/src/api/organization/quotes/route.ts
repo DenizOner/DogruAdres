@@ -53,10 +53,11 @@ async function resolveDisplayNames(
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>()
   try {
-    const fn = (accessSvc as any).personalOrganizationMemberships
+    const fn = (accessSvc as any).personalMemberships ?? (accessSvc as any).personalOrganizationMemberships
     if (typeof fn === "function") {
       const mRes = await fn.call(accessSvc, token, orgParam)
-      for (const m of mRes?.memberships || []) {
+      const list = Array.isArray(mRes) ? mRes : mRes?.memberships || []
+      for (const m of list) {
         if (m?.person_id && m?.display_name) map.set(String(m.person_id), String(m.display_name))
       }
     }
@@ -71,24 +72,24 @@ function sanitizeQuoteForClient(q: any, names: Map<string, string>) {
     approved_by_person_id,
     sent_by_person_id,
     versions,
+    latest_version,
     ...rest
   } = q
+  const sanitizeVer = (v: any) => {
+    if (!v || typeof v !== "object") return v
+    const { created_by_person_id: vCreator, ...vRest } = v
+    return {
+      ...vRest,
+      created_by_display_name: vCreator ? names.get(String(vCreator)) ?? "Yetkili Üye" : null,
+    }
+  }
   return {
     ...rest,
     created_by_display_name: created_by_person_id ? names.get(String(created_by_person_id)) ?? "Yetkili Üye" : null,
     approved_by_display_name: approved_by_person_id ? names.get(String(approved_by_person_id)) ?? "Yetkili Onaylayıcı" : null,
     sent_by_display_name: sent_by_person_id ? names.get(String(sent_by_person_id)) ?? "Yetkili Gönderici" : null,
-    ...(Array.isArray(versions)
-      ? {
-          versions: versions.map((v: any) => {
-            const { created_by_person_id: vCreator, ...vRest } = v || {}
-            return {
-              ...vRest,
-              created_by_display_name: vCreator ? names.get(String(vCreator)) ?? "Yetkili Üye" : null,
-            }
-          }),
-        }
-      : {}),
+    ...(latest_version !== undefined ? { latest_version: sanitizeVer(latest_version) } : {}),
+    ...(Array.isArray(versions) ? { versions: versions.map(sanitizeVer) } : {}),
   }
 }
 
