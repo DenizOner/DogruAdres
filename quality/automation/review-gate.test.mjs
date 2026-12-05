@@ -458,6 +458,18 @@ function taskFixture() {
   let integrated = {repository:'DenizOner/DogruAdres',ref:scope.ref,head,tree:base}
   const options = {read:file=>{if(!bytes.has(file))throw Error('Missing file');return Buffer.from(bytes.get(file))},
     target:()=>({...integrated})}
+  const history = {schema:'TASK-HISTORY-v1',task:scope.task,scopes:[],reports:[]}
+  const anchorScope = () => {
+    const serialized = JSON.stringify(scope)
+    if (history.scopes.length === 0 || bytes.get(history.scopes.at(-1).file) !== serialized) {
+      const id = 'scope-'+(history.scopes.length+1), file='/private/'+id
+      bytes.set(file,serialized)
+      history.scopes.push({id,file,sha256:digestFile(file)})
+    }
+    bytes.set('/private/history',JSON.stringify(history))
+    options.history={file:'/private/history',sha256:digestFile('/private/history')}
+  }
+  anchorScope()
   const make = () => {
     const identity = taskSnapshot(scope,options)
     const report = {schema:'TASK-COMPLETION-PROVENANCE-v1',reportId:'audit-1',...identity,
@@ -477,9 +489,12 @@ function taskFixture() {
   const savePrior = report => {
     const file='/private/prior-'+report.reportId
     bytes.set(file,JSON.stringify(report))
-    scope.priorReports.push({id:report.reportId,file,sha256:digestFile(file)})
+    const entry={id:report.reportId,file,sha256:digestFile(file)}
+    scope.priorReports.push(entry)
+    history.reports.push({...entry})
+    anchorScope()
   }
-  return {scope,options,bytes,make,savePrior,digestFile,setTarget:v=>{integrated=v}}
+  return {scope,options,bytes,make,savePrior,digestFile,history,anchorScope,setTarget:v=>{integrated=v}}
 }
 const taskPass = (f,r=f.make()) => assert.equal(checkTask(f.scope,r.report,r.closure,f.options).result,'TASK COMPLETION METADATA VERIFIED')
 const taskBlock = (f,r=f.make(),pattern) => assert.throws(()=>checkTask(f.scope,r.report,r.closure,f.options),pattern)
@@ -509,7 +524,7 @@ test('task completion requires actual writer inventory, separate reviewer and ve
 })
 test('new amendments, changed captured bytes, dirty or moved integration and artifacts invalidate task acceptance',()=>{
   const f=taskFixture(), r=f.make()
-  f.scope.outcome='Updated user-authorized scope';taskBlock(f,r,/Stale/)
+  f.scope.outcome='Updated user-authorized scope';taskBlock(f,r,/latest anchored scope/)
   f.scope.outcome='Integrated outcome';taskPass(f,r)
   f.bytes.set('/private/request','New original source version');taskBlock(f,r,/Input file changed/)
   f.bytes.set('/private/request','Original assignment')
@@ -529,9 +544,9 @@ test('scope cannot omit assignment, acceptance criteria or explicit exclusion au
     const f=taskFixture();change(f.scope);assert.throws(()=>taskSnapshot(f.scope,f.options))
   }
   const f=taskFixture();f.scope.requirements[0].sources.push('S2')
-  f.scope.requirements[0].criteria[1]={id:'C2',description:'Superseded criterion',disposition:'excluded',
+  f.scope.requirements[0].criteria[1]={id:'C2',description:'Independent journey',disposition:'excluded',
     exclusion:{source:'S2',reason:'Owner supersession'}}
-  taskPass(f)
+  f.anchorScope();taskPass(f)
   const r=f.make();r.report.rows[0].criteria[1].authorizationSource='S3'
   r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r,/criterion exclusion/)
 })
@@ -543,6 +558,7 @@ test('prior GAP receipts require exact reconciliation and retention of discovere
   assert.throws(()=>taskSnapshot(f.scope,f.options),/Prior requirement omitted/)
   f.scope.requirements.push({id:'R3',description:'Discovered omitted journey',sources:['S1'],disposition:'required',
     criteria:[{id:'C3',description:'Actual journey',proof:'executed'}]})
+  f.anchorScope()
   let r=f.make();r.report.reportId='audit-2';r.closure.reportVersion=reportVersion(r.report);taskPass(f,r)
   const valid=structuredClone(r)
   r.report.reconciles=[];r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r,/prior-report/)
@@ -590,5 +606,64 @@ test('integrated Git target adapter is read-only and rejects wrong, dirty, stale
   for(const patch of [{origin:'https://github.com/other/repo'},{dirty:' M AGENTS.md'},{remote:'c'.repeat(40)},{offline:true}])
     assert.throws(()=>readIntegratedTarget(ref,adapter(patch).run))
   assert.throws(()=>readIntegratedTarget('main',f.run))
+})
+
+test('anchored history rejects weakened or redefined stable criteria and lost source or delivery records',()=>{
+  for(const change of [
+    s=>s.requirements[0].criteria[1].proof='source',
+    s=>s.requirements[0].criteria[1].description='Button exists',
+    s=>s.requirements[0].description='Narrower journey',
+    s=>s.requirements[0].sources.pop(),
+    s=>s.sources[0].revision='v2',
+    s=>s.deliveries.pop(),
+    s=>s.writers.pop()
+  ]){
+    const f=taskFixture();change(f.scope);f.anchorScope()
+    assert.throws(()=>taskSnapshot(f.scope,f.options),/Historical/)
+  }
+})
+test('history anchor prevents dropping receipts or replacing prior scope snapshots',()=>{
+  const f=taskFixture(), old=f.make().report
+  f.savePrior(old)
+  f.scope.priorReports=[]
+  assert.throws(()=>taskSnapshot(f.scope,f.options),/Prior report inventory/)
+  f.scope.priorReports=[...f.history.reports]
+  const original=f.options.history.sha256
+  f.history.reports=[]
+  f.bytes.set('/private/history',JSON.stringify(f.history))
+  assert.throws(()=>taskSnapshot(f.scope,f.options),/Input file changed: task history/)
+  f.options.history.sha256=original
+  const g=taskFixture()
+  delete g.options.history
+  assert.throws(()=>taskSnapshot(g.scope,g.options),/versioned input file/)
+  const j=taskFixture()
+  j.bytes.set(j.history.scopes[0].file,'{"rewritten":true}')
+  assert.throws(()=>taskSnapshot(j.scope,j.options),/Input file changed: scope-1/)
+})
+test('authorized supersession retains old criterion definition and uses a new ID for changed proof',()=>{
+  const f=taskFixture()
+  const r=f.scope.requirements[0]
+  r.sources.push('S2')
+  r.criteria[1]={id:'C2',description:'Independent journey',disposition:'excluded',
+    exclusion:{source:'S2',reason:'Explicit owner-approved changed acceptance'}}
+  r.criteria.push({id:'C3',description:'New authorized acceptance',proof:'source'})
+  f.anchorScope();taskPass(f)
+  const g=taskFixture()
+  g.scope.requirements[0].criteria[1]={id:'C2',description:'Independent journey',disposition:'excluded',
+    exclusion:{source:'S1',reason:'Not a new authorization'}}
+  g.anchorScope()
+  assert.throws(()=>taskSnapshot(g.scope,g.options),/Criterion exclusion lacks additional authority/)
+})
+test('completion receipt binds history, report and counts; stale anchor or missing closure version blocks',()=>{
+  const f=taskFixture(), r=f.make()
+  const receipt=checkTask(f.scope,r.report,r.closure,f.options)
+  assert.equal(receipt.reportId,r.report.reportId)
+  assert.equal(receipt.historyVersion,f.options.history.sha256)
+  assert.equal(receipt.reportVersion,reportVersion(r.report))
+  assert.deepEqual([receipt.required,receipt.verified,receipt.excluded,receipt.requiredCriteria,receipt.verifiedCriteria,receipt.excludedCriteria,receipt.verifiedDeliveries],[1,1,1,2,2,0,2])
+  r.closure.historyVersion='0'.repeat(64);taskBlock(f,r,/closure evidence/)
+  const g=taskFixture(), before=g.make()
+  g.scope.outcome='Updated approved outcome';g.anchorScope()
+  taskBlock(g,before,/Stale/)
 })
 
