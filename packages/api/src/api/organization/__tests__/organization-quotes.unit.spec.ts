@@ -177,6 +177,39 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     }
   }, 15000)
 
+  test("renderQuoteJpg preserves punctuation glyphs and wraps full long recipient names", () => {
+    const base = {
+      quote_number: "TKL-2026-0101",
+      title: "Noktalama ve Uzun Alici",
+      status: "draft" as const,
+      currency: "TRY" as const,
+      active_version: 1,
+      subtotal_kurus: 1000,
+      tax_kurus: 200,
+      total_kurus: 1200,
+      valid_until: "2026-12-16T09:00:00.000Z",
+      draft_watermark_enabled: false,
+      watermark_text: "TASLAK",
+    }
+    const jpgPlus = renderQuoteJpg({
+      ...base,
+      recipient_name: "Marmara Anadolu Lojistik Dagitim ve Otomotiv Sanayi Ticaret Anonim Sirketi Merkez Sube A",
+      items: [{ description: "M6+M8 %20, A&B", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
+    })
+    const jpgSpace = renderQuoteJpg({
+      ...base,
+      recipient_name: "Marmara Anadolu Lojistik Dagitim ve Otomotiv Sanayi Ticaret Anonim Sirketi Merkez Sube A",
+      items: [{ description: "M6 M8 %20, A&B", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
+    })
+    const jpgOtherBranch = renderQuoteJpg({
+      ...base,
+      recipient_name: "Marmara Anadolu Lojistik Dagitim ve Otomotiv Sanayi Ticaret Anonim Sirketi Merkez Sube B",
+      items: [{ description: "M6+M8 %20, A&B", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
+    })
+    expect(jpgPlus.equals(jpgSpace)).toBe(false)
+    expect(jpgPlus.equals(jpgOtherBranch)).toBe(false)
+  })
+
   test("normalizeQuoteItems rejects totals exceeding PG integer range with ZodError (HTTP 400)", () => {
     expect(() =>
       normalizeQuoteItems([{ description: "Pahali Parca", quantity: 3, unit_price_kurus: 1000000000 }])
