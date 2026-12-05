@@ -283,13 +283,23 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     await expect(
       svc.createQuote(
         "daorg_01",
-        { title: "Test", items: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000 }] },
+        { vehicle_id: "daveh_01", title: "Test", items: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000 }] },
         async () => {
           throw new Error("QUOTE_ACCESS_DENIED")
         },
         { transactionManager: { execute: async () => [] } } as any
       )
     ).rejects.toThrow("QUOTE_ACCESS_DENIED")
+
+    // #633 B: at least one of vehicle_id or recipient_contact_id is required
+    await expect(
+      svc.createQuote(
+        "daorg_01",
+        { title: "Hedepsiz Teklif", items: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000 }] },
+        async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any
+      )
+    ).rejects.toThrow()
 
     // Clone bounds 160-char title safely
     let capturedTitle = ""
@@ -322,14 +332,34 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(page2.quotes.length).toBe(20)
     expect(page2.has_more).toBe(false)
 
-    // recordSend preserves existing.recipient_contact_id when omitted, and clears on explicit null
+    // Pre-send approval gate: draft cannot be sent directly; approveQuote -> approved -> recordSend -> sent; updateQuoteVersion resets to draft
     let updatedSendPayload: any = null
-    ;(svc as any).listQuotes = async () => [{ id: "daqt_send", status: "draft", recipient_contact_id: "dact_keep_1", deleted_at: null }]
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_send", vehicle_id: "daveh_01", status: "draft", recipient_contact_id: "dact_keep_1", deleted_at: null }]
     ;(svc as any).updateQuotes = async (d: any) => {
       updatedSendPayload = d
       return d
     }
     ;(svc as any).emitAudit_ = async () => {}
+    await expect(
+      svc.recordSend(
+        "daorg_01",
+        "daqt_send",
+        { recipient_name: "Ali", recipient_channel: "manual" },
+        async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any
+      )
+    ).rejects.toThrow("QUOTE_APPROVAL_REQUIRED")
+
+    const approved = await svc.approveQuote(
+      "daorg_01",
+      "daqt_send",
+      async () => ({ organizationId: "daorg_01", personId: "p_approver", actorType: "customer", actorId: "c1", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(approved.status).toBe("approved")
+    expect(approved.approved_by_person_id).toBe("p_approver")
+
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_send", vehicle_id: "daveh_01", status: "approved", recipient_contact_id: "dact_keep_1", deleted_at: null }]
     await svc.recordSend(
       "daorg_01",
       "daqt_send",
@@ -338,6 +368,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       { transactionManager: { execute: async () => [] } } as any
     )
     expect(updatedSendPayload.recipient_contact_id).toBe("dact_keep_1")
+    expect(updatedSendPayload.status).toBe("sent")
 
     await svc.recordSend(
       "daorg_01",
@@ -347,6 +378,65 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       { transactionManager: { execute: async () => [] } } as any
     )
     expect(updatedSendPayload.recipient_contact_id).toBeNull()
+
+    // Editing an approved/sent quote creates a new unapproved draft version
+    let updatedVersionPayload: any = null
+    ;(svc as any).listQuotes = async () => [{
+      id: "daqt_send",
+      vehicle_id: "daveh_01",
+      status: "approved",
+      active_version: 1,
+      title: "Eski",
+      subtotal_kurus: 1000,
+      tax_kurus: 200,
+      total_kurus: 1200,
+      validity_business_days: 7,
+      valid_until: new Date(),
+      draft_watermark_enabled: true,
+      watermark_text: "TASLAK",
+      recipient_name: "Ali",
+      recipient_contact_id: null,
+      notes: null,
+      deleted_at: null,
+    }]
+    ;(svc as any).listQuoteVersions = async () => [{ version_number: 1, items_json: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000, tax_rate_bps: 2000 }], deleted_at: null }]
+    ;(svc as any).updateQuotes = async (d: any) => { updatedVersionPayload = d; return d }
+    ;(svc as any).createQuoteVersions = async (v: any) => v
+    await svc.updateQuoteVersion(
+      "daorg_01",
+      "daqt_send",
+      { title: "Yeni Surum Baslik" },
+      async () => ({ organizationId: "daorg_01", personId: "p2", actorType: "customer", actorId: "c2", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(updatedVersionPayload.status).toBe("draft")
+    expect(updatedVersionPayload.approved_by_person_id).toBeNull()
+    expect(updatedVersionPayload.active_version).toBe(2)
+
+    // transitionStatus enforces pre-send approval on non-draft states too, and clears approval when resetting to draft
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_rej", vehicle_id: "daveh_01", status: "rejected", deleted_at: null }]
+    await expect(
+      svc.transitionStatus(
+        "daorg_01",
+        "daqt_rej",
+        { status: "sent" },
+        async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any
+      )
+    ).rejects.toThrow("QUOTE_APPROVAL_REQUIRED")
+
+    let draftResetPayload: any = null
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_app", vehicle_id: "daveh_01", status: "approved", deleted_at: null }]
+    ;(svc as any).updateQuotes = async (d: any) => { draftResetPayload = d; return d }
+    await svc.transitionStatus(
+      "daorg_01",
+      "daqt_app",
+      { status: "draft" },
+      async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(draftResetPayload.approved_by_person_id).toBeNull()
+    expect(draftResetPayload.sent_at).toBeNull()
   })
 
   test("POST, PATCH, DELETE /organization/quotes fail closed on invalid CSRF without invoking QuoteModuleService", async () => {

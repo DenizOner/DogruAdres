@@ -26,6 +26,7 @@ const schema = z
       "quote.updated",
       "quote.version_created",
       "quote.cloned",
+      "quote.approved",
       "quote.status_changed",
       "quote.sent_recorded",
       "quote.settings_updated",

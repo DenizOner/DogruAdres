@@ -4,6 +4,10 @@ import { access, csrf, enabled, sessionToken } from "../../personal/security"
 import { DOGRUADRES_QUOTE_MODULE } from "../../../modules/dogruadres-quote"
 import type QuoteModuleService from "../../../modules/dogruadres-quote/service"
 import type { QuoteAuthorizationAdapter } from "../../../modules/dogruadres-quote/service"
+import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
+import type VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
+import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
+import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
 
 export const AUTHENTICATE = false
 
@@ -134,13 +138,38 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       return res.status(201).json({ quote })
     }
     const { action: _a, ...rest } = body
+    if (typeof rest.vehicle_id === "string" && rest.vehicle_id.length > 0) {
+      const parsedVeh = vehicleIdSchema.safeParse(rest.vehicle_id)
+      if (!parsedVeh.success) return res.status(400).json({ message: "Geçerli araç kimliği gerekli" })
+      const vehicleSvc = req.scope.resolve(DOGRUADRES_VEHICLE_MODULE) as VehicleModuleService
+      const vehicles = await vehicleSvc.listVehicles({ id: parsedVeh.data, organization_id: orgParam }, { take: 2 })
+      if (!(vehicles || []).some((v: any) => !v.deleted_at)) {
+        return res.status(404).json({ message: "Araç bu kuruluşta bulunamadı" })
+      }
+    }
+    if (typeof rest.recipient_contact_id === "string" && rest.recipient_contact_id.length > 0) {
+      const rehberSvc = req.scope.resolve(DOGRUADRES_REHBER_MODULE) as RehberModuleService
+      const contacts = await rehberSvc.listOrgContacts({
+        id: rest.recipient_contact_id,
+        organization_id: orgParam,
+        deleted_at: null,
+      })
+      if (!contacts || contacts.length !== 1) {
+        return res.status(404).json({ message: "Rehber kişisi bu kuruluşta bulunamadı" })
+      }
+      if (contacts[0].status !== "active") {
+        return res.status(409).json({ message: "Arşivlenen rehber kişisi teklife bağlanamaz" })
+      }
+    }
     const quote = await quoteSvc.createQuote(orgParam, rest, adapter)
     return res.status(201).json({ quote })
   } catch (err: any) {
     const msg = String(err?.message ?? "")
     if (msg === "QUOTE_ACCESS_DENIED") return res.status(403).json({ message: "Yetkisiz erişim" })
     if (msg === "QUOTE_NOT_FOUND") return res.status(404).json({ message: "Teklif bulunamadı" })
-    if (err?.name === "ZodError") return res.status(400).json({ message: "Geçersiz teklif verisi" })
+    if (msg === "QUOTE_TARGET_REQUIRED" || err?.name === "ZodError") {
+      return res.status(400).json({ message: "Geçersiz teklif verisi" })
+    }
     return res.status(500).json({ message: "Teklif işlemi tamamlanamadı" })
   }
 }
@@ -178,6 +207,10 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
   const body = (req.body ?? {}) as Record<string, unknown>
 
   try {
+    if (body.action === "approve") {
+      const quote = await quoteSvc.approveQuote(orgParam, quoteId, adapter)
+      return res.status(200).json({ quote })
+    }
     if (body.action === "transition") {
       const { action: _a, ...rest } = body
       const quote = await quoteSvc.transitionStatus(orgParam, quoteId, rest, adapter)
@@ -185,17 +218,53 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
     }
     if (body.action === "record_send") {
       const { action: _a, ...rest } = body
+      if (typeof rest.recipient_contact_id === "string" && rest.recipient_contact_id.length > 0) {
+        const rehberSvc = req.scope.resolve(DOGRUADRES_REHBER_MODULE) as RehberModuleService
+        const contacts = await rehberSvc.listOrgContacts({
+          id: rest.recipient_contact_id,
+          organization_id: orgParam,
+          deleted_at: null,
+        })
+        if (!contacts || contacts.length !== 1) {
+          return res.status(404).json({ message: "Rehber kişisi bu kuruluşta bulunamadı" })
+        }
+        if (contacts[0].status !== "active") {
+          return res.status(409).json({ message: "Arşivlenen rehber kişisi teklife bağlanamaz" })
+        }
+      }
       const quote = await quoteSvc.recordSend(orgParam, quoteId, rest, adapter)
       return res.status(200).json({ quote })
     }
     const { action: _a, ...rest } = body
+    if (typeof rest.recipient_contact_id === "string" && rest.recipient_contact_id.length > 0) {
+      const rehberSvc = req.scope.resolve(DOGRUADRES_REHBER_MODULE) as RehberModuleService
+      const contacts = await rehberSvc.listOrgContacts({
+        id: rest.recipient_contact_id,
+        organization_id: orgParam,
+        deleted_at: null,
+      })
+      if (!contacts || contacts.length !== 1) {
+        return res.status(404).json({ message: "Rehber kişisi bu kuruluşta bulunamadı" })
+      }
+      if (contacts[0].status !== "active") {
+        return res.status(409).json({ message: "Arşivlenen rehber kişisi teklife bağlanamaz" })
+      }
+    }
     const quote = await quoteSvc.updateQuoteVersion(orgParam, quoteId, rest, adapter)
     return res.status(200).json({ quote })
   } catch (err: any) {
     const msg = String(err?.message ?? "")
     if (msg === "QUOTE_ACCESS_DENIED") return res.status(403).json({ message: "Yetkisiz erişim" })
     if (msg === "QUOTE_NOT_FOUND") return res.status(404).json({ message: "Teklif bulunamadı" })
-    if (err?.name === "ZodError") return res.status(400).json({ message: "Geçersiz teklif verisi" })
+    if (msg === "QUOTE_APPROVAL_REQUIRED") {
+      return res.status(409).json({ message: "Gönderim öncesi teklif onayı gereklidir" })
+    }
+    if (msg === "QUOTE_APPROVAL_INVALID_STATE") {
+      return res.status(409).json({ message: "Yalnızca taslak durumundaki teklif onaylanabilir" })
+    }
+    if (msg === "QUOTE_TARGET_REQUIRED" || err?.name === "ZodError") {
+      return res.status(400).json({ message: "Geçersiz teklif verisi" })
+    }
     return res.status(500).json({ message: "Teklif güncellenemedi" })
   }
 }

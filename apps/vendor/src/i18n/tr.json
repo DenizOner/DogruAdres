@@ -41,7 +41,7 @@
     "detailCreatedAt": "Kayıt Tarihi",
     "detailUpdatedAt": "Son Güncelleme",
     "detailIntegrationsTitle": "Ekosistem Entegrasyonları",
-    "detailIntegrationsPending": "Sipariş, satın alma geçmişi ve teklif bağlantıları Ürün Sahibi kapsam onayı (#633, #587) beklemektedir.",
+    "detailIntegrationsPending": "Sipariş atama, satın alma geçmişi, Rehber kişi bağlantıları ve manuel teklifler Kurumsal Konsol üzerinden yönetilir; otomatik VIN/OEM parça uyumluluk araması (DA-AUTO-003/004/005) kapsam dışıdır.",
     "closeBtn": "Kapat",
     "deleteAriaLabel": "{{identifier}} aracını sil",
     "deleteDisabledTitle": "Araç kaydını yalnızca işletme sahibi veya yöneticisi silebilir.",

@@ -186,6 +186,9 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
       <label class="da-label" style="flex:1;min-width:14rem">Araç Ara
         <input id="company-vehicles-search" type="search" placeholder="Plaka, şasi no, marka, model veya not ara…" aria-label="Kurumsal araçlarda ara">
       </label>
+      <label class="da-label" style="display:flex;align-items:center;gap:.35rem">
+        <input id="company-vehicles-show-archived" type="checkbox"> Arşivlenenleri Göster
+      </label>
       <button type="button" id="company-vehicles-create-open" class="da-btn da-btn-sm">Yeni Araç Ekle</button>
       <button type="button" id="company-vehicles-refresh" class="da-btn da-btn-sm">Yenile</button>
     </div>
@@ -252,6 +255,11 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
           </label>
           <label class="da-label">Birim Fiyat (TL)
             <input name="unit_price_tl" type="number" min="0" step="0.01" value="0" required class="da-input" style="width:7rem">
+          </label>
+          <label class="da-label">Rehber Kişisi (İsteğe Bağlı)
+            <select id="company-vehicle-quote-contact-select" name="recipient_contact_id" class="da-input">
+              <option value="">Rehber kişisi seçilmedi</option>
+            </select>
           </label>
           <label class="da-label">Alıcı (İsteğe Bağlı)
             <input name="recipient_name" type="text" maxlength="120" placeholder="Alıcı adı" class="da-input">
@@ -365,6 +373,31 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
         <input class="da-input" name="watermark_text" type="text" maxlength="24" value="TASLAK" required style="width:8rem">
       </label>
       <button type="submit" class="da-btn da-btn-sm da-btn-primary">Ayarları Kaydet</button>
+    </form>
+    <form id="company-quote-create-form" class="da-form da-form-inline" hidden style="margin-bottom:.75rem">
+      <label class="da-label">Rehber Kişisi
+        <select id="company-quote-contact-select" name="recipient_contact_id" class="da-input">
+          <option value="">Rehber kişisi seçin</option>
+        </select>
+      </label>
+      <label class="da-label">Araç (İsteğe Bağlı)
+        <select id="company-quote-vehicle-select" name="vehicle_id" class="da-input">
+          <option value="">Araç seçilmedi</option>
+        </select>
+      </label>
+      <label class="da-label">Teklif Başlığı
+        <input name="title" type="text" maxlength="160" required placeholder="Kurumsal Bakım Teklifi" class="da-input">
+      </label>
+      <label class="da-label">Kalem Açıklaması
+        <input name="item_description" type="text" maxlength="200" required placeholder="Parça / Hizmet" class="da-input">
+      </label>
+      <label class="da-label">Adet
+        <input name="quantity" type="number" min="1" value="1" required class="da-input" style="width:5rem">
+      </label>
+      <label class="da-label">Birim Fiyat (TL)
+        <input name="unit_price_tl" type="number" min="0" step="0.01" value="0" required class="da-input" style="width:7rem">
+      </label>
+      <button type="submit" class="da-btn da-btn-sm da-btn-primary">Teklif Oluştur</button>
     </form>
     <p id="company-quotes-status" role="status" aria-live="polite" class="da-status-text"></p>
     <ul id="company-quotes-list" class="da-launcher-list" aria-live="polite"></ul>

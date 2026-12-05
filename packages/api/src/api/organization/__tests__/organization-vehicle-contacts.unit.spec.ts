@@ -127,6 +127,29 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     )
     expect(histRes.status).toHaveBeenCalledWith(200)
     expect(listVehicleContactLinks).toHaveBeenCalledWith("daorg_1", "daveh_1", true)
+
+    // Archived vehicle: 404 without include_history, 200 with include_history=true
+    const archScope = {
+      resolve: (key: string) =>
+        key === DOGRUADRES_VEHICLE_MODULE
+          ? {
+              getLiveVehicle: jest.fn().mockResolvedValue(null),
+              listVehicles: jest.fn().mockResolvedValue([{ id: "daveh_arch", organization_id: "daorg_1", deleted_at: new Date() }]),
+              listVehicleContactLinks,
+            }
+          : key === DOGRUADRES_REHBER_MODULE
+            ? { listOrgContacts }
+            : null,
+    }
+    const archDeniedRes = makeRes()
+    await GET({ query: { organization: "daorg_1", vehicle_id: "daveh_arch" }, scope: archScope } as any, archDeniedRes)
+    expect(archDeniedRes.status).toHaveBeenCalledWith(404)
+    const archHistRes = makeRes()
+    await GET(
+      { query: { organization: "daorg_1", vehicle_id: "daveh_arch", include_history: "true" }, scope: archScope } as any,
+      archHistRes
+    )
+    expect(archHistRes.status).toHaveBeenCalledWith(200)
   })
 
   it("rejects POST without valid CSRF token (403)", async () => {

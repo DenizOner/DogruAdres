@@ -85,6 +85,9 @@ export const createQuoteSchema = z
     notes: z.string().trim().max(1000).nullable().optional(),
   })
   .strict()
+  .refine((v) => Boolean(v.vehicle_id || v.recipient_contact_id), {
+    message: "En az bir araç veya rehber kişi seçilmelidir",
+  })
 
 export const updateQuoteSchema = z
   .object({
@@ -105,7 +108,7 @@ export const updateQuoteSchema = z
 
 export const transitionQuoteSchema = z
   .object({
-    status: z.enum(["draft", "sent", "accepted", "rejected", "expired", "cancelled"]),
+    status: z.enum(["draft", "approved", "sent", "accepted", "rejected", "expired", "cancelled"]),
   })
   .strict()
 
