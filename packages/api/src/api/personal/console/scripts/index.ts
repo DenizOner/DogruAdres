@@ -49,6 +49,7 @@ export const organizationConsoleScripts: string = [
   scriptContacts,
   scriptInventory,
   scriptVehicles,
+  scriptQuotes,
   scriptMfa,
   scriptLifecycle,
   scriptInitialization,

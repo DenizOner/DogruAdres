@@ -13,7 +13,7 @@ import {
 import { addBusinessDays, renderQuotePdf, renderQuoteJpg } from "./document-renderer"
 import { projectQuoteAudit } from "./audit-envelope"
 import { QUOTE_SOURCE } from "./constants"
-import type { DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
+import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
 
 export type VerifiedQuoteMutation = {
   organizationId: string
@@ -114,7 +114,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         envelope_version: 1,
         envelope: projectQuoteAudit(audit),
         status: "pending",
-        next_attempt_at: new Date(),
+        next_attempt_at: null,
       },
       sharedContext
     )
@@ -123,26 +123,67 @@ export default class QuoteModuleService extends QuoteBaseService {
     }
   }
 
-  async listLiveQuotes(organizationId: string, vehicleId?: string | null) {
-    const filters: Record<string, unknown> = { organization_id: organizationId }
+  async listLiveQuotes(
+    organizationId: string,
+    vehicleId?: string | null,
+    options?: { limit?: number; offset?: number }
+  ) {
+    const limit = Math.max(1, Math.min(100, Math.trunc(options?.limit ?? 100)))
+    const offset = Math.max(0, Math.trunc(options?.offset ?? 0))
+    const filters: Record<string, unknown> = { organization_id: organizationId, deleted_at: null }
     if (vehicleId) filters.vehicle_id = vehicleId
-    const rows = await this.listQuotes(filters, { order: { created_at: "DESC" }, take: 100 })
-    const live = (rows || []).filter((r: any) => !r.deleted_at)
-    const versions = await this.listQuoteVersions(
-      { organization_id: organizationId },
-      { order: { version_number: "DESC" }, take: 500 }
-    )
-    const byQuote = new Map<string, any[]>()
-    for (const v of versions || []) {
-      if (v.deleted_at) continue
-      const arr = byQuote.get(v.quote_id) ?? []
-      arr.push(v)
-      byQuote.set(v.quote_id, arr)
+
+    const allRows: any[] = []
+    let scanSkip = 0
+    while (true) {
+      const batch = await this.listQuotes(filters, {
+        order: { created_at: "DESC", id: "DESC" },
+        take: 100,
+        skip: scanSkip,
+      })
+      if (!Array.isArray(batch) || batch.length === 0) break
+      for (const r of batch) {
+        if (!r.deleted_at) allRows.push(r)
+      }
+      if (batch.length < 100) break
+      scanSkip += batch.length
     }
-    return live.map((q: any) => ({
-      ...q,
-      versions: byQuote.get(q.id) ?? [],
-    }))
+
+    const total = allRows.length
+    const pageRows = allRows.slice(offset, offset + limit)
+    const has_more = offset + pageRows.length < total
+    const quoteIds = pageRows.map((q: any) => q.id)
+    const byQuote = new Map<string, any[]>()
+
+    if (quoteIds.length > 0) {
+      let vSkip = 0
+      while (true) {
+        const vBatch = await this.listQuoteVersions(
+          { organization_id: organizationId, quote_id: quoteIds },
+          { order: { version_number: "DESC" }, take: 200, skip: vSkip }
+        )
+        if (!Array.isArray(vBatch) || vBatch.length === 0) break
+        for (const v of vBatch) {
+          if (v.deleted_at) continue
+          const arr = byQuote.get(v.quote_id) ?? []
+          arr.push(v)
+          byQuote.set(v.quote_id, arr)
+        }
+        if (vBatch.length < 200) break
+        vSkip += vBatch.length
+      }
+    }
+
+    return {
+      quotes: pageRows.map((q: any) => ({
+        ...q,
+        versions: byQuote.get(q.id) ?? [],
+      })),
+      total,
+      limit,
+      offset,
+      has_more,
+    }
   }
 
   async getOrgSettings(organizationId: string) {
@@ -168,6 +209,10 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = updateSettingsSchema.parse(input)
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT pg_advisory_xact_lock(hashtext('da_quote_org_settings'), hashtext(?))`,
+      [organizationId]
+    )
     await manager.execute(
       `SELECT id FROM da_quote_org_settings WHERE organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [organizationId]
@@ -221,6 +266,10 @@ export default class QuoteModuleService extends QuoteBaseService {
     const parsed = createQuoteSchema.parse(input)
     const totals = normalizeQuoteItems(parsed.items)
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT pg_advisory_xact_lock(hashtext('da_quote_org_settings'), hashtext(?))`,
+      [organizationId]
+    )
     await manager.execute(
       `SELECT id FROM da_quote_org_settings WHERE organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [organizationId]
@@ -433,11 +482,12 @@ export default class QuoteModuleService extends QuoteBaseService {
       sharedContext
     )
     const latest = (versions || []).find((v: any) => !v.deleted_at)
+    const baseTitle = String(source.title ?? "").slice(0, 152).trimEnd() || "Teklif"
     const cloned = await this.createQuote(
       organizationId,
       {
         vehicle_id: source.vehicle_id ?? null,
-        title: `${source.title} (Kopya)`,
+        title: `${baseTitle} (Kopya)`,
         items: (latest?.items_json ?? []).map((it: any) => ({
           description: it.description,
           part_code: it.part_code ?? null,
@@ -610,84 +660,98 @@ export default class QuoteModuleService extends QuoteBaseService {
   }
 
   // Outbox relay contract (ADR-0006)
+  private auditDeliveryManager_(context: Context): { execute(sql: string, params?: unknown[]): Promise<any[]> } {
+    if (!context.transactionManager) throw new Error("QUOTE_DELIVERY_TRANSACTION_REQUIRED")
+    return context.transactionManager as unknown as { execute(sql: string, params?: unknown[]): Promise<any[]> }
+  }
+
   @InjectTransactionManager()
-  async claimQuoteAuditOutbox(limit = 50, @MedusaContext() sharedContext: Context = {}): Promise<Array<{
-    outbox_id: string
-    source_module: typeof QUOTE_SOURCE
-    source_audit_event_id: string
-    envelope: any
-    attempt_count: number
-    lease_token: string
-  }>> {
-    const manager = sharedContext.transactionManager as {
-      execute(sql: string, params: unknown[]): Promise<Array<Record<string, any>>>
-    }
-    const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)))
-    const token = randomBytes(24).toString("hex")
+  async claimQuoteAuditOutbox(@MedusaContext() context: Context = {}): Promise<OutboxClaim | null> {
+    const manager = this.auditDeliveryManager_(context)
+    const token = randomBytes(16).toString("hex")
     const rows = await manager.execute(
-      `WITH picked AS (
-         SELECT id FROM da_quote_audit_outbox
-         WHERE deleted_at IS NULL
-           AND status = 'pending'
-           AND next_attempt_at <= NOW()
-           AND (lease_expires_at IS NULL OR lease_expires_at <= NOW())
-         ORDER BY created_at ASC
-         LIMIT ${safeLimit}
+      `WITH candidate AS (
+         SELECT "id", "attempt_count" AS "previous_attempt"
+         FROM "da_quote_audit_outbox"
+         WHERE "status" = 'pending'
+           AND "deleted_at" IS NULL
+           AND ("next_attempt_at" IS NULL OR "next_attempt_at" <= now())
+           AND ("lease_expires_at" IS NULL OR "lease_expires_at" <= now())
+         ORDER BY "created_at" ASC, "id" ASC
+         LIMIT 1
          FOR UPDATE SKIP LOCKED
        )
-       UPDATE da_quote_audit_outbox o
-       SET status = 'pending',
-           attempt_count = o.attempt_count + 1,
-           lease_token = ?,
-           lease_expires_at = NOW() + interval '60 seconds',
-           updated_at = NOW()
-       FROM picked
-       WHERE o.id = picked.id
-       RETURNING o.id, o.source_audit_event_id, o.envelope, o.attempt_count, o.lease_token`,
+       UPDATE "da_quote_audit_outbox" o
+       SET "attempt_count" = LEAST(o."attempt_count" + 1, 5),
+           "lease_token" = ?,
+           "lease_expires_at" = now() + interval '60 seconds',
+           "updated_at" = now()
+       FROM candidate c
+       WHERE o."id" = c."id"
+       RETURNING o."id", o."attempt_count", c."previous_attempt"`,
       [token]
     )
-    return (rows ?? []).map((row) => ({
-      outbox_id: row.id,
-      source_module: QUOTE_SOURCE,
-      source_audit_event_id: row.source_audit_event_id,
-      envelope: typeof row.envelope === "string" ? JSON.parse(row.envelope) : row.envelope,
-      attempt_count: Number(row.attempt_count),
-      lease_token: row.lease_token,
-    }))
+    if (!rows?.length) return null
+    const attempt = Number(rows[0].attempt_count)
+    const previousAttempt = Number(rows[0].previous_attempt)
+    return { id: String(rows[0].id), leaseToken: token, attempt, reconcileOnly: previousAttempt >= 5 }
   }
 
   @InjectTransactionManager()
-  async acknowledgeQuoteAudit(outboxId: string, leaseToken: string, @MedusaContext() sharedContext: Context = {}) {
-    const manager = sharedContext.transactionManager as {
-      execute(sql: string, params: unknown[]): Promise<Array<Record<string, any>>>
-    }
+  async readClaimedQuoteAudit(
+    claim: OutboxClaim,
+    @MedusaContext() context: Context = {}
+  ): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }> {
+    const manager = this.auditDeliveryManager_(context)
     const rows = await manager.execute(
-      `UPDATE da_quote_audit_outbox
-       SET status = 'delivered', delivered_at = NOW(), lease_token = NULL, lease_expires_at = NULL, last_error_code = NULL, updated_at = NOW()
-       WHERE id = ? AND status = 'pending' AND lease_token = ? AND lease_expires_at > NOW() AND deleted_at IS NULL
-       RETURNING id`,
-      [outboxId, leaseToken]
+      `SELECT o."source_audit_event_id", e.*
+       FROM "da_quote_audit_outbox" o
+       LEFT JOIN "da_quote_audit_event" e ON e."id" = o."source_audit_event_id"
+       WHERE o."id" = ? AND o."status" = 'pending' AND o."lease_token" = ? AND o."lease_expires_at" > now()`,
+      [claim.id, claim.leaseToken]
     )
-    return (rows ?? []).length === 1
+    if (!rows?.length) return { state: "lost" }
+    const row = rows[0]
+    if (!row.id || row.deleted_at != null) return { state: "invalid" }
+    return { state: "valid", event: row }
   }
 
   @InjectTransactionManager()
-  async quarantineQuoteAudit(
-    outboxId: string,
-    leaseToken: string,
-    errorCode: DeliveryErrorCode,
-    @MedusaContext() sharedContext: Context = {}
-  ) {
-    const manager = sharedContext.transactionManager as {
-      execute(sql: string, params: unknown[]): Promise<Array<Record<string, any>>>
-    }
+  async acknowledgeQuoteAudit(claim: OutboxClaim, @MedusaContext() context: Context = {}): Promise<boolean> {
+    const manager = this.auditDeliveryManager_(context)
     const rows = await manager.execute(
-      `UPDATE da_quote_audit_outbox
-       SET status = 'quarantined', last_error_code = ?, lease_token = NULL, lease_expires_at = NULL, updated_at = NOW()
-       WHERE id = ? AND status = 'pending' AND lease_token = ? AND lease_expires_at > NOW() AND deleted_at IS NULL
-       RETURNING id`,
-      [errorCode, outboxId, leaseToken]
+      `UPDATE "da_quote_audit_outbox"
+       SET "status" = 'delivered', "delivered_at" = now(), "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = NULL, "last_error_code" = NULL, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [claim.id, claim.leaseToken]
     )
-    return (rows ?? []).length === 1
+    return Boolean(rows?.length)
+  }
+
+  @InjectTransactionManager()
+  async deferQuoteAudit(claim: OutboxClaim, code: DeliveryErrorCode, @MedusaContext() context: Context = {}): Promise<boolean> {
+    const manager = this.auditDeliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_quote_audit_outbox"
+       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + interval '30 seconds', "last_error_code" = ?, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [code, claim.id, claim.leaseToken]
+    )
+    return Boolean(rows?.length)
+  }
+
+  @InjectTransactionManager()
+  async quarantineQuoteAudit(claim: OutboxClaim, code: DeliveryErrorCode, @MedusaContext() context: Context = {}): Promise<boolean> {
+    const manager = this.auditDeliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_quote_audit_outbox"
+       SET "status" = 'quarantined', "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = NULL, "last_error_code" = ?, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [code, claim.id, claim.leaseToken]
+    )
+    return Boolean(rows?.length)
   }
 }

@@ -11,7 +11,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
   }
   function clearVehicleQuotes(){
     ++vehicleQuotesReq;++quoteSubmitSeq;
-    vehicleQuotesLoadedId='';
+    vehicleQuotesLoadedId='';quoteSubmitting=false;
     const list=el('company-vehicle-quotes-list');if(list)list.replaceChildren();
     const st=el('company-vehicle-quotes-status');if(st)st.textContent='';
     const f=el('company-vehicle-quote-create-form');if(f&&typeof f.reset==='function')f.reset();
@@ -95,6 +95,22 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
       if(list){
         list.replaceChildren();
         for(const q of (data.quotes||[]))renderQuoteRow(q,list,(msg)=>void loadCompanyQuotes(orgId,organizationRequest,role,msg));
+        if(data.has_more){
+          const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='da-btn da-btn-sm';
+          moreBtn.textContent='Tümünü Göster ('+(data.total||0)+')';
+          moreBtn.onclick=async()=>{
+            let nextOff=(data.quotes||[]).length;
+            while(nextOff<(data.total||0)){
+              const page=await api('/organization/quotes?organization='+encodeURIComponent(orgId)+'&limit=100&offset='+nextOff);
+              if(epoch!==viewEpoch||req!==quoteReq||orgReq!==organizationRequest||orgId!==currentOrg)return;
+              for(const q of (page.quotes||[]))renderQuoteRow(q,list,(msg)=>void loadCompanyQuotes(orgId,organizationRequest,role,msg));
+              nextOff+=(page.quotes||[]).length;
+              if(!page.has_more||!(page.quotes||[]).length)break;
+            }
+            moreBtn.remove();
+          };
+          list.append(moreBtn);
+        }
       }
       if(st)st.textContent=preservedStatus||((data.quotes||[]).length?data.quotes.length+' teklif listelendi.':'Henüz teklif yok.');
       const panel=el('company-quotes-panel');if(panel)panel.hidden=false;
@@ -118,6 +134,22 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
       if(list){
         list.replaceChildren();
         for(const q of (data.quotes||[]))renderQuoteRow(q,list,(msg)=>void loadVehicleQuotes(vehicleId,msg));
+        if(data.has_more){
+          const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='da-btn da-btn-sm';
+          moreBtn.textContent='Tümünü Göster ('+(data.total||0)+')';
+          moreBtn.onclick=async()=>{
+            let nextOff=(data.quotes||[]).length;
+            while(nextOff<(data.total||0)){
+              const page=await api('/organization/quotes?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&limit=100&offset='+nextOff);
+              if(epoch!==viewEpoch||req!==vehicleQuotesReq||orgReq!==organizationRequest||org!==currentOrg||detailVehicleId!==vehicleId)return;
+              for(const q of (page.quotes||[]))renderQuoteRow(q,list,(msg)=>void loadVehicleQuotes(vehicleId,msg));
+              nextOff+=(page.quotes||[]).length;
+              if(!page.has_more||!(page.quotes||[]).length)break;
+            }
+            moreBtn.remove();
+          };
+          list.append(moreBtn);
+        }
       }
       if(st)st.textContent=preservedStatus||((data.quotes||[]).length?data.quotes.length+' araç teklifi.':'Bu araç için henüz teklif yok.');
       setQuoteFormState('company-vehicle-quote-create-form',true);

@@ -72,15 +72,24 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   }
 
   const quoteSvc = req.scope.resolve(DOGRUADRES_QUOTE_MODULE) as QuoteModuleService
-  const [quotes, settings] = await Promise.all([
-    quoteSvc.listLiveQuotes(activeOrg.id, vehicleId),
+  const limitRaw = req.query?.limit !== undefined ? Number(req.query.limit) : 100
+  const offsetRaw = req.query?.offset !== undefined ? Number(req.query.offset) : 0
+  if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 100 || !Number.isInteger(offsetRaw) || offsetRaw < 0) {
+    return res.status(400).json({ message: "Geçersiz sayfalama parametresi" })
+  }
+  const [page, settings] = await Promise.all([
+    quoteSvc.listLiveQuotes(activeOrg.id, vehicleId, { limit: limitRaw, offset: offsetRaw }),
     quoteSvc.getOrgSettings(activeOrg.id),
   ])
   return res.status(200).json({
     organization_id: activeOrg.id,
     role: activeOrg.role,
     settings,
-    quotes,
+    quotes: page.quotes,
+    total: page.total,
+    limit: page.limit,
+    offset: page.offset,
+    has_more: page.has_more,
   })
 }
 
@@ -93,7 +102,9 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
 
   const token = sessionToken(req)
   if (!token) return res.status(401).json({ message: "Oturum gerekli" })
-  if (!csrf(req)) return res.status(403).json({ message: "CSRF doğrulaması başarısız" })
+  let csrfValid = false
+  try { csrfValid = await csrf(req) } catch {}
+  if (!csrfValid) return res.status(403).json({ message: "CSRF doğrulaması başarısız" })
 
   const accessSvc = access(req)
   let preCheck: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
@@ -147,7 +158,9 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
 
   const token = sessionToken(req)
   if (!token) return res.status(401).json({ message: "Oturum gerekli" })
-  if (!csrf(req)) return res.status(403).json({ message: "CSRF doğrulaması başarısız" })
+  let csrfValid = false
+  try { csrfValid = await csrf(req) } catch {}
+  if (!csrfValid) return res.status(403).json({ message: "CSRF doğrulaması başarısız" })
 
   const accessSvc = access(req)
   let preCheck: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
@@ -200,7 +213,9 @@ export async function DELETE(req: MedusaRequest, res: MedusaResponse) {
 
   const token = sessionToken(req)
   if (!token) return res.status(401).json({ message: "Oturum gerekli" })
-  if (!csrf(req)) return res.status(403).json({ message: "CSRF doğrulaması başarısız" })
+  let csrfValid = false
+  try { csrfValid = await csrf(req) } catch {}
+  if (!csrfValid) return res.status(403).json({ message: "CSRF doğrulaması başarısız" })
 
   const accessSvc = access(req)
   let preCheck: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>

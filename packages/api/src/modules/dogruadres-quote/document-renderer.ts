@@ -1,8 +1,8 @@
 /**
  * Free, zero-dependency quote document utilities:
  * - 7 business-day default validity calculation (skipping weekends)
- * - Valid PDF 1.4 generator with configurable red diagonal "TASLAK" watermark
- * - Valid baseline JPEG (image/jpeg) generator with bitmap raster text and configurable red diagonal "TASLAK" watermark
+ * - Multi-page PDF 1.4 generator with line-wrapped item descriptions, aligned price columns, and configurable red diagonal "TASLAK" watermark
+ * - Baseline JPEG (image/jpeg) generator with 5x7 bitmap font rendering quote content + configurable red diagonal "TASLAK" watermark
  */
 
 export interface QuoteRenderItem {
@@ -83,55 +83,155 @@ function formatDateIso(v: Date | string): string {
   return Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 10) : String(v)
 }
 
+export function wrapText(text: string, maxChars: number): string[] {
+  const clean = toAsciiSafe(text).trim()
+  if (!clean) return [""]
+  const words = clean.split(/\s+/)
+  const lines: string[] = []
+  let current = ""
+  for (const w of words) {
+    if (w.length > maxChars) {
+      if (current) {
+        lines.push(current)
+        current = ""
+      }
+      for (let i = 0; i < w.length; i += maxChars) {
+        lines.push(w.slice(i, i + maxChars))
+      }
+      continue
+    }
+    const candidate = current ? `${current} ${w}` : w
+    if (candidate.length <= maxChars) {
+      current = candidate
+    } else {
+      lines.push(current)
+      current = w
+    }
+  }
+  if (current) lines.push(current)
+  return lines
+}
+
 export function shouldRenderDraftWatermark(input: Pick<QuoteRenderInput, "status" | "draft_watermark_enabled">): boolean {
   return input.status === "draft" && input.draft_watermark_enabled === true
 }
 
 export function renderQuotePdf(input: QuoteRenderInput): Buffer {
-  const lines: string[] = []
-  lines.push("BT /F1 16 Tf 50 770 Td (" + pdfEscape("DOGRUADRES - TEKLIF BELGESI") + ") Tj ET")
-  lines.push("BT /F1 10 Tf 50 748 Td (" + pdfEscape(`Teklif No: ${input.quote_number}   Durum: ${input.status.toUpperCase()}   Versiyon: v${input.active_version}`) + ") Tj ET")
-  lines.push("BT /F1 10 Tf 50 732 Td (" + pdfEscape(`Baslik: ${input.title}`) + ") Tj ET")
-  lines.push("BT /F1 10 Tf 50 716 Td (" + pdfEscape(`Gecerlilik Tarihi: ${formatDateIso(input.valid_until)}`) + ") Tj ET")
-  if (input.vehicle_label) {
-    lines.push("BT /F1 10 Tf 50 700 Td (" + pdfEscape(`Arac: ${input.vehicle_label}`) + ") Tj ET")
-  }
-  if (input.recipient_name) {
-    lines.push("BT /F1 10 Tf 50 684 Td (" + pdfEscape(`Alici: ${input.recipient_name}`) + ") Tj ET")
-  }
+  const pages: string[][] = []
+  let currentLines: string[] = []
+  let y = 770
 
-  let y = 656
-  lines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape("Kalemler:") + ") Tj ET")
-  y -= 16
-  for (const item of input.items.slice(0, 25)) {
-    const codePart = item.part_code ? `[${item.part_code}] ` : ""
-    const row = `${codePart}${item.description} | x${item.quantity} | Birim: ${formatTry(item.unit_price_kurus)} | Tutar: ${formatTry(item.line_total_kurus)}`
-    lines.push("BT /F1 9 Tf 56 " + y + " Td (" + pdfEscape(row) + ") Tj ET")
+  const startNewPage = (pageIndex: number) => {
+    currentLines = []
+    pages.push(currentLines)
+    y = 770
+    currentLines.push(
+      "BT /F1 15 Tf 50 770 Td (" +
+        pdfEscape(pageIndex === 0 ? "DOGRUADRES - TEKLIF BELGESI" : `DOGRUADRES - TEKLIF (${input.quote_number} devami)`) +
+        ") Tj ET"
+    )
+    y = 748
+    if (pageIndex === 0) {
+      currentLines.push(
+        "BT /F1 10 Tf 50 " +
+          y +
+          " Td (" +
+          pdfEscape(`Teklif No: ${input.quote_number}   Durum: ${input.status.toUpperCase()}   Versiyon: v${input.active_version}`) +
+          ") Tj ET"
+      )
+      y -= 16
+      for (const tLine of wrapText(`Baslik: ${input.title}`, 78)) {
+        currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(tLine) + ") Tj ET")
+        y -= 14
+      }
+      currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Gecerlilik Tarihi: ${formatDateIso(input.valid_until)}`) + ") Tj ET")
+      y -= 14
+      if (input.vehicle_label) {
+        currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Arac: ${input.vehicle_label}`) + ") Tj ET")
+        y -= 14
+      }
+      if (input.recipient_name) {
+        currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Alici: ${input.recipient_name}`) + ") Tj ET")
+        y -= 14
+      }
+      y -= 8
+    }
+    // Column headers within 595pt page width (x=50..545)
+    currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape("Aciklama") + ") Tj ET")
+    currentLines.push("BT /F1 9 Tf 320 " + y + " Td (" + pdfEscape("Adet") + ") Tj ET")
+    currentLines.push("BT /F1 9 Tf 380 " + y + " Td (" + pdfEscape("Birim Fiyat") + ") Tj ET")
+    currentLines.push("BT /F1 9 Tf 465 " + y + " Td (" + pdfEscape("Kalem Tutar") + ") Tj ET")
     y -= 14
-    if (y < 140) break
   }
 
-  y -= 10
-  lines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Ara Toplam: ${formatTry(input.subtotal_kurus)}   KDV: ${formatTry(input.tax_kurus)}   Genel Toplam: ${formatTry(input.total_kurus)}`) + ") Tj ET")
+  startNewPage(0)
+
+  for (const item of input.items) {
+    const codePart = item.part_code ? `[${item.part_code}] ` : ""
+    const descLines = wrapText(`${codePart}${item.description}`, 46)
+    const neededHeight = descLines.length * 13 + 4
+    if (y - neededHeight < 100) {
+      startNewPage(pages.length)
+    }
+    descLines.forEach((dl, idx) => {
+      currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape(dl) + ") Tj ET")
+      if (idx === 0) {
+        currentLines.push("BT /F1 9 Tf 320 " + y + " Td (" + pdfEscape(`x${item.quantity}`) + ") Tj ET")
+        currentLines.push("BT /F1 9 Tf 380 " + y + " Td (" + pdfEscape(formatTry(item.unit_price_kurus)) + ") Tj ET")
+        currentLines.push("BT /F1 9 Tf 465 " + y + " Td (" + pdfEscape(formatTry(item.line_total_kurus)) + ") Tj ET")
+      }
+      y -= 13
+    })
+    y -= 4
+  }
+
+  if (y < 110) {
+    startNewPage(pages.length)
+  }
+  y -= 8
+  currentLines.push(
+    "BT /F1 10 Tf 50 " +
+      y +
+      " Td (" +
+      pdfEscape(`Ara Toplam: ${formatTry(input.subtotal_kurus)}   KDV: ${formatTry(input.tax_kurus)}   Genel Toplam: ${formatTry(input.total_kurus)}`) +
+      ") Tj ET"
+  )
   if (input.notes) {
-    y -= 18
-    lines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape(`Not: ${input.notes.slice(0, 120)}`) + ") Tj ET")
+    y -= 16
+    for (const nLine of wrapText(`Not: ${input.notes}`, 82)) {
+      if (y < 60) startNewPage(pages.length)
+      currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape(nLine) + ") Tj ET")
+      y -= 13
+    }
   }
 
   if (shouldRenderDraftWatermark(input)) {
     const wm = pdfEscape((input.watermark_text || "TASLAK").slice(0, 24))
-    // Diagonal red watermark ("1 0 0 rg") across the page
-    lines.push("q 0.85 0.08 0.08 rg 0.707 0.707 -0.707 0.707 180 280 cm BT /F1 54 Tf 0 0 Td (" + wm + ") Tj ET Q")
+    for (const pageLines of pages) {
+      pageLines.push("q 0.85 0.08 0.08 rg 0.707 0.707 -0.707 0.707 180 280 cm BT /F1 54 Tf 0 0 Td (" + wm + ") Tj ET Q")
+    }
   }
 
-  const streamBody = lines.join("\n")
-  const objects: string[] = [
-    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
-    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
-    "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n",
-    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
-    `5 0 obj\n<< /Length ${Buffer.byteLength(streamBody, "ascii")} >>\nstream\n${streamBody}\nendstream\nendobj\n`,
-  ]
+  // Object layout:
+  // 1: Catalog, 2: Pages, 3: Font, then per page i: pageObj (4 + 2*i) and contentObj (5 + 2*i)
+  const objects: string[] = []
+  const pageIds: number[] = []
+  for (let i = 0; i < pages.length; i++) {
+    pageIds.push(4 + i * 2)
+  }
+  objects.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
+  objects.push(`2 0 obj\n<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pages.length} >>\nendobj\n`)
+  objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+
+  for (let i = 0; i < pages.length; i++) {
+    const pageId = 4 + i * 2
+    const contentId = 5 + i * 2
+    const streamBody = pages[i].join("\n")
+    objects.push(
+      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`
+    )
+    objects.push(`${contentId} 0 obj\n<< /Length ${Buffer.byteLength(streamBody, "ascii")} >>\nstream\n${streamBody}\nendstream\nendobj\n`)
+  }
 
   let pdf = "%PDF-1.4\n"
   const offsets: number[] = [0]
@@ -148,7 +248,91 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
   return Buffer.from(pdf, "ascii")
 }
 
-// Minimal deterministic baseline JPEG encoder (zero dependencies, 8x8 block RGB -> YCbCr DCT-DC/raw)
+// 5x7 minimal bitmap font for readable JPEG text rendering (uppercase/ASCII)
+const FONT_5X7: Record<string, number[]> = {
+  " ": [0x00, 0x00, 0x00, 0x00, 0x00],
+  "-": [0x08, 0x08, 0x08, 0x08, 0x08],
+  ".": [0x00, 0x60, 0x60, 0x00, 0x00],
+  ":": [0x00, 0x36, 0x36, 0x00, 0x00],
+  "/": [0x20, 0x10, 0x08, 0x04, 0x02],
+  "|": [0x00, 0x00, 0x7f, 0x00, 0x00],
+  "0": [0x3e, 0x51, 0x49, 0x45, 0x3e],
+  "1": [0x00, 0x42, 0x7f, 0x40, 0x00],
+  "2": [0x42, 0x61, 0x51, 0x49, 0x46],
+  "3": [0x21, 0x41, 0x45, 0x4b, 0x31],
+  "4": [0x18, 0x14, 0x12, 0x7f, 0x10],
+  "5": [0x27, 0x45, 0x45, 0x45, 0x39],
+  "6": [0x3c, 0x4a, 0x49, 0x49, 0x30],
+  "7": [0x01, 0x71, 0x09, 0x05, 0x03],
+  "8": [0x36, 0x49, 0x49, 0x49, 0x36],
+  "9": [0x06, 0x49, 0x49, 0x29, 0x1e],
+  A: [0x7e, 0x11, 0x11, 0x11, 0x7e],
+  B: [0x7f, 0x49, 0x49, 0x49, 0x36],
+  C: [0x3e, 0x41, 0x41, 0x41, 0x22],
+  D: [0x7f, 0x41, 0x41, 0x22, 0x1c],
+  E: [0x7f, 0x49, 0x49, 0x49, 0x41],
+  F: [0x7f, 0x09, 0x09, 0x09, 0x01],
+  G: [0x3e, 0x41, 0x49, 0x49, 0x7a],
+  H: [0x7f, 0x08, 0x08, 0x08, 0x7f],
+  I: [0x00, 0x41, 0x7f, 0x41, 0x00],
+  J: [0x20, 0x40, 0x41, 0x3f, 0x01],
+  K: [0x7f, 0x08, 0x14, 0x22, 0x41],
+  L: [0x7f, 0x40, 0x40, 0x40, 0x40],
+  M: [0x7f, 0x02, 0x0c, 0x02, 0x7f],
+  N: [0x7f, 0x04, 0x08, 0x10, 0x7f],
+  O: [0x3e, 0x41, 0x41, 0x41, 0x3e],
+  P: [0x7f, 0x09, 0x09, 0x09, 0x06],
+  Q: [0x3e, 0x41, 0x51, 0x21, 0x5e],
+  R: [0x7f, 0x09, 0x19, 0x29, 0x46],
+  S: [0x46, 0x49, 0x49, 0x49, 0x31],
+  T: [0x01, 0x01, 0x7f, 0x01, 0x01],
+  U: [0x3f, 0x40, 0x40, 0x40, 0x3f],
+  V: [0x1f, 0x20, 0x40, 0x20, 0x1f],
+  W: [0x3f, 0x40, 0x38, 0x40, 0x3f],
+  X: [0x63, 0x14, 0x08, 0x14, 0x63],
+  Y: [0x07, 0x08, 0x70, 0x08, 0x07],
+  Z: [0x61, 0x51, 0x49, 0x45, 0x43],
+}
+
+function drawBitmapText(
+  rgb: Uint8Array,
+  width: number,
+  height: number,
+  x0: number,
+  y0: number,
+  text: string,
+  scale: number,
+  color: [number, number, number]
+) {
+  const up = toAsciiSafe(text).toUpperCase()
+  let cx = x0
+  for (const ch of up) {
+    const glyph = FONT_5X7[ch] ?? FONT_5X7[" "]
+    for (let col = 0; col < 5; col++) {
+      const bits = glyph[col]
+      for (let row = 0; row < 7; row++) {
+        if ((bits >> row) & 1) {
+          for (let sy = 0; sy < scale; sy++) {
+            for (let sx = 0; sx < scale; sx++) {
+              const px = cx + col * scale + sx
+              const py = y0 + row * scale + sy
+              if (px >= 0 && px < width && py >= 0 && py < height) {
+                const idx = (py * width + px) * 3
+                rgb[idx] = color[0]
+                rgb[idx + 1] = color[1]
+                rgb[idx + 2] = color[2]
+              }
+            }
+          }
+        }
+      }
+    }
+    cx += 6 * scale
+    if (cx > width - 12) break
+  }
+}
+
+// Baseline JPEG encoder with 2D-DCT + Zigzag + Huffman DC/AC
 const ZIGZAG = [
   0, 1, 5, 6, 14, 15, 27, 28,
   2, 4, 7, 13, 16, 26, 29, 42,
@@ -159,7 +343,6 @@ const ZIGZAG = [
   21, 34, 37, 47, 50, 56, 59, 61,
   35, 36, 48, 49, 57, 58, 62, 63,
 ]
-
 const STD_DC_LUM_NRCODES = [0, 0, 1, 5, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0]
 const STD_DC_LUM_VALUES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
 const STD_AC_LUM_NRCODES = [0, 0, 2, 1, 3, 3, 2, 4, 3, 5, 5, 4, 4, 0, 0, 1, 0x7d]
@@ -208,28 +391,26 @@ function buildHuffmanTable(nrcodes: number[], values: number[]): Array<[number, 
   return table
 }
 
+const COS_TABLE = Array.from({ length: 8 }, (_, u) =>
+  Array.from({ length: 8 }, (_, x) => Math.cos(((2 * x + 1) * u * Math.PI) / 16))
+)
+
 function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer {
   const dcLum = buildHuffmanTable(STD_DC_LUM_NRCODES, STD_DC_LUM_VALUES)
   const acLum = buildHuffmanTable(STD_AC_LUM_NRCODES, STD_AC_LUM_VALUES)
   const dcChr = buildHuffmanTable(STD_DC_CHROM_NRCODES, STD_DC_CHROM_VALUES)
   const acChr = buildHuffmanTable(STD_AC_CHROM_NRCODES, STD_AC_CHROM_VALUES)
-  const qY = new Array(64).fill(4)
-  const qC = new Array(64).fill(4)
+  const qY = new Array(64).fill(8)
+  const qC = new Array(64).fill(8)
 
   const out: number[] = []
-  const w16 = (v: number) => {
-    out.push((v >> 8) & 0xff, v & 0xff)
-  }
-  // SOI + APP0
+  const w16 = (v: number) => out.push((v >> 8) & 0xff, v & 0xff)
   out.push(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00)
-  // DQT
   out.push(0xff, 0xdb, 0x00, 0x84, 0x00, ...qY, 0x01, ...qC)
-  // SOF0
   out.push(0xff, 0xc0, 0x00, 0x11, 0x08)
   w16(height)
   w16(width)
   out.push(0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01)
-  // DHT
   const writeDht = (clsAndId: number, nr: number[], vals: number[]) => {
     out.push(0xff, 0xc4)
     w16(3 + 16 + vals.length)
@@ -241,7 +422,6 @@ function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer
   writeDht(0x10, STD_AC_LUM_NRCODES, STD_AC_LUM_VALUES)
   writeDht(0x01, STD_DC_CHROM_NRCODES, STD_DC_CHROM_VALUES)
   writeDht(0x11, STD_AC_CHROM_NRCODES, STD_AC_CHROM_VALUES)
-  // SOS
   out.push(0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00)
 
   let bitBuf = 0
@@ -267,9 +447,7 @@ function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer
     }
     return n
   }
-  const writeVal = (v: number, bits: number) => {
-    writeBits(v >= 0 ? v : v + (1 << bits) - 1, bits)
-  }
+  const writeVal = (v: number, bits: number) => writeBits(v >= 0 ? v : v + (1 << bits) - 1, bits)
 
   let prevY = 0
   let prevCb = 0
@@ -277,17 +455,32 @@ function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer
   const blkY = new Float64Array(64)
   const blkCb = new Float64Array(64)
   const blkCr = new Float64Array(64)
+  const du = new Int32Array(64)
 
   const encodeBlock = (
     block: Float64Array,
     prevDc: number,
     dcTbl: Array<[number, number]>,
-    acTbl: Array<[number, number]>
+    acTbl: Array<[number, number]>,
+    quant: number[]
   ): number => {
-    // Average DC + simple 2D DCT for crisp 8x8 blocks
-    let sum = 0
-    for (let i = 0; i < 64; i++) sum += block[i]
-    const dcQ = Math.round(sum / (8 * 4))
+    for (let v = 0; v < 8; v++) {
+      const cv = v === 0 ? 1 / Math.SQRT2 : 1
+      for (let u = 0; u < 8; u++) {
+        const cu = u === 0 ? 1 / Math.SQRT2 : 1
+        let sum = 0
+        for (let y = 0; y < 8; y++) {
+          const cy = COS_TABLE[v][y]
+          for (let x = 0; x < 8; x++) {
+            sum += block[y * 8 + x] * COS_TABLE[u][x] * cy
+          }
+        }
+        const coeff = 0.25 * cu * cv * sum
+        const idx = v * 8 + u
+        du[ZIGZAG[idx]] = Math.round(coeff / quant[idx])
+      }
+    }
+    const dcQ = du[0]
     const diff = dcQ - prevDc
     if (diff === 0) {
       writeBits(dcTbl[0][0], dcTbl[0][1])
@@ -296,7 +489,33 @@ function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer
       writeBits(dcTbl[sz][0], dcTbl[sz][1])
       writeVal(diff, sz)
     }
-    writeBits(acTbl[0][0], acTbl[0][1]) // EOB
+    let endPos = 63
+    while (endPos > 0 && du[endPos] === 0) endPos--
+    if (endPos === 0) {
+      writeBits(acTbl[0][0], acTbl[0][1])
+      return dcQ
+    }
+    let p = 1
+    while (p <= endPos) {
+      let zeros = 0
+      while (p <= endPos && du[p] === 0) {
+        zeros++
+        p++
+      }
+      while (zeros >= 16) {
+        writeBits(acTbl[0xf0][0], acTbl[0xf0][1])
+        zeros -= 16
+      }
+      const val = du[p]
+      const sz = bitSize(val)
+      const sym = (zeros << 4) | sz
+      writeBits(acTbl[sym][0], acTbl[sym][1])
+      writeVal(val, sz)
+      p++
+    }
+    if (endPos !== 63) {
+      writeBits(acTbl[0][0], acTbl[0][1])
+    }
     return dcQ
   }
 
@@ -316,27 +535,25 @@ function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer
           blkCr[k] = 0.5 * r - 0.41869 * g - 0.08131 * b
         }
       }
-      prevY = encodeBlock(blkY, prevY, dcLum, acLum)
-      prevCb = encodeBlock(blkCb, prevCb, dcChr, acChr)
-      prevCr = encodeBlock(blkCr, prevCr, dcChr, acChr)
+      prevY = encodeBlock(blkY, prevY, dcLum, acLum, qY)
+      prevCb = encodeBlock(blkCb, prevCb, dcChr, acChr, qC)
+      prevCr = encodeBlock(blkCr, prevCr, dcChr, acChr, qC)
     }
   }
 
-  if (bitPos > 0) {
-    writeBits((1 << (8 - bitPos)) - 1, 8 - bitPos)
-  }
-  out.push(0xff, 0xd9) // EOI
+  if (bitPos > 0) writeBits((1 << (8 - bitPos)) - 1, 8 - bitPos)
+  out.push(0xff, 0xd9)
   return Buffer.from(out)
 }
 
 export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
-  const width = 480
-  const height = 320
+  const width = 640
+  const height = 480
   const rgb = new Uint8Array(width * height * 3)
-  rgb.fill(255) // white background
+  rgb.fill(255)
 
-  // Header bar (dark slate)
-  for (let y = 0; y < 40; y++) {
+  // Header bar
+  for (let y = 0; y < 44; y++) {
     for (let x = 0; x < width; x++) {
       const idx = (y * width + x) * 3
       rgb[idx] = 24
@@ -344,27 +561,45 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
       rgb[idx + 2] = 56
     }
   }
+  drawBitmapText(rgb, width, height, 16, 14, `DOGRUADRES TEKLIF: ${input.quote_number}`, 2, [255, 255, 255])
 
-  // Content summary band (subtle border)
-  for (let x = 16; x < width - 16; x++) {
-    const topIdx = (56 * width + x) * 3
-    const botIdx = ((height - 24) * width + x) * 3
-    rgb[topIdx] = rgb[topIdx + 1] = rgb[topIdx + 2] = 180
-    rgb[botIdx] = rgb[botIdx + 1] = rgb[botIdx + 2] = 180
+  // Quote metadata
+  let cy = 58
+  drawBitmapText(rgb, width, height, 16, cy, `BASLIK: ${input.title}`.slice(0, 48), 2, [20, 24, 32])
+  cy += 22
+  drawBitmapText(rgb, width, height, 16, cy, `DURUM: ${input.status}  GECERLILIK: ${formatDateIso(input.valid_until)}`, 2, [55, 65, 81])
+  cy += 22
+  if (input.recipient_name) {
+    drawBitmapText(rgb, width, height, 16, cy, `ALICI: ${input.recipient_name}`.slice(0, 48), 2, [55, 65, 81])
+    cy += 22
   }
 
-  // Diagonal red watermark blocks when status === 'draft' && draft_watermark_enabled
+  // Items (first 8 visible lines on JPG summary card)
+  cy += 8
+  for (const item of input.items.slice(0, 8)) {
+    const line = `${item.description.slice(0, 26)} X${item.quantity} ${formatTry(item.line_total_kurus)}`
+    drawBitmapText(rgb, width, height, 20, cy, line, 2, [31, 41, 55])
+    cy += 20
+    if (cy > height - 90) break
+  }
+
+  // Totals footer
+  drawBitmapText(
+    rgb,
+    width,
+    height,
+    16,
+    height - 58,
+    `ARA: ${formatTry(input.subtotal_kurus)}  KDV: ${formatTry(input.tax_kurus)}`,
+    2,
+    [31, 41, 55]
+  )
+  drawBitmapText(rgb, width, height, 16, height - 34, `GENEL TOPLAM: ${formatTry(input.total_kurus)}`, 2, [17, 24, 39])
+
+  // Configurable red Draft watermark text
   if (shouldRenderDraftWatermark(input)) {
-    for (let y = 64; y < height - 48; y++) {
-      for (let x = 48; x < width - 48; x++) {
-        if (Math.abs(y - Math.round((x - 48) * 0.55 + 72)) < 14) {
-          const idx = (y * width + x) * 3
-          rgb[idx] = 215
-          rgb[idx + 1] = 32
-          rgb[idx + 2] = 32
-        }
-      }
-    }
+    const wmText = (input.watermark_text || "TASLAK").slice(0, 16)
+    drawBitmapText(rgb, width, height, 150, 200, wmText, 5, [215, 32, 32])
   }
 
   return encodeRgbToJpeg(rgb, width, height)

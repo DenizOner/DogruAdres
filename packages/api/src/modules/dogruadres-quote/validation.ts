@@ -19,6 +19,8 @@ export type NormalizedQuoteItem = {
   line_total_kurus: number
 }
 
+export const MAX_PG_INT4 = 2147483647
+
 export function normalizeQuoteItems(raw: unknown): {
   items: NormalizedQuoteItem[]
   subtotal_kurus: number
@@ -32,6 +34,11 @@ export function normalizeQuoteItems(raw: unknown): {
     const rateBps = it.tax_rate_bps ?? 2000 // default 20% KDV
     const lineNet = it.quantity * it.unit_price_kurus
     const lineTax = Math.round((lineNet * rateBps) / 10000)
+    if (!Number.isSafeInteger(lineNet) || lineNet > MAX_PG_INT4 || subtotal + lineNet > MAX_PG_INT4) {
+      throw new z.ZodError([
+        { code: "custom", path: ["items"], message: "Teklif ara toplam tutarı izin verilen sınırı aşıyor" },
+      ])
+    }
     subtotal += lineNet
     tax += lineTax
     return {
@@ -43,11 +50,17 @@ export function normalizeQuoteItems(raw: unknown): {
       line_total_kurus: lineNet,
     }
   })
+  const total = subtotal + tax
+  if (!Number.isSafeInteger(tax) || !Number.isSafeInteger(total) || tax > MAX_PG_INT4 || total > MAX_PG_INT4) {
+    throw new z.ZodError([
+      { code: "custom", path: ["items"], message: "Teklif genel toplam tutarı izin verilen sınırı aşıyor" },
+    ])
+  }
   return {
     items,
     subtotal_kurus: subtotal,
     tax_kurus: tax,
-    total_kurus: subtotal + tax,
+    total_kurus: total,
   }
 }
 

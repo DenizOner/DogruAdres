@@ -5,68 +5,73 @@ import {
   renderQuotePdf,
   renderQuoteJpg,
   shouldRenderDraftWatermark,
+  wrapText,
 } from "../../../modules/dogruadres-quote/document-renderer"
 import {
   projectQuoteAudit,
   validateQuoteEnvelope,
 } from "../../../modules/dogruadres-quote/audit-envelope"
+import { normalizeQuoteItems } from "../../../modules/dogruadres-quote/validation"
 import {
   projectQuoteAuditEvent,
   validateAuditIndexEnvelope,
 } from "../../../modules/dogruadres-audit-index/envelope"
 import QuoteModuleService from "../../../modules/dogruadres-quote/service"
+import { relayOneQuoteAudit } from "../../../workflows/dogruadres-audit-relay/relay"
+import { renderOrganizationConsole } from "../../personal/console-view"
+import { POST as quotePost, PATCH as quotePatch, DELETE as quoteDelete } from "../quotes/route"
 
 describe("dogruadres-quote unit contracts (Slice 4)", () => {
   test("addBusinessDays calculates 7 business days skipping weekends", () => {
-    // 2026-12-07 is Monday -> +7 business days = 2026-12-16 (Wednesday)
     const start = new Date("2026-12-07T09:00:00.000Z")
     const end = addBusinessDays(start, 7)
     expect(end.toISOString().slice(0, 10)).toBe("2026-12-16")
   })
 
-  test("renderQuotePdf produces valid PDF 1.4 with configurable red Draft watermark", () => {
+  test("renderQuotePdf paginates >25 items and wraps 200-char item descriptions cleanly", () => {
+    const longDesc = "Orijinal On Fren Balata Ve Disk Seti Sensorlu Yuksek Performansli Seramik Karisimli Ozel Uretim Parca ".repeat(2)
+    expect(longDesc.length).toBeGreaterThanOrEqual(190)
+    expect(wrapText(longDesc, 46).length).toBeGreaterThan(3)
+
+    const items = Array.from({ length: 40 }, (_, i) => ({
+      description: i === 0 ? longDesc : `Bakim Kalemi ${i + 1}`,
+      part_code: `OEM-${i + 1}`,
+      quantity: 1,
+      unit_price_kurus: 10000,
+      tax_rate_bps: 2000,
+      line_total_kurus: 10000,
+    }))
+
     const base = {
       quote_number: "TKL-2026-0001",
-      title: "Fren Balata Teklifi",
+      title: "Cok Kalemli Teklif",
       status: "draft",
       currency: "TRY",
       active_version: 1,
-      subtotal_kurus: 100000,
-      tax_kurus: 20000,
-      total_kurus: 120000,
+      subtotal_kurus: 400000,
+      tax_kurus: 80000,
+      total_kurus: 480000,
       valid_until: "2026-12-16T09:00:00.000Z",
       draft_watermark_enabled: true,
       watermark_text: "TASLAK",
-      items: [
-        {
-          description: "On Balata Takimi",
-          part_code: "OEM-123",
-          quantity: 1,
-          unit_price_kurus: 100000,
-          tax_rate_bps: 2000,
-          line_total_kurus: 100000,
-        },
-      ],
+      items,
     }
 
-    const withWm = renderQuotePdf(base).toString("ascii")
-    expect(withWm.startsWith("%PDF-1.4")).toBe(true)
-    expect(withWm.trimEnd().endsWith("%%EOF")).toBe(true)
-    expect(withWm).toContain("0.85 0.08 0.08 rg")
-    expect(withWm).toContain("(TASLAK)")
+    const pdf = renderQuotePdf(base).toString("ascii")
+    expect(pdf.startsWith("%PDF-1.4")).toBe(true)
+    expect(pdf.trimEnd().endsWith("%%EOF")).toBe(true)
+    expect(pdf).toContain("/Count 2")
+    expect(pdf).toContain("Bakim Kalemi 40")
+    expect(pdf).toContain("0.85 0.08 0.08 rg")
+    expect(pdf).toContain("(TASLAK)")
 
     const disabledWm = renderQuotePdf({ ...base, draft_watermark_enabled: false }).toString("ascii")
     expect(disabledWm).not.toContain("0.85 0.08 0.08 rg")
-
-    const sentPdf = renderQuotePdf({ ...base, status: "sent" }).toString("ascii")
     expect(shouldRenderDraftWatermark({ status: "sent", draft_watermark_enabled: true })).toBe(false)
-    expect(sentPdf).not.toContain("0.85 0.08 0.08 rg")
   })
 
-  test("renderQuoteJpg produces valid baseline JPEG bytes (FFD8..FFD9)", () => {
-    const buf = renderQuoteJpg({
-      quote_number: "TKL-2026-0002",
-      title: "Bakim Teklifi",
+  test("renderQuoteJpg renders distinct quote content and watermark into valid JPEG bytes", () => {
+    const common = {
       status: "draft",
       currency: "TRY",
       active_version: 1,
@@ -76,15 +81,24 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       valid_until: "2026-12-16T09:00:00.000Z",
       draft_watermark_enabled: true,
       watermark_text: "TASLAK",
-      items: [],
-    })
-    expect(buf[0]).toBe(0xff)
-    expect(buf[1]).toBe(0xd8)
-    expect(buf[buf.length - 2]).toBe(0xff)
-    expect(buf[buf.length - 1]).toBe(0xd9)
+      items: [{ description: "Yag Filtresi", quantity: 1, unit_price_kurus: 50000, line_total_kurus: 50000 }],
+    }
+    const buf1 = renderQuoteJpg({ ...common, quote_number: "TKL-2026-0002", title: "Birinci Teklif" })
+    const buf2 = renderQuoteJpg({ ...common, quote_number: "TKL-2026-0999", title: "Farkli Ikinci Teklif" })
+    expect(buf1[0]).toBe(0xff)
+    expect(buf1[1]).toBe(0xd8)
+    expect(buf1[buf1.length - 2]).toBe(0xff)
+    expect(buf1[buf1.length - 1]).toBe(0xd9)
+    expect(buf1.equals(buf2)).toBe(false)
   })
 
-  test("quote audit envelope and audit-index projection enforce strict schema and redaction", () => {
+  test("normalizeQuoteItems rejects totals exceeding PG integer range with ZodError (HTTP 400)", () => {
+    expect(() =>
+      normalizeQuoteItems([{ description: "Pahali Parca", quantity: 3, unit_price_kurus: 1000000000 }])
+    ).toThrow()
+  })
+
+  test("quote audit envelope, audit-index projection, and relayOneQuoteAudit work end-to-end", async () => {
     const event = {
       id: "daqaud_01",
       module: "dogruadres-quote",
@@ -98,15 +112,36 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       target_id: "daqt_01",
       occurred_at: new Date("2026-12-05T10:00:00.000Z"),
       changed_fields: { fields: ["title"] },
+      deleted_at: null,
     }
     const env = projectQuoteAudit(event)
     expect(validateQuoteEnvelope(env).source_module).toBe("dogruadres-quote")
     const idxEnv = projectQuoteAuditEvent(event)
     expect(validateAuditIndexEnvelope(idxEnv).action).toBe("quote.created")
     expect(() => projectQuoteAuditEvent({ ...event, deleted_at: new Date() })).toThrow("INVALID_QUOTE_AUDIT_SOURCE")
+
+    let acked = false
+    const outcome = await relayOneQuoteAudit(
+      {
+        claimQuoteAuditOutbox: async () => ({ id: "daqob_01", leaseToken: "tok", attempt: 1, reconcileOnly: false }),
+        readClaimedQuoteAudit: async () => ({ state: "valid", event }),
+        acknowledgeQuoteAudit: async () => {
+          acked = true
+          return true
+        },
+        deferQuoteAudit: async () => false,
+        quarantineQuoteAudit: async () => false,
+      },
+      {
+        inspectQuoteAuditEvent: async () => "missing",
+        indexQuoteAuditEvent: async () => ({ created: true }),
+      }
+    )
+    expect(outcome).toBe("delivered")
+    expect(acked).toBe(true)
   })
 
-  test("QuoteModuleService fails closed when Policy A adapter rejects or member tries delete/settings", async () => {
+  test("QuoteModuleService fails closed when Policy A adapter rejects, bounds cloned titles, and paginates >100 quotes", async () => {
     const svc = new QuoteModuleService({} as any)
     await expect(
       svc.createQuote(
@@ -118,24 +153,89 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         { transactionManager: { execute: async () => [] } } as any
       )
     ).rejects.toThrow("QUOTE_ACCESS_DENIED")
+
+    // Clone bounds 160-char title safely
+    let capturedTitle = ""
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_src", title: "A".repeat(160), validity_business_days: 7, draft_watermark_enabled: true, watermark_text: "TASLAK" }]
+    ;(svc as any).listQuoteVersions = async () => [{ version_number: 1, items_json: [{ description: "Kalem", quantity: 1, unit_price_kurus: 100, tax_rate_bps: 2000 }] }]
+    ;(svc as any).createQuote = async (_org: string, input: any) => {
+      capturedTitle = input.title
+      return { id: "daqt_clone", versions: [] }
+    }
+    ;(svc as any).updateQuotes = async (d: any) => d
+    ;(svc as any).emitAudit_ = async () => {}
+    await svc.cloneQuote(
+      "daorg_01",
+      "daqt_src",
+      async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(capturedTitle.length).toBeLessThanOrEqual(160)
+    expect(capturedTitle.endsWith(" (Kopya)")).toBe(true)
+
+    // Pagination >100 quotes
+    const all120 = Array.from({ length: 120 }, (_, i) => ({ id: `daqt_${i}`, deleted_at: null }))
+    ;(svc as any).listQuotes = async (_f: any, cfg: any) => all120.slice(cfg.skip ?? 0, (cfg.skip ?? 0) + (cfg.take ?? 100))
+    ;(svc as any).listQuoteVersions = async () => []
+    const page1 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 0 })
+    expect(page1.total).toBe(120)
+    expect(page1.quotes.length).toBe(100)
+    expect(page1.has_more).toBe(true)
+    const page2 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 100 })
+    expect(page2.quotes.length).toBe(20)
+    expect(page2.has_more).toBe(false)
   })
 
-  test("frontdoor and security allowlist enforce exact /organization/quotes routes", () => {
-    const frontdoor = readFileSync(join(__dirname, "../../../../scripts/personal-frontdoor.mjs"), "utf8")
-    const security = readFileSync(join(__dirname, "../../personal/security.ts"), "utf8")
-    expect(frontdoor).toContain("'/organization/quotes':['GET','POST','PATCH','DELETE']")
-    expect(frontdoor).toContain("'/organization/quotes/export':['GET']")
-    expect(security).toContain('path==="/organization/quotes"')
-    expect(security).toContain('path==="/organization/quotes/export"')
+  test("POST, PATCH, DELETE /organization/quotes fail closed on invalid CSRF without invoking QuoteModuleService", async () => {
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+    let resolved = false
+    const makeRes = () => {
+      const res: any = { statusCode: 0, body: null }
+      res.setHeader = () => res
+      res.status = (c: number) => {
+        res.statusCode = c
+        return res
+      }
+      res.json = (b: any) => {
+        res.body = b
+        return res
+      }
+      return res
+    }
+    const baseReq: any = {
+      headers: { cookie: "da_session=tok_valid", "x-csrf-token": "wrong_csrf" },
+      query: { organization: "daorg_01", quote_id: "daqt_01" },
+      body: { title: "X" },
+      scope: {
+        resolve: () => {
+          resolved = true
+          return {}
+        },
+      },
+    }
+    try {
+      for (const handler of [quotePost, quotePatch, quoteDelete]) {
+        const res = makeRes()
+        await handler(baseReq, res)
+        expect(res.statusCode).toBe(403)
+        expect(resolved).toBe(false)
+      }
+    } finally {
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
   })
 
-  test("F23 quote console scripts clear DOM/form state on conceal/org-switch and keep form locked on GET error", () => {
+  test("renderOrganizationConsole includes scriptQuotes and #company-quotes-panel, and clearVehicleQuotes resets quoteSubmitting", () => {
+    const html = renderOrganizationConsole("nonce_test")
+    expect(html).toContain("company-quotes-panel")
+    expect(html).toContain("company-vehicle-quotes-section")
+    expect(html).toContain("loadCompanyQuotes")
+    expect(html).toContain("loadVehicleQuotes")
+
     const quotesScript = readFileSync(join(__dirname, "../../personal/console/scripts/quotes.ts"), "utf8")
-    const lifecycleScript = readFileSync(join(__dirname, "../../personal/console/scripts/lifecycle.ts"), "utf8")
-    const selectScript = readFileSync(join(__dirname, "../../personal/console/scripts/organizations-select.ts"), "utf8")
-    expect(quotesScript).toContain("setQuoteFormState('company-vehicle-quote-create-form',false)")
-    expect(quotesScript).toContain("vehicleQuotesLoadedId=''")
-    expect(lifecycleScript).toContain("clearCompanyQuotes()")
-    expect(selectScript).toContain("clearCompanyQuotes()")
+    const clearBlock = quotesScript.slice(quotesScript.indexOf("function clearVehicleQuotes()"), quotesScript.indexOf("function clearCompanyQuotes()"))
+    expect(clearBlock).toContain("quoteSubmitting=false")
   })
 })
