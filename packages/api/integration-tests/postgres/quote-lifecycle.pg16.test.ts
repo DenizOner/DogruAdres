@@ -297,6 +297,8 @@ async function run() {
     assert.equal(qRow.recipient_contact_id, "dact_keep_99")
     assert.equal(qRow.approved_by_person_id, personId)
     assert.equal(Number(qRow.approved_version), 1)
+    const [v1Row] = await tx.unsafe(`SELECT recipient_name FROM "da_quote_version" WHERE quote_id = $1 AND version_number = 1`, [quoteId])
+    assert.equal(v1Row.recipient_name, "Mehmet")
 
     await assert.rejects(
       () => svc.updateQuoteVersion(orgId, quoteId, { title: "Stale", expected_version: 99 }, allowOwner, ctx as any),
