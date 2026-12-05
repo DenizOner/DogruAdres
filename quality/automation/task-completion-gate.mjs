@@ -180,11 +180,14 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
       need(requirements.has(row.id), 'Prior requirement omitted: ' + row.id)
       const current = requirements.get(row.id)
       if (current.disposition === 'required') {
-        for (const c of index(row.criteria,'prior criterion').values()) {
-          const now = current.criteria.find(x => x.id === c.id)
-          need(now, 'Prior criterion omitted: ' + row.id + '/' + c.id)
-          if (c.status === 'VERIFIED' && proofKinds.includes(c.proof) && now.disposition !== 'excluded')
-            need(now.proof === c.proof, 'Prior verified proof changed: ' + row.id + '/' + c.id)
+        const legacyNonPassNoCriteria = old.verdict !== 'PASS' && old.historyVersion == null && row.criteria === undefined
+        if (!legacyNonPassNoCriteria) {
+          for (const c of index(row.criteria,'prior criterion').values()) {
+            const now = current.criteria.find(x => x.id === c.id)
+            need(now, 'Prior criterion omitted: ' + row.id + '/' + c.id)
+            if (c.status === 'VERIFIED' && proofKinds.includes(c.proof) && now.disposition !== 'excluded')
+              need(now.proof === c.proof, 'Prior verified proof changed: ' + row.id + '/' + c.id)
+          }
         }
       }
     }

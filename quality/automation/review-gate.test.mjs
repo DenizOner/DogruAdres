@@ -666,4 +666,26 @@ test('completion receipt binds history, report and counts; stale anchor or missi
   g.scope.outcome='Updated approved outcome';g.anchorScope()
   taskBlock(g,before,/Stale/)
 })
+test('G01: legacy pre-history non-PASS prior report without row.criteria requires reconciliation, while PASS or post-history missing criteria blocks',()=>{
+  const f=taskFixture()
+  const legacyAdverse={...f.make().report,reportId:'legacy-r1',verdict:'CHANGES REQUIRED',findings:['GAP-1']}
+  delete legacyAdverse.historyVersion
+  delete legacyAdverse.rows[0].criteria
+  f.savePrior(legacyAdverse)
+  const receipt=checkTask(f.scope,f.make().report,f.make().closure,f.options)
+  assert.equal(receipt.reconciledReports,1)
+  const badReconcile=f.make();badReconcile.report.reconciles=[];badReconcile.closure.reportVersion=reportVersion(badReconcile.report)
+  taskBlock(f,badReconcile,/Missing prior-report reconciliation/)
+
+  const g=taskFixture()
+  const postHistoryMissingCriteria={...g.make().report,reportId:'post-r1',verdict:'CHANGES REQUIRED',findings:['GAP-1']}
+  delete postHistoryMissingCriteria.rows[0].criteria
+  assert.throws(()=>{g.savePrior(postHistoryMissingCriteria);taskSnapshot(g.scope,g.options)},/Missing prior criterion/)
+
+  const h=taskFixture()
+  const legacyPassMissingCriteria={...h.make().report,reportId:'legacy-pass',verdict:'PASS'}
+  delete legacyPassMissingCriteria.historyVersion
+  delete legacyPassMissingCriteria.rows[0].criteria
+  assert.throws(()=>{h.savePrior(legacyPassMissingCriteria);taskSnapshot(h.scope,h.options)},/Missing prior criterion/)
+})
 
