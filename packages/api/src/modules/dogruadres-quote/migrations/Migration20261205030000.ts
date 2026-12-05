@@ -39,7 +39,14 @@ END $$;`)
   }
 
   override async down(): Promise<void> {
+    this.addSql(`ALTER TABLE "da_quote_audit_event" DROP CONSTRAINT IF EXISTS "CHK_da_quote_audit_action";`)
+    this.addSql(
+      `ALTER TABLE "da_quote_audit_event" ADD CONSTRAINT "da_quote_audit_event_action_check" CHECK ("action" in ('quote.created','quote.updated','quote.version_created','quote.cloned','quote.status_changed','quote.sent_recorded','quote.settings_updated','quote.exported','quote.deleted'));`
+    )
     this.addSql(`ALTER TABLE "da_quote" DROP CONSTRAINT IF EXISTS "CHK_da_quote_status";`)
+    this.addSql(
+      `ALTER TABLE "da_quote" ADD CONSTRAINT "da_quote_status_check" CHECK ("status" in ('draft','sent','accepted','rejected','expired','cancelled'));`
+    )
     this.addSql(`ALTER TABLE "da_quote" DROP COLUMN IF EXISTS "approved_at";`)
     this.addSql(`ALTER TABLE "da_quote" DROP COLUMN IF EXISTS "approved_by_person_id";`)
   }

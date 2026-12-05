@@ -47,7 +47,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
       sel.append(opt);
     }
   }
-  function renderQuoteRow(q,container,onRefresh){
+  function renderQuoteRow(q,container,onRefresh,readOnly){
     const li=document.createElement('li');li.className='da-launcher-item';
     const meta=document.createElement('div');
     const title=document.createElement('strong');title.textContent=q.quote_number+' — '+q.title+' (v'+q.active_version+')';
@@ -89,35 +89,38 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
       }catch(err){if(epoch===quoteEpoch()&&org===currentOrg&&(!veh||detailVehicleId===veh))onRefresh(err.message||'Yeni sürüm oluşturulamadı.');}
       finally{if(seq===quoteSubmitSeq)quoteSubmitting=false;}
     };
-    acts.append(pdfBtn,jpgBtn,cloneBtn,editBtn);
-    if(q.status==='draft'){
-      const approveBtn=document.createElement('button');approveBtn.type='button';approveBtn.className='da-btn da-btn-sm da-btn-primary';approveBtn.textContent='Onayla';
-      approveBtn.onclick=async()=>{
-        if(!currentOrg||quoteSubmitting)return;
-        const org=currentOrg,veh=detailVehicleId,epoch=quoteEpoch(),seq=++quoteSubmitSeq;quoteSubmitting=true;
-        try{
-          await api('/organization/quotes?organization='+encodeURIComponent(org)+'&quote_id='+encodeURIComponent(q.id),{method:'PATCH',body:JSON.stringify({action:'approve'})});
-          if(epoch!==quoteEpoch()||org!==currentOrg||seq!==quoteSubmitSeq||(veh&&detailVehicleId!==veh))return;
-          onRefresh('Teklif gönderim öncesi onaylandı.');
-        }catch(err){if(epoch===quoteEpoch()&&org===currentOrg&&(!veh||detailVehicleId===veh))onRefresh(err.message||'Onay başarısız.');}
-        finally{if(seq===quoteSubmitSeq)quoteSubmitting=false;}
-      };
-      acts.append(approveBtn);
-    }
-    if(q.status==='approved'||q.status==='sent'){
-      const sendBtn=document.createElement('button');sendBtn.type='button';sendBtn.className='da-btn da-btn-sm';sendBtn.textContent='Gönderildi İşaretle';
-      sendBtn.onclick=async()=>{
-        if(!currentOrg||quoteSubmitting)return;
-        const org=currentOrg,veh=detailVehicleId,epoch=quoteEpoch(),seq=++quoteSubmitSeq;quoteSubmitting=true;
-        const recipient=(q.recipient_name&&q.recipient_name.trim())?q.recipient_name.trim():'Kurumsal Müşteri';
-        try{
-          await api('/organization/quotes?organization='+encodeURIComponent(org)+'&quote_id='+encodeURIComponent(q.id),{method:'PATCH',body:JSON.stringify({action:'record_send',recipient_name:recipient,recipient_channel:'manual'})});
-          if(epoch!==quoteEpoch()||org!==currentOrg||seq!==quoteSubmitSeq||(veh&&detailVehicleId!==veh))return;
-          onRefresh('Gönderim kaydı işlendi.');
-        }catch(err){if(epoch===quoteEpoch()&&org===currentOrg&&(!veh||detailVehicleId===veh))onRefresh(err.message||'Gönderim kaydı başarısız.');}
-        finally{if(seq===quoteSubmitSeq)quoteSubmitting=false;}
-      };
-      acts.append(sendBtn);
+    acts.append(pdfBtn,jpgBtn);
+    if(!readOnly){
+      acts.append(cloneBtn,editBtn);
+      if(q.status==='draft'){
+        const approveBtn=document.createElement('button');approveBtn.type='button';approveBtn.className='da-btn da-btn-sm da-btn-primary';approveBtn.textContent='Onayla';
+        approveBtn.onclick=async()=>{
+          if(!currentOrg||quoteSubmitting)return;
+          const org=currentOrg,veh=detailVehicleId,epoch=quoteEpoch(),seq=++quoteSubmitSeq;quoteSubmitting=true;
+          try{
+            await api('/organization/quotes?organization='+encodeURIComponent(org)+'&quote_id='+encodeURIComponent(q.id),{method:'PATCH',body:JSON.stringify({action:'approve'})});
+            if(epoch!==quoteEpoch()||org!==currentOrg||seq!==quoteSubmitSeq||(veh&&detailVehicleId!==veh))return;
+            onRefresh('Teklif gönderim öncesi onaylandı.');
+          }catch(err){if(epoch===quoteEpoch()&&org===currentOrg&&(!veh||detailVehicleId===veh))onRefresh(err.message||'Onay başarısız.');}
+          finally{if(seq===quoteSubmitSeq)quoteSubmitting=false;}
+        };
+        acts.append(approveBtn);
+      }
+      if(q.status==='approved'||q.status==='sent'){
+        const sendBtn=document.createElement('button');sendBtn.type='button';sendBtn.className='da-btn da-btn-sm';sendBtn.textContent='Gönderildi İşaretle';
+        sendBtn.onclick=async()=>{
+          if(!currentOrg||quoteSubmitting)return;
+          const org=currentOrg,veh=detailVehicleId,epoch=quoteEpoch(),seq=++quoteSubmitSeq;quoteSubmitting=true;
+          const recipient=(q.recipient_name&&q.recipient_name.trim())?q.recipient_name.trim():'Kurumsal Müşteri';
+          try{
+            await api('/organization/quotes?organization='+encodeURIComponent(org)+'&quote_id='+encodeURIComponent(q.id),{method:'PATCH',body:JSON.stringify({action:'record_send',recipient_name:recipient,recipient_channel:'manual'})});
+            if(epoch!==quoteEpoch()||org!==currentOrg||seq!==quoteSubmitSeq||(veh&&detailVehicleId!==veh))return;
+            onRefresh('Gönderim kaydı işlendi.');
+          }catch(err){if(epoch===quoteEpoch()&&org===currentOrg&&(!veh||detailVehicleId===veh))onRefresh(err.message||'Gönderim kaydı başarısız.');}
+          finally{if(seq===quoteSubmitSeq)quoteSubmitting=false;}
+        };
+        acts.append(sendBtn);
+      }
     }
     li.append(meta,acts);
     container.append(li);
@@ -148,9 +151,13 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
         if(sf.elements.watermark_text)sf.elements.watermark_text.value=s.watermark_text||'TASLAK';
         setQuoteFormState('company-quote-settings-form',role==='owner'||role==='admin');
       }
+      const refreshAll=(msg)=>{
+        void loadCompanyQuotes(orgId,quoteOrgReq(),role,msg);
+        if(detailVehicleId)void loadVehicleQuotes(detailVehicleId);
+      };
       if(list){
         list.replaceChildren();
-        for(const q of (data.quotes||[]))renderQuoteRow(q,list,(msg)=>void loadCompanyQuotes(orgId,quoteOrgReq(),role,msg));
+        for(const q of (data.quotes||[]))renderQuoteRow(q,list,refreshAll,false);
         if(data.has_more){
           const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='da-btn da-btn-sm';
           moreBtn.textContent='Tümünü Göster ('+(data.total||0)+')';
@@ -159,7 +166,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
             while(nextOff<(data.total||0)){
               const page=await api('/organization/quotes?organization='+encodeURIComponent(orgId)+'&limit=100&offset='+nextOff);
               if(epoch!==quoteEpoch()||req!==quoteReq||orgReq!==quoteOrgReq()||orgId!==currentOrg)return;
-              for(const q of (page.quotes||[]))renderQuoteRow(q,list,(msg)=>void loadCompanyQuotes(orgId,quoteOrgReq(),role,msg));
+              for(const q of (page.quotes||[]))renderQuoteRow(q,list,refreshAll,false);
               nextOff+=(page.quotes||[]).length;
               if(!page.has_more||!(page.quotes||[]).length)break;
             }
@@ -193,9 +200,14 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
       if(epoch!==quoteEpoch()||req!==vehicleQuotesReq||orgReq!==quoteOrgReq()||org!==currentOrg||detailVehicleId!==vehicleId)return;
       vehicleQuotesLoadedId=vehicleId;
       populateQuoteSelect('company-vehicle-quote-contact-select',(contactsRes.contacts||[]).filter(c=>c.status==='active'),'Rehber kişisi seçilmedi',c=>c.display_name);
+      const ro=Boolean(typeof detailVehicleArchived!=='undefined'&&detailVehicleArchived);
+      const refreshVeh=(msg)=>{
+        void loadVehicleQuotes(vehicleId,msg);
+        if(quotesLoadedOrg===org)void loadCompanyQuotes(org,quoteOrgReq(),quoteOrgRole);
+      };
       if(list){
         list.replaceChildren();
-        for(const q of (data.quotes||[]))renderQuoteRow(q,list,(msg)=>void loadVehicleQuotes(vehicleId,msg));
+        for(const q of (data.quotes||[]))renderQuoteRow(q,list,refreshVeh,ro);
         if(data.has_more){
           const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='da-btn da-btn-sm';
           moreBtn.textContent='Tümünü Göster ('+(data.total||0)+')';
@@ -204,7 +216,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
             while(nextOff<(data.total||0)){
               const page=await api('/organization/quotes?organization='+encodeURIComponent(org)+'&vehicle_id='+encodeURIComponent(vehicleId)+'&limit=100&offset='+nextOff);
               if(epoch!==quoteEpoch()||req!==vehicleQuotesReq||orgReq!==quoteOrgReq()||org!==currentOrg||detailVehicleId!==vehicleId)return;
-              for(const q of (page.quotes||[]))renderQuoteRow(q,list,(msg)=>void loadVehicleQuotes(vehicleId,msg));
+              for(const q of (page.quotes||[]))renderQuoteRow(q,list,refreshVeh,ro);
               nextOff+=(page.quotes||[]).length;
               if(!page.has_more||!(page.quotes||[]).length)break;
             }
@@ -253,7 +265,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
       const st=el('company-quotes-status');
       if(!contactId&&!vehId){if(st)st.textContent='En az bir rehber kişisi veya araç seçilmelidir.';return;}
       const selOpt=f.elements.recipient_contact_id?.selectedOptions?.[0];
-      const recipientName=contactId&&selOpt?selOpt.textContent:null;
+      const recipientName=contactId&&selOpt?String(selOpt.textContent||'').trim().slice(0,120)||null:null;
       quoteSubmitting=true;
       if(st)st.textContent='Teklif oluşturuluyor…';
       try{

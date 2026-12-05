@@ -64,6 +64,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     el('company-vehicles-search').value='';
     el('company-vehicles-status').textContent='';
     el('company-vehicles-list').replaceChildren();
+    const archToggle=el('company-vehicles-show-archived');if(archToggle)archToggle.checked=false;
     closeVehicleDetail();
     closeVehicleForm();
   }
@@ -156,7 +157,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         }
         list.append(li);
       }
-      if(active.length>0){
+      if(!detailVehicleArchived&&active.length>0){
         contactsLoadedVehicleId=vehicleId;
         setDetailFormState('company-vehicle-contact-link-form',true);
       }else{
@@ -287,7 +288,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
         }
         list.append(li);
       }
-      if(avail.length>0){
+      if(!detailVehicleArchived&&avail.length>0){
         ordersLoadedVehicleId=vehicleId;
         setDetailFormState('company-vehicle-order-assign-form',true);
       }else{

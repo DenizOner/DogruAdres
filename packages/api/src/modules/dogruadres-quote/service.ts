@@ -602,7 +602,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!existing) throw new Error("QUOTE_NOT_FOUND")
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "update")
-    if (parsed.status === "sent" && existing.status === "draft") {
+    if (parsed.status === "sent" && existing.status !== "approved" && existing.status !== "sent") {
       throw new Error("QUOTE_APPROVAL_REQUIRED")
     }
     if (parsed.status === "approved") {
@@ -627,7 +627,21 @@ export default class QuoteModuleService extends QuoteBaseService {
       )
       return updatedApproved
     }
-    const updated = await this.updateQuotes({ id: existing.id, status: parsed.status }, sharedContext)
+    const updated = await this.updateQuotes(
+      {
+        id: existing.id,
+        status: parsed.status,
+        ...(parsed.status === "draft"
+          ? {
+              approved_by_person_id: null,
+              approved_at: null,
+              sent_at: null,
+              sent_by_person_id: null,
+            }
+          : {}),
+      },
+      sharedContext
+    )
     await this.emitAudit_(organizationId, actor, "quote.status_changed", "quote", existing.id, ["status"], sharedContext)
     return updated
   }

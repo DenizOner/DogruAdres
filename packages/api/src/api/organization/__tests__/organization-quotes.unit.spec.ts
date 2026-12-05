@@ -412,6 +412,31 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(updatedVersionPayload.status).toBe("draft")
     expect(updatedVersionPayload.approved_by_person_id).toBeNull()
     expect(updatedVersionPayload.active_version).toBe(2)
+
+    // transitionStatus enforces pre-send approval on non-draft states too, and clears approval when resetting to draft
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_rej", vehicle_id: "daveh_01", status: "rejected", deleted_at: null }]
+    await expect(
+      svc.transitionStatus(
+        "daorg_01",
+        "daqt_rej",
+        { status: "sent" },
+        async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any
+      )
+    ).rejects.toThrow("QUOTE_APPROVAL_REQUIRED")
+
+    let draftResetPayload: any = null
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_app", vehicle_id: "daveh_01", status: "approved", deleted_at: null }]
+    ;(svc as any).updateQuotes = async (d: any) => { draftResetPayload = d; return d }
+    await svc.transitionStatus(
+      "daorg_01",
+      "daqt_app",
+      { status: "draft" },
+      async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+      { transactionManager: { execute: async () => [] } } as any
+    )
+    expect(draftResetPayload.approved_by_person_id).toBeNull()
+    expect(draftResetPayload.sent_at).toBeNull()
   })
 
   test("POST, PATCH, DELETE /organization/quotes fail closed on invalid CSRF without invoking QuoteModuleService", async () => {
