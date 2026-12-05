@@ -1,9 +1,11 @@
 import { test } from 'node:test'
+import { createHash } from 'node:crypto'
+import { taskSnapshot, checkTask, reportVersion, readIntegratedTarget } from './task-completion-gate.mjs'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext } from './review-gate.mjs'
+import { client, evaluate, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
@@ -302,3 +304,291 @@ test('trusted CI classification and validation precede PR-authored review code',
     previous = index
   }
 })
+
+// Proactive preflight tests use the existing gate predicates and exact feedback inventory.
+const assessmentFor = (s, statuses = {}, mode = 'normal') => {
+  const { pr, head, base, feedbackVersion, items } = feedbackInventory(s)
+  return { pr, head, base, feedbackVersion, mode, dispositions: items.map(x => ({
+    key: x.key, version: x.version, status: x.adverse ? 'fixed' : 'informational',
+    evidence: 'Fixture: reviewed source and applicable regression proof', ...statuses[x.key]
+  })) }
+}
+const stagePass = (s, stage, a = assessmentFor(s)) => assert.deepEqual(evaluateStage(s, stage, a).failures, [])
+const stageBlocked = (s, stage, a = assessmentFor(s)) => assert.ok(evaluateStage(s, stage, a).failures.length > 0, stage)
+
+test('draft pre-review does not require downstream independent PASS or Codex', () => {
+  const s = { ...snapshot(), draft: true, comments: [] }
+  stagePass(s, 'pre-review')
+  stageBlocked(s, 'pre-ready')
+  stageBlocked(s, 'pre-ci')
+  stageBlocked(s, 'check')
+  s.comments.push(review())
+  stagePass(s, 'pre-ready')
+  stageBlocked(s, 'pre-ci')
+})
+
+test('normal pre-review blocks open threads and changes requests; correction-only reconciliation is restricted', () => {
+  const s = { ...snapshot(), draft: true, comments: [],
+    threads: [{ id: 'thread1', isResolved: false }],
+    reviews: [{ id: 'request1', state: 'CHANGES_REQUESTED' }, { state: 'CHANGES_REQUESTED' }] }
+  stageBlocked(s, 'pre-review')
+  const dispositions = Object.fromEntries(feedbackInventory(s).items.map(x => [x.key, { status: 'awaiting-independent-confirmation' }]))
+  const a = assessmentFor(s, dispositions, 'reconcile')
+  stagePass(s, 'pre-review', a)
+  assert.equal(evaluateStage(s, 'pre-review', a).mode, 'reconcile')
+  for (const stage of ['pre-ready', 'pre-ci', 'check']) stageBlocked(s, stage, a)
+  stageBlocked(s, 'pre-review', assessmentFor(s, { ...dispositions, 'thread:thread1': { status: 'open' } }, 'reconcile'))
+  stageBlocked(s, 'pre-review', assessmentFor(s, { ...dispositions, 'opinion:aggregate': { evidence: '' } }, 'reconcile'))
+  const unknown = { ...s, reviews: [{ id: 'unknown', state: 'PENDING' }] }
+  stageBlocked(unknown, 'pre-review', assessmentFor(unknown, {
+    'thread:thread1': { status: 'awaiting-independent-confirmation' },
+    'opinion:unknown': { status: 'awaiting-independent-confirmation' }
+  }, 'reconcile'))
+  stageBlocked({ ...s, mergeable: 'CONFLICTING' }, 'pre-review',
+    assessmentFor({ ...s, mergeable: 'CONFLICTING' }, dispositions, 'reconcile'))
+})
+
+test('every feedback surface including ordinary and untrusted comments requires an exact disposition', () => {
+  const s = { ...snapshot(), draft: true,
+    comments: [comment('Ordinary finding', 4), { ...comment('External report', 5), author_association: 'NONE' }],
+    inline: [comment('Inline finding', 6)], submitted: [{ ...comment('Review body finding', 7), state: 'COMMENTED' }],
+    threads: [{ id: 'closed', isResolved: true }], reviews: [{ id: 'approval', state: 'APPROVED' }] }
+  const a = assessmentFor(s)
+  assert.equal(a.dispositions.length, 6)
+  stagePass(s, 'pre-review', a)
+  for (let i = 0; i < a.dispositions.length; i++) {
+    stageBlocked(s, 'pre-review', { ...a, dispositions: a.dispositions.filter((_, j) => j !== i) })
+  }
+  stageBlocked(s, 'pre-review', { ...a, dispositions: [...a.dispositions.slice(1), a.dispositions[1]] })
+  stageBlocked(s, 'pre-review', assessmentFor(s, { 'conversation:4': { status: 'open' } }))
+  stageBlocked(s, 'pre-review', assessmentFor(s, { 'conversation:4': { status: 'tracked-out-of-scope' } }))
+  stagePass(s, 'pre-review', assessmentFor(s, { 'conversation:4': { status: 'tracked-out-of-scope', issue: 12, owner: 'owner' } }))
+})
+
+test('new, edited, deleted or reopened feedback, source drift and PR identity invalidate the assessment', () => {
+  const s = { ...snapshot(), draft: true, threads: [{ id: 'closed', isResolved: true }] }
+  const a = assessmentFor(s)
+  for (const change of [
+    t => t.comments.push(comment('New defect', 10, late)),
+    t => { t.comments[0].body += '\nNew concern' },
+    t => t.comments.pop(),
+    t => t.inline.push(comment('New inline', 11)),
+    t => t.submitted.push({ ...comment('New review', 12), state: 'COMMENTED' }),
+    t => { t.threads[0].isResolved = false },
+    t => t.reviews.push({ state: 'CHANGES_REQUESTED' }),
+    t => t.reactions.push({ id: 13, content: 'eyes', created_at: late }),
+    t => t.timeline.push({ event: 'reopened', created_at: late }),
+    t => { t.head = 'c'.repeat(40) },
+    t => { t.base = 'c'.repeat(40); t.main = t.base },
+    t => { t.main = 'c'.repeat(40) },
+    t => { t.pr = 2 },
+    t => { t.body += '\nScope changed' }
+  ]) {
+    const t = structuredClone(s)
+    change(t)
+    stageBlocked(t, 'pre-review', a)
+  }
+  const t = structuredClone(s); t.ci.runs[0].updated = late
+  assert.equal(feedbackInventory(t).feedbackVersion, a.feedbackVersion)
+  stagePass(t, 'pre-review', a)
+})
+
+test('explicit adverse reports and unresolved Codex metadata cannot be classified informational', () => {
+  const s = { ...snapshot(), draft: true, comments: [
+    review({ verdict: 'CHANGES REQUIRED', findings: 'Known defect' }),
+    codex({ has_any_findings: true, has_unresolved_findings: true })
+  ] }
+  for (const key of ['conversation:1', 'conversation:2']) {
+    stageBlocked(s, 'pre-review', assessmentFor(s, { [key]: { status: 'informational' } }))
+  }
+  stagePass(s, 'pre-review')
+  stageBlocked(s, 'pre-ready')
+})
+
+test('final preflight preserves every original readiness condition and requires a normal current assessment', () => {
+  const s = good()
+  for (const stage of ['pre-ci', 'check']) {
+    stagePass(s, stage)
+    stageBlocked(s, stage, {})
+    stageBlocked(s, stage, null)
+    stageBlocked(s, stage, assessmentFor(s, {}, 'reconcile'))
+    const t = { ...s, threads: [{ id: 'open', isResolved: false }] }
+    stageBlocked(t, stage)
+  }
+  const t = { ...s, body: 'Scope' }
+  stagePass(t, 'pre-ci')
+  stageBlocked(t, 'check')
+  for (const patch of [
+    { draft: true }, { mergeable: 'UNKNOWN' }, { main: 'c'.repeat(40) },
+    { behind: 1 }, { state: 'CLOSED' }, { comments: [review()] },
+    { comments: [codex()] }, { reviews: [{ state: 'CHANGES_REQUESTED' }] }
+  ]) {
+    stageBlocked({ ...s, ...patch }, 'pre-ci')
+    stageBlocked({ ...s, ...patch }, 'check')
+  }
+})
+
+test('feedback inventory fails closed for ambiguous or incomplete metadata', () => {
+  for (const patch of [
+    { inline: null }, { threads: [{ id: 'x' }] },
+    { reviews: [{ state: 'APPROVED' }] },
+    { comments: [comment('duplicate', 7), comment('duplicate', 7)] },
+    { comments: [{ id: 5, body: 'missing timestamp' }] },
+    { submitted: [{ id: 4, body: 'missing timestamp' }] }
+  ]) assert.throws(() => feedbackInventory({ ...snapshot(), ...patch }))
+})
+
+// Parent-task completion remains separate from per-PR gates and uses the same CI test entry point.
+function taskFixture() {
+  const bytes = new Map([['/private/request','Original assignment'],['/private/amendment','Owner approved amendment'],
+    ['/private/issue','Canonical issue'],['/private/artifact','Actual analysis artifact']])
+  const digestFile = file => createHash('sha256').update(bytes.get(file)).digest('hex')
+  const src = (id,kind,file) => ({id,kind,file,reference:id,revision:'v1',sha256:digestFile(file)})
+  const scope = {schema:'TASK-SCOPE-v1',task:'parent-1',outcome:'Integrated outcome',ref:'refs/heads/main',
+    writers:['author-1','worker-2'],
+    sources:[src('S1','assignment','/private/request'),src('S2','amendment','/private/amendment'),src('S3','issue','/private/issue')],
+    requirements:[
+      {id:'R1',description:'Whole journey',sources:['S1','S3'],disposition:'required',
+        criteria:[{id:'C1',description:'Real execution',proof:'executed'},{id:'C2',description:'Independent journey',proof:'independent-executed'}]},
+      {id:'R2',description:'Authorized exclusion',sources:['S1','S2'],disposition:'excluded',criteria:[],
+        exclusion:{source:'S2',reason:'Owner explicitly excluded this requirement'}}
+    ],
+    deliveries:[{id:'D1',description:'Slice 1 acceptance'},{id:'D2',description:'Slice 2 and combined acceptance'}],
+    artifacts:[{id:'A1',file:'/private/artifact',sha256:digestFile('/private/artifact')}],priorReports:[]}
+  let integrated = {repository:'DenizOner/DogruAdres',ref:scope.ref,head,tree:base}
+  const options = {read:file=>{if(!bytes.has(file))throw Error('Missing file');return Buffer.from(bytes.get(file))},
+    target:()=>({...integrated})}
+  const make = () => {
+    const identity = taskSnapshot(scope,options)
+    const report = {schema:'TASK-COMPLETION-PROVENANCE-v1',reportId:'audit-1',...identity,
+      reviewer:'independent-3',writers:[...scope.writers],independence:'VERIFIED',readOnly:true,provenance:'Separate actual execution',
+      sources:scope.sources.map(x=>x.id),rows:scope.requirements.map(r=>r.disposition==='excluded'?
+        {id:r.id,sources:r.sources,status:'AUTHORIZED EXCLUSION',authorizationSource:r.exclusion.source,rationale:'Explicit owner decision',criteria:[]}:
+        {id:r.id,sources:r.sources,status:'COMPLETE',implementation:['exact source'],
+          criteria:r.criteria.map(c=>c.disposition==='excluded'?
+            {id:c.id,status:'AUTHORIZED EXCLUSION',authorizationSource:c.exclusion.source,rationale:'Explicit owner decision'}:
+            {id:c.id,status:'VERIFIED',proof:c.proof,evidence:['actual proof']})}),
+      reconciles:scope.priorReports.map(x=>({id:x.id,sha256:x.sha256,evidence:['Verified correction and retention']})),
+      findings:[],verdict:'PASS'}
+    const closure = {...identity,reportVersion:reportVersion(report),learning:{status:'COMPLETE',evidence:['Existing learning checkpoint']},
+      deliveries:scope.deliveries.map(x=>({id:x.id,status:'VERIFIED',evidence:['Exact accepted delivery']}))}
+    return {report,closure}
+  }
+  const savePrior = report => {
+    const file='/private/prior-'+report.reportId
+    bytes.set(file,JSON.stringify(report))
+    scope.priorReports.push({id:report.reportId,file,sha256:digestFile(file)})
+  }
+  return {scope,options,bytes,make,savePrior,digestFile,setTarget:v=>{integrated=v}}
+}
+const taskPass = (f,r=f.make()) => assert.equal(checkTask(f.scope,r.report,r.closure,f.options).result,'TASK COMPLETION METADATA VERIFIED')
+const taskBlock = (f,r=f.make(),pattern) => assert.throws(()=>checkTask(f.scope,r.report,r.closure,f.options),pattern)
+test('task completion validates the complete independent matrix and separate learning/delivery evidence',()=>{
+  const f=taskFixture()
+  taskPass(f)
+  for(const change of [
+    r=>r.report.rows.pop(), r=>r.report.rows[0].criteria.pop(), r=>r.report.rows[0].implementation=[],
+    r=>r.report.rows[0].criteria[0].evidence=[], r=>r.report.rows[0].criteria[1].proof='source',
+    r=>r.report.rows[0].status='PARTIAL', r=>r.report.sources.pop(),
+    r=>r.report.rows.push(r.report.rows[0]), r=>r.report.rows[0].sources=['S1'],
+    r=>r.report.findings.push('Open defect'), r=>r.report.verdict='CHANGES REQUIRED',
+    r=>r.report.verdict='BLOCKED', r=>r.report.rows[1].authorizationSource='S3'
+  ]){
+    const r=f.make();change(r);r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r)
+  }
+})
+test('task completion requires actual writer inventory, separate reviewer and verified read-only provenance',()=>{
+  const f=taskFixture()
+  for(const change of [
+    r=>r.report.reviewer='author-1',r=>r.report.writers=['worker-2'],r=>r.report.writers.push('worker-2'),
+    r=>r.report.independence='UNVERIFIED',r=>r.report.readOnly=false,r=>r.report.provenance='UNKNOWN',
+    r=>r.report.reviewer='UNVERIFIED'
+  ]){
+    const r=f.make();change(r);r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r,/reviewer provenance/)
+  }
+})
+test('new amendments, changed captured bytes, dirty or moved integration and artifacts invalidate task acceptance',()=>{
+  const f=taskFixture(), r=f.make()
+  f.scope.outcome='Updated user-authorized scope';taskBlock(f,r,/Stale/)
+  f.scope.outcome='Integrated outcome';taskPass(f,r)
+  f.bytes.set('/private/request','New original source version');taskBlock(f,r,/Input file changed/)
+  f.bytes.set('/private/request','Original assignment')
+  f.bytes.set('/private/artifact','Changed report');taskBlock(f,r,/Input file changed/)
+  f.bytes.set('/private/artifact','Actual analysis artifact')
+  f.setTarget({...r.report.target,head:'c'.repeat(40)});taskBlock(f,r,/Stale/)
+  f.setTarget({...r.report.target,tree:'d'.repeat(40)});taskBlock(f,r,/Stale/)
+  f.options.target=()=>{throw Error('Git inaccessible')};taskBlock(f,r,/Git inaccessible/)
+})
+test('scope cannot omit assignment, acceptance criteria or explicit exclusion authorization',()=>{
+  for(const change of [
+    s=>s.sources.shift(),s=>s.writers=[],s=>s.requirements=[],s=>s.requirements[0].criteria=[],
+    s=>s.requirements[1].exclusion.source='S3',s=>s.requirements[1].exclusion.reason='',
+    s=>s.requirements[0].criteria[0].proof='mock',
+    s=>s.requirements.push(s.requirements[0]),s=>delete s.priorReports
+  ]){
+    const f=taskFixture();change(f.scope);assert.throws(()=>taskSnapshot(f.scope,f.options))
+  }
+  const f=taskFixture();f.scope.requirements[0].sources.push('S2')
+  f.scope.requirements[0].criteria[1]={id:'C2',description:'Superseded criterion',disposition:'excluded',
+    exclusion:{source:'S2',reason:'Owner supersession'}}
+  taskPass(f)
+  const r=f.make();r.report.rows[0].criteria[1].authorizationSource='S3'
+  r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r,/criterion exclusion/)
+})
+test('prior GAP receipts require exact reconciliation and retention of discovered obligations',()=>{
+  const f=taskFixture(), old=f.make().report
+  old.verdict='CHANGES REQUIRED';old.findings=['Missing journey'];old.rows[0].status='MISSING'
+  old.rows.push({id:'R3',sources:['S1'],status:'MISSING',criteria:[{id:'C3',status:'UNVERIFIED'}]})
+  f.savePrior(old)
+  assert.throws(()=>taskSnapshot(f.scope,f.options),/Prior requirement omitted/)
+  f.scope.requirements.push({id:'R3',description:'Discovered omitted journey',sources:['S1'],disposition:'required',
+    criteria:[{id:'C3',description:'Actual journey',proof:'executed'}]})
+  let r=f.make();r.report.reportId='audit-2';r.closure.reportVersion=reportVersion(r.report);taskPass(f,r)
+  const valid=structuredClone(r)
+  r.report.reconciles=[];r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r,/prior-report/)
+  r=structuredClone(valid);r.report.reconciles[0].sha256='0'.repeat(64);r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r,/reconciliation/)
+  f.scope.requirements[0].criteria.pop();assert.throws(()=>taskSnapshot(f.scope,f.options),/Prior criterion omitted/)
+  f.scope.requirements[0].criteria.push({id:'C2',description:'Independent journey',proof:'independent-executed'})
+  f.bytes.set(f.scope.priorReports[0].file,'Rewritten negative receipt');assert.throws(()=>taskSnapshot(f.scope,f.options),/Input file changed/)
+})
+test('final learning and every slice delivery must refer to the current report and scope',()=>{
+  const f=taskFixture()
+  for(const change of [
+    r=>r.closure.learning.status='PENDING',r=>r.closure.learning.evidence=[],
+    r=>r.closure.deliveries.pop(),r=>r.closure.deliveries[1].status='PENDING',
+    r=>r.closure.deliveries[0].evidence=[],r=>r.closure.reportVersion='0'.repeat(64),
+    r=>r.closure.target.head='c'.repeat(40),r=>r.closure.scopeVersion='0'.repeat(64)
+  ]){const r=f.make();change(r);taskBlock(f,r)}
+})
+test('task gate detects live target drift during validation',()=>{
+  const f=taskFixture(),r=f.make();let reads=0
+  f.options.target=()=>({...r.report.target,head:++reads===1?head:'c'.repeat(40)})
+  taskBlock(f,r,/changed during check/)
+})
+test('integrated Git target adapter is read-only and rejects wrong, dirty, stale or inaccessible checkouts',()=>{
+  const ref='refs/heads/main',origin='https://github.com/DenizOner/DogruAdres.git'
+  function adapter(overrides={}){
+    const calls=[]
+    return {calls,run:args=>{
+      calls.push(args)
+      assert.equal(args[0],'--no-optional-locks')
+      const op=args[1]
+      if(op==='check-ref-format')return ''
+      if(op==='remote')return overrides.origin??origin
+      if(op==='status')return overrides.dirty??''
+      if(op==='rev-parse')return args.at(-1)==='HEAD^{commit}'?head:base
+      if(op==='ls-remote'){
+        if(overrides.offline)throw Error('Git unavailable')
+        return (overrides.remote??head)+'\t'+ref+'\n'
+      }
+      throw Error('Unexpected or mutating command '+op)
+    }}
+  }
+  const f=adapter()
+  assert.deepEqual(readIntegratedTarget(ref,f.run),{repository:'DenizOner/DogruAdres',ref,head,tree:base})
+  assert.deepEqual(f.calls.map(a=>a[1]),['check-ref-format','remote','status','rev-parse','rev-parse','ls-remote'])
+  for(const patch of [{origin:'https://github.com/other/repo'},{dirty:' M AGENTS.md'},{remote:'c'.repeat(40)},{offline:true}])
+    assert.throws(()=>readIntegratedTarget(ref,adapter(patch).run))
+  assert.throws(()=>readIntegratedTarget('main',f.run))
+})
+

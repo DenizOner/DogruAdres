@@ -172,6 +172,117 @@ export function evaluate(s, { requireLearning = true } = {}) {
   }
   return { failures, reports, codex }
 }
+// Bind the Lead's semantic assessment to every observable feedback record, not just resolved threads.
+// Keep this distinct from the final learning fingerprint: CI progress alone is not new feedback.
+export function feedbackInventory(s) {
+  if (!Number.isSafeInteger(s.pr) || s.pr < 1 || !sha(s.head) || !sha(s.base) ||
+      !sha(s.main) || typeof s.draft !== 'boolean' ||
+      ![s.comments, s.inline, s.submitted, s.threads, s.reviews, s.timeline, s.reactions].every(Array.isArray))
+    throw Error('Incomplete PR feedback metadata')
+  const items = []
+  const keys = new Set()
+  function add(kind, id, record, state, adverse = false, active = false) {
+    const key = kind + ':' + id
+    if (keys.has(key)) throw Error('Duplicate feedback identity: ' + key)
+    keys.add(key)
+    items.push({ key, version: digest([kind, record]), state, adverse, active })
+  }
+  function isAdverse(c) {
+    if (c.state === 'CHANGES_REQUESTED') return true
+    if (trusted(c) && reportLike(c)) {
+      const r = parseReview({ ...c, updated_at: timestamp(c) })
+      return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'PASS' ||
+        r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
+        /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
+    }
+    if (bot(c) && marked(c, CODEX)) {
+      const lines = c.body.split('\n').filter(line => line.startsWith('<!-- codex-review-state:v1 '))
+      if (lines.length !== 1 || !lines[0].endsWith(' -->')) return true
+      try {
+        const states = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4))
+        if (!states || typeof states !== 'object' || !states.code_review) return true
+        return [states.code_review, states.security_review].some(x => x?.has_unresolved_findings === true)
+      } catch { return true }
+    }
+    return false
+  }
+  for (const [kind, records] of [['conversation', s.comments], ['inline', s.inline], ['submitted', s.submitted]]) {
+    for (const c of records) {
+      if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
+          !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
+        throw Error('Incomplete ' + kind + ' feedback record')
+      add(kind, c.id, c, c.state ?? 'COMMENT', isAdverse(c))
+    }
+  }
+  for (const t of s.threads) {
+    if (!nonempty(t?.id) || typeof t.isResolved !== 'boolean') throw Error('Incomplete review thread')
+    add('thread', t.id, t, t.isResolved ? 'RESOLVED' : 'UNRESOLVED', !t.isResolved, !t.isResolved)
+  }
+  for (const r of s.reviews) {
+    if (!nonempty(r?.state) || !(nonempty(r.id) || (r.id == null && r.state === 'CHANGES_REQUESTED')))
+      throw Error('Incomplete latest review opinion')
+    const active = !['APPROVED', 'DISMISSED', 'COMMENTED'].includes(r.state)
+    add('opinion', r.id ?? 'aggregate', r, r.state, active, active)
+  }
+  items.sort((a, b) => a.key.localeCompare(b.key))
+  const identity = { pr: s.pr, head: s.head, base: s.base, main: s.main, baseRef: s.baseRef,
+    behind: s.behind, state: s.state, draft: s.draft, mergeable: s.mergeable }
+  const feedbackVersion = digest({ ...identity, body: readSlot(s.body).prefix.trimEnd(),
+    items, timeline: triggerEvents(s), reactions: s.reactions })
+  return { ...identity, feedbackVersion, items }
+}
+
+export function evaluateStage(s, stage, assessment) {
+  if (!['pre-review', 'pre-ready', 'pre-ci', 'check'].includes(stage)) throw Error('Unknown delivery stage')
+  const inventory = feedbackInventory(s)
+  const failures = []
+  const fail = (ok, id) => { if (!ok) failures.push(id) }
+  const a = assessment
+  const mode = a?.mode
+  fail(a?.pr === inventory.pr && a?.head === inventory.head && a?.base === inventory.base &&
+    a?.feedbackVersion === inventory.feedbackVersion, 'PR-FEEDBACK-IDENTITY')
+  fail(mode === 'normal' || (stage === 'pre-review' && mode === 'reconcile'), 'PR-FEEDBACK-MODE')
+  const entries = Array.isArray(a?.dispositions) ? a.dispositions : []
+  const byKey = new Map()
+  for (const entry of entries) {
+    if (!entry || !nonempty(entry.key) || byKey.has(entry.key)) failures.push('PR-FEEDBACK-DUPLICATE-OR-INVALID')
+    else byKey.set(entry.key, entry)
+  }
+  fail(Array.isArray(a?.dispositions) && entries.length === inventory.items.length &&
+    byKey.size === inventory.items.length, 'PR-FEEDBACK-COVERAGE')
+  let awaiting = 0
+  const allowed = ['informational', 'fixed', 'not-a-defect', 'tracked-out-of-scope', 'awaiting-independent-confirmation']
+  const reconciliation = stage === 'pre-review' && mode === 'reconcile'
+  for (const item of inventory.items) {
+    const entry = byKey.get(item.key)
+    const waiting = entry?.status === 'awaiting-independent-confirmation'
+    if (waiting) awaiting++
+    fail(entry?.version === item.version && allowed.includes(entry.status) &&
+      nonempty(entry.evidence) && entry.evidence.length <= 1200 &&
+      (!item.adverse || entry.status !== 'informational') &&
+      (entry.status !== 'tracked-out-of-scope' ||
+        (Number.isSafeInteger(entry.issue) && entry.issue > 0 && nonempty(entry.owner))) &&
+      (!waiting || reconciliation) &&
+      (!item.active || (waiting && reconciliation &&
+        ['UNRESOLVED', 'CHANGES_REQUESTED'].includes(item.state))),
+    'PR-FEEDBACK-OPEN-OR-UNVERIFIED:' + item.key)
+  }
+  if (reconciliation) fail(awaiting > 0, 'PR-FEEDBACK-RECONCILIATION-EMPTY')
+  const required = stage === 'pre-review' ? ['PR-READY-01', 'PR-READY-02', 'PR-READY-05', 'PR-READY-06'] :
+    stage === 'pre-ready' ? ['PR-READY-01', 'PR-READY-02', 'PR-READY-03', 'PR-READY-05', 'PR-READY-06'] : null
+  for (const id of evaluate(s, { requireLearning: stage === 'check' }).failures) {
+    if (required && !required.includes(id)) continue
+    // A reviewer may be required to confirm a correction before a native request/thread can close.
+    // Only the explicit reconciliation mode may pass this step; the exact active records above
+    // must each have correction/challenge evidence. All subsequent delivery gates remain strict.
+    if (reconciliation && ['PR-READY-01', 'PR-READY-02'].includes(id)) continue
+    failures.push(id)
+  }
+  if (stage === 'pre-ready') fail(s.draft === true, 'PR-FEEDBACK-READY-REQUIRES-DRAFT')
+  return { failures, mode: reconciliation ? 'reconcile' : 'normal', pr: inventory.pr,
+    head: inventory.head, base: inventory.base, feedbackVersion: inventory.feedbackVersion }
+}
+
 export function makeRecord(s, input, phase) {
   if (!validInput(input) || !['interim', 'final', 'observation'].includes(phase)) throw Error('Invalid learning input')
   const context = analysisContext(s)
@@ -277,9 +388,13 @@ export function withRecordLock(pr, action, root = tmpdir()) {
   try { return action() } finally { rmdirSync(lock) }
 }
 function main() {
-  const [command, rawPr, phase, file] = process.argv.slice(2), pr = Number(rawPr)
-  if (!['check', 'pre-ci', 'snapshot', 'record'].includes(command) || !Number.isSafeInteger(pr) || pr < 1 ||
-      (command === 'record' && !file)) throw Error('Usage: review-gate.mjs <snapshot|pre-ci|check> <PR> | record <PR> <interim|final|observation> <JSON file>')
+  const [command, rawPr, phase, file, ...extra] = process.argv.slice(2), pr = Number(rawPr)
+  const stages = ['pre-review', 'pre-ready', 'pre-ci', 'check']
+  if (!Number.isSafeInteger(pr) || pr < 1 || extra.length ||
+      !((['snapshot', 'pre-resume'].includes(command) && !phase && !file) ||
+        (stages.includes(command) && phase && !file) ||
+        (command === 'record' && ['interim', 'final', 'observation'].includes(phase) && file)))
+    throw Error('Usage: review-gate.mjs <snapshot|pre-resume> <PR> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | record <PR> <interim|final|observation> <JSON file>')
   const c = client()
   if (command === 'record') {
     console.log('Learning checkpoint: ' + withRecordLock(pr, () => c.record(pr, JSON.parse(readFileSync(file, 'utf8')), phase)))
@@ -290,9 +405,17 @@ function main() {
     console.log(JSON.stringify({ ...analysisContext(s), ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures }))
     return
   }
-  const result = evaluate(s, { requireLearning: command === 'check' })
+  if (command === 'pre-resume') {
+    console.log(JSON.stringify(feedbackInventory(s)))
+    return
+  }
+  const result = evaluateStage(s, command, JSON.parse(readFileSync(phase, 'utf8')))
   if (result.failures.length) throw Error(result.failures.join(', '))
-  console.log((command === 'pre-ci' ? 'Review pre-CI gates' : 'Review record gates') + ' GREEN for ' + s.head + '; independently verify real CI, scope and protections before merge.')
+  const { mode, pr: number, head, base, feedbackVersion } = result
+  console.log(JSON.stringify({ stage: command, result: mode === 'reconcile' ? 'RECONCILIATION ONLY' : 'GREEN',
+    mode, pr: number, head, base, feedbackVersion }))
+  if (mode === 'reconcile') console.log('Independent confirmation only; no ready, final CI or merge authorization.')
+  else console.log('Stage metadata passed; separately verify applicable source, CI, scope and protections.')
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try { main() } catch (error) { console.error('BLOCKED: ' + error.message); process.exitCode = 1 }

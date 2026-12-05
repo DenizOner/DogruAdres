@@ -1,0 +1,100 @@
+---
+name: task-completion-audit
+description: Preserve the original user-assigned task scope and conduct an independent strictly read-only end-to-end GAP audit before a parent task or module is declared complete, including omitted requirements across multiple PRs.
+---
+
+# Independent task completion / GAP audit
+
+Root [AGENTS.md](../../../AGENTS.md) controls policy. This skill owns the task-level procedure; it does not replace [independent-pr-review](../independent-pr-review/SKILL.md), existing PR readiness, real-runtime/browser acceptance, learning or permission gates. Reuse the existing Denetçi Subagent in a distinct read-only context, not a new permanent agent or runner.
+
+## 1. Preserve the parent scope from intake
+
+- Assign a stable parent task identity to the actual user-requested outcome, not a slice/PR. Reuse the canonical task Issue where available; otherwise use the existing private task record. Separate independently assigned user tasks; internal decomposition never shrinks their original scope.
+- Preserve the full initial user command or assigned Issue/Discussion, all applicable amendments, canonical Issue/Discussion content including relevant comments, binding approvals/ADRs, explicit exclusions and acceptance criteria. Keep source identity, revision/timestamp and content hash; follow necessary references and authority/precedence rules. Do not silently resolve conflicts, assume unapproved proposals are requirements, or treat an agent-authored summary as the original. If a required source is inaccessible, preserve the blocker.
+- Maintain the requirement-to-source and acceptance-criterion inventory as the work progresses; give each stable ID, including approved exclusions and superseded requirements. Track slices, PRs, remaining obligations and exact evidence references in the existing record. Preserve original requirements even when no planned slice covers them. New user instructions update the scope with provenance; no unilateral deferral. Carry the complete private source bundle and current scope through context/session handoffs. Never publish private prompts, secrets or exploitable evidence to public GitHub.
+- Keep one private untracked scope manifest plus the actual source/evidence files and genuine review receipts in the existing authorized task workspace outside tracked source. Do not create a parallel persistent archive, extra branch, worktree or CI job. The machine-readable manifest is an index, not a replacement for reading original sources.
+
+## 2. Trigger at the correct boundary
+
+Run the full independent GAP audit when the Lead believes the entire user-assigned task is delivered, before any COMPLETE claim, final success report or canonical task closure. Intermediate PRs, slice checkpoints, context handoffs and progress reports do not trigger a full GAP audit. For high-risk irreversible design boundaries a justified bounded early check is allowed; it is not final acceptance. Preserve all per-PR gates and cross-PR integration planning. A small single-PR task may combine both independent protocols in one separate reviewer execution, producing both distinct verdicts; if merge/integration or scope changes invalidate evidence, reconcile before claiming task completion. Never require parent-task PASS to merge an intermediate PR.
+
+Freeze the actual authorized integrated source: live branch ref, full HEAD and tree, baseline where relevant, all contributing PRs/commits and applicable execution evidence. Multiple separately green PRs are not joint acceptance. For a task requiring delivered functionality, verify the actual integrated result and applicable user journeys; for an explicitly requested analysis or draft-publication task, audit that bounded deliverable without claiming product, merge or deployment acceptance. Bind non-code outputs to their actual artifact hashes; do not force a new commit/PR for research. Missing joint execution or a genuine authorization/environment blocker means BLOCKED for the affected completion claim, not fabricated PASS. Progress and truthful incomplete/BLOCKED final responses remain permitted.
+
+## 3. Independent delegation (English command)
+
+Send the Denetçi Subagent the following instantiated directive. Supply original sources first and hold the Lead's scope matrix, findings and completion claims until the reviewer has independently derived the requirement inventory and traced actual implementation. The Lead cannot author the independent receipt; the reviewer must not have authored/fixed the audited work. Separate execution IDs and actual provenance matter, not different display names or shared GitHub credentials.
+
+> **Independent Task Completion / GAP Audit — STRICT READ-ONLY.** Repository: DenizOner/DogruAdres. Parent task: <identity>. Audit target: <authorized integrated ref, exact full HEAD/tree and baseline where applicable>. You did not author or fix this work. Read the complete original user request and all applicable amendments, referenced Issues, Discussions, decisions, ADRs and authorized exclusions: <versioned original source references and private source bundle access>. Independently derive every mandatory requirement and applicable acceptance criterion, with source provenance, including any not represented in the implementation plan. Trace each requirement against the actual integrated code and deliverables, including unchanged or missing functionality. Verify actual positive/negative user journeys, frontend/backend/API/persistence, authorization/isolation, integration, lifecycle, failure, concurrency, accessibility, regressions and executed test evidence as applicable; do not infer runtime success from source or mocks. Verify joint behavior across the contributing slices/PRs. Only after independently deriving the inventory and source findings, reconcile the Lead's manifest, author claims and exact acceptance evidence. Identify every missing, partial, incorrect, unverified or unauthorized behavior; distinguish absent product functionality from missing proof. Return TASK-COMPLETION-PROVENANCE-v1 with a complete requirement/criterion matrix, source/implementation/test references, actual independence, exact target, all findings and explicit prior-report reconciliation. PASS only with all mandatory requirements individually complete, sufficient applicable proof and no unresolved in-scope findings. Remain strictly read-only; no file/ref/DB mutation, mutating tests, CI triggers, issue closure, thread resolution or merge. Missing sources/proof/separation block PASS. Return the receipt and detailed findings to the Lead; do not publish sensitive evidence.
+
+Use the existing independent PR review skill for the read-only/security/source tracing discipline and authorized Test & Verification Subagent/runner for necessary real tests. The GAP reviewer does not execute mutating tests. Prior independent evidence may be reused only after explicit exact-source applicability/impact analysis; do not narrow the task to the diff.
+
+## 4. Evidence contract and local completion gate
+
+Use the existing task workspace and free local Node/Git; the helper checks observable consistency only. The Lead must refresh all relevant mutable GitHub/source records and amendments before each snapshot/check, compare captured bytes with live source, and keep prior receipts append-only. The helper does not fetch semantic Issue/Discussion content, authenticate reviewer identity, prove authorization or execute tests. Missing access/uncertainty blocks completion. All files below are private temporary task records, not committed project documents.
+
+Scope JSON (`TASK-SCOPE-v1`):
+
+```json
+{
+  "schema": "TASK-SCOPE-v1",
+  "task": "<stable parent ID>",
+  "outcome": "<authorized deliverable and completion boundary>",
+  "writers": ["<actual accountable writing execution IDs>"],
+  "ref": "refs/heads/main",
+  "sources": [{"id":"S1","kind":"assignment","reference":"<original source>","revision":"<version>","file":"<private absolute path>","sha256":"<64 hex>"}],
+  "requirements": [{"id":"R1","description":"<requirement>","sources":["S1"],"disposition":"required","criteria":[{"id":"C1","description":"<acceptance criterion>","proof":"executed"}]}],
+  "deliveries": [{"id":"D1","description":"<applicable PR/integration/acceptance obligation>"}],
+  "artifacts": [],
+  "priorReports": []
+}
+```
+
+Source kinds: assignment, amendment, issue, discussion, decision, adr, acceptance. Include the initial assignment even if it is an Issue/Discussion; separately identify all relevant source records. Each file hash is SHA-256 of actual captured bytes. For explicit exclusion retain the requirement ID and sources, set `disposition: "excluded"`, `criteria: []`, and `exclusion: {source, reason}` pointing to an actual applicable owner authorization (assignment/amendment/decision/ADR). Do not use an implementation issue or an agent decision as exclusion authority. Keep the prior report ID and exact-byte hash in `priorReports: [{id,file,sha256}]` (all prior GAP receipts, including non-PASS and previous PASS); never rewrite or omit one. Non-code/output artifacts use `artifacts: [{id,file,sha256}]`. Use absolute private paths; scope records remain available through review and final check. List every actual applicable delivery obligation, including contributing PR acceptance and integrated runtime evidence where required; an empty list is allowed only when no such obligation exists. Source-only, executed and independent-executed criteria use the proof values `source`, `executed`, `independent-executed`; do not downgrade required evidence.
+
+From the authorized, clean integrated checkout run:
+
+```bash
+node quality/automation/task-completion-gate.mjs snapshot <scope.json>
+```
+
+The snapshot returns `task`, `scopeVersion` (SHA-256 of the parsed scope JSON serialization), and `target: {repository,ref,head,tree}`. The helper checks captured source/artifact/prior-receipt byte hashes and the actual live remote branch against the clean local commit/tree. A detached exact checkout is permitted; no fetch/checkout or mutation by the reviewer. If exact integration is unavailable, report BLOCKED. Use this identity in the independent receipt. After independent discovery, compare the Lead inventory with the reviewer inventory; add omitted obligations, preserve prior IDs, update scope and obtain independently revalidated receipt for the new snapshot. Do not just copy the new version into the old report.
+
+Independent report JSON (`TASK-COMPLETION-PROVENANCE-v1`):
+
+```json
+{
+  "schema":"TASK-COMPLETION-PROVENANCE-v1",
+  "reportId":"<unique actual review execution ID>",
+  "task":"<task>",
+  "scopeVersion":"<snapshot scopeVersion>",
+  "target":{"repository":"DenizOner/DogruAdres","ref":"refs/heads/main","head":"<40 hex>","tree":"<40 hex>"},
+  "reviewer":"<actual separate execution ID>",
+  "writers":["<actual writing execution IDs>"],
+  "independence":"VERIFIED",
+  "readOnly":true,
+  "provenance":"<execution reference and actual separation evidence>",
+  "sources":["S1"],
+  "rows":[{"id":"R1","sources":["S1"],"status":"COMPLETE","implementation":["<exact source lines or artifact evidence>"],"criteria":[{"id":"C1","status":"VERIFIED","proof":"executed","evidence":["<exact target, actual command/run, exit/result and assertions>"]}]}],
+  "reconciles":[],
+  "findings":[],
+  "verdict":"PASS"
+}
+```
+
+Each mandatory requirement has exactly one row with all authoritative source IDs and all criteria. Non-PASS rows use PARTIAL, MISSING, INCORRECT or UNVERIFIED with precise findings/remaining proof; keep criteria IDs even if unverified. Excluded rows use AUTHORIZED EXCLUSION, `authorizationSource`, `rationale` and empty criteria. Include all original sources even those not mapped to a new requirement, explaining material exclusions or supersessions in the detailed report. For each prior report include `reconciles: [{id,sha256,evidence:[...]}]` showing disposition of every old finding and retained valid proof, not merely a new verdict. Old requirements/criteria must not disappear; explicitly authorized exclusion of an obsolete requirement is recorded, not deletion. A superseded individual criterion retains its ID/description with `disposition: "excluded"`, `exclusion: {source, reason}`, no `proof`, and its authorizing source among the parent requirement sources; its report criterion uses `status: "AUTHORIZED EXCLUSION"`, `authorizationSource` and `rationale`. At least one applicable criterion must remain for a required requirement. The report writer identities must exactly match the accountable scope writer inventory. The reviewer supplies the actual separate execution receipt; the Lead may serialize it losslessly but must not invent, edit or self-approve a PASS.
+
+For the exact report version, run `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reportVersion} from './quality/automation/task-completion-gate.mjs'; console.log(reportVersion(JSON.parse(readFileSync(process.argv[1], 'utf8'))))" <report.json>` from the authorized checkout.
+
+After the audit PASS, complete the existing continuous-improvement checkpoint and all applicable delivery/acceptance obligations. Use a private closure JSON with exact snapshot identity, `reportVersion` (SHA-256 of JSON.stringify(parsed report)), `learning: {status:"COMPLETE", evidence:[<existing checkpoint reference>]}`, and `deliveries: [{id,status:"VERIFIED",evidence:[<exact independent PR/CI/integration/other acceptance references>]}]` covering exactly the scope delivery IDs. Never fabricate a completed learning record or omit an applicable delivery obligation. Verify and reconcile live sources, actual independent receipt, latest adverse findings, exact target and evidence applicability immediately before checking:
+
+```bash
+node quality/automation/task-completion-gate.mjs check <scope.json> <report.json> <closure.json>
+```
+
+Only successful `TASK COMPLETION METADATA VERIFIED` plus actual semantic, authorization, independent review, integration, test, learning and other applicable gates permits the completion claim. The helper validates input consistency and live Git identity, not the truth of assertions; it cannot guarantee that an omitted source or undiscovered defect was supplied. No successful output grants merge/deploy authority. If scope, source bytes, receipt, artifacts or integrated revision changes, revalidate affected evidence and obtain a current receipt; never relabel stale results. A new unrelated commit still requires exact-target impact reconciliation; no full redundant audit if unaffected evidence is proven retained.
+
+## 5. Close the loop and report
+
+On CHANGES REQUIRED, the Lead owns remediation of every confirmed in-scope defect/omission and missing mandatory acceptance proof: correct, execute relevant tests, obtain existing PR review/CI and then independent GAP revalidation of the affected requirements and retained prior gains. On BLOCKED, resolve available evidence/authorization blockers without manufacturing PASS; continue other safe authorized work. An out-of-scope finding is handled under the existing fix-or-track policy with a named owner and canonical issue; never reclassify a mandatory requirement to advance. Repeat until all required rows/criteria are verified or a genuine blocker prevents completion. Report concise counts by status, exact task/target, independent verdict, remaining blockers, actual evidence and learning disposition in the existing canonical task record; interim reports must not say the parent task/module is complete. No duplicate historical log in AGENTS.md or skills.
+
+Measure in existing task/learning records: mandatory verified coverage (target 100%); omitted requirements discovered before/after completion; completion claims without independent audit (target zero); repeat full audits without material need (target zero); verified prior gains retained (target 100%). Count only adjudicated findings and distinguish actual product omissions from evidence gaps. Do not weaken a previous requirement or test to improve the metric.
