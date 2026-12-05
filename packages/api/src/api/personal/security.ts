@@ -102,6 +102,8 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/organization/vehicles" && ["GET","POST","PATCH","DELETE"].includes(req.method)) ||
       (path==="/organization/vehicles/contacts" && ["GET","POST","DELETE"].includes(req.method)) ||
       (path==="/organization/vehicles/orders" && ["GET","POST","DELETE"].includes(req.method)) ||
+      (path==="/organization/quotes" && ["GET","POST","PATCH","DELETE"].includes(req.method)) ||
+      (path==="/organization/quotes/export" && req.method==="GET") ||
       (path==="/organization/memberships" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/invitations" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/launcher" && ["GET","POST"].includes(req.method)) ||

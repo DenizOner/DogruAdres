@@ -3,13 +3,15 @@ import type AccessService from "../../modules/dogruadres-access/service"
 import type VehicleService from "../../modules/dogruadres-vehicle/service"
 import type RehberService from "../../modules/dogruadres-rehber/service"
 import type InventoryService from "../../modules/dogruadres-inventory/service"
+import type QuoteService from "../../modules/dogruadres-quote/service"
 import type IndexService from "../../modules/dogruadres-audit-index/service"
 import { DOGRUADRES_ACCESS_MODULE } from "../../modules/dogruadres-access"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../modules/dogruadres-vehicle"
 import { DOGRUADRES_REHBER_MODULE } from "../../modules/dogruadres-rehber"
 import { DOGRUADRES_INVENTORY_MODULE } from "../../modules/dogruadres-inventory"
+import { DOGRUADRES_QUOTE_MODULE } from "../../modules/dogruadres-quote"
 import { DOGRUADRES_AUDIT_INDEX_MODULE } from "../../modules/dogruadres-audit-index"
-import { relayOneFoundationAudit, relayOneVehicleAudit, relayOneRehberAudit, relayOneInventoryAudit } from "./relay"
+import { relayOneFoundationAudit, relayOneVehicleAudit, relayOneRehberAudit, relayOneInventoryAudit, relayOneQuoteAudit } from "./relay"
 
 // Server-side integration only: no public ingestion input, route or scheduler.
 // No compensation deletes canonical evidence/projections or rewinds attempts.
@@ -47,4 +49,13 @@ const relayInventoryStep = createStep("dogruadres-relay-one-inventory-audit", as
 })
 export const relayInventoryAuditWorkflow = createWorkflow("dogruadres-relay-inventory-audit", function () {
   return new WorkflowResponse(relayInventoryStep())
+})
+
+const relayQuoteStep = createStep("dogruadres-relay-one-quote-audit", async (_input: undefined, { container }) => {
+  const source = container.resolve<QuoteService>(DOGRUADRES_QUOTE_MODULE)
+  const index = container.resolve<IndexService>(DOGRUADRES_AUDIT_INDEX_MODULE)
+  return new StepResponse(await relayOneQuoteAudit(source, index))
+})
+export const relayQuoteAuditWorkflow = createWorkflow("dogruadres-relay-quote-audit", function () {
+  return new WorkflowResponse(relayQuoteStep())
 })

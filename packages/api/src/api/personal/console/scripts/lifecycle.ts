@@ -66,7 +66,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   function setText(id,v){const n=el(id);if(n)n.textContent=v;}
   function concealPrivateView(preserveUnopenedClosingLink=false){
     setHidden('workspace',true);clearIdleTimer();
-    clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();setHidden('company-vehicles-panel',true);
+    clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();setHidden('company-vehicles-panel',true);if(typeof clearCompanyQuotes==='function')clearCompanyQuotes();setHidden('company-quotes-panel',true);
     viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;if(typeof clearMfaCodes==='function')clearMfaCodes();timelineCursor=null;timelineOrg='';
     if(typeof clearSmtp==='function')clearSmtp();
     if(typeof clearNameTransfer==='function')clearNameTransfer();

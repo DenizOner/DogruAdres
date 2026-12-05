@@ -236,8 +236,28 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
           <button type="submit" class="da-btn da-btn-sm da-btn-primary">Araca Ata</button>
         </form>
       </div>
-      <div class="da-info-box" style="margin:.75rem 0">
-        <strong>Ekosistem Entegrasyonları:</strong> Teklif bağlantıları bir sonraki dilimde etkinleştirilecektir.
+      <div id="company-vehicle-quotes-section" class="da-card da-card-inset" style="margin:.75rem 0">
+        <h4 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700">Araç Teklifleri (Manuel)</h4>
+        <p id="company-vehicle-quotes-status" role="status" aria-live="polite" class="da-status-text"></p>
+        <ul id="company-vehicle-quotes-list" class="da-list-container" style="margin:.5rem 0"></ul>
+        <form id="company-vehicle-quote-create-form" class="da-form da-form-inline" hidden style="margin-top:.5rem">
+          <label class="da-label">Teklif Başlığı
+            <input name="title" type="text" maxlength="160" required placeholder="Periyodik Bakım Teklifi" class="da-input">
+          </label>
+          <label class="da-label">Kalem Açıklaması
+            <input name="item_description" type="text" maxlength="200" required placeholder="Yağ ve Filtre Seti" class="da-input">
+          </label>
+          <label class="da-label">Adet
+            <input name="quantity" type="number" min="1" value="1" required class="da-input" style="width:5rem">
+          </label>
+          <label class="da-label">Birim Fiyat (TL)
+            <input name="unit_price_tl" type="number" min="0" step="0.01" value="0" required class="da-input" style="width:7rem">
+          </label>
+          <label class="da-label">Alıcı (İsteğe Bağlı)
+            <input name="recipient_name" type="text" maxlength="120" placeholder="Alıcı adı" class="da-input">
+          </label>
+          <button type="submit" class="da-btn da-btn-sm da-btn-primary">Teklif Oluştur</button>
+        </form>
       </div>
       <div class="da-action-row">
         <button type="button" id="company-vehicle-detail-edit" class="da-btn da-btn-sm">Düzenle</button>
@@ -327,6 +347,27 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
       <button type="submit" class="da-btn da-btn-primary da-btn-sm">İç stoğa ekle</button>
     </form>
     <div id="company-inventory-list" class="da-list-container"></div>
+  </section>
+  <section id="company-quotes-panel" class="da-card" hidden aria-labelledby="company-quotes-title">
+    <div class="da-card-header">
+      <h2 id="company-quotes-title" class="da-card-header-title">Teklifler ve Teklif Ayarları (Manuel)</h2>
+    </div>
+    <p class="da-muted-note">Kuruluş genelindeki manuel teklifler, PDF/JPG dışa aktarım ve varsayılan geçerlilik (7 iş günü) / Taslak filigranı ayarları.</p>
+    <p id="company-quote-settings-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <form id="company-quote-settings-form" class="da-form da-form-inline" hidden style="margin-bottom:.75rem">
+      <label class="da-label">Varsayılan Geçerlilik (İş Günü)
+        <input class="da-input" name="default_validity_business_days" type="number" min="1" max="365" value="7" required style="width:6rem">
+      </label>
+      <label class="da-label" style="display:flex;align-items:center;gap:.4rem">
+        <input name="default_draft_watermark" type="checkbox" checked> Taslaklarda kırmızı filigran göster
+      </label>
+      <label class="da-label">Filigran Metni
+        <input class="da-input" name="watermark_text" type="text" maxlength="24" value="TASLAK" required style="width:8rem">
+      </label>
+      <button type="submit" class="da-btn da-btn-sm da-btn-primary">Ayarları Kaydet</button>
+    </form>
+    <p id="company-quotes-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <ul id="company-quotes-list" class="da-launcher-list" aria-live="polite"></ul>
   </section>
 `;
 export const htmlOrganizationsLaunchers: string =

@@ -1,5 +1,5 @@
 import type { OutboxClaim, DeliveryErrorCode } from "../../modules/dogruadres-access/audit-delivery-policy"
-import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
+import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, projectQuoteAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
 
 // Narrow module ports intentionally have NO Context/EntityManager parameter.
 export interface FoundationAuditRelaySource {
@@ -49,6 +49,18 @@ export interface InventoryAuditRelaySource {
 export interface InventoryAuditRelayIndex {
   inspectInventoryAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
   indexInventoryAuditEvent(event: unknown): Promise<unknown>
+}
+
+export interface QuoteAuditRelaySource {
+  claimQuoteAuditOutbox(): Promise<OutboxClaim | null>
+  readClaimedQuoteAudit(claim: OutboxClaim): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }>
+  acknowledgeQuoteAudit(claim: OutboxClaim): Promise<boolean>
+  deferQuoteAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+  quarantineQuoteAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+}
+export interface QuoteAuditRelayIndex {
+  inspectQuoteAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
+  indexQuoteAuditEvent(event: unknown): Promise<unknown>
 }
 
 type GenericAuditRelaySource = {
@@ -180,5 +192,22 @@ export async function relayOneInventoryAudit(source: InventoryAuditRelaySource, 
       indexFoundationAuditEvent: (event) => index.indexInventoryAuditEvent(event),
     },
     projectInventoryAuditEvent
+  )
+}
+
+export async function relayOneQuoteAudit(source: QuoteAuditRelaySource, index: QuoteAuditRelayIndex): Promise<RelayOutcome> {
+  return relayOneAudit(
+    {
+      claim: () => source.claimQuoteAuditOutbox(),
+      readClaimed: (c) => source.readClaimedQuoteAudit(c),
+      acknowledge: (c) => source.acknowledgeQuoteAudit(c),
+      defer: (c, code) => source.deferQuoteAudit(c, code),
+      quarantine: (c, code) => source.quarantineQuoteAudit(c, code),
+    },
+    {
+      inspectFoundationAuditEvent: (event) => index.inspectQuoteAuditEvent(event),
+      indexFoundationAuditEvent: (event) => index.indexQuoteAuditEvent(event),
+    },
+    projectQuoteAuditEvent
   )
 }

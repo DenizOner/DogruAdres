@@ -45,6 +45,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       const f=el(fid);if(f&&typeof f.reset==='function')f.reset();
       setDetailFormState(fid,false);
     }
+    if(typeof clearVehicleQuotes==='function')clearVehicleQuotes();
   }
   function closeVehicleForm(){
     ++vehicleFormSeq;
@@ -95,6 +96,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
     delBtn.onclick=()=>void archiveCompanyVehicle(v);
     if(typeof loadVehicleContacts==='function')void loadVehicleContacts(v.id);
     if(typeof loadVehicleOrders==='function')void loadVehicleOrders(v.id);
+    if(typeof loadVehicleQuotes==='function')void loadVehicleQuotes(v.id);
   }
   async function loadVehicleContacts(vehicleId,preservedStatus){
     const org=currentOrg,epoch=(typeof viewEpoch!=='undefined'?viewEpoch:0),orgReq=(typeof organizationRequest!=='undefined'?organizationRequest:0);
