@@ -52,7 +52,77 @@ export function readIntegratedTarget(ref, run = args => execFileSync('git', args
   return { repository: REPO, ref, head, tree }
 }
 
-export function taskSnapshot(scope, { read = readFileSync, target = readIntegratedTarget } = {}) {
+// The anchor must be obtained independently from the existing canonical task record.
+// A hash supplied by the same writer is not an immutable or authenticated history.
+function readHistory(scope, history, read) {
+  const bytes = checkedFile({ ...history, id: 'task history' }, read)
+  const h = JSON.parse(bytes)
+  need(h?.schema === 'TASK-HISTORY-v1' && h.task === scope.task, 'Wrong task history')
+  const scopes = index(h.scopes,'historical scope')
+  need(scopes.size > 0, 'Missing initial scope history')
+  const reports = index(h.reports,'historical report')
+  const prior = index(scope.priorReports,'prior report')
+  need(setEqual([...reports.keys()],[...prior.keys()]), 'Prior report inventory differs from anchored history')
+  for (const p of prior.values()) {
+    need(p.sha256 === reports.get(p.id).sha256, 'Prior report version differs from anchored history: ' + p.id)
+    checkedFile(reports.get(p.id),read)
+  }
+  const versions = new Set()
+  const currentSources = index(scope.sources,'current source')
+  const currentRequirements = index(scope.requirements,'current requirement')
+  const currentDeliveries = index(scope.deliveries,'current delivery')
+  const authorityAdded = (a, old, now) => text(a?.reason) && now.sources.includes(a.source) &&
+    !old.sources.includes(a.source) && authorizationKinds.includes(currentSources.get(a.source)?.kind)
+  const newAuthority = (old,now) => now.sources.some(id =>
+    !old.sources.includes(id) && authorizationKinds.includes(currentSources.get(id)?.kind))
+  let latest
+  for (const entry of scopes.values()) {
+    const old = JSON.parse(checkedFile(entry,read))
+    const v = version(old)
+    need(old?.schema === 'TASK-SCOPE-v1' && old.task === scope.task, 'Invalid historical scope')
+    versions.add(v); latest = v
+    for (const src of index(old.sources,'historical source').values()) {
+      const cur = currentSources.get(src.id)
+      need(cur && ['kind','reference','revision','sha256'].every(k => cur[k] === src[k]),
+        'Historical source omitted or overwritten: ' + src.id)
+    }
+    need(evidence(old.writers) && old.writers.every(w => scope.writers.includes(w)), 'Historical writer omitted')
+    for (const d of index(old.deliveries,'historical delivery').values())
+      need(currentDeliveries.get(d.id)?.description === d.description, 'Historical delivery omitted or redefined: ' + d.id)
+    for (const p of index(old.priorReports,'historical prior report').values())
+      need(prior.get(p.id)?.sha256 === p.sha256, 'Historical prior report omitted or rewritten: ' + p.id)
+    for (const r of index(old.requirements,'historical requirement').values()) {
+      const cur = currentRequirements.get(r.id)
+      need(cur && cur.description === r.description && r.sources.every(id => cur.sources.includes(id)),
+        'Historical requirement omitted or redefined: ' + r.id)
+      if (r.disposition === 'required' && cur.disposition === 'excluded') {
+        need(authorityAdded(cur.exclusion,r,cur), 'Requirement exclusion lacks additional authority: ' + r.id)
+        continue
+      }
+      if (r.disposition === 'excluded' && cur.disposition === 'required')
+        need(newAuthority(r,cur), 'Requirement reactivation lacks additional authority: ' + r.id)
+      const criteria = index(cur.criteria,'current criterion')
+      for (const c of index(r.criteria,'historical criterion').values()) {
+        const now = criteria.get(c.id)
+        need(now && now.description === c.description, 'Historical criterion omitted or redefined: ' + r.id + '/' + c.id)
+        if (c.disposition !== 'excluded' && now.disposition === 'excluded')
+          need(authorityAdded(now.exclusion,r,cur), 'Criterion exclusion lacks additional authority: ' + r.id + '/' + c.id)
+        else if (c.disposition === 'excluded' && now.disposition !== 'excluded')
+          need(newAuthority(r,cur), 'Criterion reactivation lacks additional authority: ' + r.id + '/' + c.id)
+        else if (c.disposition !== 'excluded')
+          need(now.proof === c.proof, 'Historical criterion proof changed: ' + r.id + '/' + c.id)
+      }
+    }
+  }
+  need(latest === version(scope), 'Current scope is not the latest anchored scope')
+  for (const p of prior.values()) {
+    const old = JSON.parse(checkedFile(p,read))
+    need(versions.has(old.scopeVersion), 'Prior report scope is absent from anchored history: ' + p.id)
+  }
+  return history.sha256
+}
+
+export function taskSnapshot(scope, { read = readFileSync, target = readIntegratedTarget, history } = {}) {
   need(scope?.schema === 'TASK-SCOPE-v1' && text(scope.task) && text(scope.outcome) &&
     text(scope.ref) && scope.ref.startsWith('refs/heads/'), 'Invalid parent task scope')
   need(evidence(scope.writers) && new Set(scope.writers).size === scope.writers.length &&
@@ -110,20 +180,25 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
       need(requirements.has(row.id), 'Prior requirement omitted: ' + row.id)
       const current = requirements.get(row.id)
       if (current.disposition === 'required') {
-        for (const c of index(row.criteria,'prior criterion').values())
-          need(current.criteria.some(x => x.id === c.id), 'Prior criterion omitted: ' + row.id + '/' + c.id)
+        for (const c of index(row.criteria,'prior criterion').values()) {
+          const now = current.criteria.find(x => x.id === c.id)
+          need(now, 'Prior criterion omitted: ' + row.id + '/' + c.id)
+          if (c.status === 'VERIFIED' && proofKinds.includes(c.proof) && now.disposition !== 'excluded')
+            need(now.proof === c.proof, 'Prior verified proof changed: ' + row.id + '/' + c.id)
+        }
       }
     }
   }
+  const historyVersion = readHistory(scope,history,read)
   const integrated = target(scope.ref)
   need(integrated?.repository === REPO && integrated.ref === scope.ref && sha(integrated.head) && sha(integrated.tree), 'Invalid integrated target')
-  return { task:scope.task, scopeVersion:version(scope), target:integrated }
+  return { task:scope.task, scopeVersion:version(scope), historyVersion, target:integrated }
 }
 
 // This validates observable consistency, not semantic coverage, authorization, or genuine independent reasoning.
 export function checkTask(scope, report, closure, options = {}) {
   const current = taskSnapshot(scope,options)
-  const identity = x => x?.task === current.task && x.scopeVersion === current.scopeVersion && equal(x.target,current.target)
+  const identity = x => x?.task === current.task && x.scopeVersion === current.scopeVersion && x.historyVersion === current.historyVersion && equal(x.target,current.target)
   need(report?.schema === FORMAT && text(report.reportId) && identity(report), 'Stale or wrong task audit')
   need(report.verdict === 'PASS' && Array.isArray(report.findings) && report.findings.length === 0, 'Unresolved GAP findings or non-PASS audit')
   need(text(report.reviewer) && setEqual(report.writers,scope.writers) && !report.writers.includes(report.reviewer) &&
@@ -174,30 +249,37 @@ export function checkTask(scope, report, closure, options = {}) {
     need(proof.status === 'VERIFIED' && evidence(proof.evidence), 'Unverified delivery obligation: ' + d.id)
   }
   need(equal(current,taskSnapshot(scope,options)), 'Task evidence changed during check')
-  return { ...current, reportVersion:version(report), result:'TASK COMPLETION METADATA VERIFIED',
-    required: [...requirements.values()].filter(r => r.disposition === 'required').length }
+  const requiredRows = [...requirements.values()].filter(r => r.disposition === 'required')
+  const criteria = requiredRows.flatMap(r => r.criteria)
+  return { ...current, reportId:report.reportId, reportVersion:version(report), closureVersion:version(closure), result:'TASK COMPLETION METADATA VERIFIED',
+    required:requiredRows.length, verified:requiredRows.length, excluded:requirements.size-requiredRows.length,
+    requiredCriteria:criteria.filter(c => c.disposition !== 'excluded').length,
+    verifiedCriteria:criteria.filter(c => c.disposition !== 'excluded').length,
+    excludedCriteria:criteria.filter(c => c.disposition === 'excluded').length,
+    reconciledReports:prior.size, verifiedDeliveries:deliveries.size }
 }
 export const reportVersion = version
 
 function main() {
-  const [command, scopeFile, reportFile, closureFile, ...extra] = process.argv.slice(2)
-  need(scopeFile && !extra.length &&
+  const [command, scopeFile, historyFile, anchor, reportFile, closureFile, ...extra] = process.argv.slice(2)
+  need(scopeFile && historyFile && hash(anchor) && !extra.length &&
     ((command === 'snapshot' && !reportFile && !closureFile) || (command === 'check' && reportFile && closureFile)),
-    'Usage: task-completion-gate.mjs snapshot <scope.json> | check <scope.json> <report.json> <closure.json>')
+    'Usage: task-completion-gate.mjs snapshot <scope.json> <history.json> <independently-verified-history-sha256> | check <scope.json> <history.json> <independently-verified-history-sha256> <report.json> <closure.json>')
+  const options = {history:{file:historyFile,sha256:anchor}}
   const load = f => JSON.parse(readFileSync(f,'utf8'))
   const scope = load(scopeFile)
   if (command === 'snapshot') {
-    const snap = taskSnapshot(scope)
-    need(equal(snap,taskSnapshot(load(scopeFile))), 'Task scope changed during snapshot')
+    const snap = taskSnapshot(scope,options)
+    need(equal(snap,taskSnapshot(load(scopeFile),options)), 'Task scope changed during snapshot')
     console.log(JSON.stringify(snap))
     return
   }
   const report = load(reportFile), closure = load(closureFile)
-  const result = checkTask(scope,report,closure)
+  const result = checkTask(scope,report,closure,options)
   need(equal(scope,load(scopeFile)) && equal(report,load(reportFile)) && equal(closure,load(closureFile)),
     'Task records changed during check')
   console.log(JSON.stringify(result))
-  console.log('Metadata only; independently verify semantic completeness, live source records, actual reviewer separation and all applicable acceptance gates.')
+  console.log('Metadata only; independently verify semantic completeness, live source records, actual reviewer separation, independent history anchor custody and all applicable acceptance gates.')
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try { main() } catch (error) { console.error('BLOCKED: ' + error.message); process.exitCode = 1 }
