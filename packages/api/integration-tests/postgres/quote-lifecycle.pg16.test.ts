@@ -172,13 +172,14 @@ function bindQuoteServiceToTx(tx: Query) {
   svc.createQuoteVersions = async (data: Record<string, any>) => {
     const id = `daqtv_${randomUUID().slice(0, 12)}`
     const rows = await tx.unsafe(
-      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, draft_watermark_enabled, watermark_text, recipient_name, notes, created_by_person_id)
-       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
+      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, status, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, draft_watermark_enabled, watermark_text, recipient_name, notes, created_by_person_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
       [
         id,
         data.organization_id,
         data.quote_id,
         data.version_number,
+        data.status ?? "draft",
         data.title,
         JSON.stringify(data.items_json),
         data.subtotal_kurus,
@@ -294,14 +295,17 @@ async function run() {
       /QUOTE_APPROVAL_REQUIRED/
     )
     await svc.approveQuote(orgId, quoteId, allowOwner, ctx as any)
+    const [v1Approved] = await tx.unsafe(`SELECT status FROM "da_quote_version" WHERE quote_id = $1 AND version_number = 1`, [quoteId])
+    assert.equal(v1Approved.status, "approved")
     await svc.recordSend(orgId, quoteId, { recipient_name: "Mehmet", recipient_channel: "whatsapp" }, allowOwner, ctx as any)
     const [qRow] = await tx.unsafe(`SELECT recipient_contact_id, status, approved_by_person_id, approved_version FROM "da_quote" WHERE id = $1`, [quoteId])
     assert.equal(qRow.status, "sent")
     assert.equal(qRow.recipient_contact_id, "dact_keep_99")
     assert.equal(qRow.approved_by_person_id, personId)
     assert.equal(Number(qRow.approved_version), 1)
-    const [v1Row] = await tx.unsafe(`SELECT recipient_name FROM "da_quote_version" WHERE quote_id = $1 AND version_number = 1`, [quoteId])
+    const [v1Row] = await tx.unsafe(`SELECT recipient_name, status FROM "da_quote_version" WHERE quote_id = $1 AND version_number = 1`, [quoteId])
     assert.equal(v1Row.recipient_name, "Mehmet")
+    assert.equal(v1Row.status, "sent")
 
     await assert.rejects(
       () => svc.updateQuoteVersion(orgId, quoteId, { title: "Stale", expected_version: 99 }, allowOwner, ctx as any),

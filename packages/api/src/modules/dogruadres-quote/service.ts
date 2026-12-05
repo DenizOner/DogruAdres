@@ -583,6 +583,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       },
       sharedContext
     )
+    await this.syncActiveVersion_(organizationId, existing.id, Number(existing.active_version || 1), { status: "approved" }, sharedContext)
     await this.emitAudit_(
       organizationId,
       actor,
