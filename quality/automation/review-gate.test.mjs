@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext } from './review-gate.mjs'
+import { client, evaluate, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
@@ -302,3 +302,137 @@ test('trusted CI classification and validation precede PR-authored review code',
     previous = index
   }
 })
+
+// Proactive preflight tests use the existing gate predicates and exact feedback inventory.
+const assessmentFor = (s, statuses = {}, mode = 'normal') => {
+  const { pr, head, base, feedbackVersion, items } = feedbackInventory(s)
+  return { pr, head, base, feedbackVersion, mode, dispositions: items.map(x => ({
+    key: x.key, version: x.version, status: x.adverse ? 'fixed' : 'informational',
+    evidence: 'Fixture: reviewed source and applicable regression proof', ...statuses[x.key]
+  })) }
+}
+const stagePass = (s, stage, a = assessmentFor(s)) => assert.deepEqual(evaluateStage(s, stage, a).failures, [])
+const stageBlocked = (s, stage, a = assessmentFor(s)) => assert.ok(evaluateStage(s, stage, a).failures.length > 0, stage)
+
+test('draft pre-review does not require downstream independent PASS or Codex', () => {
+  const s = { ...snapshot(), draft: true, comments: [] }
+  stagePass(s, 'pre-review')
+  stageBlocked(s, 'pre-ready')
+  stageBlocked(s, 'pre-ci')
+  stageBlocked(s, 'check')
+  s.comments.push(review())
+  stagePass(s, 'pre-ready')
+  stageBlocked(s, 'pre-ci')
+})
+
+test('normal pre-review blocks open threads and changes requests; correction-only reconciliation is restricted', () => {
+  const s = { ...snapshot(), draft: true, comments: [],
+    threads: [{ id: 'thread1', isResolved: false }],
+    reviews: [{ id: 'request1', state: 'CHANGES_REQUESTED' }, { state: 'CHANGES_REQUESTED' }] }
+  stageBlocked(s, 'pre-review')
+  const dispositions = Object.fromEntries(feedbackInventory(s).items.map(x => [x.key, { status: 'awaiting-independent-confirmation' }]))
+  const a = assessmentFor(s, dispositions, 'reconcile')
+  stagePass(s, 'pre-review', a)
+  assert.equal(evaluateStage(s, 'pre-review', a).mode, 'reconcile')
+  for (const stage of ['pre-ready', 'pre-ci', 'check']) stageBlocked(s, stage, a)
+  stageBlocked(s, 'pre-review', assessmentFor(s, { ...dispositions, 'thread:thread1': { status: 'open' } }, 'reconcile'))
+  stageBlocked(s, 'pre-review', assessmentFor(s, { ...dispositions, 'opinion:aggregate': { evidence: '' } }, 'reconcile'))
+  const unknown = { ...s, reviews: [{ id: 'unknown', state: 'PENDING' }] }
+  stageBlocked(unknown, 'pre-review', assessmentFor(unknown, {
+    'thread:thread1': { status: 'awaiting-independent-confirmation' },
+    'opinion:unknown': { status: 'awaiting-independent-confirmation' }
+  }, 'reconcile'))
+  stageBlocked({ ...s, mergeable: 'CONFLICTING' }, 'pre-review',
+    assessmentFor({ ...s, mergeable: 'CONFLICTING' }, dispositions, 'reconcile'))
+})
+
+test('every feedback surface including ordinary and untrusted comments requires an exact disposition', () => {
+  const s = { ...snapshot(), draft: true,
+    comments: [comment('Ordinary finding', 4), { ...comment('External report', 5), author_association: 'NONE' }],
+    inline: [comment('Inline finding', 6)], submitted: [{ ...comment('Review body finding', 7), state: 'COMMENTED' }],
+    threads: [{ id: 'closed', isResolved: true }], reviews: [{ id: 'approval', state: 'APPROVED' }] }
+  const a = assessmentFor(s)
+  assert.equal(a.dispositions.length, 6)
+  stagePass(s, 'pre-review', a)
+  for (let i = 0; i < a.dispositions.length; i++) {
+    stageBlocked(s, 'pre-review', { ...a, dispositions: a.dispositions.filter((_, j) => j !== i) })
+  }
+  stageBlocked(s, 'pre-review', { ...a, dispositions: [...a.dispositions.slice(1), a.dispositions[1]] })
+  stageBlocked(s, 'pre-review', assessmentFor(s, { 'conversation:4': { status: 'open' } }))
+  stageBlocked(s, 'pre-review', assessmentFor(s, { 'conversation:4': { status: 'tracked-out-of-scope' } }))
+  stagePass(s, 'pre-review', assessmentFor(s, { 'conversation:4': { status: 'tracked-out-of-scope', issue: 12, owner: 'owner' } }))
+})
+
+test('new, edited, deleted or reopened feedback, source drift and PR identity invalidate the assessment', () => {
+  const s = { ...snapshot(), draft: true, threads: [{ id: 'closed', isResolved: true }] }
+  const a = assessmentFor(s)
+  for (const change of [
+    t => t.comments.push(comment('New defect', 10, late)),
+    t => { t.comments[0].body += '\nNew concern' },
+    t => t.comments.pop(),
+    t => t.inline.push(comment('New inline', 11)),
+    t => t.submitted.push({ ...comment('New review', 12), state: 'COMMENTED' }),
+    t => { t.threads[0].isResolved = false },
+    t => t.reviews.push({ state: 'CHANGES_REQUESTED' }),
+    t => t.reactions.push({ id: 13, content: 'eyes', created_at: late }),
+    t => t.timeline.push({ event: 'reopened', created_at: late }),
+    t => { t.head = 'c'.repeat(40) },
+    t => { t.base = 'c'.repeat(40); t.main = t.base },
+    t => { t.main = 'c'.repeat(40) },
+    t => { t.pr = 2 },
+    t => { t.body += '\nScope changed' }
+  ]) {
+    const t = structuredClone(s)
+    change(t)
+    stageBlocked(t, 'pre-review', a)
+  }
+  const t = structuredClone(s); t.ci.runs[0].updated = late
+  assert.equal(feedbackInventory(t).feedbackVersion, a.feedbackVersion)
+  stagePass(t, 'pre-review', a)
+})
+
+test('explicit adverse reports and unresolved Codex metadata cannot be classified informational', () => {
+  const s = { ...snapshot(), draft: true, comments: [
+    review({ verdict: 'CHANGES REQUIRED', findings: 'Known defect' }),
+    codex({ has_any_findings: true, has_unresolved_findings: true })
+  ] }
+  for (const key of ['conversation:1', 'conversation:2']) {
+    stageBlocked(s, 'pre-review', assessmentFor(s, { [key]: { status: 'informational' } }))
+  }
+  stagePass(s, 'pre-review')
+  stageBlocked(s, 'pre-ready')
+})
+
+test('final preflight preserves every original readiness condition and requires a normal current assessment', () => {
+  const s = good()
+  for (const stage of ['pre-ci', 'check']) {
+    stagePass(s, stage)
+    stageBlocked(s, stage, {})
+    stageBlocked(s, stage, null)
+    stageBlocked(s, stage, assessmentFor(s, {}, 'reconcile'))
+    const t = { ...s, threads: [{ id: 'open', isResolved: false }] }
+    stageBlocked(t, stage)
+  }
+  const t = { ...s, body: 'Scope' }
+  stagePass(t, 'pre-ci')
+  stageBlocked(t, 'check')
+  for (const patch of [
+    { draft: true }, { mergeable: 'UNKNOWN' }, { main: 'c'.repeat(40) },
+    { behind: 1 }, { state: 'CLOSED' }, { comments: [review()] },
+    { comments: [codex()] }, { reviews: [{ state: 'CHANGES_REQUESTED' }] }
+  ]) {
+    stageBlocked({ ...s, ...patch }, 'pre-ci')
+    stageBlocked({ ...s, ...patch }, 'check')
+  }
+})
+
+test('feedback inventory fails closed for ambiguous or incomplete metadata', () => {
+  for (const patch of [
+    { inline: null }, { threads: [{ id: 'x' }] },
+    { reviews: [{ state: 'APPROVED' }] },
+    { comments: [comment('duplicate', 7), comment('duplicate', 7)] },
+    { comments: [{ id: 5, body: 'missing timestamp' }] },
+    { submitted: [{ id: 4, body: 'missing timestamp' }] }
+  ]) assert.throws(() => feedbackInventory({ ...snapshot(), ...patch }))
+})
+
