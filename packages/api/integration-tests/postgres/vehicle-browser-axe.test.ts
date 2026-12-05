@@ -52,6 +52,9 @@ async function run() {
 
   const pageHtml = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><title>DoğruAdres Araç Kabul</title><style>${consoleStyles}</style></head><body>${organizationConsoleHtml}<script>${organizationConsoleScripts}</script></body></html>`
 
+  // Count actual fixture requests at arrival, not just successful responses.
+  let vehiclePostRequests = 0
+  let expectedCreateRequests = 0
   const server = createServer((req, res) => {
     const u = new URL(req.url || "/", "http://127.0.0.1")
     if (u.pathname === "/organization") {
@@ -131,11 +134,13 @@ async function run() {
         res.end(JSON.stringify({ vehicles: list }))
         return
       }
+      if (req.method === "POST") vehiclePostRequests++
       let body = ""
       req.on("data", (c) => (body += c))
       req.on("end", () => {
         const parsed = body ? JSON.parse(body) : {}
         if (req.method === "POST") {
+          if (orgId === "daorg_alpha" && parsed.plate === "06 def 456") expectedCreateRequests++
           const item = {
             id: `daveh_${Date.now()}`,
             organization_id: orgId,
@@ -273,7 +278,7 @@ async function run() {
 
     const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8")
 
-    const result = await evalJs(`(async () => {
+    const browserHelpers = `
       const waitFor = async (fn, msg) => {
         for (let i = 0; i < 100; i++) {
           const val = fn();
@@ -283,7 +288,6 @@ async function run() {
         throw new Error('Timeout waiting for: ' + msg + ' (vehStatus=' + (document.getElementById('company-vehicles-status')?.textContent || '') + ', mainStatus=' + (document.getElementById('status')?.textContent || '') + ', memStatus=' + (document.getElementById('memberships-status')?.textContent || '') + ')');
       };
 
-      ${axeSource};
       const runAxe = async (label) => {
         const axeRes = await globalThis.axe.run(document.getElementById('company-vehicles-panel'), {
           runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }
@@ -294,13 +298,18 @@ async function run() {
         return axeRes.passes.length + axeRes.violations.length + axeRes.incomplete.length;
       };
 
+    `
+    assert.equal(vehiclePostRequests, 0, "No vehicle POST before negative scenario")
+    const negative = await evalJs(`(async () => {
+      ${axeSource};
+      ${browserHelpers}
       // Auto-accept confirm dialogs for archive test
       window.confirm = () => true;
 
       const alphaBtn = await waitFor(() => document.querySelectorAll('#organizations button').length >= 2 && [...document.querySelectorAll('#organizations button')].find(b => b.textContent.includes('Alpha Filo')), 'Alpha org button');
       alphaBtn.click();
 
-      await waitFor(() => !document.getElementById('company-vehicles-panel').hidden && document.querySelectorAll('#company-vehicles-list li').length === 1, 'Alpha vehicles loaded');
+      await waitFor(() => !document.getElementById('company-vehicles-panel').hidden && document.querySelectorAll('#company-vehicles-list li').length === 1 && document.querySelector('#company-vehicles-list li').textContent.includes('34 abc 123') && !!document.querySelector('#company-vehicles-list button'), 'Alpha seeded vehicle loaded');
 
       // VEH-01: equivalent P1 plate search
       const search = document.getElementById('company-vehicles-search');
@@ -328,13 +337,22 @@ async function run() {
       document.getElementById('company-vehicles-create-open').click();
       await waitFor(() => !document.getElementById('company-vehicle-form').hidden, 'Create form open');
       const plateInput = document.getElementById('company-vehicle-plate');
+      const error = document.getElementById('company-vehicle-form-error');
+      const submit = document.getElementById('company-vehicle-submit');
+      if (error.textContent !== '' || submit.disabled) throw new Error('VEH-02 initial form state invalid');
       plateInput.value = '34 ıbc 123';
       plateInput.oninput();
-      document.getElementById('company-vehicle-submit').click();
-      const errText = document.getElementById('company-vehicle-form-error').textContent;
-      if (!errText) throw new Error('VEH-02 failed to reject ı');
+      submit.click();
+      await waitFor(() => error.textContent === 'Plaka yalnızca İngilizce harf (A-Z), rakam, boşluk ve tire içerebilir.', 'VEH-02 exact validation error');
       const checkedFormErr = await runAxe('form-validation-error');
+      return {checkedDetail, checkedFormErr};
+    })()`)
+    assert.ok(negative?.checkedDetail > 0 && negative?.checkedFormErr > 0, "Both negative-phase axe scans must evaluate rules")
+    assert.equal(vehiclePostRequests, 0, "VEH-02 invalid plate must send zero POST requests")
 
+    const result = await evalJs(`(async () => {
+      ${browserHelpers}
+      const plateInput = document.getElementById('company-vehicle-plate');
       // VEH-06: live preview + valid create
       plateInput.value = '06 def 456';
       plateInput.oninput();
@@ -355,15 +373,17 @@ async function run() {
       const checkedEmpty = await runAxe('empty-org-state');
 
       return {
-        checked: Math.max(checkedDetail, checkedFormErr, checkedEmpty),
+        checked: checkedEmpty,
         states: ['populated-list-and-detail', 'form-validation-error', 'empty-org-state'],
         violations: []
       };
     })()`)
 
-    assert.ok(result && result.checked > 0, "axe-core must evaluate rules")
+    assert.ok(result && result.checked > 0, "Empty-state axe scan must evaluate rules")
+    assert.equal(vehiclePostRequests, 1, "Exactly one actual vehicle POST across negative and positive scenarios")
+    assert.equal(expectedCreateRequests, 1, "The only vehicle POST must be the expected valid create")
     assert.equal(result.violations.length, 0, `WCAG 2.2 A/AA violations: ${JSON.stringify(result.violations)}`)
-    console.log(`PASS vehicle-browser-axe.test.ts (axe_checked=${result.checked}, violations=0)`)
+    console.log(`PASS vehicle-browser-axe.test.ts (axe_checked=${Math.max(negative.checkedDetail, negative.checkedFormErr, result.checked)}, violations=0, invalid_post=0, valid_post=1)`)
     ws.close()
   } finally {
     proc.kill()

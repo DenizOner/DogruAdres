@@ -80,8 +80,8 @@ export async function verifyB04Ui(p: {
     const network = async (path: string, status: number) => until(async () => responses.some(r => r.phase === phase && r.path === path && r.status === status), 20000, "UI network status")
     const scoped = async (org: typeof p.org1, role: string) => {
       await until(async () => {
-        const info = await evaluate(`(()=>{try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return {id:d.id,role:d.role,search:location.search}}catch{return null}})()`)
-        return !!(info && info.id === org.id && info.role === role && info.search === '?organization=' + org.id)
+        const info = await evaluate(`(()=>{try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return {id:d.id,role:d.role,search:location.search,path:location.pathname}}catch{return null}})()`)
+        return !!(info && info.path === '/organization' && info.id === org.id && info.role === role && info.search === '?organization=' + org.id)
       }, 20000, "scoped role DOM and URL")
       await network(`/personal/organizations?scope=${org === p.org1 ? "Org1" : "Org2"}`, 200)
     }
@@ -100,17 +100,24 @@ export async function verifyB04Ui(p: {
     await send("Page.enable"); await send("Runtime.enable"); await send("Network.enable")
     phase = "login"
     await send("Page.navigate", { url: p.origin + "/personal" })
-    await wait(visible("login"), "login UI")
+    await wait(`location.pathname==='/personal'&&${visible("login")}`, "personal login UI")
     await input('#login input[name="email"]', p.email)
     await input('#login input[name="password"]', p.password)
     await click("#login button")
-    await wait(`${visible('workspace')}&&document.getElementById('person').textContent===${JSON.stringify("Person: " + p.personId)}&&document.querySelectorAll('#organizations button').length===2`, "Person B workspace")
+    await wait(`location.pathname==='/personal'&&${visible('workspace')}&&document.getElementById('person').textContent===${JSON.stringify("Person: " + p.personId)}&&document.querySelectorAll('#organizations button').length===2`, "Person B workspace")
     await network("/personal/session", 200)
     observation("UI credential input and one submit; Person B identity; two authorized chooser entries")
     phase = "admin"
     // Chooser order is not a product contract: select the exact visible name.
     const select = async (org: typeof p.org1) => {
-      const index = await evaluate(`Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===${JSON.stringify(org.name + " — " + (org === p.org1 ? "admin" : "member"))})`)
+      const label = org.name + " — " + (org === p.org1 ? "admin" : "member")
+      // Both personal and company documents expose the real authorized chooser.
+      await until(async () => {
+        const labels = await evaluate("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
+        return Array.isArray(labels) && labels.includes(label)
+      }, 20000, "exact authorized Organization chooser entry")
+      const labels = await evaluate("Array.from(document.querySelectorAll('#organizations button'),b=>b.textContent)")
+      const index = labels.indexOf(label)
       assert.ok(index >= 0, "Authorized chooser entry missing")
       await click(`#organizations button:nth-child(${index + 1})`)
     }
@@ -133,7 +140,7 @@ export async function verifyB04Ui(p: {
     await p.revoke()
     await send("Page.reload", { ignoreCache: true })
     await network("/personal/organizations?scope=Org1", 403)
-    await wait(`document.getElementById('detail').textContent===''&&document.getElementById('memberships').textContent===''&&!(${visible('invite-member')})&&!(${visible('audit-timeline-section')})&&location.search===''`, "revoked scope private DOM removal")
+    await wait(`location.pathname==='/organization'&&document.getElementById('detail').textContent===''&&document.getElementById('memberships').textContent===''&&!(${visible('invite-member')})&&!(${visible('audit-timeline-section')})&&location.search===''`, "revoked scope private DOM removal")
     observation("Revoked Org1 reload returned 403 and removed previously displayed private detail/membership/management DOM")
     phase = "unaffected-member"
     await wait(`document.querySelectorAll('#organizations button').length===1&&document.querySelector('#organizations button').textContent===${JSON.stringify(p.org2.name + " — member")}`, "chooser hides revoked Org1")
@@ -143,7 +150,7 @@ export async function verifyB04Ui(p: {
     await p.suspend()
     await send("Page.reload", { ignoreCache: true })
     await network("/personal/organizations?scope=Org2", 403)
-    await wait(`${visible('workspace')}&&document.querySelectorAll('#organizations button').length===0&&document.getElementById('detail').textContent===''&&document.getElementById('memberships').textContent===''&&!(${visible('invite-member')})&&!(${visible('audit-timeline-section')})&&location.search===''`, "suspended private DOM removal and empty chooser")
+    await wait(`location.pathname==='/organization'&&${visible('workspace')}&&document.querySelectorAll('#organizations button').length===0&&document.getElementById('detail').textContent===''&&document.getElementById('memberships').textContent===''&&!(${visible('invite-member')})&&!(${visible('audit-timeline-section')})&&location.search===''`, "suspended private DOM removal and empty chooser")
     observation("Suspended Org2 reload returned 403; empty chooser and cleared private DOM")
     assert.deepEqual(posts, ["/personal/session"], "Exactly one browser mutation: credential login")
     p.report.http = responses

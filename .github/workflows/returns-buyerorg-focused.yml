@@ -7,7 +7,8 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - ".github/workflows/returns-buyerorg-focused.yml"
-      - "packages/api/src/api/personal/return-requests/**"
+      - "packages/api/src/api/organization/return-requests/**"
+      - "packages/api/src/api/organization/__tests__/organization-return-requests.unit.spec.ts"
       - "packages/api/src/api/personal/security.ts"
 
 permissions:
@@ -52,15 +53,15 @@ jobs:
           if [ "$actual_base" != "$EXPECTED_BASE" ]; then
             git merge-base --is-ancestor "$EXPECTED_BASE" "$actual_base"
           fi
-          test -f packages/api/src/api/personal/return-requests/__tests__/return-requests.unit.spec.ts
+          test -f packages/api/src/api/organization/__tests__/organization-return-requests.unit.spec.ts
           merge_base="$(git merge-base "$EXPECTED_BASE" "$EXPECTED_HEAD")"
           changed="$(git diff --name-only "$merge_base" "$EXPECTED_HEAD")"
           test -n "$changed"
           while IFS= read -r changed_path; do
             case "$changed_path" in
               "packages/api/src/api/personal/security.ts" | \
-              "packages/api/src/api/personal/return-requests/route.ts" | \
-              "packages/api/src/api/personal/return-requests/__tests__/return-requests.unit.spec.ts" | \
+              "packages/api/src/api/organization/return-requests/route.ts" | \
+              "packages/api/src/api/organization/__tests__/organization-return-requests.unit.spec.ts" | \
               ".github/workflows/returns-buyerorg-focused.yml") ;;
               *) echo "FAIL: unauthorized #377 r12 path: $changed_path"; exit 1 ;;
             esac
@@ -95,5 +96,5 @@ jobs:
           NODE_OPTIONS: --experimental-vm-modules
         run: |
           set -euo pipefail
-          bun run jest --runInBand --forceExit --runTestsByPath src/api/personal/return-requests/__tests__/return-requests.unit.spec.ts
+          bun run jest --runInBand --forceExit --runTestsByPath src/api/organization/__tests__/organization-return-requests.unit.spec.ts
           echo "PASS SOURCE ONLY: no real PG16/HTTPS/Chrome/BuyerOrg tenant acceptance"

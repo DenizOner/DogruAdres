@@ -45,6 +45,28 @@ export class B06Chrome {
   readonly finishedRequests=new Set<string>()
   readonly failedRequests=new Set<string>()
   http:any[]=[]; phase='setup'; cleanup=false
+  // Count actual outbound launcher writes, including a lost/failed response.
+  // No request headers, body, query, URL or token is retained.
+  companyLauncherPosts=0
+  // Browser-session lifetime, including document navigation and failed responses.
+  // Count only same-origin Store decision POSTs; retain no request data.
+  platformStoreDecisionPosts=0
+  private companyLauncherResponseFault:{dropped:number;finished:boolean;failed:boolean}|null=null
+  // Test-only bounded fault: discard exactly one successful real server
+  // response, after HTTP 200 is observed. Never synthesize a server result.
+  async loseCompanyLauncherResponse(action:()=>Promise<void>){
+    assert.equal(this.companyLauncherResponseFault,null)
+    const fault={dropped:0,finished:false,failed:false}
+    this.companyLauncherResponseFault=fault
+    try{
+      await this.send('Fetch.enable',{patterns:[{urlPattern:this.origin+'/organization/launcher',requestStage:'Response'}]})
+      await action()
+      await until(async()=>fault.finished||fault.failed,15000,'B20 real response loss')
+      assert.equal(fault.failed,false);assert.equal(fault.dropped,1)
+    }finally{
+      try{await this.send('Fetch.disable')}finally{this.companyLauncherResponseFault=null}
+    }
+  }
   // Enabled only for disposable Staff A recovery diagnosis. Unknown events
   // remain unknown; no raw Cookie or header values are retained.
   captureSessionProof=false
@@ -60,6 +82,7 @@ export class B06Chrome {
   }
   // Task-owned native MFA seed only; never logged or exported as evidence.
   private mfaSeed='';private lastLoginOtpCounter=-1;
+  private expectedPlatformPerson=''
   secretCanary='';secretLeaks=false
   runtimeErrors:string[]=[]
   constructor(readonly origin:string,readonly actor:'A'|'B'){}
@@ -82,7 +105,28 @@ export class B06Chrome {
     this.ws=new WebSocket(tabs.find((t:any)=>t.type==='page').webSocketDebuggerUrl)
     await new Promise<void>((resolve,reject)=>{this.ws!.onopen=()=>resolve();this.ws!.onerror=()=>reject(Error('CDP unavailable'))})
     this.ws.onmessage=e=>{const m=JSON.parse(e.data.toString());if(this.secretCanary&&['Runtime.consoleAPICalled','Log.entryAdded'].includes(m.method)&&JSON.stringify(m).includes(this.secretCanary))this.secretLeaks=true;if(m.id){const p=this.pending.get(m.id);if(p){clearTimeout(p.timer);this.pending.delete(m.id);m.error?p.reject(Error(`CDP rejected method=${p.method} code=${Number.isInteger(m.error.code)?m.error.code:'unknown'}`)):p.resolve(m.result)}}
-      if(m.method==='Network.requestWillBeSent')this.methods.set(m.params.requestId,m.params.request.method)
+      if(m.method==='Fetch.requestPaused'&&this.companyLauncherResponseFault){
+        const fault=this.companyLauncherResponseFault,params=m.params
+        if(params.request.method==='POST'&&params.request.url===this.origin+'/organization/launcher'&&
+           params.responseStatusCode===200&&fault.dropped===0){
+          fault.dropped++
+          void this.send('Fetch.failRequest',{requestId:params.requestId,errorReason:'ConnectionClosed'})
+            .then(()=>{fault.finished=true},()=>{fault.failed=true})
+        }else{
+          void this.send('Fetch.continueRequest',{requestId:params.requestId})
+            .catch(()=>{fault.failed=true})
+        }
+      }
+      if(m.method==='Network.requestWillBeSent'){
+        this.methods.set(m.params.requestId,m.params.request.method)
+        if(m.params.request.method==='POST'){
+          try{
+            const url=new URL(m.params.request.url)
+            if(url.origin===this.origin&&url.pathname==='/organization/launcher')this.companyLauncherPosts++
+            if(url.origin===this.origin&&url.pathname==='/platform/stores')this.platformStoreDecisionPosts++
+          }catch{}
+        }
+      }
       if(m.method==='Network.requestWillBeSentExtraInfo')
         this.recordRequestSessionProof(m.params.requestId,m.params?.headers)
       if(m.method==='Network.loadingFinished')this.finishedRequests.add(m.params.requestId)
@@ -100,26 +144,37 @@ export class B06Chrome {
     if(this.secretCanary&&JSON.stringify(details??null).includes(this.secretCanary))this.secretLeaks=true
     if(this.runtimeErrors.length<8)this.runtimeErrors.push('Runtime.exceptionThrown')
   }
-  send(method:string,params:object={}):Promise<any>{return new Promise((resolve,reject)=>{const id=++this.id,timer=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout '+method))},20000);this.pending.set(id,{resolve,reject,timer,method});this.ws!.send(JSON.stringify({id,method,params}))})}
+  send(method:string,params:object={},timeoutMs=20000):Promise<any>{return new Promise((resolve,reject)=>{const id=++this.id,timer=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout '+method))},timeoutMs);this.pending.set(id,{resolve,reject,timer,method});try{this.ws!.send(JSON.stringify({id,method,params}))}catch(error){clearTimeout(timer);this.pending.delete(id);reject(error)}})}
   async eval(expression:string){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails,'Browser evaluation failed');return r.result?.value}
   // Pass test inputs as CDP values, never splice data into executable JS.
   // This keeps the real Chrome session, cookies, CSRF and HTTP behavior.
   async callFunction(functionDeclaration:string,...values:string[]){
-    const target=await this.send('Runtime.evaluate',{expression:'globalThis'});
+    return this.callFunctionWithTimeout(20000,functionDeclaration,values)
+  }
+  // Both diagnostic CDP requests have bounded timers; normal calls retain 20s each.
+  private async callFunctionWithTimeout(timeoutMs:number,functionDeclaration:string,values:string[]){
+    const target=await this.send('Runtime.evaluate',{expression:'globalThis'},timeoutMs);
     assert.ok(!target.exceptionDetails&&target.result?.objectId,'Browser global object unavailable');
     const r=await this.send('Runtime.callFunctionOn',{
       objectId:target.result.objectId,
       functionDeclaration,
       arguments:values.map(value=>({value})),
       returnByValue:true,awaitPromise:true
-    });
+    },timeoutMs);
     assert.ok(!r.exceptionDetails,'Browser function call failed');
     return r.result?.value;
   }
-  async wait(expression:string){await until(async()=>await this.eval(expression)===true,35000,'B06 '+this.phase)}
+  async wait(expression:string,description='B06 '+this.phase){await until(async()=>await this.eval(expression)===true,35000,description)}
   async click(selector:string){const p=await this.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView();const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
+  /** Bind refresh clicks to the Person proven by the real native login. */
+  async clickPlatformControlWhenReady(selector:string){
+    const {clickPlatformPointer}=await import('./b06-platform-pointer.mjs')
+    await clickPlatformPointer({send:this.send.bind(this),origin:this.origin,
+      person:this.expectedPlatformPerson,selector})
+  }
   async input(selector:string,value:string){await this.click(selector);await this.send('Input.insertText',{text:value})}
   async login(email:string,password:string,person:string){
+    this.expectedPlatformPerson=''
     this.phase='enrollment-login'
     await this.input('#login input[name=email]',email);await this.input('#login input[name=password]',password);await this.click('#login button')
     await this.wait("!document.getElementById('mfa-enrollment').hidden")
@@ -143,6 +198,7 @@ export class B06Chrome {
     this.mfaSeed=seed;this.lastLoginOtpCounter=loginCounter;seed='';
     await this.click('#challenge button')
     await this.wait(`!document.getElementById('workspace').hidden&&document.getElementById('person').textContent===${JSON.stringify('Person: '+person)}`)
+    this.expectedPlatformPerson=person
   }
   async nextLoginOtp(){
     assert.ok(this.mfaSeed,"Only a genuinely enrolled B22 Person can supply native MFA")
@@ -153,19 +209,71 @@ export class B06Chrome {
     this.lastLoginOtpCounter=Math.floor(Date.now()/30000)
     return otp(this.mfaSeed)
   }
+  /** Load the actual separate authenticated document, never relabel another shell. */
+  async openWorkspace(path:'/personal'|'/platform'){
+    assert.ok(path==='/personal'||path==='/platform','Known workspace route required')
+    await this.send('Page.bringToFront')
+    await this.wait("document.visibilityState==='visible'",'B06 workspace foreground')
+    const marker=path==='/personal'?'personal-entry':'platform-launcher-panel'
+    const ready=()=>this.callFunction(
+      "function(path,marker){return location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'}",
+      path,marker)
+    if(await ready()===true)return
+    // The privacy lifecycle may have concealed an otherwise correct shell.
+    // Re-enter through a single actual document load, not hidden-flag changes
+    // or a retry after a failed selector. Server authorization remains decisive.
+    await this.eval("window.__b06PreviousWorkspace=true")
+    await this.send('Page.navigate',{url:this.origin+path})
+    await until(async()=>await this.callFunction(
+      "function(path,marker){return window.__b06PreviousWorkspace!==true&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'}",
+      path,marker)===true,35000,'B06 fresh workspace document')
+  }
   async select(name:string,role:string){
+    await this.send('Page.bringToFront')
+    await this.wait("document.visibilityState==='visible'",'B06 organization-select foreground')
+    if(!await this.eval("['/personal','/organization'].includes(location.pathname)&&!!document.querySelector('#workspace:not([hidden])')"))
+      await this.openWorkspace('/personal')
     // Wait for the specific organization button to appear before querying its index.
     // The #organizations list is populated asynchronously; querying immediately
     // after bringToFront or login can race against the first render.
-    if (!await this.eval("!!document.getElementById('organizations')")) {
-      await this.eval("location.assign('/organization')")
+    const label=name+' — '+role
+    try {
+      await until(async()=>await this.callFunction(
+        "function(expected){return Array.from(document.querySelectorAll('#organizations button')).some(b=>b.textContent===expected)}",
+        label)===true,35000,'B06 organization-select button')
+    } catch (error) {
+      // Failure-only, bounded diagnostics: no identities, DOM text, URLs,
+      // session data, payloads or raw CDP error details are emitted.
+      try {
+        // At most two 1s CDP waits on the failure-only path; no orphan race timer.
+        const state=await this.callFunctionWithTimeout(1000,
+          "function(expected){const list=document.getElementById('organizations');"+
+          "const workspace=document.getElementById('workspace');"+
+          "const buttons=Array.from(list?.querySelectorAll('button')??[]);"+
+          "const matching=buttons.filter(b=>b.textContent===expected);"+
+          "return {documentVisible:document.visibilityState==='visible',"+
+          "workspaceVisible:!!workspace?.getClientRects().length,listPresent:!!list,"+
+          "listVisible:!!list?.getClientRects().length,buttonsPresent:buttons.length>0,"+
+          "matchingButton:matching.length>0,matchingVisible:matching.some(b=>b.getClientRects().length>0)}}",
+          [name+' — '+role])
+        const keys=['documentVisible','workspaceVisible','listPresent','listVisible','buttonsPresent','matchingButton','matchingVisible'] as const
+        if(!state||!keys.every(key=>typeof state[key]==='boolean'))throw Error('Invalid diagnostic')
+        const safe=Object.fromEntries(keys.map(key=>[key,state[key]===true]))
+        console.error('B06 organization-select diagnostic: '+JSON.stringify(safe))
+      } catch {
+        console.error('B06 organization-select diagnostic: unavailable')
+      }
+      throw error
     }
-    const label=JSON.stringify(name+' — '+role)
-    await this.wait(`Array.from(document.querySelectorAll('#organizations button')).some(b=>b.textContent===${label})`)
-    const n=await this.eval(`Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===${label})`)
-    assert.ok(n>=0)
+    const n=await this.callFunction(
+      "function(expected){return Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===expected)}",label)
+    assert.ok(Number.isInteger(n)&&n>=0)
     await this.click(`#organizations button:nth-child(${n+1})`)
-    await this.wait(`JSON.parse(document.getElementById('detail').textContent||'{}').role===${JSON.stringify(role)}`)
+    // Use the same data-only CDP channel for the actual post-navigation check.
+    // Names and roles must never become executable browser source.
+    await until(async()=>await this.callFunction(
+      "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+      role,name)===true,35000,'B06 selected organization document')
   }
   async ready(){await this.wait("document.getElementById('memberships-status').textContent==='Üyelik listesi güncellendi.'")}
   async post(body:object,badCsrf=false){
@@ -197,5 +305,5 @@ export class B06Chrome {
   }
   async reload(role:string){await this.send('Page.reload',{ignoreCache:true});await this.wait(`JSON.parse(document.getElementById('detail').textContent||'{}').role===${JSON.stringify(role)}`);assert.ok(await this.eval("location.protocol==='https:'"))}
   async screenshot(file:string){const r=await this.send('Page.captureScreenshot',{format:'png'});writeFileSync(file,Buffer.from(r.data,'base64'))}
-  async close(){this.mfaSeed='';for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(Error('Closing'))}this.pending.clear();this.ws?.close();if(this.chrome){killProcess(this.chrome);await until(async()=>this.chrome!.exitCode!==null||this.chrome!.signalCode!==null,8000,'B06 Chrome child termination')}rmSync(this.root,{recursive:true,force:true});assert.ok(!existsSync(this.root));this.cleanup=true}
+  async close(){this.expectedPlatformPerson='';this.mfaSeed='';for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(Error('Closing'))}this.pending.clear();this.ws?.close();if(this.chrome){killProcess(this.chrome);await until(async()=>this.chrome!.exitCode!==null||this.chrome!.signalCode!==null,8000,'B06 Chrome child termination')}rmSync(this.root,{recursive:true,force:true});assert.ok(!existsSync(this.root));this.cleanup=true}
 }

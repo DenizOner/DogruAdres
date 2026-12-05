@@ -13,6 +13,9 @@ import { scriptVehicles } from "./vehicles";
 import { scriptInvitations } from "./invitations";
 import { scriptLaunchers } from "./launchers";
 import { scriptPlatform } from "./platform";
+import { scriptPlatformStoreReviews } from "./platform-store-reviews";
+import { scriptPlatformOrganizationReviews } from "./platform-organization-reviews";
+import { scriptOrganizationClosingOwner } from "./organization-closing-owner";
 import { scriptPlatformExtras } from "./platform-extras";
 import { scriptProfile } from "./profile";
 import { scriptMfa } from "./mfa";
@@ -40,7 +43,7 @@ export const organizationConsoleScripts: string = [
   scriptMemberships,
   scriptAudit,
   scriptStores,
-  scriptPlatform,
+  scriptOrganizationClosingOwner,
   scriptBuyer,
   scriptContacts,
   scriptInventory,
@@ -53,11 +56,11 @@ export const organizationConsoleScripts: string = [
 export const platformConsoleScripts: string = [
   scriptApiClient,
   scriptNotifications,
-  scriptOrganizationsDrafts,
   scriptInvitations,
   scriptLaunchers,
-  scriptStores,
   scriptPlatform,
+  scriptPlatformStoreReviews,
+  scriptPlatformOrganizationReviews,
   scriptPlatformExtras,
   scriptMfa,
   scriptLifecycle,
@@ -72,6 +75,7 @@ export const consoleScripts: string = [
   scriptMemberships,
   scriptAudit,
   scriptStores,
+  scriptOrganizationClosingOwner,
   scriptBuyer,
   scriptContacts,
   scriptInventory,
@@ -79,6 +83,8 @@ export const consoleScripts: string = [
   scriptInvitations,
   scriptLaunchers,
   scriptPlatform,
+  scriptPlatformStoreReviews,
+  scriptPlatformOrganizationReviews,
   scriptPlatformExtras,
   scriptProfile,
   scriptMfa,
@@ -95,6 +101,7 @@ export {
   scriptMemberships,
   scriptAudit,
   scriptStores,
+  scriptOrganizationClosingOwner,
   scriptBuyer,
   scriptContacts,
   scriptInventory,
@@ -102,6 +109,8 @@ export {
   scriptInvitations,
   scriptLaunchers,
   scriptPlatform,
+  scriptPlatformStoreReviews,
+  scriptPlatformOrganizationReviews,
   scriptPlatformExtras,
   scriptProfile,
   scriptMfa,

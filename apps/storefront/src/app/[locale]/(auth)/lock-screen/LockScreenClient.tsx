@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from "react"
 import { useParams } from "next/navigation"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 import { getDictionary } from "@/lib/i18n/dictionary"
+import { safeWorkspaceReturnTo } from "@/lib/auth/safe-workspace-return"
 
 type LockStage = "loading" | "password" | "challenge"
 
@@ -11,19 +12,6 @@ interface LockUserBadge {
   display_name: string
   email: string
   mfa_required_on_unlock: boolean
-}
-
-function safeReturnTo(raw: string | null): string {
-  if (
-    !raw ||
-    !raw.startsWith("/personal") ||
-    raw.startsWith("//") ||
-    /[\\\u0000-\u001f\u007f]/.test(raw) ||
-    !/^\/personal(?:[/?#]|$)/.test(raw)
-  ) {
-    return "/personal"
-  }
-  return raw
 }
 
 function initialsFrom(name: string, email: string): string {
@@ -51,8 +39,20 @@ export function LockScreenClient() {
 
   const returnTo = useMemo(() => {
     if (typeof window === "undefined") return "/personal"
-    return safeReturnTo(new URLSearchParams(window.location.search).get("return_to"))
+    return safeWorkspaceReturnTo(new URLSearchParams(window.location.search).get("return_to"))
   }, [])
+
+  // Revalidate at the single navigation boundary. The query parameter may
+  // select a workspace document, never the destination origin or URL scheme.
+  function returnToWorkspace() {
+    const target = new URL(returnTo, window.location.origin)
+    if (target.origin === window.location.origin &&
+        (target.protocol === "https:" || target.protocol === "http:")) {
+      window.location.replace(target.href)
+    } else {
+      window.location.replace("/personal")
+    }
+  }
 
   useEffect(() => {
     let active = true
@@ -66,7 +66,7 @@ export function LockScreenClient() {
         const data = (await res.json()) as LockUserBadge & { locked?: boolean }
         if (!active) return
         if (data.locked === false) {
-          window.location.replace(returnTo)
+          returnToWorkspace()
           return
         }
         setUser(data)
@@ -106,7 +106,7 @@ export function LockScreenClient() {
 
       if (response.status === 200) {
         setStatusMessage("Oturum açıldı. Kaldığınız çalışma alanına dönülüyor…")
-        window.location.replace(returnTo)
+        returnToWorkspace()
         return
       }
 
@@ -159,7 +159,7 @@ export function LockScreenClient() {
 
       if (response.ok) {
         setStatusMessage("Doğrulama tamamlandı. Kaldığınız çalışma alanına dönülüyor…")
-        window.location.replace(returnTo)
+        returnToWorkspace()
         return
       }
 

@@ -20,8 +20,10 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
     const grantWrite=path==='/organization/store-draft-permissions'&&options.method==='POST';
     const platformStoreWrite=(path==='/platform/stores'||path==='platform/stores')&&options.method==='POST';
     const closingWrite=['/organization/store-owner-closing','/organization/store-platform-closing','/organization/store-platform-closing-final-review','/platform/store-closings','platform/store-closings','/platform/store-closing-reviews','platform/store-closing-reviews','/organization/store-platform-closing-email-visit'].includes(path)&&options.method==='POST';
+    const transferWrite=path==='/platform/store-name-transfers'&&options.method==='POST';
+    const notifPrefWrite=path==='notification-preferences'&&options.method==='POST';
     const vehicleWrite=(path.startsWith('/organization/vehicles/contacts')||path.startsWith('/organization/vehicles/orders'))&&(options.method==='POST'||options.method==='DELETE');
-    const write=groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||vehicleWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
+    const write=notifPrefWrite||transferWrite||groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||vehicleWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
     let data;
     if(r.status===204&&!write){
       data={};

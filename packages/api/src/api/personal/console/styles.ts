@@ -49,6 +49,13 @@ export const consoleStyles: string = `  :root{color-scheme:light;--ink:#243247;-
   #company-launcher-list>li{padding:.75rem 1rem;border:1px solid var(--line);border-radius:.6rem;background:#f9fafb;display:grid;gap:.5rem}
   #company-launcher-list>li>div{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;justify-content:space-between}
   #company-launcher-list>li button{min-height:2.25rem;padding:.35rem .7rem;font-size:.875rem}
+  #company-launcher-list .da-company-drag-handle{touch-action:none;user-select:none;cursor:grab;min-width:44px;min-height:44px}
+  #company-launcher-list .da-company-drag-handle[aria-pressed="true"]{cursor:grabbing}
+  #company-launcher-list .da-company-position,#company-launcher-list .da-company-position-choices button{min-width:44px;min-height:44px}
+  #company-launcher-list .da-company-position-choices[hidden]{display:none}
+  #company-launcher-list .da-company-position-choices:not([hidden]){display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-start}
+  #company-launcher-list>li.da-company-moving{outline:2px dashed currentColor;outline-offset:-3px}
+  #company-launcher-list>li.da-company-drop-target{outline:3px solid currentColor;outline-offset:-3px}
   #platform-launcher-panel{grid-column:1/-1;padding:1rem;border:1px solid var(--line);border-radius:.9rem;background:white}
   #platform-launcher-list{list-style:none;padding:0;margin:1rem 0;display:grid;gap:.75rem}
   #platform-launcher-list>li{padding:.75rem 1rem;border:1px solid var(--line);border-radius:.6rem;background:#f9fafb;display:grid;gap:.5rem}

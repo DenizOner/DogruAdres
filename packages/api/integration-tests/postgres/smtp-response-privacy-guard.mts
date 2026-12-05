@@ -1,6 +1,8 @@
 /** Isolated B22 SMTP test-only HTTPS egress privacy observer. No response data is logged. */
-import assert from "node:assert/strict"
 import type {IncomingMessage,ServerResponse} from "node:http"
+// Explicit .mts ESM format: Node's native type stripper and Bun agree.
+// CommonJS-targeted TypeScript callers load the runtime via dynamic import.
+import assert from "node:assert/strict"
 import {setTimeout as pause} from "node:timers/promises"
 
 const MAX_BODY=1024*1024
@@ -177,3 +179,4 @@ export class SmtpResponsePrivacyGuard {
     this.assertNoLeaks()
   }
 }
+

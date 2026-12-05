@@ -28,7 +28,6 @@ import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staf
 import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
 import {verifyB22NativeOwnerMailRetry} from "./native-owner-mail-retry.accept"
 import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingNotice} from "./native-member-private-notice.accept"
-import {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard"
 import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
 import {otp,until} from "./b19-browser"
@@ -332,7 +331,8 @@ export async function verifyOwnerStoreRenameRequest(
   assert.equal(reviewQueue.status,200,"Current Store approver GET must succeed")
   assert.equal(reviewQueue.body.page,0)
   assert.equal(reviewQueue.body.has_more!==undefined,true)
-  await reviewer.click("#store-rename-review-refresh")
+  await reviewer.openWorkspace("/platform")
+  await reviewer.clickPlatformControlWhenReady("#store-rename-review-refresh")
   await reviewer.wait("!document.getElementById('store-rename-review-panel').hidden && "+
     "Array.from(document.querySelectorAll('#store-rename-review-list > div'))"+
     ".some(e=>e.textContent.includes("+JSON.stringify(name)+"))")
@@ -359,12 +359,14 @@ export async function verifyOwnerStoreRenameRequest(
     };return true;
   })()`)
   assert.equal(onceReview,true)
-  await reviewer.click("#store-rename-review-refresh")
+  await reviewer.openWorkspace("/platform")
+  await reviewer.clickPlatformControlWhenReady("#store-rename-review-refresh")
   await reviewer.wait("document.getElementById('store-rename-review-status').textContent.includes('Yeniden deneyin')")
   assert.equal(await reviewer.eval("document.getElementById('store-rename-review-panel').hidden"),false)
   assert.equal(await reviewer.eval("document.querySelectorAll('#store-rename-review-list > div').length"),0,
     "Private details must remain erased during temporary fault")
-  await reviewer.click("#store-rename-review-refresh")
+  await reviewer.openWorkspace("/platform")
+  await reviewer.clickPlatformControlWhenReady("#store-rename-review-refresh")
   await reviewer.wait("!document.getElementById('store-rename-review-panel').hidden && "+
     "Array.from(document.querySelectorAll('#store-rename-review-list > div'))"+
     ".some(e=>e.textContent.includes("+JSON.stringify(name)+"))")
@@ -586,7 +588,8 @@ export async function verifyPlatformStoreRenameApproval(
   assert.equal(csrfDenied,403)
   assert.equal((await q("select status from da_store_rename_request where id=$1",
     [request.id]))[0].status,"pending_review")
-  await reviewer.click("#store-rename-review-refresh")
+  await reviewer.openWorkspace("/platform")
+  await reviewer.clickPlatformControlWhenReady("#store-rename-review-refresh")
   await reviewer.wait("!document.getElementById('store-rename-review-panel').hidden && "+
     "Array.from(document.querySelectorAll('#store-rename-review-list > div'))"+
     ".some(e=>e.textContent.includes("+JSON.stringify(request.proposed_name)+"))")
@@ -913,13 +916,8 @@ export async function verifySuspendedStoreRenameBeforeReopen(
     "headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},"+
     "body:payload});return r.status}",JSON.stringify({...decision,organization_id:organizationId}))
   assert.equal(forged,400,"Staff request may not fabricate Organization authority")
-  await reviewer.send("Page.bringToFront")
-  await reviewer.wait("document.visibilityState==='visible'")
-  if(!await reviewer.eval("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !document.getElementById('store-rename-review-panel')?.hidden")){
-    await reviewer.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
-    await reviewer.wait("location.pathname==='/platform' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-rename-review-panel')?.hidden")
-  }
-  await reviewer.click("#store-rename-review-refresh")
+  await reviewer.openWorkspace("/platform")
+  await reviewer.clickPlatformControlWhenReady("#store-rename-review-refresh")
   await reviewer.wait("Array.from(document.querySelectorAll('#store-rename-review-list > div')).some("+
     "e=>e.textContent.includes("+JSON.stringify(name)+") && e.textContent.includes('Askıda'))")
   const queue=await reviewer.callFunction(
@@ -1060,7 +1058,8 @@ export async function verifyStaffReopensSuspendedStore(
     // Existing Chrome/HTTPS/PG16 negative, NOT a real name-right transfer:
     // the deliberately corrupted source audit must mark the Staff UI as
     // review-only; a button which could trigger native reopen is forbidden.
-    await reviewer.click("#store-approval-refresh")
+    await reviewer.openWorkspace("/platform")
+    await reviewer.clickPlatformControlWhenReady("#store-approval-refresh")
     await reviewer.wait("Array.from(document.querySelectorAll('#store-reactivation-list p'))"+
       ".some(e=>e.textContent.includes("+JSON.stringify(sellerId)+") && "+
       "e.textContent.includes('Ad/URL hakkı doğrulanamadı') && "+
@@ -1104,7 +1103,8 @@ export async function verifyStaffReopensSuspendedStore(
   await q("update da_organization set store_application_enabled=false where id=$1",
     [organizationId])
   try{
-    await reviewer.click("#store-approval-refresh")
+    await reviewer.openWorkspace("/platform")
+    await reviewer.clickPlatformControlWhenReady("#store-approval-refresh")
     // A prior invalid-name response still has a visible *disabled* button.
     // A mere button-exists check can race the fresh GET and use that stale row.
     // Wait for the verified eligible state before the actual native opening.
@@ -1218,7 +1218,8 @@ export async function verifyStaffReopensSuspendedStore(
     await verifyReactivationClaimFreezesRenames({
       owner,staff:reviewer,q,request:preReopenRename
     })
-    await reviewer.click("#store-approval-refresh")
+    await reviewer.openWorkspace("/platform")
+    await reviewer.clickPlatformControlWhenReady("#store-approval-refresh")
     await reviewer.wait("Array.from(document.querySelectorAll('#store-reactivation-list p'))"+
       ".some(e=>e.textContent.includes('denetim kaydı eksik') && !!e.querySelector('button'))")
     const reconciled=await reviewer.eval(`(()=>{
@@ -1313,7 +1314,8 @@ export async function verifyStaffReopensSuspendedStore(
       "A foreign application cannot release a different Seller claim")
     assert.equal((await q("select status from seller where id=$1",[sellerId]))[0].status,
       "suspended")
-    await reviewer.click("#store-approval-refresh")
+    await reviewer.openWorkspace("/platform")
+    await reviewer.clickPlatformControlWhenReady("#store-approval-refresh")
     await reviewer.wait("Array.from(document.querySelectorAll('#store-reactivation-list p'))"+
       ".some(e=>e.textContent.includes('önceki açılma denemesi belirsiz') && !!e.querySelector('button'))")
     const released=await reviewer.eval(`(()=>{
@@ -1344,7 +1346,8 @@ export async function verifyStaffReopensSuspendedStore(
       "A released pre-native claim cannot be released twice")
     assert.equal((await post(reviewer,{...target,action:"reconcile"})).status,409,
       "A Seller that remains suspended cannot be falsely reconciled as open")
-    await reviewer.click("#store-approval-refresh")
+    await reviewer.openWorkspace("/platform")
+    await reviewer.clickPlatformControlWhenReady("#store-approval-refresh")
     await reviewer.wait("Array.from(document.querySelectorAll('#store-reactivation-list p'))"+
       ".some(e=>e.textContent.includes("+JSON.stringify(sellerId)+") && "+
       "!!e.querySelector('button') && e.querySelector('button').textContent.includes('yeniden aç'))")

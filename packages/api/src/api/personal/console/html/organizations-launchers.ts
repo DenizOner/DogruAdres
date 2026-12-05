@@ -101,7 +101,9 @@ export const htmlPlatformPanels: string = `  <section id="platform-launcher-pane
     </div>
   </section>
 
-  <section id="platform-closing-email-link-panel" class="da-card" hidden aria-labelledby="platform-closing-email-link-title">
+`;
+
+export const htmlClosingEmailRecipient: string = `  <section id="platform-closing-email-link-panel" class="da-card" hidden aria-labelledby="platform-closing-email-link-title">
     <div class="da-card-header">
       <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
       <h2 id="platform-closing-email-link-title" class="da-card-header-title">E-posta güvenlik bildirimi</h2>
@@ -132,6 +134,7 @@ export const htmlOrganizationLauncherAndDetail: string = `  <div class="da-card 
       <h2 id="company-launcher-title" class="da-card-header-title">Şirket çalışma alanı başlatıcısı</h2>
     </div>
     <p class="da-muted-note">Yalnız mevcut, seçili kuruluşta yetkili olduğunuz işlevleri sıralayın ve katlayın. Bu tercih yeni yetki vermez.</p>
+    <p id="company-launcher-move-help" class="da-muted-note">Sıralamak için aynı tutamacı fare veya dokunarak sürükleyin. Klavyede Tab ile tutamaca gelin, Boşluk veya Enter ile tutun, Yukarı/Aşağı oklarıyla taşıyın, Boşluk veya Enter ile bırakın. Escape ile iptal edin. Sürüklemeden sıralamak için Konum seç düğmesine, ardından istediğiniz sıraya tıklayın veya dokunun.</p>
     <p id="company-launcher-status" role="status" aria-live="polite" class="da-status-text"></p>
     <ol id="company-launcher-list" class="da-launcher-list"></ol>
     <button id="company-launcher-reset" type="button" class="da-btn da-btn-sm" style="margin-top:.75rem">Standart düzeni geri yükle</button>
@@ -329,6 +332,7 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
 export const htmlOrganizationsLaunchers: string =
   htmlPersonalOrgDrafts +
   htmlPlatformPanels +
+  htmlClosingEmailRecipient +
   htmlOrganizationsList +
   htmlOrganizationLauncherAndDetail +
   htmlPlatformClosingPanels +

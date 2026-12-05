@@ -14,7 +14,7 @@ import { runInNewContext } from 'node:vm';
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const routePath = resolve(root, 'packages/api/src/api/personal/order-groups/route.ts');
+const routePath = resolve(root, 'packages/api/src/api/organization/order-groups/route.ts');
 const source = readFileSync(routePath, 'utf8');
 const transpiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 }
@@ -87,7 +87,7 @@ function makeRequest(selectedOrg) {
   const mod = { exports: {} };
   const dependencies = name => {
     if (name === '@medusajs/framework/zod') return { z };
-    if (name === '../security') return {
+    if (name === '../../personal/security') return {
       access: () => foundation, enabled: () => true, sessionToken: () => token
     };
     if (name.endsWith('/identity-session')) return { IdentityAccessDenied: class extends Error {} };

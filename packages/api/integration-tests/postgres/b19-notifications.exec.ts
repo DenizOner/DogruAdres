@@ -92,20 +92,44 @@ export default async function({container}:any) {
       await browser.wait("document.getElementById('notification-status').textContent==='Bildirimler yüklenemedi. Yenileyin.'")
       await browser.screenshot(join(dir,'08-get-error.png'))
       await browser.send('Fetch.disable');browser.onEvent=undefined
-      await browser.click('#notification-refresh');await browser.wait("document.getElementById('notification-count').textContent==='(0 okunmamış)' && document.getElementById('notification-status').textContent==='Bildirimler güncellendi.'")
+      // This historical runner may reuse its already-read receipts. Compare
+      // the actual backend response with the UI instead of assuming no rows.
+      const personalFeed=await browser.eval("(async()=>{const r=await fetch('/organization/notifications?offset=0',{cache:'no-store'});return {status:r.status,body:await r.json()}})()")
+      assert.equal(personalFeed.status,200);assert.equal(personalFeed.body.unread_count,0)
+      await browser.click('#notification-refresh')
+      const personalStatus=personalFeed.body.notifications.length?'Bildirimler güncellendi.':'Henüz bildirim yok.'
+      await until(async()=>await browser.evalWithArg("function(expected){return document.getElementById('notification-count').textContent==='(0 okunmamış)'&&document.getElementById('notification-status').textContent===expected}",personalStatus),25000,'Recovered personal inbox')
+      assert.equal(await browser.eval("document.getElementById('notification-list').children.length"),personalFeed.body.notifications.length)
       record('loading-error-recovery',{status:'PASS',chrome:browser.http,pid:process.pid,origin,actualResponseHeld:true,noReceiptMutation:true})
-      await browser.send('Page.navigate',{url:origin+'/personal?organization='+fixtures.org})
-      await browser.wait("!document.getElementById('workspace').hidden && document.getElementById('notification-count').textContent==='(0 okunmamış)'")
-      await browser.click('#notification-bell');await browser.wait("document.getElementById('notification-status').textContent==='Bildirimler güncellendi.'")
+      // Enter the actual company document and prove the scoped GET, not a
+      // legacy personal URL that now deliberately discards Organization scope.
+      browser.phase='authorized-organization-document'
+      await browser.send('Page.navigate',{url:origin+'/organization?organization='+encodeURIComponent(fixtures.org)})
+      await until(async()=>await browser.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization'&&currentOrg===org&&d.id===org&&d.role==='member'&&!document.getElementById('workspace').hidden&&document.getElementById('notification-count').textContent==='(0 okunmamış)'}catch{return false}}",fixtures.org),25000,'Authorized company document and inbox')
+      const ownScoped=await browser.evalWithArg("async function(org){const r=await fetch('/organization/notifications?organization='+encodeURIComponent(org),{cache:'no-store'});return {status:r.status,noStore:r.headers.get('cache-control')==='no-store',body:await r.json()}}",fixtures.org)
+      assert.equal(ownScoped.status,200);assert.equal(ownScoped.noStore,true);assert.equal(ownScoped.body.unread_count,0)
+      await browser.click('#notification-bell')
+      const scopedStatus=ownScoped.body.notifications.length?'Bildirimler güncellendi.':'Henüz bildirim yok.'
+      await until(async()=>await browser.evalWithArg("function(expected){return document.getElementById('notification-status').textContent===expected}",scopedStatus),25000,'Authorized scoped inbox rendered')
+      assert.equal(await browser.eval("document.getElementById('notification-list').children.length"),ownScoped.body.notifications.length)
       const other=new B19Chrome(origin,'ForeignOrganization');browsers.push(other);await other.start()
       await other.input('#login input[name=email]',fixtures.b.email);await other.input('#login input[name=password]',fixtures.b.password)
       await other.click('#login button');await other.wait("!document.getElementById('challenge').hidden")
       await other.input('#challenge input[name=code]',otp(fixtures.b.seed));await other.click('#challenge button');await other.wait("!document.getElementById('workspace').hidden")
-      await other.send('Page.navigate',{url:origin+'/personal?organization='+fixtures.org})
-      await other.wait("document.getElementById('status').textContent==='Access denied' || document.getElementById('status').textContent==='Giriş gerekli'")
-      assert.equal(await other.eval("document.getElementById('notification-bell').hidden && document.getElementById('notification-list').children.length===0 && document.getElementById('notification-panel').hidden"),true)
+      other.phase='foreign-organization-document'
+      await other.send('Page.navigate',{url:origin+'/organization?organization='+encodeURIComponent(fixtures.org)})
+      await other.wait("location.pathname==='/organization' && document.getElementById('status').textContent==='Access denied' && currentOrg==='' && document.getElementById('detail').textContent==='' && location.search===''")
+      assert.ok(other.http.some(r=>r.phase==='foreign-organization-document'&&r.path==='/personal/organizations'&&r.method==='GET'&&r.status===403&&r.trustedTls),'Actual denied company selection')
+      assert.equal(await other.eval("document.getElementById('notification-list').children.length===0 && document.getElementById('notification-panel').hidden && document.getElementById('company-launcher-panel').hidden && document.getElementById('memberships').textContent===''"),true)
+      const foreignScoped=await other.evalWithArg("async function(org){const r=await fetch('/organization/notifications?organization='+encodeURIComponent(org),{cache:'no-store'});return {status:r.status,noStore:r.headers.get('cache-control')==='no-store',body:await r.json()}}",fixtures.org)
+      assert.equal(foreignScoped.status,403);assert.equal(foreignScoped.noStore,true);assert.deepEqual(foreignScoped.body,{message:'Access denied'})
       await other.screenshot(join(dir,'09-foreign-organization-denied.png'))
-      record('organization-browser-boundary',{status:'PASS',own:browser.http,foreign:other.http,privateNotificationDomEmpty:true})
+      // Denial must not destroy the independently authorized Person inbox.
+      await other.send('Page.navigate',{url:origin+'/personal'})
+      await other.wait("location.pathname==='/personal' && !document.getElementById('workspace').hidden && !document.getElementById('notification-bell').hidden && document.getElementById('notification-count').textContent==='(0 okunmamış)'")
+      await other.click('#notification-bell');await other.wait("document.getElementById('notification-status').textContent==='Henüz bildirim yok.'")
+      assert.equal(await other.eval("currentOrg==='' && document.getElementById('notification-list').children.length===0 && !document.getElementById('company-launcher-panel')"),true)
+      record('organization-browser-boundary',{status:'PASS',own:browser.http,foreign:other.http,privateNotificationDomEmpty:true,foreignScoped403:true,personalInboxRetained:true})
       return
     }
     // First decisive native Medusa + real HTTPS + migrated PostgreSQL integration.

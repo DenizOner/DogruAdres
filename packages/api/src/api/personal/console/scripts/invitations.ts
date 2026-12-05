@@ -23,7 +23,7 @@ export const scriptInvitations: string = `  async function links(){
           b.disabled=true;
           try{
             await api('links',{method:'POST',body:JSON.stringify({action:'unlink',binding_id:item.id})});
-            await links();el('actor-result').textContent='';
+            await links();
             status('Hesap bağı kaldırıldı');
           }catch(e){status(e.message);if(!e.uncertain)b.disabled=false}
         };
