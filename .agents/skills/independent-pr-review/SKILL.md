@@ -9,6 +9,8 @@ This skill **cannot create reviewer independence** in the PR author/fixer's exec
 
 In the local **Lead Agent + Subagents** architecture, this skill is executed by the dedicated **Denetçi Subagent** (`denetci-reviewer`), invoked in a strictly separate, read-only context (`EnableWriteTools: false`).
 
+For task-wide GAP acceptance, use [task-completion-audit](../task-completion-audit/SKILL.md). The same independent execution may satisfy both protocols only with separate complete coverage and verdicts; task-wide acceptance does not substitute for the exact-PR review below.
+
 ## Review Protocol
 
 1. **Target Freeze:** For an active PR require the Lead's successful immediate `pre-review` target identity/mode under AGENTS.md; missing, stale or mismatched identity blocks delegation/acceptance. Reconciliation-only mode permits independent confirmation of evidence-backed corrections/challenges, not a reduced review or ready/merge permission. Do not consume the Lead's assessment conclusions until the independent source passes. Refresh the target's repo/PR/branch, complete current HEAD and PR-recorded base SHA, live `main`, mergeable state and test-merge SHA with both parents. Historical base and live main are not interchangeable. Freeze the exact comparison you actually review.
