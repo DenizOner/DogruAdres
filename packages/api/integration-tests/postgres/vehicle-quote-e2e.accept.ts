@@ -216,6 +216,27 @@ export async function verifyVehicleAndQuoteE2E(
   })()`)
   await browser.wait("document.getElementById('company-vehicles-list').textContent.includes('34 DA 2026') && document.getElementById('company-vehicles-list').textContent.includes('[Arşivli]')")
 
+  // Reopen archived vehicle detail card and verify read-only UI + HTTP mutation rejection
+  await browser.eval(`(() => {
+    const row = Array.from(document.querySelectorAll('#company-vehicles-list li')).find(li => li.textContent.includes('34 DA 2026'));
+    Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Detay').click();
+  })()`)
+  await browser.wait("!document.getElementById('company-vehicle-detail-card').hidden && document.getElementById('company-vehicle-detail-meta').textContent.includes('34 DA 2026')")
+  const archivedRo = await browser.eval(`(async () => {
+    const linkHidden = document.getElementById('company-vehicle-contact-link-form').hidden;
+    const quoteHidden = document.getElementById('company-vehicle-quote-create-form').hidden;
+    const s = await (await fetch('/personal/session')).json();
+    const patchRes = await fetch('/organization/vehicles?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf_token },
+      body: JSON.stringify({ vehicle_id: ${JSON.stringify(vehicleId)}, nickname: 'MutateArchived' })
+    });
+    return { linkHidden, quoteHidden, patchStatus: patchRes.status };
+  })()`)
+  assert.equal(archivedRo.linkHidden, true, "Archived vehicle detail must hide contact link form")
+  assert.equal(archivedRo.quoteHidden, true, "Archived vehicle detail must hide quote create form")
+  assert.ok([400, 409].includes(archivedRo.patchStatus), "PATCH on archived vehicle must be rejected (400/409)")
+
   const auditVeh = Number((await q("SELECT count(*)::int n FROM da_vehicle_audit_outbox"))[0].n)
   const auditQuote = Number((await q("SELECT count(*)::int n FROM da_quote_audit_outbox"))[0].n)
   assert.ok(auditVeh >= 2, "Vehicle audit outbox must record real mutations")
