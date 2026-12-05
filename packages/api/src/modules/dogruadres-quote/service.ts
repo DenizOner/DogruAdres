@@ -341,6 +341,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         organization_id: organizationId,
         quote_id: quote.id,
         version_number: 1,
+        status: "draft",
         title: parsed.title,
         items_json: totals.items,
         subtotal_kurus: totals.subtotal_kurus,
@@ -459,6 +460,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         organization_id: organizationId,
         quote_id: existing.id,
         version_number: nextVersionNumber,
+        status: "draft",
         title,
         items_json: totals.items,
         subtotal_kurus: totals.subtotal_kurus,
@@ -634,6 +636,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         },
         sharedContext
       )
+      await this.syncActiveVersion_(organizationId, existing.id, Number(existing.active_version || 1), { status: "approved" }, sharedContext)
       await this.emitAudit_(
         organizationId,
         actor,
@@ -661,8 +664,27 @@ export default class QuoteModuleService extends QuoteBaseService {
       },
       sharedContext
     )
+    await this.syncActiveVersion_(organizationId, existing.id, Number(existing.active_version || 1), { status: parsed.status }, sharedContext)
     await this.emitAudit_(organizationId, actor, "quote.status_changed", "quote", existing.id, ["status"], sharedContext)
     return updated
+  }
+
+  private async syncActiveVersion_(
+    organizationId: string,
+    quoteId: string,
+    versionNumber: number,
+    patch: { status?: string; recipient_name?: string | null },
+    sharedContext: QuoteMutationContext
+  ) {
+    const rows = await this.listQuoteVersions(
+      { quote_id: quoteId, organization_id: organizationId, version_number: versionNumber },
+      { take: 2 },
+      sharedContext
+    )
+    const activeVer = (rows || []).find((v: any) => !v.deleted_at)
+    if (activeVer?.id) {
+      await this.updateQuoteVersions({ id: activeVer.id, ...patch }, sharedContext)
+    }
   }
 
   @InjectTransactionManager()
@@ -709,22 +731,13 @@ export default class QuoteModuleService extends QuoteBaseService {
       },
       sharedContext
     )
-    const activeVerRows = await this.listQuoteVersions(
-      {
-        quote_id: existing.id,
-        organization_id: organizationId,
-        version_number: Number(existing.active_version || 1),
-      },
-      { take: 2 },
+    await this.syncActiveVersion_(
+      organizationId,
+      existing.id,
+      Number(existing.active_version || 1),
+      { status: "sent", recipient_name: parsed.recipient_name },
       sharedContext
     )
-    const activeVer = (activeVerRows || []).find((v: any) => !v.deleted_at)
-    if (activeVer?.id) {
-      await this.updateQuoteVersions(
-        { id: activeVer.id, recipient_name: parsed.recipient_name },
-        sharedContext
-      )
-    }
     await this.emitAudit_(
       organizationId,
       actor,
@@ -764,7 +777,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     const renderInput = {
       quote_number: quote.quote_number,
       title: versionRow.title ?? quote.title,
-      status: isActive ? quote.status : "draft",
+      status: isActive ? quote.status : (versionRow.status ?? "draft"),
       currency: quote.currency,
       active_version: targetVersion,
       subtotal_kurus: versionRow.subtotal_kurus ?? quote.subtotal_kurus,

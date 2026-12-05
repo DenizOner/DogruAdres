@@ -196,8 +196,11 @@ function bindQuoteServiceToTx(tx: Query) {
   }
   svc.updateQuoteVersions = async (data: Record<string, any>) => {
     const rows = await tx.unsafe(
-      `UPDATE "da_quote_version" SET recipient_name = COALESCE($2, recipient_name) WHERE id = $1 RETURNING *`,
-      [data.id, data.recipient_name ?? null]
+      `UPDATE "da_quote_version"
+       SET recipient_name = COALESCE($2, recipient_name),
+           status = COALESCE($3, status)
+       WHERE id = $1 RETURNING *`,
+      [data.id, data.recipient_name ?? null, data.status ?? null]
     )
     return rows[0]
   }

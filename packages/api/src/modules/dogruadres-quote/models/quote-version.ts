@@ -5,6 +5,7 @@ export const QuoteVersion = model.define("da_quote_version", {
   organization_id: model.text(),
   quote_id: model.text(),
   version_number: model.number(),
+  status: model.text().default("draft"),
   title: model.text(),
   items_json: model.json(),
   subtotal_kurus: model.number(),
