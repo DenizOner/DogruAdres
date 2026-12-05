@@ -109,20 +109,20 @@ export class Migration20261205000001 extends Migration {
       "envelope" jsonb not null,
       "status" text check ("status" in ('pending','delivered','quarantined')) not null default 'pending',
       "attempt_count" integer not null default 0,
-      "next_attempt_at" timestamptz not null,
+      "next_attempt_at" timestamptz,
       "lease_token" text,
       "lease_expires_at" timestamptz,
       "delivered_at" timestamptz,
-      "last_error_code" text,
+      "last_error_code" text check ("last_error_code" in ('SOURCE_INVALID','ENVELOPE_INVALID','INDEX_CONFLICT','INDEX_UNAVAILABLE','ATTEMPTS_EXHAUSTED','RECONCILIATION_DEFERRED')),
       "created_at" timestamptz not null default now(),
       "updated_at" timestamptz not null default now(),
       "deleted_at" timestamptz,
       constraint "da_quote_audit_outbox_pkey" primary key ("id"),
-      constraint "CHK_da_quote_audit_outbox_attempt_bounds" CHECK (attempt_count >= 0 AND attempt_count <= 20),
+      constraint "CHK_da_quote_audit_outbox_attempt_bounds" CHECK ("attempt_count" >= 0 AND "attempt_count" <= 20),
       constraint "CHK_da_quote_audit_outbox_delivery_state" CHECK ((status = 'delivered' AND delivered_at IS NOT NULL AND lease_token IS NULL AND lease_expires_at IS NULL) OR (status = 'quarantined' AND last_error_code IS NOT NULL AND lease_token IS NULL AND lease_expires_at IS NULL) OR (status = 'pending' AND delivered_at IS NULL))
     );`)
-    this.addSql(`CREATE UNIQUE INDEX IF NOT EXISTS "IDX_da_quote_audit_outbox_source" ON "da_quote_audit_outbox" ("source_module", "source_audit_event_id") WHERE deleted_at IS NULL;`)
-    this.addSql(`CREATE INDEX IF NOT EXISTS "IDX_da_quote_audit_outbox_delivery" ON "da_quote_audit_outbox" ("status", "next_attempt_at") WHERE deleted_at IS NULL;`)
+    this.addSql(`CREATE UNIQUE INDEX IF NOT EXISTS "IDX_da_quote_audit_outbox_source" ON "da_quote_audit_outbox" ("source_module", "source_audit_event_id");`)
+    this.addSql(`CREATE INDEX IF NOT EXISTS "IDX_da_quote_audit_outbox_delivery" ON "da_quote_audit_outbox" ("status", "next_attempt_at", "lease_expires_at", "created_at", "id") WHERE deleted_at IS NULL;`)
     this.addSql(`CREATE INDEX IF NOT EXISTS "IDX_da_quote_audit_outbox_deleted_at" ON "da_quote_audit_outbox" ("deleted_at") WHERE deleted_at IS NULL;`)
 
     this.addSql(`
