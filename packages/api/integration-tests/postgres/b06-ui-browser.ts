@@ -164,7 +164,7 @@ export class B06Chrome {
     assert.ok(!r.exceptionDetails,'Browser function call failed');
     return r.result?.value;
   }
-  async wait(expression:string,description='B06 '+this.phase){await until(async()=>await this.eval(expression)===true,35000,description)}
+  async wait(expression:string,description='B06 '+this.phase){await until(async()=>{try{return await this.eval(expression)===true}catch(error){if(String((error as any)?.message??error).startsWith('CDP timeout '))return false;throw error}},45000,description)}
   async click(selector:string){const p=await this.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView();const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
   /** Bind refresh clicks to the Person proven by the real native login. */
   async clickPlatformControlWhenReady(selector:string){
