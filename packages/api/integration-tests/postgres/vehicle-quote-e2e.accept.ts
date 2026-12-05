@@ -89,13 +89,27 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(neg.foreignExportStatus, 403, "Foreign-org quote export must return HTTP 403 (no 404 oracle)")
 
   // 6. Multi-item Quote creation from Rehber card ("Teklif Oluştur") + full edit -> approve -> send -> v2 edit -> re-approve -> PDF/JPG export -> clone
+  // Refresh organization workspace so quote vehicle selector includes the newly created vehicle
+  await browser.eval(`(async () => {
+    const org = ${JSON.stringify(organizationId)};
+    const vRes = await fetch('/organization/vehicles?organization=' + encodeURIComponent(org) + '&limit=100');
+    const vData = await vRes.json();
+    const sel = document.getElementById('company-quote-vehicle-select');
+    if (sel && Array.isArray(vData.vehicles)) {
+      sel.replaceChildren();
+      const empty = document.createElement('option'); empty.value = ''; empty.textContent = 'Araç seçilmedi'; sel.append(empty);
+      for (const v of vData.vehicles) {
+        const o = document.createElement('option'); o.value = v.id; o.textContent = v.plate_number || v.id; sel.append(o);
+      }
+    }
+  })()`)
   await browser.eval(`(() => {
     const btn = Array.from(document.querySelectorAll('#company-contacts-list button')).find(b => b.getAttribute('aria-label')?.includes('Ahmet Filo E2E'));
     btn.click();
   })()`)
   await browser.wait("!document.getElementById('company-quote-create-form').hidden")
   await browser.click("#company-quote-add-item")
-  await browser.eval(`(() => {
+  const selectedVeh = await browser.eval(`(() => {
     const f = document.getElementById('company-quote-create-form');
     f.elements.vehicle_id.value = ${JSON.stringify(vehicleId)};
     f.elements.title.value = 'E2E Coklu Kalem Teklifi';
@@ -109,12 +123,15 @@ export async function verifyVehicleAndQuoteE2E(
     rows[1].querySelector('[name="item_description"]').value = 'Yag Filtresi';
     rows[1].querySelector('[name="quantity"]').value = '1';
     rows[1].querySelector('[name="unit_price_tl"]').value = '250.50';
+    return f.elements.vehicle_id.value;
   })()`)
+  assert.equal(selectedVeh, vehicleId, "Quote create form must select newly created vehicleId")
   await browser.click("#company-quote-create-form button[type='submit']")
   await browser.wait("document.getElementById('company-quotes-list').textContent.includes('E2E Coklu Kalem Teklifi')")
 
-  const qRows = await q("SELECT id, quote_number, status, active_version, total_kurus FROM da_quote WHERE organization_id=$1 AND title='E2E Coklu Kalem Teklifi' AND deleted_at IS NULL", [organizationId])
+  const qRows = await q("SELECT id, quote_number, status, active_version, total_kurus, vehicle_id FROM da_quote WHERE organization_id=$1 AND title='E2E Coklu Kalem Teklifi' AND deleted_at IS NULL", [organizationId])
   assert.equal(qRows.length, 1, "Real PG16 must persist multi-item quote")
+  assert.equal(qRows[0].vehicle_id, vehicleId, "Real PG16 must persist selected vehicle_id on quote")
   assert.equal(qRows[0].status, "draft")
   assert.equal(Number(qRows[0].active_version), 1)
   const quoteId = String(qRows[0].id)

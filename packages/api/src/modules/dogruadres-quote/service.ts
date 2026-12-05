@@ -757,7 +757,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       watermark_text: versionRow.watermark_text ?? quote.watermark_text,
       vehicle_label: options?.vehicleLabel ?? null,
       recipient_name: quote.recipient_name,
-      notes: versionRow.notes ?? quote.notes,
+      notes: versionRow.notes ?? null,
       items: (versionRow.items_json ?? []) as any[],
     }
     const buffer = format === "pdf" ? renderQuotePdf(renderInput) : await renderQuoteJpgAsync(renderInput)

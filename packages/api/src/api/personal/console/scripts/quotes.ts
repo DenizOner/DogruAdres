@@ -39,9 +39,15 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
     );
     const kdvLbl=document.createElement('label');kdvLbl.className='da-label';kdvLbl.textContent='KDV (%)';
     const kdvSel=document.createElement('select');kdvSel.className='da-input';kdvSel.name='tax_rate_bps';kdvSel.style.width='5.5rem';
-    for(const [val,txt] of [['2000','%20'],['1000','%10'],['100','%1'],['0','%0']]){
+    const targetBps=String(item?.tax_rate_bps??2000);
+    const kdvOpts=[['2000','%20'],['1000','%10'],['100','%1'],['0','%0']];
+    if(!kdvOpts.some(([v])=>v===targetBps)){
+      const pct=Number(targetBps)/100;
+      kdvOpts.push([targetBps,'%'+(Number.isInteger(pct)?String(pct):pct.toFixed(2))]);
+    }
+    for(const [val,txt] of kdvOpts){
       const o=document.createElement('option');o.value=val;o.textContent=txt;
-      if(String(item?.tax_rate_bps??2000)===val)o.selected=true;
+      if(targetBps===val)o.selected=true;
       kdvSel.append(o);
     }
     kdvLbl.append(kdvSel);row.append(kdvLbl);
@@ -318,6 +324,12 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteSu
         if(sf.elements.default_draft_watermark)sf.elements.default_draft_watermark.checked=s.default_draft_watermark!==false;
         if(sf.elements.watermark_text)sf.elements.watermark_text.value=s.watermark_text||'TASLAK';
         setQuoteFormState('company-quote-settings-form',role==='owner'||role==='admin');
+      }
+      const cf=el('company-quote-create-form');
+      if(cf){
+        if(cf.elements.validity_business_days)cf.elements.validity_business_days.value=String(s.default_validity_business_days||7);
+        if(cf.elements.draft_watermark_enabled)cf.elements.draft_watermark_enabled.checked=s.default_draft_watermark!==false;
+        if(cf.elements.watermark_text)cf.elements.watermark_text.value=s.watermark_text||'TASLAK';
       }
       const refreshAll=(msg)=>{
         void loadCompanyQuotes(orgId,quoteOrgReq(),role,msg);

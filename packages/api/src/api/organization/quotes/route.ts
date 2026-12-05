@@ -47,18 +47,19 @@ function buildPolicyAAdapter(
 }
 
 async function resolveDisplayNames(
-  accessSvc: ReturnType<typeof access>,
-  token: string,
+  req: MedusaRequest,
   orgParam: string
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>()
   try {
-    const fn = (accessSvc as any).personalMemberships ?? (accessSvc as any).personalOrganizationMemberships
-    if (typeof fn === "function") {
-      const mRes = await fn.call(accessSvc, token, orgParam)
-      const list = Array.isArray(mRes) ? mRes : mRes?.memberships || []
-      for (const m of list) {
-        if (m?.person_id && m?.display_name) map.set(String(m.person_id), String(m.display_name))
+    const pg = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
+    if (pg && typeof pg.raw === "function") {
+      const res = await pg.raw(
+        "SELECT m.person_id, p.display_name FROM da_organization_membership m JOIN da_person p ON p.id = m.person_id WHERE m.organization_id = ? AND m.deleted_at IS NULL",
+        [orgParam]
+      )
+      for (const row of res?.rows ?? []) {
+        if (row?.person_id && row?.display_name) map.set(String(row.person_id), String(row.display_name))
       }
     }
   } catch {}
@@ -163,7 +164,7 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const [page, settings, names] = await Promise.all([
     quoteSvc.listLiveQuotes(activeOrg.id, vehicleId, { limit: limitRaw, offset: offsetRaw }),
     quoteSvc.getOrgSettings(activeOrg.id),
-    resolveDisplayNames(accessSvc, token, orgParam),
+    resolveDisplayNames(req, orgParam),
   ])
   return res.status(200).json({
     organization_id: activeOrg.id,
@@ -221,7 +222,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       if (srcTargetErr) return res.status(srcTargetErr.status).json({ message: srcTargetErr.message })
       const [quote, names] = await Promise.all([
         quoteSvc.cloneQuote(orgParam, parsedSource.data, adapter),
-        resolveDisplayNames(accessSvc, token, orgParam),
+        resolveDisplayNames(req, orgParam),
       ])
       return res.status(201).json({ quote: sanitizeQuoteForClient(quote, names) })
     }
@@ -235,7 +236,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
     const [quote, names] = await Promise.all([
       quoteSvc.createQuote(orgParam, rest, adapter),
-      resolveDisplayNames(accessSvc, token, orgParam),
+      resolveDisplayNames(req, orgParam),
     ])
     return res.status(201).json({ quote: sanitizeQuoteForClient(quote, names) })
   } catch (err: any) {
@@ -286,7 +287,7 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
       const { action: _a, ...rest } = body
       const [quote, names] = await Promise.all([
         quoteSvc.approveQuote(orgParam, quoteId, adapter, {}, rest),
-        resolveDisplayNames(accessSvc, token, orgParam),
+        resolveDisplayNames(req, orgParam),
       ])
       return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
     }
@@ -294,7 +295,7 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
       const { action: _a, ...rest } = body
       const [quote, names] = await Promise.all([
         quoteSvc.transitionStatus(orgParam, quoteId, rest, adapter),
-        resolveDisplayNames(accessSvc, token, orgParam),
+        resolveDisplayNames(req, orgParam),
       ])
       return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
     }
@@ -308,7 +309,7 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
       if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
       const [quote, names] = await Promise.all([
         quoteSvc.recordSend(orgParam, quoteId, rest, adapter),
-        resolveDisplayNames(accessSvc, token, orgParam),
+        resolveDisplayNames(req, orgParam),
       ])
       return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
     }
@@ -321,7 +322,7 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
     if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
     const [quote, names] = await Promise.all([
       quoteSvc.updateQuoteVersion(orgParam, quoteId, rest, adapter),
-      resolveDisplayNames(accessSvc, token, orgParam),
+      resolveDisplayNames(req, orgParam),
     ])
     return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
   } catch (err: any) {

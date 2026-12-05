@@ -7345,7 +7345,7 @@ export default async function({container}:any){
     assert.deepEqual((await get(selected(organizations[0].id))).body.stores.map((x:any)=>x.id).sort(),
       stores.slice(0,2).map(x=>x.id).sort())
     await verifyVehicleAndQuoteE2E(browser,{
-      origin,q,
+      origin:browser.origin,q,
       organizationId:organizations[0].id,
       foreignOrganizationId:organizations[2].id,
     })
