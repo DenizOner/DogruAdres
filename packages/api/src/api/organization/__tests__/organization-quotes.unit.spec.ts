@@ -90,6 +90,18 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(buf1[buf1.length - 2]).toBe(0xff)
     expect(buf1[buf1.length - 1]).toBe(0xd9)
     expect(buf1.equals(buf2)).toBe(false)
+
+    // 15+ items should grow image height dynamically rather than truncating after 8th item
+    const manyItems = Array.from({ length: 18 }, (_, i) => ({
+      description: `Kalem ${i + 1}`,
+      quantity: 1,
+      unit_price_kurus: 1000,
+      line_total_kurus: 1000,
+    }))
+    const bufMany = renderQuoteJpg({ ...common, quote_number: "TKL-2026-0018", title: "Coklu JPG", items: manyItems })
+    expect(bufMany[0]).toBe(0xff)
+    expect(bufMany[1]).toBe(0xd8)
+    expect(bufMany.length).toBeGreaterThan(buf1.length)
   })
 
   test("normalizeQuoteItems rejects totals exceeding PG integer range with ZodError (HTTP 400)", () => {
@@ -237,5 +249,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const quotesScript = readFileSync(join(__dirname, "../../personal/console/scripts/quotes.ts"), "utf8")
     const clearBlock = quotesScript.slice(quotesScript.indexOf("function clearVehicleQuotes()"), quotesScript.indexOf("function clearCompanyQuotes()"))
     expect(clearBlock).toContain("quoteSubmitting=false")
+    const loadVehBlock = quotesScript.slice(quotesScript.indexOf("async function loadVehicleQuotes("), quotesScript.indexOf("async function loadVehicleQuotes(") + 220)
+    expect(loadVehBlock).toContain("if(!vehicleId||vehicleId!==detailVehicleId)return;")
   })
 })

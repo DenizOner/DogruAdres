@@ -548,7 +548,9 @@ function encodeRgbToJpeg(rgb: Uint8Array, width: number, height: number): Buffer
 
 export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
   const width = 640
-  const height = 480
+  const itemsStartY = input.recipient_name ? 132 : 110
+  const rawHeight = Math.max(480, itemsStartY + input.items.length * 20 + 90)
+  const height = Math.ceil(rawHeight / 8) * 8
   const rgb = new Uint8Array(width * height * 3)
   rgb.fill(255)
 
@@ -574,13 +576,12 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
     cy += 22
   }
 
-  // Items (first 8 visible lines on JPG summary card)
+  // Render every accepted line item without silent truncation
   cy += 8
-  for (const item of input.items.slice(0, 8)) {
+  for (const item of input.items) {
     const line = `${item.description.slice(0, 26)} X${item.quantity} ${formatTry(item.line_total_kurus)}`
     drawBitmapText(rgb, width, height, 20, cy, line, 2, [31, 41, 55])
     cy += 20
-    if (cy > height - 90) break
   }
 
   // Totals footer
@@ -599,7 +600,7 @@ export function renderQuoteJpg(input: QuoteRenderInput): Buffer {
   // Configurable red Draft watermark text
   if (shouldRenderDraftWatermark(input)) {
     const wmText = (input.watermark_text || "TASLAK").slice(0, 16)
-    drawBitmapText(rgb, width, height, 150, 200, wmText, 5, [215, 32, 32])
+    drawBitmapText(rgb, width, height, 150, Math.floor(height / 2) - 20, wmText, 5, [215, 32, 32])
   }
 
   return encodeRgbToJpeg(rgb, width, height)
