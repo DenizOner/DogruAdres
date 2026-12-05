@@ -709,6 +709,21 @@ export default class QuoteModuleService extends QuoteBaseService {
       },
       sharedContext
     )
+    const activeVerRows = await this.listQuoteVersions(
+      {
+        quote_id: existing.id,
+        organization_id: organizationId,
+        version_number: Number(existing.active_version || 1),
+      },
+      { take: 1 },
+      sharedContext
+    )
+    if (activeVerRows?.[0]?.id) {
+      await this.updateQuoteVersions(
+        { id: activeVerRows[0].id, recipient_name: parsed.recipient_name },
+        sharedContext
+      )
+    }
     await this.emitAudit_(
       organizationId,
       actor,
