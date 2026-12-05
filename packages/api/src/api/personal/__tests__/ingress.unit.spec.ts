@@ -1,10 +1,46 @@
 import { nativeIngress, trustedOrigin } from "../security"
 import middlewareConfig from "../../middlewares"
 import { GET as organizationsGet } from "../organizations/route"
+const routeContracts = require("../../../../integration-tests/session-vertical/public-route-contract.js")
 describe("personal ingress (unit contract only)",()=>{
   beforeEach(()=>{process.env.DOGRUADRES_IDENTITY_ENABLED="true";process.env.DOGRUADRES_PUBLIC_ORIGIN="https://example.invalid"})
   afterEach(()=>{delete process.env.DOGRUADRES_IDENTITY_ENABLED;delete process.env.DOGRUADRES_PUBLIC_ORIGIN})
   async function probe(path:string,method="GET",authorization?:string,bound=false){const next=jest.fn();const res:any={status:jest.fn().mockReturnThis(),json:jest.fn()};await nativeIngress({originalUrl:path,method,headers:{authorization},...(authorization?.startsWith('Basic ')?{auth_context:{actor_type:'api-key',actor_id:'key'}}:{}),scope:{resolve:()=>({personalNativeCredential:async()=>bound?{}:null,personalMachineGrant:async()=>true})}} as any,res,next);return {next,res}}
+  it("matches scoped route exports at native ingress and denies unexported methods",async()=>{
+    const routes = routeContracts.publicRouteContracts("native") as Array<{path:string,methods:string[]}>
+    for(const route of routes){
+      for(const method of routeContracts.methods as string[]){
+        const expected=route.methods.includes(method)
+        for(const credential of expected ? [undefined] : [undefined,"Bearer invalid","Basic invalid"]){
+          const {next,res}=await probe(route.path+"?contract=synthetic",method,credential)
+          if(expected){
+            expect(next).toHaveBeenCalledTimes(1)
+            expect(res.status).not.toHaveBeenCalled()
+          }else{
+            expect(next).not.toHaveBeenCalled()
+            expect(res.status).toHaveBeenCalledWith(401)
+          }
+        }
+      }
+    }
+    for(const route of routeContracts.normalizationContracts("native",routes)){
+      for(const method of routeContracts.methods as string[]){
+        const {next,res}=await probe(route.path,method)
+        if(route.methods.includes(method)){
+          expect(next).toHaveBeenCalledTimes(1)
+          expect(res.status).not.toHaveBeenCalled()
+        }else{
+          expect(next).not.toHaveBeenCalled()
+          expect(res.status).toHaveBeenCalledWith(route.deniedStatus)
+        }
+      }
+    }
+    for(const credential of ["Bearer invalid","Basic invalid"]){
+      const denied=await probe("/personal/register","POST",credential)
+      expect(denied.next).not.toHaveBeenCalled()
+      expect(denied.res.status).toHaveBeenCalledWith(401)
+    }
+  })
   it.each(["/admin/users/me","/vendor/products","/store/customers/me","/auth/token/refresh","/auth/session","/admin/workflows-executions/a/run"])("rejects unbound native actor credentials: %s",async path=>{const {next,res}=await probe(path,"GET","Bearer native-token");expect(next).not.toHaveBeenCalled();expect(res.status).toHaveBeenCalledWith(401)})
   it.each(["/store/regions","/personal","/personal/session"])("preserves allowed locale/auth surface %s",async path=>expect((await probe(path)).next).toHaveBeenCalled())
   it("admits only exact read-only Organization-scoped order-group route, not native customer reads",async()=>{

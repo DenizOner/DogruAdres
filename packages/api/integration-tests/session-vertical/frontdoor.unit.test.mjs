@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process'
 import http from 'node:http'
 import {once} from 'node:events'
 import {allowedPublicRequest,startFrontdoor} from '../../scripts/personal-frontdoor.mjs'
+import contracts from './public-route-contract.js'
 
 test("B22 Owner temporary pause permits only exact GET/POST first-party relay",()=>{
   for(const method of ["GET","POST"])
@@ -452,6 +453,57 @@ test('B22 mandatory Owner email preflight relays only exact GET, never native or
     assert.equal(allowedPublicRequest(method,path),false)
   for(const nested of [path+'/x',path+'/',path+'/sel_foreign'])
     assert.equal(allowedPublicRequest('GET',nested),false)
+})
+
+test('scoped route exports match actual public HTTP relay and deny unexported methods', async () => {
+  const routes = contracts.publicRouteContracts('public')
+  const received = []
+  const upstream = http.createServer((req, res) => { received.push({ method: req.method, path: req.url }); res.end('synthetic') })
+  upstream.listen(0, '127.0.0.1')
+  await once(upstream, 'listening')
+  let front
+  try {
+    const reservation = http.createServer()
+    reservation.listen(0, '127.0.0.1')
+    await once(reservation, 'listening')
+    const port = reservation.address().port
+    await new Promise(resolve => reservation.close(resolve))
+    const origin = 'http://127.0.0.1:' + port
+    front = startFrontdoor({
+      NODE_ENV: 'test', DOGRUADRES_PUBLIC_ORIGIN: origin,
+      DOGRUADRES_PRIVATE_API: 'http://127.0.0.1:' + upstream.address().port,
+      DOGRUADRES_FRONTDOOR_HOST: '127.0.0.1', DOGRUADRES_FRONTDOOR_PORT: String(port),
+      COOKIE_SECRET: 'synthetic-test-secret-not-used-in-production'
+    })
+    await once(front, 'listening')
+    for (const route of routes) {
+      for (const method of contracts.methods) {
+        const expected = route.methods.includes(method)
+        const label = method + ' ' + route.path
+        assert.equal(allowedPublicRequest(method, route.path), expected, label)
+        const before = received.length
+        const target = route.path + '?contract=synthetic'
+        const response = await fetch(origin + target, { method })
+        assert.equal(response.status, expected ? 200 : 401, label)
+        await response.arrayBuffer()
+        assert.equal(received.length, before + Number(expected), label)
+        if (expected) assert.deepEqual(received.at(-1), { method, path: target }, label)
+      }
+    }
+    for (const route of contracts.normalizationContracts('public', routes)) {
+      for (const method of contracts.methods) {
+        const before = received.length
+        const response = await fetch(origin + route.path, { method })
+        assert.equal(response.status, route.deniedStatus, method + ' ' + route.path)
+        await response.arrayBuffer()
+        assert.equal(received.length, before)
+      }
+    }
+  } finally {
+    const servers = [front, upstream].filter(Boolean)
+    for (const server of servers) server.closeAllConnections()
+    await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))))
+  }
 })
 
 test('frontdoor and private-api ESM entrypoints load .ts contracts without MODULE_TYPELESS_PACKAGE_JSON warning',()=>{
