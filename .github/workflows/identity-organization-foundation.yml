@@ -451,7 +451,7 @@ jobs:
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/api/dogruadres/__tests__/vehicle-routes.unit.spec.ts src/api/personal/__tests__/company-vehicles-console.unit.spec.ts src/api/organization/__tests__/organization-vehicles-ingress.unit.spec.ts src/api/organization/__tests__/organization-vehicles-route.unit.spec.ts src/api/organization/__tests__/organization-vehicle-contacts.unit.spec.ts src/api/organization/__tests__/organization-vehicle-orders.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/service.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/validation.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/vehicle-relay.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/authorization.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/vehicle-uow.unit.spec.ts src/jobs/__tests__/dogruadres-audit-relay.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/service.unit.spec.ts
+        run: bun run jest --runInBand --runTestsByPath src/api/dogruadres/__tests__/vehicle-routes.unit.spec.ts src/api/personal/__tests__/company-vehicles-console.unit.spec.ts src/api/organization/__tests__/organization-vehicles-ingress.unit.spec.ts src/api/organization/__tests__/organization-vehicles-route.unit.spec.ts src/api/organization/__tests__/organization-vehicle-contacts.unit.spec.ts src/api/organization/__tests__/organization-vehicle-orders.unit.spec.ts src/api/organization/__tests__/organization-quotes.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/service.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/validation.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/vehicle-relay.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/authorization.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/vehicle-uow.unit.spec.ts src/jobs/__tests__/dogruadres-audit-relay.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/service.unit.spec.ts
       - name: DA-CAT unit tests (Rehber, Canonical Merge & Inventory)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
@@ -671,6 +671,7 @@ jobs:
           bun integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts
           bun integration-tests/postgres/foundation-membership-transaction.pg16.test.ts
           bun integration-tests/postgres/vehicle-policy-a-compensation.pg16.test.ts
+          bun integration-tests/postgres/quote-lifecycle.pg16.test.ts
           # Focused B22 delivery-clock PG16 acceptance is independent of the
           # later, still-MANDATORY ClamAV/Chrome gates. An upstream APT mirror
           # outage must not erase the evidence for this isolated user risk.

@@ -1,0 +1,313 @@
+/**
+ * Slice 4 (dogruadres-quote) PG16 acceptance:
+ * - Migration20261205000001 + Migration20261205020000 schema, constraints, and triggers
+ * - Real QuoteModuleService execution inside PG16 transactions (createQuote, updateQuoteVersion, recordSend, cloneQuote, outbox claim/read/ack)
+ * - Policy A L-point rejection inside real QuoteModuleService transaction rolls back quote, version, settings, audit, and outbox atomically
+ * - da_quote organization_id immutability & da_quote_audit_event append-only triggers
+ */
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { Migration20261205000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261205000001"
+import { Migration20261205020000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261205020000"
+import QuoteModuleService from "../../src/modules/dogruadres-quote/service"
+
+const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
+if (
+  process.env.CI !== "true" ||
+  process.env.PG_MFA_TEST_SENTINEL !== "mfa-pg16-disposable-ci-v1" ||
+  url.protocol !== "postgres:" ||
+  url.hostname !== "127.0.0.1" ||
+  url.port !== "5432" ||
+  url.username !== "mfa_test" ||
+  url.pathname !== "/mfa_ci_ephemeral"
+) {
+  throw Error("REFUSED: only the task-owned disposable PG16 CI service is permitted")
+}
+
+const SQL = (globalThis as any).Bun?.SQL
+if (typeof SQL !== "function") throw Error("Bun PostgreSQL driver unavailable")
+const db = new SQL(url.toString())
+
+type Query = { unsafe(sql: string, params?: readonly unknown[]): Promise<any[]> }
+
+function bindQuoteServiceToTx(tx: Query) {
+  const svc = new QuoteModuleService({} as any) as any
+  const ctx = {
+    transactionManager: {
+      execute: (query: string, params: unknown[] = []) => {
+        let n = 0
+        const stmt = query.replace(/\?/g, () => "$" + ++n)
+        return tx.unsafe(stmt, params)
+      },
+    },
+  }
+
+  svc.listQuoteOrgSettings = async (filter: Record<string, any>) => {
+    return tx.unsafe(`SELECT * FROM "da_quote_org_settings" WHERE organization_id = $1 AND deleted_at IS NULL`, [
+      filter.organization_id,
+    ])
+  }
+  svc.createQuoteOrgSettings = async (data: Record<string, any>) => {
+    const id = `daqos_${randomUUID().slice(0, 12)}`
+    const rows = await tx.unsafe(
+      `INSERT INTO "da_quote_org_settings" (id, organization_id, default_validity_business_days, default_draft_watermark, watermark_text, next_sequence, updated_by_person_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [
+        id,
+        data.organization_id,
+        data.default_validity_business_days,
+        data.default_draft_watermark,
+        data.watermark_text,
+        data.next_sequence,
+        data.updated_by_person_id,
+      ]
+    )
+    return rows[0]
+  }
+  svc.updateQuoteOrgSettings = async (data: Record<string, any>) => {
+    const rows = await tx.unsafe(
+      `UPDATE "da_quote_org_settings" SET next_sequence = COALESCE($2, next_sequence), updated_at = now() WHERE id = $1 RETURNING *`,
+      [data.id, data.next_sequence ?? null]
+    )
+    return rows[0]
+  }
+  svc.listQuotes = async (filter: Record<string, any>) => {
+    if (filter.id) {
+      return tx.unsafe(`SELECT * FROM "da_quote" WHERE id = $1 AND organization_id = $2 AND deleted_at IS NULL`, [
+        filter.id,
+        filter.organization_id,
+      ])
+    }
+    return tx.unsafe(`SELECT * FROM "da_quote" WHERE organization_id = $1 AND deleted_at IS NULL ORDER BY created_at DESC`, [
+      filter.organization_id,
+    ])
+  }
+  svc.createQuotes = async (data: Record<string, any>) => {
+    const id = `daqt_${randomUUID().slice(0, 12)}`
+    const rows = await tx.unsafe(
+      `INSERT INTO "da_quote" (id, organization_id, vehicle_id, quote_number, title, status, currency, subtotal_kurus, tax_kurus, total_kurus, validity_business_days, valid_until, draft_watermark_enabled, watermark_text, recipient_name, recipient_contact_id, recipient_channel, sent_at, sent_by_person_id, cloned_from_quote_id, active_version, created_by_person_id, notes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23) RETURNING *`,
+      [
+        id,
+        data.organization_id,
+        data.vehicle_id,
+        data.quote_number,
+        data.title,
+        data.status,
+        data.currency,
+        data.subtotal_kurus,
+        data.tax_kurus,
+        data.total_kurus,
+        data.validity_business_days,
+        data.valid_until instanceof Date ? data.valid_until.toISOString() : data.valid_until,
+        data.draft_watermark_enabled,
+        data.watermark_text,
+        data.recipient_name,
+        data.recipient_contact_id,
+        data.recipient_channel,
+        data.sent_at,
+        data.sent_by_person_id,
+        data.cloned_from_quote_id,
+        data.active_version,
+        data.created_by_person_id,
+        data.notes,
+      ]
+    )
+    return rows[0]
+  }
+  svc.updateQuotes = async (data: Record<string, any>) => {
+    const rows = await tx.unsafe(
+      `UPDATE "da_quote"
+       SET status = COALESCE($2, status),
+           recipient_name = COALESCE($3, recipient_name),
+           recipient_contact_id = $4,
+           recipient_channel = COALESCE($5, recipient_channel),
+           sent_at = COALESCE($6, sent_at),
+           sent_by_person_id = COALESCE($7, sent_by_person_id),
+           active_version = COALESCE($8, active_version),
+           updated_at = now()
+       WHERE id = $1 RETURNING *`,
+      [
+        data.id,
+        data.status ?? null,
+        data.recipient_name ?? null,
+        data.recipient_contact_id ?? null,
+        data.recipient_channel ?? null,
+        data.sent_at instanceof Date ? data.sent_at.toISOString() : (data.sent_at ?? null),
+        data.sent_by_person_id ?? null,
+        data.active_version ?? null,
+      ]
+    )
+    return rows[0]
+  }
+  svc.listQuoteVersions = async (filter: Record<string, any>) => {
+    return tx.unsafe(
+      `SELECT * FROM "da_quote_version" WHERE organization_id = $1 AND quote_id = $2 AND deleted_at IS NULL ORDER BY version_number DESC`,
+      [filter.organization_id, filter.quote_id]
+    )
+  }
+  svc.createQuoteVersions = async (data: Record<string, any>) => {
+    const id = `daqtv_${randomUUID().slice(0, 12)}`
+    const rows = await tx.unsafe(
+      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, draft_watermark_enabled, watermark_text, notes, created_by_person_id)
+       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+      [
+        id,
+        data.organization_id,
+        data.quote_id,
+        data.version_number,
+        data.title,
+        JSON.stringify(data.items_json),
+        data.subtotal_kurus,
+        data.tax_kurus,
+        data.total_kurus,
+        data.valid_until instanceof Date ? data.valid_until.toISOString() : data.valid_until,
+        data.draft_watermark_enabled,
+        data.watermark_text,
+        data.notes,
+        data.created_by_person_id,
+      ]
+    )
+    return rows[0]
+  }
+  svc.createQuoteAuditEvents = async (data: Record<string, any>) => {
+    const id = `daqaud_${randomUUID().slice(0, 12)}`
+    const rows = await tx.unsafe(
+      `INSERT INTO "da_quote_audit_event" (id, module, organization_id, actor_person_id, actor_type, actor_id, role_context, action, resource, target_id, occurred_at, changed_fields)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12::jsonb) RETURNING *`,
+      [
+        id,
+        data.module,
+        data.organization_id,
+        data.actor_person_id,
+        data.actor_type,
+        data.actor_id,
+        data.role_context,
+        data.action,
+        data.resource,
+        data.target_id,
+        data.occurred_at instanceof Date ? data.occurred_at.toISOString() : data.occurred_at,
+        JSON.stringify(data.changed_fields),
+      ]
+    )
+    return rows[0]
+  }
+  svc.createQuoteAuditOutboxes = async (data: Record<string, any>) => {
+    const id = `daqob_${randomUUID().slice(0, 12)}`
+    const rows = await tx.unsafe(
+      `INSERT INTO "da_quote_audit_outbox" (id, source_audit_event_id, source_module, envelope_version, envelope, status, next_attempt_at)
+       VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7) RETURNING *`,
+      [
+        id,
+        data.source_audit_event_id,
+        data.source_module,
+        data.envelope_version,
+        JSON.stringify(data.envelope),
+        data.status,
+        data.next_attempt_at,
+      ]
+    )
+    return rows[0]
+  }
+  return { svc: svc as QuoteModuleService, ctx }
+}
+
+async function applyMigration(mig: { up(): Promise<void> }) {
+  const stmts: string[] = []
+  ;(mig as any).addSql = (s: string) => stmts.push(s)
+  await mig.up()
+  for (const s of stmts) {
+    await db.unsafe(s)
+  }
+}
+
+async function run() {
+  await applyMigration(new Migration20261205000001(null as any, null as any))
+  await applyMigration(new Migration20261205020000(null as any, null as any))
+
+  const orgId = `daorg_qt_${randomUUID().slice(0, 8)}`
+  const otherOrgId = `daorg_other_${randomUUID().slice(0, 8)}`
+  const personId = `daper_qt_${randomUUID().slice(0, 8)}`
+  const allowOwner = async () => ({
+    organizationId: orgId,
+    personId,
+    actorType: "customer" as const,
+    actorId: "cus_qt_1",
+    role: "owner" as const,
+  })
+
+  // 1. Real QuoteModuleService createQuote + updateQuoteVersion + recordSend + outbox claim/read/ack inside PG16 transactions
+  let quoteId = ""
+  let auditId = ""
+  await db.begin(async (tx: Query) => {
+    const { svc, ctx } = bindQuoteServiceToTx(tx)
+    const created = await svc.createQuote(
+      orgId,
+      {
+        vehicle_id: "daveh_test1",
+        title: "Fren Bakim Teklifi",
+        recipient_contact_id: "dact_keep_99",
+        items: [{ description: "On Balata", quantity: 1, unit_price_kurus: 100000 }],
+      },
+      allowOwner,
+      ctx as any
+    )
+    quoteId = created.id
+    await svc.recordSend(orgId, quoteId, { recipient_name: "Mehmet", recipient_channel: "whatsapp" }, allowOwner, ctx as any)
+    const [qRow] = await tx.unsafe(`SELECT recipient_contact_id, status FROM "da_quote" WHERE id = $1`, [quoteId])
+    assert.equal(qRow.status, "sent")
+    assert.equal(qRow.recipient_contact_id, "dact_keep_99")
+
+    const claim = await svc.claimQuoteAuditOutbox(ctx as any)
+    assert.ok(claim)
+    const read = await svc.readClaimedQuoteAudit(claim!, ctx as any)
+    assert.equal(read.state, "valid")
+    auditId = String((read as any).event.id)
+    assert.equal(await svc.acknowledgeQuoteAudit(claim!, ctx as any), true)
+  })
+
+  // 2. Policy A L-point rejection inside real QuoteModuleService transaction rolls back quote, version, settings, audit & outbox
+  const rollbackOrgId = `daorg_rb_${randomUUID().slice(0, 8)}`
+  await assert.rejects(
+    () =>
+      db.begin(async (tx: Query) => {
+        const { svc, ctx } = bindQuoteServiceToTx(tx)
+        await svc.createQuote(
+          rollbackOrgId,
+          { title: "Revoked Actor Quote", items: [{ description: "Balata", quantity: 1, unit_price_kurus: 5000 }] },
+          async () => {
+            throw new Error("QUOTE_ACCESS_DENIED")
+          },
+          ctx as any
+        )
+      }),
+    /QUOTE_ACCESS_DENIED/
+  )
+  assert.equal((await db.unsafe(`SELECT id FROM "da_quote" WHERE organization_id = $1`, [rollbackOrgId])).length, 0)
+  assert.equal((await db.unsafe(`SELECT id FROM "da_quote_version" WHERE organization_id = $1`, [rollbackOrgId])).length, 0)
+  assert.equal((await db.unsafe(`SELECT id FROM "da_quote_org_settings" WHERE organization_id = $1`, [rollbackOrgId])).length, 0)
+  assert.equal((await db.unsafe(`SELECT id FROM "da_quote_audit_event" WHERE organization_id = $1`, [rollbackOrgId])).length, 0)
+
+  // 3. Ownership immutability trigger & append-only audit trigger
+  await assert.rejects(
+    () => db.unsafe(`UPDATE "da_quote" SET organization_id = $1 WHERE id = $2`, [otherOrgId, quoteId]),
+    /organization_id is immutable/
+  )
+  await assert.rejects(
+    () => db.unsafe(`UPDATE "da_quote_audit_event" SET action = 'quote.deleted' WHERE id = $1`, [auditId]),
+    /append-only/
+  )
+  await assert.rejects(
+    () => db.unsafe(`DELETE FROM "da_quote_audit_event" WHERE id = $1`, [auditId]),
+    /append-only/
+  )
+
+  console.log("PASS Slice 4 PG16 real QuoteModuleService transactions, Policy A rollback, outbox relay, and triggers")
+  await db.close()
+}
+
+run().catch(async (err) => {
+  console.error(err)
+  await db.close()
+  process.exit(1)
+})

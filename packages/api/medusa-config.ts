@@ -203,5 +203,8 @@ module.exports = withMercur({
     {
       resolve: './src/modules/dogruadres-inventory',
     },
+    {
+      resolve: './src/modules/dogruadres-quote',
+    },
   ],
 })

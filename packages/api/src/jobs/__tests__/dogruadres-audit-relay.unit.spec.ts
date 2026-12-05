@@ -1,11 +1,12 @@
-import dogruadresAuditRelayJob, { config, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch } from "../dogruadres-audit-relay"
-import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow } from "../../workflows/dogruadres-audit-relay"
+import dogruadresAuditRelayJob, { config, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch } from "../dogruadres-audit-relay"
+import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow } from "../../workflows/dogruadres-audit-relay"
 
 jest.mock("../../workflows/dogruadres-audit-relay", () => ({
   relayFoundationAuditWorkflow: jest.fn(),
   relayVehicleAuditWorkflow: jest.fn(),
   relayRehberAuditWorkflow: jest.fn(),
   relayInventoryAuditWorkflow: jest.fn(),
+  relayQuoteAuditWorkflow: jest.fn(),
 }))
 
 describe("dogruadres-audit-relay scheduled job", () => {
@@ -66,10 +67,12 @@ describe("dogruadres-audit-relay scheduled job", () => {
     const vehicleRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
     const rehberRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
     const inventoryRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
+    const quoteRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
     ;(relayFoundationAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: runSpy })
     ;(relayVehicleAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: vehicleRunSpy })
     ;(relayRehberAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: rehberRunSpy })
     ;(relayInventoryAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: inventoryRunSpy })
+    ;(relayQuoteAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: quoteRunSpy })
 
     const fakeContainer = {} as any
     await dogruadresAuditRelayJob(fakeContainer)
@@ -77,6 +80,21 @@ describe("dogruadres-audit-relay scheduled job", () => {
     expect(vehicleRunSpy).toHaveBeenCalled()
     expect(rehberRunSpy).toHaveBeenCalled()
     expect(inventoryRunSpy).toHaveBeenCalled()
+    expect(quoteRunSpy).toHaveBeenCalled()
+  })
+
+  it("runQuoteAuditRelayBatch relays quote items and stops when idle", async () => {
+    let callCount = 0
+    const quoteRunSpy = jest.fn().mockImplementation(async () => {
+      callCount++
+      return callCount <= 2 ? { result: "delivered" } : { result: "idle" }
+    })
+    ;(relayQuoteAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: quoteRunSpy })
+
+    const outcome = await runQuoteAuditRelayBatch({} as any, 10)
+    expect(quoteRunSpy).toHaveBeenCalledTimes(3)
+    expect(outcome.delivered).toBe(2)
+    expect(outcome.idle).toBe(true)
   })
 
   it("runInventoryAuditRelayBatch relays inventory items and stops when idle", async () => {
