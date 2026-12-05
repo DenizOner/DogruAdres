@@ -24,6 +24,7 @@ import {completeCartWithSplitOrdersWorkflow,approveSellerWorkflow,suspendSellerW
 import {createShippingProfilesWorkflow,addToCartWorkflow,createApiKeysWorkflow,linkSalesChannelsToApiKeyWorkflow,createRegionsWorkflow,updateRegionsWorkflow,createPaymentCollectionForCartWorkflow,createPaymentSessionsWorkflow,capturePaymentWorkflow} from "@medusajs/medusa/core-flows"
 import {B06Chrome} from "./b06-ui-browser"
 import {notificationSettingsJourney,verifyCustomerUnlinkRace} from "./b22-personal-journeys.accept"
+import {verifyVehicleAndQuoteE2E} from "./vehicle-quote-e2e.accept"
 import {verifyB22MultiOrgStaleStoreResponse} from "./multiorg-stale-store-response.accept"
 import {verifyB22TransferredRecovery,verifyAssignedRecipientUse,createB22CompletedSourceOrderFixture} from "./store-name-transfer.accept"
 import {verifyB22ScheduledSellerWindow} from "./scheduled-seller-window.accept"
@@ -7343,6 +7344,11 @@ export default async function({container}:any){
     await browser.wait("document.querySelectorAll('#org-stores p').length===2")
     assert.deepEqual((await get(selected(organizations[0].id))).body.stores.map((x:any)=>x.id).sort(),
       stores.slice(0,2).map(x=>x.id).sort())
+    await verifyVehicleAndQuoteE2E(browser,{
+      origin,q,
+      organizationId:organizations[0].id,
+      foreignOrganizationId:organizations[2].id,
+    })
     await browser.select(organizations[1].name,"admin")
     await browser.wait("document.querySelectorAll('#org-stores p').length===1")
     const beta=await get(selected(organizations[1].id))

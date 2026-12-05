@@ -100,7 +100,20 @@ export default class VehicleModuleService extends VehicleBaseService {
   }
 
   async listLiveVehicles(organizationId: string, @MedusaContext() sharedContext: Context = {}) {
-    return this.listVehicles({ organization_id: organizationId, deleted_at: null }, {}, sharedContext)
+    const all: any[] = []
+    let skip = 0
+    while (true) {
+      const batch = await this.listVehicles(
+        { organization_id: organizationId, deleted_at: null },
+        { take: 100, skip },
+        sharedContext
+      )
+      if (!Array.isArray(batch) || batch.length === 0) break
+      all.push(...batch)
+      if (batch.length < 100) break
+      skip += batch.length
+    }
+    return all
   }
 
   async getLiveVehicle(organizationId: string, vehicleId: string, @MedusaContext() sharedContext: Context = {}) {

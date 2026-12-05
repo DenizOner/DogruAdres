@@ -454,11 +454,13 @@ async function run() {
       const approveBtn = [...document.querySelectorAll('#company-quotes-list button')].find(b => b.textContent === 'Onayla');
       if (!approveBtn) throw new Error('Missing Onayla button on draft quote');
       approveBtn.click();
-      await waitFor(() => document.getElementById('company-quotes-list').textContent.includes('[approved]'), 'Quote approved before send');
+      await waitFor(() => document.getElementById('company-quotes-list').textContent.includes('[Onaylı]'), 'Quote approved before send');
       const sendBtn = [...document.querySelectorAll('#company-quotes-list button')].find(b => b.textContent === 'Gönderildi İşaretle');
       if (!sendBtn) throw new Error('Missing Gonderildi Isaretle button after approval');
       sendBtn.click();
-      await waitFor(() => document.getElementById('company-quotes-list').textContent.includes('[sent]'), 'Quote marked sent');
+      await waitFor(() => !document.getElementById('company-quote-send-form').hidden, 'Quote send form open');
+      document.querySelector('#company-quote-send-form button[type="submit"]').click();
+      await waitFor(() => document.getElementById('company-quotes-list').textContent.includes('[Gönderildi]'), 'Quote marked sent');
 
       // Archived vehicle read-only toggle + open Detay to verify read-only purchase/contact/quote state
       const archToggle = document.getElementById('company-vehicles-show-archived');

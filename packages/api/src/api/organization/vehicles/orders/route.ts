@@ -317,11 +317,13 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
           const ogRes = await query.graph({
             entity: "order_group",
             filters: { id: g.id },
-            fields: ["id", "orders.id", "orders.display_id", "orders.items.id", "orders.items.title", "orders.items.quantity"],
+            fields: ["id", "orders.id", "orders.status", "orders.display_id", "orders.items.id", "orders.items.title", "orders.items.quantity"],
           })
           const og = ogRes?.data?.[0]
           for (const ord of og?.orders || []) {
             if (!ord?.id || !linkedOrderIds.has(ord.id)) continue
+            const ordSt = String(ord.status || "").toLowerCase()
+            if (ordSt === "canceled" || ordSt === "cancelled") continue
             for (const item of ord.items || []) {
               if (!item?.id || !Number.isSafeInteger(item.quantity) || item.quantity < 1) continue
               const assigned = assignedByItem.get(item.id) || 0

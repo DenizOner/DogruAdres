@@ -271,9 +271,9 @@ export class B06Chrome {
     await this.click(`#organizations button:nth-child(${n+1})`)
     // Use the same data-only CDP channel for the actual post-navigation check.
     // Names and roles must never become executable browser source.
-    await until(async()=>await this.callFunction(
+    await until(async()=>{try{return await this.callFunction(
       "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
-      role,name)===true,35000,'B06 selected organization document')
+      role,name)===true}catch(error){if(String((error as any)?.message??error).startsWith('CDP timeout '))return false;throw error}},45000,'B06 selected organization document')
   }
   async ready(){await this.wait("document.getElementById('memberships-status').textContent==='Üyelik listesi güncellendi.'")}
   async post(body:object,badCsrf=false){

@@ -7,6 +7,7 @@
 export const ALL_COMPANY_LAUNCHER_IDS = [
   "organization", "vehicles", "memberships", "store-applications",
   "org-stores", "product-drafts", "buyer", "audit-timeline",
+  "contacts", "inventory", "quotes",
 ] as const
 export type CompanyLauncherId = typeof ALL_COMPANY_LAUNCHER_IDS[number]
 

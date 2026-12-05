@@ -850,7 +850,7 @@ function buildQuoteRgbRaster(input: QuoteRenderInput): { rgb: Uint8Array; width:
       rgb[idx + 2] = 56
     }
   }
-  drawBitmapText(rgb, width, height, 16, 14, `DOGRUADRES TEKLIF: ${input.quote_number}`, 2, [255, 255, 255])
+  drawBitmapText(rgb, width, height, 16, 14, `DOGRUADRES TEKLIF: ${input.quote_number} (V${input.active_version})`, 2, [255, 255, 255])
 
   let cy = 58
   for (const tLine of titleLines) {

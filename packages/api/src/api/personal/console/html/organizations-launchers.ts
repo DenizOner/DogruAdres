@@ -374,30 +374,119 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
       </label>
       <button type="submit" class="da-btn da-btn-sm da-btn-primary">Ayarları Kaydet</button>
     </form>
-    <form id="company-quote-create-form" class="da-form da-form-inline" hidden style="margin-bottom:.75rem">
-      <label class="da-label">Rehber Kişisi
-        <select id="company-quote-contact-select" name="recipient_contact_id" class="da-input">
-          <option value="">Rehber kişisi seçin</option>
+    <p id="company-quote-form-error" role="alert" aria-live="assertive" class="da-status-text da-error-text"></p>
+    <form id="company-quote-create-form" class="da-form" novalidate hidden style="margin-bottom:.75rem">
+      <div class="da-form da-form-inline">
+        <label class="da-label">Rehber Kişisi
+          <select id="company-quote-contact-select" name="recipient_contact_id" class="da-input">
+            <option value="">Rehber kişisi seçin</option>
+          </select>
+        </label>
+        <label class="da-label">Alıcı Adı (İsteğe Bağlı)
+          <input name="recipient_name" type="text" maxlength="120" placeholder="Örn. ABC Lojistik" class="da-input">
+        </label>
+        <label class="da-label">Araç (İsteğe Bağlı)
+          <select id="company-quote-vehicle-select" name="vehicle_id" class="da-input">
+            <option value="">Araç seçilmedi</option>
+          </select>
+        </label>
+        <label class="da-label">Teklif Başlığı
+          <input name="title" type="text" maxlength="160" required placeholder="Kurumsal Bakım Teklifi" class="da-input">
+        </label>
+        <label class="da-label">Geçerlilik (İş Günü)
+          <input name="validity_business_days" type="number" min="1" max="365" placeholder="Varsayılan" class="da-input" style="width:6.5rem">
+        </label>
+        <label class="da-label">Filigran Metni
+          <input name="watermark_text" type="text" maxlength="24" placeholder="TASLAK" class="da-input" style="width:7rem">
+        </label>
+        <label class="da-label" style="display:flex;align-items:center;gap:.35rem">
+          <input name="draft_watermark_enabled" type="checkbox" checked> Taslak Filigranı
+        </label>
+      </div>
+      <div id="company-quote-items-container" style="margin:.5rem 0;display:flex;flex-direction:column;gap:.4rem">
+        <div class="da-form da-form-inline da-quote-item-row">
+          <label class="da-label">Kalem Açıklaması
+            <input name="item_description" type="text" maxlength="200" required placeholder="Parça / Hizmet" class="da-input">
+          </label>
+          <label class="da-label">Parça Kodu
+            <input name="part_code" type="text" maxlength="64" placeholder="İsteğe bağlı" class="da-input" style="width:7rem">
+          </label>
+          <label class="da-label">Adet
+            <input name="quantity" type="number" min="1" value="1" required class="da-input" style="width:5rem">
+          </label>
+          <label class="da-label">Birim Fiyat (TL)
+            <input name="unit_price_tl" type="text" inputmode="decimal" value="0" required class="da-input" style="width:7rem">
+          </label>
+          <label class="da-label">KDV (%)
+            <select name="tax_rate_bps" class="da-input" style="width:5.5rem">
+              <option value="2000" selected>%20</option>
+              <option value="1000">%10</option>
+              <option value="100">%1</option>
+              <option value="0">%0</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="da-form da-form-inline">
+        <label class="da-label" style="flex:1">Notlar (İsteğe Bağlı)
+          <input name="notes" type="text" maxlength="1000" placeholder="Teslimat veya ödeme notu" class="da-input">
+        </label>
+        <button type="button" id="company-quote-add-item" class="da-btn da-btn-sm">+ Kalem Ekle</button>
+        <button type="submit" class="da-btn da-btn-sm da-btn-primary">Teklif Oluştur</button>
+      </div>
+    </form>
+    <p id="company-quote-edit-error" role="alert" aria-live="assertive" class="da-status-text da-error-text"></p>
+    <form id="company-quote-edit-form" class="da-card da-card-inset da-form" novalidate hidden style="margin-bottom:.75rem">
+      <h3 id="company-quote-edit-title" style="margin:0 0 .5rem;font-size:.95rem">Teklifi Düzenle (Yeni Taslak Sürüm)</h3>
+      <div class="da-form da-form-inline">
+        <label class="da-label">Başlık
+          <input name="title" type="text" maxlength="160" required class="da-input">
+        </label>
+        <label class="da-label">Rehber Kişisi
+          <select id="company-quote-edit-contact-select" name="recipient_contact_id" class="da-input"></select>
+        </label>
+        <label class="da-label">Alıcı Adı
+          <input name="recipient_name" type="text" maxlength="120" class="da-input">
+        </label>
+        <label class="da-label">Geçerlilik (İş Günü)
+          <input name="validity_business_days" type="number" min="1" max="365" required class="da-input" style="width:6.5rem">
+        </label>
+        <label class="da-label">Filigran Metni
+          <input name="watermark_text" type="text" maxlength="24" required class="da-input" style="width:7rem">
+        </label>
+        <label class="da-label" style="display:flex;align-items:center;gap:.35rem">
+          <input name="draft_watermark_enabled" type="checkbox"> Taslak Filigranı
+        </label>
+      </div>
+      <div id="company-quote-edit-items-container" style="margin:.5rem 0;display:flex;flex-direction:column;gap:.4rem"></div>
+      <div class="da-form da-form-inline">
+        <label class="da-label" style="flex:1">Notlar
+          <input name="notes" type="text" maxlength="1000" class="da-input">
+        </label>
+        <button type="button" id="company-quote-edit-add-item" class="da-btn da-btn-sm">+ Kalem Ekle</button>
+        <button type="submit" class="da-btn da-btn-sm da-btn-primary">Yeni Sürüm Kaydet</button>
+        <button type="button" id="company-quote-edit-cancel" class="da-btn da-btn-sm">Vazgeç</button>
+      </div>
+    </form>
+    <p id="company-quote-send-error" role="alert" aria-live="assertive" class="da-status-text da-error-text"></p>
+    <form id="company-quote-send-form" class="da-card da-card-inset da-form da-form-inline" novalidate hidden style="margin-bottom:.75rem">
+      <strong id="company-quote-send-label">Teklif Gönderim Kaydı</strong>
+      <label class="da-label">Rehber Kişisi (İsteğe Bağlı)
+        <select id="company-quote-send-contact-select" name="recipient_contact_id" class="da-input"></select>
+      </label>
+      <label class="da-label">Alıcı Adı
+        <input name="recipient_name" type="text" maxlength="120" required placeholder="Alıcı adı girin" class="da-input">
+      </label>
+      <label class="da-label">Kanal
+        <select name="recipient_channel" class="da-input">
+          <option value="manual">Manuel</option>
+          <option value="email">E-posta</option>
+          <option value="phone">Telefon</option>
+          <option value="whatsapp">WhatsApp</option>
         </select>
       </label>
-      <label class="da-label">Araç (İsteğe Bağlı)
-        <select id="company-quote-vehicle-select" name="vehicle_id" class="da-input">
-          <option value="">Araç seçilmedi</option>
-        </select>
-      </label>
-      <label class="da-label">Teklif Başlığı
-        <input name="title" type="text" maxlength="160" required placeholder="Kurumsal Bakım Teklifi" class="da-input">
-      </label>
-      <label class="da-label">Kalem Açıklaması
-        <input name="item_description" type="text" maxlength="200" required placeholder="Parça / Hizmet" class="da-input">
-      </label>
-      <label class="da-label">Adet
-        <input name="quantity" type="number" min="1" value="1" required class="da-input" style="width:5rem">
-      </label>
-      <label class="da-label">Birim Fiyat (TL)
-        <input name="unit_price_tl" type="number" min="0" step="0.01" value="0" required class="da-input" style="width:7rem">
-      </label>
-      <button type="submit" class="da-btn da-btn-sm da-btn-primary">Teklif Oluştur</button>
+      <button type="submit" class="da-btn da-btn-sm da-btn-primary">Gönderimi Kaydet</button>
+      <button type="button" id="company-quote-send-cancel" class="da-btn da-btn-sm">Vazgeç</button>
     </form>
     <p id="company-quotes-status" role="status" aria-live="polite" class="da-status-text"></p>
     <ul id="company-quotes-list" class="da-launcher-list" aria-live="polite"></ul>

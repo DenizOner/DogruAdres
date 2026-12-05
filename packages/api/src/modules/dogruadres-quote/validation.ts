@@ -103,12 +103,20 @@ export const updateQuoteSchema = z
       .nullable()
       .optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
+    expected_version: z.number().int().min(1).optional(),
+  })
+  .strict()
+
+export const approveQuoteSchema = z
+  .object({
+    expected_version: z.number().int().min(1).optional(),
   })
   .strict()
 
 export const transitionQuoteSchema = z
   .object({
     status: z.enum(["draft", "approved", "sent", "accepted", "rejected", "expired", "cancelled"]),
+    expected_version: z.number().int().min(1).optional(),
   })
   .strict()
 
@@ -121,6 +129,7 @@ export const recordSendSchema = z
       .nullable()
       .optional(),
     recipient_channel: z.enum(["email", "phone", "whatsapp", "manual"]),
+    expected_version: z.number().int().min(1).optional(),
   })
   .strict()
 
