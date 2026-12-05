@@ -1,0 +1,117 @@
+import { z } from "zod"
+
+export const quoteItemInputSchema = z
+  .object({
+    description: z.string().trim().min(1).max(200),
+    part_code: z.string().trim().max(64).nullable().optional(),
+    quantity: z.number().int().min(1).max(100000),
+    unit_price_kurus: z.number().int().min(0).max(1000000000),
+    tax_rate_bps: z.number().int().min(0).max(10000).optional(),
+  })
+  .strict()
+
+export type NormalizedQuoteItem = {
+  description: string
+  part_code: string | null
+  quantity: number
+  unit_price_kurus: number
+  tax_rate_bps: number
+  line_total_kurus: number
+}
+
+export function normalizeQuoteItems(raw: unknown): {
+  items: NormalizedQuoteItem[]
+  subtotal_kurus: number
+  tax_kurus: number
+  total_kurus: number
+} {
+  const arr = z.array(quoteItemInputSchema).min(1).max(100).parse(raw)
+  let subtotal = 0
+  let tax = 0
+  const items: NormalizedQuoteItem[] = arr.map((it) => {
+    const rateBps = it.tax_rate_bps ?? 2000 // default 20% KDV
+    const lineNet = it.quantity * it.unit_price_kurus
+    const lineTax = Math.round((lineNet * rateBps) / 10000)
+    subtotal += lineNet
+    tax += lineTax
+    return {
+      description: it.description,
+      part_code: it.part_code ? it.part_code.trim() : null,
+      quantity: it.quantity,
+      unit_price_kurus: it.unit_price_kurus,
+      tax_rate_bps: rateBps,
+      line_total_kurus: lineNet,
+    }
+  })
+  return {
+    items,
+    subtotal_kurus: subtotal,
+    tax_kurus: tax,
+    total_kurus: subtotal + tax,
+  }
+}
+
+export const createQuoteSchema = z
+  .object({
+    vehicle_id: z
+      .string()
+      .regex(/^daveh_[A-Za-z0-9_-]{1,80}$/)
+      .nullable()
+      .optional(),
+    title: z.string().trim().min(1).max(160),
+    items: z.array(quoteItemInputSchema).min(1).max(100),
+    validity_business_days: z.number().int().min(1).max(365).optional(),
+    draft_watermark_enabled: z.boolean().optional(),
+    watermark_text: z.string().trim().min(1).max(24).optional(),
+    recipient_name: z.string().trim().max(120).nullable().optional(),
+    recipient_contact_id: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{4,128}$/)
+      .nullable()
+      .optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
+  })
+  .strict()
+
+export const updateQuoteSchema = z
+  .object({
+    title: z.string().trim().min(1).max(160).optional(),
+    items: z.array(quoteItemInputSchema).min(1).max(100).optional(),
+    validity_business_days: z.number().int().min(1).max(365).optional(),
+    draft_watermark_enabled: z.boolean().optional(),
+    watermark_text: z.string().trim().min(1).max(24).optional(),
+    recipient_name: z.string().trim().max(120).nullable().optional(),
+    recipient_contact_id: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{4,128}$/)
+      .nullable()
+      .optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
+  })
+  .strict()
+
+export const transitionQuoteSchema = z
+  .object({
+    status: z.enum(["draft", "sent", "accepted", "rejected", "expired", "cancelled"]),
+  })
+  .strict()
+
+export const recordSendSchema = z
+  .object({
+    recipient_name: z.string().trim().min(1).max(120),
+    recipient_contact_id: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{4,128}$/)
+      .nullable()
+      .optional(),
+    recipient_channel: z.enum(["email", "phone", "whatsapp", "manual"]),
+  })
+  .strict()
+
+export const updateSettingsSchema = z
+  .object({
+    default_validity_business_days: z.number().int().min(1).max(365),
+    default_draft_watermark: z.boolean(),
+    watermark_text: z.string().trim().min(1).max(24),
+  })
+  .strict()

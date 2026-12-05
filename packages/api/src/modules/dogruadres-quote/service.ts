@@ -1,0 +1,693 @@
+import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
+import type { Context } from "@medusajs/framework/types"
+import { randomBytes } from "node:crypto"
+import { Quote, QuoteVersion, QuoteOrgSettings, QuoteAuditEvent, QuoteAuditOutbox } from "./models"
+import {
+  createQuoteSchema,
+  updateQuoteSchema,
+  transitionQuoteSchema,
+  recordSendSchema,
+  updateSettingsSchema,
+  normalizeQuoteItems,
+} from "./validation"
+import { addBusinessDays, renderQuotePdf, renderQuoteJpg } from "./document-renderer"
+import { projectQuoteAudit } from "./audit-envelope"
+import { QUOTE_SOURCE } from "./constants"
+import type { DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
+
+export type VerifiedQuoteMutation = {
+  organizationId: string
+  personId: string
+  actorType: "user" | "member" | "customer"
+  actorId: string
+  role: "owner" | "admin" | "member"
+}
+export type QuoteOperation = "create" | "update" | "delete" | "export" | "settings"
+export type QuoteAuthorizationAdapter = (
+  operation: QuoteOperation,
+  organizationId: string,
+  context?: Context
+) => Promise<VerifiedQuoteMutation>
+export type QuoteMutationContext = Context & { mutationActor?: VerifiedQuoteMutation }
+
+const QuoteBaseService = MedusaService({
+  Quote,
+  QuoteVersion,
+  QuoteOrgSettings,
+  QuoteAuditEvent,
+  QuoteAuditOutbox,
+}) as unknown as {
+  new (...args: any[]): any
+}
+
+export default class QuoteModuleService extends QuoteBaseService {
+  private async authorizeMutation_(
+    operation: QuoteOperation,
+    organizationId: string,
+    adapter?: QuoteAuthorizationAdapter,
+    context?: QuoteMutationContext
+  ): Promise<VerifiedQuoteMutation> {
+    if (adapter) {
+      return adapter(operation, organizationId, context)
+    }
+    const actor = context?.mutationActor
+    if (actor && actor.organizationId === organizationId) {
+      return actor
+    }
+    throw new Error("QUOTE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+  }
+
+  private assertActor_(actor: VerifiedQuoteMutation, organizationId: string, operation: QuoteOperation) {
+    if (
+      actor.organizationId !== organizationId ||
+      !actor.personId ||
+      !actor.actorId ||
+      !["user", "member", "customer"].includes(actor.actorType) ||
+      !["owner", "admin", "member"].includes(actor.role) ||
+      ((operation === "delete" || operation === "settings") && actor.role === "member")
+    ) {
+      throw new Error("QUOTE_ACCESS_DENIED")
+    }
+  }
+
+  private async emitAudit_(
+    organizationId: string,
+    actor: VerifiedQuoteMutation,
+    action:
+      | "quote.created"
+      | "quote.updated"
+      | "quote.version_created"
+      | "quote.cloned"
+      | "quote.status_changed"
+      | "quote.sent_recorded"
+      | "quote.settings_updated"
+      | "quote.exported"
+      | "quote.deleted",
+    resource: "quote" | "quote_settings",
+    targetId: string,
+    changedFields: string[],
+    sharedContext: QuoteMutationContext
+  ) {
+    const audit = await this.createQuoteAuditEvents(
+      {
+        module: QUOTE_SOURCE,
+        organization_id: organizationId,
+        actor_person_id: actor.personId,
+        actor_type: actor.actorType,
+        actor_id: actor.actorId,
+        role_context: actor.role,
+        action,
+        resource,
+        target_id: targetId,
+        occurred_at: new Date(),
+        changed_fields: { fields: changedFields },
+      },
+      sharedContext
+    )
+    if (!audit?.id || audit.target_id !== targetId || audit.organization_id !== organizationId) {
+      throw new Error("QUOTE_AUDIT_CARDINALITY")
+    }
+    const outbox = await this.createQuoteAuditOutboxes(
+      {
+        source_audit_event_id: audit.id,
+        source_module: QUOTE_SOURCE,
+        envelope_version: 1,
+        envelope: projectQuoteAudit(audit),
+        status: "pending",
+        next_attempt_at: new Date(),
+      },
+      sharedContext
+    )
+    if (!outbox?.id || outbox.source_audit_event_id !== audit.id) {
+      throw new Error("QUOTE_OUTBOX_CARDINALITY")
+    }
+  }
+
+  async listLiveQuotes(organizationId: string, vehicleId?: string | null) {
+    const filters: Record<string, unknown> = { organization_id: organizationId }
+    if (vehicleId) filters.vehicle_id = vehicleId
+    const rows = await this.listQuotes(filters, { order: { created_at: "DESC" }, take: 100 })
+    const live = (rows || []).filter((r: any) => !r.deleted_at)
+    const versions = await this.listQuoteVersions(
+      { organization_id: organizationId },
+      { order: { version_number: "DESC" }, take: 500 }
+    )
+    const byQuote = new Map<string, any[]>()
+    for (const v of versions || []) {
+      if (v.deleted_at) continue
+      const arr = byQuote.get(v.quote_id) ?? []
+      arr.push(v)
+      byQuote.set(v.quote_id, arr)
+    }
+    return live.map((q: any) => ({
+      ...q,
+      versions: byQuote.get(q.id) ?? [],
+    }))
+  }
+
+  async getOrgSettings(organizationId: string) {
+    const rows = await this.listQuoteOrgSettings({ organization_id: organizationId }, { take: 2 })
+    const live = (rows || []).filter((r: any) => !r.deleted_at)
+    if (live.length === 1) return live[0]
+    return {
+      organization_id: organizationId,
+      default_validity_business_days: 7,
+      default_draft_watermark: true,
+      watermark_text: "TASLAK",
+      next_sequence: 1,
+    }
+  }
+
+  @InjectTransactionManager()
+  async updateOrgSettings(
+    organizationId: string,
+    input: unknown,
+    adapter?: QuoteAuthorizationAdapter,
+    @MedusaContext() sharedContext: QuoteMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const parsed = updateSettingsSchema.parse(input)
+    const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT id FROM da_quote_org_settings WHERE organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
+      [organizationId]
+    )
+    const actor = await this.authorizeMutation_("settings", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "settings")
+    const existingRows = await this.listQuoteOrgSettings({ organization_id: organizationId }, { take: 2 }, sharedContext)
+    const existing = (existingRows || []).find((r: any) => !r.deleted_at)
+    const updated = existing
+      ? await this.updateQuoteOrgSettings(
+          {
+            id: existing.id,
+            default_validity_business_days: parsed.default_validity_business_days,
+            default_draft_watermark: parsed.default_draft_watermark,
+            watermark_text: parsed.watermark_text,
+            updated_by_person_id: actor.personId,
+          },
+          sharedContext
+        )
+      : await this.createQuoteOrgSettings(
+          {
+            organization_id: organizationId,
+            default_validity_business_days: parsed.default_validity_business_days,
+            default_draft_watermark: parsed.default_draft_watermark,
+            watermark_text: parsed.watermark_text,
+            next_sequence: 1,
+            updated_by_person_id: actor.personId,
+          },
+          sharedContext
+        )
+    await this.emitAudit_(
+      organizationId,
+      actor,
+      "quote.settings_updated",
+      "quote_settings",
+      updated.id,
+      ["default_validity_business_days", "default_draft_watermark", "watermark_text"],
+      sharedContext
+    )
+    return updated
+  }
+
+  @InjectTransactionManager()
+  async createQuote(
+    organizationId: string,
+    input: unknown,
+    adapter?: QuoteAuthorizationAdapter,
+    @MedusaContext() sharedContext: QuoteMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const parsed = createQuoteSchema.parse(input)
+    const totals = normalizeQuoteItems(parsed.items)
+    const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT id FROM da_quote_org_settings WHERE organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
+      [organizationId]
+    )
+    const actor = await this.authorizeMutation_("create", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "create")
+
+    const settingsRows = await this.listQuoteOrgSettings({ organization_id: organizationId }, { take: 2 }, sharedContext)
+    const settings = (settingsRows || []).find((r: any) => !r.deleted_at)
+    const seq = settings ? Number(settings.next_sequence || 1) : 1
+    if (settings) {
+      await this.updateQuoteOrgSettings({ id: settings.id, next_sequence: seq + 1 }, sharedContext)
+    } else {
+      await this.createQuoteOrgSettings(
+        {
+          organization_id: organizationId,
+          default_validity_business_days: 7,
+          default_draft_watermark: true,
+          watermark_text: "TASLAK",
+          next_sequence: 2,
+          updated_by_person_id: actor.personId,
+        },
+        sharedContext
+      )
+    }
+
+    const validityDays = parsed.validity_business_days ?? settings?.default_validity_business_days ?? 7
+    const draftWatermark = parsed.draft_watermark_enabled ?? settings?.default_draft_watermark ?? true
+    const watermarkText = parsed.watermark_text ?? settings?.watermark_text ?? "TASLAK"
+    const validUntil = addBusinessDays(new Date(), validityDays)
+    const year = new Date().getUTCFullYear()
+    const quoteNumber = `TKL-${year}-${String(seq).padStart(4, "0")}`
+
+    const quote = await this.createQuotes(
+      {
+        organization_id: organizationId,
+        vehicle_id: parsed.vehicle_id ?? null,
+        quote_number: quoteNumber,
+        title: parsed.title,
+        status: "draft",
+        currency: "TRY",
+        subtotal_kurus: totals.subtotal_kurus,
+        tax_kurus: totals.tax_kurus,
+        total_kurus: totals.total_kurus,
+        validity_business_days: validityDays,
+        valid_until: validUntil,
+        draft_watermark_enabled: draftWatermark,
+        watermark_text: watermarkText,
+        recipient_name: parsed.recipient_name ?? null,
+        recipient_contact_id: parsed.recipient_contact_id ?? null,
+        recipient_channel: null,
+        sent_at: null,
+        sent_by_person_id: null,
+        cloned_from_quote_id: null,
+        active_version: 1,
+        created_by_person_id: actor.personId,
+        notes: parsed.notes ?? null,
+      },
+      sharedContext
+    )
+
+    const version = await this.createQuoteVersions(
+      {
+        organization_id: organizationId,
+        quote_id: quote.id,
+        version_number: 1,
+        title: parsed.title,
+        items_json: totals.items,
+        subtotal_kurus: totals.subtotal_kurus,
+        tax_kurus: totals.tax_kurus,
+        total_kurus: totals.total_kurus,
+        valid_until: validUntil,
+        draft_watermark_enabled: draftWatermark,
+        watermark_text: watermarkText,
+        notes: parsed.notes ?? null,
+        created_by_person_id: actor.personId,
+      },
+      sharedContext
+    )
+
+    await this.emitAudit_(
+      organizationId,
+      actor,
+      "quote.created",
+      "quote",
+      quote.id,
+      ["title", "items", "valid_until", "draft_watermark_enabled"],
+      sharedContext
+    )
+
+    return { ...quote, versions: [version] }
+  }
+
+  @InjectTransactionManager()
+  async updateQuoteVersion(
+    organizationId: string,
+    quoteId: string,
+    input: unknown,
+    adapter?: QuoteAuthorizationAdapter,
+    @MedusaContext() sharedContext: QuoteMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const parsed = updateQuoteSchema.parse(input)
+    const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
+      [quoteId, organizationId]
+    )
+    const rows = await this.listQuotes({ id: quoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    const existing = (rows || []).find((r: any) => !r.deleted_at)
+    if (!existing) throw new Error("QUOTE_NOT_FOUND")
+
+    const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "update")
+
+    const existingVersions = await this.listQuoteVersions(
+      { organization_id: organizationId, quote_id: quoteId },
+      { order: { version_number: "DESC" }, take: 5 },
+      sharedContext
+    )
+    const latestVersion = (existingVersions || []).find((v: any) => !v.deleted_at)
+    const totals = parsed.items
+      ? normalizeQuoteItems(parsed.items)
+      : {
+          items: latestVersion?.items_json ?? [],
+          subtotal_kurus: existing.subtotal_kurus,
+          tax_kurus: existing.tax_kurus,
+          total_kurus: existing.total_kurus,
+        }
+    const nextVersionNumber = Number(existing.active_version || 1) + 1
+    const validityDays = parsed.validity_business_days ?? existing.validity_business_days
+    const validUntil = parsed.validity_business_days
+      ? addBusinessDays(new Date(), validityDays)
+      : existing.valid_until
+    const draftWatermark = parsed.draft_watermark_enabled ?? existing.draft_watermark_enabled
+    const watermarkText = parsed.watermark_text ?? existing.watermark_text
+    const title = parsed.title ?? existing.title
+    const notes = parsed.notes !== undefined ? parsed.notes : existing.notes
+
+    const updated = await this.updateQuotes(
+      {
+        id: existing.id,
+        title,
+        subtotal_kurus: totals.subtotal_kurus,
+        tax_kurus: totals.tax_kurus,
+        total_kurus: totals.total_kurus,
+        validity_business_days: validityDays,
+        valid_until: validUntil,
+        draft_watermark_enabled: draftWatermark,
+        watermark_text: watermarkText,
+        recipient_name: parsed.recipient_name !== undefined ? parsed.recipient_name : existing.recipient_name,
+        recipient_contact_id:
+          parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id,
+        notes,
+        active_version: nextVersionNumber,
+      },
+      sharedContext
+    )
+
+    const newVersion = await this.createQuoteVersions(
+      {
+        organization_id: organizationId,
+        quote_id: existing.id,
+        version_number: nextVersionNumber,
+        title,
+        items_json: totals.items,
+        subtotal_kurus: totals.subtotal_kurus,
+        tax_kurus: totals.tax_kurus,
+        total_kurus: totals.total_kurus,
+        valid_until: validUntil,
+        draft_watermark_enabled: draftWatermark,
+        watermark_text: watermarkText,
+        notes,
+        created_by_person_id: actor.personId,
+      },
+      sharedContext
+    )
+
+    await this.emitAudit_(
+      organizationId,
+      actor,
+      "quote.version_created",
+      "quote",
+      existing.id,
+      ["active_version", "title", "items", "total_kurus"],
+      sharedContext
+    )
+    return { ...updated, latest_version: newVersion }
+  }
+
+  @InjectTransactionManager()
+  async cloneQuote(
+    organizationId: string,
+    sourceQuoteId: string,
+    adapter?: QuoteAuthorizationAdapter,
+    @MedusaContext() sharedContext: QuoteMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
+      [sourceQuoteId, organizationId]
+    )
+    const rows = await this.listQuotes({ id: sourceQuoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    const source = (rows || []).find((r: any) => !r.deleted_at)
+    if (!source) throw new Error("QUOTE_NOT_FOUND")
+    const versions = await this.listQuoteVersions(
+      { organization_id: organizationId, quote_id: sourceQuoteId },
+      { order: { version_number: "DESC" }, take: 5 },
+      sharedContext
+    )
+    const latest = (versions || []).find((v: any) => !v.deleted_at)
+    const cloned = await this.createQuote(
+      organizationId,
+      {
+        vehicle_id: source.vehicle_id ?? null,
+        title: `${source.title} (Kopya)`,
+        items: (latest?.items_json ?? []).map((it: any) => ({
+          description: it.description,
+          part_code: it.part_code ?? null,
+          quantity: it.quantity,
+          unit_price_kurus: it.unit_price_kurus,
+          tax_rate_bps: it.tax_rate_bps ?? 2000,
+        })),
+        validity_business_days: source.validity_business_days,
+        draft_watermark_enabled: source.draft_watermark_enabled,
+        watermark_text: source.watermark_text,
+        recipient_name: source.recipient_name ?? null,
+        recipient_contact_id: source.recipient_contact_id ?? null,
+        notes: source.notes ?? null,
+      },
+      adapter,
+      sharedContext
+    )
+    const updatedClone = await this.updateQuotes(
+      { id: cloned.id, cloned_from_quote_id: source.id },
+      sharedContext
+    )
+    const actor = await this.authorizeMutation_("create", organizationId, adapter, sharedContext)
+    await this.emitAudit_(
+      organizationId,
+      actor,
+      "quote.cloned",
+      "quote",
+      cloned.id,
+      ["cloned_from_quote_id"],
+      sharedContext
+    )
+    return { ...updatedClone, versions: cloned.versions }
+  }
+
+  @InjectTransactionManager()
+  async transitionStatus(
+    organizationId: string,
+    quoteId: string,
+    input: unknown,
+    adapter?: QuoteAuthorizationAdapter,
+    @MedusaContext() sharedContext: QuoteMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const parsed = transitionQuoteSchema.parse(input)
+    const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
+      [quoteId, organizationId]
+    )
+    const rows = await this.listQuotes({ id: quoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    const existing = (rows || []).find((r: any) => !r.deleted_at)
+    if (!existing) throw new Error("QUOTE_NOT_FOUND")
+    const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "update")
+    const updated = await this.updateQuotes({ id: existing.id, status: parsed.status }, sharedContext)
+    await this.emitAudit_(organizationId, actor, "quote.status_changed", "quote", existing.id, ["status"], sharedContext)
+    return updated
+  }
+
+  @InjectTransactionManager()
+  async recordSend(
+    organizationId: string,
+    quoteId: string,
+    input: unknown,
+    adapter?: QuoteAuthorizationAdapter,
+    @MedusaContext() sharedContext: QuoteMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const parsed = recordSendSchema.parse(input)
+    const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
+      [quoteId, organizationId]
+    )
+    const rows = await this.listQuotes({ id: quoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    const existing = (rows || []).find((r: any) => !r.deleted_at)
+    if (!existing) throw new Error("QUOTE_NOT_FOUND")
+    const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "update")
+    const updated = await this.updateQuotes(
+      {
+        id: existing.id,
+        status: existing.status === "draft" ? "sent" : existing.status,
+        recipient_name: parsed.recipient_name,
+        recipient_contact_id: parsed.recipient_contact_id ?? null,
+        recipient_channel: parsed.recipient_channel,
+        sent_at: new Date(),
+        sent_by_person_id: actor.personId,
+      },
+      sharedContext
+    )
+    await this.emitAudit_(
+      organizationId,
+      actor,
+      "quote.sent_recorded",
+      "quote",
+      existing.id,
+      ["status", "recipient_name", "recipient_channel", "sent_at"],
+      sharedContext
+    )
+    return updated
+  }
+
+  @InjectTransactionManager()
+  async exportQuoteDocument(
+    organizationId: string,
+    quoteId: string,
+    format: "pdf" | "jpg",
+    adapter?: QuoteAuthorizationAdapter,
+    @MedusaContext() sharedContext: QuoteMutationContext = {}
+  ): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
+    if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const rows = await this.listQuotes({ id: quoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    const quote = (rows || []).find((r: any) => !r.deleted_at)
+    if (!quote) throw new Error("QUOTE_NOT_FOUND")
+    const actor = await this.authorizeMutation_("export", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "export")
+    const versions = await this.listQuoteVersions(
+      { organization_id: organizationId, quote_id: quoteId, version_number: quote.active_version },
+      { take: 2 },
+      sharedContext
+    )
+    const latest = (versions || []).find((v: any) => !v.deleted_at)
+    const renderInput = {
+      quote_number: quote.quote_number,
+      title: quote.title,
+      status: quote.status,
+      currency: quote.currency,
+      active_version: quote.active_version,
+      subtotal_kurus: quote.subtotal_kurus,
+      tax_kurus: quote.tax_kurus,
+      total_kurus: quote.total_kurus,
+      valid_until: quote.valid_until,
+      draft_watermark_enabled: quote.draft_watermark_enabled,
+      watermark_text: quote.watermark_text,
+      recipient_name: quote.recipient_name,
+      notes: quote.notes,
+      items: (latest?.items_json ?? []) as any[],
+    }
+    const buffer = format === "pdf" ? renderQuotePdf(renderInput) : renderQuoteJpg(renderInput)
+    await this.emitAudit_(organizationId, actor, "quote.exported", "quote", quote.id, [`export_${format}`], sharedContext)
+    return {
+      buffer,
+      contentType: format === "pdf" ? "application/pdf" : "image/jpeg",
+      filename: `${quote.quote_number}-v${quote.active_version}.${format}`,
+    }
+  }
+
+  @InjectTransactionManager()
+  async deleteQuote(
+    organizationId: string,
+    quoteId: string,
+    adapter?: QuoteAuthorizationAdapter,
+    @MedusaContext() sharedContext: QuoteMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
+      [quoteId, organizationId]
+    )
+    const rows = await this.listQuotes({ id: quoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
+    const existing = (rows || []).find((r: any) => !r.deleted_at)
+    if (!existing) throw new Error("QUOTE_NOT_FOUND")
+    const actor = await this.authorizeMutation_("delete", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "delete")
+    await this.softDeleteQuotes(existing.id, {}, sharedContext)
+    await this.emitAudit_(organizationId, actor, "quote.deleted", "quote", existing.id, ["deleted_at"], sharedContext)
+    return existing
+  }
+
+  // Outbox relay contract (ADR-0006)
+  @InjectTransactionManager()
+  async claimQuoteAuditOutbox(limit = 50, @MedusaContext() sharedContext: Context = {}): Promise<Array<{
+    outbox_id: string
+    source_module: typeof QUOTE_SOURCE
+    source_audit_event_id: string
+    envelope: any
+    attempt_count: number
+    lease_token: string
+  }>> {
+    const manager = sharedContext.transactionManager as {
+      execute(sql: string, params: unknown[]): Promise<Array<Record<string, any>>>
+    }
+    const safeLimit = Math.max(1, Math.min(200, Math.trunc(limit)))
+    const token = randomBytes(24).toString("hex")
+    const rows = await manager.execute(
+      `WITH picked AS (
+         SELECT id FROM da_quote_audit_outbox
+         WHERE deleted_at IS NULL
+           AND status = 'pending'
+           AND next_attempt_at <= NOW()
+           AND (lease_expires_at IS NULL OR lease_expires_at <= NOW())
+         ORDER BY created_at ASC
+         LIMIT ${safeLimit}
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE da_quote_audit_outbox o
+       SET status = 'pending',
+           attempt_count = o.attempt_count + 1,
+           lease_token = ?,
+           lease_expires_at = NOW() + interval '60 seconds',
+           updated_at = NOW()
+       FROM picked
+       WHERE o.id = picked.id
+       RETURNING o.id, o.source_audit_event_id, o.envelope, o.attempt_count, o.lease_token`,
+      [token]
+    )
+    return (rows ?? []).map((row) => ({
+      outbox_id: row.id,
+      source_module: QUOTE_SOURCE,
+      source_audit_event_id: row.source_audit_event_id,
+      envelope: typeof row.envelope === "string" ? JSON.parse(row.envelope) : row.envelope,
+      attempt_count: Number(row.attempt_count),
+      lease_token: row.lease_token,
+    }))
+  }
+
+  @InjectTransactionManager()
+  async acknowledgeQuoteAudit(outboxId: string, leaseToken: string, @MedusaContext() sharedContext: Context = {}) {
+    const manager = sharedContext.transactionManager as {
+      execute(sql: string, params: unknown[]): Promise<Array<Record<string, any>>>
+    }
+    const rows = await manager.execute(
+      `UPDATE da_quote_audit_outbox
+       SET status = 'delivered', delivered_at = NOW(), lease_token = NULL, lease_expires_at = NULL, last_error_code = NULL, updated_at = NOW()
+       WHERE id = ? AND status = 'pending' AND lease_token = ? AND lease_expires_at > NOW() AND deleted_at IS NULL
+       RETURNING id`,
+      [outboxId, leaseToken]
+    )
+    return (rows ?? []).length === 1
+  }
+
+  @InjectTransactionManager()
+  async quarantineQuoteAudit(
+    outboxId: string,
+    leaseToken: string,
+    errorCode: DeliveryErrorCode,
+    @MedusaContext() sharedContext: Context = {}
+  ) {
+    const manager = sharedContext.transactionManager as {
+      execute(sql: string, params: unknown[]): Promise<Array<Record<string, any>>>
+    }
+    const rows = await manager.execute(
+      `UPDATE da_quote_audit_outbox
+       SET status = 'quarantined', last_error_code = ?, lease_token = NULL, lease_expires_at = NULL, updated_at = NOW()
+       WHERE id = ? AND status = 'pending' AND lease_token = ? AND lease_expires_at > NOW() AND deleted_at IS NULL
+       RETURNING id`,
+      [errorCode, outboxId, leaseToken]
+    )
+    return (rows ?? []).length === 1
+  }
+}

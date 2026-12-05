@@ -11,7 +11,9 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
     if(typeof clearContacts==='function')clearContacts();
     if(typeof clearInventory==='function')clearInventory();
     if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();
+    if(typeof clearCompanyQuotes==='function')clearCompanyQuotes();
     el('company-vehicles-panel').hidden=true;
+    if(el('company-quotes-panel'))el('company-quotes-panel').hidden=true;
     const request=++organizationRequest;currentOrg='';timelineCursor=null;timelineOrg='';++timelineRequest;el('audit-timeline-section').hidden=true;el('audit-timeline-entries').replaceChildren();el('audit-timeline-status').textContent='';clearInvitationForm();clearPendingInvitations();el('detail').textContent='';el('actor-result').textContent='';if(typeof el('seller').reset==='function')el('seller').reset();clearMemberships();clearOrganizationStores();history.replaceState(null,'','/organization');
     el('memberships').ariaBusy='true';el('memberships-status').textContent='Üyelikler yükleniyor…';
     try{const result=await api('organizations?id='+encodeURIComponent(id));if(request!==organizationRequest)return;
@@ -20,6 +22,7 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
       el('company-vehicles-panel').hidden=false;
       const managerRole=result.organizations[0]?.role;
       if(['owner','admin','member'].includes(managerRole))void loadCompanyVehicles(id,request,managerRole);
+      if(['owner','admin','member'].includes(managerRole)&&typeof loadCompanyQuotes==='function')void loadCompanyQuotes(id,request,managerRole);
       el('notification-bell').hidden=false;void notifications();
       selectedStoreOwner=managerRole==='owner';
       if(managerRole==='owner'){

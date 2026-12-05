@@ -10,6 +10,7 @@ import { scriptBuyer } from "./buyer";
 import { scriptContacts } from "./contacts";
 import { scriptInventory } from "./inventory";
 import { scriptVehicles } from "./vehicles";
+import { scriptQuotes } from "./quotes";
 import { scriptInvitations } from "./invitations";
 import { scriptLaunchers } from "./launchers";
 import { scriptPlatform } from "./platform";
@@ -80,6 +81,7 @@ export const consoleScripts: string = [
   scriptContacts,
   scriptInventory,
   scriptVehicles,
+  scriptQuotes,
   scriptInvitations,
   scriptLaunchers,
   scriptPlatform,
@@ -106,6 +108,7 @@ export {
   scriptContacts,
   scriptInventory,
   scriptVehicles,
+  scriptQuotes,
   scriptInvitations,
   scriptLaunchers,
   scriptPlatform,
