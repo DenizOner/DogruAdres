@@ -404,8 +404,8 @@ export async function verifyNativeBrowser({
 
     // Wait for the confirmed state in the browser DOM.
     await until(async () => {
-      const text = await evaluate<string>("document.body.innerText")
-      return text.includes("E-posta Başarıyla Doğrulandı") || text.includes("Email Successfully Verified")
+      const text = await evaluate<string>("document.body?.innerText ?? ''")
+      return typeof text === "string" && (text.includes("E-posta Başarıyla Doğrulandı") || text.includes("Email Successfully Verified"))
     }, 15000, "Confirmed UI state in browser DOM")
 
     // Assert EXACTLY ONE verification POST was triggered by the click.
@@ -420,8 +420,8 @@ export async function verifyNativeBrowser({
     // 7. Replay denial: reload page with token URL and check consumed state.
     await cdpSend("Page.navigate", { url: targetUrl })
     await until(async () => {
-      const text = await evaluate<string>("document.body.innerText")
-      return text.includes("Bağlantı Daha Önce Kullanılmış") || text.includes("Link Already Used")
+      const text = await evaluate<string>("document.body?.innerText ?? ''")
+      return typeof text === "string" && (text.includes("Bağlantı Daha Önce Kullanılmış") || text.includes("Link Already Used"))
     }, 20000, "Consumed UI state upon replay navigation")
 
     const btnAfterReplay = await evaluate("document.getElementById('btn-confirm-email')")
@@ -442,8 +442,8 @@ export async function verifyNativeBrowser({
     const invalidTargetUrl = `http://127.0.0.1:${storefrontPort}/auth/verify-email?token=invalid-synthetic-bearer`
     await cdpSend("Page.navigate", { url: invalidTargetUrl })
     await until(async () => {
-      const text = await evaluate<string>("document.body.innerText")
-      return text.includes("Geçersiz") || text.includes("Invalid")
+      const text = await evaluate<string>("document.body?.innerText ?? ''")
+      return typeof text === "string" && (text.includes("Geçersiz") || text.includes("Invalid"))
     }, 15000, "Error UI state in browser DOM")
 
     // 9. Comprehensive privacy verification:
@@ -524,9 +524,11 @@ export async function verifyNativeBrowser({
       const requestStart = networkRequests.length
       await cdpSend("Page.navigate", { url: targetUrl })
       await until(async () => {
-        const text = await evaluate<string>("document.body.innerText")
-        return text.includes("Doğrulama Şu Anda Kullanılamıyor") ||
+        const text = await evaluate<string>("document.body?.innerText ?? ''")
+        return typeof text === "string" && (
+          text.includes("Doğrulama Şu Anda Kullanılamıyor") ||
           text.includes("Verification Unavailable")
+        )
       }, 25000, `fail-closed ${scenario} UI`)
       const href = await evaluate<string>("window.location.href")
       assert.ok(!href.includes(token), `${scenario}: URL must scrub the verification bearer`)
