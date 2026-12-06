@@ -370,8 +370,7 @@ async function run(){
             env.B22_UI_PREPARE!=="true"&&env.B22_ADMIN_SMTP!=="true"
             ?720000:file.includes("audit-worker.exec.ts")?360000:210000
           const child=spawnSync(process.execPath,direct?[file]:["run","medusa","exec",file],{
-            cwd:process.cwd(),env,encoding:"utf8",timeout:file.includes('audit-worker.exec.ts')?360000:
-              file.includes('store-ui.exec.ts')?720000:210000,
+            cwd:process.cwd(),env,encoding:"utf8",timeout:timeoutMs,
             maxBuffer:3*1024*1024})
           if(task.B22_SMTP_CANARY)assert.ok(!String(child.stdout??"").concat(String(child.stderr??"")).includes(task.B22_SMTP_CANARY),"SMTP canary leaked to child logs")
           const valid=String(child.stdout??"").split("\n")

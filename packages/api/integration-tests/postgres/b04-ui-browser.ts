@@ -7,6 +7,8 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { findChromeBinary, getFreePort, until, killProcess } from "./native-verification-browser"
+import { removeDirWithRetry } from "../helpers/chrome-cdp"
+import { BrowserEvalError, FailureCategory, TerminalTestError, TestTimeoutError, TransientTestError } from "../helpers/timing"
 
 export async function verifyB04Ui(p: {
   origin: string; email: string; password: string; personId: string
@@ -36,15 +38,25 @@ export async function verifyB04Ui(p: {
     chrome = spawn(binary, ["--headless=new", `--remote-debugging-port=${port}`, "--remote-debugging-address=127.0.0.1",
       "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" })
     await until(async () => {
-      assert.equal(chrome!.exitCode, null, "Chrome exited")
-      assert.equal(chrome!.signalCode, null, "Chrome killed by signal")
+      if (chrome!.exitCode !== null || chrome!.signalCode !== null) {
+        throw new TerminalTestError("Chrome exited during B04 startup", FailureCategory.BROWSER_PROCESS_EXITED)
+      }
       return (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) })).ok
     }, 30000, "B04 Chrome CDP")
-    const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as any[]
+    const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })).json() as any[]
     const page = tabs.find(t => t.type === "page")
     assert.ok(page?.webSocketDebuggerUrl)
     ws = new WebSocket(page.webSocketDebuggerUrl)
-    await new Promise<void>((resolve, reject) => { ws!.onopen = () => resolve(); ws!.onerror = () => reject(Error("CDP connection failed")) })
+    await new Promise<void>((resolve, reject) => {
+      const openTimer = setTimeout(() => reject(new TerminalTestError("CDP WebSocket open timeout", FailureCategory.CDP_CONNECTION_LOST)), 5000)
+      ws!.onopen = () => { clearTimeout(openTimer); resolve() }
+      ws!.onerror = () => { clearTimeout(openTimer); reject(new TerminalTestError("CDP connection failed", FailureCategory.CDP_CONNECTION_LOST)) }
+    })
+    const rejectAll = (reason: string, category: FailureCategory) => {
+      for (const [id, rpc] of pending.entries()) { clearTimeout(rpc.timer); pending.delete(id); rpc.reject(new TerminalTestError(reason, category)) }
+    }
+    chrome.once("exit", () => rejectAll("B04 Chrome exited", FailureCategory.BROWSER_PROCESS_EXITED))
+    ws.onclose = () => rejectAll("B04 CDP closed", FailureCategory.CDP_CONNECTION_LOST)
     ws.onmessage = event => {
       const m = JSON.parse(event.data.toString())
       if (m.id && pending.has(m.id)) {
@@ -68,7 +80,12 @@ export async function verifyB04Ui(p: {
       assert.ok(!r.exceptionDetails, "Chrome evaluation failed")
       return r.result?.value
     }
-    const wait = async (expression: string, desc: string) => until(async () => (await evaluate(expression)) === true, 20000, desc)
+    const wait = async (expression: string, desc: string) => until(async ({ remainingMs }) => {
+      const stepMs = Math.max(250, Math.min(10000, remainingMs()))
+      const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
+      if (r.exceptionDetails) throw new BrowserEvalError("Chrome evaluation failed")
+      return r.result?.value === true && stepMs >= 0
+    }, 20000, desc)
     const visible = (id: string) => `!!document.getElementById(${JSON.stringify(id)})?.getClientRects().length`
     const click = async (selector: string) => {
       const point = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e) return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
@@ -165,12 +182,7 @@ export async function verifyB04Ui(p: {
     }
     assert.ok(!chrome || chrome.exitCode !== null || chrome.signalCode !== null, "Task Chrome still running")
     // mkdtemp created this exact directory; wait for file locks to clear before removal.
-    await until(async () => {
-      try {
-        if (existsSync(profile)) rmSync(profile, { recursive: true, force: true })
-        return !existsSync(profile)
-      } catch { return false }
-    }, 15000, "profile removal")
+    await removeDirWithRetry(profile, 15000)
     assert.equal(existsSync(profile), false)
     p.report.browser.cleanup = true
     p.report.http = responses
