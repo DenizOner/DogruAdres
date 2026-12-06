@@ -4294,6 +4294,9 @@ export default async function({container}:any){
     assert.equal(await foundation.authorizeBuyerCheckout(
       disposableCart.id,disposableCustomer.id,cartStoreIds
     ),true,"Restored synthetic Person still requires the same live grant and Store scope")
+    await q("update da_organization_buyer_permission set revoked_at=clock_timestamp() where id=$1",[disposableGrant])
+    await q("update da_organization_membership set status='revoked',revoked_at=clock_timestamp(),deleted_at=clock_timestamp() where id=$1",[disposableMemb])
+    await q("update da_person set deleted_at=clock_timestamp() where id=$1",[disposablePerson])
 
     assert.equal(await foundation.authorizeBuyerCheckout(
       foreignCart.id,nativeCustomer.id,cartStoreIds
