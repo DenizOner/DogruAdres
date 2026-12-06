@@ -11,6 +11,7 @@ import path from "node:path"
 export const PRODUCER_DEFINITIONS = {
   "b22-browser-core": {
     artifactName: "b22-core-provenance",
+    jobWorkflowName: "B22 Chrome Core — Store, Buyer, Seller & ClamAV",
     tests: [
       {
         id: "foundation-medusa-cli:b22",
@@ -31,6 +32,7 @@ export const PRODUCER_DEFINITIONS = {
   },
   "b22-browser-admin-vehicle-verify": {
     artifactName: "b22-admin-vehicle-provenance",
+    jobWorkflowName: "B22 Chrome — Vehicle, Admin SMTP & Verification",
     tests: [
       {
         id: "vehicle-browser-axe",
@@ -141,6 +143,7 @@ export function buildProducerProvenance({
   return {
     schema: "PRODUCER-PROVENANCE-v2",
     jobId,
+    jobWorkflowName: def.jobWorkflowName,
     artifactName: def.artifactName,
     workflowName,
     gitHeadSha,

@@ -19,7 +19,7 @@ export const REQUIRED_READY_JOBS = [
   "b22-browser-admin-vehicle-verify",
 ]
 
-function validateProducerManifest(jobId, def, manifest, artifactIntegrity, ctx, errors) {
+function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attemptProof, ctx, errors) {
   if (!manifest || typeof manifest !== "object") {
     errors.push(`Producer manifest missing for '${jobId}'`)
     return
@@ -29,6 +29,9 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, ctx, 
   }
   if (manifest.jobId !== jobId) {
     errors.push(`Producer manifest jobId mismatch: expected='${jobId}' actual='${manifest.jobId ?? "none"}'`)
+  }
+  if (manifest.jobWorkflowName && manifest.jobWorkflowName !== def.jobWorkflowName) {
+    errors.push(`Producer '${jobId}' jobWorkflowName mismatch: expected='${def.jobWorkflowName}' actual='${manifest.jobWorkflowName}'`)
   }
   if (manifest.artifactName && manifest.artifactName !== def.artifactName) {
     errors.push(`Producer '${jobId}' artifactName mismatch: expected='${def.artifactName}' actual='${manifest.artifactName}'`)
@@ -55,6 +58,23 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, ctx, 
   const currentAttempt = Number(ctx.runAttempt)
   if (!Number.isInteger(manifestAttempt) || manifestAttempt < 1 || manifestAttempt > currentAttempt) {
     errors.push(`Producer '${jobId}' invalid runAttempt=${manifest.runAttempt ?? "none"} for currentAttempt=${ctx.runAttempt}`)
+  }
+
+  if (!attemptProof || typeof attemptProof !== "object" || attemptProof.error) {
+    errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification: ${attemptProof?.error ?? "missing"}`)
+  } else {
+    if (String(attemptProof.runId) !== String(ctx.runId)) {
+      errors.push(`Producer '${jobId}' API attempt runId mismatch: expected='${ctx.runId}' actual='${attemptProof.runId ?? "none"}'`)
+    }
+    if (Number(attemptProof.runAttempt) !== manifestAttempt) {
+      errors.push(`Producer '${jobId}' API attempt mismatch: manifest=${manifestAttempt} api=${attemptProof.runAttempt ?? "none"}`)
+    }
+    if (attemptProof.jobWorkflowName !== def.jobWorkflowName) {
+      errors.push(`Producer '${jobId}' API jobWorkflowName mismatch: expected='${def.jobWorkflowName}' actual='${attemptProof.jobWorkflowName ?? "none"}'`)
+    }
+    if (attemptProof.status !== "completed" || attemptProof.conclusion !== "success") {
+      errors.push(`Producer '${jobId}' API job attempt=${manifestAttempt} did not succeed (status=${attemptProof.status ?? "none"}, conclusion=${attemptProof.conclusion ?? "none"})`)
+    }
   }
 
   const executedTests = Array.isArray(manifest.executedTests) ? manifest.executedTests : []
@@ -104,6 +124,7 @@ export function evaluateAcceptanceGate(input) {
     presentArtifacts = [],
     artifactIntegrity = {},
     producerManifests = {},
+    producerAttemptProofs = {},
     duplicateProducerManifests = [],
     invalidManifestFiles = [],
   } = input ?? {}
@@ -175,7 +196,7 @@ export function evaluateAcceptanceGate(input) {
 
   const ctx = { actualHeadSha, prHeadSha, baseSha, mergeRef, runId, runAttempt }
   for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
-    validateProducerManifest(jobId, def, producerManifests[jobId], artifactIntegrity, ctx, errors)
+    validateProducerManifest(jobId, def, producerManifests[jobId], artifactIntegrity, producerAttemptProofs[jobId], ctx, errors)
   }
 
   return {
@@ -265,7 +286,74 @@ export function loadArtifactDirectoryState(gateArtifactsDir) {
   return { presentArtifacts, artifactIntegrity, producerManifests, duplicateProducerManifests, invalidManifestFiles }
 }
 
-function main() {
+export async function fetchProducerAttemptProvenance({
+  repo,
+  runId,
+  token,
+  producerManifests = {},
+  fetchImpl = fetch,
+}) {
+  const proofs = {}
+  const attemptCache = new Map()
+
+  if (!repo || !runId || !token) {
+    for (const jobId of Object.keys(PRODUCER_DEFINITIONS)) {
+      proofs[jobId] = { error: "Missing GITHUB_REPOSITORY, runId, or GITHUB_TOKEN for attempt provenance" }
+    }
+    return proofs
+  }
+
+  for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
+    const manifest = producerManifests[jobId]
+    const attempt = Number(manifest?.runAttempt)
+    if (!Number.isInteger(attempt) || attempt < 1) {
+      proofs[jobId] = { error: `Invalid manifest runAttempt=${manifest?.runAttempt ?? "none"}` }
+      continue
+    }
+    try {
+      if (!attemptCache.has(attempt)) {
+        const url = `https://api.github.com/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
+        const res = await fetchImpl(url, {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: "application/vnd.github+json",
+            "User-Agent": "dogruadres-acceptance-gate",
+          },
+        })
+        if (!res.ok) {
+          throw new Error(`GitHub Actions API HTTP ${res.status} for attempt ${attempt}`)
+        }
+        const json = await res.json()
+        if (!json || !Array.isArray(json.jobs)) {
+          throw new Error(`Malformed GitHub Actions API jobs response for attempt ${attempt}`)
+        }
+        attemptCache.set(attempt, json.jobs)
+      }
+      const jobs = attemptCache.get(attempt)
+      const matches = jobs.filter((j) => j?.name === def.jobWorkflowName)
+      if (matches.length !== 1) {
+        proofs[jobId] = { error: `Expected 1 job named '${def.jobWorkflowName}' in attempt ${attempt}, found ${matches.length}` }
+        continue
+      }
+      const job = matches[0]
+      proofs[jobId] = {
+        jobId,
+        jobWorkflowName: job.name,
+        githubJobId: job.id,
+        runId: String(job.run_id),
+        runAttempt: Number(job.run_attempt),
+        status: job.status,
+        conclusion: job.conclusion,
+      }
+    } catch (err) {
+      proofs[jobId] = { error: String(err?.message ?? err) }
+    }
+  }
+
+  return proofs
+}
+
+async function main() {
   const raw = process.env.ACCEPTANCE_GATE_INPUT
   if (!raw) {
     console.error("FAIL acceptance-gate: ACCEPTANCE_GATE_INPUT is missing")
@@ -279,15 +367,24 @@ function main() {
     input.producerManifests = loaded.producerManifests
     input.duplicateProducerManifests = loaded.duplicateProducerManifests
     input.invalidManifestFiles = loaded.invalidManifestFiles
+    const needsReadyProof = input.eventName !== "workflow_dispatch" && !input.isDraft && !(Boolean(input.docsOnly) && input.jobs?.static === "success")
+    if (needsReadyProof) {
+      input.producerAttemptProofs = await fetchProducerAttemptProvenance({
+        repo: process.env.GITHUB_REPOSITORY,
+        runId: input.runId,
+        token: process.env.GITHUB_TOKEN,
+        producerManifests: input.producerManifests,
+      })
+    }
   }
   const result = evaluateAcceptanceGate(input)
   if (!result.passed) {
     console.error(`FAIL acceptance-gate [${result.mode}]: ${result.errors.join("; ")}`)
     process.exit(1)
   }
-  console.log(`PASS acceptance-gate [${result.mode}]: all required jobs, artifacts, hashes, log markers, and producer provenance verified for ${input.actualHeadSha}`)
+  console.log(`PASS acceptance-gate [${result.mode}]: all required jobs, artifacts, hashes, log markers, and attempt provenance verified for ${input.actualHeadSha}`)
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("acceptance-gate.mjs")) {
-  main()
+  void main()
 }
