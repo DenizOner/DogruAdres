@@ -183,7 +183,7 @@ export class ManagedChrome {
       ...(opts.extraArgs ?? []),
       opts.initialUrl ?? "about:blank",
     ]
-    let browserWsUrl = ""
+    let browserId = ""
     let stderrBuf = ""
     this.chrome = spawn(findChromeBinary(), args, {
       stdio: ["ignore", "ignore", "pipe"],
@@ -193,8 +193,8 @@ export class ManagedChrome {
     this.chrome.stderr?.on("data", (chunk: Buffer | string) => {
       if (stderrBuf.length < 4096) {
         stderrBuf += String(chunk)
-        const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/)
-        if (m) browserWsUrl = m[1]
+        const m = stderrBuf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:\d+\/devtools\/browser\/([A-Za-z0-9_-]{8,128})/)
+        if (m) browserId = m[1]
       }
     })
 
@@ -213,7 +213,7 @@ export class ManagedChrome {
           if (!this.isAlive) {
             throw new TerminalTestError("B06 CDP startup failed: Chrome exited", FailureCategory.BROWSER_PROCESS_EXITED)
           }
-          if (browserWsUrl) return true
+          if (browserId) return true
           const reqMs = Math.max(100, Math.min(1500, remainingMs()))
           try {
             const res = await fetch(`http://127.0.0.1:${port}/json/version`, {
@@ -244,7 +244,7 @@ export class ManagedChrome {
       )
     }
 
-    let pageWsUrl: string | undefined
+    let safePageTargetId: string | undefined
     if (!httpDevToolsAvailable) {
       try {
         const res = await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) })
@@ -256,7 +256,7 @@ export class ManagedChrome {
 
     if (httpDevToolsAvailable) {
       const tabsRes = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })
-      const tabs = (await tabsRes.json()) as Array<{ type?: string; webSocketDebuggerUrl?: string }>
+      const tabs = (await tabsRes.json()) as Array<{ id?: string; type?: string; webSocketDebuggerUrl?: string }>
       let pageTab = tabs.find((t) => t.type === "page" && t.webSocketDebuggerUrl)
       if (!pageTab) {
         const newTabRes = await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, {
@@ -264,19 +264,26 @@ export class ManagedChrome {
           signal: AbortSignal.timeout(3000),
         })
         if (newTabRes.ok) {
-          pageTab = (await newTabRes.json()) as { type?: string; webSocketDebuggerUrl?: string }
+          pageTab = (await newTabRes.json()) as { id?: string; type?: string; webSocketDebuggerUrl?: string }
         }
       }
-      pageWsUrl = pageTab?.webSocketDebuggerUrl
-    } else if (browserWsUrl) {
-      pageWsUrl = await resolvePageWsFromBrowserWs(browserWsUrl)
+      if (pageTab?.webSocketDebuggerUrl) {
+        const parsed = new URL(pageTab.webSocketDebuggerUrl)
+        assert.equal(parsed.protocol, "ws:")
+        assert.equal(parsed.hostname, "127.0.0.1")
+        assert.equal(Number(parsed.port), port)
+        const m = parsed.pathname.match(/^\/devtools\/page\/([A-Za-z0-9_-]{8,128})$/)
+        if (m) safePageTargetId = m[1]
+      }
+    } else if (browserId) {
+      safePageTargetId = await resolvePageTargetIdFromBrowserWs(port, browserId)
     }
 
-    if (!pageWsUrl) {
+    if (!safePageTargetId || !/^[A-Za-z0-9_-]{8,128}$/.test(safePageTargetId)) {
       throw new TerminalTestError("CDP page target unavailable", FailureCategory.CDP_CONNECTION_LOST)
     }
 
-    const ws = new WebSocket(pageWsUrl)
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/page/${safePageTargetId}`)
     this.ws = ws
     await new Promise<void>((resolve, reject) => {
       const openTimer = setTimeout(() => {
@@ -415,9 +422,10 @@ export class ManagedChrome {
   }
 }
 
-async function resolvePageWsFromBrowserWs(browserWsUrl: string): Promise<string> {
-  const baseUrl = new URL(browserWsUrl)
-  const ws = new WebSocket(browserWsUrl)
+async function resolvePageTargetIdFromBrowserWs(port: number, browserId: string): Promise<string> {
+  assert.ok(Number.isInteger(port) && port > 0 && port <= 65535, "Invalid loopback port")
+  assert.match(browserId, /^[A-Za-z0-9_-]{8,128}$/, "Invalid browser DevTools ID")
+  const ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/browser/${browserId}`)
   try {
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new TerminalTestError("Browser WS open timeout", FailureCategory.CDP_CONNECTION_LOST)), 5000)
@@ -457,10 +465,10 @@ async function resolvePageWsFromBrowserWs(browserWsUrl: string): Promise<string>
       const created = await rpc(2, "Target.createTarget", { url: "about:blank" })
       targetId = created?.targetId
     }
-    if (!targetId) {
+    if (!targetId || !/^[A-Za-z0-9_-]{8,128}$/.test(targetId)) {
       throw new TerminalTestError("CDP page target missing from Target.getTargets", FailureCategory.CDP_CONNECTION_LOST)
     }
-    return `ws://${baseUrl.host}/devtools/page/${targetId}`
+    return targetId
   } finally {
     try {
       ws.close()
