@@ -49,6 +49,13 @@ export class TransientTestError extends Error {
   }
 }
 
+export class BrowserEvalError extends TransientTestError {
+  constructor(message = "Browser evaluation failed", options?: { cause?: unknown }) {
+    super(message, FailureCategory.UI_STATE_TIMEOUT, options)
+    this.name = "BrowserEvalError"
+  }
+}
+
 export class TestTimeoutError extends Error {
   readonly category: FailureCategory
   readonly elapsedMs: number
@@ -75,6 +82,15 @@ export function isTerminalError(err: unknown): boolean {
   if ((err as { terminal?: unknown }).terminal === false) return false
   const name = (err as { name?: unknown }).name
   const code = (err as { code?: unknown }).code
+  if (name === "TypeError") {
+    const msg = (err as { message?: unknown }).message
+    const causeCode = (err as { cause?: { code?: unknown } }).cause?.code
+    const isNetworkFetchError =
+      msg === "fetch failed" ||
+      (typeof causeCode === "string" &&
+        ["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ENOTFOUND"].includes(causeCode))
+    return !isNetworkFetchError
+  }
   if (
     name === "AssertionError" ||
     code === "ERR_ASSERTION" ||

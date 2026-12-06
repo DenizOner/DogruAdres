@@ -1,15 +1,14 @@
 import assert from 'node:assert/strict'
-import { writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { spawn, type ChildProcess } from 'node:child_process'
-import { tmpdir } from 'node:os'
-import { findChromeBinary, getFreePort, killProcessTree } from '../helpers/chrome-cdp'
+import { ManagedChrome } from '../helpers/chrome-cdp'
 import {
+  BrowserEvalError,
   computeTotp,
   Deadline,
-  FailureCategory,
   TerminalTestError,
   TestTimeoutError,
+  TransientTestError,
   until as sharedUntil,
 } from '../helpers/timing'
 
@@ -25,90 +24,46 @@ export function otp(seed: string): string {
   return computeTotp(seed)
 }
 
-function findChrome(): string {
-  try {
-    return findChromeBinary()
-  } catch {
-    throw Error('B18_CHROME_NOT_FOUND')
-  }
-}
-
 export class B19Chrome {
-  private root = mkdtempSync(join(process.env.B19_DIR || tmpdir(), 'chrome-b19-'))
-  private chrome?: ChildProcess
-  private ws?: WebSocket
-  private id = 0
-  private pending = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+  private managed: ManagedChrome
   readonly http: Array<{ method: string; path: string; status: number; trustedTls: boolean; phase: string }> = []
   phase = 'init'
   onEvent?: (message: any) => void
   private methodMap = new Map<string, string>()
 
-  constructor(readonly origin: string, readonly label: string) {}
-
-  async start(): Promise<void> {
-    const port = await getFreePort()
-    const bin = findChrome()
-    const profileDir = join(this.root, 'profile')
-    mkdirSync(profileDir, { recursive: true })
-    assert.equal(new URL(this.origin).protocol, 'https:', 'B19_HTTPS_REQUIRED')
-    writeFileSync(join(this.root, 'ownership.json'), JSON.stringify({label:this.label,root:this.root}));
-    this.chrome = spawn(bin, [
-      '--headless=new', `--remote-debugging-port=${port}`, '--remote-debugging-address=127.0.0.1',
-      '--disable-gpu', '--disable-dev-shm-usage', `--user-data-dir=${profileDir}`, 'about:blank',
-    ], { stdio: 'ignore', windowsHide: true, env: { ...process.env, HOME: this.root } })
-
-    this.chrome.once('exit', () => {
-      for (const [id, p] of this.pending.entries()) {
-        clearTimeout(p.timer); this.pending.delete(id)
-        p.reject(new TerminalTestError(`${this.label} Chrome exited`, FailureCategory.BROWSER_PROCESS_EXITED))
-      }
-    })
-    writeFileSync(join(this.root, 'pid.json'), JSON.stringify({pid:this.chrome.pid,root:this.root,port}));
-    await until(async () => {
-      if (this.chrome && (this.chrome.exitCode !== null || this.chrome.signalCode !== null)) {
-        throw new TerminalTestError(`${this.label} Chrome exited during startup`, FailureCategory.BROWSER_PROCESS_EXITED)
-      }
-      try { return (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) })).ok } catch { return false }
-    }, 15000, `${this.label} CDP ready`)
-
-    const tabs: any = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
-    const page = tabs.find((t: any) => t.type === 'page')
-    assert.ok(page?.webSocketDebuggerUrl, `${this.label} CDP page missing`)
-
-    this.ws = new WebSocket(page.webSocketDebuggerUrl)
-    await new Promise<void>((resolve, reject) => {
-      this.ws!.onopen = () => resolve()
-      this.ws!.onerror = () => reject(Error(`${this.label} CDP WS failed`))
-    })
-    this.ws.onclose = () => {
-      for (const [id, p] of this.pending.entries()) {
-        clearTimeout(p.timer); this.pending.delete(id)
-        p.reject(new TerminalTestError(`${this.label} CDP WS closed`, FailureCategory.CDP_CONNECTION_LOST))
-      }
-    }
-    this.ws.onmessage = e => {
-      try {
-        const m = JSON.parse(e.data.toString())
-        if (m.method) this.onEvent?.(m)
-        if (m.id) {
-          const p = this.pending.get(m.id)
-          if (p) { clearTimeout(p.timer); this.pending.delete(m.id); m.error ? p.reject(Error(`${this.label}_CDP_ERR`)) : p.resolve(m.result) }
+  constructor(readonly origin: string, readonly label: string) {
+    this.managed = new ManagedChrome({
+      profilePrefix: 'chrome-b19-',
+      profileBaseDir: process.env.B19_DIR || undefined,
+      onEvent: (m) => {
+        this.onEvent?.(m)
+        if (m.method === 'Network.requestWillBeSent') {
+          this.methodMap.set(m.params.requestId, m.params.request.method)
         }
-        if (m.method === 'Network.requestWillBeSent') this.methodMap.set(m.params.requestId, m.params.request.method)
         if (m.method === 'Network.responseReceived') {
           try {
             const r = m.params.response, u = new URL(r.url)
-            if (u.origin === this.origin) this.http.push({
-              method: this.methodMap.get(m.params.requestId) ?? '?',
-              path: u.pathname, status: r.status,
-              trustedTls: r.securityState === 'secure' && !!r.securityDetails,
-              phase: this.phase,
-            })
+            if (u.origin === this.origin) {
+              this.http.push({
+                method: this.methodMap.get(m.params.requestId) ?? '?',
+                path: u.pathname,
+                status: r.status,
+                trustedTls: r.securityState === 'secure' && !!r.securityDetails,
+                phase: this.phase,
+              })
+            }
           } catch {}
         }
-      } catch {}
-    }
+      },
+    })
+  }
+
+  async start(): Promise<void> {
+    assert.equal(new URL(this.origin).protocol, 'https:', 'B19_HTTPS_REQUIRED')
+    mkdirSync(join(this.managed.root, 'profile'), { recursive: true })
+    writeFileSync(join(this.managed.root, 'ownership.json'), JSON.stringify({ label: this.label, root: this.managed.root }))
+    await this.managed.start({ cdpStartupTimeoutMs: 15000 })
+    writeFileSync(join(this.managed.root, 'pid.json'), JSON.stringify({ pid: this.managed.chrome?.pid, root: this.managed.root }))
     for (const m of ['Page.enable', 'Runtime.enable', 'Network.enable', 'Security.enable']) await this.send(m)
     this.phase = 'nav'
     const nav = await this.send('Page.navigate', { url: this.origin + '/personal' })
@@ -117,31 +72,21 @@ export class B19Chrome {
     assert.ok(this.http.some(r => r.path === '/personal' && r.status === 200 && r.trustedTls), `${this.label} B19_TRUSTED_HTTPS_REQUIRED`)
   }
 
-  send(method: string, params: object = {}, timeoutMs = 25000): Promise<any> {
-    if (this.chrome && (this.chrome.exitCode !== null || this.chrome.signalCode !== null)) {
-      return Promise.reject(new TerminalTestError(`${this.label} Chrome exited`, FailureCategory.BROWSER_PROCESS_EXITED))
-    }
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      return Promise.reject(new TerminalTestError(`${this.label} CDP WS closed`, FailureCategory.CDP_CONNECTION_LOST))
-    }
-    return new Promise((resolve, reject) => {
-      const id = ++this.id
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(new TestTimeoutError(`${this.label} CDP_TIMEOUT: ${method}`, FailureCategory.CDP_CONNECTION_LOST, timeoutMs, timeoutMs))
-      }, timeoutMs)
-      this.pending.set(id, { resolve, reject, timer })
-      try {
-        this.ws!.send(JSON.stringify({ id, method, params }))
-      } catch (err) {
-        clearTimeout(timer); this.pending.delete(id); reject(err)
-      }
-    })
+  send(method: string, params: object = {}, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<any> {
+    return this.managed.send(method, params, timeoutOrDeadline, signal)
   }
 
-  async eval(expr: string, timeoutMs = 25000): Promise<any> {
-    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutMs)
+  async eval(expr: string, timeoutOrDeadline: number | Deadline = 25000, signal?: AbortSignal): Promise<any> {
+    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutOrDeadline, signal)
     assert.ok(!r.exceptionDetails, `${this.label} eval: ${r.exceptionDetails?.text}`)
+    return r.result?.value
+  }
+
+  private async evalForWait(expr: string, timeoutOrDeadline: number | Deadline, signal?: AbortSignal): Promise<any> {
+    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutOrDeadline, signal)
+    if (r.exceptionDetails) {
+      throw new BrowserEvalError(`${this.label} eval: ${r.exceptionDetails?.text}`)
+    }
     return r.result?.value
   }
 
@@ -149,7 +94,18 @@ export class B19Chrome {
     const dl = Deadline.fromTimeout(ms, expr)
     try {
       await sharedUntil(
-        async ({ remainingMs }) => (await this.eval(expr, Math.max(100, Math.min(15000, remainingMs())))) === true,
+        async ({ remainingMs, signal }) => {
+          const stepDl = dl.child(Math.max(250, Math.min(10000, remainingMs())), expr)
+          try {
+            return (await this.evalForWait(expr, stepDl, signal)) === true
+          } catch (err) {
+            if (err instanceof TerminalTestError) throw err
+            if (err instanceof TestTimeoutError || err instanceof TransientTestError) return false
+            throw err
+          } finally {
+            stepDl.dispose()
+          }
+        },
         dl,
         expr,
         { intervalMs: 150 },
@@ -272,13 +228,6 @@ export class B19Chrome {
   }
 
   async close(): Promise<void> {
-    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(Error('closing')) }
-    this.pending.clear()
-    try { this.ws?.close() } catch {}
-    if (this.chrome) {
-      this.chrome.kill()
-      await until(async () => this.chrome!.exitCode !== null || this.chrome!.signalCode !== null, 8000, `${this.label} exit`).catch(() => {})
-    }
-    try { rmSync(this.root, { recursive: true, force: true }) } catch {}
+    await this.managed.close().catch(() => {})
   }
 }

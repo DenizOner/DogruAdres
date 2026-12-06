@@ -12,8 +12,10 @@ import {
   findChromeBinary,
   getFreePort,
   killProcessTree,
+  removeDirWithRetry,
 } from "../helpers/chrome-cdp"
 import {
+  BrowserEvalError,
   until,
   sleep as pause,
   FailureCategory,
@@ -160,21 +162,25 @@ export async function verifyNativeBrowser({
     // Wait for CDP readiness.
     await until(async () => {
       if (chrome!.exitCode !== null || chrome!.signalCode !== null) {
-        throw Error(`Chrome exited prematurely (code ${chrome!.exitCode ?? "none"}, signal ${chrome!.signalCode ?? "none"})`)
+        throw new TerminalTestError(
+          `Chrome exited prematurely (code ${chrome!.exitCode ?? "none"}, signal ${chrome!.signalCode ?? "none"})`,
+          FailureCategory.BROWSER_PROCESS_EXITED,
+        )
       }
       const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`, { signal: AbortSignal.timeout(2000) })
       return res.ok
     }, 15000, "Chrome CDP loopback readiness")
 
-    const tabs = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()
+    const tabs = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`, { signal: AbortSignal.timeout(3000) })).json()
     const pageTab = tabs.find((t: any) => t.type === "page") ||
-      (await (await fetch(`http://127.0.0.1:${cdpPort}/json/new`, { method: "PUT" })).json())
+      (await (await fetch(`http://127.0.0.1:${cdpPort}/json/new`, { method: "PUT", signal: AbortSignal.timeout(3000) })).json())
     assert.ok(pageTab?.webSocketDebuggerUrl, "Missing Chrome page WebSocket debugger URL")
 
     ws = new WebSocket(pageTab.webSocketDebuggerUrl)
     await new Promise<void>((resolveWs, rejectWs) => {
-      ws!.onopen = () => resolveWs()
-      ws!.onerror = rejectWs
+      const openTimer = setTimeout(() => rejectWs(new TerminalTestError("CDP WebSocket open timeout", FailureCategory.CDP_CONNECTION_LOST)), 5000)
+      ws!.onopen = () => { clearTimeout(openTimer); resolveWs() }
+      ws!.onerror = (err) => { clearTimeout(openTimer); rejectWs(err) }
     })
 
     let rpcId = 1
@@ -398,8 +404,8 @@ export async function verifyNativeBrowser({
 
     // Wait for the confirmed state in the browser DOM.
     await until(async () => {
-      const text = await evaluate<string>("document.body.innerText")
-      return text.includes("E-posta Başarıyla Doğrulandı") || text.includes("Email Successfully Verified")
+      const text = await evaluate<string>("document.body?.innerText ?? ''")
+      return typeof text === "string" && (text.includes("E-posta Başarıyla Doğrulandı") || text.includes("Email Successfully Verified"))
     }, 15000, "Confirmed UI state in browser DOM")
 
     // Assert EXACTLY ONE verification POST was triggered by the click.
@@ -414,8 +420,8 @@ export async function verifyNativeBrowser({
     // 7. Replay denial: reload page with token URL and check consumed state.
     await cdpSend("Page.navigate", { url: targetUrl })
     await until(async () => {
-      const text = await evaluate<string>("document.body.innerText")
-      return text.includes("Bağlantı Daha Önce Kullanılmış") || text.includes("Link Already Used")
+      const text = await evaluate<string>("document.body?.innerText ?? ''")
+      return typeof text === "string" && (text.includes("Bağlantı Daha Önce Kullanılmış") || text.includes("Link Already Used"))
     }, 20000, "Consumed UI state upon replay navigation")
 
     const btnAfterReplay = await evaluate("document.getElementById('btn-confirm-email')")
@@ -436,8 +442,8 @@ export async function verifyNativeBrowser({
     const invalidTargetUrl = `http://127.0.0.1:${storefrontPort}/auth/verify-email?token=invalid-synthetic-bearer`
     await cdpSend("Page.navigate", { url: invalidTargetUrl })
     await until(async () => {
-      const text = await evaluate<string>("document.body.innerText")
-      return text.includes("Geçersiz") || text.includes("Invalid")
+      const text = await evaluate<string>("document.body?.innerText ?? ''")
+      return typeof text === "string" && (text.includes("Geçersiz") || text.includes("Invalid"))
     }, 15000, "Error UI state in browser DOM")
 
     // 9. Comprehensive privacy verification:
@@ -518,9 +524,11 @@ export async function verifyNativeBrowser({
       const requestStart = networkRequests.length
       await cdpSend("Page.navigate", { url: targetUrl })
       await until(async () => {
-        const text = await evaluate<string>("document.body.innerText")
-        return text.includes("Doğrulama Şu Anda Kullanılamıyor") ||
+        const text = await evaluate<string>("document.body?.innerText ?? ''")
+        return typeof text === "string" && (
+          text.includes("Doğrulama Şu Anda Kullanılamıyor") ||
           text.includes("Verification Unavailable")
+        )
       }, 25000, `fail-closed ${scenario} UI`)
       const href = await evaluate<string>("window.location.href")
       assert.ok(!href.includes(token), `${scenario}: URL must scrub the verification bearer`)
@@ -545,9 +553,7 @@ export async function verifyNativeBrowser({
       try { ws.close() } catch {}
     }
     killProcess(chrome)
-    try {
-      rmSync(tempProfile, { recursive: true, force: true })
-    } catch {}
+    await removeDirWithRetry(tempProfile, 6000).catch(() => {})
     stopStorefront()
   }
 }

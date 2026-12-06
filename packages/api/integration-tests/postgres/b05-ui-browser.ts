@@ -7,6 +7,8 @@ import { mkdtempSync, rmSync, existsSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { findChromeBinary, getFreePort, until, killProcess } from "./native-verification-browser"
+import { removeDirWithRetry } from "../helpers/chrome-cdp"
+import { BrowserEvalError, FailureCategory, TerminalTestError } from "../helpers/timing"
 
 export async function verifyB05Ui(p: {
   origin: string; email: string; password: string; personId: string; actor: "Admin" | "Owner"
@@ -28,13 +30,23 @@ export async function verifyB05Ui(p: {
     chrome = spawn(binary, ["--headless=new", `--remote-debugging-port=${port}`, "--remote-debugging-address=127.0.0.1",
       "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", `--user-data-dir=${profile}`, "about:blank"], { stdio: "ignore" })
     await until(async () => {
-      assert.equal(chrome!.exitCode, null, "Chrome exited")
-      assert.equal(chrome!.signalCode, null, "Chrome killed by signal")
+      if (chrome!.exitCode !== null || chrome!.signalCode !== null) {
+        throw new TerminalTestError("Chrome exited during B05 startup", FailureCategory.BROWSER_PROCESS_EXITED)
+      }
       return (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(2000) })).ok
     }, 30000, "B05 CDP readiness")
-    const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json() as any[]
+    const tabs = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) })).json() as any[]
     ws = new WebSocket(tabs.find(t => t.type === "page").webSocketDebuggerUrl)
-    await new Promise<void>((resolve, reject) => { ws!.onopen = () => resolve(); ws!.onerror = () => reject(Error("CDP unavailable")) })
+    await new Promise<void>((resolve, reject) => {
+      const openTimer = setTimeout(() => reject(new TerminalTestError("CDP WebSocket open timeout", FailureCategory.CDP_CONNECTION_LOST)), 5000)
+      ws!.onopen = () => { clearTimeout(openTimer); resolve() }
+      ws!.onerror = () => { clearTimeout(openTimer); reject(new TerminalTestError("CDP unavailable", FailureCategory.CDP_CONNECTION_LOST)) }
+    })
+    const rejectAll = (reason: string, category: FailureCategory) => {
+      for (const [id, rpc] of pending.entries()) { clearTimeout(rpc.timer); pending.delete(id); rpc.reject(new TerminalTestError(reason, category)) }
+    }
+    chrome.once("exit", () => rejectAll("B05 Chrome exited", FailureCategory.BROWSER_PROCESS_EXITED))
+    ws.onclose = () => rejectAll("B05 CDP closed", FailureCategory.CDP_CONNECTION_LOST)
     const send = (method: string, params: object = {}): Promise<any> => new Promise((resolve, reject) => {
       const id = nextId++, timer = setTimeout(() => { pending.delete(id); reject(Error("CDP timeout")) }, 15000)
       pending.set(id, { resolve, reject, timer }); ws!.send(JSON.stringify({ id, method, params }))
@@ -65,7 +77,11 @@ export async function verifyB05Ui(p: {
       const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
       assert.ok(!r.exceptionDetails, "Browser evaluation failed"); return r.result?.value
     }
-    const wait = (expression: string, desc: string) => until(async () => (await evaluate(expression)) === true, 20000, desc)
+    const wait = (expression: string, desc: string) => until(async () => {
+      const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
+      if (r.exceptionDetails) throw new BrowserEvalError("Browser evaluation failed")
+      return r.result?.value === true
+    }, 20000, desc)
     const visible = (id: string) => `!!document.getElementById(${JSON.stringify(id)})?.getClientRects().length`
     const click = async (selector: string) => {
       const point = await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
@@ -183,7 +199,7 @@ export async function verifyB05Ui(p: {
     ws?.close(); killProcess(chrome)
     if (chrome && chrome.exitCode === null) await new Promise<void>(resolve => { chrome!.once("exit", () => resolve()); setTimeout(resolve, 5000) })
     assert.ok(!chrome || chrome.exitCode !== null || chrome.signalCode !== null, "Task Chrome remains running")
-    rmSync(profile, { recursive: true, force: false }); assert.equal(existsSync(profile), false)
+    await removeDirWithRetry(profile, 6000); assert.equal(existsSync(profile), false)
     evidence.cleanup = true
   }
 }

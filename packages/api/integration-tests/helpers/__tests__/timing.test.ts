@@ -114,6 +114,22 @@ test("until: TransientTestError retries until success or deadline", async () => 
   )
   assert.equal(fetchVal, "connected")
   assert.equal(fetchAttempts, 3)
+
+  // Programming TypeError (not fetch failed) MUST remain terminal and fail fast on attempt 1
+  let progTypeErrAttempts = 0
+  await assert.rejects(
+    () =>
+      until(
+        async () => {
+          progTypeErrAttempts++
+          throw new TypeError("Cannot read properties of undefined (reading 'foo')")
+        },
+        2000,
+        "programming TypeError fast-fail",
+      ),
+    (err: unknown) => err instanceof TypeError,
+  )
+  assert.equal(progTypeErrAttempts, 1)
 })
 
 test("raceWithDeadline: cancellation invokes cleanup and ignores late resolution", async () => {

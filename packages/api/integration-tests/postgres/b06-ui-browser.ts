@@ -7,6 +7,7 @@ import {join} from 'node:path'
 import {createHash} from 'node:crypto'
 import {findChromeBinary,getFreePort,killProcessTree,removeDirWithRetry} from '../helpers/chrome-cdp'
 import {
+  BrowserEvalError,
   computeTotp,
   Deadline,
   FailureCategory,
@@ -178,15 +179,32 @@ export class B06Chrome {
     if(this.secretCanary&&JSON.stringify(details??null).includes(this.secretCanary))this.secretLeaks=true
     if(this.runtimeErrors.length<8)this.runtimeErrors.push('Runtime.exceptionThrown')
   }
-  send(method:string,params:object={},timeoutOrDeadline:number|Deadline=20000):Promise<any>{
+  send(method:string,params:object={},timeoutOrDeadline:number|Deadline=20000,signal?:AbortSignal):Promise<any>{
     if(this.chromeExited||(this.chrome&&(this.chrome.exitCode!==null||this.chrome.signalCode!==null)))
       return Promise.reject(new TerminalTestError(`Chrome process exited before ${method}`,FailureCategory.BROWSER_PROCESS_EXITED))
     if(this.wsClosed||!this.ws||this.ws.readyState!==WebSocket.OPEN)
       return Promise.reject(new TerminalTestError(`CDP WebSocket closed before ${method}`,FailureCategory.CDP_CONNECTION_LOST))
+    const effectiveSignal=signal??(timeoutOrDeadline instanceof Deadline?timeoutOrDeadline.signal:undefined)
+    if(effectiveSignal?.aborted)
+      return Promise.reject(new TerminalTestError(`CDP aborted before ${method}`,FailureCategory.CANCELLED))
     const timeoutMs=typeof timeoutOrDeadline==='number'?timeoutOrDeadline:Math.max(1,Math.ceil(timeoutOrDeadline.remainingMs()))
-    return new Promise((resolve,reject)=>{const id=++this.id,timer=setTimeout(()=>{this.pending.delete(id);reject(new TestTimeoutError('CDP timeout '+method,FailureCategory.CDP_CONNECTION_LOST,timeoutMs,timeoutMs))},timeoutMs);this.pending.set(id,{resolve,reject,timer,method});try{this.ws!.send(JSON.stringify({id,method,params}))}catch(error){clearTimeout(timer);this.pending.delete(id);reject(error)}})
+    return new Promise((resolve,reject)=>{
+      const id=++this.id
+      let settled=false
+      const cleanupAbort=()=>{if(effectiveSignal)effectiveSignal.removeEventListener('abort',onAbort)}
+      const onAbort=()=>{if(settled)return;settled=true;clearTimeout(timer);this.pending.delete(id);cleanupAbort();reject(new TerminalTestError(`CDP cancelled ${method}`,FailureCategory.CANCELLED))}
+      const timer=setTimeout(()=>{if(settled)return;settled=true;this.pending.delete(id);cleanupAbort();reject(new TestTimeoutError('CDP timeout '+method,FailureCategory.CDP_CONNECTION_LOST,timeoutMs,timeoutMs))},timeoutMs)
+      effectiveSignal?.addEventListener('abort',onAbort,{once:true})
+      this.pending.set(id,{
+        method,timer,
+        resolve:(v)=>{if(settled)return;settled=true;cleanupAbort();resolve(v)},
+        reject:(e)=>{if(settled)return;settled=true;cleanupAbort();reject(e)},
+      })
+      try{this.ws!.send(JSON.stringify({id,method,params}))}catch(error){if(settled)return;settled=true;clearTimeout(timer);this.pending.delete(id);cleanupAbort();reject(error)}
+    })
   }
-  async eval(expression:string,timeoutOrDeadline:number|Deadline=20000){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},timeoutOrDeadline);assert.ok(!r.exceptionDetails,'Browser evaluation failed');return r.result?.value}
+  async eval(expression:string,timeoutOrDeadline:number|Deadline=20000,signal?:AbortSignal){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},timeoutOrDeadline,signal);assert.ok(!r.exceptionDetails,'Browser evaluation failed');return r.result?.value}
+  private async evalForWait(expression:string,timeoutOrDeadline:number|Deadline,signal?:AbortSignal){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},timeoutOrDeadline,signal);if(r.exceptionDetails)throw new BrowserEvalError('Browser evaluation failed');return r.result?.value}
   // Pass test inputs as CDP values, never splice data into executable JS.
   // This keeps the real Chrome session, cookies, CSRF and HTTP behavior.
   private activeDeadline?:Deadline
@@ -194,30 +212,33 @@ export class B06Chrome {
     const bound=this.activeDeadline?Math.max(250,Math.min(10000,this.activeDeadline.remainingMs())):20000
     return this.callFunctionWithTimeout(bound,functionDeclaration,values)
   }
-  // Both diagnostic CDP requests have bounded timers; normal calls retain 20s each.
+  // Both diagnostic CDP requests share one bounded Deadline; normal calls retain 20s total.
   private async callFunctionWithTimeout(timeoutOrDeadline:number|Deadline,functionDeclaration:string,values:string[]){
-    const target=await this.send('Runtime.evaluate',{expression:'globalThis'},timeoutOrDeadline);
-    assert.ok(!target.exceptionDetails&&target.result?.objectId,'Browser global object unavailable');
-    const r=await this.send('Runtime.callFunctionOn',{
-      objectId:target.result.objectId,
-      functionDeclaration,
-      arguments:values.map(value=>({value})),
-      returnByValue:true,awaitPromise:true
-    },timeoutOrDeadline);
-    assert.ok(!r.exceptionDetails,'Browser function call failed');
-    return r.result?.value;
+    const owns=typeof timeoutOrDeadline==='number'
+    const dl=owns?Deadline.fromTimeout(timeoutOrDeadline,'B06 callFunction'):timeoutOrDeadline
+    try{
+      const target=await this.send('Runtime.evaluate',{expression:'globalThis'},dl);
+      assert.ok(!target.exceptionDetails&&target.result?.objectId,'Browser global object unavailable');
+      const r=await this.send('Runtime.callFunctionOn',{
+        objectId:target.result.objectId,
+        functionDeclaration,
+        arguments:values.map(value=>({value})),
+        returnByValue:true,awaitPromise:true
+      },dl);
+      assert.ok(!r.exceptionDetails,'Browser function call failed');
+      return r.result?.value;
+    }finally{if(owns)dl.dispose()}
   }
   async wait(expression:string,description='B06 '+this.phase,timeoutMs=45000){
     const dl=Deadline.fromTimeout(timeoutMs,description)
     try{
-      await until(async({remainingMs})=>{
-        const stepTimeout=Math.max(250,Math.min(10000,remainingMs()))
-        try{return await this.eval(expression,stepTimeout)===true}catch(error){
+      await until(async({remainingMs,signal})=>{
+        const stepDl=dl.child(Math.max(250,Math.min(10000,remainingMs())),'B06 wait step')
+        try{return await this.evalForWait(expression,stepDl,signal)===true}catch(error){
           if(error instanceof TerminalTestError)throw error
-          const msg=String((error as any)?.message??error)
-          if(error instanceof TestTimeoutError||error instanceof TransientTestError||msg.startsWith('CDP timeout ')||msg.includes('Browser evaluation failed'))return false
+          if(error instanceof TestTimeoutError||error instanceof TransientTestError||String((error as any)?.message??error).startsWith('CDP timeout '))return false
           throw error
-        }
+        }finally{stepDl.dispose()}
       },dl,description)
     }finally{dl.dispose()}
   }
