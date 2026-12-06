@@ -21,9 +21,9 @@ import {
   type MfaAuditActor,
   type PlatformMfaPolicy,
   type PersonMfaPreference,
-} from "../mfa-persistence"
-import { InvalidMfaPolicyState } from "../mfa-policy"
-import type { SecuritySql } from "../identity-session"
+} from "../mfa/mfa-persistence"
+import { InvalidMfaPolicyState } from "../mfa/mfa-policy"
+import type { SecuritySql } from "../sessions/identity-session"
 
 const adminActor: MfaAuditActor = Object.freeze({
   person_id: "daprs_admin", actor_type: "user", actor_id: "user_admin",

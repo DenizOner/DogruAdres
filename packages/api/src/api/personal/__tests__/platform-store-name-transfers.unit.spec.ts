@@ -1,6 +1,6 @@
 import {GET,POST} from "../../platform/store-name-transfers/route"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
-import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
+import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
 
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()

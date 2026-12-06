@@ -4,7 +4,7 @@ import {
   parseSessionPolicy,
   SessionPolicyContractError,
   type SessionPolicy,
-} from "../../modules/dogruadres-access/session-policy"
+} from "../../modules/dogruadres-access/sessions/session-policy"
 
 /** Unregistered DTO contract. Not an authorization decision or an HTTP API.
  * P2 inherits approved bounds/minute granularity from the single domain parser.

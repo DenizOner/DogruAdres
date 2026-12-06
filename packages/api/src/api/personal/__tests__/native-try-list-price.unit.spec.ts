@@ -1,6 +1,6 @@
 import {nativeDirectTryListPrice} from "../../organization/catalog/native-try-list-price"
 import {ContainerRegistrationKeys,Modules} from "@medusajs/framework/utils"
-import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
+import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
 
 describe("B22 direct TRY Offer list price through installed Medusa Pricing",()=>{
   const offer={id:"offer_alpha",seller_id:"sel_alpha",

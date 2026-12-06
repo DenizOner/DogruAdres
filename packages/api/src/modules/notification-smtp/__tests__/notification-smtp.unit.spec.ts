@@ -1,7 +1,7 @@
 import definition, { SmtpNotificationProviderService } from "../index"
-import { sendSmtpEmail } from "../../dogruadres-access/smtp-client"
+import { sendSmtpEmail } from "../../dogruadres-access/notifications/smtp/smtp-client"
 
-jest.mock("../../dogruadres-access/smtp-client", () => ({ sendSmtpEmail: jest.fn() }))
+jest.mock("../../dogruadres-access/notifications/smtp/smtp-client", () => ({ sendSmtpEmail: jest.fn() }))
 const send = sendSmtpEmail as jest.Mock
 const input = { to: "recipient@example.invalid", channel: "email", template: "synthetic-test", data: { subject: "Doğrulama", text: "synthetic body", html: "<p>safe</p>" } }
 describe("SMTP notification provider", () => {

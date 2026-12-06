@@ -27,7 +27,7 @@ RUN_THIS_PR = (
 NODE_PROBE = r"""
 import assert from 'node:assert/strict';
 import { PassThrough } from 'node:stream';
-import { SmtpConnection } from './packages/api/src/modules/dogruadres-access/smtp-client.ts';
+import { SmtpConnection } from './packages/api/src/modules/dogruadres-access/notifications/smtp/smtp-client.ts';
 
 function connection() {
   return new SmtpConnection({

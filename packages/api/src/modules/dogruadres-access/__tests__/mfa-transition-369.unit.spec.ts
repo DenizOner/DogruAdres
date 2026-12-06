@@ -8,7 +8,7 @@
  * Exercises actual IdentitySessions production functions through synthetic SQL.
  * Jest pass alone cannot prove native Medusa/HTTP/PG16 acceptance.
  */
-import { IdentitySessions, digest } from "../identity-session"
+import { IdentitySessions, digest } from "../sessions/identity-session"
 
 type Challenge = { identity: string; challengeId: string; consumed: boolean }
 function syntheticTransition() {

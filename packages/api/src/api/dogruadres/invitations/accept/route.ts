@@ -3,7 +3,7 @@ import type { IAuthModuleService } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import type { AcceptInvitationBody } from "../../../../infrastructure/http/validators"
 import { acceptInvitationWorkflow } from "../../../../workflows/dogruadres-access/accept-invitation"
-import { normalizeEmail, verifiedEmailForActor } from "../../../../modules/dogruadres-access/security"
+import { normalizeEmail, verifiedEmailForActor } from "../../../../modules/dogruadres-access/authorization/security"
 
 /** Reusable server-owned actor proof; no email or actor selector is accepted from a body. */
 export const verifiedEmailForActorContext = async (

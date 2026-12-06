@@ -2,7 +2,7 @@ import { GET, POST } from "../../../../api/organization/launcher/route"
 import { scriptLaunchers } from "../script"
 import { runInNewContext } from "node:vm"
 import { access, csrf, enabled, sessionToken } from "../../../../infrastructure/http/security"
-import { CompanyLauncherConflict, CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject, companyLauncherValidate } from "../../../../modules/dogruadres-access/company-launcher"
+import { CompanyLauncherConflict, CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject, companyLauncherValidate } from "../../../../modules/dogruadres-access/launchers/company-launcher"
 
 jest.mock("../../../../infrastructure/http/security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),

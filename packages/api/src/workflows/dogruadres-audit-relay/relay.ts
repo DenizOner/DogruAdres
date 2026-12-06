@@ -1,4 +1,4 @@
-import type { OutboxClaim, DeliveryErrorCode } from "../../modules/dogruadres-access/audit-delivery-policy"
+import type { OutboxClaim, DeliveryErrorCode } from "../../modules/dogruadres-access/audit/audit-delivery-policy"
 import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, projectQuoteAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
 
 // Narrow module ports intentionally have NO Context/EntityManager parameter.

@@ -9,7 +9,7 @@ on:
     paths:
       - ".github/workflows/da-cem-369-focused.yml"
       - "packages/api/src/modules/dogruadres-access/__tests__/mfa-transition-369.unit.spec.ts"
-      - "packages/api/src/modules/dogruadres-access/identity-session.ts"
+      - "packages/api/src/modules/dogruadres-access/sessions/identity-session.ts"
 
 permissions:
   contents: read

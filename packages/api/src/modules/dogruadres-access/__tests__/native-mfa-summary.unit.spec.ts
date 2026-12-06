@@ -1,4 +1,4 @@
-import { NativeMfaStateUnavailable, readNativeMfaSummary, findResumablePendingTotpId } from "../native-mfa-summary"
+import { NativeMfaStateUnavailable, readNativeMfaSummary, findResumablePendingTotpId } from "../mfa/native-mfa-summary"
 
 describe("Medusa v2.21.2 native MFA read-only factor state", () => {
   const identity="auth_identity_self"

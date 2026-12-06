@@ -1,8 +1,8 @@
 import {scriptNotifications} from "../script"
 import { GET, POST } from '../../../../api/organization/notifications/route'
 import { access, csrf, enabled, sessionToken } from '../../../../infrastructure/http/security'
-import { IdentityAccessDenied, IdentitySessions } from '../../../../modules/dogruadres-access/identity-session'
-import { PersonalNotifications } from '../../../../modules/dogruadres-access/personal-notifications'
+import { IdentityAccessDenied, IdentitySessions } from '../../../../modules/dogruadres-access/sessions/identity-session'
+import { PersonalNotifications } from '../../../../modules/dogruadres-access/notifications/personal-notifications'
 import { GET as personalPageGET } from '../../../../api/personal/route'
 import { trustedInlineScripts } from '../../../shared/__tests__/trusted-inline-scripts'
 import { createContext, runInContext } from 'node:vm'

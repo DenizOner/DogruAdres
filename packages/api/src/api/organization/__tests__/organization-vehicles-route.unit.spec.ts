@@ -115,7 +115,7 @@ describe("GET /organization/vehicles — route handler access control", () => {
     //   o.status='active' AND m.status='active' as immutable WHERE conditions.
     // Inactive/suspended org members are excluded at the SQL level and never reach this handler.
     // An empty result represents both "no membership" AND "inactive membership" — both → 403.
-    // SQL contract: packages/api/src/modules/dogruadres-access/identity-session.ts:232-249
+    // SQL contract: packages/api/src/modules/dogruadres-access/sessions/identity-session.ts:232-249
     const mockAccess = {
       personalOrganizations: jest.fn().mockResolvedValue({ organizations: [] }),
     }

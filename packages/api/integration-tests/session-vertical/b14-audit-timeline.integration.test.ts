@@ -10,7 +10,7 @@ import {
   deferAuditDelivery,
   quarantineAuditDelivery,
   type DeliveryManager
-} from '../../src/modules/dogruadres-access/audit-delivery';
+} from '../../src/modules/dogruadres-access/audit/audit-delivery';
 import {
   relayOneFoundationAudit,
   type FoundationAuditRelaySource,

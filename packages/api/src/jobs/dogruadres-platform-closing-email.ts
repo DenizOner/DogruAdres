@@ -1,9 +1,9 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { sendSmtpEmail, SmtpAcceptanceUncertainError } from "../modules/dogruadres-access/smtp-client"
+import { sendSmtpEmail, SmtpAcceptanceUncertainError } from "../modules/dogruadres-access/notifications/smtp/smtp-client"
 import { verifiedEmailForActorContext } from "../api/dogruadres/invitations/accept/route"
-import { normalizeEmail, verifiedEmailForActor } from "../modules/dogruadres-access/security"
+import { normalizeEmail, verifiedEmailForActor } from "../modules/dogruadres-access/authorization/security"
 
 /**
  * B22: the native Medusa scheduler, Notification Module and our already
@@ -15,9 +15,9 @@ import { normalizeEmail, verifiedEmailForActor } from "../modules/dogruadres-acc
  * fallback in this job is a durable, private admin notice after four attempts.
  * This job must not perform native termination or release a store name.
  */
-import { type Sql, type Db, type Claim, MAX_PER_TICK, scope } from "../modules/dogruadres-access/platform-closing-email/db-scope"
-import { runOwnerClosingEmailTick } from "../modules/dogruadres-access/platform-closing-email/owner-worker"
-export { runOwnerClosingEmailTick } from "../modules/dogruadres-access/platform-closing-email/owner-worker"
+import { type Sql, type Db, type Claim, MAX_PER_TICK, scope } from "../modules/dogruadres-access/commerce/stores/closing/email/db-scope"
+import { runOwnerClosingEmailTick } from "../modules/dogruadres-access/commerce/stores/closing/email/owner-worker"
+export { runOwnerClosingEmailTick } from "../modules/dogruadres-access/commerce/stores/closing/email/owner-worker"
 
 async function refreshAudience(db: Db) {
   await db.transactional(async em => {

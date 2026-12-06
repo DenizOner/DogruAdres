@@ -1,5 +1,5 @@
-import { MfaEnrollmentTickets } from "../mfa-enrollment-ticket"
-import { IdentitySessions, digest } from "../identity-session"
+import { MfaEnrollmentTickets } from "../mfa/mfa-enrollment-ticket"
+import { IdentitySessions, digest } from "../sessions/identity-session"
 
 describe("MFA purpose-bound enrollment tickets (source contract only)",()=>{
   const cookie="S".repeat(43), ticket="T".repeat(43)

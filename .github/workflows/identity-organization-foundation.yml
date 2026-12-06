@@ -889,8 +889,8 @@ jobs:
           test -r "$sock"
           echo "PASS B22: official local-only ClamAV daemon and scoped socket ACL"
           DOGRUADRES_CLAMD_SOCKET="$sock" bun -e '
-            import { verifyTaxCertificateWithClamd, TaxCertificateScannerUnavailable } from "./packages/api/src/modules/dogruadres-access/tax-certificate-scanner.ts";
-            import { makeSafeTaxCertificatePreview } from "./packages/api/src/modules/dogruadres-access/tax-certificate-safe-preview.ts";
+            import { verifyTaxCertificateWithClamd, TaxCertificateScannerUnavailable } from "./packages/api/src/modules/dogruadres-access/organizations/documents/tax-certificate-scanner.ts";
+            import { makeSafeTaxCertificatePreview } from "./packages/api/src/modules/dogruadres-access/organizations/documents/tax-certificate-safe-preview.ts";
             const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8//8/AwMDEwMDAwMDAwAkBgMB/DXemwAAAABJRU5ErkJggg==","base64");
             await verifyTaxCertificateWithClamd(png);
             console.log("PASS B22: real ClamAV clean PNG stream accepted");

@@ -1,7 +1,7 @@
 import { GET,POST } from "../../organization/product-drafts/route"
 import { access,csrf,enabled,sessionToken } from "../../../infrastructure/http/security"
 import { createProductsWorkflow } from "@mercurjs/core/workflows"
-import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()

@@ -3,7 +3,7 @@ import {
   decryptSmtpPassword,
   getSmtpEncryptionKey,
   SmtpCryptoError,
-} from "../smtp-crypto"
+} from "../notifications/smtp/smtp-crypto"
 
 describe("smtp-crypto unit tests", () => {
   const originalKey = process.env.DOGRUADRES_SMTP_ENCRYPTION_KEY

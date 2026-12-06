@@ -1,5 +1,5 @@
-import {ActorDelegation} from '../actor-delegation'
-import {IdentitySessions} from '../identity-session'
+import {ActorDelegation} from '../authorization/actor-delegation'
+import {IdentitySessions} from '../sessions/identity-session'
 import {createHash,createDecipheriv} from 'node:crypto'
 import {getAuthContextFromJwtToken} from '@medusajs/framework/http'
 

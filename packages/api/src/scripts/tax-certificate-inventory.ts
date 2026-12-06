@@ -4,7 +4,7 @@ import {
   inspectPrivateTaxCertificateInventory,
   type PrivateTaxCertificateInventory,
   type PrivateTaxCertificateRecord,
-} from "../modules/dogruadres-access/private-tax-certificate-store"
+} from "../modules/dogruadres-access/organizations/documents/private-tax-certificate-store"
 
 /**
  * Medusa 2.22 native exec entry: private document + PostgreSQL inventory.

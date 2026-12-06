@@ -6,7 +6,7 @@ import {
   SessionPolicyContractError,
   SESSION_POLICY_LIMITS,
   evaluateSessionEligibility,
-} from "../session-policy"
+} from "../sessions/session-policy"
 
 describe("inactive session policy domain contract", () => {
   it("preserves approved defaults and returns an independent frozen value", () => {

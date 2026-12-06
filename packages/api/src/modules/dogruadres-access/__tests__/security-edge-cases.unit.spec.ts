@@ -7,7 +7,7 @@ import {
   isOwnerDemotionAllowed,
   canManageMembership,
   type AuthVerificationRecord,
-} from "../security"
+} from "../authorization/security"
 
 /**
  * Additional edge-case unit tests for security.ts utilities.

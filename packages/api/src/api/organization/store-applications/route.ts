@@ -3,10 +3,10 @@ import {z} from "@medusajs/framework/zod"
 import type {Context} from "@medusajs/framework/types"
 import {createSellerAccountWorkflow} from "@mercurjs/core/workflows"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
-import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
-import {storeDraftPayload} from "../../../modules/dogruadres-access/store-application-draft"
-import type {StoreRequest} from "../../../modules/dogruadres-access/store-application"
-import {validStoreName} from "../../../modules/dogruadres-access/store-name-policy"
+import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
+import {storeDraftPayload} from "../../../modules/dogruadres-access/commerce/stores/applications/store-application-draft"
+import type {StoreRequest} from "../../../modules/dogruadres-access/commerce/stores/applications/store-application"
+import {validStoreName} from "../../../modules/dogruadres-access/commerce/stores/naming/store-name-policy"
 
 // #482 Aşama 3: Moved from /personal/store-applications → /organization/store-applications
 // Auth chain: session cookie (da_session) → sessionToken() → access()

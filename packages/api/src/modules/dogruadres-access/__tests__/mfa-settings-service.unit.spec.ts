@@ -1,7 +1,7 @@
 import type { Context } from "@medusajs/framework/types"
 import AccessService from "../service"
-import { IdentitySessions } from "../identity-session"
-import { MfaPersistence } from "../mfa-persistence"
+import { IdentitySessions } from "../sessions/identity-session"
+import { MfaPersistence } from "../mfa/mfa-persistence"
 
 describe("M0 MFA server-owned authorization boundary", () => {
   const token="current-opaque-session"

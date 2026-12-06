@@ -3,7 +3,7 @@ import type {
   ProviderSendNotificationDTO,
   ProviderSendNotificationResultsDTO,
 } from "@medusajs/framework/types"
-import { sendSmtpEmail } from "../dogruadres-access/smtp-client"
+import { sendSmtpEmail } from "../dogruadres-access/notifications/smtp/smtp-client"
 import { renderVerificationEmail } from "./verification-email"
 import { renderCustomerPasswordResetEmail } from "./password-reset-email"
 import { renderInvitationEmail } from "./invitation-email"

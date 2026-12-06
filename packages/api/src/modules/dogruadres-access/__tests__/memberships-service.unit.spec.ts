@@ -1,7 +1,7 @@
 import type { Context } from "@medusajs/framework/types"
 import { MedusaError } from "@medusajs/framework/utils"
 import AccessService from "../service"
-import { IdentitySessions } from "../identity-session"
+import { IdentitySessions } from "../sessions/identity-session"
 
 describe("B05 active membership listing service boundary (mock-only)", () => {
   const service = Object.create(AccessService.prototype) as AccessService

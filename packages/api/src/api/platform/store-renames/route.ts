@@ -3,7 +3,7 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
 import { updateSellersWorkflow } from "@mercurjs/core/workflows"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
-import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 /** Review and approve through a durable B22 claim and native Mercur
  * update, without exposing native Staff/Admin credentials in the browser.

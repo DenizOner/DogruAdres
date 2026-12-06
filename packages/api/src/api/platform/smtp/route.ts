@@ -1,9 +1,9 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
-import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
-import { SmtpConcurrentUpdateError, InvalidSmtpSettingsState, SmtpCredentialScopeChanged } from "../../../modules/dogruadres-access/smtp-settings"
-import { isPrivateIp } from "../../../modules/dogruadres-access/smtp-client"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
+import { SmtpConcurrentUpdateError, InvalidSmtpSettingsState, SmtpCredentialScopeChanged } from "../../../modules/dogruadres-access/notifications/smtp/smtp-settings"
+import { isPrivateIp } from "../../../modules/dogruadres-access/notifications/smtp/smtp-client"
 
 export const AUTHENTICATE = false
 

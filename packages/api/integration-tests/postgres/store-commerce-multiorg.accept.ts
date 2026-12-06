@@ -32,8 +32,8 @@ import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
 import {otp,until} from "./b19-browser"
 import {projectFoundationAuditEvent} from "../../src/modules/dogruadres-audit-index/envelope"
-import {platformApprovedSellerIds} from "../../src/modules/dogruadres-access/legal-store-ownership"
-import {IdentityAccessDenied} from "../../src/modules/dogruadres-access/identity-session"
+import {platformApprovedSellerIds} from "../../src/modules/dogruadres-access/commerce/stores/ownership/legal-store-ownership"
+import {IdentityAccessDenied} from "../../src/modules/dogruadres-access/sessions/identity-session"
 import taxCertificateInventory, {inspectTaxCertificateSnapshot} from "../../src/scripts/tax-certificate-inventory"
 
 

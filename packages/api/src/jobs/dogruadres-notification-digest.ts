@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto"
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
-import { sendSmtpEmail } from "../modules/dogruadres-access/smtp-client"
+import { sendSmtpEmail } from "../modules/dogruadres-access/notifications/smtp/smtp-client"
 import { verifiedEmailForActorContext } from "../api/dogruadres/invitations/accept/route"
 import {
   PersonalNotificationPreferences,
   type NotificationCategoryId,
-} from "../modules/dogruadres-access/notification-preferences"
+} from "../modules/dogruadres-access/notifications/notification-preferences"
 
 type Sql = { execute(sql: string, params?: unknown[]): Promise<Record<string, any>[]> }
 type Db = { transactional<T>(work: (sql: Sql) => Promise<T>): Promise<T> }

@@ -1,7 +1,7 @@
 import { POST,GET,DELETE } from "../session/route"
 import { access,enabled,sessionToken,trustedOrigin,secureCookies,csrf,csrfEnrollment,visitorRateAddress } from "../../../infrastructure/http/security"
 import { bindServerActor } from "../../../infrastructure/http/server-actor"
-import { readNativeMfaSummary } from "../../../modules/dogruadres-access/native-mfa-summary"
+import { readNativeMfaSummary } from "../../../modules/dogruadres-access/mfa/native-mfa-summary"
 import { verifiedEmailForActorContext } from "../../dogruadres/invitations/accept/route"
 
 jest.mock("../../../infrastructure/http/security",()=>({
@@ -10,7 +10,7 @@ jest.mock("../../../infrastructure/http/security",()=>({
 }))
 jest.mock("../../../infrastructure/http/server-actor",()=>({bindServerActor:jest.fn()}))
 jest.mock("../../dogruadres/invitations/accept/route",()=>({verifiedEmailForActorContext:jest.fn()}))
-jest.mock("../../../modules/dogruadres-access/native-mfa-summary",()=>({
+jest.mock("../../../modules/dogruadres-access/mfa/native-mfa-summary",()=>({
   readNativeMfaSummary:jest.fn(),
 }))
 

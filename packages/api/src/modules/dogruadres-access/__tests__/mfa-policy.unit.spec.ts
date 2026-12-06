@@ -3,7 +3,7 @@ import {
   MFA_PLATFORM_MODES,
   InvalidMfaPolicyState,
   resolveMfaPolicy,
-} from "../mfa-policy"
+} from "../mfa/mfa-policy"
 
 describe("M0 MFA three-mode platform and personal policy (#230)", () => {
   it("defaults to required for everyone, personal opt-in off, without changing native state", () => {

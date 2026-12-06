@@ -2,7 +2,7 @@ import type {MedusaRequest,MedusaResponse} from '@medusajs/framework/http'
 import {MedusaError} from '@medusajs/framework/utils'
 import {z} from '@medusajs/framework/zod'
 import {access,csrf,enabled,sessionToken} from '../../../infrastructure/http/security'
-import {IdentityAccessDenied} from '../../../modules/dogruadres-access/identity-session'
+import {IdentityAccessDenied} from '../../../modules/dogruadres-access/sessions/identity-session'
 
 // #482 Aşama 2: Moved from /personal/memberships → /organization/memberships
 // Auth chain: session cookie (da_session) → sessionToken() → personalMemberships()/

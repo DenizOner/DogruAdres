@@ -14,7 +14,7 @@ import {
 import { addBusinessDays, renderQuotePdf, renderQuoteJpgAsync } from "./document-renderer"
 import { projectQuoteAudit } from "./audit-envelope"
 import { QUOTE_SOURCE } from "./constants"
-import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
+import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit/audit-delivery-policy"
 
 export type VerifiedQuoteMutation = {
   organizationId: string

@@ -1,11 +1,11 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
-import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 import {
   reviewApplicationPayload,
   decodeOrganizationDraftCursor,
   TaxCertificateReviewUnavailable
-} from "../../../modules/dogruadres-access/organization-application"
+} from "../../../modules/dogruadres-access/organizations/applications/organization-application"
 
 export const AUTHENTICATE = false
 

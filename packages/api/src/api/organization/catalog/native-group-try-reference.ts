@@ -1,6 +1,6 @@
 import type {MedusaRequest} from "@medusajs/framework/http"
 import {ContainerRegistrationKeys,Modules} from "@medusajs/framework/utils"
-import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
+import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
 
 type Offer=Readonly<{id:string;seller_id:string;product_id:string;variant_id:string}>
 export type BuyerGroupTryReference=Readonly<{amount:number;currency_code:"try"}>

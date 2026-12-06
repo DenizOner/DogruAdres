@@ -1,6 +1,6 @@
-import { canManageMembership, isOwnerDemotionAllowed, invitationTokenMatches, hashInvitationToken, deriveInvitationToken, verifiedEmailForActor } from "../security"
-import { mayAcceptInvitation } from "../invitation-policy"
-import { organizationActionAllowed } from "../role-action-policy"
+import { canManageMembership, isOwnerDemotionAllowed, invitationTokenMatches, hashInvitationToken, deriveInvitationToken, verifiedEmailForActor } from "../authorization/security"
+import { mayAcceptInvitation } from "../invitations/invitation-policy"
+import { organizationActionAllowed } from "../authorization/role-action-policy"
 import { DOGRUADRES_AUDIT_MODULE } from "../service"
 
 describe("DogruAdres organization security rules", () => {

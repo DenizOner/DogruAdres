@@ -1,6 +1,6 @@
 import type { Context } from "@medusajs/framework/types"
 import AccessService from "../service"
-import { deriveInvitationToken, hashInvitationToken } from "../security"
+import { deriveInvitationToken, hashInvitationToken } from "../authorization/security"
 
 describe("M0 B12 safe invitation resend", () => {
   const originalSecret = process.env.DOGRUADRES_INVITATION_SECRET

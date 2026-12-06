@@ -2,10 +2,10 @@ import type { MedusaRequest,MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { z } from "@medusajs/framework/zod"
 import { access,csrfEnrollment,enabled,sessionToken,secureCookies } from "../../../../infrastructure/http/security"
-import { mfaRuntimeEnforced } from "../../../../modules/dogruadres-access/identity-session"
+import { mfaRuntimeEnforced } from "../../../../modules/dogruadres-access/sessions/identity-session"
 import { bindServerActor } from "../../../../infrastructure/http/server-actor"
-import { digest } from "../../../../modules/dogruadres-access/identity-session"
-import { readNativeMfaSummary, findResumablePendingTotpId } from "../../../../modules/dogruadres-access/native-mfa-summary"
+import { digest } from "../../../../modules/dogruadres-access/sessions/identity-session"
+import { readNativeMfaSummary, findResumablePendingTotpId } from "../../../../modules/dogruadres-access/mfa/native-mfa-summary"
 
 // CLOSED by default. Separate rollout review MUST precede enabling both gates.
 // This is an enrollment-only capability, never a Person/Organization grant.

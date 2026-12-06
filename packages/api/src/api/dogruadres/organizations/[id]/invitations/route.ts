@@ -1,6 +1,6 @@
 import type { AuthenticatedMedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import type { CreateInvitationBody } from "../../../../../infrastructure/http/validators"
-import { deriveInvitationToken } from "../../../../../modules/dogruadres-access/security"
+import { deriveInvitationToken } from "../../../../../modules/dogruadres-access/authorization/security"
 import { createInvitationWorkflow } from "../../../../../workflows/dogruadres-access/create-invitation"
 import { requireOrganizationAccess } from "../../../../../infrastructure/http/authorization"
 

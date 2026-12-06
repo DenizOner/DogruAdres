@@ -1,7 +1,7 @@
 import {
   CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject,
   companyLauncherValidate,
-} from "../company-launcher"
+} from "../launchers/company-launcher"
 
 describe("B20 live-only Person x Organization launcher preference contract", () => {
   const owner = companyLauncherAvailable("owner")

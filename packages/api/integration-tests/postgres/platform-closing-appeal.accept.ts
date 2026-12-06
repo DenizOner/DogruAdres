@@ -5,7 +5,7 @@
 import assert from "node:assert/strict"
 import {createHash,randomBytes} from "node:crypto"
 import {createServer as createSmtpConnectTrap} from "node:net"
-import {encryptSmtpPassword} from "../../src/modules/dogruadres-access/smtp-crypto"
+import {encryptSmtpPassword} from "../../src/modules/dogruadres-access/notifications/smtp/smtp-crypto"
 import {Client} from "@medusajs/framework/pg"
 import {until} from "./b19-browser"
 import {B06Chrome} from "./b06-ui-browser"
