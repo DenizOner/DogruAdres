@@ -1,4 +1,4 @@
-import { FailureCategory } from "./timing.ts"
+import { FailureCategory } from "./timing"
 
 const ALLOWED_DIAGNOSTIC_KEYS = [
   "scenario",

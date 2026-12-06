@@ -12,7 +12,7 @@ import {
   TestTimeoutError,
   TransientTestError,
   until,
-} from "./timing.ts"
+} from "./timing"
 
 export function findChromeBinary(): string {
   for (const envVar of ["CHROME_BIN", "CHROME_PATH"]) {

@@ -4,9 +4,9 @@ import { mkdtempSync, existsSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawn } from "node:child_process"
-import { ManagedChrome, killProcessTree } from "../chrome-cdp.ts"
-import { FailureCategory, TerminalTestError, Deadline } from "../timing.ts"
-import { sanitizeDiagnosticRecord, formatSanitizedDiagnostic, classifyFailureCategory } from "../diagnostics.ts"
+import { ManagedChrome, killProcessTree } from "../chrome-cdp"
+import { FailureCategory, TerminalTestError, Deadline } from "../timing"
+import { sanitizeDiagnosticRecord, formatSanitizedDiagnostic, classifyFailureCategory } from "../diagnostics"
 
 test("ManagedChrome: send rejects immediately if not started or closed", async () => {
   const mc = new ManagedChrome({ profilePrefix: "chrome-unit-test-" })

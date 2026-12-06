@@ -12,13 +12,14 @@ import {
   findChromeBinary,
   getFreePort,
   killProcessTree,
-} from "../helpers/chrome-cdp.ts"
+} from "../helpers/chrome-cdp"
 import {
   until,
+  sleep as pause,
   FailureCategory,
   TerminalTestError,
   TestTimeoutError,
-} from "../helpers/timing.ts"
+} from "../helpers/timing"
 
 export { findChromeBinary, getFreePort, until }
 

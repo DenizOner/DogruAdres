@@ -27,7 +27,8 @@ export class TerminalTestError extends Error {
     category: FailureCategory = FailureCategory.ASSERTION_FAILURE,
     options?: { cause?: unknown },
   ) {
-    super(message, options)
+    super(message)
+    if (options?.cause !== undefined) (this as { cause?: unknown }).cause = options.cause
     this.name = "TerminalTestError"
     this.category = category
   }
@@ -41,7 +42,8 @@ export class TransientTestError extends Error {
     category: FailureCategory = FailureCategory.UI_STATE_TIMEOUT,
     options?: { cause?: unknown },
   ) {
-    super(message, options)
+    super(message)
+    if (options?.cause !== undefined) (this as { cause?: unknown }).cause = options.cause
     this.name = "TransientTestError"
     this.category = category
   }
@@ -58,7 +60,8 @@ export class TestTimeoutError extends Error {
     timeoutMs: number,
     options?: { cause?: unknown },
   ) {
-    super(message, options)
+    super(message)
+    if (options?.cause !== undefined) (this as { cause?: unknown }).cause = options.cause
     this.name = "TestTimeoutError"
     this.category = category
     this.elapsedMs = elapsedMs
@@ -130,7 +133,7 @@ export class Deadline {
     return this.controller.signal.aborted || performance.now() >= this.endMs
   }
 
-  assertNotExpired(category = FailureCategory.UI_STATE_TIMEOUT): void {
+  assertNotExpired(category: FailureCategory = FailureCategory.UI_STATE_TIMEOUT): void {
     if (this.controller.signal.aborted) {
       throw new TerminalTestError(
         `Cancelled ${this.label}: ${String(this.controller.signal.reason ?? "aborted")}`,
@@ -209,7 +212,7 @@ export function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 export async function raceWithDeadline<T>(
   operation: (signal: AbortSignal, remainingMs: number) => Promise<T>,
   deadline: Deadline,
-  category = FailureCategory.UI_STATE_TIMEOUT,
+  category: FailureCategory = FailureCategory.UI_STATE_TIMEOUT,
   onTimeoutOrAbort?: () => void,
 ): Promise<T> {
   deadline.assertNotExpired(category)
@@ -337,7 +340,7 @@ export async function until<T>(
           deadline,
           category,
         )
-        if (result) return result
+        if (result !== false && result !== null && result !== undefined) return result as T
       } catch (err) {
         if (err instanceof TestTimeoutError) {
           throw new TestTimeoutError(

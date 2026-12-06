@@ -5,7 +5,7 @@ import {mkdtempSync,mkdirSync,rmSync,existsSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createHash} from 'node:crypto'
-import {findChromeBinary,getFreePort,killProcessTree,removeDirWithRetry} from '../helpers/chrome-cdp.ts'
+import {findChromeBinary,getFreePort,killProcessTree,removeDirWithRetry} from '../helpers/chrome-cdp'
 import {
   computeTotp,
   Deadline,
@@ -15,8 +15,8 @@ import {
   TestTimeoutError,
   TransientTestError,
   until,
-} from '../helpers/timing.ts'
-import {formatSanitizedDiagnostic} from '../helpers/diagnostics.ts'
+} from '../helpers/timing'
+import {formatSanitizedDiagnostic} from '../helpers/diagnostics'
 
 function otp(secret:string,counter?:bigint){
   return computeTotp(secret,counter)

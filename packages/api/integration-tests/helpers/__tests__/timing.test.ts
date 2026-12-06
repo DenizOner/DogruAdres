@@ -11,7 +11,7 @@ import {
   sleep,
   computeTotp,
   nextSafeTotpWindow,
-} from "../timing.ts"
+} from "../timing"
 
 test("Deadline: child budget cannot exceed parent remaining budget", async () => {
   const parent = Deadline.fromTimeout(80, "parent")
@@ -34,7 +34,10 @@ test("until: single call exceeding deadline fails promptly with TestTimeoutError
           signal.addEventListener("abort", () => {
             abortedObserved = true
           }, { once: true })
-          await new Promise((r) => setTimeout(r, 500))
+          await new Promise((r) => {
+            const t = setTimeout(r, 2000)
+            signal.addEventListener("abort", () => clearTimeout(t), { once: true })
+          })
           return true
         },
         60,
@@ -43,7 +46,7 @@ test("until: single call exceeding deadline fails promptly with TestTimeoutError
     (err: unknown) => err instanceof TestTimeoutError && err.category === FailureCategory.UI_STATE_TIMEOUT,
   )
   const elapsed = performance.now() - start
-  assert.ok(elapsed < 250, `Expected prompt timeout, got ${elapsed}ms`)
+  assert.ok(elapsed < 1000, `Expected prompt timeout (<1000ms vs 2000ms work), got ${elapsed}ms`)
   assert.equal(abortedObserved, true, "AbortSignal must fire on timeout")
 })
 

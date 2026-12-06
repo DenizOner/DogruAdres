@@ -9,8 +9,8 @@ import { createServer } from "node:http"
 import { consoleStyles } from "../../src/workspaces/shared/shell/styles"
 import { organizationConsoleHtml } from "../../src/workspaces/shared/composition/html"
 import { organizationConsoleScripts } from "../../src/workspaces/shared/composition/scripts"
-import { ManagedChrome } from "../helpers/chrome-cdp.ts"
-import { Deadline, until } from "../helpers/timing.ts"
+import { ManagedChrome } from "../helpers/chrome-cdp"
+import { Deadline, until } from "../helpers/timing"
 
 async function run() {
   const vehiclesByOrg: Record<string, any[]> = {

@@ -3,7 +3,7 @@ import { writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:
 import { join } from 'node:path'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { findChromeBinary, getFreePort, killProcessTree } from '../helpers/chrome-cdp.ts'
+import { findChromeBinary, getFreePort, killProcessTree } from '../helpers/chrome-cdp'
 import {
   computeTotp,
   Deadline,
@@ -11,7 +11,7 @@ import {
   TerminalTestError,
   TestTimeoutError,
   until as sharedUntil,
-} from '../helpers/timing.ts'
+} from '../helpers/timing'
 
 export async function until<T>(
   check: () => Promise<T | false | null | undefined>,
