@@ -287,6 +287,14 @@ jobs:
       - name: Verify exact Bun runtime
         if: steps.docs_classify.outputs.docs_only != 'true'
         run: test "$(bun --version)" = "1.4.2"
+      - name: Cache Bun package store
+        if: steps.docs_classify.outputs.docs_only != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-1.4.2-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-cache-${{ runner.os }}-1.4.2-
       - name: Install locked dependencies
         if: steps.docs_classify.outputs.docs_only != 'true'
         id: install
@@ -433,6 +441,16 @@ jobs:
           test -s dist/index.html
           grep -Fq '/assets/' dist/index.html
           test -n "$(find dist/assets -maxdepth 1 -type f -print -quit)"
+      - name: Preserve exact-SHA Admin and Vendor dashboard assets
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: foundation-dashboards-${{ github.sha }}
+          path: |
+            apps/admin/dist/
+            apps/vendor/dist/
+          if-no-files-found: error
+          retention-days: 1
       - name: Token privacy and native SMTP notification regressions
         id: asvs_token_privacy_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -470,6 +488,13 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: node --check integration-tests/http/dogruadres-foundation.native.test.mjs
+      - name: CI timing, CDP lifecycle, diagnostics, and acceptance gate contracts
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: packages/api
+        run: |
+          node --test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts
+          bun test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts
+          node --test ../../quality/ci/acceptance-gate.test.mjs
 
       # Reuse executed suites. The summary identifies evidence candidates, NOT full ASVS compliance.
       # An unsuccessful/skipped step remains visible; this step never overrides a failed job.
@@ -545,6 +570,14 @@ jobs:
       - name: Verify exact Bun runtime
         if: needs.static.outputs.docs_only != 'true'
         run: test "$(bun --version)" = "1.4.2"
+      - name: Cache Bun package store
+        if: needs.static.outputs.docs_only != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-1.4.2-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-cache-${{ runner.os }}-1.4.2-
       - name: Install locked dependencies
         if: needs.static.outputs.docs_only != 'true'
         run: bun install --frozen-lockfile
@@ -657,6 +690,13 @@ jobs:
         run: npm install -g --no-audit --no-fund bun@1.4.2
       - name: Verify exact Bun runtime
         run: test "$(bun --version)" = "1.4.2"
+      - name: Cache Bun package store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-1.4.2-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-cache-${{ runner.os }}-1.4.2-
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
       - name: Exercise MFA transactions and real migration ledger on same disposable PG16
@@ -791,6 +831,13 @@ jobs:
         run: npm install -g --no-audit --no-fund bun@1.4.2
       - name: Verify exact Bun runtime
         run: test "$(bun --version)" = "1.4.2"
+      - name: Cache Bun package store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-1.4.2-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-cache-${{ runner.os }}-1.4.2-
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
       - name: Get current date for ClamAV cache
@@ -928,81 +975,6 @@ jobs:
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
           PG_MFA_TEST_SCOPE: b22-ui
           B22_UI_AUTO_SCOPE: b22-ui
-        run: |
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
-      - name: Vehicle workspace real Chrome and axe acceptance
-        if: github.event_name != 'workflow_dispatch'
-        working-directory: packages/api
-        timeout-minutes: 3
-        env:
-          CI: 'true'
-        run: bun integration-tests/postgres/vehicle-browser-axe.test.ts
-      - name: Prepare existing Admin and Vendor assets for browser privacy acceptance
-        if: github.event_name != 'workflow_dispatch'
-        working-directory: .
-        run: |
-          node --input-type=module <<'NODE'
-          import { randomBytes } from 'node:crypto'
-          import { readFileSync } from 'node:fs'
-          import { spawnSync } from 'node:child_process'
-          const env = {
-            ...process.env,
-            MERCUR_DISABLE_TELEMETRY: 'true',
-            JWT_SECRET: randomBytes(48).toString('hex'),
-            COOKIE_SECRET: randomBytes(48).toString('hex'),
-          }
-          for (const name of ['admin', 'vendor']) {
-            const result = spawnSync('bun', ['run', 'build'], {
-              cwd: `apps/${name}`, env, encoding: 'utf8',
-              maxBuffer: 4 * 1024 * 1024, timeout: 180000,
-            })
-            process.stdout.write(result.stdout ?? '')
-            process.stderr.write(result.stderr ?? '')
-            if (result.error || result.status !== 0 ||
-                (result.stdout + result.stderr).includes('Could not load the Medusa config')) {
-              throw new Error(`Existing ${name} panel build failed`)
-            }
-            const html = readFileSync(`apps/${name}/dist/index.html`, 'utf8')
-            if (!html.includes('http-equiv="Content-Security-Policy"') ||
-                !html.includes('connect-src &#39;self&#39;')) {
-              throw new Error(`Native ${name} build lacks browser connect-src policy`)
-            }
-          }
-          NODE
-      - name: Native Admin SMTP real Chrome and disposable PG16
-        id: admin_smtp_browser
-        if: github.event_name != 'workflow_dispatch'
-        working-directory: packages/api
-        timeout-minutes: 10
-        env:
-          CI: 'true'
-          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
-          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
-          PG_MFA_TEST_SCOPE: b22-ui
-          B22_UI_AUTO_SCOPE: b22-ui
-          B22_ADMIN_SMTP: 'true'
-        run: |
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
-      - name: Report Admin SMTP browser evidence not executed
-        if: ${{ always() && github.event_name != 'workflow_dispatch' && steps.admin_smtp_browser.outcome == 'skipped' }}
-        run: echo 'Admin SMTP browser evidence NOT EXECUTED (producer skipped)' >> "$GITHUB_STEP_SUMMARY"
-      - name: Preserve synthetic Admin SMTP browser evidence
-        if: ${{ always() && github.event_name != 'workflow_dispatch' && (steps.admin_smtp_browser.outcome == 'success' || steps.admin_smtp_browser.outcome == 'failure' || steps.admin_smtp_browser.outcome == 'cancelled') }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: b22-admin-smtp-chrome-http-pg16
-          path: ${{ runner.temp }}/b22-admin-smtp-evidence
-          if-no-files-found: error
-          retention-days: 7
-      - name: Full Medusa CLI module migration on disposable PG16
-        if: github.event_name != 'workflow_dispatch'
-        working-directory: packages/api
-        timeout-minutes: 7
-        env:
-          CI: 'true'
-          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
-          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
-          PG_MFA_TEST_SCOPE: verification
         run: |
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
       - name: B04-UI-only real Chrome and native HTTP/SQL acceptance
@@ -1143,4 +1115,187 @@ jobs:
             ${{ runner.temp }}/b08-ui-evidence.log
             ${{ runner.temp }}/b08-ui-evidence/
           if-no-files-found: error
+
+  b22-browser-admin-vehicle-verify:
+    # Parallel Chrome/PG16 job for Vehicle WCAG, Admin SMTP, and full verification.
+    needs: static
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true') }}
+    name: B22 Chrome — Vehicle, Admin SMTP & Verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: mfa_test
+          POSTGRES_PASSWORD: ci-disposable-only-not-a-real-secret
+          POSTGRES_DB: mfa_ci_ephemeral
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mfa_test -d mfa_ci_ephemeral"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e56537288a63bf69b4 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Setup Bun
+        id: setup_bun
+        continue-on-error: true
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Fallback to official pinned Bun from npm
+        if: steps.setup_bun.outcome == 'failure'
+        run: npm install -g --no-audit --no-fund bun@1.4.2
+      - name: Verify exact Bun runtime
+        run: test "$(bun --version)" = "1.4.2"
+      - name: Cache Bun package store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-1.4.2-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-cache-${{ runner.os }}-1.4.2-
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Verify Chrome and NSS tools
+        run: |
+          if ! command -v certutil >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y libnss3-tools
+          fi
+          command -v openssl
+          command -v certutil
+          command -v google-chrome
+      - name: Vehicle workspace real Chrome and axe acceptance
+        working-directory: packages/api
+        timeout-minutes: 3
+        env:
+          CI: 'true'
+        run: bun integration-tests/postgres/vehicle-browser-axe.test.ts
+      - name: Download exact-SHA Admin and Vendor dashboard assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: foundation-dashboards-${{ github.sha }}
+          path: apps
+      - name: Verify Admin and Vendor dashboard CSP policy
+        working-directory: .
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs'
+          for (const name of ['admin', 'vendor']) {
+            const html = readFileSync(`apps/${name}/dist/index.html`, 'utf8')
+            if (!html.includes('http-equiv="Content-Security-Policy"') ||
+                !html.includes('connect-src &#39;self&#39;')) {
+              throw new Error(`Native ${name} build lacks browser connect-src policy`)
+            }
+          }
+          NODE
+      - name: Native Admin SMTP real Chrome and disposable PG16
+        id: admin_smtp_browser
+        working-directory: packages/api
+        timeout-minutes: 6
+        env:
+          CI: 'true'
+          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
+          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
+          PG_MFA_TEST_SCOPE: b22-ui
+          B22_UI_AUTO_SCOPE: b22-ui
+          B22_ADMIN_SMTP: 'true'
+        run: |
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+      - name: Report Admin SMTP browser evidence not executed
+        if: ${{ always() && steps.admin_smtp_browser.outcome == 'skipped' }}
+        run: echo 'Admin SMTP browser evidence NOT EXECUTED (producer skipped)' >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve synthetic Admin SMTP browser evidence
+        if: ${{ always() && (steps.admin_smtp_browser.outcome == 'success' || steps.admin_smtp_browser.outcome == 'failure' || steps.admin_smtp_browser.outcome == 'cancelled') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: b22-admin-smtp-chrome-http-pg16
+          path: ${{ runner.temp }}/b22-admin-smtp-evidence
+          if-no-files-found: error
+          retention-days: 7
+      - name: Full Medusa CLI module migration on disposable PG16
+        working-directory: packages/api
+        timeout-minutes: 6
+        env:
+          CI: 'true'
+          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
+          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
+          PG_MFA_TEST_SCOPE: verification
+        run: |
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+
+  foundation-acceptance-gate:
+    # Central fail-closed acceptance gate across all Foundation jobs and artifacts.
+    needs:
+      - static
+      - build
+      - codeql-javascript-typescript
+      - r1-windows-authz
+      - mfa-postgres16
+      - b22-browser-acceptance
+      - b22-browser-admin-vehicle-verify
+    if: always() && github.event_name != 'workflow_dispatch'
+    name: Foundation acceptance gate (fail-closed)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e56537288a63bf69b4 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Verify Admin SMTP evidence artifact on ready PRs
+        if: ${{ github.event.pull_request.draft == false && needs.static.outputs.docs_only != 'true' && needs.b22-browser-admin-vehicle-verify.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: b22-admin-smtp-chrome-http-pg16
+          path: ${{ runner.temp }}/gate-artifacts/b22-admin-smtp-chrome-http-pg16
+      - name: Evaluate fail-closed acceptance gate
+        env:
+          ACCEPTANCE_GATE_INPUT: >-
+            ${{ toJSON(fromJSON(format(
+              '{{"eventName":"{0}","isDraft":{1},"docsOnly":{2},"expectedHeadSha":"{3}","actualHeadSha":"{4}","jobs":{{"static":"{5}","build":"{6}","codeql-javascript-typescript":"{7}","r1-windows-authz":"{8}","mfa-postgres16":"{9}","b22-browser-acceptance":"{10}","b22-browser-admin-vehicle-verify":"{11}"}},"requiredArtifacts":["b22-admin-smtp-chrome-http-pg16"],"presentArtifacts":{12}}}',
+              github.event_name,
+              github.event.pull_request.draft == true,
+              needs.static.outputs.docs_only == 'true',
+              github.sha,
+              github.sha,
+              needs.static.result,
+              needs.build.result,
+              needs.codeql-javascript-typescript.result,
+              needs.r1-windows-authz.result,
+              needs.mfa-postgres16.result,
+              needs.b22-browser-acceptance.result,
+              needs.b22-browser-admin-vehicle-verify.result,
+              (github.event.pull_request.draft == false && needs.static.outputs.docs_only != 'true' && needs.b22-browser-admin-vehicle-verify.result == 'success') && '["b22-admin-smtp-chrome-http-pg16"]' || '[]'
+            ))) }}
+        run: |
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+          node --test quality/ci/acceptance-gate.test.mjs
+          node quality/ci/acceptance-gate.mjs
 

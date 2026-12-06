@@ -5,68 +5,25 @@
  */
 import assert from "node:assert/strict"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
-import { createServer } from "node:net"
 import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import {
+  findChromeBinary,
+  getFreePort,
+  killProcessTree,
+} from "../helpers/chrome-cdp.ts"
+import {
+  until,
+  FailureCategory,
+  TerminalTestError,
+  TestTimeoutError,
+} from "../helpers/timing.ts"
 
-export function findChromeBinary(): string {
-  if (process.env.CHROME_BIN && existsSync(process.env.CHROME_BIN)) return process.env.CHROME_BIN
-  const candidates = process.platform === "win32"
-    ? [
-        "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-        "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-        "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-      ]
-    : [
-        "/usr/bin/google-chrome",
-        "/usr/bin/google-chrome-stable",
-        "/usr/bin/chromium-browser",
-        "/usr/bin/chromium",
-      ]
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate
-  }
-  throw Error("REFUSED: compatible Chrome/Chromium binary not found on runner")
-}
-
-export function getFreePort(): Promise<number> {
-  return new Promise((resolvePort, reject) => {
-    const s = createServer()
-    s.listen(0, "127.0.0.1", () => {
-      const port = (s.address() as any).port
-      s.close(() => resolvePort(port))
-    })
-    s.on("error", reject)
-  })
-}
-
-const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
-
-export async function until<T>(check: () => Promise<T | false | null | undefined>, timeoutMs = 30000, desc = "condition"): Promise<T> {
-  const deadline = Date.now() + timeoutMs
-  let lastError: unknown
-  while (Date.now() < deadline) {
-    try {
-      const result = await check()
-      if (result) return result
-    } catch (e) {
-      lastError = e
-    }
-    await pause(100)
-  }
-  throw Error(`Timeout waiting for ${desc} (${timeoutMs}ms)${lastError ? `: ${lastError}` : ""}`)
-}
+export { findChromeBinary, getFreePort, until }
 
 export function killProcess(proc: ChildProcess | undefined) {
-  if (!proc || proc.killed) return
-  try {
-    if (process.platform === "win32" && proc.pid) {
-      spawnSync("taskkill", ["/pid", String(proc.pid), "/f", "/t"], { stdio: "ignore" })
-    } else {
-      proc.kill("SIGKILL")
-    }
-  } catch {}
+  killProcessTree(proc)
 }
 
 export interface NativeBrowserParams {
@@ -220,7 +177,16 @@ export async function verifyNativeBrowser({
     })
 
     let rpcId = 1
-    const pendingRpc = new Map<number, (res: any) => void>()
+    const pendingRpc = new Map<number, { resolve: (res: any) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+    const rejectPendingRpc = (reason: string, category: FailureCategory) => {
+      for (const [id, entry] of pendingRpc.entries()) {
+        clearTimeout(entry.timer)
+        pendingRpc.delete(id)
+        entry.reject(new TerminalTestError(reason, category))
+      }
+    }
+    chrome.once("exit", () => rejectPendingRpc("Chrome exited unexpectedly", FailureCategory.BROWSER_PROCESS_EXITED))
+    ws.onclose = () => rejectPendingRpc("CDP WebSocket closed unexpectedly", FailureCategory.CDP_CONNECTION_LOST)
     const networkRequests: any[] = []
     const rawRequestHeaders: any[] = []
     const networkResponses: any[] = []
@@ -229,8 +195,10 @@ export async function verifyNativeBrowser({
     ws.onmessage = (event) => {
       const msg = JSON.parse(event.data.toString())
       if (msg.id && pendingRpc.has(msg.id)) {
-        pendingRpc.get(msg.id)!(msg)
+        const entry = pendingRpc.get(msg.id)!
+        clearTimeout(entry.timer)
         pendingRpc.delete(msg.id)
+        entry.resolve(msg)
       }
       if (msg.method === "Network.requestWillBeSent") {
         networkRequests.push(msg.params)
@@ -249,14 +217,34 @@ export async function verifyNativeBrowser({
       }
     }
 
-    function cdpSend(method: string, params: Record<string, unknown> = {}): Promise<any> {
+    function cdpSend(method: string, params: Record<string, unknown> = {}, timeoutMs = 20000): Promise<any> {
+      if (chrome!.exitCode !== null || chrome!.signalCode !== null) {
+        return Promise.reject(new TerminalTestError(`Chrome exited before ${method}`, FailureCategory.BROWSER_PROCESS_EXITED))
+      }
+      if (!ws || ws.readyState !== WebSocket.OPEN) {
+        return Promise.reject(new TerminalTestError(`CDP WebSocket not open for ${method}`, FailureCategory.CDP_CONNECTION_LOST))
+      }
       const id = rpcId++
       return new Promise((resolveCmd, rejectCmd) => {
-        pendingRpc.set(id, (msg) => {
-          if (msg.error) rejectCmd(new Error(msg.error.message || JSON.stringify(msg.error)))
-          else resolveCmd(msg.result)
+        const timer = setTimeout(() => {
+          pendingRpc.delete(id)
+          rejectCmd(new TestTimeoutError(`CDP timeout ${method}`, FailureCategory.CDP_CONNECTION_LOST, timeoutMs, timeoutMs))
+        }, timeoutMs)
+        pendingRpc.set(id, {
+          timer,
+          reject: rejectCmd,
+          resolve: (msg) => {
+            if (msg.error) rejectCmd(new Error(msg.error.message || JSON.stringify(msg.error)))
+            else resolveCmd(msg.result)
+          },
         })
-        ws!.send(JSON.stringify({ id, method, params }))
+        try {
+          ws!.send(JSON.stringify({ id, method, params }))
+        } catch (err) {
+          clearTimeout(timer)
+          pendingRpc.delete(id)
+          rejectCmd(err as Error)
+        }
       })
     }
 

@@ -4,30 +4,13 @@
  * Zero external Playwright dependency — uses native headless browser + CDP WebSocket.
  */
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { createServer, get as httpGet } from "node:http"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { readFileSync } from "node:fs"
+import { createServer } from "node:http"
 import { consoleStyles } from "../../src/workspaces/shared/shell/styles"
 import { organizationConsoleHtml } from "../../src/workspaces/shared/composition/html"
 import { organizationConsoleScripts } from "../../src/workspaces/shared/composition/scripts"
-
-function findBrowser(): string {
-  const candidates = [
-    process.env.CHROME_PATH,
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "/usr/bin/google-chrome",
-    "/usr/bin/chromium",
-    "/usr/bin/chromium-browser",
-  ].filter(Boolean) as string[]
-  for (const p of candidates) {
-    if (existsSync(p)) return p
-  }
-  throw new Error("No local Chrome or Edge binary found for real-browser verification")
-}
+import { ManagedChrome } from "../helpers/chrome-cdp.ts"
+import { Deadline, until } from "../helpers/timing.ts"
 
 async function run() {
   const vehiclesByOrg: Record<string, any[]> = {
@@ -252,102 +235,41 @@ async function run() {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
   const port = (server.address() as any).port
   const baseUrl = `http://127.0.0.1:${port}/organization`
-  const userDataDir = mkdtempSync(join(tmpdir(), "da-veh-cdp-"))
-  const browserPath = findBrowser()
-
-  const proc = spawn(
-    browserPath,
-    [
-      "--headless=new",
-      "--disable-gpu",
-      "--no-sandbox",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${userDataDir}`,
-      baseUrl,
-    ],
-    { stdio: ["ignore", "pipe", "pipe"] }
-  )
+  const chrome = new ManagedChrome({ profilePrefix: "da-veh-cdp-" })
 
   try {
-    const wsUrl = await new Promise<string>((resolve, reject) => {
-      let errBuf = ""
-      const timer = setTimeout(() => reject(new Error(`CDP timeout: ${errBuf}`)), 15000)
-      proc.stderr.on("data", (chunk) => {
-        errBuf += String(chunk)
-        const m = errBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/)
-        if (m) {
-          clearTimeout(timer)
-          resolve(m[1])
-        }
-      })
-    })
+    await chrome.start({ cdpStartupTimeoutMs: 20000 })
+    const cdp = (method: string, params: Record<string, unknown> = {}, timeoutMs = 20000) =>
+      chrome.send(method, params, timeoutMs)
 
-    const debugBase = wsUrl.replace(/^ws:/, "http:").replace(/\/devtools\/browser\/.*$/, "")
-    let pageTarget: any
-    let lastDebug = ""
-    for (let i = 0; i < 40; i++) {
-      try {
-        const raw = await new Promise<string>((resolve, reject) => {
-          const req = httpGet(`${debugBase}/json/list`, (res) => {
-            let d = ""
-            res.on("data", (c) => (d += c))
-            res.on("end", () => resolve(d))
-          })
-          req.on("error", reject)
-          req.setTimeout(1000, () => req.destroy(new Error("timeout")))
-        })
-        lastDebug = `body=${raw.slice(0, 200)}`
-        const targets = JSON.parse(raw) as any[]
-        pageTarget = targets.find((t) => t.type === "page")
-        if (pageTarget?.webSocketDebuggerUrl) break
-      } catch (e: any) {
-        lastDebug = `err=${e?.message || e}`
-      }
-      await new Promise((r) => setTimeout(r, 150))
-    }
-    assert.ok(pageTarget?.webSocketDebuggerUrl, `Page CDP target must be available (${debugBase} -> ${lastDebug})`)
-
-    const ws = new WebSocket(pageTarget.webSocketDebuggerUrl)
-    await new Promise<void>((resolve, reject) => {
-      ws.addEventListener("open", () => resolve())
-      ws.addEventListener("error", (e) => reject(e))
-    })
-
-    let msgId = 0
-    const pending = new Map<number, { resolve: (v: any) => void; reject: (e: any) => void }>()
-    ws.addEventListener("message", (ev) => {
-      const msg = JSON.parse(String(ev.data))
-      if (msg.id && pending.has(msg.id)) {
-        const p = pending.get(msg.id)!
-        pending.delete(msg.id)
-        if (msg.error) p.reject(new Error(msg.error.message))
-        else p.resolve(msg.result)
-      }
-    })
-
-    const cdp = (method: string, params: Record<string, unknown> = {}) =>
-      new Promise<any>((resolve, reject) => {
-        const id = ++msgId
-        pending.set(id, { resolve, reject })
-        ws.send(JSON.stringify({ id, method, params }))
-      })
-
-    const evalJs = async (expression: string) => {
-      const res = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })
+    const evalJs = async (expression: string, timeoutMs = 20000) => {
+      const res = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, timeoutMs)
       if (res.exceptionDetails) {
         throw new Error(`Browser eval error: ${JSON.stringify(res.exceptionDetails)}`)
       }
       return res.result?.value
     }
 
-    for (let i = 0; i < 40; i++) {
-      try {
-        const ok = await evalJs("document.readyState === 'complete' && !!document.getElementById('organizations')")
-        if (ok) break
-      } catch {
-        // Page still navigating
-      }
-      await new Promise((r) => setTimeout(r, 150))
+    await cdp("Page.enable")
+    await cdp("Runtime.enable")
+    await cdp("Page.navigate", { url: baseUrl })
+
+    const readyDeadline = Deadline.fromTimeout(15000, "vehicle-browser-axe page readiness")
+    try {
+      await until(
+        async ({ remainingMs }) => {
+          const ok = await evalJs(
+            "document.readyState === 'complete' && !!document.getElementById('organizations')",
+            Math.max(250, Math.min(5000, remainingMs())),
+          )
+          return ok === true
+        },
+        readyDeadline,
+        "vehicle-browser-axe page readiness",
+        { intervalMs: 100 },
+      )
+    } finally {
+      readyDeadline.dispose()
     }
 
     const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8")
@@ -494,19 +416,10 @@ async function run() {
     assert.equal(expectedCreateRequests, 1, "The only vehicle POST must be the expected valid create")
     assert.equal(result.violations.length, 0, `WCAG 2.2 A/AA violations: ${JSON.stringify(result.violations)}`)
     console.log(`PASS vehicle-browser-axe.test.ts (axe_checked=${Math.max(negative.checkedDetail, negative.checkedFormErr, result.checked)}, violations=0, invalid_post=0, valid_post=1)`)
-    ws.close()
   } finally {
-    proc.kill()
-    await Promise.race([
-      new Promise<void>((r) => proc.once("exit", () => r())),
-      new Promise<void>((r) => setTimeout(r, 2000)),
-    ])
+    await chrome.close()
+    ;(server as any).closeAllConnections?.()
     server.close()
-    try {
-      rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
-    } catch {
-      // Best-effort temp profile cleanup on Windows
-    }
   }
 }
 

@@ -1,57 +1,36 @@
 import assert from 'node:assert/strict'
 import { writeFileSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { createHmac } from 'node:crypto'
-import { createServer as createNetServer } from 'node:net'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { tmpdir } from 'node:os'
-const pause = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+import { findChromeBinary, getFreePort, killProcessTree } from '../helpers/chrome-cdp.ts'
+import {
+  computeTotp,
+  Deadline,
+  FailureCategory,
+  TerminalTestError,
+  TestTimeoutError,
+  until as sharedUntil,
+} from '../helpers/timing.ts'
 
 export async function until<T>(
   check: () => Promise<T | false | null | undefined>,
   timeoutMs = 30000,
   desc = 'condition',
 ): Promise<T> {
-  const deadline = Date.now() + timeoutMs
-  let lastErr: unknown
-  while (Date.now() < deadline) {
-    try { const v = await check(); if (v) return v } catch (e) { lastErr = e }
-    await pause(150)
-  }
-  throw Error(`Timeout: ${desc} (${timeoutMs}ms)${lastErr ? ': ' + lastErr : ''}`)
+  return sharedUntil(check, timeoutMs, desc, { intervalMs: 150 })
 }
 
 export function otp(seed: string): string {
-  let bits = ''
-  for (const c of seed.toUpperCase().replace(/=+$/, '')) {
-    const n = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c)
-    assert.ok(n >= 0, 'B18_INVALID_OTP_SEED')
-    bits += n.toString(2).padStart(5, '0')
-  }
-  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map(b => parseInt(b, 2)))
-  const counter = Buffer.alloc(8)
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)))
-  const h = createHmac('sha1', key).update(counter).digest()
-  const i = h[h.length - 1] & 15
-  return ((h.readUInt32BE(i) & 0x7fffffff) % 1000000).toString().padStart(6, '0')
-}
-
-function getFreePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = createNetServer()
-    s.listen(0, '127.0.0.1', () => { const p = (s.address() as any).port; s.close(() => resolve(p)) })
-    s.on('error', reject)
-  })
+  return computeTotp(seed)
 }
 
 function findChrome(): string {
-  if (process.env.CHROME_BIN && existsSync(process.env.CHROME_BIN)) return process.env.CHROME_BIN
-  for (const c of [
-    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
-    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
-    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable',
-  ]) { if (existsSync(c)) return c }
-  throw Error('B18_CHROME_NOT_FOUND')
+  try {
+    return findChromeBinary()
+  } catch {
+    throw Error('B18_CHROME_NOT_FOUND')
+  }
 }
 
 export class B19Chrome {
@@ -79,8 +58,17 @@ export class B19Chrome {
       '--disable-gpu', '--disable-dev-shm-usage', `--user-data-dir=${profileDir}`, 'about:blank',
     ], { stdio: 'ignore', windowsHide: true, env: { ...process.env, HOME: this.root } })
 
+    this.chrome.once('exit', () => {
+      for (const [id, p] of this.pending.entries()) {
+        clearTimeout(p.timer); this.pending.delete(id)
+        p.reject(new TerminalTestError(`${this.label} Chrome exited`, FailureCategory.BROWSER_PROCESS_EXITED))
+      }
+    })
     writeFileSync(join(this.root, 'pid.json'), JSON.stringify({pid:this.chrome.pid,root:this.root,port}));
     await until(async () => {
+      if (this.chrome && (this.chrome.exitCode !== null || this.chrome.signalCode !== null)) {
+        throw new TerminalTestError(`${this.label} Chrome exited during startup`, FailureCategory.BROWSER_PROCESS_EXITED)
+      }
       try { return (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(1000) })).ok } catch { return false }
     }, 15000, `${this.label} CDP ready`)
 
@@ -93,6 +81,12 @@ export class B19Chrome {
       this.ws!.onopen = () => resolve()
       this.ws!.onerror = () => reject(Error(`${this.label} CDP WS failed`))
     })
+    this.ws.onclose = () => {
+      for (const [id, p] of this.pending.entries()) {
+        clearTimeout(p.timer); this.pending.delete(id)
+        p.reject(new TerminalTestError(`${this.label} CDP WS closed`, FailureCategory.CDP_CONNECTION_LOST))
+      }
+    }
     this.ws.onmessage = e => {
       try {
         const m = JSON.parse(e.data.toString())
@@ -123,23 +117,46 @@ export class B19Chrome {
     assert.ok(this.http.some(r => r.path === '/personal' && r.status === 200 && r.trustedTls), `${this.label} B19_TRUSTED_HTTPS_REQUIRED`)
   }
 
-  send(method: string, params: object = {}): Promise<any> {
+  send(method: string, params: object = {}, timeoutMs = 25000): Promise<any> {
+    if (this.chrome && (this.chrome.exitCode !== null || this.chrome.signalCode !== null)) {
+      return Promise.reject(new TerminalTestError(`${this.label} Chrome exited`, FailureCategory.BROWSER_PROCESS_EXITED))
+    }
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new TerminalTestError(`${this.label} CDP WS closed`, FailureCategory.CDP_CONNECTION_LOST))
+    }
     return new Promise((resolve, reject) => {
       const id = ++this.id
-      const timer = setTimeout(() => { this.pending.delete(id); reject(Error(`${this.label} CDP_TIMEOUT: ${method}`)) }, 25000)
+      const timer = setTimeout(() => {
+        this.pending.delete(id)
+        reject(new TestTimeoutError(`${this.label} CDP_TIMEOUT: ${method}`, FailureCategory.CDP_CONNECTION_LOST, timeoutMs, timeoutMs))
+      }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
-      this.ws!.send(JSON.stringify({ id, method, params }))
+      try {
+        this.ws!.send(JSON.stringify({ id, method, params }))
+      } catch (err) {
+        clearTimeout(timer); this.pending.delete(id); reject(err)
+      }
     })
   }
 
-  async eval(expr: string): Promise<any> {
-    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true })
+  async eval(expr: string, timeoutMs = 25000): Promise<any> {
+    const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutMs)
     assert.ok(!r.exceptionDetails, `${this.label} eval: ${r.exceptionDetails?.text}`)
     return r.result?.value
   }
 
   async wait(expr: string, ms = 25000): Promise<void> {
-    await until(async () => (await this.eval(expr)) === true, ms, expr)
+    const dl = Deadline.fromTimeout(ms, expr)
+    try {
+      await sharedUntil(
+        async ({ remainingMs }) => (await this.eval(expr, Math.max(100, Math.min(15000, remainingMs())))) === true,
+        dl,
+        expr,
+        { intervalMs: 150 },
+      )
+    } finally {
+      dl.dispose()
+    }
   }
 
   async click(sel: string): Promise<void> {
