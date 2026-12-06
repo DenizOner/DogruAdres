@@ -1,12 +1,12 @@
 /**
  * Fail-closed final acceptance gate evaluator for Identity Organization Foundation.
  * Never infers PASS from missing, cancelled, skipped-when-required, stale,
- * tampered-hash, duplicate-manifest, or mismatched-SHA evidence.
+ * tampered-hash, unverified-log-marker, duplicate-manifest, or mismatched-SHA evidence.
  */
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
+import { findLineStartMarkers, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
 
 export const REQUIRED_DRAFT_JOBS = ["static", "build"]
 export const REQUIRED_READY_JOBS = [
@@ -19,7 +19,7 @@ export const REQUIRED_READY_JOBS = [
   "b22-browser-admin-vehicle-verify",
 ]
 
-function validateProducerManifest(jobId, def, manifest, ctx, errors) {
+function validateProducerManifest(jobId, def, manifest, artifactIntegrity, ctx, errors) {
   if (!manifest || typeof manifest !== "object") {
     errors.push(`Producer manifest missing for '${jobId}'`)
     return
@@ -29,6 +29,12 @@ function validateProducerManifest(jobId, def, manifest, ctx, errors) {
   }
   if (manifest.jobId !== jobId) {
     errors.push(`Producer manifest jobId mismatch: expected='${jobId}' actual='${manifest.jobId ?? "none"}'`)
+  }
+  if (manifest.artifactName && manifest.artifactName !== def.artifactName) {
+    errors.push(`Producer '${jobId}' artifactName mismatch: expected='${def.artifactName}' actual='${manifest.artifactName}'`)
+  }
+  if (manifest._sourceArtifact && manifest._sourceArtifact !== def.artifactName) {
+    errors.push(`Producer '${jobId}' loaded from wrong artifact '${manifest._sourceArtifact}' (expected '${def.artifactName}')`)
   }
   if (!manifest.gitHeadSha || manifest.gitHeadSha !== ctx.actualHeadSha) {
     errors.push(`Producer '${jobId}' gitHeadSha mismatch: expected='${ctx.actualHeadSha}' actual='${manifest.gitHeadSha ?? "none"}'`)
@@ -56,6 +62,7 @@ function validateProducerManifest(jobId, def, manifest, ctx, errors) {
   const markers = Array.isArray(manifest.markers) ? manifest.markers : []
   const evidenceFiles = Array.isArray(manifest.evidenceFiles) ? manifest.evidenceFiles : []
   const fileHashes = manifest.fileHashes && typeof manifest.fileHashes === "object" ? manifest.fileHashes : {}
+  const gateLogMarkers = artifactIntegrity?.[def.artifactName]?.verifiedLogMarkers?.[jobId]
 
   for (const spec of def.tests) {
     if (!executedTests.includes(spec.id)) {
@@ -67,6 +74,9 @@ function validateProducerManifest(jobId, def, manifest, ctx, errors) {
     for (const marker of spec.markers) {
       if (!markers.includes(marker)) {
         errors.push(`Producer '${jobId}' missing mandatory acceptance marker '${marker}'`)
+      }
+      if (gateLogMarkers && Array.isArray(gateLogMarkers[spec.logFile]) && !gateLogMarkers[spec.logFile].includes(marker)) {
+        errors.push(`Gate log verification failed for '${jobId}' (${spec.logFile}): missing real line-start marker '${marker}'`)
       }
     }
     if (!evidenceFiles.includes(spec.logFile)) {
@@ -165,7 +175,7 @@ export function evaluateAcceptanceGate(input) {
 
   const ctx = { actualHeadSha, prHeadSha, baseSha, mergeRef, runId, runAttempt }
   for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
-    validateProducerManifest(jobId, def, producerManifests[jobId], ctx, errors)
+    validateProducerManifest(jobId, def, producerManifests[jobId], artifactIntegrity, ctx, errors)
   }
 
   return {
@@ -181,7 +191,7 @@ function sha256File(filePath) {
   return hash.digest("hex")
 }
 
-function loadArtifactDirectoryState(gateArtifactsDir) {
+export function loadArtifactDirectoryState(gateArtifactsDir) {
   const presentArtifacts = []
   const artifactIntegrity = {}
   const producerManifests = {}
@@ -200,12 +210,14 @@ function loadArtifactDirectoryState(gateArtifactsDir) {
       .filter((p) => fs.statSync(p).isFile())
     const totalBytes = files.reduce((acc, f) => acc + fs.statSync(f).size, 0)
     const hashMismatches = []
+    const verifiedLogMarkers = {}
 
     const manifestPath = path.join(dirPath, "provenance.json")
     if (fs.existsSync(manifestPath)) {
       try {
         const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
         if (parsed && typeof parsed.jobId === "string") {
+          parsed._sourceArtifact = entry.name
           if (producerManifests[parsed.jobId]) {
             duplicateProducerManifests.push(parsed.jobId)
           } else {
@@ -221,6 +233,19 @@ function loadArtifactDirectoryState(gateArtifactsDir) {
               }
             }
           }
+          const def = PRODUCER_DEFINITIONS[parsed.jobId]
+          if (def) {
+            verifiedLogMarkers[parsed.jobId] = {}
+            for (const spec of def.tests) {
+              const target = path.join(dirPath, spec.logFile)
+              if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+                const content = fs.readFileSync(target, "utf8")
+                verifiedLogMarkers[parsed.jobId][spec.logFile] = findLineStartMarkers(content, spec.markers).matched
+              } else {
+                verifiedLogMarkers[parsed.jobId][spec.logFile] = []
+              }
+            }
+          }
         }
       } catch {
         invalidManifestFiles.push(entry.name)
@@ -233,6 +258,7 @@ function loadArtifactDirectoryState(gateArtifactsDir) {
       fileCount: files.length,
       byteLength: totalBytes,
       hashMismatches,
+      verifiedLogMarkers,
     }
   }
 
@@ -259,7 +285,7 @@ function main() {
     console.error(`FAIL acceptance-gate [${result.mode}]: ${result.errors.join("; ")}`)
     process.exit(1)
   }
-  console.log(`PASS acceptance-gate [${result.mode}]: all required jobs, artifacts, hashes, and producer provenance verified for ${input.actualHeadSha}`)
+  console.log(`PASS acceptance-gate [${result.mode}]: all required jobs, artifacts, hashes, log markers, and producer provenance verified for ${input.actualHeadSha}`)
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("acceptance-gate.mjs")) {
