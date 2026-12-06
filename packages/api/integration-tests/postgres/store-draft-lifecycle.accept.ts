@@ -123,7 +123,7 @@ export async function verifyStoreApplicationInitialReadRetry(input:{
         'organization.store_application_created')) as audits`,[organizationId])
   assert.equal(before.length,1)
   await browser.send("Page.bringToFront")
-  await browser.wait("location.pathname==='/organization'&&document.visibilityState==='visible'&&!!document.querySelector('#workspace:not([hidden])')&&document.querySelectorAll('#organizations button').length>0","F09-store-app-org-page-settled")
+  await browser.wait("location.pathname==='/organization'&&document.visibilityState==='visible'&&!!document.querySelector('#workspace:not([hidden])')&&document.querySelectorAll('#organizations button').length>0&&!document.getElementById('store-application-panel').hidden&&!document.getElementById('store-application-form').hidden","F09-store-app-org-page-settled")
   await browser.eval("(()=>{"+
     "const real=window.fetch.bind(window);"+
     "window.__daApplicationRetryOriginal=window.fetch;"+
