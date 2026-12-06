@@ -1,12 +1,12 @@
 import { GET as invGET, POST as invPOST } from "../invitations/route"
-import { access, csrf, enabled, sessionToken } from "../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { createInvitationWorkflow } from "../../../workflows/dogruadres-access/create-invitation"
 import { acceptInvitationWorkflow } from "../../../workflows/dogruadres-access/accept-invitation"
 import { revokeInvitationWorkflow } from "../../../workflows/dogruadres-access/revoke-invitation"
 import { verifiedEmailForActorContext } from "../../dogruadres/invitations/accept/route"
 import { sendSmtpEmail } from "../../../modules/dogruadres-access/smtp-client"
 
-jest.mock("../../personal/security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),
 }))
 jest.mock("../../../workflows/dogruadres-access/create-invitation", () => ({

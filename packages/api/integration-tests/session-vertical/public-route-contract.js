@@ -98,7 +98,7 @@ function publicRouteContracts(layer) {
       for (const path of [...examples.allowed, ...examples.denied]) add(path, [])
     }
   }
-  const file = layer === 'public' ? join(__dirname, '../../scripts/personal-frontdoor.mjs') : join(apiRoot, 'personal/security.ts')
+  const file = layer === 'public' ? join(__dirname, '../../scripts/personal-frontdoor.mjs') : join(apiRoot, '../infrastructure/http/security.ts')
   const fn = layer === 'public' ? 'allowedPublicRequest' : 'nativeIngress'
   for (const path of ingressCandidates(file, fn, [...contracts.keys()]))
     if (!contracts.has(path)) add(path, [])

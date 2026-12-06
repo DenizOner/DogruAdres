@@ -1,6 +1,6 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { randomBytes } from "node:crypto"
-import { enabled } from "./security"
+import { enabled } from "../../infrastructure/http/security"
 import { renderPersonalConsole } from "./console-view"
 
 export const AUTHENTICATE = false

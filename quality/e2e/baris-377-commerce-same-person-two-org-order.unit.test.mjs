@@ -87,7 +87,7 @@ function makeRequest(selectedOrg) {
   const mod = { exports: {} };
   const dependencies = name => {
     if (name === '@medusajs/framework/zod') return { z };
-    if (name === '../../personal/security') return {
+    if (name === '../../../infrastructure/http/security') return {
       access: () => foundation, enabled: () => true, sessionToken: () => token
     };
     if (name.endsWith('/identity-session')) return { IdentityAccessDenied: class extends Error {} };

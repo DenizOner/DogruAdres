@@ -5,7 +5,7 @@ import { DOGRUADRES_AUDIT_INDEX_MODULE } from "../modules/dogruadres-audit-index
 import { runAuditRelayBatch } from "../jobs/dogruadres-audit-relay"
 import { relayFoundationAuditWorkflow } from "../workflows/dogruadres-audit-relay"
 import { Client } from "@medusajs/framework/pg"
-import { timelinePage, cursorKey, encodeCursor, decodeCursor, TimelineError } from "../api/dogruadres/audit-timeline"
+import { timelinePage, cursorKey, encodeCursor, decodeCursor, TimelineError } from "../infrastructure/http/audit-timeline"
 import { randomBytes, createHash } from "node:crypto"
 import assert from "node:assert/strict"
 

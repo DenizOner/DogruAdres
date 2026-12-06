@@ -1,7 +1,7 @@
 ﻿import {GET,POST} from "../../organization/store-draft-permissions/route"
-import {access,csrf,enabled,sessionToken} from "../../personal/security"
+import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
-jest.mock("../../personal/security",()=>({
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 describe("B22 private Store draft Member grant route (unit, not Chrome/PG16)",()=>{

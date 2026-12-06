@@ -1,8 +1,8 @@
-import { access, csrf, enabled, sessionToken } from "../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { MedusaError } from "@medusajs/framework/utils"
 import { GET, POST } from "../memberships/route"
 
-jest.mock("../../personal/security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   csrf: jest.fn(),
   enabled: jest.fn(),

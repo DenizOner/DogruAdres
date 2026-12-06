@@ -1,8 +1,8 @@
 import { GET } from "../../platform/route"
-import { enabled } from "../security"
+import { enabled } from "../../../infrastructure/http/security"
 import { trustedInlineScripts } from "./trusted-inline-scripts"
 
-jest.mock("../security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   csrf: jest.fn(),
   enabled: jest.fn(() => true),

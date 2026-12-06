@@ -1,4 +1,4 @@
-jest.mock("../../personal/security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   sessionToken: jest.fn(),
   enabled: jest.fn(() => true),
@@ -7,7 +7,7 @@ jest.mock("../../personal/security", () => ({
 
 import { GET, POST } from "../contacts/route"
 import { GET as GET_ONE, POST as POST_ONE, DELETE } from "../contacts/[id]/route"
-import { access, sessionToken, enabled, csrf } from "../../personal/security"
+import { access, sessionToken, enabled, csrf } from "../../../infrastructure/http/security"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import { RehberInputError } from "../../../modules/dogruadres-rehber/validation"
 

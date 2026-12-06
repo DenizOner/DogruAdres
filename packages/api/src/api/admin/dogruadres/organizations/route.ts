@@ -1,8 +1,8 @@
 import type { AuthenticatedMedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 import { provisionOrganizationWorkflow } from "../../../../workflows/dogruadres-access/provision-organization"
-import type { ProvisionOrganizationBody } from "../../../dogruadres/validators"
-import { requirePlatformAdministrator } from "../../../dogruadres/authorization"
+import type { ProvisionOrganizationBody } from "../../../../infrastructure/http/validators"
+import { requirePlatformAdministrator } from "../../../../infrastructure/http/authorization"
 
 export const POST = async (
   req: AuthenticatedMedusaRequest<ProvisionOrganizationBody>,

@@ -22,7 +22,7 @@ const protectedBefore=protectedPaths.flatMap(digestTree);
 const historicalLauncherFiles=fs.readdirSync(path.join(api,'.cache'),{withFileTypes:true}).filter(d=>d.isDirectory()&&d.name.startsWith('da-b20-')).flatMap(d=>['b20-launcher-acceptance.json','b20-launcher-personA.png','b20-launcher-personB.png'].map(n=>path.join(api,'.cache',d.name,n))).filter(p=>fs.existsSync(p));
 const launcherEvidenceHashes=()=>historicalLauncherFiles.map(p=>({path:path.relative(api,p),hash:crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex')}));
 const launcherEvidenceBefore=launcherEvidenceHashes();
-const sourcePaths=['scripts/b20-native-preflight.cjs','integration-tests/postgres/b20-single-login.exec.ts','integration-tests/postgres/b20-storefront.exec.ts','src/api/personal/contexts/route.ts','src/api/personal/security.ts','src/api/personal/route.ts'];
+const sourcePaths=['scripts/b20-native-preflight.cjs','integration-tests/postgres/b20-single-login.exec.ts','integration-tests/postgres/b20-storefront.exec.ts','src/api/personal/contexts/route.ts','src/infrastructure/http/security.ts','src/api/personal/route.ts'];
 const sourceHashes=sourcePaths.filter(p=>fs.existsSync(path.join(api,p))).map(p=>({path:p,gitBlob:run('git',['hash-object','--',p]).trim()}));
 record('manifest.private',{owner:'B20 /root sole writer',root,api,head,commonDir:run('git',['rev-parse','--git-common-dir']).trim(),baseline,sourceHashes,container:name,expiry:'Retire after decisive probe; retain evidence',protectedBefore,launcherEvidenceBefore});
 const password=crypto.randomBytes(32).toString('hex');

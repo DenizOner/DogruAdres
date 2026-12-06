@@ -8,7 +8,7 @@
  *  - GET /personal/vehicles returns 401 at ingress (route removed — not in allow-list)
  *  - Native JWT bearer tokens at ingress: session guard is in route handler
  */
-import { nativeIngress } from "../../personal/security"
+import { nativeIngress } from "../../../infrastructure/http/security"
 
 describe("organization/vehicles — ingress access control", () => {
   beforeEach(() => {
@@ -79,7 +79,7 @@ describe("organization/vehicles — ingress access control", () => {
     // of Bearer token presence for session-scoped routes. The route handler's sessionToken()
     // call is the actual guard — if no valid session cookie is present, the handler returns 401.
     // This matches the existing pattern for all other /personal/* session routes (e.g. /personal/order-groups).
-    // See: packages/api/src/api/personal/__tests__/ingress.unit.spec.ts line 11.
+    // See: packages/api/src/infrastructure/http/__tests__/ingress.unit.spec.ts line 11.
     const { next } = await probe(
       "/organization/vehicles",
       "GET",

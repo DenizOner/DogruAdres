@@ -2,7 +2,7 @@ import type { MedusaRequest,MedusaResponse } from "@medusajs/framework/http"
 import {z} from "@medusajs/framework/zod"
 import {addSellerMemberWorkflow} from "@mercurjs/core/workflows"
 import {SellerRole} from "@mercurjs/types"
-import {access,csrf,enabled,sessionToken} from "../../personal/security"
+import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
 
 // #482 Aşama 3: Moved from /personal/store-member-connections → /organization/store-member-connections

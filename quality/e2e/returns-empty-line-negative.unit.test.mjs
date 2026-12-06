@@ -12,7 +12,7 @@ import { runInNewContext } from 'node:vm';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const page = readFileSync(resolve(root, 'apps/storefront/src/app/[locale]/(main)/user/returns/page.tsx'), 'utf8');
-const ingress = readFileSync(resolve(root, 'packages/api/src/api/personal/security.ts'), 'utf8');
+const ingress = readFileSync(resolve(root, 'packages/api/src/infrastructure/http/security.ts'), 'utf8');
 
 // Extract the actual TSX comparator: never silently pass on a stale mock.
 const match = page.match(/returns=\{order_return_requests\.sort\(\s*(\(a,\s*b\)\s*=>[\s\S]*?)\s*\)\s*\}/);

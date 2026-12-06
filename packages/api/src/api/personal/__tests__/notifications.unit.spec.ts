@@ -1,12 +1,12 @@
 import {scriptNotifications} from "../console/scripts/notifications"
 import { GET, POST } from '../../organization/notifications/route'
-import { access, csrf, enabled, sessionToken } from '../security'
+import { access, csrf, enabled, sessionToken } from '../../../infrastructure/http/security'
 import { IdentityAccessDenied, IdentitySessions } from '../../../modules/dogruadres-access/identity-session'
 import { PersonalNotifications } from '../../../modules/dogruadres-access/personal-notifications'
 import { GET as personalPageGET } from '../route'
 import { trustedInlineScripts } from './trusted-inline-scripts'
 import { createContext, runInContext } from 'node:vm'
-jest.mock('../security',()=>({access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()}))
+jest.mock('../../../infrastructure/http/security',()=>({access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()}))
 
 describe('personal notification transport boundaries (not E2E)',()=>{
   let service:any,req:any,res:any

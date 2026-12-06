@@ -1,9 +1,9 @@
 import { GET, POST } from "../organization-applications/route"
-import { access, csrf, enabled, sessionToken } from "../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
 import { TaxCertificateReviewUnavailable } from "../../../modules/dogruadres-access/organization-application"
 
-jest.mock("../../personal/security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   csrf: jest.fn().mockResolvedValue(true),
   enabled: jest.fn().mockReturnValue(true),

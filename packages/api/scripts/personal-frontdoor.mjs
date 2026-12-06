@@ -5,8 +5,8 @@ import {createRequire} from 'node:module'
 import {pathToFileURL} from 'node:url'
 // Node 24's supported type-stripping loads these CJS .ts contracts via createRequire without MODULE_TYPELESS_PACKAGE_JSON reparsing.
 const require=createRequire(import.meta.url)
-const {ingressConfig}=require('../src/utils/ingress-config.ts')
-const {signVisitorRateSource,VISITOR_RATE_HEADER}=require('../src/utils/visitor-rate-source.ts')
+const {ingressConfig}=require('../src/infrastructure/config/ingress-config.ts')
+const {signVisitorRateSource,VISITOR_RATE_HEADER}=require('../src/infrastructure/http/visitor-rate-source.ts')
 
 /** Closed method/path relay, never a general-purpose reverse proxy. */
 export function allowedPublicRequest(method,path){

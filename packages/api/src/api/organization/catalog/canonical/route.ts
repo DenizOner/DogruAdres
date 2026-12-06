@@ -1,7 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
 import { MercurModules } from "@mercurjs/types"
-import { access, enabled, sessionToken } from "../../../personal/security"
+import { access, enabled, sessionToken } from "../../../../infrastructure/http/security"
 import { IdentityAccessDenied } from "../../../../modules/dogruadres-access/identity-session"
 import { nativeSellerTradingAt } from "../../../../modules/dogruadres-access/native-seller-trading"
 import { DOGRUADRES_CATALOG_MERGE_MODULE } from "../../../../modules/dogruadres-catalog-merge"

@@ -1,9 +1,9 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { z } from "@medusajs/framework/zod"
-import { access, csrf, enabled, secureCookies, sessionToken, trustedOrigin, visitorRateAddress } from "../security"
+import { access, csrf, enabled, secureCookies, sessionToken, trustedOrigin, visitorRateAddress } from "../../../infrastructure/http/security"
 import { digest, mfaRuntimeEnforced } from "../../../modules/dogruadres-access/identity-session"
-import { bindServerActor } from "../server-actor"
+import { bindServerActor } from "../../../infrastructure/http/server-actor"
 
 const unlockSchema = z.object({ password: z.string().min(1).max(1024) }).strict()
 

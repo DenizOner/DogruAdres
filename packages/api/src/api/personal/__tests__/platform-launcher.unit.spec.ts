@@ -1,4 +1,4 @@
-import { access, csrf, enabled, sessionToken } from "../security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { GET, POST } from "../../platform/launcher/route"
 import {
   PlatformLauncherConflict,
@@ -9,7 +9,7 @@ import {
 } from "../../../modules/dogruadres-access/platform-launcher"
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
 
-jest.mock("../security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   csrf: jest.fn(),
   enabled: jest.fn(),

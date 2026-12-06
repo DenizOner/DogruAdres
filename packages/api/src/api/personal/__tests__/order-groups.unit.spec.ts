@@ -1,8 +1,8 @@
 import {GET} from "../../organization/order-groups/route"
-import {access,enabled,sessionToken} from "../security"
+import {access,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
 
-jest.mock("../security",()=>({
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 

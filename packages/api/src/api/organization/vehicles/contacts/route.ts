@@ -1,6 +1,6 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
-import { access, csrf, enabled, sessionToken } from "../../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../../../infrastructure/http/security"
 import { organizationActionAllowed } from "../../../../modules/dogruadres-access/role-action-policy"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../../modules/dogruadres-vehicle/service"

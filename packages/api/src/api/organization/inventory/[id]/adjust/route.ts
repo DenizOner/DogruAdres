@@ -1,6 +1,6 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
-import { access, csrf, enabled, sessionToken } from "../../../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../../../../infrastructure/http/security"
 import { DOGRUADRES_INVENTORY_MODULE } from "../../../../../modules/dogruadres-inventory"
 import type InventoryModuleService from "../../../../../modules/dogruadres-inventory/service"
 import { InventoryInputError } from "../../../../../modules/dogruadres-inventory/validation"

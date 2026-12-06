@@ -1,13 +1,13 @@
 import { POST } from "../challenge/route"
 import { GET as PersonalPageGET } from "../route"
-import { access,enabled,sessionToken,trustedOrigin,secureCookies } from "../security"
-import { bindServerActor } from "../server-actor"
+import { access,enabled,sessionToken,trustedOrigin,secureCookies } from "../../../infrastructure/http/security"
+import { bindServerActor } from "../../../infrastructure/http/server-actor"
 import { csrfToken } from "../../../modules/dogruadres-access/identity-session"
-jest.mock("../security",()=>({
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn(),trustedOrigin:jest.fn(),
   secureCookies:jest.fn(),
 }))
-jest.mock("../server-actor",()=>({bindServerActor:jest.fn()}))
+jest.mock("../../../infrastructure/http/server-actor",()=>({bindServerActor:jest.fn()}))
 jest.mock("../../../modules/dogruadres-access/identity-session",()=>({
   csrfToken:jest.fn(), // Static identity/session proof is independently tested.
 }))

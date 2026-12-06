@@ -1,6 +1,6 @@
 import type { AuthenticatedMedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { MedusaError } from "@medusajs/framework/utils"
-import { requireOrganizationAccess } from "../../authorization"
+import { requireOrganizationAccess } from "../../../../infrastructure/http/authorization"
 
 export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) => {
   const { service } = await requireOrganizationAccess(req, req.params.id, "organization.read")

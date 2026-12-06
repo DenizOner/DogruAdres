@@ -1,8 +1,8 @@
 import { POST } from "../register/route"
-import { access, enabled, trustedOrigin } from "../security"
+import { access, enabled, trustedOrigin } from "../../../infrastructure/http/security"
 import { createCustomerAccountWorkflow } from "@medusajs/medusa/core-flows"
 
-jest.mock("../security",()=>({
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),trustedOrigin:jest.fn(),visitorRateAddress:jest.fn(()=>"private-direct:synthetic"),
 }))
 jest.mock("@medusajs/medusa/core-flows",()=>({

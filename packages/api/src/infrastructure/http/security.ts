@@ -1,7 +1,7 @@
 import type { MedusaRequest, MedusaResponse, MedusaNextFunction } from "@medusajs/framework/http"
 import { timingSafeEqual } from "node:crypto"
 import { digest } from "../../modules/dogruadres-access/identity-session"
-import { VISITOR_RATE_HEADER, verifyVisitorRateSource } from "../../utils/visitor-rate-source"
+import { VISITOR_RATE_HEADER, verifyVisitorRateSource } from "./visitor-rate-source"
 import Access from "../../modules/dogruadres-access/service"
 
 export const enabled = () => process.env.DOGRUADRES_IDENTITY_ENABLED === "true"

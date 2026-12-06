@@ -1,10 +1,10 @@
 import { GET } from "../../platform/route"
-import { enabled } from "../security"
+import { enabled } from "../../../infrastructure/http/security"
 import { scriptLaunchers } from "../console/scripts/launchers"
 import { platformConsoleHtml } from "../console/html"
 import { runInNewContext } from "node:vm"
 
-jest.mock("../security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   csrf: jest.fn(),
   enabled: jest.fn(),

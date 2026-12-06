@@ -157,7 +157,7 @@ async function nativeBoundary(container:any,record:(name:string,value:any)=>void
       actorClass:'native active Member with open Seller membership',nativeActorMatches:true,memberId:member.id,sellerId:account.id,
       verifiedNativeState:{activeMembers:state.members.length,memberships:state.memberships.length,openSellers:state.sellers.length},
       observations,anonymousStatus:anonymous.status,
-      source:'src/api/personal/security.ts nativeIngress',
+      source:'src/infrastructure/http/security.ts nativeIngress',
       frontend:'NOT TESTED - raw bearer negative only',
       conclusion:'Expected raw native bearer denial. Approved positive is the personal opaque-session server-only adapter; full Vendor frontend remains NOT TESTED.'})
     assert.equal(anonymous.status,401)

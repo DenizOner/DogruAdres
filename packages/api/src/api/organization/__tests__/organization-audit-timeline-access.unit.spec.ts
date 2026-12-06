@@ -1,6 +1,6 @@
 import { GET } from "../audit-timeline/route"
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { encodeCursor, cursorKey } from "../../dogruadres/audit-timeline"
+import { encodeCursor, cursorKey } from "../../../infrastructure/http/audit-timeline"
 
 const keyText = Buffer.alloc(32, 9).toString("base64")
 const testKey = cursorKey(keyText)

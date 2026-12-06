@@ -21,9 +21,9 @@ import * as safePreview from "../../../modules/dogruadres-access/tax-certificate
 import * as clamav from "../../../modules/dogruadres-access/tax-certificate-scanner"
 import { inspectTaxCertificateSnapshot, PRIVATE_TAX_DOCUMENT_READ_SQL } from "../../../scripts/tax-certificate-inventory"
 import {GET,POST} from "../organization-applications/route"
-import {access,csrf,enabled,sessionToken} from "../security"
+import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 
-jest.mock("../security",()=>({
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 // Keep transport and renderer real in dedicated OS/Chrome tests. Only this

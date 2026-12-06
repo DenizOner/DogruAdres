@@ -1,9 +1,9 @@
 // #482 Aşama 4 / #486: organization/order-groups route — isolation contract tests
 // Verifies Organization-scoped order group isolation at /organization/order-groups prefix.
-import { access, enabled, sessionToken } from '../../personal/security'
+import { access, enabled, sessionToken } from '../../../infrastructure/http/security'
 import { GET } from '../order-groups/route'
 
-jest.mock('../../personal/security', () => ({
+jest.mock('../../../infrastructure/http/security', () => ({
   access: jest.fn(),
   enabled: jest.fn(),
   sessionToken: jest.fn(),

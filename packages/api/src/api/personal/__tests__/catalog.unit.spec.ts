@@ -3,14 +3,14 @@
 // without editing the shared workflow used by PR #263.
 import "./order-groups.unit.spec"
 import {GET} from "../../organization/catalog/route"
-import {access,enabled,sessionToken} from "../security"
+import {access,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {MercurModules} from "@mercurjs/types"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
 import {nativeDirectTryListPrice} from "../../organization/catalog/native-try-list-price"
 import {nativeBuyerGroupTryReference} from "../../organization/catalog/native-group-try-reference"
 import {nativeSellerTradingAt} from "../../../modules/dogruadres-access/native-seller-trading"
 
-jest.mock("../security",()=>({
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 jest.mock("../../organization/catalog/native-try-list-price",()=>({

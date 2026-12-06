@@ -1,10 +1,10 @@
 import {GET,POST} from "../../platform/store-renames/route"
-import {access,csrf,enabled,sessionToken} from "../security"
+import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {updateSellersWorkflow} from "@mercurjs/core/workflows"
 
 jest.mock("@mercurjs/core/workflows",()=>({updateSellersWorkflow:jest.fn()}))
 
-jest.mock("../security",()=>({
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 

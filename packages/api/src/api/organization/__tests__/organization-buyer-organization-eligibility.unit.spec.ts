@@ -1,10 +1,10 @@
 // #482 Aşama 4 / #486: organization/buyer-context + buyer-permissions eligibility tests
 // Verifies Organization-scoped buyer eligibility checks at /organization/ prefix.
-import { access, csrf, enabled, sessionToken } from '../../personal/security'
+import { access, csrf, enabled, sessionToken } from '../../../infrastructure/http/security'
 import { GET as buyerContextGet, POST as buyerContextPost } from '../buyer-context/route'
 import { GET as buyerPermissionsGet, POST as buyerPermissionsPost } from '../buyer-permissions/route'
 
-jest.mock('../../personal/security', () => ({
+jest.mock('../../../infrastructure/http/security', () => ({
   access: jest.fn(),
   csrf: jest.fn(),
   enabled: jest.fn(),

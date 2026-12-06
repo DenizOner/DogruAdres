@@ -3,7 +3,7 @@ import { GET as orgGET } from "../../organization/route"
 import { runInNewContext, createContext, runInContext } from "node:vm"
 import { readFileSync } from "node:fs"
 import path from "node:path"
-jest.mock("../security", () => ({ enabled: () => true }))
+jest.mock("../../../infrastructure/http/security", () => ({ enabled: () => true }))
 import { trustedInlineScripts } from "./trusted-inline-scripts"
 async function page() {
   const res: any = { setHeader: jest.fn(), type: jest.fn().mockReturnThis(), send: jest.fn() }

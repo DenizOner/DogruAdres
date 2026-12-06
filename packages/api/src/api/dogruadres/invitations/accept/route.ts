@@ -1,7 +1,7 @@
 import type { AuthenticatedMedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import type { AcceptInvitationBody } from "../../validators"
+import type { AcceptInvitationBody } from "../../../../infrastructure/http/validators"
 import { acceptInvitationWorkflow } from "../../../../workflows/dogruadres-access/accept-invitation"
 import { normalizeEmail, verifiedEmailForActor } from "../../../../modules/dogruadres-access/security"
 

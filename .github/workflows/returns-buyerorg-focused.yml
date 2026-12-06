@@ -9,7 +9,7 @@ on:
       - ".github/workflows/returns-buyerorg-focused.yml"
       - "packages/api/src/api/organization/return-requests/**"
       - "packages/api/src/api/organization/__tests__/organization-return-requests.unit.spec.ts"
-      - "packages/api/src/api/personal/security.ts"
+      - "packages/api/src/infrastructure/http/security.ts"
 
 permissions:
   contents: read
@@ -59,7 +59,7 @@ jobs:
           test -n "$changed"
           while IFS= read -r changed_path; do
             case "$changed_path" in
-              "packages/api/src/api/personal/security.ts" | \
+              "packages/api/src/infrastructure/http/security.ts" | \
               "packages/api/src/api/organization/return-requests/route.ts" | \
               "packages/api/src/api/organization/__tests__/organization-return-requests.unit.spec.ts" | \
               ".github/workflows/returns-buyerorg-focused.yml") ;;
