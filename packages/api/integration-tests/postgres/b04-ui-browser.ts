@@ -8,7 +8,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { findChromeBinary, getFreePort, until, killProcess } from "./native-verification-browser"
 import { removeDirWithRetry } from "../helpers/chrome-cdp"
-import { BrowserEvalError, FailureCategory, TerminalTestError, TestTimeoutError, TransientTestError } from "../helpers/timing"
+import { classifyCdpExceptionDetails, FailureCategory, TerminalTestError, TestTimeoutError, TransientTestError } from "../helpers/timing"
 
 export async function verifyB04Ui(p: {
   origin: string; email: string; password: string; personId: string
@@ -83,7 +83,7 @@ export async function verifyB04Ui(p: {
     const wait = async (expression: string, desc: string) => until(async ({ remainingMs }) => {
       const stepMs = Math.max(250, Math.min(10000, remainingMs()))
       const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })
-      if (r.exceptionDetails) throw new BrowserEvalError("Chrome evaluation failed")
+      if (r.exceptionDetails) throw classifyCdpExceptionDetails(r.exceptionDetails, "B04 wait")
       return r.result?.value === true && stepMs >= 0
     }, 20000, desc)
     const visible = (id: string) => `!!document.getElementById(${JSON.stringify(id)})?.getClientRects().length`

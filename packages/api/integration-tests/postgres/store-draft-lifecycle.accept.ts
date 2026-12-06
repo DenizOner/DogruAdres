@@ -143,7 +143,8 @@ export async function verifyStoreApplicationInitialReadRetry(input:{
   try{
     await browser.select(organizationName,"owner")
     await browser.wait("!document.getElementById('store-application-panel').hidden&&"+
-      "document.getElementById('store-application-status').textContent.includes('Başvurular güvenli biçimde okunamadı.')")
+      "document.getElementById('store-application-status').textContent.includes('Başvurular güvenli biçimde okunamadı.')",
+      "F09-store-application-initial-read-503")
     assert.deepEqual(await browser.eval("({faults:window.__daApplicationRetryInjected,"+
       "reads:window.__daApplicationRetryReal})"),{faults:1,reads:0},
       "The very first Owner application read must fail without another silent GET")

@@ -3,7 +3,7 @@ import { writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { ManagedChrome } from '../helpers/chrome-cdp'
 import {
-  BrowserEvalError,
+  classifyCdpExceptionDetails,
   computeTotp,
   Deadline,
   TerminalTestError,
@@ -85,7 +85,7 @@ export class B19Chrome {
   private async evalForWait(expr: string, timeoutOrDeadline: number | Deadline, signal?: AbortSignal): Promise<any> {
     const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }, timeoutOrDeadline, signal)
     if (r.exceptionDetails) {
-      throw new BrowserEvalError(`${this.label} eval: ${r.exceptionDetails?.text}`)
+      throw classifyCdpExceptionDetails(r.exceptionDetails, `${this.label} wait`)
     }
     return r.result?.value
   }
