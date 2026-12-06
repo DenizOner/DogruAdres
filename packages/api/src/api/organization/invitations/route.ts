@@ -8,7 +8,7 @@ import { organizationActionAllowed } from "../../../modules/dogruadres-access/ro
 import { sendSmtpEmail } from "../../../modules/dogruadres-access/smtp-client"
 import { renderInvitationEmail } from "../../../modules/notification-smtp/invitation-email"
 import { verifiedEmailForActorContext } from "../../dogruadres/invitations/accept/route"
-import { access, csrf, enabled, sessionToken } from "../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 
 // #482 Aşama 2: Moved from /personal/invitations → /organization/invitations
 // Auth chain identical to the original; no security contract change.

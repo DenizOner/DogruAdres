@@ -1,10 +1,10 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
-import { access, csrf, csrfEnrollment, enabled, sessionToken, trustedOrigin, secureCookies, visitorRateAddress } from "../security"
+import { access, csrf, csrfEnrollment, enabled, sessionToken, trustedOrigin, secureCookies, visitorRateAddress } from "../../../infrastructure/http/security"
 import { csrfToken, digest, mfaRuntimeEnforced } from "../../../modules/dogruadres-access/identity-session"
 import { readNativeMfaSummary } from "../../../modules/dogruadres-access/native-mfa-summary"
 import { z } from "@medusajs/framework/zod"
-import { bindServerActor } from "../server-actor"
+import { bindServerActor } from "../../../infrastructure/http/server-actor"
 import { verifiedEmailForActorContext } from "../../dogruadres/invitations/accept/route"
 const credentials = z.object({email:z.string().email().max(254),password:z.string().min(1).max(1024)}).strict()
 

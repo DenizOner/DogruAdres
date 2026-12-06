@@ -1,4 +1,4 @@
-jest.mock("../../personal/security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   sessionToken: jest.fn(),
   enabled: jest.fn(() => true),
@@ -8,7 +8,7 @@ jest.mock("../../personal/security", () => ({
 import { GET, POST } from "../catalog-merges/route"
 import { POST as UNMERGE } from "../catalog-merges/[id]/unmerge/route"
 import { GET as CANONICAL_GET } from "../../organization/catalog/canonical/route"
-import { access, sessionToken, enabled, csrf } from "../../personal/security"
+import { access, sessionToken, enabled, csrf } from "../../../infrastructure/http/security"
 import { DOGRUADRES_CATALOG_MERGE_MODULE } from "../../../modules/dogruadres-catalog-merge"
 
 function makeRes() {

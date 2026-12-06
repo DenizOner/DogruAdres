@@ -1,5 +1,5 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import { access, enabled, sessionToken } from "../security"
+import { access, enabled, sessionToken } from "../../../infrastructure/http/security"
 export const AUTHENTICATE = false
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control","no-store")

@@ -1,6 +1,6 @@
 import { authenticate, defineMiddlewares } from "@medusajs/medusa"
 import { errorHandler, validateAndTransformBody } from "@medusajs/framework/http"
-import { nativeIngress } from "./personal/security"
+import { nativeIngress } from "../infrastructure/http/security"
 import {
   acceptInvitationBody,
   changeMembershipBody,
@@ -8,7 +8,7 @@ import {
   provisionOrganizationBody,
   createVehicleBody,
   updateVehicleBody,
-} from "./dogruadres/validators"
+} from "../infrastructure/http/validators"
 
 export default defineMiddlewares({
   errorHandler: (error,req,res,next) => {

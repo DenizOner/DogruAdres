@@ -1,9 +1,9 @@
 import { createServer } from "node:http"
 import { GET, POST } from "../mfa/route"
 import { GET as PersonalPageGET } from "../route"
-import { access, csrf, enabled, sessionToken } from "../security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 
-jest.mock("../security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),
 }))
 

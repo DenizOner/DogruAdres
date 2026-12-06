@@ -3,10 +3,10 @@
  * These are source tests, NOT native PG16, HTTPS/Chrome, or tenant acceptance.
  */
 import { GET } from "../return-requests/route"
-import { access, enabled, sessionToken } from "../../personal/security"
+import { access, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
 
-jest.mock("../../personal/security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),
 }))
 

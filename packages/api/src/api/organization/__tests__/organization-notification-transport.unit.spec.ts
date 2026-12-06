@@ -1,8 +1,8 @@
 import { GET, POST } from "../notifications/route"
-import { access, csrf, enabled, sessionToken } from "../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
 
-jest.mock("../../personal/security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),
 }))
 

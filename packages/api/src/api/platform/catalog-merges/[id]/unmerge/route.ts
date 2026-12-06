@@ -1,6 +1,6 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
-import { access, csrf, enabled, sessionToken } from "../../../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../../../../infrastructure/http/security"
 import { DOGRUADRES_CATALOG_MERGE_MODULE } from "../../../../../modules/dogruadres-catalog-merge"
 import type CatalogMergeModuleService from "../../../../../modules/dogruadres-catalog-merge/service"
 import { CatalogMergeInputError } from "../../../../../modules/dogruadres-catalog-merge/validation"

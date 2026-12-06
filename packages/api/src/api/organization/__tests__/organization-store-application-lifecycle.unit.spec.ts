@@ -1,8 +1,8 @@
 // #482 Aşama 3: organization/store-applications route — HTTP contract tests (key scenarios)
-import { access, csrf, enabled, sessionToken } from '../../personal/security'
+import { access, csrf, enabled, sessionToken } from '../../../infrastructure/http/security'
 import { GET, POST } from '../store-applications/route'
 
-jest.mock('../../personal/security', () => ({
+jest.mock('../../../infrastructure/http/security', () => ({
   access: jest.fn(),
   csrf: jest.fn(),
   enabled: jest.fn(),

@@ -92,10 +92,10 @@ jobs:
             echo "RUN FOCUSED GROUP: $1"
             case "$1" in
               session-policy)
-                bun test src/modules/dogruadres-access/__tests__/session-policy.unit.spec.ts src/api/dogruadres/__tests__/session-policy-contract.unit.spec.ts
+                bun test src/modules/dogruadres-access/__tests__/session-policy.unit.spec.ts src/infrastructure/http/__tests__/session-policy-contract.unit.spec.ts
                 ;;
               organization-authz)
-                bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/utils/__tests__/organization-authorization.unit.spec.ts
+                bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts
                 ;;
               smtp-privacy)
                 node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs

@@ -1,6 +1,6 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
-import { access, enabled, sessionToken } from "../../../personal/security"
+import { access, enabled, sessionToken } from "../../../../infrastructure/http/security"
 import { DOGRUADRES_QUOTE_MODULE } from "../../../../modules/dogruadres-quote"
 import type QuoteModuleService from "../../../../modules/dogruadres-quote/service"
 import type { QuoteAuthorizationAdapter } from "../../../../modules/dogruadres-quote/service"

@@ -1,10 +1,10 @@
 import { GET, POST } from "../../organization/launcher/route"
 import { scriptLaunchers } from "../console/scripts/launchers"
 import { runInNewContext } from "node:vm"
-import { access, csrf, enabled, sessionToken } from "../security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { CompanyLauncherConflict, CompanyLauncherInvalid, companyLauncherAvailable, companyLauncherProject, companyLauncherValidate } from "../../../modules/dogruadres-access/company-launcher"
 
-jest.mock("../security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),
 }))
 

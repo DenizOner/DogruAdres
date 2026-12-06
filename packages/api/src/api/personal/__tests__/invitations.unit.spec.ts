@@ -1,5 +1,5 @@
 import { GET, POST } from "../../organization/invitations/route"
-import { access, csrf, enabled, sessionToken } from "../security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { createInvitationWorkflow } from "../../../workflows/dogruadres-access/create-invitation"
 import { acceptInvitationWorkflow } from "../../../workflows/dogruadres-access/accept-invitation"
 import { revokeInvitationWorkflow } from "../../../workflows/dogruadres-access/revoke-invitation"
@@ -13,7 +13,7 @@ jest.mock("../../../modules/notification-smtp/invitation-email", () => ({
     html: "<p>Test invitation email</p>",
   }),
 }))
-jest.mock("../security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),
 }))
 jest.mock("../../../workflows/dogruadres-access/create-invitation", () => ({

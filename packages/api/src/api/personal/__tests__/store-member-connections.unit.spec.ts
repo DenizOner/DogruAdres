@@ -1,9 +1,9 @@
 ﻿import {POST} from "../../organization/store-member-connections/route"
 import {addSellerMemberWorkflow} from "@mercurjs/core/workflows"
 import {SellerRole} from "@mercurjs/types"
-import {access,csrf,enabled,sessionToken} from "../../personal/security"
+import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 
-jest.mock("../../personal/security",()=>({
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 jest.mock("@mercurjs/core/workflows",()=>({addSellerMemberWorkflow:jest.fn()}))

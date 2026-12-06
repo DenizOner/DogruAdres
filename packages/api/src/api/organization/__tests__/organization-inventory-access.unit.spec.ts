@@ -1,4 +1,4 @@
-jest.mock("../../personal/security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   sessionToken: jest.fn(),
   enabled: jest.fn(() => true),
@@ -10,7 +10,7 @@ import { MercurModules } from "@mercurjs/types"
 import { GET, POST } from "../inventory/route"
 import { POST as ADJUST } from "../inventory/[id]/adjust/route"
 import { POST as TRANSFER } from "../inventory/[id]/transfer-to-offer/route"
-import { access, sessionToken, enabled, csrf } from "../../personal/security"
+import { access, sessionToken, enabled, csrf } from "../../../infrastructure/http/security"
 import { DOGRUADRES_INVENTORY_MODULE } from "../../../modules/dogruadres-inventory"
 
 function makeRes() {

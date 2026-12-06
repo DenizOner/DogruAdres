@@ -1,11 +1,11 @@
 import { POST,enrollmentEnabled } from "../mfa/enroll/route"
-import { access,csrfEnrollment,enabled,sessionToken,secureCookies } from "../security"
-import { bindServerActor } from "../server-actor"
-jest.mock("../security",()=>({
+import { access,csrfEnrollment,enabled,sessionToken,secureCookies } from "../../../infrastructure/http/security"
+import { bindServerActor } from "../../../infrastructure/http/server-actor"
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrfEnrollment:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn(),
   secureCookies:jest.fn(()=>true),
 }))
-jest.mock("../server-actor",()=>({bindServerActor:jest.fn()}))
+jest.mock("../../../infrastructure/http/server-actor",()=>({bindServerActor:jest.fn()}))
 
 describe("server-only MFA enrollment (default-closed and purpose bound)",()=>{
   const token="S".repeat(43),ticket="T".repeat(43)

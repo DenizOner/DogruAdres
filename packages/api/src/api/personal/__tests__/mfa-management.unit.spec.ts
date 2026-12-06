@@ -1,9 +1,9 @@
 import {POST} from "../mfa/manage/route"
-import {access,csrf,sessionToken} from "../security"
+import {access,csrf,sessionToken} from "../../../infrastructure/http/security"
 import {mfaSettingsEnabled} from "../mfa/route"
 import {mfaRuntimeEnforced} from "../../../modules/dogruadres-access/identity-session"
 import {readNativeMfaSummary} from "../../../modules/dogruadres-access/native-mfa-summary"
-jest.mock("../security",()=>({access:jest.fn(),csrf:jest.fn(),sessionToken:jest.fn()}))
+jest.mock("../../../infrastructure/http/security",()=>({access:jest.fn(),csrf:jest.fn(),sessionToken:jest.fn()}))
 jest.mock("../mfa/route",()=>({mfaSettingsEnabled:jest.fn()}))
 jest.mock("../../../modules/dogruadres-access/identity-session",()=>({mfaRuntimeEnforced:jest.fn(),digest:(x:string)=>x}))
 jest.mock("../../../modules/dogruadres-access/native-mfa-summary",()=>({readNativeMfaSummary:jest.fn()}))

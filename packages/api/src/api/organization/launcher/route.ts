@@ -1,6 +1,6 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
-import { access, csrf, enabled, sessionToken } from "../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
 import { ALL_COMPANY_LAUNCHER_IDS, CompanyLauncherConflict, CompanyLauncherInvalid } from "../../../modules/dogruadres-access/company-launcher"
 

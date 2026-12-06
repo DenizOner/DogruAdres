@@ -1,9 +1,9 @@
 import { GET } from "../route"
-import { enabled } from "../security"
+import { enabled } from "../../../infrastructure/http/security"
 
 // Reuse the exact existing Jest security mock shape; no real auth is replaced in
 // the browser/PG16 acceptance path.
-jest.mock("../security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),
 }))
 

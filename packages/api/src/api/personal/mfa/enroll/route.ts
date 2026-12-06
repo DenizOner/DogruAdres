@@ -1,9 +1,9 @@
 import type { MedusaRequest,MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { z } from "@medusajs/framework/zod"
-import { access,csrfEnrollment,enabled,sessionToken,secureCookies } from "../../security"
+import { access,csrfEnrollment,enabled,sessionToken,secureCookies } from "../../../../infrastructure/http/security"
 import { mfaRuntimeEnforced } from "../../../../modules/dogruadres-access/identity-session"
-import { bindServerActor } from "../../server-actor"
+import { bindServerActor } from "../../../../infrastructure/http/server-actor"
 import { digest } from "../../../../modules/dogruadres-access/identity-session"
 import { readNativeMfaSummary, findResumablePendingTotpId } from "../../../../modules/dogruadres-access/native-mfa-summary"
 

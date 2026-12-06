@@ -2,8 +2,8 @@ import { loadEnv } from '@medusajs/framework/utils'
 import { withMercur } from '@mercurjs/core'
 import fs from 'fs'
 import path from 'path'
-import { resolveHttpSecrets } from './src/utils/production-secrets'
-import {ingressConfig} from './src/utils/ingress-config'
+import { resolveHttpSecrets } from './src/infrastructure/config/production-secrets'
+import {ingressConfig} from './src/infrastructure/config/ingress-config'
 
 loadEnv(process.env.NODE_ENV || 'development', process.cwd())
 
@@ -207,4 +207,5 @@ module.exports = withMercur({
       resolve: './src/modules/dogruadres-quote',
     },
   ],
-})
+})
+

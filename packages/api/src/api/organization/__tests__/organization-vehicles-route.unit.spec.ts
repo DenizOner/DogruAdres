@@ -18,7 +18,7 @@
  *  - 400 on PATCH with missing vehicleId
  *  - 400 on DELETE with missing vehicleId
  */
-jest.mock("../../personal/security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   sessionToken: jest.fn(),
   enabled: jest.fn(() => process.env.DOGRUADRES_IDENTITY_ENABLED === "true"),
@@ -26,7 +26,7 @@ jest.mock("../../personal/security", () => ({
 }))
 
 import { GET, POST, PATCH, DELETE } from "../vehicles/route"
-import { access, sessionToken, enabled, csrf } from "../../personal/security"
+import { access, sessionToken, enabled, csrf } from "../../../infrastructure/http/security"
 
 function makeRes() {
   const res: any = {

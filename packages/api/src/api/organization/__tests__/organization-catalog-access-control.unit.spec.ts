@@ -1,9 +1,9 @@
 // #482 Aşama 4 / #486: organization/catalog route — HTTP contract tests
 // Moved from /personal/catalog → /organization/catalog
-import { access, enabled, sessionToken } from '../../personal/security'
+import { access, enabled, sessionToken } from '../../../infrastructure/http/security'
 import { GET } from '../catalog/route'
 
-jest.mock('../../personal/security', () => ({
+jest.mock('../../../infrastructure/http/security', () => ({
   access: jest.fn(),
   enabled: jest.fn(),
   sessionToken: jest.fn(),

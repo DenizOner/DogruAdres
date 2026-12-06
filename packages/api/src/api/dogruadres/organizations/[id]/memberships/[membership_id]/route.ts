@@ -1,8 +1,8 @@
 import type { AuthenticatedMedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { MedusaError } from "@medusajs/framework/utils"
-import type { ChangeMembershipBody } from "../../../../validators"
+import type { ChangeMembershipBody } from "../../../../../../infrastructure/http/validators"
 import { changeMembershipWorkflow } from "../../../../../../workflows/dogruadres-access/change-membership"
-import { requireOrganizationAccess } from "../../../../authorization"
+import { requireOrganizationAccess } from "../../../../../../infrastructure/http/authorization"
 
 export const POST = async (req: AuthenticatedMedusaRequest<ChangeMembershipBody>, res: MedusaResponse) => {
   const access = await requireOrganizationAccess(req, req.params.id, "membership.manage")

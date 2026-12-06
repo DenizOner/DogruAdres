@@ -1,7 +1,7 @@
-import { access, enabled, sessionToken } from "../security"
+import { access, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { GET } from "../../organization/stores/route"
 
-jest.mock("../security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   enabled: jest.fn(),
   sessionToken: jest.fn(),

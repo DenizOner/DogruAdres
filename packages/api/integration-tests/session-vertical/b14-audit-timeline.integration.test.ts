@@ -1,8 +1,8 @@
 import { Client } from '@medusajs/framework/pg';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { validateAuditIndexEnvelope, projectFoundationAuditEvent, matchesAuditIndexProjection } from '../../src/modules/dogruadres-audit-index/envelope';
-import { cursorKey, pagination, encodeCursor, decodeCursor, timelinePage, TimelineError } from '../../src/api/dogruadres/audit-timeline';
-import { requireOrganizationAccess } from '../../src/api/dogruadres/authorization';
+import { cursorKey, pagination, encodeCursor, decodeCursor, timelinePage, TimelineError } from '../../src/infrastructure/http/audit-timeline';
+import { requireOrganizationAccess } from '../../src/infrastructure/http/authorization';
 import {
   claimAuditDelivery,
   loadClaimedAuditEvent,

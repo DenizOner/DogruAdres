@@ -1,8 +1,8 @@
 import {GET} from "../route"
-import {enabled} from "../security"
+import {enabled} from "../../../infrastructure/http/security"
 import {trustedInlineScripts} from "./trusted-inline-scripts"
 
-jest.mock("../security",()=>({enabled:jest.fn(()=>true)}))
+jest.mock("../../../infrastructure/http/security",()=>({enabled:jest.fn(()=>true)}))
 
 describe("B22 shipped Staff name-transfer Unicode decision guard",()=>{
   it("counts real Unicode letters and numbers after HTML template rendering",async()=>{

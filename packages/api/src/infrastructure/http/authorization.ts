@@ -3,11 +3,11 @@ import { MedusaError } from "@medusajs/framework/utils"
 import {
   authorizeOrganizationAccess,
   type OrganizationAuthorizationResolver,
-} from "../../utils/organization-authorization"
+} from "./organization-authorization"
 import type DogruAdresAccessModuleService from "../../modules/dogruadres-access/service"
 import { DOGRUADRES_ACCESS_MODULE } from "../../modules/dogruadres-access/constants"
 import { organizationActionAllowed } from "../../modules/dogruadres-access/role-action-policy"
-import { enabled, sessionToken } from "../personal/security"
+import { enabled, sessionToken } from "./security"
 
 export type DogruAdresOrganizationAction =
   | "organization.read"

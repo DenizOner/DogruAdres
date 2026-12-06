@@ -1,9 +1,9 @@
 // #482 Aşama 3: organization/stores route — HTTP contract tests
 // Moved from /personal/organization-stores → /organization/stores
-import { access, enabled, sessionToken } from '../../personal/security'
+import { access, enabled, sessionToken } from '../../../infrastructure/http/security'
 import { GET } from '../stores/route'
 
-jest.mock('../../personal/security', () => ({
+jest.mock('../../../infrastructure/http/security', () => ({
   access: jest.fn(),
   enabled: jest.fn(),
   sessionToken: jest.fn(),

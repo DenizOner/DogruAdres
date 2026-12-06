@@ -1,5 +1,5 @@
-import {signVisitorRateSource,verifyVisitorRateSource,VISITOR_RATE_HEADER} from "../visitor-rate-source"
-import {visitorRateAddress} from "../../api/personal/security"
+import {signVisitorRateSource,verifyVisitorRateSource,VISITOR_RATE_HEADER} from "../../http/visitor-rate-source"
+import {visitorRateAddress} from "../../http/security"
 import {ingressConfig} from '../ingress-config'
 describe('portable trusted ingress configuration',()=>{
   const dev={DOGRUADRES_PUBLIC_ORIGIN:'http://127.0.0.1:19991',DOGRUADRES_PRIVATE_API:'http://127.0.0.1:19990'}

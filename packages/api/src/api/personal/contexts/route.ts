@@ -1,7 +1,7 @@
 import type {MedusaRequest,MedusaResponse} from '@medusajs/framework/http'
 import type {IAuthModuleService} from '@medusajs/framework/types'
-import {access,enabled,sessionToken} from '../security'
-import {ingressConfig} from '../../../utils/ingress-config'
+import {access,enabled,sessionToken} from '../../../infrastructure/http/security'
+import {ingressConfig} from '../../../infrastructure/config/ingress-config'
 export const AUTHENTICATE=false
 export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
   res.setHeader('Cache-Control','no-store')

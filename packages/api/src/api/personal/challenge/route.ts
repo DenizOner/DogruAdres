@@ -1,10 +1,10 @@
 import type { MedusaRequest,MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { timingSafeEqual } from "node:crypto"
-import { access,enabled,sessionToken,trustedOrigin,secureCookies } from "../security"
+import { access,enabled,sessionToken,trustedOrigin,secureCookies } from "../../../infrastructure/http/security"
 import { csrfToken } from "../../../modules/dogruadres-access/identity-session"
 import { z } from "@medusajs/framework/zod"
-import { bindServerActor } from "../server-actor"
+import { bindServerActor } from "../../../infrastructure/http/server-actor"
 // "recovery_code" is a native Medusa 2.21.2 single-use challenge method,
 // NOT a DoğruAdres OTP or an alternative unauthenticated login endpoint.
 const input=z.union([

@@ -1,6 +1,6 @@
 import { nativeIngress, trustedOrigin } from "../security"
-import middlewareConfig from "../../middlewares"
-import { GET as organizationsGet } from "../organizations/route"
+import middlewareConfig from "../../../api/middlewares"
+import { GET as organizationsGet } from "../../../api/personal/organizations/route"
 const routeContracts = require("../../../../integration-tests/session-vertical/public-route-contract.js")
 describe("personal ingress (unit contract only)",()=>{
   beforeEach(()=>{process.env.DOGRUADRES_IDENTITY_ENABLED="true";process.env.DOGRUADRES_PUBLIC_ORIGIN="https://example.invalid"})

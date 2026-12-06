@@ -2,10 +2,10 @@ import { GET, POST } from "../../platform/route"
 // Exercise the launcher route schema in the existing Foundation selection.
 import "./platform-launcher.unit.spec"
 import "./name-transfer-client.unit.spec"
-import { access, csrf, enabled, sessionToken } from "../security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { ContainerRegistrationKeys, MedusaError } from "@medusajs/framework/utils"
 
-jest.mock("../security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   csrf: jest.fn(),
   enabled: jest.fn(),

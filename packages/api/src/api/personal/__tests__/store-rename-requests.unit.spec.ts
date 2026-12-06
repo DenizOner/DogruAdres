@@ -1,7 +1,7 @@
 ﻿import { GET, POST } from "../../organization/store-rename-requests/route"
-import { access, csrf, enabled, sessionToken } from "../../personal/security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 
-jest.mock("../../personal/security",()=>({
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 

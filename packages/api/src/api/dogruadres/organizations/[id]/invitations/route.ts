@@ -1,8 +1,8 @@
 import type { AuthenticatedMedusaRequest, MedusaResponse } from "@medusajs/framework/http"
-import type { CreateInvitationBody } from "../../../validators"
+import type { CreateInvitationBody } from "../../../../../infrastructure/http/validators"
 import { deriveInvitationToken } from "../../../../../modules/dogruadres-access/security"
 import { createInvitationWorkflow } from "../../../../../workflows/dogruadres-access/create-invitation"
-import { requireOrganizationAccess } from "../../../authorization"
+import { requireOrganizationAccess } from "../../../../../infrastructure/http/authorization"
 
 export const POST = async (req: AuthenticatedMedusaRequest<CreateInvitationBody>, res: MedusaResponse) => {
   const access = await requireOrganizationAccess(req, req.params.id, "invitation.manage")

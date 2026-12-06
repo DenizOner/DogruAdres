@@ -1,7 +1,7 @@
 import {GET,POST} from "../../organization/buyer-context/route"
-import {access,csrf,enabled,sessionToken} from "../security"
+import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
-jest.mock("../security",()=>({
+jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 describe("B22 selected buyer Organization is not Customer checkout authority",()=>{

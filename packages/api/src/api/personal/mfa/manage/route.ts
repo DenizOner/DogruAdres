@@ -1,7 +1,7 @@
 import type {MedusaRequest,MedusaResponse} from "@medusajs/framework/http"
 import type {IAuthModuleService} from "@medusajs/framework/types"
 import {z} from "@medusajs/framework/zod"
-import {access,csrf,sessionToken} from "../../security"
+import {access,csrf,sessionToken} from "../../../../infrastructure/http/security"
 import {mfaSettingsEnabled} from "../route"
 import {mfaRuntimeEnforced} from "../../../../modules/dogruadres-access/identity-session"
 import {digest} from "../../../../modules/dogruadres-access/identity-session"

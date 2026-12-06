@@ -88,8 +88,8 @@ From packages/api after loading the private task environment:
 ```powershell
 bun run tsc --noEmit --pretty false
 $env:TEST_TYPE='unit'
-bun run jest --runInBand --forceExit --runTestsByPath src/modules/dogruadres-access/__tests__/identity-session.unit.spec.ts src/api/personal/__tests__/ingress.unit.spec.ts src/modules/dogruadres-access/__tests__/session-policy.unit.spec.ts src/api/dogruadres/__tests__/session-policy-contract.unit.spec.ts src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/utils/__tests__/organization-authorization.unit.spec.ts
-bun run jest --runInBand --forceExit --testMatch '**/production-secrets.unit.test.ts' --runTestsByPath src/utils/__tests__/production-secrets.unit.test.ts
+bun run jest --runInBand --forceExit --runTestsByPath src/modules/dogruadres-access/__tests__/identity-session.unit.spec.ts src/infrastructure/http/__tests__/ingress.unit.spec.ts src/modules/dogruadres-access/__tests__/session-policy.unit.spec.ts src/infrastructure/http/__tests__/session-policy-contract.unit.spec.ts src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts
+bun run jest --runInBand --forceExit --testMatch '**/production-secrets.unit.test.ts' --runTestsByPath src/infrastructure/config/__tests__/production-secrets.unit.test.ts
 bun run dev -- --host 127.0.0.1 --port 19100
 # In another controlled process, only after actual readiness:
 $env:M0_TEST_ORIGIN='http://127.0.0.1:19100'
@@ -246,9 +246,9 @@ bun run medusa exec ./integration-tests/session-vertical/unbound-fixture.ts
 bun run medusa exec ./integration-tests/session-vertical/recovery-fixture.ts
 bun run dev -- --host 127.0.0.1 --port 19100
 node scripts/personal-frontdoor.mjs
-bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/utils/__tests__/organization-authorization.unit.spec.ts src/utils/__tests__/production-secrets.unit.test.ts src/modules/dogruadres-access/__tests__/session-policy.unit.spec.ts src/api/dogruadres/__tests__/session-policy-contract.unit.spec.ts
+bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/infrastructure/config/__tests__/production-secrets.unit.test.ts src/modules/dogruadres-access/__tests__/session-policy.unit.spec.ts src/infrastructure/http/__tests__/session-policy-contract.unit.spec.ts
 # TEST_TYPE=unit for this Jest command:
-bun run jest --runInBand --forceExit --runTestsByPath src/modules/dogruadres-access/__tests__/identity-session.unit.spec.ts src/modules/dogruadres-access/__tests__/actor-delegation.unit.spec.ts src/api/personal/__tests__/ingress.unit.spec.ts
+bun run jest --runInBand --forceExit --runTestsByPath src/modules/dogruadres-access/__tests__/identity-session.unit.spec.ts src/modules/dogruadres-access/__tests__/actor-delegation.unit.spec.ts src/infrastructure/http/__tests__/ingress.unit.spec.ts
 node --test integration-tests/session-vertical/frontdoor.unit.test.mjs
 bun run tsc --noEmit --pretty false
 bun run build
@@ -348,8 +348,8 @@ Actual final commands (packages/api; task-only secrets supplied privately):
   src/modules/dogruadres-access/__tests__/identity-session.unit.spec.ts
   src/modules/dogruadres-access/__tests__/actor-delegation.unit.spec.ts
   src/modules/dogruadres-access/__tests__/account-linking.unit.spec.ts
-  src/utils/__tests__/ingress-config.unit.spec.ts
-  src/api/personal/__tests__/ingress.unit.spec.ts: 78/78, 5 suites, exit0.
+  src/infrastructure/config/__tests__/ingress-config.unit.spec.ts
+  src/infrastructure/http/__tests__/ingress.unit.spec.ts: 78/78, 5 suites, exit0.
 - bun test: security.unit, organization-authorization.unit,
   production-secrets.unit.test, session-policy.unit, session-policy-contract.unit:
   124/124 in 5 files (including 6 production-secret tests), exit0.

@@ -2,7 +2,7 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { z } from "@medusajs/framework/zod"
 import { createCustomerAccountWorkflow } from "@medusajs/medusa/core-flows"
-import { access, enabled, trustedOrigin, visitorRateAddress } from "../security"
+import { access, enabled, trustedOrigin, visitorRateAddress } from "../../../infrastructure/http/security"
 import { digest } from "../../../modules/dogruadres-access/identity-session"
 import { isStrongPassword } from "./password-policy"
 

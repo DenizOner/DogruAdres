@@ -2,7 +2,7 @@ import type {MedusaRequest,MedusaResponse} from "@medusajs/framework/http"
 import {z} from "@medusajs/framework/zod"
 import type {Context} from "@medusajs/framework/types"
 import {approveSellerWorkflow,terminateSellerWorkflow,unsuspendSellerWorkflow} from "@mercurjs/core/workflows"
-import {access,csrf,enabled,sessionToken} from "../../personal/security"
+import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
 
 export const AUTHENTICATE=false

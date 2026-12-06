@@ -1,7 +1,7 @@
 import type { AuthenticatedMedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { MedusaError } from "@medusajs/framework/utils"
 import { revokeInvitationWorkflow } from "../../../../../../workflows/dogruadres-access/revoke-invitation"
-import { requireOrganizationAccess } from "../../../../authorization"
+import { requireOrganizationAccess } from "../../../../../../infrastructure/http/authorization"
 
 export const DELETE = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) => {
   const access = await requireOrganizationAccess(req, req.params.id, "invitation.manage")

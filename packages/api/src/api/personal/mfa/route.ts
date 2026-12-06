@@ -1,7 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { z } from "@medusajs/framework/zod"
-import { access, csrf, enabled, sessionToken } from "../security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { MfaConcurrentUpdateError, MfaOutboxFailure } from "../../../modules/dogruadres-access/mfa-persistence"
 import { resolveMfaPolicy } from "../../../modules/dogruadres-access/mfa-policy"
 import { readNativeMfaSummary } from "../../../modules/dogruadres-access/native-mfa-summary"

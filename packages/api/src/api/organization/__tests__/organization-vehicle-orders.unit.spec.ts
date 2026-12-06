@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
-jest.mock("../../personal/security", () => ({
+jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
   csrf: jest.fn(),
   enabled: jest.fn(() => true),
   sessionToken: jest.fn(() => "test-token"),
 }))
 
-import { access, csrf, enabled } from "../../personal/security"
+import { access, csrf, enabled } from "../../../infrastructure/http/security"
 import { GET, POST, DELETE } from "../vehicles/orders/route"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
@@ -53,7 +53,7 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
       "utf8"
     )
     const security = readFileSync(
-      resolve(__dirname, "../../personal/security.ts"),
+      resolve(__dirname, "../../../infrastructure/http/security.ts"),
       "utf8"
     )
     expect(frontdoor).toContain("'/organization/vehicles/orders':['GET','POST','DELETE']")

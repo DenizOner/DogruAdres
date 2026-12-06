@@ -1,7 +1,7 @@
 import {GET} from "../route"
 import {GET as orgGET} from "../../organization/route"
 import {GET as platformGET} from "../../platform/route"
-import {enabled} from "../security"
+import {enabled} from "../../../infrastructure/http/security"
 import {trustedInlineScripts} from "./trusted-inline-scripts"
 import {createContext,runInContext} from "node:vm"
 import {readFileSync} from "node:fs"
@@ -11,7 +11,7 @@ import {renderPersonalConsole,renderOrganizationConsole,renderPlatformConsole} f
 import {personalConsoleHtml,organizationConsoleHtml,platformConsoleHtml} from "../console/html"
 // This fixture is exercised via the existing Foundation Jest entry point.
 import "./platform-closing-mail-stale.unit.spec"
-jest.mock("../security",()=>({access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(()=>true),sessionToken:jest.fn()}))
+jest.mock("../../../infrastructure/http/security",()=>({access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(()=>true),sessionToken:jest.fn()}))
 describe('MFA settings shell contract (not browser acceptance)',()=>{
  it('renders accessible controls, masks TOTP and keeps secrets out of storage',async()=>{
    const res:any={setHeader:jest.fn(),type:jest.fn().mockReturnThis(),send:jest.fn()};(enabled as jest.Mock).mockReturnValue(true)
