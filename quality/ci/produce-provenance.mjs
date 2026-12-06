@@ -1,8 +1,8 @@
 /**
  * Producer-side provenance generator (PRODUCER-PROVENANCE-v2).
  * Reads real tee'd test execution logs, verifies that every expected test
- * actually emitted its real PASS markers, computes SHA-256 content hashes for
- * all evidence files, and writes provenance.json. Never fabricates PASS markers.
+ * actually emitted its exact line-start PASS markers, computes SHA-256 content
+ * hashes for all evidence files, and writes provenance.json.
  */
 import { createHash } from "node:crypto"
 import fs from "node:fs"
@@ -10,21 +10,27 @@ import path from "node:path"
 
 export const PRODUCER_DEFINITIONS = {
   "b22-browser-core": {
+    artifactName: "b22-core-provenance",
     tests: [
       {
         id: "foundation-medusa-cli:b22",
         logFile: "b22-core.log",
         markers: [
-          "PASS Medusa 2.21.2 CLI db:migrate:",
-          "PASS B22 test fixture:",
-          "PASS B06 disposable native activation",
-          "PASS B22 Chrome: Organization notification settings",
-          "PASS B22 real audit relay:",
+          "PASS Medusa 2.21.2 CLI db:migrate: Foundation discovered and ledger recorded on disposable PG16",
+          "PASS B22 test fixture: two native primary identities prepared for existing signed R1 preflight",
+          "PASS B06 disposable native activation via existing R1 CAS/readback; TEST_FIXTURE NOT_AUTHORITY",
+          "PASS B22 Chrome: M0 canonical Person private mobile GET",
+          "PASS B22 native Mercur product workflow: draft persisted",
+          "PASS B22 Chrome: Organization notification settings real keyboard activation",
+          "PASS B22 Chrome/HTTPS/PG16: verified Owner initial Store applications GET simulated 503",
+          "PASS B22 Chrome: Owner Store draft saved, edited, reloaded",
+          "PASS B22 real audit relay: Owner 30-day closing/withdrawal delivered to Index",
         ],
       },
     ],
   },
   "b22-browser-admin-vehicle-verify": {
+    artifactName: "b22-admin-vehicle-provenance",
     tests: [
       {
         id: "vehicle-browser-axe",
@@ -52,6 +58,25 @@ export const PRODUCER_DEFINITIONS = {
       },
     ],
   },
+}
+
+export function findLineStartMarkers(content, requiredMarkers) {
+  const lines = String(content).split(/\r?\n/)
+  const matched = []
+  const missing = []
+  const evidence = {}
+
+  for (const marker of requiredMarkers) {
+    const idx = lines.findIndex((line) => line.trimStart().startsWith(marker))
+    if (idx >= 0) {
+      matched.push(marker)
+      evidence[marker] = { lineNumber: idx + 1, line: lines[idx].trim().slice(0, 200) }
+    } else {
+      missing.push(marker)
+    }
+  }
+
+  return { matched, missing, evidence }
 }
 
 function sha256File(filePath) {
@@ -83,6 +108,7 @@ export function buildProducerProvenance({
   const executedTests = []
   const actualResults = {}
   const markers = []
+  const markerEvidence = {}
   const evidenceFiles = []
   const fileHashes = {}
 
@@ -96,11 +122,15 @@ export function buildProducerProvenance({
       throw new Error(`Empty execution log '${spec.logFile}' for test '${spec.id}'`)
     }
     const content = fs.readFileSync(logPath, "utf8")
-    for (const marker of spec.markers) {
-      if (!content.includes(marker)) {
-        throw new Error(`Test '${spec.id}' log '${spec.logFile}' missing required real marker: ${marker}`)
-      }
+    const parsed = findLineStartMarkers(content, spec.markers)
+    if (parsed.missing.length > 0) {
+      throw new Error(
+        `Test '${spec.id}' log '${spec.logFile}' missing required line-start marker(s): ${parsed.missing.join(", ")}`
+      )
+    }
+    for (const marker of parsed.matched) {
       markers.push(marker)
+      markerEvidence[marker] = { file: spec.logFile, ...parsed.evidence[marker] }
     }
     executedTests.push(spec.id)
     actualResults[spec.id] = "PASS"
@@ -111,6 +141,7 @@ export function buildProducerProvenance({
   return {
     schema: "PRODUCER-PROVENANCE-v2",
     jobId,
+    artifactName: def.artifactName,
     workflowName,
     gitHeadSha,
     prHeadSha,
@@ -122,6 +153,7 @@ export function buildProducerProvenance({
     executedTests,
     actualResults,
     markers,
+    markerEvidence,
     evidenceFiles,
     fileHashes,
     generatedAt: new Date().toISOString(),
@@ -144,7 +176,7 @@ function main() {
   })
   const outPath = path.join(artifactDir, "provenance.json")
   fs.writeFileSync(outPath, JSON.stringify(payload, null, 2))
-  console.log(`PASS produce-provenance [${jobId}]: verified ${payload.executedTests.length} test(s), ${payload.markers.length} marker(s), ${payload.evidenceFiles.length} hashed file(s)`)
+  console.log(`PASS produce-provenance [${jobId}]: verified ${payload.executedTests.length} test(s), ${payload.markers.length} line-start marker(s), ${payload.evidenceFiles.length} hashed file(s)`)
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("produce-provenance.mjs")) {

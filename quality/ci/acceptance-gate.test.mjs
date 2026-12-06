@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { evaluateAcceptanceGate, REQUIRED_READY_JOBS } from "./acceptance-gate.mjs"
+import { evaluateAcceptanceGate, loadArtifactDirectoryState, REQUIRED_READY_JOBS } from "./acceptance-gate.mjs"
 import { buildProducerProvenance, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
 
 function allSuccessJobs() {
@@ -101,7 +101,7 @@ test("produce-provenance: parses real logs, computes SHA-256 hashes, and fails c
           runAttempt: 1,
           artifactDir: dir,
         }),
-      /missing required real marker/
+      /missing required line-start marker/
     )
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -296,4 +296,79 @@ test("acceptance-gate: allows legitimate draft and docs-only skips only when sta
     jobs: { static: "failure", build: "skipped" },
   })
   assert.equal(docsFailStatic.passed, false)
+})
+
+test("acceptance-gate: independently re-verifies real log markers on disk and rejects wrong-artifact or tampered logs", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-disk-"))
+  try {
+    const coreDir = path.join(dir, "b22-core-provenance")
+    const verifyDir = path.join(dir, "b22-admin-vehicle-provenance")
+    const smtpDir = path.join(dir, "b22-admin-smtp-chrome-http-pg16")
+    fs.mkdirSync(coreDir, { recursive: true })
+    fs.mkdirSync(verifyDir, { recursive: true })
+    fs.mkdirSync(smtpDir, { recursive: true })
+
+    fs.writeFileSync(path.join(smtpDir, "evidence.log"), "smtp-ok\n")
+    fs.writeFileSync(
+      path.join(coreDir, "b22-core.log"),
+      PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
+    )
+    for (const spec of PRODUCER_DEFINITIONS["b22-browser-admin-vehicle-verify"].tests) {
+      fs.writeFileSync(path.join(verifyDir, spec.logFile), spec.markers.join("\n") + "\n")
+    }
+
+    const common = {
+      workflowName: "Identity Organization Foundation",
+      gitHeadSha: "merge1234",
+      prHeadSha: "prhead1234",
+      baseSha: "base1234",
+      mergeRef: "refs/pull/718/merge",
+      runId: "999999",
+      runAttempt: 1,
+    }
+    const coreManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-core", artifactDir: coreDir })
+    const verifyManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-admin-vehicle-verify", artifactDir: verifyDir })
+    fs.writeFileSync(path.join(coreDir, "provenance.json"), JSON.stringify(coreManifest, null, 2))
+    fs.writeFileSync(path.join(verifyDir, "provenance.json"), JSON.stringify(verifyManifest, null, 2))
+
+    const loaded = loadArtifactDirectoryState(dir)
+    const ok = evaluateAcceptanceGate({
+      eventName: "pull_request",
+      isDraft: false,
+      docsOnly: false,
+      expectedHeadSha: "merge1234",
+      actualHeadSha: "merge1234",
+      prHeadSha: "prhead1234",
+      baseSha: "base1234",
+      mergeRef: "refs/pull/718/merge",
+      runId: "999999",
+      runAttempt: 1,
+      jobs: allSuccessJobs(),
+      requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+      ...loaded,
+    })
+    assert.equal(ok.passed, true, ok.errors.join("; "))
+
+    // Tamper log on disk with substring-only marker (not line-start) while keeping manifest untouched -> fails closed
+    fs.writeFileSync(path.join(coreDir, "b22-core.log"), "echo \"PASS Medusa 2.21.2 CLI db:migrate:\"\n")
+    const tampered = loadArtifactDirectoryState(dir)
+    const bad = evaluateAcceptanceGate({
+      eventName: "pull_request",
+      isDraft: false,
+      docsOnly: false,
+      expectedHeadSha: "merge1234",
+      actualHeadSha: "merge1234",
+      prHeadSha: "prhead1234",
+      baseSha: "base1234",
+      mergeRef: "refs/pull/718/merge",
+      runId: "999999",
+      runAttempt: 1,
+      jobs: allSuccessJobs(),
+      requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+      ...tampered,
+    })
+    assert.equal(bad.passed, false)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })
