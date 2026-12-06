@@ -1,5 +1,5 @@
 import { access, enabled, sessionToken } from "../../../infrastructure/http/security"
-import { GET } from "../../organization/stores/route"
+import { GET } from "../stores/route"
 
 jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),

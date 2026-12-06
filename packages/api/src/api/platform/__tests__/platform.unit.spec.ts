@@ -1,4 +1,4 @@
-import { GET, POST } from "../../platform/route"
+import { GET, POST } from "../route"
 // Exercise the launcher route schema in the existing Foundation selection.
 import "./platform-launcher.unit.spec"
 import "../../../workspaces/platform/__tests__/name-transfer-client.unit.spec"

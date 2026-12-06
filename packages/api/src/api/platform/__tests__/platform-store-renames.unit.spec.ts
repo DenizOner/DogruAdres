@@ -1,4 +1,4 @@
-import {GET,POST} from "../../platform/store-renames/route"
+import {GET,POST} from "../store-renames/route"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {updateSellersWorkflow} from "@mercurjs/core/workflows"
 

@@ -10,7 +10,7 @@ import {transpileModule,ModuleKind,ScriptTarget} from "typescript"
 import {renderPersonalConsole,renderOrganizationConsole,renderPlatformConsole} from "../composition/console-view"
 import {personalConsoleHtml,organizationConsoleHtml,platformConsoleHtml} from "../composition/html"
 // This fixture is exercised via the existing Foundation Jest entry point.
-import "../../../api/personal/__tests__/platform-closing-mail-stale.unit.spec"
+import "../../../api/platform/__tests__/platform-closing-mail-stale.unit.spec"
 jest.mock("../../../infrastructure/http/security",()=>({access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(()=>true),sessionToken:jest.fn()}))
 describe('MFA settings shell contract (not browser acceptance)',()=>{
  it('renders accessible controls, masks TOTP and keeps secrets out of storage',async()=>{

@@ -1,4 +1,4 @@
-import { GET } from "../../platform/route"
+import { GET } from "../route"
 import { enabled } from "../../../infrastructure/http/security"
 import { trustedInlineScripts } from "../../../workspaces/shared/__tests__/trusted-inline-scripts"
 

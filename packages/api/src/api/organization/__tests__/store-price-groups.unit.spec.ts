@@ -1,4 +1,4 @@
-﻿import {GET,POST} from "../../organization/store-price-groups/route"
+﻿import {GET,POST} from "../store-price-groups/route"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {ContainerRegistrationKeys} from "@medusajs/framework/utils"
 

@@ -1,4 +1,4 @@
-﻿import {GET,POST} from "../../organization/store-owner-closing/route"
+﻿import {GET,POST} from "../store-owner-closing/route"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 
 jest.mock("../../../infrastructure/http/security",()=>({
