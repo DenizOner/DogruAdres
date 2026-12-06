@@ -434,6 +434,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       closeVehicleDetail();
       el('company-vehicles-status').textContent='Araç arşivlendi.';
       await loadCompanyVehicles(targetOrg,organizationRequest,vehicleOrgRole);
+      if(typeof refreshQuoteTargets==='function')void refreshQuoteTargets(targetOrg,organizationRequest);
     }catch(e){
       if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||currentOrg!==targetOrg||submitSeq!==vehicleSubmitSeq)return;
       el('company-vehicles-status').textContent=e&&e.httpStatus===403?'Arşivleme yetkisi yalnızca Owner/Admin içindir.':'Araç arşivlenemedi.';
@@ -481,6 +482,7 @@ export const scriptVehicles: string = `  let vehicleRequest=0,vehicleFormSeq=0,v
       closeVehicleForm();
       el('company-vehicles-status').textContent=isEdit?'Araç güncellendi.':'Araç eklendi.';
       await loadCompanyVehicles(targetOrg,organizationRequest,vehicleOrgRole);
+      if(typeof refreshQuoteTargets==='function')void refreshQuoteTargets(targetOrg,organizationRequest);
     }catch(e){
       if(epoch!==(typeof viewEpoch!=='undefined'?viewEpoch:0)||currentOrg!==targetOrg||formSeq!==vehicleFormSeq)return;
       errEl.textContent=e&&e.httpStatus===409?'Bu plaka veya şasi no bu kuruluşta zaten kayıtlı.':(e&&e.message)||'Araç kaydedilemedi.';
