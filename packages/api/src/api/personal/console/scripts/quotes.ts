@@ -209,6 +209,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     if(f.elements.title&&typeof f.elements.title.focus==='function')f.elements.title.focus();
   }
   function openSendQuoteForm(q){
+    if(quoteSubmitting)return;
     ++quoteSubmitSeq;
     sendingQuoteObj=q;
     const f=el('company-quote-send-form');if(!f)return;
@@ -669,7 +670,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
   }
   if(el('company-quote-send-new-contact-panel')){
     el('company-quote-send-new-contact-panel').onkeydown=e=>{
-      if(e.key==='Enter'){
+      if(e.key==='Enter'&&e.target&&e.target.tagName!=='BUTTON'){
         e.preventDefault();
         const saveBtn=el('company-quote-send-new-contact-save');
         if(saveBtn&&typeof saveBtn.click==='function')saveBtn.click();
