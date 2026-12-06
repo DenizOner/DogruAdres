@@ -12,8 +12,10 @@ import {
   findChromeBinary,
   getFreePort,
   killProcessTree,
+  removeDirWithRetry,
 } from "../helpers/chrome-cdp"
 import {
+  BrowserEvalError,
   until,
   sleep as pause,
   FailureCategory,
@@ -160,21 +162,25 @@ export async function verifyNativeBrowser({
     // Wait for CDP readiness.
     await until(async () => {
       if (chrome!.exitCode !== null || chrome!.signalCode !== null) {
-        throw Error(`Chrome exited prematurely (code ${chrome!.exitCode ?? "none"}, signal ${chrome!.signalCode ?? "none"})`)
+        throw new TerminalTestError(
+          `Chrome exited prematurely (code ${chrome!.exitCode ?? "none"}, signal ${chrome!.signalCode ?? "none"})`,
+          FailureCategory.BROWSER_PROCESS_EXITED,
+        )
       }
       const res = await fetch(`http://127.0.0.1:${cdpPort}/json/version`, { signal: AbortSignal.timeout(2000) })
       return res.ok
     }, 15000, "Chrome CDP loopback readiness")
 
-    const tabs = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()
+    const tabs = await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`, { signal: AbortSignal.timeout(3000) })).json()
     const pageTab = tabs.find((t: any) => t.type === "page") ||
-      (await (await fetch(`http://127.0.0.1:${cdpPort}/json/new`, { method: "PUT" })).json())
+      (await (await fetch(`http://127.0.0.1:${cdpPort}/json/new`, { method: "PUT", signal: AbortSignal.timeout(3000) })).json())
     assert.ok(pageTab?.webSocketDebuggerUrl, "Missing Chrome page WebSocket debugger URL")
 
     ws = new WebSocket(pageTab.webSocketDebuggerUrl)
     await new Promise<void>((resolveWs, rejectWs) => {
-      ws!.onopen = () => resolveWs()
-      ws!.onerror = rejectWs
+      const openTimer = setTimeout(() => rejectWs(new TerminalTestError("CDP WebSocket open timeout", FailureCategory.CDP_CONNECTION_LOST)), 5000)
+      ws!.onopen = () => { clearTimeout(openTimer); resolveWs() }
+      ws!.onerror = (err) => { clearTimeout(openTimer); rejectWs(err) }
     })
 
     let rpcId = 1
@@ -545,9 +551,7 @@ export async function verifyNativeBrowser({
       try { ws.close() } catch {}
     }
     killProcess(chrome)
-    try {
-      rmSync(tempProfile, { recursive: true, force: true })
-    } catch {}
+    await removeDirWithRetry(tempProfile, 6000).catch(() => {})
     stopStorefront()
   }
 }

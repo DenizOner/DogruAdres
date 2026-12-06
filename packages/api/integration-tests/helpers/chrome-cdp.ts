@@ -350,7 +350,12 @@ export class ManagedChrome {
     }
   }
 
-  send(method: string, params: object = {}, timeoutOrDeadline: number | Deadline = 20000): Promise<any> {
+  send(
+    method: string,
+    params: object = {},
+    timeoutOrDeadline: number | Deadline = 20000,
+    signal?: AbortSignal,
+  ): Promise<any> {
     if (this.closed) {
       return Promise.reject(new TerminalTestError(`CDP closed before ${method}`, FailureCategory.CANCELLED))
     }
@@ -365,13 +370,37 @@ export class ManagedChrome {
       )
     }
 
+    const effectiveSignal = signal ?? (timeoutOrDeadline instanceof Deadline ? timeoutOrDeadline.signal : undefined)
+    if (effectiveSignal?.aborted) {
+      return Promise.reject(
+        new TerminalTestError(`CDP aborted before ${method}`, FailureCategory.CANCELLED),
+      )
+    }
+
     const timeoutMs =
       typeof timeoutOrDeadline === "number" ? timeoutOrDeadline : Math.max(1, Math.ceil(timeoutOrDeadline.remainingMs()))
 
     return new Promise((resolve, reject) => {
       const id = ++this.nextId
-      const timer = setTimeout(() => {
+      let settled = false
+      const cleanupAbort = () => {
+        if (effectiveSignal && onAbort) {
+          effectiveSignal.removeEventListener("abort", onAbort)
+        }
+      }
+      const onAbort = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
         this.pending.delete(id)
+        cleanupAbort()
+        reject(new TerminalTestError(`CDP cancelled ${method}`, FailureCategory.CANCELLED))
+      }
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        this.pending.delete(id)
+        cleanupAbort()
         reject(
           new TestTimeoutError(
             `CDP timeout ${method}`,
@@ -382,12 +411,32 @@ export class ManagedChrome {
         )
       }, timeoutMs)
 
-      this.pending.set(id, { resolve, reject, timer, method })
+      effectiveSignal?.addEventListener("abort", onAbort, { once: true })
+
+      this.pending.set(id, {
+        method,
+        timer,
+        resolve: (val) => {
+          if (settled) return
+          settled = true
+          cleanupAbort()
+          resolve(val)
+        },
+        reject: (err) => {
+          if (settled) return
+          settled = true
+          cleanupAbort()
+          reject(err)
+        },
+      })
       try {
         this.ws!.send(JSON.stringify({ id, method, params }))
       } catch (err) {
+        if (settled) return
+        settled = true
         clearTimeout(timer)
         this.pending.delete(id)
+        cleanupAbort()
         reject(
           new TerminalTestError(`CDP send failed for ${method}`, FailureCategory.CDP_CONNECTION_LOST, {
             cause: err,

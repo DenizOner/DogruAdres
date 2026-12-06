@@ -4208,23 +4208,91 @@ export default async function({container}:any){
     ),true,"B22 final checkout snapshot must allow the exact current legal Buyer scope")
 
     // A current grant and active membership do not revive a disabled or
-    // soft-deleted canonical Person. Exercise both guards against real PG16.
-    await q("update da_person set disabled_at=clock_timestamp() where id=$1",[B.person])
+    // soft-deleted canonical Person. Exercise both guards against real PG16
+    // using an isolated disposable Person with zero active browser sessions so
+    // background session polling (B06 observeAccess) for B.person never races.
+    const [disposableCustomer]=await customerService.createCustomers([{
+      email:"b22-disabled-check-"+rand+"@example.invalid"
+    }])
+    const disposableCart=await cartService.createCarts({
+      currency_code:"eur",customer_id:disposableCustomer.id
+    })
+    const disposablePerson="daprs_b22_dc_"+rand
+    const disposableMemb="daom_b22_dc_"+rand
+    const disposableGrantAudit="daaud_b22_dcg_"+rand
+    const disposableGrantOutbox="daaob_b22_dcg_"+rand
+    const disposableGrant="dabpg_b22_dc_"+rand
+    const disposableMap="daam_b22_dc_"+rand
+    const disposableBind="dabind_b22_dc_"+rand
+    const disposableAttrAudit="daaud_b22_dca_"+rand
+    const disposableAttrOutbox="daaob_b22_dca_"+rand
+    await q("insert into da_person(id) values ($1)",[disposablePerson])
+    await q("insert into da_person_security(person_id,epoch) values ($1,0) on conflict do nothing",[disposablePerson])
+    await q(
+      `insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner)
+       values ($1,$2,$3,'member','active',false)`,
+      [disposableMemb,organizations[0].id,disposablePerson]
+    )
+    await q(
+      `insert into da_audit_event(id,actor_person_id,actor_type,actor_id,action,module,resource,target_id,organization_id,new_values,occurred_at)
+       values ($1,$2,'user','usr_b22_dc','organization.buyer_permission_granted','dogruadres-access','buyer-permission',$3,$4,jsonb_build_object('grant_id',$5::text,'person_id',$6::text,'permission','buyer.purchase'),now())`,
+      [disposableGrantAudit,A.person,disposablePerson,organizations[0].id,disposableGrant,disposablePerson]
+    )
+    await q(
+      `insert into da_audit_outbox(id,source_audit_event_id,source_module,envelope_version,envelope,status,attempt_count,delivered_at)
+       values ($1,$2,'dogruadres-access',1,'{}'::jsonb,'delivered',1,now())`,
+      [disposableGrantOutbox,disposableGrantAudit]
+    )
+    await q(
+      `insert into da_organization_buyer_permission(id,organization_id,person_id,permission,issued_by_person_id,source_audit_event_id)
+       values ($1,$2,$3,'buyer.purchase',$4,$5)`,
+      [disposableGrant,organizations[0].id,disposablePerson,A.person,disposableGrantAudit]
+    )
+    await q(
+      `insert into da_actor_mapping(id,person_id,actor_type,actor_id,created_by_actor_type,created_by_actor_id)
+       values ($1,$2,'customer',$3,'system','b22_disabled_check')`,
+      [disposableMap,disposablePerson,disposableCustomer.id]
+    )
+    await q(
+      `insert into da_verified_actor_binding(id,person_id,auth_identity_id,actor_type,actor_id,verified_at,proof_reference,revoked_at)
+       values ($1,$2,$3,'customer',$4,now(),'b22-disabled-check',null)`,
+      [disposableBind,disposablePerson,"auth_b22_dc_"+rand,disposableCustomer.id]
+    )
+    await q(
+      `insert into da_audit_event(id,actor_person_id,actor_type,actor_id,action,module,resource,target_id,organization_id,new_values,occurred_at)
+       values ($1,$2,'customer',$3,'organization.buyer_cart_attributed','dogruadres-access','buyer-cart-attribution',$4,$5,jsonb_build_object('cart_id',$6::text,'customer_id',$7::text),now())`,
+      [disposableAttrAudit,disposablePerson,disposableCustomer.id,disposableCart.id,organizations[0].id,disposableCart.id,disposableCustomer.id]
+    )
+    await q(
+      `insert into da_audit_outbox(id,source_audit_event_id,source_module,envelope_version,envelope,status,attempt_count,delivered_at)
+       values ($1,$2,'dogruadres-access',1,'{}'::jsonb,'delivered',1,now())`,
+      [disposableAttrOutbox,disposableAttrAudit]
+    )
+    await q(
+      `insert into da_buyer_cart_attribution(cart_id,organization_id,person_id,customer_id,source_audit_event_id)
+       values ($1,$2,$3,$4,$5)`,
+      [disposableCart.id,organizations[0].id,disposablePerson,disposableCustomer.id,disposableAttrAudit]
+    )
     assert.equal(await foundation.authorizeBuyerCheckout(
-      customerCart.id,nativeCustomer.id,cartStoreIds
+      disposableCart.id,disposableCustomer.id,cartStoreIds
+    ),true,"Isolated disposable Person baseline must authorize checkout before disable/delete checks")
+
+    await q("update da_person set disabled_at=clock_timestamp() where id=$1",[disposablePerson])
+    assert.equal(await foundation.authorizeBuyerCheckout(
+      disposableCart.id,disposableCustomer.id,cartStoreIds
     ),false,"A disabled canonical Person must be denied at checkout L")
-    await q("update da_person set disabled_at=null where id=$1",[B.person])
+    await q("update da_person set disabled_at=null where id=$1",[disposablePerson])
     assert.equal(await foundation.authorizeBuyerCheckout(
-      customerCart.id,nativeCustomer.id,cartStoreIds
+      disposableCart.id,disposableCustomer.id,cartStoreIds
     ),true,"Re-enabled synthetic Person restores only its otherwise-current valid scope")
 
-    await q("update da_person set deleted_at=clock_timestamp() where id=$1",[B.person])
+    await q("update da_person set deleted_at=clock_timestamp() where id=$1",[disposablePerson])
     assert.equal(await foundation.authorizeBuyerCheckout(
-      customerCart.id,nativeCustomer.id,cartStoreIds
+      disposableCart.id,disposableCustomer.id,cartStoreIds
     ),false,"A soft-deleted canonical Person must be denied at checkout L")
-    await q("update da_person set deleted_at=null where id=$1",[B.person])
+    await q("update da_person set deleted_at=null where id=$1",[disposablePerson])
     assert.equal(await foundation.authorizeBuyerCheckout(
-      customerCart.id,nativeCustomer.id,cartStoreIds
+      disposableCart.id,disposableCustomer.id,cartStoreIds
     ),true,"Restored synthetic Person still requires the same live grant and Store scope")
 
     assert.equal(await foundation.authorizeBuyerCheckout(
