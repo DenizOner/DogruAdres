@@ -19,7 +19,7 @@ import {
 } from "../../../modules/dogruadres-audit-index/envelope"
 import QuoteModuleService from "../../../modules/dogruadres-quote/service"
 import { relayOneQuoteAudit } from "../../../workflows/dogruadres-audit-relay/relay"
-import { renderOrganizationConsole } from "../../personal/console-view"
+import { renderOrganizationConsole } from "../../../workspaces/shared/composition/console-view"
 import { POST as quotePost, PATCH as quotePatch, DELETE as quoteDelete } from "../quotes/route"
 
 describe("dogruadres-quote unit contracts (Slice 4)", () => {
@@ -515,7 +515,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(html).toContain("refreshQuoteTargets")
     expect(html).toContain("submitQuoteCreateForm")
 
-    const quotesScript = readFileSync(join(__dirname, "../../personal/console/scripts/quotes.ts"), "utf8")
+    const quotesScript = readFileSync(join(__dirname, "../../../workspaces/features/quotes/script.ts"), "utf8")
     const clearBlock = quotesScript.slice(quotesScript.indexOf("function clearVehicleQuotes()"), quotesScript.indexOf("function clearCompanyQuotes()"))
     expect(clearBlock).toContain("quoteSubmitting=false")
     const loadVehBlock = quotesScript.slice(quotesScript.indexOf("async function loadVehicleQuotes("), quotesScript.indexOf("async function loadVehicleQuotes(") + 220)

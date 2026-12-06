@@ -380,13 +380,13 @@ export default async function b14RealAcceptance({ container }: { container: Medu
   console.log("\n--- [STEP 9] UI (/personal) Privacy & DOM Clearing Verification ---")
   let routeContent: string
   try {
-    const { renderPersonalConsole } = require("../api/personal/console-view")
+    const { renderPersonalConsole } = require("../workspaces/shared/composition/console-view")
     routeContent = renderPersonalConsole("${nonce}")
   } catch {
-    const personalRouteFile = fs.existsSync("src/api/personal/console-view.ts")
-      ? "src/api/personal/console-view.ts"
-      : fs.existsSync("packages/api/src/api/personal/console-view.ts")
-      ? "packages/api/src/api/personal/console-view.ts"
+    const personalRouteFile = fs.existsSync("src/workspaces/shared/composition/console-view.ts")
+      ? "src/workspaces/shared/composition/console-view.ts"
+      : fs.existsSync("packages/api/src/workspaces/shared/composition/console-view.ts")
+      ? "packages/api/src/workspaces/shared/composition/console-view.ts"
       : fs.existsSync("src/api/personal/route.ts")
       ? "src/api/personal/route.ts"
       : "packages/api/src/api/personal/route.ts"
