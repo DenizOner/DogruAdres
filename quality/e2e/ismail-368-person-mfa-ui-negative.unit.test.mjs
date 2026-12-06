@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const scriptPath = new URL('../../packages/api/src/api/personal/console/scripts/mfa.ts', import.meta.url);
+const scriptPath = new URL('../../packages/api/src/workspaces/features/mfa/script.ts', import.meta.url);
 const source = readFileSync(scriptPath, 'utf8');
 // Use the exact template exported to the real console, never a copied sentinel.
 const declarations = [...source.matchAll(/^export const scriptMfa: string = (`[\s\S]*?`);$/gm)];

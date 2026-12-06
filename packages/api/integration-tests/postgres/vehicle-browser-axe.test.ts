@@ -9,9 +9,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { createServer, get as httpGet } from "node:http"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { consoleStyles } from "../../src/api/personal/console/styles"
-import { organizationConsoleHtml } from "../../src/api/personal/console/html"
-import { organizationConsoleScripts } from "../../src/api/personal/console/scripts"
+import { consoleStyles } from "../../src/workspaces/shared/shell/styles"
+import { organizationConsoleHtml } from "../../src/workspaces/shared/composition/html"
+import { organizationConsoleScripts } from "../../src/workspaces/shared/composition/scripts"
 
 function findBrowser(): string {
   const candidates = [

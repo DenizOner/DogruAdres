@@ -1,6 +1,6 @@
 import { GET } from "../route"
 import { enabled } from "../../../infrastructure/http/security"
-import { trustedInlineScripts } from "./trusted-inline-scripts"
+import { trustedInlineScripts } from "../../../workspaces/shared/__tests__/trusted-inline-scripts"
 
 jest.mock("../../../infrastructure/http/security", () => ({ enabled: jest.fn(() => true) }))
 
