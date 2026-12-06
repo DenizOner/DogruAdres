@@ -1,4 +1,4 @@
-import {GET,POST} from "../../platform/store-name-transfers/route"
+import {GET,POST} from "../store-name-transfers/route"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
 

@@ -2,21 +2,21 @@
 // scoped historic order security cases inside that existing test boundary
 // without editing the shared workflow used by PR #263.
 import "./order-groups.unit.spec"
-import {GET} from "../../organization/catalog/route"
+import {GET} from "../catalog/route"
 import {access,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {MercurModules} from "@mercurjs/types"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
-import {nativeDirectTryListPrice} from "../../organization/catalog/native-try-list-price"
-import {nativeBuyerGroupTryReference} from "../../organization/catalog/native-group-try-reference"
+import {nativeDirectTryListPrice} from "../catalog/native-try-list-price"
+import {nativeBuyerGroupTryReference} from "../catalog/native-group-try-reference"
 import {nativeSellerTradingAt} from "../../../modules/dogruadres-access/commerce/stores/native-seller-trading"
 
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
-jest.mock("../../organization/catalog/native-try-list-price",()=>({
+jest.mock("../catalog/native-try-list-price",()=>({
   nativeDirectTryListPrice:jest.fn()
 }))
-jest.mock("../../organization/catalog/native-group-try-reference",()=>({
+jest.mock("../catalog/native-group-try-reference",()=>({
   nativeBuyerGroupTryReference:jest.fn()
 }))
 

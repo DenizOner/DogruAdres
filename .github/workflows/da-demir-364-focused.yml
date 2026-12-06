@@ -8,7 +8,7 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - ".github/workflows/da-demir-364-focused.yml"
-      - "packages/api/src/api/personal/__tests__/platform-owner-appeal-context.unit.spec.ts"
+      - "packages/api/src/api/platform/__tests__/platform-owner-appeal-context.unit.spec.ts"
       - "packages/api/integration-tests/postgres/demir-364-owner-appeal-native.accept.ts"
 
 permissions:
@@ -79,7 +79,7 @@ jobs:
           live_base="$(git ls-remote --exit-code origin refs/heads/main | cut -f1)"
           test -n "$live_base"
           test "$actual_base" = "$live_base"
-          test -f packages/api/src/api/personal/__tests__/platform-owner-appeal-context.unit.spec.ts
+          test -f packages/api/src/api/platform/__tests__/platform-owner-appeal-context.unit.spec.ts
           printf 'PR head=%s event base=%s live main=%s merged=%s\n' \
             "$actual_head" "$EXPECTED_PR_BASE" "$actual_base" "$EXPECTED_MERGE"
           echo "SCOPE: synthetic Owner UI Jest; real HTTP/PG16/Chrome/calendar NOT TESTED"
@@ -109,8 +109,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "RUN TARGET: src/api/personal/__tests__/platform-owner-appeal-context.unit.spec.ts"
-          bun run jest --runInBand --runTestsByPath src/api/personal/__tests__/platform-owner-appeal-context.unit.spec.ts 2>&1 | tee "$RUNNER_TEMP/demir-364-focused-jest.log"
+          echo "RUN TARGET: src/api/platform/__tests__/platform-owner-appeal-context.unit.spec.ts"
+          bun run jest --runInBand --runTestsByPath src/api/platform/__tests__/platform-owner-appeal-context.unit.spec.ts 2>&1 | tee "$RUNNER_TEMP/demir-364-focused-jest.log"
           # Fail if Jest did not actually discover and run all four.
           grep -Eq 'Test Suites:[[:space:]]+1 passed, 1 total' "$RUNNER_TEMP/demir-364-focused-jest.log"
           grep -Eq 'Tests:[[:space:]]+4 passed, 4 total' "$RUNNER_TEMP/demir-364-focused-jest.log"

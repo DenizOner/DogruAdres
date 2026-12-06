@@ -1,4 +1,4 @@
-import middlewareConfig from "../../middlewares"
+import middlewareConfig from "../middlewares"
 
 const handleError = middlewareConfig.errorHandler
 if (typeof handleError !== "function") {

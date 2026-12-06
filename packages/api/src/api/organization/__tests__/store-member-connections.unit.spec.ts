@@ -1,4 +1,4 @@
-﻿import {POST} from "../../organization/store-member-connections/route"
+﻿import {POST} from "../store-member-connections/route"
 import {addSellerMemberWorkflow} from "@mercurjs/core/workflows"
 import {SellerRole} from "@mercurjs/types"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"

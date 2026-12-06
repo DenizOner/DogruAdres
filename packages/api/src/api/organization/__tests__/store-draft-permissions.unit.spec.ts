@@ -1,4 +1,4 @@
-﻿import {GET,POST} from "../../organization/store-draft-permissions/route"
+﻿import {GET,POST} from "../store-draft-permissions/route"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
 jest.mock("../../../infrastructure/http/security",()=>({
