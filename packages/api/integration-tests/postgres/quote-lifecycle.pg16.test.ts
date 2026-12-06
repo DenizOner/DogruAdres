@@ -9,6 +9,7 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { Migration20261205000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261205000001"
 import { Migration20261205030000 } from "../../src/modules/dogruadres-quote/migrations/Migration20261205030000"
+import { Migration20261206000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261206000001"
 import { Migration20261205020000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261205020000"
 import QuoteModuleService from "../../src/modules/dogruadres-quote/service"
 
@@ -125,10 +126,11 @@ function bindQuoteServiceToTx(tx: Query) {
            recipient_channel = COALESCE($7, recipient_channel),
            approved_by_person_id = CASE WHEN $8::boolean THEN $9 ELSE approved_by_person_id END,
            approved_at = CASE WHEN $10::boolean THEN $11::timestamptz ELSE approved_at END,
-           sent_at = CASE WHEN $12::boolean THEN $13::timestamptz ELSE sent_at END,
-           sent_by_person_id = CASE WHEN $14::boolean THEN $15 ELSE sent_by_person_id END,
-           active_version = COALESCE($16, active_version),
-           title = COALESCE($17, title),
+           approved_version = CASE WHEN $12::boolean THEN $13 ELSE approved_version END,
+           sent_at = CASE WHEN $14::boolean THEN $15::timestamptz ELSE sent_at END,
+           sent_by_person_id = CASE WHEN $16::boolean THEN $17 ELSE sent_by_person_id END,
+           active_version = COALESCE($18, active_version),
+           title = COALESCE($19, title),
            updated_at = now()
        WHERE id = $1 RETURNING *`,
       [
@@ -143,6 +145,8 @@ function bindQuoteServiceToTx(tx: Query) {
         data.approved_by_person_id ?? null,
         "approved_at" in data,
         data.approved_at instanceof Date ? data.approved_at.toISOString() : (data.approved_at ?? null),
+        "approved_version" in data,
+        data.approved_version ?? null,
         "sent_at" in data,
         data.sent_at instanceof Date ? data.sent_at.toISOString() : (data.sent_at ?? null),
         "sent_by_person_id" in data,
@@ -154,6 +158,12 @@ function bindQuoteServiceToTx(tx: Query) {
     return rows[0]
   }
   svc.listQuoteVersions = async (filter: Record<string, any>) => {
+    if (filter.version_number !== undefined) {
+      return tx.unsafe(
+        `SELECT * FROM "da_quote_version" WHERE organization_id = $1 AND quote_id = $2 AND version_number = $3 AND deleted_at IS NULL ORDER BY version_number DESC`,
+        [filter.organization_id, filter.quote_id, filter.version_number]
+      )
+    }
     return tx.unsafe(
       `SELECT * FROM "da_quote_version" WHERE organization_id = $1 AND quote_id = $2 AND deleted_at IS NULL ORDER BY version_number DESC`,
       [filter.organization_id, filter.quote_id]
@@ -162,13 +172,14 @@ function bindQuoteServiceToTx(tx: Query) {
   svc.createQuoteVersions = async (data: Record<string, any>) => {
     const id = `daqtv_${randomUUID().slice(0, 12)}`
     const rows = await tx.unsafe(
-      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, draft_watermark_enabled, watermark_text, notes, created_by_person_id)
-       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, status, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, draft_watermark_enabled, watermark_text, recipient_name, notes, created_by_person_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
       [
         id,
         data.organization_id,
         data.quote_id,
         data.version_number,
+        data.status ?? "draft",
         data.title,
         JSON.stringify(data.items_json),
         data.subtotal_kurus,
@@ -177,9 +188,20 @@ function bindQuoteServiceToTx(tx: Query) {
         data.valid_until instanceof Date ? data.valid_until.toISOString() : data.valid_until,
         data.draft_watermark_enabled,
         data.watermark_text,
+        data.recipient_name ?? null,
         data.notes,
         data.created_by_person_id,
       ]
+    )
+    return rows[0]
+  }
+  svc.updateQuoteVersions = async (data: Record<string, any>) => {
+    const rows = await tx.unsafe(
+      `UPDATE "da_quote_version"
+       SET recipient_name = COALESCE($2, recipient_name),
+           status = COALESCE($3, status)
+       WHERE id = $1 RETURNING *`,
+      [data.id, data.recipient_name ?? null, data.status ?? null]
     )
     return rows[0]
   }
@@ -237,6 +259,7 @@ async function applyMigration(mig: { up(): Promise<void> }) {
 async function run() {
   await applyMigration(new Migration20261205000001(null as any, null as any))
   await applyMigration(new Migration20261205030000(null as any, null as any))
+  await applyMigration(new Migration20261206000001(null as any, null as any))
   await applyMigration(new Migration20261205020000(null as any, null as any))
 
   const orgId = `daorg_qt_${randomUUID().slice(0, 8)}`
@@ -272,16 +295,27 @@ async function run() {
       /QUOTE_APPROVAL_REQUIRED/
     )
     await svc.approveQuote(orgId, quoteId, allowOwner, ctx as any)
+    const [v1Approved] = await tx.unsafe(`SELECT status FROM "da_quote_version" WHERE quote_id = $1 AND version_number = 1`, [quoteId])
+    assert.equal(v1Approved.status, "approved")
     await svc.recordSend(orgId, quoteId, { recipient_name: "Mehmet", recipient_channel: "whatsapp" }, allowOwner, ctx as any)
-    const [qRow] = await tx.unsafe(`SELECT recipient_contact_id, status, approved_by_person_id FROM "da_quote" WHERE id = $1`, [quoteId])
+    const [qRow] = await tx.unsafe(`SELECT recipient_contact_id, status, approved_by_person_id, approved_version FROM "da_quote" WHERE id = $1`, [quoteId])
     assert.equal(qRow.status, "sent")
     assert.equal(qRow.recipient_contact_id, "dact_keep_99")
     assert.equal(qRow.approved_by_person_id, personId)
+    assert.equal(Number(qRow.approved_version), 1)
+    const [v1Row] = await tx.unsafe(`SELECT recipient_name, status FROM "da_quote_version" WHERE quote_id = $1 AND version_number = 1`, [quoteId])
+    assert.equal(v1Row.recipient_name, "Mehmet")
+    assert.equal(v1Row.status, "sent")
 
-    await svc.updateQuoteVersion(orgId, quoteId, { title: "Fren Bakim Teklifi v2" }, allowOwner, ctx as any)
-    const [qRowV2] = await tx.unsafe(`SELECT status, approved_by_person_id, active_version FROM "da_quote" WHERE id = $1`, [quoteId])
+    await assert.rejects(
+      () => svc.updateQuoteVersion(orgId, quoteId, { title: "Stale", expected_version: 99 }, allowOwner, ctx as any),
+      /QUOTE_VERSION_CONFLICT/
+    )
+    await svc.updateQuoteVersion(orgId, quoteId, { title: "Fren Bakim Teklifi v2", expected_version: 1 }, allowOwner, ctx as any)
+    const [qRowV2] = await tx.unsafe(`SELECT status, approved_by_person_id, approved_version, active_version FROM "da_quote" WHERE id = $1`, [quoteId])
     assert.equal(qRowV2.status, "draft")
     assert.equal(qRowV2.approved_by_person_id, null)
+    assert.equal(qRowV2.approved_version, null)
     assert.equal(Number(qRowV2.active_version), 2)
 
     const claim = await svc.claimQuoteAuditOutbox(ctx as any)

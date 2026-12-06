@@ -46,6 +46,86 @@ function buildPolicyAAdapter(
   }
 }
 
+async function resolveDisplayNames(
+  req: MedusaRequest,
+  orgParam: string
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>()
+  try {
+    const pg = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
+    if (pg && typeof pg.raw === "function") {
+      const res = await pg.raw(
+        "SELECT m.person_id, p.display_name FROM da_organization_membership m JOIN da_person p ON p.id = m.person_id WHERE m.organization_id = ? AND m.deleted_at IS NULL",
+        [orgParam]
+      )
+      for (const row of res?.rows ?? []) {
+        if (row?.person_id && row?.display_name) map.set(String(row.person_id), String(row.display_name))
+      }
+    }
+  } catch {}
+  return map
+}
+
+function sanitizeQuoteForClient(q: any, names: Map<string, string>) {
+  if (!q || typeof q !== "object") return q
+  const {
+    created_by_person_id,
+    approved_by_person_id,
+    sent_by_person_id,
+    versions,
+    latest_version,
+    ...rest
+  } = q
+  const sanitizeVer = (v: any) => {
+    if (!v || typeof v !== "object") return v
+    const { created_by_person_id: vCreator, ...vRest } = v
+    return {
+      ...vRest,
+      created_by_display_name: vCreator ? names.get(String(vCreator)) ?? "Yetkili Üye" : null,
+    }
+  }
+  return {
+    ...rest,
+    created_by_display_name: created_by_person_id ? names.get(String(created_by_person_id)) ?? "Yetkili Üye" : null,
+    approved_by_display_name: approved_by_person_id ? names.get(String(approved_by_person_id)) ?? "Yetkili Onaylayıcı" : null,
+    sent_by_display_name: sent_by_person_id ? names.get(String(sent_by_person_id)) ?? "Yetkili Gönderici" : null,
+    ...(latest_version !== undefined ? { latest_version: sanitizeVer(latest_version) } : {}),
+    ...(Array.isArray(versions) ? { versions: versions.map(sanitizeVer) } : {}),
+  }
+}
+
+async function verifyTargets(
+  req: MedusaRequest,
+  orgParam: string,
+  vehicleId: string | null | undefined,
+  contactId: string | null | undefined
+): Promise<{ status: number; message: string } | null> {
+  if (typeof vehicleId === "string" && vehicleId.length > 0) {
+    const parsedVeh = vehicleIdSchema.safeParse(vehicleId)
+    if (!parsedVeh.success) return { status: 400, message: "Geçerli araç kimliği gerekli" }
+    const vehicleSvc = req.scope.resolve(DOGRUADRES_VEHICLE_MODULE) as VehicleModuleService
+    const vehicles = await vehicleSvc.listVehicles({ id: parsedVeh.data, organization_id: orgParam }, { take: 2 })
+    if (!(vehicles || []).some((v: any) => !v.deleted_at)) {
+      return { status: 404, message: "Araç bu kuruluşta bulunamadı" }
+    }
+  }
+  if (typeof contactId === "string" && contactId.length > 0) {
+    const rehberSvc = req.scope.resolve(DOGRUADRES_REHBER_MODULE) as RehberModuleService
+    const contacts = await rehberSvc.listOrgContacts({
+      id: contactId,
+      organization_id: orgParam,
+      deleted_at: null,
+    })
+    if (!contacts || contacts.length !== 1) {
+      return { status: 404, message: "Rehber kişisi bu kuruluşta bulunamadı" }
+    }
+    if (contacts[0].status !== "active") {
+      return { status: 409, message: "Arşivlenen rehber kişisi teklife bağlanamaz" }
+    }
+  }
+  return null
+}
+
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
   res.setHeader("Cache-Control", "no-store")
   if (!enabled()) return res.status(404).json({ message: "Not found" })
@@ -81,15 +161,16 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 100 || !Number.isInteger(offsetRaw) || offsetRaw < 0) {
     return res.status(400).json({ message: "Geçersiz sayfalama parametresi" })
   }
-  const [page, settings] = await Promise.all([
+  const [page, settings, names] = await Promise.all([
     quoteSvc.listLiveQuotes(activeOrg.id, vehicleId, { limit: limitRaw, offset: offsetRaw }),
     quoteSvc.getOrgSettings(activeOrg.id),
+    resolveDisplayNames(req, orgParam),
   ])
   return res.status(200).json({
     organization_id: activeOrg.id,
     role: activeOrg.role,
     settings,
-    quotes: page.quotes,
+    quotes: page.quotes.map((q: any) => sanitizeQuoteForClient(q, names)),
     total: page.total,
     limit: page.limit,
     offset: page.offset,
@@ -134,35 +215,30 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     if (body.action === "clone") {
       const parsedSource = quoteIdSchema.safeParse(body.source_quote_id)
       if (!parsedSource.success) return res.status(400).json({ message: "Geçerli kaynak teklif kimliği gerekli" })
-      const quote = await quoteSvc.cloneQuote(orgParam, parsedSource.data, adapter)
-      return res.status(201).json({ quote })
+      const srcRows = await quoteSvc.listQuotes({ id: parsedSource.data, organization_id: orgParam }, { take: 1 })
+      const src = (srcRows || []).find((r: any) => !r.deleted_at)
+      if (!src) return res.status(404).json({ message: "Teklif bulunamadı" })
+      const srcTargetErr = await verifyTargets(req, orgParam, src.vehicle_id, src.recipient_contact_id)
+      if (srcTargetErr) return res.status(srcTargetErr.status).json({ message: srcTargetErr.message })
+      const [quote, names] = await Promise.all([
+        quoteSvc.cloneQuote(orgParam, parsedSource.data, adapter),
+        resolveDisplayNames(req, orgParam),
+      ])
+      return res.status(201).json({ quote: sanitizeQuoteForClient(quote, names) })
     }
     const { action: _a, ...rest } = body
-    if (typeof rest.vehicle_id === "string" && rest.vehicle_id.length > 0) {
-      const parsedVeh = vehicleIdSchema.safeParse(rest.vehicle_id)
-      if (!parsedVeh.success) return res.status(400).json({ message: "Geçerli araç kimliği gerekli" })
-      const vehicleSvc = req.scope.resolve(DOGRUADRES_VEHICLE_MODULE) as VehicleModuleService
-      const vehicles = await vehicleSvc.listVehicles({ id: parsedVeh.data, organization_id: orgParam }, { take: 2 })
-      if (!(vehicles || []).some((v: any) => !v.deleted_at)) {
-        return res.status(404).json({ message: "Araç bu kuruluşta bulunamadı" })
-      }
-    }
-    if (typeof rest.recipient_contact_id === "string" && rest.recipient_contact_id.length > 0) {
-      const rehberSvc = req.scope.resolve(DOGRUADRES_REHBER_MODULE) as RehberModuleService
-      const contacts = await rehberSvc.listOrgContacts({
-        id: rest.recipient_contact_id,
-        organization_id: orgParam,
-        deleted_at: null,
-      })
-      if (!contacts || contacts.length !== 1) {
-        return res.status(404).json({ message: "Rehber kişisi bu kuruluşta bulunamadı" })
-      }
-      if (contacts[0].status !== "active") {
-        return res.status(409).json({ message: "Arşivlenen rehber kişisi teklife bağlanamaz" })
-      }
-    }
-    const quote = await quoteSvc.createQuote(orgParam, rest, adapter)
-    return res.status(201).json({ quote })
+    const targetErr = await verifyTargets(
+      req,
+      orgParam,
+      typeof rest.vehicle_id === "string" ? rest.vehicle_id : null,
+      typeof rest.recipient_contact_id === "string" ? rest.recipient_contact_id : null
+    )
+    if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
+    const [quote, names] = await Promise.all([
+      quoteSvc.createQuote(orgParam, rest, adapter),
+      resolveDisplayNames(req, orgParam),
+    ])
+    return res.status(201).json({ quote: sanitizeQuoteForClient(quote, names) })
   } catch (err: any) {
     const msg = String(err?.message ?? "")
     if (msg === "QUOTE_ACCESS_DENIED") return res.status(403).json({ message: "Yetkisiz erişim" })
@@ -208,54 +284,54 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
 
   try {
     if (body.action === "approve") {
-      const quote = await quoteSvc.approveQuote(orgParam, quoteId, adapter)
-      return res.status(200).json({ quote })
+      const { action: _a, ...rest } = body
+      const [quote, names] = await Promise.all([
+        quoteSvc.approveQuote(orgParam, quoteId, adapter, {}, rest),
+        resolveDisplayNames(req, orgParam),
+      ])
+      return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
     }
     if (body.action === "transition") {
       const { action: _a, ...rest } = body
-      const quote = await quoteSvc.transitionStatus(orgParam, quoteId, rest, adapter)
-      return res.status(200).json({ quote })
+      const [quote, names] = await Promise.all([
+        quoteSvc.transitionStatus(orgParam, quoteId, rest, adapter),
+        resolveDisplayNames(req, orgParam),
+      ])
+      return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
     }
     if (body.action === "record_send") {
       const { action: _a, ...rest } = body
-      if (typeof rest.recipient_contact_id === "string" && rest.recipient_contact_id.length > 0) {
-        const rehberSvc = req.scope.resolve(DOGRUADRES_REHBER_MODULE) as RehberModuleService
-        const contacts = await rehberSvc.listOrgContacts({
-          id: rest.recipient_contact_id,
-          organization_id: orgParam,
-          deleted_at: null,
-        })
-        if (!contacts || contacts.length !== 1) {
-          return res.status(404).json({ message: "Rehber kişisi bu kuruluşta bulunamadı" })
-        }
-        if (contacts[0].status !== "active") {
-          return res.status(409).json({ message: "Arşivlenen rehber kişisi teklife bağlanamaz" })
-        }
-      }
-      const quote = await quoteSvc.recordSend(orgParam, quoteId, rest, adapter)
-      return res.status(200).json({ quote })
+      const existingRows = await quoteSvc.listQuotes({ id: quoteId, organization_id: orgParam }, { take: 1 })
+      const existing = (existingRows || []).find((r: any) => !r.deleted_at)
+      if (!existing) return res.status(404).json({ message: "Teklif bulunamadı" })
+      const nextContactId = rest.recipient_contact_id !== undefined ? (rest.recipient_contact_id as string | null) : existing.recipient_contact_id
+      const targetErr = await verifyTargets(req, orgParam, existing.vehicle_id, nextContactId)
+      if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
+      const [quote, names] = await Promise.all([
+        quoteSvc.recordSend(orgParam, quoteId, rest, adapter),
+        resolveDisplayNames(req, orgParam),
+      ])
+      return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
     }
     const { action: _a, ...rest } = body
-    if (typeof rest.recipient_contact_id === "string" && rest.recipient_contact_id.length > 0) {
-      const rehberSvc = req.scope.resolve(DOGRUADRES_REHBER_MODULE) as RehberModuleService
-      const contacts = await rehberSvc.listOrgContacts({
-        id: rest.recipient_contact_id,
-        organization_id: orgParam,
-        deleted_at: null,
-      })
-      if (!contacts || contacts.length !== 1) {
-        return res.status(404).json({ message: "Rehber kişisi bu kuruluşta bulunamadı" })
-      }
-      if (contacts[0].status !== "active") {
-        return res.status(409).json({ message: "Arşivlenen rehber kişisi teklife bağlanamaz" })
-      }
-    }
-    const quote = await quoteSvc.updateQuoteVersion(orgParam, quoteId, rest, adapter)
-    return res.status(200).json({ quote })
+    const existingRows = await quoteSvc.listQuotes({ id: quoteId, organization_id: orgParam }, { take: 1 })
+    const existing = (existingRows || []).find((r: any) => !r.deleted_at)
+    if (!existing) return res.status(404).json({ message: "Teklif bulunamadı" })
+    const nextContactId = rest.recipient_contact_id !== undefined ? (rest.recipient_contact_id as string | null) : existing.recipient_contact_id
+    const targetErr = await verifyTargets(req, orgParam, existing.vehicle_id, nextContactId)
+    if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
+    const [quote, names] = await Promise.all([
+      quoteSvc.updateQuoteVersion(orgParam, quoteId, rest, adapter),
+      resolveDisplayNames(req, orgParam),
+    ])
+    return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
   } catch (err: any) {
     const msg = String(err?.message ?? "")
     if (msg === "QUOTE_ACCESS_DENIED") return res.status(403).json({ message: "Yetkisiz erişim" })
     if (msg === "QUOTE_NOT_FOUND") return res.status(404).json({ message: "Teklif bulunamadı" })
+    if (msg === "QUOTE_VERSION_CONFLICT") {
+      return res.status(409).json({ message: "Teklif başka bir oturumda güncellendi; lütfen yenileyip tekrar deneyin" })
+    }
     if (msg === "QUOTE_APPROVAL_REQUIRED") {
       return res.status(409).json({ message: "Gönderim öncesi teklif onayı gereklidir" })
     }

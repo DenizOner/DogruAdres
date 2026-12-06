@@ -30,6 +30,14 @@ export const scriptContacts: string = `  let contactsRequest = 0;
         meta.textContent=[c.business_email,c.business_phone,c.departed_at?'Ayrıldı':''].filter(Boolean).join(' · ');
         const actions=document.createElement('div');
         actions.className='da-action-row';
+        if(!c.departed_at&&typeof startQuoteForContact==='function'){
+          const qBtn=document.createElement('button');
+          qBtn.type='button';qBtn.className='da-btn da-btn-sm';
+          qBtn.textContent='Teklif Oluştur';
+          if(typeof qBtn.setAttribute==='function')qBtn.setAttribute('aria-label',c.display_name+' için teklif oluştur');
+          qBtn.onclick=()=>startQuoteForContact(c);
+          actions.append(qBtn);
+        }
         if(c.contact_type==='employee'&&!c.departed_at){
           const departBtn=document.createElement('button');
           departBtn.type='button';departBtn.className='da-btn da-btn-sm';

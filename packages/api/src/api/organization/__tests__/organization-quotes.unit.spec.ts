@@ -436,7 +436,29 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       { transactionManager: { execute: async () => [] } } as any
     )
     expect(draftResetPayload.approved_by_person_id).toBeNull()
+    expect(draftResetPayload.approved_version).toBeNull()
     expect(draftResetPayload.sent_at).toBeNull()
+
+    // draft -> accepted is blocked (pre-send approval gate), and stale expected_version throws QUOTE_VERSION_CONFLICT
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_dr", vehicle_id: "daveh_01", status: "draft", active_version: 2, deleted_at: null }]
+    await expect(
+      svc.transitionStatus(
+        "daorg_01",
+        "daqt_dr",
+        { status: "accepted" },
+        async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any
+      )
+    ).rejects.toThrow("QUOTE_APPROVAL_REQUIRED")
+    await expect(
+      svc.approveQuote(
+        "daorg_01",
+        "daqt_dr",
+        async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any,
+        { expected_version: 1 }
+      )
+    ).rejects.toThrow("QUOTE_VERSION_CONFLICT")
   })
 
   test("POST, PATCH, DELETE /organization/quotes fail closed on invalid CSRF without invoking QuoteModuleService", async () => {

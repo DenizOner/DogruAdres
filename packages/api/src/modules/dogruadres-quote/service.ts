@@ -3,6 +3,7 @@ import type { Context } from "@medusajs/framework/types"
 import { randomBytes } from "node:crypto"
 import { Quote, QuoteVersion, QuoteOrgSettings, QuoteAuditEvent, QuoteAuditOutbox } from "./models"
 import {
+  approveQuoteSchema,
   createQuoteSchema,
   updateQuoteSchema,
   transitionQuoteSchema,
@@ -324,6 +325,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         recipient_channel: null,
         approved_by_person_id: null,
         approved_at: null,
+        approved_version: null,
         sent_at: null,
         sent_by_person_id: null,
         cloned_from_quote_id: null,
@@ -339,6 +341,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         organization_id: organizationId,
         quote_id: quote.id,
         version_number: 1,
+        status: "draft",
         title: parsed.title,
         items_json: totals.items,
         subtotal_kurus: totals.subtotal_kurus,
@@ -347,6 +350,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         valid_until: validUntil,
         draft_watermark_enabled: draftWatermark,
         watermark_text: watermarkText,
+        recipient_name: parsed.recipient_name ?? null,
         notes: parsed.notes ?? null,
         created_by_person_id: actor.personId,
       },
@@ -387,6 +391,9 @@ export default class QuoteModuleService extends QuoteBaseService {
 
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "update")
+    if (parsed.expected_version !== undefined && Number(existing.active_version || 1) !== parsed.expected_version) {
+      throw new Error("QUOTE_VERSION_CONFLICT")
+    }
 
     const existingVersions = await this.listQuoteVersions(
       { organization_id: organizationId, quote_id: quoteId },
@@ -427,6 +434,7 @@ export default class QuoteModuleService extends QuoteBaseService {
               status: "draft",
               approved_by_person_id: null,
               approved_at: null,
+              approved_version: null,
               sent_at: null,
               sent_by_person_id: null,
             }
@@ -452,6 +460,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         organization_id: organizationId,
         quote_id: existing.id,
         version_number: nextVersionNumber,
+        status: "draft",
         title,
         items_json: totals.items,
         subtotal_kurus: totals.subtotal_kurus,
@@ -460,6 +469,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         valid_until: validUntil,
         draft_watermark_enabled: draftWatermark,
         watermark_text: watermarkText,
+        recipient_name: parsed.recipient_name !== undefined ? parsed.recipient_name : existing.recipient_name,
         notes,
         created_by_person_id: actor.personId,
       },
@@ -513,9 +523,6 @@ export default class QuoteModuleService extends QuoteBaseService {
           unit_price_kurus: it.unit_price_kurus,
           tax_rate_bps: it.tax_rate_bps ?? 2000,
         })),
-        validity_business_days: source.validity_business_days,
-        draft_watermark_enabled: source.draft_watermark_enabled,
-        watermark_text: source.watermark_text,
         recipient_name: source.recipient_name ?? null,
         recipient_contact_id: source.recipient_contact_id ?? null,
         notes: source.notes ?? null,
@@ -545,9 +552,11 @@ export default class QuoteModuleService extends QuoteBaseService {
     organizationId: string,
     quoteId: string,
     adapter?: QuoteAuthorizationAdapter,
-    @MedusaContext() sharedContext: QuoteMutationContext = {}
+    @MedusaContext() sharedContext: QuoteMutationContext = {},
+    input?: unknown
   ) {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const parsed = approveQuoteSchema.parse(input ?? {})
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
     await manager.execute(
       `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
@@ -558,6 +567,9 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!existing) throw new Error("QUOTE_NOT_FOUND")
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "update")
+    if (parsed.expected_version !== undefined && Number(existing.active_version || 1) !== parsed.expected_version) {
+      throw new Error("QUOTE_VERSION_CONFLICT")
+    }
     if (existing.status !== "draft") {
       throw new Error("QUOTE_APPROVAL_INVALID_STATE")
     }
@@ -567,16 +579,18 @@ export default class QuoteModuleService extends QuoteBaseService {
         status: "approved",
         approved_by_person_id: actor.personId,
         approved_at: new Date(),
+        approved_version: Number(existing.active_version || 1),
       },
       sharedContext
     )
+    await this.syncActiveVersion_(organizationId, existing.id, Number(existing.active_version || 1), { status: "approved" }, sharedContext)
     await this.emitAudit_(
       organizationId,
       actor,
       "quote.approved",
       "quote",
       existing.id,
-      ["status", "approved_by_person_id", "approved_at"],
+      ["status", "approved_by_person_id", "approved_at", "approved_version"],
       sharedContext
     )
     return updated
@@ -602,7 +616,13 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!existing) throw new Error("QUOTE_NOT_FOUND")
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "update")
+    if (parsed.expected_version !== undefined && Number(existing.active_version || 1) !== parsed.expected_version) {
+      throw new Error("QUOTE_VERSION_CONFLICT")
+    }
     if (parsed.status === "sent" && existing.status !== "approved" && existing.status !== "sent") {
+      throw new Error("QUOTE_APPROVAL_REQUIRED")
+    }
+    if ((parsed.status === "accepted" || parsed.status === "rejected") && existing.status === "draft") {
       throw new Error("QUOTE_APPROVAL_REQUIRED")
     }
     if (parsed.status === "approved") {
@@ -613,16 +633,18 @@ export default class QuoteModuleService extends QuoteBaseService {
           status: "approved",
           approved_by_person_id: actor.personId,
           approved_at: new Date(),
+          approved_version: Number(existing.active_version || 1),
         },
         sharedContext
       )
+      await this.syncActiveVersion_(organizationId, existing.id, Number(existing.active_version || 1), { status: "approved" }, sharedContext)
       await this.emitAudit_(
         organizationId,
         actor,
         "quote.approved",
         "quote",
         existing.id,
-        ["status", "approved_by_person_id", "approved_at"],
+        ["status", "approved_by_person_id", "approved_at", "approved_version"],
         sharedContext
       )
       return updatedApproved
@@ -635,6 +657,7 @@ export default class QuoteModuleService extends QuoteBaseService {
           ? {
               approved_by_person_id: null,
               approved_at: null,
+              approved_version: null,
               sent_at: null,
               sent_by_person_id: null,
             }
@@ -642,8 +665,27 @@ export default class QuoteModuleService extends QuoteBaseService {
       },
       sharedContext
     )
+    await this.syncActiveVersion_(organizationId, existing.id, Number(existing.active_version || 1), { status: parsed.status }, sharedContext)
     await this.emitAudit_(organizationId, actor, "quote.status_changed", "quote", existing.id, ["status"], sharedContext)
     return updated
+  }
+
+  private async syncActiveVersion_(
+    organizationId: string,
+    quoteId: string,
+    versionNumber: number,
+    patch: { status?: string; recipient_name?: string | null },
+    sharedContext: QuoteMutationContext
+  ) {
+    const rows = await this.listQuoteVersions(
+      { quote_id: quoteId, organization_id: organizationId, version_number: versionNumber },
+      { take: 2 },
+      sharedContext
+    )
+    const activeVer = (rows || []).find((v: any) => !v.deleted_at)
+    if (activeVer?.id) {
+      await this.updateQuoteVersions({ id: activeVer.id, ...patch }, sharedContext)
+    }
   }
 
   @InjectTransactionManager()
@@ -666,6 +708,9 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!existing) throw new Error("QUOTE_NOT_FOUND")
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "update")
+    if (parsed.expected_version !== undefined && Number(existing.active_version || 1) !== parsed.expected_version) {
+      throw new Error("QUOTE_VERSION_CONFLICT")
+    }
     if (existing.status !== "approved" && existing.status !== "sent") {
       throw new Error("QUOTE_APPROVAL_REQUIRED")
     }
@@ -687,6 +732,13 @@ export default class QuoteModuleService extends QuoteBaseService {
       },
       sharedContext
     )
+    await this.syncActiveVersion_(
+      organizationId,
+      existing.id,
+      Number(existing.active_version || 1),
+      { status: "sent", recipient_name: parsed.recipient_name },
+      sharedContext
+    )
     await this.emitAudit_(
       organizationId,
       actor,
@@ -705,42 +757,47 @@ export default class QuoteModuleService extends QuoteBaseService {
     quoteId: string,
     format: "pdf" | "jpg",
     adapter?: QuoteAuthorizationAdapter,
-    @MedusaContext() sharedContext: QuoteMutationContext = {}
+    @MedusaContext() sharedContext: QuoteMutationContext = {},
+    options?: { versionNumber?: number; vehicleLabel?: string | null }
   ): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
+    const actor = await this.authorizeMutation_("export", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "export")
     const rows = await this.listQuotes({ id: quoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
     const quote = (rows || []).find((r: any) => !r.deleted_at)
     if (!quote) throw new Error("QUOTE_NOT_FOUND")
-    const actor = await this.authorizeMutation_("export", organizationId, adapter, sharedContext)
-    this.assertActor_(actor, organizationId, "export")
+    const targetVersion = options?.versionNumber ?? Number(quote.active_version || 1)
     const versions = await this.listQuoteVersions(
-      { organization_id: organizationId, quote_id: quoteId, version_number: quote.active_version },
+      { organization_id: organizationId, quote_id: quoteId, version_number: targetVersion },
       { take: 2 },
       sharedContext
     )
-    const latest = (versions || []).find((v: any) => !v.deleted_at)
+    const versionRow = (versions || []).find((v: any) => !v.deleted_at)
+    if (!versionRow) throw new Error("QUOTE_NOT_FOUND")
+    const isActive = targetVersion === Number(quote.active_version || 1)
     const renderInput = {
       quote_number: quote.quote_number,
-      title: quote.title,
-      status: quote.status,
+      title: versionRow.title ?? quote.title,
+      status: isActive ? quote.status : (versionRow.status ?? "draft"),
       currency: quote.currency,
-      active_version: quote.active_version,
-      subtotal_kurus: quote.subtotal_kurus,
-      tax_kurus: quote.tax_kurus,
-      total_kurus: quote.total_kurus,
-      valid_until: quote.valid_until,
-      draft_watermark_enabled: quote.draft_watermark_enabled,
-      watermark_text: quote.watermark_text,
-      recipient_name: quote.recipient_name,
-      notes: quote.notes,
-      items: (latest?.items_json ?? []) as any[],
+      active_version: targetVersion,
+      subtotal_kurus: versionRow.subtotal_kurus ?? quote.subtotal_kurus,
+      tax_kurus: versionRow.tax_kurus ?? quote.tax_kurus,
+      total_kurus: versionRow.total_kurus ?? quote.total_kurus,
+      valid_until: versionRow.valid_until ?? quote.valid_until,
+      draft_watermark_enabled: versionRow.draft_watermark_enabled ?? quote.draft_watermark_enabled,
+      watermark_text: versionRow.watermark_text ?? quote.watermark_text,
+      vehicle_label: options?.vehicleLabel ?? null,
+      recipient_name: isActive ? quote.recipient_name : (versionRow.recipient_name ?? null),
+      notes: versionRow.notes ?? null,
+      items: (versionRow.items_json ?? []) as any[],
     }
     const buffer = format === "pdf" ? renderQuotePdf(renderInput) : await renderQuoteJpgAsync(renderInput)
-    await this.emitAudit_(organizationId, actor, "quote.exported", "quote", quote.id, [`export_${format}`], sharedContext)
+    await this.emitAudit_(organizationId, actor, "quote.exported", "quote", quote.id, [`export_${format}_v${targetVersion}`], sharedContext)
     return {
       buffer,
       contentType: format === "pdf" ? "application/pdf" : "image/jpeg",
-      filename: `${quote.quote_number}-v${quote.active_version}.${format}`,
+      filename: `${quote.quote_number}-v${targetVersion}.${format}`,
     }
   }
 

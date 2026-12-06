@@ -22,6 +22,7 @@ export const Quote = model.define("da_quote", {
   recipient_channel: model.enum(["email", "phone", "whatsapp", "manual"]).nullable(),
   approved_by_person_id: model.text().nullable(),
   approved_at: model.dateTime().nullable(),
+  approved_version: model.number().nullable(),
   sent_at: model.dateTime().nullable(),
   sent_by_person_id: model.text().nullable(),
   cloned_from_quote_id: model.text().nullable(),

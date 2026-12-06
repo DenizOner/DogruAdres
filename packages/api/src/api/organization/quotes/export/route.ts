@@ -4,6 +4,8 @@ import { access, enabled, sessionToken } from "../../../personal/security"
 import { DOGRUADRES_QUOTE_MODULE } from "../../../../modules/dogruadres-quote"
 import type QuoteModuleService from "../../../../modules/dogruadres-quote/service"
 import type { QuoteAuthorizationAdapter } from "../../../../modules/dogruadres-quote/service"
+import { DOGRUADRES_VEHICLE_MODULE } from "../../../../modules/dogruadres-vehicle"
+import type VehicleModuleService from "../../../../modules/dogruadres-vehicle/service"
 
 export const AUTHENTICATE = false
 
@@ -51,7 +53,9 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   const parsedOrg = orgIdSchema.safeParse(req.query?.organization)
   const parsedQuote = quoteIdSchema.safeParse(req.query?.quote_id)
   const parsedFmt = formatSchema.safeParse(req.query?.format ?? "pdf")
-  if (!parsedOrg.success || !parsedQuote.success || !parsedFmt.success) {
+  const rawVer = req.query?.version
+  const parsedVer = rawVer !== undefined && rawVer !== "" ? z.coerce.number().int().min(1).max(2147483647).safeParse(rawVer) : { success: true as const, data: undefined }
+  if (!parsedOrg.success || !parsedQuote.success || !parsedFmt.success || !parsedVer.success) {
     return res.status(400).json({ message: "Geçerli kuruluş, teklif kimliği ve format (pdf|jpg) gerekli" })
   }
 
@@ -59,15 +63,38 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   if (!token) return res.status(401).json({ message: "Oturum gerekli" })
 
   const accessSvc = access(req)
+  let preCheck: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
+  try {
+    preCheck = await accessSvc.personalOrganizations(token, parsedOrg.data)
+  } catch {
+    return res.status(403).json({ message: "Yetkisiz erişim" })
+  }
+  if (!preCheck?.organizations?.[0] || preCheck.organizations[0].id !== parsedOrg.data) {
+    return res.status(403).json({ message: "Yetkisiz erişim" })
+  }
+
   const adapter = buildPolicyAAdapter(accessSvc, token, parsedOrg.data)
   const quoteSvc = req.scope.resolve(DOGRUADRES_QUOTE_MODULE) as QuoteModuleService
+  let vehicleLabel: string | null = null
+  try {
+    const qRows = await quoteSvc.listQuotes({ id: parsedQuote.data, organization_id: parsedOrg.data }, { take: 1 })
+    const vid = qRows?.[0]?.vehicle_id
+    if (vid) {
+      const vehicleSvc = req.scope.resolve(DOGRUADRES_VEHICLE_MODULE) as VehicleModuleService
+      const vRows = await vehicleSvc.listVehicles({ id: vid, organization_id: parsedOrg.data }, { withDeleted: true, take: 1 })
+      const v = vRows?.[0]
+      if (v) vehicleLabel = [v.plate || v.vin || v.id, v.make, v.model].filter(Boolean).join(" — ")
+    }
+  } catch {}
 
   try {
     const { buffer, contentType, filename } = await quoteSvc.exportQuoteDocument(
       parsedOrg.data,
       parsedQuote.data,
       parsedFmt.data,
-      adapter
+      adapter,
+      {},
+      { versionNumber: parsedVer.data, vehicleLabel }
     )
     res.setHeader("Content-Type", contentType)
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`)
