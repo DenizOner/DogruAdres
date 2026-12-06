@@ -1,5 +1,5 @@
 // Kişisel konsol istemci betiği: quotes.ts
-export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTargetsReq=0,quoteSubmitSeq=0,quoteOrgRole='',quotesLoadedOrg='',vehicleQuotesLoadedId='',quoteSubmitting=false,editingQuoteObj=null,sendingQuoteObj=null,cachedQuoteContacts=[],cachedQuoteVehicles=[],cachedQuoteSettings={};
+export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTargetsReq=0,quoteSubmitSeq=0,quoteOrgRole='',quotesLoadedOrg='',vehicleQuotesLoadedId='',lastInitializedVehicleQuoteId='',quoteSubmitting=false,editingQuoteObj=null,sendingQuoteObj=null,cachedQuoteContacts=[],cachedQuoteVehicles=[],cachedQuoteSettings={};
   const quoteEpoch=()=>typeof viewEpoch!=='undefined'?viewEpoch:0;
   const quoteOrgReq=()=>typeof organizationRequest!=='undefined'?organizationRequest:0;
   const QUOTE_STATUS_LABELS={draft:'Taslak',approved:'Onaylı',sent:'Gönderildi',accepted:'Kabul Edildi',rejected:'Reddedildi',expired:'Süresi Doldu',cancelled:'İptal Edildi'};
@@ -94,7 +94,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
   }
   function clearVehicleQuotes(){
     ++vehicleQuotesReq;++quoteSubmitSeq;
-    vehicleQuotesLoadedId='';quoteSubmitting=false;
+    vehicleQuotesLoadedId='';lastInitializedVehicleQuoteId='';quoteSubmitting=false;
     const list=el('company-vehicle-quotes-list');if(list&&typeof list.replaceChildren==='function')list.replaceChildren();
     const st=el('company-vehicle-quotes-status');if(st)st.textContent='';
     const errEl=el('company-vehicle-quote-form-error');if(errEl)errEl.textContent='';
@@ -209,6 +209,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     if(f.elements.title&&typeof f.elements.title.focus==='function')f.elements.title.focus();
   }
   function openSendQuoteForm(q){
+    ++quoteSubmitSeq;
     sendingQuoteObj=q;
     const f=el('company-quote-send-form');if(!f)return;
     const errEl=el('company-quote-send-error');if(errEl)errEl.textContent='';
@@ -422,9 +423,12 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       vehicleQuotesLoadedId=vehicleId;
       if(data&&data.settings)cachedQuoteSettings=data.settings;
       cachedQuoteContacts=(contactsRes.contacts||[]).filter(c=>c.status==='active');
-      populateQuoteSelect('company-vehicle-quote-contact-select',cachedQuoteContacts,'Rehber kişisi seçilmedi',c=>c.display_name);
-      resetCreateItems('company-vehicle-quote-items-container');
-      applyQuoteCreateDefaults('company-vehicle-quote-create-form',cachedQuoteSettings);
+      populateQuoteSelectPreserve('company-vehicle-quote-contact-select',cachedQuoteContacts,'Rehber kişisi seçilmedi',c=>c.display_name);
+      if(lastInitializedVehicleQuoteId!==vehicleId){
+        lastInitializedVehicleQuoteId=vehicleId;
+        resetCreateItems('company-vehicle-quote-items-container');
+        applyQuoteCreateDefaults('company-vehicle-quote-create-form',cachedQuoteSettings);
+      }
       const ro=Boolean(typeof detailVehicleArchived!=='undefined'&&detailVehicleArchived);
       const refreshVeh=(msg)=>{
         void loadVehicleQuotes(vehicleId,msg);
@@ -663,10 +667,19 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       const st=el('company-quote-send-new-contact-status');if(st)st.textContent='';
     };
   }
+  if(el('company-quote-send-new-contact-panel')){
+    el('company-quote-send-new-contact-panel').onkeydown=e=>{
+      if(e.key==='Enter'){
+        e.preventDefault();
+        const saveBtn=el('company-quote-send-new-contact-save');
+        if(saveBtn&&typeof saveBtn.click==='function')saveBtn.click();
+      }
+    };
+  }
   if(el('company-quote-send-new-contact-save')){
     el('company-quote-send-new-contact-save').onclick=async()=>{
       if(!currentOrg||!sendingQuoteObj||quoteSubmitting)return;
-      const f=el('company-quote-send-form'),org=currentOrg,epoch=quoteEpoch(),orgReq=quoteOrgReq(),seq=++quoteSubmitSeq;
+      const f=el('company-quote-send-form'),org=currentOrg,targetQuoteId=sendingQuoteObj.id,epoch=quoteEpoch(),orgReq=quoteOrgReq(),seq=++quoteSubmitSeq;
       const errEl=el('company-quote-send-error'),ncSt=el('company-quote-send-new-contact-status');
       if(errEl)errEl.textContent='';if(ncSt)ncSt.textContent='';
       const displayName=String(f?.elements?.new_contact_display_name?.value||'').trim();
@@ -681,7 +694,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
           business_email:String(f?.elements?.new_contact_email?.value||'').trim()||null,
           business_phone:String(f?.elements?.new_contact_phone?.value||'').trim()||null
         })});
-        if(epoch!==quoteEpoch()||org!==currentOrg||seq!==quoteSubmitSeq||!sendingQuoteObj)return;
+        if(epoch!==quoteEpoch()||org!==currentOrg||seq!==quoteSubmitSeq||!sendingQuoteObj||sendingQuoteObj.id!==targetQuoteId)return;
         const created=res&&res.contact;
         if(created&&created.id){
           if(!cachedQuoteContacts.some(c=>c.id===created.id))cachedQuoteContacts=[created,...cachedQuoteContacts];

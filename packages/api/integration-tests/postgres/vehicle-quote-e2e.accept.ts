@@ -76,7 +76,7 @@ export async function verifyVehicleAndQuoteE2E(
     const row = Array.from(document.querySelectorAll('#company-vehicle-contacts-list li')).find(li => li.textContent.includes('Ahmet Filo E2E'));
     Array.from(row.querySelectorAll('button')).find(b => b.textContent.includes('Kaldır')).click();
   })()`)
-  await browser.wait("!document.getElementById('company-vehicle-contacts-list').textContent.includes('Ahmet Filo E2E')")
+  await browser.wait("document.getElementById('company-vehicle-contacts-list').textContent.includes('[Geçmiş Bağ]')")
   const unlinkedRows = await q("SELECT id FROM da_vehicle_contact_link WHERE organization_id=$1 AND vehicle_id=$2 AND contact_id=$3 AND unlinked_at IS NULL", [organizationId, vehicleId, contactId])
   assert.equal(unlinkedRows.length, 0, "Real PG16 must mark vehicle-contact link unlinked")
 
@@ -294,7 +294,9 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(cloneRows[0].status, "draft")
 
   // 7. Archive vehicle -> check read-only detail + audit/outbox rows in PG16
-  await browser.click("#company-vehicle-detail-close")
+  if (await browser.eval("!document.getElementById('company-vehicle-detail-card').hidden")) {
+    await browser.click("#company-vehicle-detail-close")
+  }
   await browser.eval(`(() => {
     window.confirm = () => true;
     const row = Array.from(document.querySelectorAll('#company-vehicles-list li')).find(li => li.textContent.includes('34 DA 2026'));
