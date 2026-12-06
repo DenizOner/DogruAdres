@@ -1305,11 +1305,12 @@ export async function verifyB22PlatformClosingAppeal(input:{
   // impersonal description, never a forged action attribution or reason.
   await staff.send("Page.bringToFront")
   await staff.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
-  await staff.wait("document.readyState==='complete'&&!document.getElementById('workspace').hidden")
+  await staff.wait("document.readyState==='complete'&&!document.getElementById('workspace').hidden","F10-second-owner-platform-ready")
   await staff.select(ownerOrgName,"owner")
+  await staff.wait("document.getElementById('notification-bell')&&!document.getElementById('notification-bell').hidden","F10-second-owner-bell-ready")
   await staff.click("#notification-bell")
   await staff.wait("!document.getElementById('notification-panel').hidden && "+
-    "document.getElementById('notification-list').textContent.includes('Şirketinizin mağazası için itiraz kaydedildi')")
+    "document.getElementById('notification-list').textContent.includes('Şirketinizin mağazası için itiraz kaydedildi')","F10-second-owner-appeal-notice")
   const secondOwnerUi=await staff.eval(`(()=>{
     const item=Array.from(document.querySelectorAll('#notification-list li'))
       .find(li=>li.querySelector('h3')?.textContent==='Mağaza kapatma itirazı kaydedildi');
@@ -2345,10 +2346,9 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
   assert.equal(noDecision[0].review_decision_request_id,null)
   // Enter the actual Staff document after independent native MFA and grant.
   await independent.openWorkspace("/platform")
-  // Trigger the already-bound refresh from an authorized real Chrome session.
-  await independent.eval("document.getElementById('platform-closing-review-refresh').onclick()")
   await independent.wait("!document.getElementById('platform-closing-review-panel').hidden && "+
-    "document.querySelectorAll('#platform-closing-review-list form').length>0")
+    "document.querySelectorAll('#platform-closing-review-list form').length>0",
+    "F10-independent-staff-closing-review-list")
   // Untrusted Store IDs cross CDP only as typed call arguments, never
   // interpolated into a JavaScript expression or CSS selector in click().
   const selected=await independent.callFunction(

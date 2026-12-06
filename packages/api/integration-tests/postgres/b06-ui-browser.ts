@@ -8,6 +8,7 @@ import {createHash} from 'node:crypto'
 import {findChromeBinary,getFreePort,killProcessTree,removeDirWithRetry} from '../helpers/chrome-cdp'
 import {
   BrowserEvalError,
+  classifyCdpExceptionDetails,
   computeTotp,
   Deadline,
   FailureCategory,
@@ -204,7 +205,7 @@ export class B06Chrome {
     })
   }
   async eval(expression:string,timeoutOrDeadline:number|Deadline=20000,signal?:AbortSignal){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},timeoutOrDeadline,signal);assert.ok(!r.exceptionDetails,'Browser evaluation failed');return r.result?.value}
-  private async evalForWait(expression:string,timeoutOrDeadline:number|Deadline,signal?:AbortSignal){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},timeoutOrDeadline,signal);if(r.exceptionDetails)throw new BrowserEvalError('Browser evaluation failed');return r.result?.value}
+  private async evalForWait(expression:string,timeoutOrDeadline:number|Deadline,signal?:AbortSignal){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},timeoutOrDeadline,signal);if(r.exceptionDetails)throw classifyCdpExceptionDetails(r.exceptionDetails,'B06 wait');return r.result?.value}
   // Pass test inputs as CDP values, never splice data into executable JS.
   // This keeps the real Chrome session, cookies, CSRF and HTTP behavior.
   private activeDeadline?:Deadline
@@ -242,7 +243,7 @@ export class B06Chrome {
       },dl,description)
     }finally{dl.dispose()}
   }
-  async click(selector:string){const p=await this.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView();const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
+  async click(selector:string){const p=await this.callFunction("async function(selector){const e=document.querySelector(selector);if(!e)return null;e.scrollIntoView({block:'center'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null}",selector);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
   /** Bind refresh clicks to the Person proven by the real native login. */
   async clickPlatformControlWhenReady(selector:string){
     const {clickPlatformPointer}=await import('./b06-platform-pointer.mjs')
@@ -264,18 +265,20 @@ export class B06Chrome {
     await this.wait("!document.getElementById('workspace').hidden")
     // One fresh code at a new counter with safe remaining window, never a failed-OTP retry.
     await nextSafeTotpWindow(enrollmentWin.counter,{minRemainingMs:10000,timeoutMs:40000,desc:'Next native TOTP counter'})
-    // A fresh real password login and native challenge, without an extra logout journey.
-    await this.eval("document.getElementById('workspace').hidden=true;document.getElementById('login').hidden=false")
+    // A fresh real logout, password login, and native MFA challenge.
+    await this.click('#logout')
+    await this.wait("!document.getElementById('login').hidden&&document.getElementById('workspace').hidden",'B06 post-enrollment-logout')
     this.phase='native-challenge-login'
     await this.input('#login input[name=email]',email);await this.input('#login input[name=password]',password);await this.click('#login button')
-    await this.wait("!document.getElementById('challenge').hidden")
+    await this.wait("!document.getElementById('challenge').hidden",'B06 native-challenge-prompt')
     // Medusa verifies the code; the test generator only holds its newly issued seed in memory.
     const loginWin=await nextSafeTotpWindow(enrollmentWin.counter,{minRemainingMs:5000,timeoutMs:35000,desc:'B06 challenge TOTP window'})
     await this.input('#challenge input[name=code]',otp(seed,BigInt(loginWin.counter)));
     this.mfaSeed=seed;this.lastLoginOtpCounter=loginWin.counter;seed='';
     await this.click('#challenge button')
-    await this.wait(`!document.getElementById('workspace').hidden&&document.getElementById('person').textContent===${JSON.stringify('Person: '+person)}`)
+    await this.wait(`!document.getElementById('workspace').hidden&&document.getElementById('person').textContent===${JSON.stringify('Person: '+person)}`,'B06 native-challenge-workspace')
     this.expectedPlatformPerson=person
+    this.phase='workspace'
   }
   async nextLoginOtp(){
     assert.ok(this.mfaSeed,"Only a genuinely enrolled B22 Person can supply native MFA")

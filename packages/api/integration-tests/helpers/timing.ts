@@ -12,6 +12,7 @@ export const FailureCategory = {
   DATABASE_LOCK_TIMEOUT: "DATABASE_LOCK_TIMEOUT",
   FIXTURE_SETUP_FAILURE: "FIXTURE_SETUP_FAILURE",
   ASSERTION_FAILURE: "ASSERTION_FAILURE",
+  BROWSER_RUNTIME_ERROR: "BROWSER_RUNTIME_ERROR",
   RESOURCE_EXHAUSTION: "RESOURCE_EXHAUSTION",
   CLEANUP_FAILURE: "CLEANUP_FAILURE",
   CANCELLED: "CANCELLED",
@@ -54,6 +55,47 @@ export class BrowserEvalError extends TransientTestError {
     super(message, FailureCategory.UI_STATE_TIMEOUT, options)
     this.name = "BrowserEvalError"
   }
+}
+
+const TRANSIENT_CDP_NULL_DOM_PATTERNS = [
+  "Cannot read properties of null",
+  "Cannot read properties of undefined",
+  "Cannot read property ",
+  "null is not an object",
+  "undefined is not an object",
+]
+
+const TRANSIENT_CDP_CONTEXT_PATTERNS = [
+  "Execution context was destroyed",
+  "Cannot find context with specified id",
+  "Cannot find context",
+  "Inspected target navigated or closed",
+]
+
+/**
+ * Classifies CDP Runtime.evaluate exceptionDetails into either a bounded
+ * transient BrowserEvalError (only known navigation/context loss or null-DOM
+ * readiness TypeError) or a fail-fast TerminalTestError for JS programming
+ * bugs (ReferenceError, SyntaxError, RangeError, non-DOM TypeError, unknown).
+ * Emits sanitized error classes only; never leaks DOM text, URLs, or payloads.
+ */
+export function classifyCdpExceptionDetails(
+  exceptionDetails: { text?: string; exception?: { className?: string; description?: string } } | undefined,
+  label = "Browser evaluation",
+): BrowserEvalError | TerminalTestError {
+  const className = exceptionDetails?.exception?.className ?? "Unknown"
+  const rawDesc = String(exceptionDetails?.exception?.description ?? exceptionDetails?.text ?? "")
+
+  if (TRANSIENT_CDP_CONTEXT_PATTERNS.some((p) => rawDesc.includes(p))) {
+    return new BrowserEvalError(`${label}: transient navigation context`)
+  }
+  if (className === "TypeError" && TRANSIENT_CDP_NULL_DOM_PATTERNS.some((p) => rawDesc.includes(p))) {
+    return new BrowserEvalError(`${label}: transient DOM readiness TypeError`)
+  }
+  return new TerminalTestError(
+    `${label} failed (${className})`,
+    FailureCategory.BROWSER_RUNTIME_ERROR,
+  )
 }
 
 export class TestTimeoutError extends Error {

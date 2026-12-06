@@ -1,10 +1,12 @@
 /**
  * Fail-closed final acceptance gate evaluator for Identity Organization Foundation.
  * Never infers PASS from missing, cancelled, skipped-when-required, stale,
- * unverified-provenance, or mismatched-SHA evidence.
+ * tampered-hash, duplicate-manifest, or mismatched-SHA evidence.
  */
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
 
 export const REQUIRED_DRAFT_JOBS = ["static", "build"]
 export const REQUIRED_READY_JOBS = [
@@ -17,23 +19,13 @@ export const REQUIRED_READY_JOBS = [
   "b22-browser-admin-vehicle-verify",
 ]
 
-export const MANDATORY_PRODUCER_SPECS = {
-  "b22-browser-core": {
-    requiredMarkers: ["B22_CORE_PASS"],
-    requiredTests: ["foundation-medusa-cli:b22"],
-    requiredArtifact: "b22-core-provenance",
-  },
-  "b22-browser-admin-vehicle-verify": {
-    requiredMarkers: ["VEHICLE_AXE_PASS", "ADMIN_SMTP_PASS", "VERIFICATION_PASS"],
-    requiredTests: ["vehicle-browser-axe", "admin-smtp-chrome", "foundation-medusa-cli:verification"],
-    requiredArtifact: "b22-admin-smtp-chrome-http-pg16",
-  },
-}
-
-function validateProducerManifest(jobId, spec, manifest, ctx, errors) {
+function validateProducerManifest(jobId, def, manifest, ctx, errors) {
   if (!manifest || typeof manifest !== "object") {
     errors.push(`Producer manifest missing for '${jobId}'`)
     return
+  }
+  if (manifest.schema !== "PRODUCER-PROVENANCE-v2") {
+    errors.push(`Producer '${jobId}' schema mismatch: expected='PRODUCER-PROVENANCE-v2' actual='${manifest.schema ?? "none"}'`)
   }
   if (manifest.jobId !== jobId) {
     errors.push(`Producer manifest jobId mismatch: expected='${jobId}' actual='${manifest.jobId ?? "none"}'`)
@@ -58,24 +50,29 @@ function validateProducerManifest(jobId, spec, manifest, ctx, errors) {
   if (!Number.isInteger(manifestAttempt) || manifestAttempt < 1 || manifestAttempt > currentAttempt) {
     errors.push(`Producer '${jobId}' invalid runAttempt=${manifest.runAttempt ?? "none"} for currentAttempt=${ctx.runAttempt}`)
   }
+
   const executedTests = Array.isArray(manifest.executedTests) ? manifest.executedTests : []
-  const expectedTests = Array.isArray(manifest.expectedTests) && manifest.expectedTests.length > 0
-    ? manifest.expectedTests
-    : spec.requiredTests
-  for (const t of expectedTests) {
-    if (!executedTests.includes(t)) {
-      errors.push(`Producer '${jobId}' missing executed test '${t}' in manifest`)
-    }
-  }
-  for (const t of spec.requiredTests) {
-    if (!executedTests.includes(t)) {
-      errors.push(`Producer '${jobId}' missing mandatory baseline test '${t}'`)
-    }
-  }
+  const actualResults = manifest.actualResults && typeof manifest.actualResults === "object" ? manifest.actualResults : {}
   const markers = Array.isArray(manifest.markers) ? manifest.markers : []
-  for (const m of spec.requiredMarkers) {
-    if (!markers.includes(m)) {
-      errors.push(`Producer '${jobId}' missing mandatory acceptance marker '${m}'`)
+  const evidenceFiles = Array.isArray(manifest.evidenceFiles) ? manifest.evidenceFiles : []
+  const fileHashes = manifest.fileHashes && typeof manifest.fileHashes === "object" ? manifest.fileHashes : {}
+
+  for (const spec of def.tests) {
+    if (!executedTests.includes(spec.id)) {
+      errors.push(`Producer '${jobId}' missing mandatory test '${spec.id}'`)
+    }
+    if (actualResults[spec.id] !== "PASS") {
+      errors.push(`Producer '${jobId}' test '${spec.id}' did not PASS (actual=${actualResults[spec.id] ?? "missing"})`)
+    }
+    for (const marker of spec.markers) {
+      if (!markers.includes(marker)) {
+        errors.push(`Producer '${jobId}' missing mandatory acceptance marker '${marker}'`)
+      }
+    }
+    if (!evidenceFiles.includes(spec.logFile)) {
+      errors.push(`Producer '${jobId}' missing evidence file '${spec.logFile}' in manifest`)
+    } else if (!/^[a-f0-9]{64}$/.test(String(fileHashes[spec.logFile] ?? ""))) {
+      errors.push(`Producer '${jobId}' missing valid SHA-256 hash for '${spec.logFile}'`)
     }
   }
 }
@@ -97,6 +94,8 @@ export function evaluateAcceptanceGate(input) {
     presentArtifacts = [],
     artifactIntegrity = {},
     producerManifests = {},
+    duplicateProducerManifests = [],
+    invalidManifestFiles = [],
   } = input ?? {}
 
   const errors = []
@@ -119,7 +118,6 @@ export function evaluateAcceptanceGate(input) {
     )
   }
 
-  // Static & build must always succeed on PRs (including draft / docs-only)
   for (const job of REQUIRED_DRAFT_JOBS) {
     const res = jobs[job]
     if (res !== "success") {
@@ -137,7 +135,6 @@ export function evaluateAcceptanceGate(input) {
     }
   }
 
-  // Ready non-docs-only PR: every single ready job must be 'success'
   for (const job of REQUIRED_READY_JOBS) {
     const res = jobs[job]
     if (res !== "success") {
@@ -154,11 +151,21 @@ export function evaluateAcceptanceGate(input) {
     if (!integrity || integrity.exists !== true || !(Number(integrity.byteLength) > 0)) {
       errors.push(`Mandatory acceptance artifact '${artifact}' failed integrity/non-empty check`)
     }
+    if (Array.isArray(integrity?.hashMismatches) && integrity.hashMismatches.length > 0) {
+      errors.push(`Artifact '${artifact}' SHA-256 content mismatch: ${integrity.hashMismatches.join(", ")}`)
+    }
+  }
+
+  if (duplicateProducerManifests.length > 0) {
+    errors.push(`Conflicting duplicate producer manifests detected for: ${duplicateProducerManifests.join(", ")}`)
+  }
+  if (invalidManifestFiles.length > 0) {
+    errors.push(`Malformed producer manifest JSON in: ${invalidManifestFiles.join(", ")}`)
   }
 
   const ctx = { actualHeadSha, prHeadSha, baseSha, mergeRef, runId, runAttempt }
-  for (const [jobId, spec] of Object.entries(MANDATORY_PRODUCER_SPECS)) {
-    validateProducerManifest(jobId, spec, producerManifests[jobId], ctx, errors)
+  for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
+    validateProducerManifest(jobId, def, producerManifests[jobId], ctx, errors)
   }
 
   return {
@@ -168,13 +175,21 @@ export function evaluateAcceptanceGate(input) {
   }
 }
 
+function sha256File(filePath) {
+  const hash = createHash("sha256")
+  hash.update(fs.readFileSync(filePath))
+  return hash.digest("hex")
+}
+
 function loadArtifactDirectoryState(gateArtifactsDir) {
   const presentArtifacts = []
   const artifactIntegrity = {}
   const producerManifests = {}
+  const duplicateProducerManifests = []
+  const invalidManifestFiles = []
 
   if (!gateArtifactsDir || !fs.existsSync(gateArtifactsDir)) {
-    return { presentArtifacts, artifactIntegrity, producerManifests }
+    return { presentArtifacts, artifactIntegrity, producerManifests, duplicateProducerManifests, invalidManifestFiles }
   }
 
   for (const entry of fs.readdirSync(gateArtifactsDir, { withFileTypes: true })) {
@@ -184,23 +199,44 @@ function loadArtifactDirectoryState(gateArtifactsDir) {
       .map((f) => path.join(dirPath, String(f)))
       .filter((p) => fs.statSync(p).isFile())
     const totalBytes = files.reduce((acc, f) => acc + fs.statSync(f).size, 0)
-    presentArtifacts.push(entry.name)
-    artifactIntegrity[entry.name] = { exists: files.length > 0, fileCount: files.length, byteLength: totalBytes }
+    const hashMismatches = []
 
     const manifestPath = path.join(dirPath, "provenance.json")
     if (fs.existsSync(manifestPath)) {
       try {
         const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
         if (parsed && typeof parsed.jobId === "string") {
-          producerManifests[parsed.jobId] = parsed
+          if (producerManifests[parsed.jobId]) {
+            duplicateProducerManifests.push(parsed.jobId)
+          } else {
+            producerManifests[parsed.jobId] = parsed
+          }
+          if (parsed.fileHashes && typeof parsed.fileHashes === "object") {
+            for (const [relName, expectedHash] of Object.entries(parsed.fileHashes)) {
+              const target = path.join(dirPath, relName)
+              if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
+                hashMismatches.push(`${relName}:missing`)
+              } else if (sha256File(target) !== expectedHash) {
+                hashMismatches.push(`${relName}:sha256_mismatch`)
+              }
+            }
+          }
         }
-      } catch (err) {
-        // Leave manifest missing so evaluateAcceptanceGate fails closed
+      } catch {
+        invalidManifestFiles.push(entry.name)
       }
+    }
+
+    presentArtifacts.push(entry.name)
+    artifactIntegrity[entry.name] = {
+      exists: files.length > 0,
+      fileCount: files.length,
+      byteLength: totalBytes,
+      hashMismatches,
     }
   }
 
-  return { presentArtifacts, artifactIntegrity, producerManifests }
+  return { presentArtifacts, artifactIntegrity, producerManifests, duplicateProducerManifests, invalidManifestFiles }
 }
 
 function main() {
@@ -215,13 +251,15 @@ function main() {
     input.presentArtifacts = loaded.presentArtifacts
     input.artifactIntegrity = loaded.artifactIntegrity
     input.producerManifests = loaded.producerManifests
+    input.duplicateProducerManifests = loaded.duplicateProducerManifests
+    input.invalidManifestFiles = loaded.invalidManifestFiles
   }
   const result = evaluateAcceptanceGate(input)
   if (!result.passed) {
     console.error(`FAIL acceptance-gate [${result.mode}]: ${result.errors.join("; ")}`)
     process.exit(1)
   }
-  console.log(`PASS acceptance-gate [${result.mode}]: all required jobs, artifacts, and provenance verified for ${input.actualHeadSha}`)
+  console.log(`PASS acceptance-gate [${result.mode}]: all required jobs, artifacts, hashes, and producer provenance verified for ${input.actualHeadSha}`)
 }
 
 if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith("acceptance-gate.mjs")) {

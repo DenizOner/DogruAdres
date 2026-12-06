@@ -1,6 +1,8 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import {
+  BrowserEvalError,
+  classifyCdpExceptionDetails,
   Deadline,
   FailureCategory,
   TerminalTestError,
@@ -182,4 +184,34 @@ test("computeTotp & nextSafeTotpWindow: deterministic counter prevents 30s bound
   })
   assert.equal(win.counter, 1)
   assert.ok(win.remainingWindowMs >= 10000)
+})
+
+test("F05-R1: classifyCdpExceptionDetails separates transient DOM/context errors from terminal JS bugs", () => {
+  const nullDom = classifyCdpExceptionDetails({
+    exception: { className: "TypeError", description: "TypeError: Cannot read properties of null (reading 'hidden')" },
+  })
+  assert.ok(nullDom instanceof BrowserEvalError)
+  assert.equal(nullDom.terminal, false)
+
+  const ctxLost = classifyCdpExceptionDetails({
+    text: "Uncaught",
+    exception: { className: "Error", description: "Execution context was destroyed." },
+  })
+  assert.ok(ctxLost instanceof BrowserEvalError)
+  assert.equal(ctxLost.terminal, false)
+
+  for (const [className, description] of [
+    ["ReferenceError", "ReferenceError: secretVar is not defined"],
+    ["SyntaxError", "SyntaxError: Unexpected token '}'"],
+    ["RangeError", "RangeError: Maximum call stack size exceeded"],
+    ["TypeError", "TypeError: window.notAFunction is not a function"],
+    ["Error", "Error: arbitrary failure https://secret.example.invalid/?token=abc"],
+  ]) {
+    const err = classifyCdpExceptionDetails({ exception: { className, description } }, "B19 wait")
+    assert.ok(err instanceof TerminalTestError, `${className} must be TerminalTestError`)
+    assert.equal(err.terminal, true)
+    assert.equal(err.category, FailureCategory.BROWSER_RUNTIME_ERROR)
+    assert.ok(!err.message.includes("secret.example.invalid"), "Must never leak URLs or secrets")
+    assert.ok(!err.message.includes("secretVar"), "Must never leak raw JS identifiers")
+  }
 })

@@ -975,29 +975,17 @@ jobs:
           PG_MFA_TEST_SCOPE: b22-ui
           B22_UI_AUTO_SCOPE: b22-ui
         run: |
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/b22-core-provenance"
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-core-provenance/b22-core.log"
       - name: Record B22 core producer provenance
         if: github.event_name != 'workflow_dispatch'
         run: |
-          mkdir -p "$RUNNER_TEMP/b22-core-provenance"
-          node -e '
-            const fs = require("node:fs");
-            const { execSync } = require("node:child_process");
-            const payload = {
-              jobId: "b22-browser-core",
-              gitHeadSha: execSync("git rev-parse HEAD", { encoding: "utf8" }).trim(),
-              prHeadSha: process.env.PR_HEAD_SHA,
-              baseSha: process.env.PR_BASE_SHA,
-              mergeRef: process.env.MERGE_REF,
-              runId: process.env.RUN_ID,
-              runAttempt: Number(process.env.RUN_ATTEMPT),
-              expectedTests: ["foundation-medusa-cli:b22"],
-              executedTests: ["foundation-medusa-cli:b22"],
-              markers: ["B22_CORE_PASS"],
-            };
-            fs.writeFileSync(process.env.RUNNER_TEMP + "/b22-core-provenance/provenance.json", JSON.stringify(payload, null, 2));
-          '
+          export GIT_HEAD_SHA="$(git rev-parse HEAD)"
+          node quality/ci/produce-provenance.mjs
         env:
+          PRODUCER_JOB_ID: b22-browser-core
+          PRODUCER_ARTIFACT_DIR: ${{ runner.temp }}/b22-core-provenance
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MERGE_REF: ${{ github.ref }}
@@ -1008,7 +996,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b22-core-provenance
-          path: ${{ runner.temp }}/b22-core-provenance/provenance.json
+          path: ${{ runner.temp }}/b22-core-provenance
           if-no-files-found: error
           retention-days: 7
       - name: B04-UI-only real Chrome and native HTTP/SQL acceptance
@@ -1225,7 +1213,10 @@ jobs:
         timeout-minutes: 3
         env:
           CI: 'true'
-        run: bun integration-tests/postgres/vehicle-browser-axe.test.ts
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/b22-admin-vehicle-provenance"
+          bun integration-tests/postgres/vehicle-browser-axe.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/vehicle-axe.log"
       - name: Download exact-SHA Admin and Vendor dashboard assets
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -1256,7 +1247,9 @@ jobs:
           B22_UI_AUTO_SCOPE: b22-ui
           B22_ADMIN_SMTP: 'true'
         run: |
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/b22-admin-vehicle-provenance"
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/admin-smtp.log"
       - name: Report Admin SMTP browser evidence not executed
         if: ${{ always() && steps.admin_smtp_browser.outcome == 'skipped' }}
         run: echo 'Admin SMTP browser evidence NOT EXECUTED (producer skipped)' >> "$GITHUB_STEP_SUMMARY"
@@ -1277,28 +1270,16 @@ jobs:
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
           PG_MFA_TEST_SCOPE: verification
         run: |
-          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/b22-admin-vehicle-provenance"
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/verification.log"
       - name: Record Admin SMTP, Vehicle & Verification producer provenance
         run: |
-          mkdir -p "$RUNNER_TEMP/b22-admin-vehicle-provenance"
-          node -e '
-            const fs = require("node:fs");
-            const { execSync } = require("node:child_process");
-            const payload = {
-              jobId: "b22-browser-admin-vehicle-verify",
-              gitHeadSha: execSync("git rev-parse HEAD", { encoding: "utf8" }).trim(),
-              prHeadSha: process.env.PR_HEAD_SHA,
-              baseSha: process.env.PR_BASE_SHA,
-              mergeRef: process.env.MERGE_REF,
-              runId: process.env.RUN_ID,
-              runAttempt: Number(process.env.RUN_ATTEMPT),
-              expectedTests: ["vehicle-browser-axe", "admin-smtp-chrome", "foundation-medusa-cli:verification"],
-              executedTests: ["vehicle-browser-axe", "admin-smtp-chrome", "foundation-medusa-cli:verification"],
-              markers: ["VEHICLE_AXE_PASS", "ADMIN_SMTP_PASS", "VERIFICATION_PASS"],
-            };
-            fs.writeFileSync(process.env.RUNNER_TEMP + "/b22-admin-vehicle-provenance/provenance.json", JSON.stringify(payload, null, 2));
-          '
+          export GIT_HEAD_SHA="$(git rev-parse HEAD)"
+          node quality/ci/produce-provenance.mjs
         env:
+          PRODUCER_JOB_ID: b22-browser-admin-vehicle-verify
+          PRODUCER_ARTIFACT_DIR: ${{ runner.temp }}/b22-admin-vehicle-provenance
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           MERGE_REF: ${{ github.ref }}
@@ -1308,7 +1289,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: b22-admin-vehicle-provenance
-          path: ${{ runner.temp }}/b22-admin-vehicle-provenance/provenance.json
+          path: ${{ runner.temp }}/b22-admin-vehicle-provenance
           if-no-files-found: error
           retention-days: 7
 

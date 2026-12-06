@@ -122,6 +122,8 @@ export async function verifyStoreApplicationInitialReadRetry(input:{
       and action in ('organization.store_application_draft_saved',
         'organization.store_application_created')) as audits`,[organizationId])
   assert.equal(before.length,1)
+  await browser.send("Page.bringToFront")
+  await browser.wait("location.pathname==='/organization'&&document.visibilityState==='visible'&&!!document.querySelector('#workspace:not([hidden])')&&document.querySelectorAll('#organizations button').length>0&&!document.getElementById('store-application-panel').hidden&&!document.getElementById('store-application-form').hidden","F09-store-app-org-page-settled")
   await browser.eval("(()=>{"+
     "const real=window.fetch.bind(window);"+
     "window.__daApplicationRetryOriginal=window.fetch;"+
@@ -143,7 +145,8 @@ export async function verifyStoreApplicationInitialReadRetry(input:{
   try{
     await browser.select(organizationName,"owner")
     await browser.wait("!document.getElementById('store-application-panel').hidden&&"+
-      "document.getElementById('store-application-status').textContent.includes('Başvurular güvenli biçimde okunamadı.')")
+      "document.getElementById('store-application-status').textContent.includes('Başvurular güvenli biçimde okunamadı.')",
+      "F09-store-application-initial-read-503")
     assert.deepEqual(await browser.eval("({faults:window.__daApplicationRetryInjected,"+
       "reads:window.__daApplicationRetryReal})"),{faults:1,reads:0},
       "The very first Owner application read must fail without another silent GET")

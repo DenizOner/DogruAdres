@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import { ManagedChrome } from "../chrome-cdp"
+import { B19Chrome } from "../../postgres/b19-browser"
 import { BrowserEvalError, Deadline, FailureCategory, TerminalTestError, TestTimeoutError, until } from "../timing"
 
 test("F01/F05: BrowserEvalError retries cleanly while real AssertionError fails fast", async () => {
@@ -115,6 +116,54 @@ test("F01: real Chrome Page.reload transient DOM absence recovers cleanly and re
     )
   } finally {
     await chrome.close()
+    ;(server as any).closeAllConnections?.()
+    server.close()
+  }
+})
+
+test("F01-R1/F05-R1: direct B19Chrome.wait() handles Page.reload transient DOM & fails fast on ReferenceError", { timeout: 25000 }, async () => {
+  let loadCount = 0
+  const server = createServer((_req, res) => {
+    loadCount++
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
+    const delayMs = loadCount >= 2 ? 350 : 0
+    res.end(`<!doctype html><html><body><script>
+      setTimeout(() => {
+        const w = document.createElement('div');
+        w.id = 'workspace';
+        w.hidden = false;
+        const c = document.createElement('span');
+        c.id = 'notification-count';
+        c.textContent = '(0 okunmamış)';
+        w.appendChild(c);
+        document.body.appendChild(w);
+      }, ${delayMs});
+    </script></body></html>`)
+  })
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const port = (server.address() as any).port
+  const b19 = new B19Chrome("https://127.0.0.1:" + port, "F01-R1-direct")
+  const managed = (b19 as any).managed as ManagedChrome
+  try {
+    await managed.start({ cdpStartupTimeoutMs: 20000 })
+    await b19.send("Page.enable")
+    await b19.send("Runtime.enable")
+    await b19.send("Page.navigate", { url: `http://127.0.0.1:${port}/` })
+
+    await b19.wait("!document.getElementById('workspace').hidden && document.getElementById('notification-count').textContent==='(0 okunmamış)'", 5000)
+    await b19.send("Page.reload")
+    await b19.wait("!document.getElementById('workspace').hidden && document.getElementById('notification-count').textContent==='(0 okunmamış)'", 5000)
+
+    // F05-R1: real ReferenceError inside B19Chrome.wait() must fail fast as TerminalTestError (not 5s timeout)
+    const start = Date.now()
+    await assert.rejects(
+      () => b19.wait("nonExistentIdentifierForF05R1 === true", 5000),
+      (err: unknown) => err instanceof TerminalTestError && err.category === FailureCategory.BROWSER_RUNTIME_ERROR,
+    )
+    assert.ok(Date.now() - start < 2000, "ReferenceError must fail fast well before 5s deadline")
+  } finally {
+    await b19.close()
     ;(server as any).closeAllConnections?.()
     server.close()
   }

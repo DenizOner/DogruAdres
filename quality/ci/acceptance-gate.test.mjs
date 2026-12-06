@@ -1,38 +1,44 @@
 import test from "node:test"
 import assert from "node:assert/strict"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { evaluateAcceptanceGate, REQUIRED_READY_JOBS } from "./acceptance-gate.mjs"
+import { buildProducerProvenance, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
 
 function allSuccessJobs() {
   return Object.fromEntries(REQUIRED_READY_JOBS.map((j) => [j, "success"]))
 }
 
+function fakeSha256(fill = "a") {
+  return fill.repeat(64)
+}
+
 function validManifests(overrides = {}) {
   const base = {
+    schema: "PRODUCER-PROVENANCE-v2",
     gitHeadSha: "merge1234",
     prHeadSha: "prhead1234",
     baseSha: "base1234",
-    mergeRef: "refs/pull/715/merge",
+    mergeRef: "refs/pull/716/merge",
     runId: "999999",
     runAttempt: 1,
   }
-  return {
-    "b22-browser-core": {
+  const result = {}
+  for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
+    result[jobId] = {
       ...base,
-      jobId: "b22-browser-core",
-      expectedTests: ["foundation-medusa-cli:b22"],
-      executedTests: ["foundation-medusa-cli:b22"],
-      markers: ["B22_CORE_PASS"],
-      ...overrides["b22-browser-core"],
-    },
-    "b22-browser-admin-vehicle-verify": {
-      ...base,
-      jobId: "b22-browser-admin-vehicle-verify",
-      expectedTests: ["vehicle-browser-axe", "admin-smtp-chrome", "foundation-medusa-cli:verification"],
-      executedTests: ["vehicle-browser-axe", "admin-smtp-chrome", "foundation-medusa-cli:verification"],
-      markers: ["VEHICLE_AXE_PASS", "ADMIN_SMTP_PASS", "VERIFICATION_PASS"],
-      ...overrides["b22-browser-admin-vehicle-verify"],
-    },
+      jobId,
+      expectedTests: def.tests.map((t) => t.id),
+      executedTests: def.tests.map((t) => t.id),
+      actualResults: Object.fromEntries(def.tests.map((t) => [t.id, "PASS"])),
+      markers: def.tests.flatMap((t) => t.markers),
+      evidenceFiles: def.tests.map((t) => t.logFile),
+      fileHashes: Object.fromEntries(def.tests.map((t) => [t.logFile, fakeSha256("a")])),
+      ...overrides[jobId],
+    }
   }
+  return result
 }
 
 function validInput(overrides = {}) {
@@ -44,22 +50,65 @@ function validInput(overrides = {}) {
     actualHeadSha: "merge1234",
     prHeadSha: "prhead1234",
     baseSha: "base1234",
-    mergeRef: "refs/pull/715/merge",
+    mergeRef: "refs/pull/716/merge",
     runId: "999999",
     runAttempt: 1,
     jobs: allSuccessJobs(),
-    requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16"],
-    presentArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16"],
+    requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    presentArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
     artifactIntegrity: {
-      "b22-core-provenance": { exists: true, byteLength: 512 },
-      "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 4096 },
+      "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
+      "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 4096, hashMismatches: [] },
+      "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
     },
     producerManifests: validManifests(),
     ...overrides,
   }
 }
 
-test("acceptance-gate: passes when ready PR has all required jobs, artifacts, and producer provenance", () => {
+test("produce-provenance: parses real logs, computes SHA-256 hashes, and fails closed on missing markers", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prov-test-"))
+  try {
+    const coreLog = PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
+    fs.writeFileSync(path.join(dir, "b22-core.log"), coreLog)
+
+    const manifest = buildProducerProvenance({
+      jobId: "b22-browser-core",
+      workflowName: "Identity Organization Foundation",
+      gitHeadSha: "merge1234",
+      prHeadSha: "prhead1234",
+      baseSha: "base1234",
+      mergeRef: "refs/pull/716/merge",
+      runId: "999999",
+      runAttempt: 1,
+      artifactDir: dir,
+    })
+    assert.equal(manifest.schema, "PRODUCER-PROVENANCE-v2")
+    assert.equal(manifest.actualResults["foundation-medusa-cli:b22"], "PASS")
+    assert.match(manifest.fileHashes["b22-core.log"], /^[a-f0-9]{64}$/)
+
+    fs.writeFileSync(path.join(dir, "b22-core.log"), "PASS B22 test fixture:\n")
+    assert.throws(
+      () =>
+        buildProducerProvenance({
+          jobId: "b22-browser-core",
+          workflowName: "Identity Organization Foundation",
+          gitHeadSha: "merge1234",
+          prHeadSha: "prhead1234",
+          baseSha: "base1234",
+          mergeRef: "refs/pull/716/merge",
+          runId: "999999",
+          runAttempt: 1,
+          artifactDir: dir,
+        }),
+      /missing required real marker/
+    )
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("acceptance-gate: passes when ready PR has all required jobs, artifacts, hashes, and producer provenance", () => {
   const res = evaluateAcceptanceGate(validInput())
   assert.equal(res.passed, true, res.errors.join("; "))
   assert.equal(res.mode, "ready_full")
@@ -91,14 +140,34 @@ test("acceptance-gate: fails closed on missing, failed, cancelled, or skipped ma
   }
 })
 
-test("acceptance-gate: fails closed on checkout SHA mismatch, missing PR provenance, or stale runId", () => {
-  assert.equal(evaluateAcceptanceGate(validInput({ actualHeadSha: "other9999" })).passed, false)
-  assert.equal(evaluateAcceptanceGate(validInput({ prHeadSha: "" })).passed, false)
+test("acceptance-gate: fails closed on SHA-256 mismatch, duplicate manifests, non-PASS actualResult, or stale runId", () => {
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({
+        artifactIntegrity: {
+          "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: ["b22-core.log:sha256_mismatch"] },
+          "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 4096, hashMismatches: [] },
+          "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
+        },
+      })
+    ).passed,
+    false
+  )
+  assert.equal(
+    evaluateAcceptanceGate(validInput({ duplicateProducerManifests: ["b22-browser-core"] })).passed,
+    false
+  )
   assert.equal(
     evaluateAcceptanceGate(
       validInput({
         producerManifests: validManifests({
-          "b22-browser-core": { prHeadSha: "different_pr_head" },
+          "b22-browser-admin-vehicle-verify": {
+            actualResults: {
+              "vehicle-browser-axe": "PASS",
+              "admin-smtp-chrome": "FAIL",
+              "foundation-medusa-cli:verification": "PASS",
+            },
+          },
         }),
       })
     ).passed,
@@ -109,6 +178,21 @@ test("acceptance-gate: fails closed on checkout SHA mismatch, missing PR provena
       validInput({
         producerManifests: validManifests({
           "b22-browser-admin-vehicle-verify": { runId: "111111" },
+        }),
+      })
+    ).passed,
+    false
+  )
+})
+
+test("acceptance-gate: retains fail-closed rejection for SHA mismatch, future runAttempt, missing/empty artifacts, and incomplete manifest", () => {
+  assert.equal(evaluateAcceptanceGate(validInput({ actualHeadSha: "other9999" })).passed, false)
+  assert.equal(evaluateAcceptanceGate(validInput({ prHeadSha: "" })).passed, false)
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({
+        producerManifests: validManifests({
+          "b22-browser-core": { prHeadSha: "different_pr_head" },
         }),
       })
     ).passed,
@@ -125,19 +209,19 @@ test("acceptance-gate: fails closed on checkout SHA mismatch, missing PR provena
     ).passed,
     false
   )
-})
-
-test("acceptance-gate: fails closed on missing artifact, empty artifact, missing marker, or incomplete test manifest", () => {
   assert.equal(
-    evaluateAcceptanceGate(validInput({ presentArtifacts: ["b22-core-provenance"] })).passed,
+    evaluateAcceptanceGate(
+      validInput({ presentArtifacts: ["b22-core-provenance", "b22-admin-vehicle-provenance"] })
+    ).passed,
     false
   )
   assert.equal(
     evaluateAcceptanceGate(
       validInput({
         artifactIntegrity: {
-          "b22-core-provenance": { exists: true, byteLength: 512 },
-          "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 0 },
+          "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
+          "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 0, hashMismatches: [] },
+          "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
         },
       })
     ).passed,
@@ -147,7 +231,7 @@ test("acceptance-gate: fails closed on missing artifact, empty artifact, missing
     evaluateAcceptanceGate(
       validInput({
         producerManifests: validManifests({
-          "b22-browser-admin-vehicle-verify": { markers: ["VEHICLE_AXE_PASS"] },
+          "b22-browser-admin-vehicle-verify": { markers: ["PASS vehicle-browser-axe.test.ts"] },
         }),
       })
     ).passed,
@@ -174,7 +258,7 @@ test("acceptance-gate: allows legitimate draft and docs-only skips only when sta
     actualHeadSha: "abc1234",
     prHeadSha: "pr1234",
     baseSha: "base1234",
-    mergeRef: "refs/pull/715/merge",
+    mergeRef: "refs/pull/716/merge",
     runId: "999999",
     runAttempt: 1,
     jobs: { static: "success", build: "success", "b22-browser-core": "skipped" },
@@ -190,7 +274,7 @@ test("acceptance-gate: allows legitimate draft and docs-only skips only when sta
     actualHeadSha: "abc1234",
     prHeadSha: "pr1234",
     baseSha: "base1234",
-    mergeRef: "refs/pull/715/merge",
+    mergeRef: "refs/pull/716/merge",
     runId: "999999",
     runAttempt: 1,
     jobs: { static: "success", build: "success", "b22-browser-core": "skipped" },
@@ -206,7 +290,7 @@ test("acceptance-gate: allows legitimate draft and docs-only skips only when sta
     actualHeadSha: "abc1234",
     prHeadSha: "pr1234",
     baseSha: "base1234",
-    mergeRef: "refs/pull/715/merge",
+    mergeRef: "refs/pull/716/merge",
     runId: "999999",
     runAttempt: 1,
     jobs: { static: "failure", build: "skipped" },
