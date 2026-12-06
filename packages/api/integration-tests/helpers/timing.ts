@@ -78,7 +78,6 @@ export function isTerminalError(err: unknown): boolean {
   if (
     name === "AssertionError" ||
     code === "ERR_ASSERTION" ||
-    name === "TypeError" ||
     name === "ReferenceError" ||
     name === "SyntaxError" ||
     name === "RangeError"

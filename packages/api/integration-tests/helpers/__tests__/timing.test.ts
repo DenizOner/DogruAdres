@@ -99,6 +99,21 @@ test("until: TransientTestError retries until success or deadline", async () => 
   )
   assert.equal(val, "ready")
   assert.equal(count, 3)
+
+  // Node/Bun fetch() throws TypeError('fetch failed') on ECONNREFUSED during server startup
+  let fetchAttempts = 0
+  const fetchVal = await until(
+    async () => {
+      fetchAttempts++
+      if (fetchAttempts < 3) throw new TypeError("fetch failed")
+      return "connected"
+    },
+    500,
+    "loopback fetch startup",
+    { intervalMs: 10 },
+  )
+  assert.equal(fetchVal, "connected")
+  assert.equal(fetchAttempts, 3)
 })
 
 test("raceWithDeadline: cancellation invokes cleanup and ignores late resolution", async () => {

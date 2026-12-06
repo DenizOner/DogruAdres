@@ -213,7 +213,9 @@ export class B06Chrome {
       await until(async({remainingMs})=>{
         const stepTimeout=Math.max(250,Math.min(10000,remainingMs()))
         try{return await this.eval(expression,stepTimeout)===true}catch(error){
-          if(error instanceof TestTimeoutError||String((error as any)?.message??error).startsWith('CDP timeout '))return false
+          if(error instanceof TerminalTestError)throw error
+          const msg=String((error as any)?.message??error)
+          if(error instanceof TestTimeoutError||error instanceof TransientTestError||msg.startsWith('CDP timeout ')||msg.includes('Browser evaluation failed'))return false
           throw error
         }
       },dl,description)
