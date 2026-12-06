@@ -2346,10 +2346,9 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
   assert.equal(noDecision[0].review_decision_request_id,null)
   // Enter the actual Staff document after independent native MFA and grant.
   await independent.openWorkspace("/platform")
-  // Trigger the already-bound refresh from an authorized real Chrome session.
-  await independent.eval("document.getElementById('platform-closing-review-refresh').onclick()")
   await independent.wait("!document.getElementById('platform-closing-review-panel').hidden && "+
-    "document.querySelectorAll('#platform-closing-review-list form').length>0")
+    "document.querySelectorAll('#platform-closing-review-list form').length>0",
+    "F10-independent-staff-closing-review-list")
   // Untrusted Store IDs cross CDP only as typed call arguments, never
   // interpolated into a JavaScript expression or CSS selector in click().
   const selected=await independent.callFunction(
