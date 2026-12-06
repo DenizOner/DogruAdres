@@ -1,5 +1,5 @@
-import { csrfToken, digest, IdentitySessions, opaque, securitySql } from "../identity-session"
-import { DEFAULT_SESSION_POLICY } from "../session-policy"
+import { csrfToken, digest, IdentitySessions, opaque, securitySql } from "../sessions/identity-session"
+import { DEFAULT_SESSION_POLICY } from "../sessions/session-policy"
 import { createHash,createDecipheriv } from "node:crypto"
 import { getAuthContextFromJwtToken } from "@medusajs/framework/http"
 

@@ -13,7 +13,7 @@ import {
   validateTransferToOffer,
 } from "./validation"
 import { INVENTORY_SOURCE, projectInventoryAudit } from "./audit-envelope"
-import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
+import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit/audit-delivery-policy"
 
 export type VerifiedInventoryMutation = {
   organizationId: string

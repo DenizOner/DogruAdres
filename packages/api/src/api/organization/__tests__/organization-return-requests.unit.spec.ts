@@ -4,7 +4,7 @@
  */
 import { GET } from "../return-requests/route"
 import { access, enabled, sessionToken } from "../../../infrastructure/http/security"
-import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),

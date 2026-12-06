@@ -291,7 +291,7 @@ describe("M0 MFA platform and personal settings ingress", () => {
     expect(r.json).toHaveBeenCalledWith(expect.objectContaining({native_factor_transition:"pending_reconciliation"}))
   })
   it("denies stale client version with 409, not a blind overwrite",async()=>{
-    const {MfaConcurrentUpdateError}=require("../../../modules/dogruadres-access/mfa-persistence")
+    const {MfaConcurrentUpdateError}=require("../../../modules/dogruadres-access/mfa/mfa-persistence")
     store.personalSetMfaPreference.mockRejectedValue(new MfaConcurrentUpdateError())
     const r=await invoke("POST",{action:"personal",user_enabled:true,expected_version:2})
     expect(r.status).toHaveBeenCalledWith(409)

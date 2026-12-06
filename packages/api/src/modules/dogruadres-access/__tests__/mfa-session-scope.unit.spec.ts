@@ -1,4 +1,4 @@
-import { IdentitySessions, mfaRuntimeEnforced, digest } from "../identity-session"
+import { IdentitySessions, mfaRuntimeEnforced, digest } from "../sessions/identity-session"
 describe("MFA version-bound session scope",()=>{
   const token="S".repeat(43),now=Date.now()
   const record={id:digest(token),person_id:"daprs_1",auth_identity_id:"auth_1",actor_type:"user",

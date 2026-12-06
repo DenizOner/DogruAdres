@@ -1,8 +1,8 @@
 import type { Context } from "@medusajs/framework/types"
 import { randomBytes } from "node:crypto"
 import AccessService, { DOGRUADRES_AUDIT_MODULE } from "../service"
-import { hashInvitationToken } from "../security"
-import { IdentitySessions } from "../identity-session"
+import { hashInvitationToken } from "../authorization/security"
+import { IdentitySessions } from "../sessions/identity-session"
 
 // Isolated method doubles test context/cardinality/error propagation, NOT SQL
 // rollback or the trigger. No module/container/bootstrap/database is initialized.

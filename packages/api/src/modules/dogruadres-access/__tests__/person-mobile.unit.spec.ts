@@ -1,6 +1,6 @@
 import type { Context } from "@medusajs/framework/types"
 import Access from "../service"
-import { IdentitySessions, digest } from "../identity-session"
+import { IdentitySessions, digest } from "../sessions/identity-session"
 
 describe("canonical Person mobile contact persistence (synthetic transaction)",()=>{
   const mobile="+905551234567"

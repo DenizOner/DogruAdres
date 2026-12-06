@@ -6,8 +6,8 @@ import {
   InvalidSmtpSettingsState,
   type SmtpAuditActor,
   type UpdateSmtpSettingsInput,
-} from "../smtp-settings"
-import type { SecuritySql } from "../identity-session"
+} from "../notifications/smtp/smtp-settings"
+import type { SecuritySql } from "../sessions/identity-session"
 
 describe("smtp-settings unit tests", () => {
   const originalKey = process.env.DOGRUADRES_SMTP_ENCRYPTION_KEY

@@ -6,8 +6,8 @@ import {
   platformLauncherAvailable,
   platformLauncherProject,
   platformLauncherValidate,
-} from "../../../modules/dogruadres-access/platform-launcher"
-import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
+} from "../../../modules/dogruadres-access/launchers/platform-launcher"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),

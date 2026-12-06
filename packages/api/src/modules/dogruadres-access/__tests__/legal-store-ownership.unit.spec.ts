@@ -1,7 +1,7 @@
-import { IdentitySessions, IdentityAccessDenied } from "../identity-session"
-import { authorizedLegalSellerIds, authorizedProductEditScope, verifiedStoreProductEditGrant, platformApprovedSellerIds } from "../legal-store-ownership"
-import { organizationActionAllowed, ownerRoleAllows, DEFAULT_OWNER_ACTIONS } from "../role-action-policy"
-import { authorizedBuyerOrganization } from "../buyer-permission"
+import { IdentitySessions, IdentityAccessDenied } from "../sessions/identity-session"
+import { authorizedLegalSellerIds, authorizedProductEditScope, verifiedStoreProductEditGrant, platformApprovedSellerIds } from "../commerce/stores/ownership/legal-store-ownership"
+import { organizationActionAllowed, ownerRoleAllows, DEFAULT_OWNER_ACTIONS } from "../authorization/role-action-policy"
+import { authorizedBuyerOrganization } from "../commerce/buyer/buyer-permission"
 
 describe("B22 legal Organization ownership candidate gate (SQL-mock, NOT PostgreSQL acceptance)", () => {
   afterEach(() => jest.restoreAllMocks())

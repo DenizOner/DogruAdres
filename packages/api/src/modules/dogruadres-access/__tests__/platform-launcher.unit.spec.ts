@@ -4,7 +4,7 @@ import {
   platformLauncherAvailable,
   platformLauncherProject,
   platformLauncherValidate,
-} from "../platform-launcher"
+} from "../launchers/platform-launcher"
 
 describe("Platform launcher domain contract", () => {
   const allTasks = [

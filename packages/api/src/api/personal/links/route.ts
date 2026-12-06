@@ -2,9 +2,9 @@ import type {MedusaRequest,MedusaResponse} from '@medusajs/framework/http'
 import type {IAuthModuleService} from '@medusajs/framework/types'
 import {z} from '@medusajs/framework/zod'
 import {access,csrf,enabled,sessionToken} from '../../../infrastructure/http/security'
-import {digest} from '../../../modules/dogruadres-access/identity-session'
+import {digest} from '../../../modules/dogruadres-access/sessions/identity-session'
 import {createHmac} from 'node:crypto'
-import type {VerifiedSecondary} from '../../../modules/dogruadres-access/account-linking'
+import type {VerifiedSecondary} from '../../../modules/dogruadres-access/identity/account-linking'
 const begin=z.object({action:z.literal('begin'),actor_type:z.enum(['member','customer']),email:z.string().email().max(254),password:z.string().min(1).max(1024)}).strict()
 const complete=z.object({action:z.literal('complete'),intent:z.string().regex(/^[A-Za-z0-9_-]{43}$/),code:z.string().regex(/^\d{6}$/).optional()}).strict()
 const unlink=z.object({action:z.literal('unlink'),binding_id:z.string().min(1).max(255)}).strict()

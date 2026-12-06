@@ -1,4 +1,4 @@
-import { DEFAULT_SESSION_POLICY } from "../../../modules/dogruadres-access/session-policy"
+import { DEFAULT_SESSION_POLICY } from "../../../modules/dogruadres-access/sessions/session-policy"
 import { parseSessionPolicyRequest, parseSessionPolicyResponse, toSessionPolicyResponse } from "../session-policy-contract"
 
 const request = () => ({ expected_version: 0, policy: { ...DEFAULT_SESSION_POLICY } })

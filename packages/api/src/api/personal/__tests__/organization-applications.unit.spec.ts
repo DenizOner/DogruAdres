@@ -9,16 +9,16 @@ import {
   TaxCertificateReviewUnavailable,
   listSubmittedOrganizationApplications,
   reviewOrganizationApplication
-} from "../../../modules/dogruadres-access/organization-application"
-import { IdentitySessions } from "../../../modules/dogruadres-access/identity-session"
+} from "../../../modules/dogruadres-access/organizations/applications/organization-application"
+import { IdentitySessions } from "../../../modules/dogruadres-access/sessions/identity-session"
 import {
   inspectPrivateTaxCertificateInventory,
   writePrivateTaxCertificate,
   readPrivateTaxCertificate,
-} from "../../../modules/dogruadres-access/private-tax-certificate-store"
-import { prepareTaxCertificate } from "../../../modules/dogruadres-access/tax-certificate-policy"
-import * as safePreview from "../../../modules/dogruadres-access/tax-certificate-safe-preview"
-import * as clamav from "../../../modules/dogruadres-access/tax-certificate-scanner"
+} from "../../../modules/dogruadres-access/organizations/documents/private-tax-certificate-store"
+import { prepareTaxCertificate } from "../../../modules/dogruadres-access/organizations/documents/tax-certificate-policy"
+import * as safePreview from "../../../modules/dogruadres-access/organizations/documents/tax-certificate-safe-preview"
+import * as clamav from "../../../modules/dogruadres-access/organizations/documents/tax-certificate-scanner"
 import { inspectTaxCertificateSnapshot, PRIVATE_TAX_DOCUMENT_READ_SQL } from "../../../scripts/tax-certificate-inventory"
 import {GET,POST} from "../organization-applications/route"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
@@ -28,12 +28,12 @@ jest.mock("../../../infrastructure/http/security",()=>({
 }))
 // Keep transport and renderer real in dedicated OS/Chrome tests. Only this
 // metadata persistence unit suite uses synthetic, explicitly scoped verdicts.
-jest.mock("../../../modules/dogruadres-access/tax-certificate-safe-preview",()=>({
-  ...jest.requireActual("../../../modules/dogruadres-access/tax-certificate-safe-preview"),
+jest.mock("../../../modules/dogruadres-access/organizations/documents/tax-certificate-safe-preview",()=>({
+  ...jest.requireActual("../../../modules/dogruadres-access/organizations/documents/tax-certificate-safe-preview"),
   prepareScannedTaxCertificatePreview:jest.fn(),
 }))
-jest.mock("../../../modules/dogruadres-access/tax-certificate-scanner",()=>({
-  ...jest.requireActual("../../../modules/dogruadres-access/tax-certificate-scanner"),
+jest.mock("../../../modules/dogruadres-access/organizations/documents/tax-certificate-scanner",()=>({
+  ...jest.requireActual("../../../modules/dogruadres-access/organizations/documents/tax-certificate-scanner"),
   currentClamdSignatureIdentity:jest.fn(),
 }))
 

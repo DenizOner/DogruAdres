@@ -4,7 +4,7 @@ import { createInvitationWorkflow } from "../../../workflows/dogruadres-access/c
 import { acceptInvitationWorkflow } from "../../../workflows/dogruadres-access/accept-invitation"
 import { revokeInvitationWorkflow } from "../../../workflows/dogruadres-access/revoke-invitation"
 import { verifiedEmailForActorContext } from "../../dogruadres/invitations/accept/route"
-import { sendSmtpEmail } from "../../../modules/dogruadres-access/smtp-client"
+import { sendSmtpEmail } from "../../../modules/dogruadres-access/notifications/smtp/smtp-client"
 
 jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),
@@ -21,7 +21,7 @@ jest.mock("../../../workflows/dogruadres-access/revoke-invitation", () => ({
 jest.mock("../../dogruadres/invitations/accept/route", () => ({
   verifiedEmailForActorContext: jest.fn(),
 }))
-jest.mock("../../../modules/dogruadres-access/smtp-client", () => ({
+jest.mock("../../../modules/dogruadres-access/notifications/smtp/smtp-client", () => ({
   sendSmtpEmail: jest.fn(),
 }))
 

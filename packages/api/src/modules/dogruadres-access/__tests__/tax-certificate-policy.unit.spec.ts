@@ -2,7 +2,7 @@ import { gzipSync } from "node:zlib"
 import {
   inspectTaxCertificate, InvalidTaxCertificate, TAX_CERTIFICATE_MAX_BYTES,
   prepareTaxCertificate, restoreTaxCertificate, type PreparedTaxCertificate
-} from "../tax-certificate-policy"
+} from "../organizations/documents/tax-certificate-policy"
 
 const pdf=Buffer.from("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n","ascii")
 // Actual 1×1 JPEG test file, not the former SOI/APP0/EOI skeleton.
@@ -222,7 +222,7 @@ describe("B22 immutable private directory — real OS synthetic files, no HTTP",
   const path=require("node:path") as typeof import("node:path")
   const {
     writePrivateTaxCertificate, readPrivateTaxCertificate,
-  }=require("../private-tax-certificate-store") as typeof import("../private-tax-certificate-store")
+  }=require("../organizations/documents/private-tax-certificate-store") as typeof import("../organizations/documents/private-tax-certificate-store")
 
   it("stores the exact UUID v4 filename outside public static and restores original PDF",async()=>{
     const root=await fs.mkdtemp(path.join(os.tmpdir(),"da-b22-private-"))

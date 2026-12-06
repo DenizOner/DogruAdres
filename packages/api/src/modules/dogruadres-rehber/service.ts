@@ -9,7 +9,7 @@ import {
   type ContactValues,
 } from "./validation"
 import { projectRehberAudit, REHBER_SOURCE } from "./audit-envelope"
-import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit-delivery-policy"
+import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit/audit-delivery-policy"
 
 export type VerifiedContactMutation = {
   organizationId: string

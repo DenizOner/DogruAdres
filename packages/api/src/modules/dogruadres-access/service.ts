@@ -1,6 +1,6 @@
 /// <reference lib="es2022.intl" />
-import { claimAuditDelivery, loadClaimedAuditEvent, acknowledgeAuditDelivery, deferAuditDelivery, quarantineAuditDelivery, type DeliveryManager } from "./audit-delivery"
-import type { OutboxClaim, DeliveryErrorCode } from "./audit-delivery-policy"
+import { claimAuditDelivery, loadClaimedAuditEvent, acknowledgeAuditDelivery, deferAuditDelivery, quarantineAuditDelivery, type DeliveryManager } from "./audit/audit-delivery"
+import type { OutboxClaim, DeliveryErrorCode } from "./audit/audit-delivery-policy"
 import {
   InjectTransactionManager,
   MedusaContext,
@@ -10,30 +10,30 @@ import type { Context } from "@medusajs/framework/types"
 
 import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, Person } from "./models"
 
-import { IdentitySessions, securitySql, type BrowserMfaPurpose, type SecuritySql } from "./identity-session"
-import { type MfaAuditActor } from "./mfa-persistence"
-import { type MfaPlatformMode } from "./mfa-policy"
+import { IdentitySessions, securitySql, type BrowserMfaPurpose, type SecuritySql } from "./sessions/identity-session"
+import { type MfaAuditActor } from "./mfa/mfa-persistence"
+import { type MfaPlatformMode } from "./mfa/mfa-policy"
 import { generateJwtToken } from "@medusajs/framework/utils"
-import { ActorDelegation } from './actor-delegation'
-import { StoreOwnerLifecycleOperations } from './store-owner-lifecycle'
-import { StoreLifecycleOperations } from './store-lifecycle'
-import { StoreRenameOperations } from './store-rename'
-import { StoreApplicationOperations } from './store-application-operations'
-import { StoreProductPermissionOperations } from './store-product-permissions'
-import { BuyerOperations } from './buyer-operations'
-import { ProductDraftOperations } from './product-draft-operations'
-import { LauncherOperations } from './launcher-operations'
-import { NativeMfaOperations } from './native-mfa-operations'
-import { SmtpOperations } from './smtp-operations'
-import {AccountLinking,type VerifiedSecondary} from './account-linking'
+import { ActorDelegation } from './authorization/actor-delegation'
+import { StoreOwnerLifecycleOperations } from './commerce/stores/lifecycle/store-owner-lifecycle'
+import { StoreLifecycleOperations } from './commerce/stores/lifecycle/store-lifecycle'
+import { StoreRenameOperations } from './commerce/stores/naming/store-rename'
+import { StoreApplicationOperations } from './commerce/stores/applications/store-application-operations'
+import { StoreProductPermissionOperations } from './commerce/products/store-product-permissions'
+import { BuyerOperations } from './commerce/buyer/buyer-operations'
+import { ProductDraftOperations } from './commerce/products/product-draft-operations'
+import { LauncherOperations } from './launchers/launcher-operations'
+import { NativeMfaOperations } from './mfa/native-mfa-operations'
+import { SmtpOperations } from './notifications/smtp/smtp-operations'
+import {AccountLinking,type VerifiedSecondary} from './identity/account-linking'
 import {
   type UpdateSmtpSettingsInput,
-} from "./smtp-settings"
-import { PersonalNotifications } from "./personal-notifications"
-import { PersonalNotificationPreferences } from "./notification-preferences"
-import { STORE_RENAME_RISK_VERSION } from "./store-name-policy"
-import type { StoreRequest } from "./store-application"
-import { type StoreDraftInput } from "./store-application-draft"
+} from "./notifications/smtp/smtp-settings"
+import { PersonalNotifications } from "./notifications/personal-notifications"
+import { PersonalNotificationPreferences } from "./notifications/notification-preferences"
+import { STORE_RENAME_RISK_VERSION } from "./commerce/stores/naming/store-name-policy"
+import type { StoreRequest } from "./commerce/stores/applications/store-application"
+import { type StoreDraftInput } from "./commerce/stores/applications/store-application-draft"
 import {
   listOrganizationDrafts,
   saveOrganizationDraft,
@@ -49,10 +49,10 @@ import {
   type UploadDocumentPayload,
   type SubmitApplicationPayload,
   type OrganizationDraftCursor,
-} from "./organization-application"
+} from "./organizations/applications/organization-application"
 
-import { OrganizationMembershipOperations } from "./organization-membership-operations"
-import { IdentityCoreOperations } from "./identity-core-operations"
+import { OrganizationMembershipOperations } from "./memberships/organization-membership-operations"
+import { IdentityCoreOperations } from "./identity/identity-core-operations"
 export type ActorReference = Readonly<{ actor_type: string; actor_id: string }>
 
 export type ProvisionOrganizationInput = Readonly<{

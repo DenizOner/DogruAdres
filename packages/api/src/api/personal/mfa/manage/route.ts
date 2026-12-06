@@ -3,9 +3,9 @@ import type {IAuthModuleService} from "@medusajs/framework/types"
 import {z} from "@medusajs/framework/zod"
 import {access,csrf,sessionToken} from "../../../../infrastructure/http/security"
 import {mfaSettingsEnabled} from "../route"
-import {mfaRuntimeEnforced} from "../../../../modules/dogruadres-access/identity-session"
-import {digest} from "../../../../modules/dogruadres-access/identity-session"
-import {readNativeMfaSummary} from "../../../../modules/dogruadres-access/native-mfa-summary"
+import {mfaRuntimeEnforced} from "../../../../modules/dogruadres-access/sessions/identity-session"
+import {digest} from "../../../../modules/dogruadres-access/sessions/identity-session"
+import {readNativeMfaSummary} from "../../../../modules/dogruadres-access/mfa/native-mfa-summary"
 const proof=z.discriminatedUnion("method",[
   z.object({action:z.literal("disable"),method:z.literal("totp"),code:z.string().regex(/^\d{6}$/)}).strict(),
   z.object({action:z.literal("disable"),method:z.literal("recovery_code"),code:z.string().min(8).max(128).regex(/^[A-Za-z0-9-]+$/)}).strict(),

@@ -1,12 +1,12 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
-import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 import {
   ALL_PLATFORM_LAUNCHER_IDS,
   PlatformLauncherConflict,
   PlatformLauncherInvalid,
-} from "../../../modules/dogruadres-access/platform-launcher"
+} from "../../../modules/dogruadres-access/launchers/platform-launcher"
 
 export const AUTHENTICATE = false
 

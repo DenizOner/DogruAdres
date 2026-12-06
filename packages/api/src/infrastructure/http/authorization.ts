@@ -6,7 +6,7 @@ import {
 } from "./organization-authorization"
 import type DogruAdresAccessModuleService from "../../modules/dogruadres-access/service"
 import { DOGRUADRES_ACCESS_MODULE } from "../../modules/dogruadres-access/constants"
-import { organizationActionAllowed } from "../../modules/dogruadres-access/role-action-policy"
+import { organizationActionAllowed } from "../../modules/dogruadres-access/authorization/role-action-policy"
 import { enabled, sessionToken } from "./security"
 
 export type DogruAdresOrganizationAction =

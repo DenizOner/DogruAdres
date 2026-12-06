@@ -4,7 +4,7 @@
  * handles all cleanup. No production or protected DB is ever touched.
  */
 import assert from "node:assert/strict"
-import { platformApprovedSellerIds, verifiedStoreProductEditGrant } from "../../src/modules/dogruadres-access/legal-store-ownership"
+import { platformApprovedSellerIds, verifiedStoreProductEditGrant } from "../../src/modules/dogruadres-access/commerce/stores/ownership/legal-store-ownership"
 
 type Sql = { unsafe(statement: string, params?: readonly unknown[]): Promise<any[]> }
 

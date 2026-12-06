@@ -1,6 +1,6 @@
 import type { MedusaRequest, MedusaResponse, MedusaNextFunction } from "@medusajs/framework/http"
 import { timingSafeEqual } from "node:crypto"
-import { digest } from "../../modules/dogruadres-access/identity-session"
+import { digest } from "../../modules/dogruadres-access/sessions/identity-session"
 import { VISITOR_RATE_HEADER, verifyVisitorRateSource } from "./visitor-rate-source"
 import Access from "../../modules/dogruadres-access/service"
 

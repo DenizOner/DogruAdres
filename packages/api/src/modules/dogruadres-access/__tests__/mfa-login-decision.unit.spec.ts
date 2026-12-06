@@ -1,6 +1,6 @@
 import type { Context } from "@medusajs/framework/types"
 import AccessService from "../service"
-import { MfaPersistence } from "../mfa-persistence"
+import { MfaPersistence } from "../mfa/mfa-persistence"
 
 // Real Foundation decision function under its existing Medusa context decorator.
 // Persistence and binding reads are bounded mocks, not database acceptance.

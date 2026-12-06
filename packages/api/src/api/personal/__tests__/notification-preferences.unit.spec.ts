@@ -1,7 +1,7 @@
 import { GET, POST } from "../notification-preferences/route"
 import { GET as personalPageGET } from "../route"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
-import { IdentityAccessDenied, IdentitySessions } from "../../../modules/dogruadres-access/identity-session"
+import { IdentityAccessDenied, IdentitySessions } from "../../../modules/dogruadres-access/sessions/identity-session"
 import {
   defaultNotificationPreferences,
   NotificationPreferenceConflictError,
@@ -9,7 +9,7 @@ import {
   PersonalNotificationPreferences,
   queueDigestIfEligible,
   validatePreferenceMap,
-} from "../../../modules/dogruadres-access/notification-preferences"
+} from "../../../modules/dogruadres-access/notifications/notification-preferences"
 
 jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),

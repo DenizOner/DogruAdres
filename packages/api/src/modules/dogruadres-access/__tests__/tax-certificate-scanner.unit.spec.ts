@@ -5,8 +5,8 @@ import { join } from "node:path"
 import {
   TaxCertificateScannerUnavailable, verifyTaxCertificateWithClamd,
   currentClamdSignatureIdentity
-} from "../tax-certificate-scanner"
-import { makeSafeTaxCertificatePreview, TaxCertificateSafePreviewUnavailable } from "../tax-certificate-safe-preview"
+} from "../organizations/documents/tax-certificate-scanner"
+import { makeSafeTaxCertificatePreview, TaxCertificateSafePreviewUnavailable } from "../organizations/documents/tax-certificate-safe-preview"
 
 describe("B22 local ClamAV scanner fail-closed transport", () => {
   const sample = Buffer.from("%PDF-1.7\n% synthetic scanner-only fixture\n%%EOF\n")

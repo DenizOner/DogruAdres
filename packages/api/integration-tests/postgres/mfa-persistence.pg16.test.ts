@@ -22,8 +22,8 @@ import { Migration20261021235000 } from "../../src/modules/dogruadres-access/mig
 import {
   MfaPersistence, MfaConcurrentUpdateError, MfaOutboxFailure,
   type MfaAuditActor,
-} from "../../src/modules/dogruadres-access/mfa-persistence"
-import type { SecuritySql } from "../../src/modules/dogruadres-access/identity-session"
+} from "../../src/modules/dogruadres-access/mfa/mfa-persistence"
+import type { SecuritySql } from "../../src/modules/dogruadres-access/sessions/identity-session"
 
 type QueryClient = {
   unsafe(sql: string, params?: readonly unknown[]): Promise<any[]>
@@ -341,7 +341,7 @@ async function main() {
       // This is a process-level persistence test, NOT a Medusa HTTP/server
       // restart or an authenticated browser-session acceptance test.
       const code = String.raw`
-        import { MfaPersistence } from "./src/modules/dogruadres-access/mfa-persistence.ts"
+        import { MfaPersistence } from "./src/modules/dogruadres-access/mfa/mfa-persistence.ts"
         const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
         if (process.env.CI !== "true" ||
             process.env.PG_MFA_TEST_SENTINEL !== "mfa-pg16-disposable-ci-v1" ||

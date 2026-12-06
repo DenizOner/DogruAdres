@@ -12,7 +12,7 @@ import { Migration20261017150237 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261018000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261018000000"
 import { Migration20261018010000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261018010000"
 import { Migration20261025120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261025120000"
-import { claimAuditDelivery, loadClaimedAuditEvent, acknowledgeAuditDelivery, deferAuditDelivery, quarantineAuditDelivery } from "../../src/modules/dogruadres-access/audit-delivery"
+import { claimAuditDelivery, loadClaimedAuditEvent, acknowledgeAuditDelivery, deferAuditDelivery, quarantineAuditDelivery } from "../../src/modules/dogruadres-access/audit/audit-delivery"
 import { projectFoundationAuditEvent, matchesAuditIndexProjection } from "../../src/modules/dogruadres-audit-index/envelope"
 import { relayOneFoundationAudit } from "../../src/workflows/dogruadres-audit-relay/relay"
 import { Migration20261020230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230000"

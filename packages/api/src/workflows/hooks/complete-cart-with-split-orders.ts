@@ -1,7 +1,7 @@
 import { MedusaError } from "@medusajs/framework/utils"
 import { completeCartWithSplitOrdersWorkflow } from "@mercurjs/core/workflows"
 import { DOGRUADRES_ACCESS_MODULE } from "../../modules/dogruadres-access/constants"
-import { nativeSellerTradingAt } from "../../modules/dogruadres-access/native-seller-trading"
+import { nativeSellerTradingAt } from "../../modules/dogruadres-access/commerce/stores/native-seller-trading"
 
 export type CheckoutCartSnapshot = {
   id?: unknown

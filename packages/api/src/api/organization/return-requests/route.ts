@@ -1,8 +1,8 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
 import { access, enabled, sessionToken } from "../../../infrastructure/http/security"
-import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
-import { nativeSellerTradingAt } from "../../../modules/dogruadres-access/native-seller-trading"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
+import { nativeSellerTradingAt } from "../../../modules/dogruadres-access/commerce/stores/native-seller-trading"
 
 /**
  * #377 Buyer Organization Returns read (source-only phase).

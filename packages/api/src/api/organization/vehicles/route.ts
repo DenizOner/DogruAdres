@@ -79,7 +79,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   // Inactive org/member rows are excluded at the query level and never reach this handler.
   // 'status' is NOT included in the SELECT list (identity-session.ts:236) — an application-layer
   // field check would read 'undefined' and would incorrectly block all valid users.
-  // SQL contract reference: packages/api/src/modules/dogruadres-access/identity-session.ts:232-249
+  // SQL contract reference: packages/api/src/modules/dogruadres-access/sessions/identity-session.ts:232-249
 
   const includeDeleted = req.query?.include_deleted === "true" || req.query?.include_deleted === "1"
   const vehicleService = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)

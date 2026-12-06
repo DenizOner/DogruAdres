@@ -17,7 +17,7 @@ import { Migration20261110120000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261112130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261112130000"
 import { Migration20261115184500 } from "../../src/modules/dogruadres-access/migrations/Migration20261115184500"
 import { runPlatformClosingEmailTick, runOwnerClosingEmailTick } from "../../src/jobs/dogruadres-platform-closing-email"
-import { canonicalEventForOutbox } from "../../src/modules/dogruadres-access/audit-delivery-policy"
+import { canonicalEventForOutbox } from "../../src/modules/dogruadres-access/audit/audit-delivery-policy"
 import { projectFoundationAuditEvent } from "../../src/modules/dogruadres-audit-index/envelope"
 
 type Pg = { unsafe(query:string,params?:readonly unknown[]):Promise<any[]> }

@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/da-fikret-378-focused.yml'
       - 'quality/e2e/test_fikret_378_smtp_reply_bounds.py'
-      - 'packages/api/src/modules/dogruadres-access/smtp-client.ts'
+      - 'packages/api/src/modules/dogruadres-access/notifications/smtp/smtp-client.ts'
 
 permissions:
   contents: read
@@ -43,7 +43,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test -f quality/e2e/test_fikret_378_smtp_reply_bounds.py
-          test -f packages/api/src/modules/dogruadres-access/smtp-client.ts
+          test -f packages/api/src/modules/dogruadres-access/notifications/smtp/smtp-client.ts
           printf 'PR=%s HEAD=%s BASE=%s MERGE=%s\n' "454" "$EXPECTED_PR_HEAD" "$EXPECTED_PR_BASE" "$(git rev-parse HEAD)"
           python3 --version
           node --version

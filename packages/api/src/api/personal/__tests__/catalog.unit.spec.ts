@@ -5,10 +5,10 @@ import "./order-groups.unit.spec"
 import {GET} from "../../organization/catalog/route"
 import {access,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {MercurModules} from "@mercurjs/types"
-import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
+import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
 import {nativeDirectTryListPrice} from "../../organization/catalog/native-try-list-price"
 import {nativeBuyerGroupTryReference} from "../../organization/catalog/native-group-try-reference"
-import {nativeSellerTradingAt} from "../../../modules/dogruadres-access/native-seller-trading"
+import {nativeSellerTradingAt} from "../../../modules/dogruadres-access/commerce/stores/native-seller-trading"
 
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()

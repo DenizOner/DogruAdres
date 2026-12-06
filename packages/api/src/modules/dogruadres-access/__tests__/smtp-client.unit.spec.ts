@@ -1,7 +1,7 @@
 import net from "node:net"
 import { PassThrough } from "node:stream"
 import dns from "node:dns"
-import { isPrivateIp, resolveAndValidateHost, getResolvedSmtpConfig, SmtpConnection } from "../smtp-client"
+import { isPrivateIp, resolveAndValidateHost, getResolvedSmtpConfig, SmtpConnection } from "../notifications/smtp/smtp-client"
 
 describe("smtp-client unit tests", () => {
   const originalEnv = process.env

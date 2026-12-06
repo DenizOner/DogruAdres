@@ -1,5 +1,5 @@
-import {AccountLinking} from '../account-linking'
-import {IdentitySessions} from '../identity-session'
+import {AccountLinking} from '../identity/account-linking'
+import {IdentitySessions} from '../sessions/identity-session'
 describe('dual-proof Foundation contract (SQL mocks only)',()=>{
   afterEach(()=>jest.restoreAllMocks())
   const s={id:'session',person_id:'person',auth_identity_id:'primary',actor_type:'user',actor_id:'user'},proof={auth_identity_id:'secondary',actor_type:'member' as const,actor_id:'mem_actor',proof_fingerprint:'verified-native-version'}

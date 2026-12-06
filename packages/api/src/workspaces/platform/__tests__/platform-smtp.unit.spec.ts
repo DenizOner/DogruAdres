@@ -1,6 +1,6 @@
 import { GET, POST } from "../../../api/platform/smtp/route"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
-import { SmtpConcurrentUpdateError, SmtpCredentialScopeChanged } from "../../../modules/dogruadres-access/smtp-settings"
+import { SmtpConcurrentUpdateError, SmtpCredentialScopeChanged } from "../../../modules/dogruadres-access/notifications/smtp/smtp-settings"
 
 jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),

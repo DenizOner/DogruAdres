@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict"
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { authorizedBuyerOrganizationDecision } from "../../src/modules/dogruadres-access/buyer-permission"
+import { authorizedBuyerOrganizationDecision } from "../../src/modules/dogruadres-access/commerce/buyer/buyer-permission"
 import { Migration20261017135550 } from "../../src/modules/dogruadres-access/migrations/Migration20261017135550"
 import { Migration20261017150237 } from "../../src/modules/dogruadres-access/migrations/Migration20261017150237"
 import { Migration20261018000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261018000000"

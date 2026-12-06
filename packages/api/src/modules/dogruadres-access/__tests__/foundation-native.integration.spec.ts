@@ -10,13 +10,13 @@
  */
 import { moduleIntegrationTestRunner } from "@medusajs/test-utils"
 import { randomBytes } from "node:crypto"
-import { deriveInvitationToken } from "../security"
+import { deriveInvitationToken } from "../authorization/security"
 import { DOGRUADRES_ACCESS_MODULE } from "../index"
 import AccessService from "../service"
 import { Migration20261020230000 } from "../migrations/Migration20261020230000"
 import { Migration20261021231000 } from "../migrations/Migration20261021231000"
 import { Migration20261021233000 } from "../migrations/Migration20261021233000"
-import { digest } from "../identity-session"
+import { digest } from "../sessions/identity-session"
 import {
   ActorMapping, AuditEvent, AuditOutbox, Invitation,
   Membership, Organization, Person,

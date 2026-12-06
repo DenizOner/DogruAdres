@@ -1,7 +1,7 @@
 import type {MedusaRequest,MedusaResponse} from "@medusajs/framework/http"
 import {z} from "@medusajs/framework/zod"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
-import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
+import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
 
 export const AUTHENTICATE=false
 const id=z.string().regex(/^sel_[A-Za-z0-9_-]+$/)

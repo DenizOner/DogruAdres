@@ -1,5 +1,5 @@
-import { claimAuditDelivery, acknowledgeAuditDelivery, deferAuditDelivery, quarantineAuditDelivery, loadClaimedAuditEvent } from "../audit-delivery"
-import { canonicalEventForOutbox, retryDelaySeconds } from "../audit-delivery-policy"
+import { claimAuditDelivery, acknowledgeAuditDelivery, deferAuditDelivery, quarantineAuditDelivery, loadClaimedAuditEvent } from "../audit/audit-delivery"
+import { canonicalEventForOutbox, retryDelaySeconds } from "../audit/audit-delivery-policy"
 
 // SQL doubles validate SQL/argument/fencing contracts, NOT real row locking,
 // concurrent transactions, PostgreSQL CHECK constraints or physical rollback.

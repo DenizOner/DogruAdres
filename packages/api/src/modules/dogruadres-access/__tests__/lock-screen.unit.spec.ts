@@ -1,5 +1,5 @@
-import { DEFAULT_SESSION_POLICY } from "../session-policy"
-import { IdentityAccessDenied, IdentitySessions, digest } from "../identity-session"
+import { DEFAULT_SESSION_POLICY } from "../sessions/session-policy"
+import { IdentityAccessDenied, IdentitySessions, digest } from "../sessions/identity-session"
 
 const TOKEN = "A".repeat(43)
 const TOKEN_HASH = digest(TOKEN)

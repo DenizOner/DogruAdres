@@ -2,7 +2,7 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { access, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { timelinePage, TimelineError } from "../../../infrastructure/http/audit-timeline"
 import { DOGRUADRES_AUDIT_INDEX_MODULE } from "../../../modules/dogruadres-audit-index"
-import { organizationActionAllowed } from "../../../modules/dogruadres-access/role-action-policy"
+import { organizationActionAllowed } from "../../../modules/dogruadres-access/authorization/role-action-policy"
 import type AuditIndexModuleService from "../../../modules/dogruadres-audit-index/service"
 
 // #482 Aşama 2: Moved from /personal/audit-timeline → /organization/audit-timeline

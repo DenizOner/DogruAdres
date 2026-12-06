@@ -3,7 +3,7 @@ import {z} from "@medusajs/framework/zod"
 import type {Context} from "@medusajs/framework/types"
 import {approveSellerWorkflow,terminateSellerWorkflow,unsuspendSellerWorkflow} from "@mercurjs/core/workflows"
 import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/security"
-import {IdentityAccessDenied} from "../../../modules/dogruadres-access/identity-session"
+import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
 
 export const AUTHENTICATE=false
 const approval=z.object({

@@ -1,7 +1,7 @@
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { GET, POST } from "../launcher/route"
-import { CompanyLauncherConflict, CompanyLauncherInvalid } from "../../../modules/dogruadres-access/company-launcher"
-import { IdentityAccessDenied } from "../../../modules/dogruadres-access/identity-session"
+import { CompanyLauncherConflict, CompanyLauncherInvalid } from "../../../modules/dogruadres-access/launchers/company-launcher"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(), csrf: jest.fn(), enabled: jest.fn(), sessionToken: jest.fn(),

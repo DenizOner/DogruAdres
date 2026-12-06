@@ -1,4 +1,4 @@
-import { mayAcceptInvitation, type InvitationAcceptanceInput } from "../invitation-policy"
+import { mayAcceptInvitation, type InvitationAcceptanceInput } from "../invitations/invitation-policy"
 
 /**
  * Exhaustive unit tests for `mayAcceptInvitation`.

@@ -1,12 +1,12 @@
 import {POST} from "../mfa/manage/route"
 import {access,csrf,sessionToken} from "../../../infrastructure/http/security"
 import {mfaSettingsEnabled} from "../mfa/route"
-import {mfaRuntimeEnforced} from "../../../modules/dogruadres-access/identity-session"
-import {readNativeMfaSummary} from "../../../modules/dogruadres-access/native-mfa-summary"
+import {mfaRuntimeEnforced} from "../../../modules/dogruadres-access/sessions/identity-session"
+import {readNativeMfaSummary} from "../../../modules/dogruadres-access/mfa/native-mfa-summary"
 jest.mock("../../../infrastructure/http/security",()=>({access:jest.fn(),csrf:jest.fn(),sessionToken:jest.fn()}))
 jest.mock("../mfa/route",()=>({mfaSettingsEnabled:jest.fn()}))
-jest.mock("../../../modules/dogruadres-access/identity-session",()=>({mfaRuntimeEnforced:jest.fn(),digest:(x:string)=>x}))
-jest.mock("../../../modules/dogruadres-access/native-mfa-summary",()=>({readNativeMfaSummary:jest.fn()}))
+jest.mock("../../../modules/dogruadres-access/sessions/identity-session",()=>({mfaRuntimeEnforced:jest.fn(),digest:(x:string)=>x}))
+jest.mock("../../../modules/dogruadres-access/mfa/native-mfa-summary",()=>({readNativeMfaSummary:jest.fn()}))
 describe("native MFA management exact identity boundary",()=>{
  const store={personalManageNativeMfa:jest.fn(),personalLoginAttempt:jest.fn(),personalSession:jest.fn(),personalPrepareNativeMfaDisable:jest.fn(),personalCompletePreparedNativeMfaDisable:jest.fn()}
  const auth={generateAuthMfaRecoveryCodes:jest.fn(),listAuthMfa:jest.fn(),disableAuthMfa:jest.fn()}

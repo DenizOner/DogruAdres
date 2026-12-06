@@ -1,8 +1,8 @@
 import { resolveVerificationOrigin, renderVerificationEmail } from "../verification-email"
 import { renderCustomerPasswordResetEmail } from "../password-reset-email"
 import { SmtpNotificationProviderService } from "../index"
-import { sendSmtpEmail } from "../../dogruadres-access/smtp-client"
-jest.mock("../../dogruadres-access/smtp-client", () => ({ sendSmtpEmail: jest.fn() }))
+import { sendSmtpEmail } from "../../dogruadres-access/notifications/smtp/smtp-client"
+jest.mock("../../dogruadres-access/notifications/smtp/smtp-client", () => ({ sendSmtpEmail: jest.fn() }))
 const send = sendSmtpEmail as jest.Mock
 const original = process.env
 beforeEach(() => { process.env = { ...original }; delete process.env.STOREFRONT_URL; delete process.env.PUBLIC_ORIGIN; delete process.env.MEDUSA_STOREFRONT_URL; send.mockReset() })

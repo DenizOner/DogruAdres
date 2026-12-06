@@ -1,7 +1,7 @@
-import {hasRecentMfaProof} from "../mfa-management"
+import {hasRecentMfaProof} from "../mfa/mfa-management"
 import AccessService from "../service"
-import {IdentitySessions} from "../identity-session"
-import {MfaPersistence} from "../mfa-persistence"
+import {IdentitySessions} from "../sessions/identity-session"
+import {MfaPersistence} from "../mfa/mfa-persistence"
 describe("MFA management Foundation transaction",()=>{
  const service=Object.create(AccessService.prototype) as AccessService
  const session:any={person_id:'person_self',auth_identity_id:'auth_self',actor_type:'user',actor_id:'user_self',last_strong_auth_at:new Date(1000),now_ms:2000,mfa_purpose:'full'}
