@@ -340,8 +340,8 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(archivedRo.orderAssignHidden, true, "Archived vehicle detail must hide order assign form")
   assert.equal(archivedRo.patchStatus, 404, "PATCH on archived vehicle with valid vehicle_id query must return 404 VEHICLE_NOT_FOUND")
 
-  const auditVeh = Number((await q("SELECT count(*)::int n FROM da_vehicle_audit_outbox WHERE organization_id=$1 AND target_id=$2", [organizationId, vehicleId]))[0].n)
-  const auditQuote = Number((await q("SELECT count(*)::int n FROM da_quote_audit_outbox WHERE organization_id=$1 AND target_id=$2", [organizationId, quoteId]))[0].n)
+  const auditVeh = Number((await q("SELECT count(*)::int n FROM da_vehicle_audit_outbox o JOIN da_vehicle_audit_event e ON e.id = o.source_audit_event_id WHERE e.organization_id=$1 AND e.target_id=$2", [organizationId, vehicleId]))[0].n)
+  const auditQuote = Number((await q("SELECT count(*)::int n FROM da_quote_audit_outbox o JOIN da_quote_audit_event e ON e.id = o.source_audit_event_id WHERE e.organization_id=$1 AND e.target_id=$2", [organizationId, quoteId]))[0].n)
   assert.ok(auditVeh >= 4, "Vehicle audit outbox must record create, link/unlink, edit, and archive for exact vehicleId")
   assert.ok(auditQuote >= 6, "Quote audit outbox must record create, approve, send, v2 edit, re-approve, send, and exports for exact quoteId")
 

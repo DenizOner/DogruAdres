@@ -109,9 +109,9 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     const ncPanel=el('company-quote-send-new-contact-panel');if(ncPanel)ncPanel.hidden=true;
     for(const id of ['company-quotes-list','company-quote-edit-items-container']){const n=el(id);if(n&&typeof n.replaceChildren==='function')n.replaceChildren();}
     for(const id of ['company-quotes-status','company-quote-settings-status','company-quote-form-error','company-quote-edit-error','company-quote-send-error','company-quote-send-new-contact-status']){const n=el(id);if(n)n.textContent='';}
-    for(const fid of ['company-settings-form','company-quote-settings-form','company-quote-create-form','company-quote-edit-form','company-quote-send-form']){
+    for(const fid of ['company-quote-settings-form','company-quote-create-form','company-quote-edit-form','company-quote-send-form']){
       const f=el(fid);if(f&&typeof f.reset==='function')f.reset();
-      if(fid!=='company-settings-form')setQuoteFormState(fid,false);
+      setQuoteFormState(fid,false);
     }
     resetCreateItems('company-quote-items-container');
     clearVehicleQuotes();
@@ -212,6 +212,8 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     sendingQuoteObj=q;
     const f=el('company-quote-send-form');if(!f)return;
     const errEl=el('company-quote-send-error');if(errEl)errEl.textContent='';
+    const ncPanel=el('company-quote-send-new-contact-panel');if(ncPanel)ncPanel.hidden=true;
+    const ncSt=el('company-quote-send-new-contact-status');if(ncSt)ncSt.textContent='';
     const lbl=el('company-quote-send-label');if(lbl)lbl.textContent=q.quote_number+' (v'+q.active_version+') Gönderim Kaydı';
     populateQuoteSelect('company-quote-send-contact-select',cachedQuoteContacts,'Rehber kişisi seçilmedi',c=>c.display_name);
     if(f.elements.recipient_contact_id){
@@ -483,6 +485,8 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
   if(el('company-quote-send-cancel')){
     el('company-quote-send-cancel').onclick=()=>{
       sendingQuoteObj=null;
+      const ncPanel=el('company-quote-send-new-contact-panel');if(ncPanel)ncPanel.hidden=true;
+      const ncSt=el('company-quote-send-new-contact-status');if(ncSt)ncSt.textContent='';
       const focusTarget=el('company-quotes-refresh')||el('company-quotes-panel');
       if(focusTarget&&typeof focusTarget.focus==='function')focusTarget.focus();
       setQuoteFormState('company-quote-send-form',false);
@@ -616,6 +620,8 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       if(!currentOrg||!sendingQuoteObj||quoteSubmitting)return;
       const f=e.target,q=sendingQuoteObj,org=currentOrg,epoch=quoteEpoch(),seq=++quoteSubmitSeq;
       const errEl=el('company-quote-send-error');if(errEl)errEl.textContent='';
+    const ncPanel=el('company-quote-send-new-contact-panel');if(ncPanel)ncPanel.hidden=true;
+    const ncSt=el('company-quote-send-new-contact-status');if(ncSt)ncSt.textContent='';
       const recipientName=String(f.elements.recipient_name?.value||'').trim().slice(0,120);
       if(!recipientName){if(errEl)errEl.textContent='Gönderim için açık alıcı adı girilmelidir.';return;}
       const contactId=String(f.elements.recipient_contact_id?.value||'').trim()||null;
