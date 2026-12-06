@@ -196,6 +196,7 @@ test("acceptance-gate: fails closed on missing, failed, cancelled, or mismatched
     producerManifests: manifests,
     fetchImpl: async (url) => {
       if (String(url).includes("/attempts/1/jobs")) {
+        // Omit job.run_attempt to match GitHub's documented REST schema for /attempts/{attempt}/jobs
         return new Response(
           JSON.stringify({
             jobs: [
@@ -203,7 +204,6 @@ test("acceptance-gate: fails closed on missing, failed, cancelled, or mismatched
                 id: 101,
                 name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
                 run_id: 999999,
-                run_attempt: 1,
                 status: "completed",
                 conclusion: "success",
               },

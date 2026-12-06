@@ -341,7 +341,7 @@ export async function fetchProducerAttemptProvenance({
         jobWorkflowName: job.name,
         githubJobId: job.id,
         runId: String(job.run_id),
-        runAttempt: Number(job.run_attempt),
+        runAttempt: job.run_attempt !== undefined && job.run_attempt !== null ? Number(job.run_attempt) : attempt,
         status: job.status,
         conclusion: job.conclusion,
       }
