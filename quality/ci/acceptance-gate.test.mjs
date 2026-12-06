@@ -185,6 +185,70 @@ test("acceptance-gate: fails closed on SHA-256 mismatch, duplicate manifests, no
   )
 })
 
+test("acceptance-gate: retains fail-closed rejection for SHA mismatch, future runAttempt, missing/empty artifacts, and incomplete manifest", () => {
+  assert.equal(evaluateAcceptanceGate(validInput({ actualHeadSha: "other9999" })).passed, false)
+  assert.equal(evaluateAcceptanceGate(validInput({ prHeadSha: "" })).passed, false)
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({
+        producerManifests: validManifests({
+          "b22-browser-core": { prHeadSha: "different_pr_head" },
+        }),
+      })
+    ).passed,
+    false
+  )
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({
+        runAttempt: 1,
+        producerManifests: validManifests({
+          "b22-browser-core": { runAttempt: 2 },
+        }),
+      })
+    ).passed,
+    false
+  )
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({ presentArtifacts: ["b22-core-provenance", "b22-admin-vehicle-provenance"] })
+    ).passed,
+    false
+  )
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({
+        artifactIntegrity: {
+          "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
+          "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 0, hashMismatches: [] },
+          "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
+        },
+      })
+    ).passed,
+    false
+  )
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({
+        producerManifests: validManifests({
+          "b22-browser-admin-vehicle-verify": { markers: ["PASS vehicle-browser-axe.test.ts"] },
+        }),
+      })
+    ).passed,
+    false
+  )
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({
+        producerManifests: validManifests({
+          "b22-browser-admin-vehicle-verify": { executedTests: ["vehicle-browser-axe"] },
+        }),
+      })
+    ).passed,
+    false
+  )
+})
+
 test("acceptance-gate: allows legitimate draft and docs-only skips only when static+build succeed", () => {
   const draftRes = evaluateAcceptanceGate({
     eventName: "pull_request",
