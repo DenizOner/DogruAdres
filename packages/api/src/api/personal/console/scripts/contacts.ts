@@ -45,7 +45,10 @@ export const scriptContacts: string = `  let contactsRequest = 0;
           departBtn.onclick=async()=>{
             try{
               await api('/organization/contacts/'+encodeURIComponent(c.id),{method:'POST',body:JSON.stringify({organization_id:orgId,action:'depart'})});
-              if(orgReq===organizationRequest&&currentOrg===orgId)void loadContacts(orgId,orgReq);
+              if(orgReq===organizationRequest&&currentOrg===orgId){
+        void loadContacts(orgId,orgReq);
+        if(typeof refreshQuoteTargets==='function')void refreshQuoteTargets(orgId,orgReq);
+      }
             }catch(err){if(orgReq===organizationRequest&&currentOrg===orgId)el('company-contacts-status').textContent=err.message||'İşlem başarısız.';}
           };
           actions.append(departBtn);
@@ -56,7 +59,10 @@ export const scriptContacts: string = `  let contactsRequest = 0;
         delBtn.onclick=async()=>{
           try{
             await api('/organization/contacts/'+encodeURIComponent(c.id)+'?organization_id='+encodeURIComponent(orgId),{method:'DELETE'});
-            if(orgReq===organizationRequest&&currentOrg===orgId)void loadContacts(orgId,orgReq);
+            if(orgReq===organizationRequest&&currentOrg===orgId){
+        void loadContacts(orgId,orgReq);
+        if(typeof refreshQuoteTargets==='function')void refreshQuoteTargets(orgId,orgReq);
+      }
           }catch(err){if(orgReq===organizationRequest&&currentOrg===orgId)el('company-contacts-status').textContent=err.message||'Silme başarısız.';}
         };
         actions.append(delBtn);
@@ -83,7 +89,10 @@ export const scriptContacts: string = `  let contactsRequest = 0;
         business_phone:String(fd.get('business_phone')||'')||null
       })});
       event.target.reset();
-      if(orgReq===organizationRequest&&currentOrg===orgId)void loadContacts(orgId,orgReq);
+      if(orgReq===organizationRequest&&currentOrg===orgId){
+        void loadContacts(orgId,orgReq);
+        if(typeof refreshQuoteTargets==='function')void refreshQuoteTargets(orgId,orgReq);
+      }
     }catch(err){
       if(orgReq===organizationRequest&&currentOrg===orgId)el('company-contacts-status').textContent=err?.message||'Kayıt eklenemedi.';
     }

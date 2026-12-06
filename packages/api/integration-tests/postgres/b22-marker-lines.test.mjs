@@ -92,3 +92,20 @@ test("B20 position proof is an exact allowlisted mandatory line, not a prefix al
   }
   assert.throws(() => requireBoth(exactB20(matching[0])), "Aggregate marker remains mandatory")
 })
+
+test("Vehicle/Quote E2E proof is an exact allowlisted mandatory line, not a prefix allowance", () => {
+  const producer = read("./vehicle-quote-e2e.accept.ts")
+  const declaration = /^        const vehicleQuoteE2EMarker=("(?:[^"\\\r\n]|\\.)*")$/m.exec(consumer)
+  assert.ok(declaration, "Vehicle/Quote E2E marker declaration is required")
+  const marker = JSON.parse(declaration[1])
+  const matching = messages(producer).filter(message => message.trim() === marker)
+  assert.deepEqual(matching, ["\n" + marker + "\n"], "Exact producer and real LF boundaries required")
+  const start = consumer.indexOf('const valid=String(child.stdout??"").split("\\n")')
+  const end = consumer.indexOf('.join("\\n")', start)
+  assert.ok(start >= 0 && end > start, "Actual child stdout filter not found")
+  const filter = consumer.slice(start, end)
+  assert.match(filter, /\bx===vehicleQuoteE2EMarker\b/)
+  const gate = consumer.indexOf('if(process.env.B22_ADMIN_SMTP==="true"){', end)
+  const reqAssert = consumer.indexOf('assert.ok(result.split("\\n").includes(vehicleQuoteE2EMarker),', gate)
+  assert.ok(gate > end && reqAssert > gate, "Vehicle/Quote E2E marker assertion must remain in mandatory B22 path")
+})

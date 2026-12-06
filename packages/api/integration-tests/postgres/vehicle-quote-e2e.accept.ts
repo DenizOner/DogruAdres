@@ -57,7 +57,7 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(contactRows.length, 1, "Real PG16 must persist Rehber contact")
   const contactId = String(contactRows[0].id)
 
-  // 4. Link & unlink Rehber contact to Vehicle via real Detail Card UI -> PG16
+  // 4. Link & unlink Rehber contact to Vehicle + edit Vehicle via real Detail Card UI -> PG16
   await browser.eval(`(() => {
     const row = Array.from(document.querySelectorAll('#company-vehicles-list li')).find(li => li.textContent.includes('34 DA 2026'));
     Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Detay').click();
@@ -70,6 +70,55 @@ export async function verifyVehicleAndQuoteE2E(
   await browser.wait("document.getElementById('company-vehicle-contacts-list').textContent.includes('Ahmet Filo E2E')")
   const linkRows = await q("SELECT id FROM da_vehicle_contact_link WHERE organization_id=$1 AND vehicle_id=$2 AND contact_id=$3 AND unlinked_at IS NULL", [organizationId, vehicleId, contactId])
   assert.equal(linkRows.length, 1, "Real PG16 must persist vehicle-contact link")
+
+  // Unlink Rehber contact from Vehicle -> verify UI & PG16
+  await browser.eval(`(() => {
+    const row = Array.from(document.querySelectorAll('#company-vehicle-contacts-list li')).find(li => li.textContent.includes('Ahmet Filo E2E'));
+    Array.from(row.querySelectorAll('button')).find(b => b.textContent.includes('Kaldır')).click();
+  })()`)
+  await browser.wait("!document.getElementById('company-vehicle-contacts-list').textContent.includes('Ahmet Filo E2E')")
+  const unlinkedRows = await q("SELECT id FROM da_vehicle_contact_link WHERE organization_id=$1 AND vehicle_id=$2 AND contact_id=$3 AND unlinked_at IS NULL", [organizationId, vehicleId, contactId])
+  assert.equal(unlinkedRows.length, 0, "Real PG16 must mark vehicle-contact link unlinked")
+
+  // F01: Multi-item Quote creation from Vehicle Detail Card with custom validity & watermark override -> PG16
+  await browser.wait("!document.getElementById('company-vehicle-quote-create-form').hidden")
+  await browser.click("#company-vehicle-quote-add-item")
+  await browser.eval(`(() => {
+    const f = document.getElementById('company-vehicle-quote-create-form');
+    f.elements.title.value = 'Arac Karti Coklu Teklif';
+    f.elements.validity_business_days.value = '14';
+    f.elements.draft_watermark_enabled.checked = false;
+    f.elements.watermark_text.value = 'OZEL';
+    f.elements.notes.value = 'Arac karti ozel notu';
+    const rows = f.querySelectorAll('.da-quote-item-row');
+    rows[0].querySelector('[name="item_description"]').value = 'Periyodik Bakim';
+    rows[0].querySelector('[name="part_code"]').value = 'BAK-100';
+    rows[0].querySelector('[name="quantity"]').value = '1';
+    rows[0].querySelector('[name="unit_price_tl"]').value = '1200.00';
+    rows[1].querySelector('[name="item_description"]').value = 'Hava Filtresi';
+    rows[1].querySelector('[name="quantity"]').value = '2';
+    rows[1].querySelector('[name="unit_price_tl"]').value = '150.00';
+  })()`)
+  await browser.click("#company-vehicle-quote-create-form button[type='submit']")
+  await browser.wait("document.getElementById('company-vehicle-quotes-list').textContent.includes('Arac Karti Coklu Teklif')")
+  const vehQuoteRows = await q("SELECT id, vehicle_id, validity_business_days, draft_watermark_enabled, watermark_text, total_kurus FROM da_quote WHERE organization_id=$1 AND title='Arac Karti Coklu Teklif' AND deleted_at IS NULL", [organizationId])
+  assert.equal(vehQuoteRows.length, 1, "Vehicle Card multi-item quote must persist in PG16")
+  assert.equal(vehQuoteRows[0].vehicle_id, vehicleId)
+  assert.equal(Number(vehQuoteRows[0].validity_business_days), 14)
+  assert.equal(vehQuoteRows[0].draft_watermark_enabled, false)
+  assert.equal(vehQuoteRows[0].watermark_text, "OZEL")
+  assert.equal(Number(vehQuoteRows[0].total_kurus), 180000, "Vehicle Card 2-item total with 20% KDV must be 1800.00 TRY (180000 kurus)")
+
+  // Edit Vehicle via Detail Card -> verify PG16
+  await browser.click("#company-vehicle-detail-edit")
+  await browser.wait("!document.getElementById('company-vehicle-form').hidden")
+  await browser.eval(`(() => {
+    document.getElementById('company-vehicle-label').value = 'E2E Guncel Etiket';
+  })()`)
+  await browser.click("#company-vehicle-submit")
+  await browser.wait("document.getElementById('company-vehicles-list').textContent.includes('E2E Guncel Etiket')")
+  const [editedVeh] = await q("SELECT label FROM da_vehicle WHERE id=$1", [vehicleId])
+  assert.equal(editedVeh.label, "E2E Guncel Etiket", "Edited vehicle label must persist in PG16")
 
   // 5. Negative Policy A / target / approval / concurrency checks against real HTTP routes
   const neg = await browser.eval(`(async () => {
@@ -88,21 +137,8 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(neg.foreignCreateStatus, 403, "Foreign-org quote create must return HTTP 403")
   assert.equal(neg.foreignExportStatus, 403, "Foreign-org quote export must return HTTP 403 (no 404 oracle)")
 
-  // 6. Multi-item Quote creation from Rehber card ("Teklif Oluştur") + full edit -> approve -> send -> v2 edit -> re-approve -> PDF/JPG export -> clone
-  // Refresh organization workspace so quote vehicle selector includes the newly created vehicle
-  await browser.eval(`(async () => {
-    const org = ${JSON.stringify(organizationId)};
-    const vRes = await fetch('/organization/vehicles?organization=' + encodeURIComponent(org) + '&limit=100');
-    const vData = await vRes.json();
-    const sel = document.getElementById('company-quote-vehicle-select');
-    if (sel && Array.isArray(vData.vehicles)) {
-      sel.replaceChildren();
-      const empty = document.createElement('option'); empty.value = ''; empty.textContent = 'Araç seçilmedi'; sel.append(empty);
-      for (const v of vData.vehicles) {
-        const o = document.createElement('option'); o.value = v.id; o.textContent = v.plate_number || v.id; sel.append(o);
-      }
-    }
-  })()`)
+  // 6. F03: Verify production UI synchronization populated #company-quote-vehicle-select WITHOUT test-side DOM option creation
+  await browser.wait(`Array.from(document.querySelectorAll('#company-quote-vehicle-select option')).some(o => o.value === ${JSON.stringify(vehicleId)})`)
   await browser.eval(`(() => {
     const btn = Array.from(document.querySelectorAll('#company-contacts-list button')).find(b => b.getAttribute('aria-label')?.includes('Ahmet Filo E2E'));
     btn.click();
@@ -162,7 +198,7 @@ export async function verifyVehicleAndQuoteE2E(
   await browser.click("#company-quote-send-form button[type='submit']")
   await browser.wait("document.getElementById('company-quotes-list').textContent.includes('[Gönderildi]')")
 
-  // Edit quote -> creates v2 draft and clears approval
+  // Edit quote items, quantity, and price -> creates v2 draft, clears approval, and recalculates persisted totals
   await browser.eval(`(() => {
     const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem Teklifi'));
     Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Düzenle / Yeni Sürüm').click();
@@ -171,35 +207,91 @@ export async function verifyVehicleAndQuoteE2E(
   await browser.eval(`(() => {
     const f = document.getElementById('company-quote-edit-form');
     f.elements.title.value = 'E2E Coklu Kalem v2';
+    const rows = f.querySelectorAll('.da-quote-item-row');
+    rows[0].querySelector('[name="quantity"]').value = '3';
+    rows[0].querySelector('[name="unit_price_tl"]').value = '600.00';
   })()`)
   await browser.click("#company-quote-edit-form button[type='submit']")
   await browser.wait("document.getElementById('company-quotes-list').textContent.includes('E2E Coklu Kalem v2') && document.getElementById('company-quotes-list').textContent.includes('[Taslak]')")
-  const [v2Row] = await q("SELECT status, active_version, approved_version FROM da_quote WHERE id=$1", [quoteId])
+  const [v2Row] = await q("SELECT status, active_version, approved_version, total_kurus FROM da_quote WHERE id=$1", [quoteId])
   assert.equal(v2Row.status, "draft")
   assert.equal(Number(v2Row.active_version), 2)
   assert.equal(v2Row.approved_version, null)
+  assert.equal(Number(v2Row.total_kurus), 246060, "Recalculated v2 total_kurus (3*600 + 250.50 + 20% KDV) must persist")
 
-  // Real PDF & JPG export via authenticated session
+  // Re-approve v2 and send using inline NEW Rehber contact creation (F02)
+  await browser.eval(`(() => {
+    const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem v2'));
+    Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Onayla').click();
+  })()`)
+  await browser.wait("document.getElementById('company-quotes-list').textContent.includes('E2E Coklu Kalem v2') && document.getElementById('company-quotes-list').textContent.includes('(v2)') && document.getElementById('company-quotes-list').textContent.includes('[Onaylı]')")
+  await browser.eval(`(() => {
+    const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem v2'));
+    Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Gönderildi İşaretle').click();
+  })()`)
+  await browser.wait("!document.getElementById('company-quote-send-form').hidden")
+  await browser.click("#company-quote-send-new-contact-toggle")
+  await browser.wait("!document.getElementById('company-quote-send-new-contact-panel').hidden")
+  await browser.eval(`(() => {
+    const f = document.getElementById('company-quote-send-form');
+    f.elements.recipient_channel.value = 'email';
+    f.elements.new_contact_display_name.value = 'Veli Yeni Rehber';
+    f.elements.new_contact_type.value = 'customer';
+    f.elements.new_contact_email.value = 'veli-e2e@example.invalid';
+  })()`)
+  await browser.click("#company-quote-send-new-contact-save")
+  await browser.wait("document.getElementById('company-quote-send-new-contact-panel').hidden && document.getElementById('company-quote-send-form').elements.recipient_name.value === 'Veli Yeni Rehber'")
+  // Contact creation must NOT auto-mark quote as sent
+  const [preSendV2] = await q("SELECT status, approved_version FROM da_quote WHERE id=$1", [quoteId])
+  assert.equal(preSendV2.status, "approved", "Creating Rehber contact during send must not auto-mark quote sent")
+  assert.equal(Number(preSendV2.approved_version), 2)
+  await browser.click("#company-quote-send-form button[type='submit']")
+  await browser.wait("document.getElementById('company-quotes-list').textContent.includes('Veli Yeni Rehber') && document.getElementById('company-quotes-list').textContent.includes('[Gönderildi]')")
+  const [newContactRow] = await q("SELECT id FROM da_org_contact WHERE organization_id=$1 AND display_name='Veli Yeni Rehber' AND deleted_at IS NULL", [organizationId])
+  assert.ok(newContactRow?.id, "New Rehber contact created during send must persist in PG16")
+  const [sentV2] = await q("SELECT status, recipient_contact_id, recipient_name, approved_version FROM da_quote WHERE id=$1", [quoteId])
+  assert.equal(sentV2.status, "sent")
+  assert.equal(sentV2.recipient_contact_id, newContactRow.id)
+  assert.equal(sentV2.recipient_name, "Veli Yeni Rehber")
+  assert.equal(Number(sentV2.approved_version), 2)
+
+  // Real PDF & JPG export via authenticated session + historical v1 vs v2 content fidelity
   const exportsOk = await browser.eval(`(async () => {
-    const pdfRes = await fetch('/organization/quotes/export?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&quote_id=' + encodeURIComponent(${JSON.stringify(quoteId)}) + '&format=pdf');
+    const dec = new TextDecoder('latin1');
+    const pdfRes = await fetch('/organization/quotes/export?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&quote_id=' + encodeURIComponent(${JSON.stringify(quoteId)}) + '&format=pdf&version=2');
     const pdfBuf = new Uint8Array(await pdfRes.arrayBuffer());
-    const jpgRes = await fetch('/organization/quotes/export?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&quote_id=' + encodeURIComponent(${JSON.stringify(quoteId)}) + '&format=jpg');
+    const jpgRes = await fetch('/organization/quotes/export?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&quote_id=' + encodeURIComponent(${JSON.stringify(quoteId)}) + '&format=jpg&version=2');
     const jpgBuf = new Uint8Array(await jpgRes.arrayBuffer());
     const v1PdfRes = await fetch('/organization/quotes/export?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&quote_id=' + encodeURIComponent(${JSON.stringify(quoteId)}) + '&format=pdf&version=1');
+    const v1PdfBuf = new Uint8Array(await v1PdfRes.arrayBuffer());
     return {
-      pdfStatus: pdfRes.status, pdfMagic: String.fromCharCode(...pdfBuf.slice(0, 5)),
+      pdfStatus: pdfRes.status, pdfMagic: String.fromCharCode(...pdfBuf.slice(0, 5)), pdfText: dec.decode(pdfBuf),
       jpgStatus: jpgRes.status, jpgSoi: jpgBuf[0] === 0xff && jpgBuf[1] === 0xd8,
-      v1PdfStatus: v1PdfRes.status,
+      v1PdfStatus: v1PdfRes.status, v1PdfText: dec.decode(v1PdfBuf),
       nosniff: pdfRes.headers.get('x-content-type-options'),
       cache: pdfRes.headers.get('cache-control')
     };
   })()`)
   assert.equal(exportsOk.pdfStatus, 200)
   assert.equal(exportsOk.pdfMagic, "%PDF-")
+  assert.ok(exportsOk.pdfText.includes("E2E Coklu Kalem v2"), "v2 PDF must render v2 title")
+  assert.ok(exportsOk.pdfText.includes("Veli Yeni Rehber"), "v2 PDF must render v2 recipient")
   assert.equal(exportsOk.jpgStatus, 200)
   assert.equal(exportsOk.jpgSoi, true)
   assert.equal(exportsOk.v1PdfStatus, 200)
+  assert.ok(exportsOk.v1PdfText.includes("E2E Coklu Kalem Teklifi"), "Historical v1 PDF must preserve v1 title")
+  assert.ok(exportsOk.v1PdfText.includes("Ahmet Filo E2E"), "Historical v1 PDF must preserve v1 recipient")
   assert.equal(exportsOk.nosniff, "nosniff")
+
+  // Quote cloning -> creates draft clone with org defaults & cloned_from_quote_id
+  await browser.eval(`(() => {
+    const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem v2'));
+    Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Kopyala').click();
+  })()`)
+  await browser.wait("document.getElementById('company-quotes-list').textContent.includes('(Kopya)')")
+  const cloneRows = await q("SELECT id, status, cloned_from_quote_id FROM da_quote WHERE organization_id=$1 AND cloned_from_quote_id=$2 AND deleted_at IS NULL", [organizationId, quoteId])
+  assert.equal(cloneRows.length, 1, "Cloned quote must persist with cloned_from_quote_id")
+  assert.equal(cloneRows[0].status, "draft")
 
   // 7. Archive vehicle -> check read-only detail + audit/outbox rows in PG16
   await browser.click("#company-vehicle-detail-close")
@@ -248,10 +340,10 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(archivedRo.orderAssignHidden, true, "Archived vehicle detail must hide order assign form")
   assert.equal(archivedRo.patchStatus, 404, "PATCH on archived vehicle with valid vehicle_id query must return 404 VEHICLE_NOT_FOUND")
 
-  const auditVeh = Number((await q("SELECT count(*)::int n FROM da_vehicle_audit_outbox"))[0].n)
-  const auditQuote = Number((await q("SELECT count(*)::int n FROM da_quote_audit_outbox"))[0].n)
-  assert.ok(auditVeh >= 2, "Vehicle audit outbox must record real mutations")
-  assert.ok(auditQuote >= 4, "Quote audit outbox must record real mutations")
+  const auditVeh = Number((await q("SELECT count(*)::int n FROM da_vehicle_audit_outbox WHERE organization_id=$1 AND target_id=$2", [organizationId, vehicleId]))[0].n)
+  const auditQuote = Number((await q("SELECT count(*)::int n FROM da_quote_audit_outbox WHERE organization_id=$1 AND target_id=$2", [organizationId, quoteId]))[0].n)
+  assert.ok(auditVeh >= 4, "Vehicle audit outbox must record create, link/unlink, edit, and archive for exact vehicleId")
+  assert.ok(auditQuote >= 6, "Quote audit outbox must record create, approve, send, v2 edit, re-approve, send, and exports for exact quoteId")
 
-  process.stdout.write("PASS B22 Chrome+HTTP+PG16 E2E: full Vehicle, Rehber-Vehicle, multi-item Manual Quote lifecycle, PDF/JPG export, archived read-only & negative paths verified\n")
+  process.stdout.write("\nPASS B22 Chrome+HTTP+PG16 E2E: full Vehicle, Rehber-Vehicle, multi-item Manual Quote lifecycle, PDF/JPG export, archived read-only & negative paths verified\n")
 }
