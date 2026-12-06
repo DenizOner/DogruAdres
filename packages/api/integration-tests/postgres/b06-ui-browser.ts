@@ -4,15 +4,22 @@ import {spawn,spawnSync,type ChildProcess} from 'node:child_process'
 import {mkdtempSync,mkdirSync,rmSync,existsSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {createHmac,createHash} from 'node:crypto'
-import {findChromeBinary,getFreePort,until,killProcess} from './native-verification-browser'
+import {createHash} from 'node:crypto'
+import {findChromeBinary,getFreePort,killProcessTree,removeDirWithRetry} from '../helpers/chrome-cdp'
+import {
+  computeTotp,
+  Deadline,
+  FailureCategory,
+  nextSafeTotpWindow,
+  TerminalTestError,
+  TestTimeoutError,
+  TransientTestError,
+  until,
+} from '../helpers/timing'
+import {formatSanitizedDiagnostic} from '../helpers/diagnostics'
 
-function otp(secret:string){
-  let bits='';for(const c of secret.toUpperCase().replace(/=+$/,'')){const n='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c);assert.ok(n>=0);bits+=n.toString(2).padStart(5,'0')}
-  const key=Buffer.from((bits.match(/.{8}/g)??[]).map(b=>parseInt(b,2))),counter=Buffer.alloc(8)
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)))
-  const h=createHmac('sha1',key).update(counter).digest(),i=h[h.length-1]&15
-  return ((h.readUInt32BE(i)&0x7fffffff)%1000000).toString().padStart(6,'0')
+function otp(secret:string,counter?:bigint){
+  return computeTotp(secret,counter)
 }
 // CDP request headers are case-insensitive. Classify only fixed metadata;
 // never keep or log the raw Cookie header, token, or other header values.
@@ -86,25 +93,52 @@ export class B06Chrome {
   secretCanary='';secretLeaks=false
   runtimeErrors:string[]=[]
   constructor(readonly origin:string,readonly actor:'A'|'B'){}
+  private chromeExited=false
+  private wsClosed=false
+  private rejectAllPending(reason:string,category:FailureCategory){
+    for(const [id,p] of this.pending.entries()){
+      clearTimeout(p.timer);this.pending.delete(id)
+      p.reject(new TerminalTestError(`${reason} (method=${p.method})`,category))
+    }
+  }
   async start(ca:string,cdpStartupTimeoutMs=15000){
     const nss=join(this.root,'.pki','nssdb');mkdirSync(nss,{recursive:true})
     for(const args of [['-N','--empty-password','-d','sql:'+nss],['-A','-d','sql:'+nss,'-n','B06 task CA','-t','C,,','-i',ca]])
       assert.equal(spawnSync('certutil',args,{stdio:'ignore'}).status,0,'Task NSS trust setup')
     const port=await getFreePort()
-    this.chrome=spawn(findChromeBinary(),['--headless=new',`--remote-debugging-port=${port}`,'--remote-debugging-address=127.0.0.1','--no-sandbox','--disable-gpu','--disable-dev-shm-usage',`--user-data-dir=${join(this.root,'profile')}`,'about:blank'],{stdio:'ignore',env:{...process.env,HOME:this.root}})
+    this.chrome=spawn(findChromeBinary(),['--headless=new',`--remote-debugging-port=${port}`,'--remote-debugging-address=127.0.0.1','--no-sandbox','--disable-gpu','--disable-dev-shm-usage',`--user-data-dir=${join(this.root,'profile')}`,'about:blank'],{stdio:'ignore',detached:process.platform!=='win32',env:{...process.env,HOME:this.root}})
+    this.chrome.once('exit',()=>{
+      this.chromeExited=true
+      this.rejectAllPending('Chrome process exited unexpectedly',FailureCategory.BROWSER_PROCESS_EXITED)
+    })
     try {
-      await until(async()=> (await fetch(`http://127.0.0.1:${port}/json/version`,{signal:AbortSignal.timeout(1000)})).ok,cdpStartupTimeoutMs,'B06 CDP')
+      await until(async({remainingMs})=>{
+        if(this.chromeExited||this.chrome!.exitCode!==null||this.chrome!.signalCode!==null)
+          throw new TerminalTestError('B06 CDP startup failed: Chrome exited',FailureCategory.BROWSER_PROCESS_EXITED)
+        try{return (await fetch(`http://127.0.0.1:${port}/json/version`,{signal:AbortSignal.timeout(Math.max(100,Math.min(1500,remainingMs())))})).ok}catch{return false}
+      },cdpStartupTimeoutMs,'B06 CDP')
     } catch {
       // Fixed, non-sensitive classification only. Chrome stderr remains hidden;
       // no arguments, session credentials, URLs or secrets enter CI logs.
-      const stopped=this.chrome.exitCode!==null||this.chrome.signalCode!==null
+      const stopped=this.chromeExited||this.chrome.exitCode!==null||this.chrome.signalCode!==null
       throw Error(stopped?'B06 CDP startup failed: Chrome exited':
         'B06 CDP startup timed out: Chrome process still running')
     }
-    const tabs:any=await(await fetch(`http://127.0.0.1:${port}/json/list`)).json()
+    const tabs:any=await(await fetch(`http://127.0.0.1:${port}/json/list`,{signal:AbortSignal.timeout(3000)})).json()
     this.ws=new WebSocket(tabs.find((t:any)=>t.type==='page').webSocketDebuggerUrl)
-    await new Promise<void>((resolve,reject)=>{this.ws!.onopen=()=>resolve();this.ws!.onerror=()=>reject(Error('CDP unavailable'))})
-    this.ws.onmessage=e=>{const m=JSON.parse(e.data.toString());if(this.secretCanary&&['Runtime.consoleAPICalled','Log.entryAdded'].includes(m.method)&&JSON.stringify(m).includes(this.secretCanary))this.secretLeaks=true;if(m.id){const p=this.pending.get(m.id);if(p){clearTimeout(p.timer);this.pending.delete(m.id);m.error?p.reject(Error(`CDP rejected method=${p.method} code=${Number.isInteger(m.error.code)?m.error.code:'unknown'}`)):p.resolve(m.result)}}
+    await new Promise<void>((resolve,reject)=>{
+      const openTimer=setTimeout(()=>reject(new TerminalTestError('CDP WebSocket open timeout',FailureCategory.CDP_CONNECTION_LOST)),5000)
+      this.ws!.onopen=()=>{clearTimeout(openTimer);resolve()}
+      this.ws!.onerror=()=>{clearTimeout(openTimer);reject(Error('CDP unavailable'))}
+    })
+    this.ws.onclose=()=>{
+      this.wsClosed=true
+      this.rejectAllPending('CDP WebSocket closed unexpectedly',FailureCategory.CDP_CONNECTION_LOST)
+    }
+    this.ws.onerror=()=>{
+      this.rejectAllPending('CDP WebSocket error',FailureCategory.CDP_CONNECTION_LOST)
+    }
+    this.ws.onmessage=e=>{const m=JSON.parse(e.data.toString());if(this.secretCanary&&['Runtime.consoleAPICalled','Log.entryAdded'].includes(m.method)&&JSON.stringify(m).includes(this.secretCanary))this.secretLeaks=true;if(m.id){const p=this.pending.get(m.id);if(p){clearTimeout(p.timer);this.pending.delete(m.id);if(m.error){const code=Number.isInteger(m.error.code)?m.error.code:'unknown';const msgText=String(m.error.message??'');if(msgText.includes('Execution context was destroyed')||msgText.includes('Cannot find context')){p.reject(new TransientTestError(`CDP rejected method=${p.method} code=${code}: ${msgText}`,FailureCategory.NAVIGATION_TIMEOUT))}else{p.reject(Error(`CDP rejected method=${p.method} code=${code}`))}}else{p.resolve(m.result)}}}
       if(m.method==='Fetch.requestPaused'&&this.companyLauncherResponseFault){
         const fault=this.companyLauncherResponseFault,params=m.params
         if(params.request.method==='POST'&&params.request.url===this.origin+'/organization/launcher'&&
@@ -144,27 +178,49 @@ export class B06Chrome {
     if(this.secretCanary&&JSON.stringify(details??null).includes(this.secretCanary))this.secretLeaks=true
     if(this.runtimeErrors.length<8)this.runtimeErrors.push('Runtime.exceptionThrown')
   }
-  send(method:string,params:object={},timeoutMs=20000):Promise<any>{return new Promise((resolve,reject)=>{const id=++this.id,timer=setTimeout(()=>{this.pending.delete(id);reject(Error('CDP timeout '+method))},timeoutMs);this.pending.set(id,{resolve,reject,timer,method});try{this.ws!.send(JSON.stringify({id,method,params}))}catch(error){clearTimeout(timer);this.pending.delete(id);reject(error)}})}
-  async eval(expression:string){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});assert.ok(!r.exceptionDetails,'Browser evaluation failed');return r.result?.value}
+  send(method:string,params:object={},timeoutOrDeadline:number|Deadline=20000):Promise<any>{
+    if(this.chromeExited||(this.chrome&&(this.chrome.exitCode!==null||this.chrome.signalCode!==null)))
+      return Promise.reject(new TerminalTestError(`Chrome process exited before ${method}`,FailureCategory.BROWSER_PROCESS_EXITED))
+    if(this.wsClosed||!this.ws||this.ws.readyState!==WebSocket.OPEN)
+      return Promise.reject(new TerminalTestError(`CDP WebSocket closed before ${method}`,FailureCategory.CDP_CONNECTION_LOST))
+    const timeoutMs=typeof timeoutOrDeadline==='number'?timeoutOrDeadline:Math.max(1,Math.ceil(timeoutOrDeadline.remainingMs()))
+    return new Promise((resolve,reject)=>{const id=++this.id,timer=setTimeout(()=>{this.pending.delete(id);reject(new TestTimeoutError('CDP timeout '+method,FailureCategory.CDP_CONNECTION_LOST,timeoutMs,timeoutMs))},timeoutMs);this.pending.set(id,{resolve,reject,timer,method});try{this.ws!.send(JSON.stringify({id,method,params}))}catch(error){clearTimeout(timer);this.pending.delete(id);reject(error)}})
+  }
+  async eval(expression:string,timeoutOrDeadline:number|Deadline=20000){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},timeoutOrDeadline);assert.ok(!r.exceptionDetails,'Browser evaluation failed');return r.result?.value}
   // Pass test inputs as CDP values, never splice data into executable JS.
   // This keeps the real Chrome session, cookies, CSRF and HTTP behavior.
+  private activeDeadline?:Deadline
   async callFunction(functionDeclaration:string,...values:string[]){
-    return this.callFunctionWithTimeout(20000,functionDeclaration,values)
+    const bound=this.activeDeadline?Math.max(250,Math.min(10000,this.activeDeadline.remainingMs())):20000
+    return this.callFunctionWithTimeout(bound,functionDeclaration,values)
   }
   // Both diagnostic CDP requests have bounded timers; normal calls retain 20s each.
-  private async callFunctionWithTimeout(timeoutMs:number,functionDeclaration:string,values:string[]){
-    const target=await this.send('Runtime.evaluate',{expression:'globalThis'},timeoutMs);
+  private async callFunctionWithTimeout(timeoutOrDeadline:number|Deadline,functionDeclaration:string,values:string[]){
+    const target=await this.send('Runtime.evaluate',{expression:'globalThis'},timeoutOrDeadline);
     assert.ok(!target.exceptionDetails&&target.result?.objectId,'Browser global object unavailable');
     const r=await this.send('Runtime.callFunctionOn',{
       objectId:target.result.objectId,
       functionDeclaration,
       arguments:values.map(value=>({value})),
       returnByValue:true,awaitPromise:true
-    },timeoutMs);
+    },timeoutOrDeadline);
     assert.ok(!r.exceptionDetails,'Browser function call failed');
     return r.result?.value;
   }
-  async wait(expression:string,description='B06 '+this.phase){await until(async()=>{try{return await this.eval(expression)===true}catch(error){if(String((error as any)?.message??error).startsWith('CDP timeout '))return false;throw error}},45000,description)}
+  async wait(expression:string,description='B06 '+this.phase,timeoutMs=45000){
+    const dl=Deadline.fromTimeout(timeoutMs,description)
+    try{
+      await until(async({remainingMs})=>{
+        const stepTimeout=Math.max(250,Math.min(10000,remainingMs()))
+        try{return await this.eval(expression,stepTimeout)===true}catch(error){
+          if(error instanceof TerminalTestError)throw error
+          const msg=String((error as any)?.message??error)
+          if(error instanceof TestTimeoutError||error instanceof TransientTestError||msg.startsWith('CDP timeout ')||msg.includes('Browser evaluation failed'))return false
+          throw error
+        }
+      },dl,description)
+    }finally{dl.dispose()}
+  }
   async click(selector:string){const p=await this.eval(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView();const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
   /** Bind refresh clicks to the Person proven by the real native login. */
   async clickPlatformControlWhenReady(selector:string){
@@ -182,32 +238,29 @@ export class B06Chrome {
     await this.wait("!document.getElementById('mfa-enroll-verify').hidden&&document.getElementById('mfa-seed').value.length>0")
     let seed=await this.eval("document.getElementById('mfa-seed').value")
     if(seed.startsWith('otpauth:'))seed=new URL(seed).searchParams.get('secret')!
-    const enrollmentCounter=Math.floor(Date.now()/30000)
-    await this.input('#mfa-enroll-verify input[name=code]',otp(seed));await this.click('#mfa-enroll-verify button')
+    const enrollmentWin=await nextSafeTotpWindow(-1,{minRemainingMs:5000,timeoutMs:35000,desc:'B06 enrollment TOTP window'})
+    await this.input('#mfa-enroll-verify input[name=code]',otp(seed,BigInt(enrollmentWin.counter)));await this.click('#mfa-enroll-verify button')
     await this.wait("!document.getElementById('workspace').hidden")
-    // One fresh code at a new counter, never a failed-OTP retry.
-    await until(async()=>Math.floor(Date.now()/30000)>enrollmentCounter,35000,'Next native TOTP counter')
+    // One fresh code at a new counter with safe remaining window, never a failed-OTP retry.
+    await nextSafeTotpWindow(enrollmentWin.counter,{minRemainingMs:10000,timeoutMs:40000,desc:'Next native TOTP counter'})
     // A fresh real password login and native challenge, without an extra logout journey.
     await this.eval("document.getElementById('workspace').hidden=true;document.getElementById('login').hidden=false")
     this.phase='native-challenge-login'
     await this.input('#login input[name=email]',email);await this.input('#login input[name=password]',password);await this.click('#login button')
     await this.wait("!document.getElementById('challenge').hidden")
     // Medusa verifies the code; the test generator only holds its newly issued seed in memory.
-    const loginCounter=Math.floor(Date.now()/30000)
-    await this.input('#challenge input[name=code]',otp(seed));
-    this.mfaSeed=seed;this.lastLoginOtpCounter=loginCounter;seed='';
+    const loginWin=await nextSafeTotpWindow(enrollmentWin.counter,{minRemainingMs:5000,timeoutMs:35000,desc:'B06 challenge TOTP window'})
+    await this.input('#challenge input[name=code]',otp(seed,BigInt(loginWin.counter)));
+    this.mfaSeed=seed;this.lastLoginOtpCounter=loginWin.counter;seed='';
     await this.click('#challenge button')
     await this.wait(`!document.getElementById('workspace').hidden&&document.getElementById('person').textContent===${JSON.stringify('Person: '+person)}`)
     this.expectedPlatformPerson=person
   }
   async nextLoginOtp(){
     assert.ok(this.mfaSeed,"Only a genuinely enrolled B22 Person can supply native MFA")
-    await until(async()=>{
-      const now=Date.now()
-      return Math.floor(now/30000)>this.lastLoginOtpCounter&&now%30000<20000
-    },35000,"Fresh B22 native TOTP window")
-    this.lastLoginOtpCounter=Math.floor(Date.now()/30000)
-    return otp(this.mfaSeed)
+    const win=await nextSafeTotpWindow(this.lastLoginOtpCounter,{minRemainingMs:10000,timeoutMs:40000,desc:"Fresh B22 native TOTP window"})
+    this.lastLoginOtpCounter=win.counter
+    return otp(this.mfaSeed,BigInt(win.counter))
   }
   /** Load the actual separate authenticated document, never relabel another shell. */
   async openWorkspace(path:'/personal'|'/platform'){
@@ -271,9 +324,31 @@ export class B06Chrome {
     await this.click(`#organizations button:nth-child(${n+1})`)
     // Use the same data-only CDP channel for the actual post-navigation check.
     // Names and roles must never become executable browser source.
-    await until(async()=>{try{return await this.callFunction(
-      "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
-      role,name)===true}catch(error){const msg=String((error as any)?.message??error);if(msg.startsWith('CDP timeout ')||msg.includes('Execution context was destroyed')||msg.includes('Cannot find context'))return false;throw error}},35000,'B06 selected organization document')
+    const selectDl=Deadline.fromTimeout(35000,'B06 selected organization document')
+    this.activeDeadline=selectDl
+    try {
+      await until(async()=>{try{return await this.callFunction(
+        "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+        role,name)===true}catch(error){const msg=String((error as any)?.message??error);if(error instanceof TestTimeoutError||error instanceof TransientTestError||msg.startsWith('CDP timeout ')||msg.includes('Execution context was destroyed')||msg.includes('Cannot find context'))return false;throw error}},35000,'B06 selected organization document')
+    } catch (error) {
+      try {
+        const docState=await this.callFunctionWithTimeout(1000,
+          "function(expectedRole,expectedName){const w=document.getElementById('workspace');let detailParsed=false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');detailParsed=d.role===expectedRole&&d.name===expectedName}catch{};return {documentVisible:document.visibilityState==='visible',workspaceVisible:!!w?.getClientRects().length,pathnameMatched:location.pathname==='/organization',detailParsed}}",
+          [role,name])
+        console.error(formatSanitizedDiagnostic('B06 selected-org diagnostic',{
+          ...docState,
+          chromeAlive:!this.chromeExited&&(this.chrome?.exitCode===null&&this.chrome?.signalCode===null),
+          cdpConnected:!this.wsClosed&&this.ws?.readyState===WebSocket.OPEN,
+          elapsedMs:Math.round(selectDl.elapsedMs()),
+        }))
+      } catch {
+        console.error('B06 organization-select diagnostic: unavailable')
+      }
+      throw error
+    } finally {
+      this.activeDeadline=undefined
+      selectDl.dispose()
+    }
   }
   async ready(){await this.wait("document.getElementById('memberships-status').textContent==='Üyelik listesi güncellendi.'")}
   async post(body:object,badCsrf=false){
@@ -305,5 +380,5 @@ export class B06Chrome {
   }
   async reload(role:string){await this.send('Page.reload',{ignoreCache:true});await this.wait(`JSON.parse(document.getElementById('detail').textContent||'{}').role===${JSON.stringify(role)}`);assert.ok(await this.eval("location.protocol==='https:'"))}
   async screenshot(file:string){const r=await this.send('Page.captureScreenshot',{format:'png'});writeFileSync(file,Buffer.from(r.data,'base64'))}
-  async close(){this.expectedPlatformPerson='';this.mfaSeed='';for(const p of this.pending.values()){clearTimeout(p.timer);p.reject(Error('Closing'))}this.pending.clear();this.ws?.close();if(this.chrome){killProcess(this.chrome);await until(async()=>this.chrome!.exitCode!==null||this.chrome!.signalCode!==null,8000,'B06 Chrome child termination')}rmSync(this.root,{recursive:true,force:true});assert.ok(!existsSync(this.root));this.cleanup=true}
+  async close(){if(this.cleanup)return;this.expectedPlatformPerson='';this.mfaSeed='';this.rejectAllPending('Closing',FailureCategory.CANCELLED);this.ws?.close();if(this.chrome){killProcessTree(this.chrome);await until(async()=>this.chromeExited||this.chrome!.exitCode!==null||this.chrome!.signalCode!==null,8000,'B06 Chrome child termination').catch(()=>killProcessTree(this.chrome))}await removeDirWithRetry(this.root,6000);assert.ok(!existsSync(this.root));this.cleanup=true}
 }

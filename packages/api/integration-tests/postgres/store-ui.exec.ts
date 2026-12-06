@@ -7995,6 +7995,7 @@ export default async function({container}:any){
       const newSessionBrowser=new B06Chrome(host,"B")
       browsers.push(newSessionBrowser)
       await newSessionBrowser.start(crt)
+      newSessionBrowser.phase="mfa-new-session-login"
       preDisableCookie=await reviewer.token()
       assert.match(preDisableCookie??"",/^[A-Za-z0-9_-]{43}$/)
       assert.equal(await oldCookieStatus(),200)
@@ -8077,6 +8078,7 @@ export default async function({container}:any){
         "headers:{'x-csrf-token':s.csrf_token}});return r.status})()")
       assert.equal(concurrencyBLock,200,
         "Close the concurrent B session before the native-first control")
+      await newSessionBrowser.close()
       await loginStaffA(staffCodes[4])
       const nativeFirstPolicy=(await q(
         "select version,platform_mode from da_mfa_policy where id='current'"))[0]
