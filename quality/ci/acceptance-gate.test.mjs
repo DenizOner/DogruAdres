@@ -3,7 +3,12 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { evaluateAcceptanceGate, loadArtifactDirectoryState, REQUIRED_READY_JOBS } from "./acceptance-gate.mjs"
+import {
+  evaluateAcceptanceGate,
+  fetchProducerAttemptProvenance,
+  loadArtifactDirectoryState,
+  REQUIRED_READY_JOBS,
+} from "./acceptance-gate.mjs"
 import { buildProducerProvenance, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
 
 function allSuccessJobs() {
@@ -41,6 +46,23 @@ function validManifests(overrides = {}) {
   return result
 }
 
+function validAttemptProofs(overrides = {}) {
+  const result = {}
+  for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
+    result[jobId] = {
+      jobId,
+      jobWorkflowName: def.jobWorkflowName,
+      githubJobId: 1001,
+      runId: "999999",
+      runAttempt: 1,
+      status: "completed",
+      conclusion: "success",
+      ...overrides[jobId],
+    }
+  }
+  return result
+}
+
 function validInput(overrides = {}) {
   return {
     eventName: "pull_request",
@@ -62,6 +84,7 @@ function validInput(overrides = {}) {
       "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
     },
     producerManifests: validManifests(),
+    producerAttemptProofs: validAttemptProofs(),
     ...overrides,
   }
 }
@@ -122,9 +145,102 @@ test("acceptance-gate: allows legitimate failed-job rerun reuse from earlier att
         "b22-browser-core": { runAttempt: 1 },
         "b22-browser-admin-vehicle-verify": { runAttempt: 2 },
       }),
+      producerAttemptProofs: validAttemptProofs({
+        "b22-browser-core": { runAttempt: 1 },
+        "b22-browser-admin-vehicle-verify": { runAttempt: 2 },
+      }),
     })
   )
   assert.equal(res.passed, true, res.errors.join("; "))
+})
+
+test("acceptance-gate: fails closed on missing, failed, cancelled, or mismatched producerJobAttempt API proof", async () => {
+  assert.equal(evaluateAcceptanceGate(validInput({ producerAttemptProofs: {} })).passed, false)
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({
+        producerAttemptProofs: validAttemptProofs({
+          "b22-browser-core": { conclusion: "failure" },
+        }),
+      })
+    ).passed,
+    false
+  )
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({
+        runAttempt: 2,
+        producerManifests: validManifests({ "b22-browser-core": { runAttempt: 1 } }),
+        producerAttemptProofs: validAttemptProofs({ "b22-browser-core": { runAttempt: 2 } }),
+      })
+    ).passed,
+    false
+  )
+  assert.equal(
+    evaluateAcceptanceGate(
+      validInput({
+        producerAttemptProofs: validAttemptProofs({ "b22-browser-core": { runId: "111111" } }),
+      })
+    ).passed,
+    false
+  )
+
+  const manifests = validManifests({
+    "b22-browser-core": { runAttempt: 1 },
+    "b22-browser-admin-vehicle-verify": { runAttempt: 2 },
+  })
+  const okProofs = await fetchProducerAttemptProvenance({
+    repo: "DenizOner/DogruAdres",
+    runId: "999999",
+    token: "ghs_test",
+    producerManifests: manifests,
+    fetchImpl: async (url) => {
+      if (String(url).includes("/attempts/1/jobs")) {
+        // Omit job.run_attempt to match GitHub's documented REST schema for /attempts/{attempt}/jobs
+        return new Response(
+          JSON.stringify({
+            jobs: [
+              {
+                id: 101,
+                name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+                run_id: 999999,
+                status: "completed",
+                conclusion: "success",
+              },
+            ],
+          }),
+          { status: 200 }
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          jobs: [
+            {
+              id: 202,
+              name: PRODUCER_DEFINITIONS["b22-browser-admin-vehicle-verify"].jobWorkflowName,
+              run_id: 999999,
+              run_attempt: 2,
+              status: "completed",
+              conclusion: "success",
+            },
+          ],
+        }),
+        { status: 200 }
+      )
+    },
+  })
+  assert.equal(okProofs["b22-browser-core"].runAttempt, 1)
+  assert.equal(okProofs["b22-browser-core"].conclusion, "success")
+  assert.equal(okProofs["b22-browser-admin-vehicle-verify"].runAttempt, 2)
+
+  const errProofs = await fetchProducerAttemptProvenance({
+    repo: "DenizOner/DogruAdres",
+    runId: "999999",
+    token: "ghs_test",
+    producerManifests: manifests,
+    fetchImpl: async () => new Response("server error", { status: 500 }),
+  })
+  assert.ok(errProofs["b22-browser-core"].error)
 })
 
 test("acceptance-gate: fails closed on missing, failed, cancelled, or skipped mandatory job", () => {
@@ -345,6 +461,7 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
       runAttempt: 1,
       jobs: allSuccessJobs(),
       requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+      producerAttemptProofs: validAttemptProofs(),
       ...loaded,
     })
     assert.equal(ok.passed, true, ok.errors.join("; "))
@@ -365,6 +482,7 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
       runAttempt: 1,
       jobs: allSuccessJobs(),
       requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+      producerAttemptProofs: validAttemptProofs(),
       ...tampered,
     })
     assert.equal(bad.passed, false)

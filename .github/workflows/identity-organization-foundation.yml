@@ -1308,6 +1308,9 @@ jobs:
     name: B22 browser acceptance and document scanner — Chrome and ClamAV
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout exact PR merge ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1338,6 +1341,7 @@ jobs:
           path: ${{ runner.temp }}/gate-artifacts/b22-admin-vehicle-provenance
       - name: Evaluate fail-closed acceptance gate
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           ACCEPTANCE_ARTIFACTS_DIR: ${{ runner.temp }}/gate-artifacts
           GATE_BASE_JSON: >-
             ${{ toJSON(fromJSON(format(
