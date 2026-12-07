@@ -55,7 +55,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/stryker"
           npm --prefix "$RUNNER_TEMP/stryker" install --no-save --no-audit --no-fund \
             @stryker-mutator/core@9.2.0 \
-            @stryker-mutator/jest-runner@9.2.0
+            @stryker-mutator/jest-runner@9.2.0 \
+            typescript@5.9.3
           echo "$RUNNER_TEMP/stryker/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Run StrykerJS on critical domain modules
