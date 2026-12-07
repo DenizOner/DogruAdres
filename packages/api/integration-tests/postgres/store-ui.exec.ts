@@ -5579,6 +5579,7 @@ export default async function({container}:any){
 
 
     // Redis Cart crash recovery extracted into helper to fix TS2563
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     await runB22NativeRedisCartCrashRecovery(
       container,u,
       cartService,nativeCustomer,organizations,
