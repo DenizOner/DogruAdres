@@ -1632,9 +1632,18 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: setup_bun_b22
+        continue-on-error: true
         with:
           bun-version: '1.4.2'
           no-cache: true
+      - name: Fallback to official pinned Bun from npm
+        if: steps.setup_bun_b22.outcome == 'failure'
+        run: npm install -g --no-audit --no-fund bun@1.4.2
+      - name: Verify exact Bun and Node runtime
+        run: |
+          test "$(bun --version)" = "1.4.2"
+          node --version
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
       - name: Runner dependency preflight (Chrome, NSS, ClamAV, Bubblewrap)
@@ -1642,22 +1651,37 @@ jobs:
           if ! command -v certutil >/dev/null; then
             sudo apt-get update -qq && sudo apt-get install -y libnss3-tools
           fi
-          sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y -qq --no-install-recommends \
             clamav-daemon clamav-freshclam bubblewrap poppler-utils imagemagick \
             apparmor-profiles apparmor-utils acl
+          test -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
           sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
           sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = "1"
           sudo systemctl stop clamav-freshclam.service >/dev/null 2>&1 || true
           sudo sed -i '/^NotifyClamd[[:space:]]/d' /etc/clamav/freshclam.conf
           sudo freshclam --config-file=/etc/clamav/freshclam.conf --stdout
+          test -s /var/lib/clamav/daily.cvd || test -s /var/lib/clamav/daily.cld
+          test -s /var/lib/clamav/main.cvd || test -s /var/lib/clamav/main.cld
           /usr/bin/bwrap --unshare-all --new-session --ro-bind /usr /usr --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp -- /usr/bin/true
-          sock=$(awk '$1=="LocalSocket" {print $2}' /etc/clamav/clamd.conf | head -n1)
+          conf=/etc/clamav/clamd.conf
+          test -r "$conf"
+          sock=$(awk '$1=="LocalSocket" {print $2}' "$conf" | head -n1)
+          case "$sock" in
+            /run/clamav/clamd.ctl|/var/run/clamav/clamd.ctl) ;;
+            *) echo "REFUSED: unexpected ClamAV socket"; exit 1;;
+          esac
+          if grep -Eq '^[[:space:]]*TCPSocket[[:space:]]+[0-9]+' "$conf"; then
+            echo "REFUSED: ClamAV must have no TCP listener"
+            exit 1
+          fi
           sudo systemctl restart clamav-daemon.socket clamav-daemon.service
           for attempt in {1..100}; do
             if [ -S "$sock" ] && sudo systemctl is-active --quiet clamav-daemon.service; then break; fi
             sleep 1
           done
+          test -S "$sock" && sudo systemctl is-active --quiet clamav-daemon.service
           sudo setfacl -m "u:$(id -un):rw" "$sock"
           test -r "$sock"
           echo "DOGRUADRES_CLAMD_SOCKET=$sock" >> "$GITHUB_ENV"

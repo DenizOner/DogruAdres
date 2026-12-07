@@ -6,7 +6,7 @@ import { createServer, request } from 'node:https'
 import { Client } from '@medusajs/framework/pg'
 import { createPersonalHttpApp } from '../../src/scripts/personal-http-runtime'
 import { B19Chrome, otp, until } from './b19-browser'
-import { createTaskTlsFixture } from '../helpers/tls-fixture'
+import { createTaskTlsFixture, type TaskTlsFixture } from '../helpers/tls-fixture'
 
 export default async function({container}:any) {
   const dir=process.env.B19_DIR!,pg=new Client({connectionString:process.env.DATABASE_URL})
@@ -16,7 +16,8 @@ export default async function({container}:any) {
   assert.equal((await q('select current_database() as db'))[0].db,process.env.B19_DATABASE)
   assert.match((await q('select version() as v'))[0].v,/PostgreSQL 16\./)
   assert.equal((await q('select count(*)::int n from da_platform_smtp_settings'))[0].n,0)
-  const tls=createTaskTlsFixture({baseDir:dir,prefix:'b19-tls-',commonName:'B19 Task CA'})
+  const tls: TaskTlsFixture = createTaskTlsFixture({baseDir:dir,prefix:'b19-tls-',commonName:'B19 Task CA'})
+  try{
   const cert=tls.cert,key=tls.key
   const app=await createPersonalHttpApp(container)
   let dropRead=false,readSubmissions=0,dropped=0
@@ -262,7 +263,8 @@ export default async function({container}:any) {
     throw error
   }finally{
     for(const b of browsers)await b.close()
-    await new Promise<void>(resolve=>server.close(()=>resolve()));await app.close();await pg.end();tls.cleanup()
+    await new Promise<void>(resolve=>server.close(()=>resolve()));await app.close();await pg.end()
     record('runtime-closed',{pid:process.pid,origin,closed:true,http})
   }
+  } finally { tls.cleanup() }
 }
