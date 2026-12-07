@@ -243,7 +243,7 @@ export class B06Chrome {
       },dl,description)
     }finally{dl.dispose()}
   }
-  async click(selector:string){const p=await until(async()=>await this.callFunction("async function(selector){if(document.readyState!=='complete'||document.visibilityState!=='visible')return null;const e=document.querySelector(selector);if(!e)return null;e.scrollIntoView({block:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r1=e.getBoundingClientRect();await new Promise(r=>setTimeout(r,80));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r2=e.getBoundingClientRect();if(!(r2.width&&r2.height)||Math.abs(r1.top-r2.top)>1||Math.abs(r1.left-r2.left)>1)return null;const x=r2.x+r2.width/2,y=r2.y+r2.height/2;const hit=document.elementFromPoint(x,y);return hit&&(hit===e||e.contains(hit))?{x,y}:null}",selector),10000,'Visible control '+selector);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
+  async click(selector:string){const p=await until(async()=>await this.callFunction("async function(selector){if(document.readyState!=='complete'||document.visibilityState!=='visible')return null;const e=document.querySelector(selector);if(!e)return null;const ws=document.getElementById('workspace');if(ws&&ws.contains(e)){if(ws.hidden)return null;if([...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor')))return null;if(location.pathname==='/organization'&&!e.closest('#organizations')&&e.id!=='logout'&&e.id!=='notification-bell'&&e.id!=='notification-close'&&!(document.getElementById('detail')?.textContent||'').trim().startsWith('{'))return null;}e.scrollIntoView({block:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r1=e.getBoundingClientRect();await new Promise(r=>setTimeout(r,80));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r2=e.getBoundingClientRect();if(!(r2.width&&r2.height)||Math.abs(r1.top-r2.top)>1||Math.abs(r1.left-r2.left)>1)return null;const x=r2.x+r2.width/2,y=r2.y+r2.height/2;const hit=document.elementFromPoint(x,y);return hit&&(hit===e||e.contains(hit))?{x,y}:null}",selector),25000,'Visible control '+selector);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
   /** Bind refresh clicks to the Person proven by the real native login. */
   async clickPlatformControlWhenReady(selector:string){
     const {clickPlatformPointer}=await import('./b06-platform-pointer.mjs')
@@ -293,7 +293,7 @@ export class B06Chrome {
     await this.wait("document.visibilityState==='visible'",'B06 workspace foreground')
     const marker=path==='/personal'?'personal-entry':'platform-launcher-panel'
     const ready=()=>this.callFunction(
-      "function(path,marker){return location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'}",
+      "function(path,marker){return document.readyState==='complete'&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))}",
       path,marker)
     if(await ready()===true)return
     // The privacy lifecycle may have concealed an otherwise correct shell.
@@ -302,7 +302,7 @@ export class B06Chrome {
     await this.eval("window.__b06PreviousWorkspace=true")
     await this.send('Page.navigate',{url:this.origin+path})
     await until(async()=>await this.callFunction(
-      "function(path,marker){return window.__b06PreviousWorkspace!==true&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'}",
+      "function(path,marker){return window.__b06PreviousWorkspace!==true&&document.readyState==='complete'&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))}",
       path,marker)===true,35000,'B06 fresh workspace document')
   }
   async select(name:string,role:string){
