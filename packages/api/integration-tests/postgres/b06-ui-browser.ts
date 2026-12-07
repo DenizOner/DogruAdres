@@ -314,7 +314,7 @@ export class B06Chrome {
     // The #organizations list is populated asynchronously; querying immediately
     // after bringToFront or login can race against the first render.
     await this.send('Page.bringToFront')
-    await this.wait("document.readyState==='complete'&&document.visibilityState==='visible'&&!document.getElementById('workspace')?.hidden")
+    await this.wait("document.readyState==='complete'&&document.visibilityState==='visible'&&!document.getElementById('workspace')?.hidden&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))")
     const label=name+' — '+role
     try {
       await until(async()=>await this.callFunction(
