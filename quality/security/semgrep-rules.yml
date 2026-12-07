@@ -16,12 +16,7 @@ rules:
     severity: ERROR
 
   - id: dogruadres-no-unvalidated-redirect
-    patterns:
-      - pattern: res.redirect($USER_INPUT)
-      - pattern-inside: |
-          export async function $FN(req: ..., res: ...) {
-            ...
-          }
+    pattern: res.redirect($USER_INPUT)
     paths:
       include:
         - packages/api/src/api/**
@@ -32,7 +27,7 @@ rules:
     severity: ERROR
 
   - id: dogruadres-no-dangerously-set-inner-html
-    pattern: 'dangerouslySetInnerHTML={{ __html: $VAL }}'
+    pattern-regex: 'dangerouslySetInnerHTML\s*=\s*\{\{'
     paths:
       include:
         - apps/*/src/**
