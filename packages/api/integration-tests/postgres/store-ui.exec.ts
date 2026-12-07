@@ -5883,7 +5883,7 @@ export default async function({container}:any){
     await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.eval("window.__b22ReloadMarker=true")
     await reviewer.send("Page.reload",{ignoreCache:true})
-    await reviewer.wait("window.__b22ReloadMarker!==true && document.getElementById('workspace').hidden===false")
+    await reviewer.wait("window.__b22ReloadMarker!==true && document.getElementById('workspace').hidden===false && document.readyState==='complete'")
     await reviewer.select(organizations[0].name,"member")
     await reviewer.wait("!document.getElementById('buyer-context-panel').hidden")
     assert.equal(await reviewer.eval(`document.getElementById('buyer-context-status').textContent.includes('Sepet ve ödeme henüz kullanıma açık değil')`),true)
