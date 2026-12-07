@@ -2047,6 +2047,9 @@ export default async function({container}:any){
         updated_at=clock_timestamp() where id=$1 and role='member' and protected_owner=false`,
         [betaAdminMembership.id])
       await browser.send("Page.bringToFront")
+      await browser.eval("window.__b22ReloadMarker=true")
+      await browser.send("Page.reload",{ignoreCache:true})
+      await browser.wait("window.__b22ReloadMarker!==true && document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden")
       await browser.select(organizations[0].name,"owner")
     }
 
