@@ -1,5 +1,6 @@
 name: "Test / bağımsız kabul"
 description: "Yalnız ayrı onaylı kullanıcı işlevi/kabul görevi için; rutin PR incelemesi PR ve #216 üzerinde yapılır."
+type: Task
 title: "[KABUL] "
 body:
   - type: markdown

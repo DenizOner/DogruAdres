@@ -1,4 +1,5 @@
-blank_issues_enabled: true
+blank_issues_enabled: false
+# Yeni kayıtlar standart Issue Form'larından açılır; yetkili Agent'lar gerektiğinde github-issue-management skill'iyle API/CLI üzerinden tam metadata sağlayabilir.
 # Kanonik kararlar GitHub Issues üzerinde kalır; tartışma ayrı yürütülür.
 contact_links:
   - name: "Özel güvenlik bildirimi yönergeleri"

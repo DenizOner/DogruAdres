@@ -1,5 +1,8 @@
 name: "Hata / kalite problemi"
 description: "Doğrulanabilir ve gizli ayrıntı içermeyen hata/kalite bildirimleri."
+type: Bug
+labels:
+  - bug
 title: "[HATA] "
 body:
   - type: markdown
@@ -32,9 +35,10 @@ body:
     validations:
       required: false
   - type: dropdown
-    id: severity
+    id: priority
     attributes:
-      label: "Önerilen önem düzeyi (triage ile doğrulanır)"
+      label: "Önerilen öncelik (Agent triage ile doğrular)"
+      description: "Bu seçim bir öneridir; Agent gerçek Priority Issue Field veya P0–P3 etiketini doğrular."
       options:
         - "P0 — veri kaybı / kritik güvenlik"
         - "P1 — ana işlev engeli"
