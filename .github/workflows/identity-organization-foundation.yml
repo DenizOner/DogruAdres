@@ -1599,13 +1599,13 @@ jobs:
 
   closure-20x-b22:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
-    name: Closure 20x — B22 Core (Batch ${{ matrix.batch }}/5)
+    name: Closure 20x — B22 Core (Batch ${{ matrix.batch }}/10)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: true
       matrix:
-        batch: [1, 2, 3, 4, 5]
+        batch: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     services:
       postgres:
         image: postgres:16.15
@@ -1695,7 +1695,7 @@ jobs:
           echo "DOGRUADRES_CLAMD_SOCKET=$sock" >> "$GITHUB_ENV"
           echo "DOGRUADRES_B22_SAFE_REVIEW_TEST=true" >> "$GITHUB_ENV"
           command -v openssl && command -v certutil && command -v google-chrome
-      - name: Run 4 consecutive B22-UI trials (batch ${{ matrix.batch }}/5)
+      - name: Run 2 consecutive B22-UI trials (batch ${{ matrix.batch }}/10)
         working-directory: packages/api
         env:
           CI: 'true'
@@ -1706,17 +1706,17 @@ jobs:
         run: |
           HEAD_SHA="$(git rev-parse --short HEAD)"
           PASS=0
-          for i in $(seq 1 4); do
+          for i in $(seq 1 2); do
             START_MS=$(date +%s%3N)
             if bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts; then
               END_MS=$(date +%s%3N)
-              echo "BATCH_${{ matrix.batch }}_TRIAL $i/4 PASS head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b22-ui cleanup=ok"
+              echo "BATCH_${{ matrix.batch }}_TRIAL $i/2 PASS head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b22-ui cleanup=ok"
               PASS=$((PASS+1))
             else
               END_MS=$(date +%s%3N)
-              echo "BATCH_${{ matrix.batch }}_TRIAL $i/4 FAIL head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b22-ui"
+              echo "BATCH_${{ matrix.batch }}_TRIAL $i/2 FAIL head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b22-ui"
               exit 1
             fi
           done
-          echo "B22_BATCH_${{ matrix.batch }}_PASS=$PASS/4"
+          echo "B22_BATCH_${{ matrix.batch }}_PASS=$PASS/2"
 
