@@ -559,8 +559,10 @@ export async function verifyOwnerClosingBrowser(input:{
     // session and wait for the server-owned Store option; never inject
     // a synthetic option or bypass protected Owner authorization.
     await browser.send("Page.bringToFront")
+    await browser.eval("window.__b22ReloadMarker=true")
     await browser.send("Page.reload",{ignoreCache:true})
-    await browser.wait("document.readyState==='complete' && "+
+    await browser.wait("window.__b22ReloadMarker!==true && "+
+      "document.readyState==='complete' && "+
       "document.visibilityState==='visible' && "+
       "!document.getElementById('workspace').hidden")
     await browser.select(organizations[0].name,"owner")

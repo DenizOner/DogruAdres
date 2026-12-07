@@ -1383,8 +1383,8 @@ export default async function({container}:any){
     if(!await reviewer.eval("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel')?.hidden")){
       await reviewer.send("Page.bringToFront")
       await reviewer.wait("document.visibilityState==='visible'")
-      await reviewer.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
-      await reviewer.wait("location.pathname==='/platform' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
+      await reviewer.eval("window.__b22ReloadMarker=true;if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+      await reviewer.wait("window.__b22ReloadMarker!==true && location.pathname==='/platform' && document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
     }
     await reviewer.click("#store-approval-refresh")
     await reviewer.wait("document.getElementById('store-approval-list').textContent.includes('inceleme bekletiliyor')")
