@@ -32,7 +32,7 @@ rules:
     severity: ERROR
 
   - id: dogruadres-no-dangerously-set-inner-html
-    pattern: dangerouslySetInnerHTML={{ __html: $VAL }}
+    pattern: 'dangerouslySetInnerHTML={{ __html: $VAL }}'
     paths:
       include:
         - apps/*/src/**
