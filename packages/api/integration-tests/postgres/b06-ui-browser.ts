@@ -342,11 +342,10 @@ export class B06Chrome {
       }
       throw error
     }
-    const orgPoint=await until(async()=>await this.callFunction(
-      "async function(expected){const b=Array.from(document.querySelectorAll('#organizations button')).find(x=>x.textContent===expected);if(!b)return null;b.scrollIntoView({block:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=b.getBoundingClientRect();if(!(r.width&&r.height))return null;const x=r.x+r.width/2,y=r.y+r.height/2;const hit=document.elementFromPoint(x,y);if(!(hit&&(hit===b||b.contains(hit))))return null;return b.textContent===expected?{x,y}:null}",
-      label),10000,'B06 organization-select click target')
-    assert.ok(orgPoint,'Visible organization button '+label)
-    for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...orgPoint,button:'left',clickCount:1})
+    const n=await this.callFunction(
+      "function(expected){return Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===expected)}",label)
+    assert.ok(Number.isInteger(n)&&n>=0)
+    await this.click(`#organizations button:nth-child(${n+1})`)
     // Use the same data-only CDP channel for the actual post-navigation check.
     // Names and roles must never become executable browser source.
     const selectDl=Deadline.fromTimeout(35000,'B06 selected organization document')
