@@ -130,7 +130,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          /tmp/da-semgrep-venv/bin/semgrep --test --config quality/security/semgrep-rules.yml quality/security/semgrep-rules.test.ts
+          /tmp/da-semgrep-venv/bin/semgrep --test --config quality/security/semgrep-rules.yml quality/security/semgrep-rules.test.tsx
 
       - name: Run Semgrep CE scan on DoğruAdres source
         shell: bash
@@ -150,7 +150,7 @@ jobs:
           node -e '
             const fs = require("node:fs");
             const r = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/semgrep-report.json", "utf8"));
-            const findings = (r.results || []).map(x => `${x.check_id} ${x.path}:${x.start?.line}`);
+            const findings = (r.results || []).map(x => x.check_id + " " + x.path + ":" + (x.start?.line || 0));
             console.log("Semgrep CE findings count:", findings.length);
             for (const f of findings.slice(0, 30)) console.log(" -", f);
           '
