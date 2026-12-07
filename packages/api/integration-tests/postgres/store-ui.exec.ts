@@ -4339,6 +4339,7 @@ export default async function({container}:any){
     await verifyOwnerTemporaryPauseBrowser({browser,organizations,ownerStoreId,
       secondOwnerStoreId,nativeCustomer,customerCart,cartStoreIds,container,
       foundation,cartService,q,get,catalogUrl})
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     await verifyOwnerClosingBrowser({browser,reviewer,coOwnerPersonId:B.person,
       ownerPersonId:A.person,connectionString:u.toString(),
       organizations,ownerStoreId,secondOwnerStoreId,nativeCustomer,
