@@ -91,7 +91,7 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
 
 ### Controlled Continuous Improvement Protocol (Kontrollü Sürekli İyileştirme)
 
-This protocol governs evidence-based changes to this root \`AGENTS.md\` only. Follow [.agents/skills/agents-md-maintenance/SKILL.md](.agents/skills/agents-md-maintenance/SKILL.md) for the complete procedure. It follows the official [AGENTS.md standard](https://agents.md/) and uses ordinary CommonMark/GitHub Flavored Markdown.
+This protocol governs evidence-based changes to this root `AGENTS.md` only. Follow [.agents/skills/agents-md-maintenance/SKILL.md](.agents/skills/agents-md-maintenance/SKILL.md) for the complete procedure. It follows the official [AGENTS.md standard](https://agents.md/) and uses ordinary CommonMark/GitHub Flavored Markdown.
 
 - Analyze experience and existing evidence without approval, but present every proposed instruction change in the skill's six-part format. Reuse or reject duplicate proposals; do not overfit to one-off events.
 - **No branch, commit, or PR for an AGENTS.md improvement before explicit Product Owner approval of the exact proposal.** Approval is scope-bound; newly discovered work requires a new approval before it is added.
@@ -389,7 +389,7 @@ Record a material architecture, dependency, security/privacy, payment, schema/da
 
 For a new domain module, cross-cutting workflow, auth/security change, payment/payout design, schema/ownership migration, major multi-app UI, framework upgrade or architectural boundary change, require a reviewable canonical GitHub work Issue. Trivial scoped edits do not need a ceremonial implementation plan. Follow [.agents/skills/github-issue-management/SKILL.md](.agents/skills/github-issue-management/SKILL.md) for duplicate discovery, record selection, body completeness, GitHub metadata, relationships and post-create verification.
 
-The Issue must make the approved outcome, scope/non-goals, authoritative sources, dependencies, user journeys, security/data/migration/upgrade impact, risks, bounded implementation, positive and negative acceptance criteria, rollback/recovery limits and Product Owner approval state discoverable. Store detailed task evidence and progress in that canonical Issue/PR, not in duplicate project-plan files under \`docs/\`. No Issue, label, assignment, Project status or successful research/test record grants implementation, architecture, merge, production-data or deployment permission.
+The Issue must make the approved outcome, scope/non-goals, authoritative sources, dependencies, user journeys, security/data/migration/upgrade impact, risks, bounded implementation, positive and negative acceptance criteria, rollback/recovery limits and Product Owner approval state discoverable. Store detailed task evidence and progress in that canonical Issue/PR, not in duplicate project-plan files under `docs/`. No Issue, label, assignment, Project status or successful research/test record grants implementation, architecture, merge, production-data or deployment permission.
 
 ## Canonical approved product decisions and architecture decisions
 

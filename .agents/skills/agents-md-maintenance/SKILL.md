@@ -7,7 +7,7 @@ description: Proposes, edits and independently validates evidence-based improvem
 
 ## Scope and standard
 
-This skill exclusively governs evidence-based refinement of the repository's root \`AGENTS.md\`. It does not authorize or govern changes to unrelated files, product behavior, ADRs, repository settings or account-wide GitHub configuration. Follow the official [AGENTS.md standard](https://agents.md/) and use ordinary CommonMark/GitHub Flavored Markdown. The root file establishes binding repository-wide rules; nested AGENTS.md files may narrow local instructions but may not override parent security or authority invariants.
+This skill exclusively governs evidence-based refinement of the repository's root `AGENTS.md`. It does not authorize or govern changes to unrelated files, product behavior, ADRs, repository settings or account-wide GitHub configuration. Follow the official [AGENTS.md standard](https://agents.md/) and use ordinary CommonMark/GitHub Flavored Markdown. The root file establishes binding repository-wide rules; nested AGENTS.md files may narrow local instructions but may not override parent security or authority invariants.
 
 The purpose is to make instructions more accurate, safe, useful and concise. Improvements may add a necessary rule, correct an inaccurate rule, merge duplicates, remove obsolete rules, simplify wording or improve a verification instruction. Never preserve obsolete material merely as history.
 
