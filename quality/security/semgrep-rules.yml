@@ -34,6 +34,7 @@ rules:
     paths:
       include:
         - apps/*/src/**
+        - quality/security/semgrep-rules.test.tsx
       exclude:
         - "**/__tests__/**"
         - "**/*.test.*"
