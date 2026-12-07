@@ -64,7 +64,7 @@ export class B19Chrome {
     writeFileSync(join(this.managed.root, 'ownership.json'), JSON.stringify({ label: this.label, root: this.managed.root }))
     await this.managed.start({ cdpStartupTimeoutMs: 45000, caCertPath, certName })
     writeFileSync(join(this.managed.root, 'pid.json'), JSON.stringify({ pid: this.managed.chrome?.pid, root: this.managed.root }))
-    for (const m of ['Page.enable', 'Runtime.enable', 'Network.enable', 'Security.enable']) await this.send(m)
+    for (const m of ['Page.enable', 'DOM.enable', 'Runtime.enable', 'Network.enable', 'Security.enable']) await this.send(m)
     this.phase = 'nav'
     const nav = await this.send('Page.navigate', { url: this.origin + '/personal' })
     assert.ok(!nav.errorText, `${this.label} nav failed: ${nav.errorText}`)
@@ -117,9 +117,18 @@ export class B19Chrome {
 
   async click(sel: string): Promise<void> {
     // Use DOM CDP methods instead of eval with interpolated selector (avoids js/bad-code-sanitization)
-    const doc = await this.send('DOM.getDocument', { depth: 0 })
-    const found = await this.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: sel })
-    assert.ok(found.nodeId, `${this.label} missing: ${sel}`)
+    let found: any
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const doc = await this.send('DOM.getDocument', { depth: 0 })
+        found = await this.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: sel })
+        if (found?.nodeId) break
+      } catch (err: any) {
+        if (attempt === 2 || !String(err?.message ?? err).includes('-32000')) throw err
+      }
+      await new Promise((r) => setTimeout(r, 150))
+    }
+    assert.ok(found?.nodeId, `${this.label} missing: ${sel}`)
     await this.send('DOM.scrollIntoViewIfNeeded', { nodeId: found.nodeId })
     const box = await this.send('DOM.getBoxModel', { nodeId: found.nodeId })
     assert.ok(box.model, `${this.label} no box: ${sel}`)

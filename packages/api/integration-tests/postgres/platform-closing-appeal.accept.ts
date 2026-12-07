@@ -39,7 +39,7 @@ async function verifySmtpTestCredentialScopeOverHttps(
 ):Promise<void>{
   assert.equal(process.env.CI,"true","This SMTP fixture is CI task-only")
   assert.equal(process.env.NODE_ENV,"test","Never use this fixture in production")
-  assert.equal(process.env.B22_UI_AUTO_SCOPE,"b22-ui","Require existing B22 isolated runner")
+  assert.ok(process.env.B22_UI_AUTO_SCOPE==="b22-ui"||process.env.B22_UI_DISPATCH_SCOPE==="b22-ui","Require existing B22 isolated runner")
   const existing=await q("select id from da_platform_smtp_settings")
   assert.equal(existing.length,0,"B22 SMTP negative requires empty task-owned settings table")
   let tcpAttempts=0
