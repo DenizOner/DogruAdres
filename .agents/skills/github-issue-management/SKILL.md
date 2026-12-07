@@ -60,7 +60,7 @@ Discover the live repository configuration instead of relying on memory or assum
 
 ### Issue Type
 
-- Issue Types belong to the repository owner's account (or organization) and can affect multiple repositories. For a personal account, inspect the authenticated user's available types with \`gh api user/issue-types --paginate\`; for an organization-owned repository, use the corresponding organization Issue Types endpoint.
+- Issue Types belong to the repository owner's account (or organization) and can affect multiple repositories. For a personal account, first verify that \`gh api user --jq .login\` exactly matches the repository owner, then inspect the authenticated user's available types with \`gh api user/issue-types --paginate\`. For an organization-owned repository, use the corresponding organization Issue Types endpoint. If the authenticated principal cannot be verified as the owner, mark the inventory UNVERIFIED.
 - Select an exact existing enabled Type (for example, Bug, Task or Feature only when it actually exists). Do not invent a name, assume that a Type exists, or create/update/delete a personal/organization Issue Type under this repository-only task.
 - Creating or changing an account/organization-wide Type requires separate explicit Product Owner approval and the required Issue Types write permission. A 403/404 or unavailable scope means NOT VERIFIED, not an empty Type inventory.
 - The Issue Form \`type:\` default is only a convenience. Confirm that it matches an enabled owner-level Type; the form or API may not apply a value that is unavailable or unauthorized.
@@ -115,7 +115,7 @@ An Issue is ready for handoff only when:
 - It is the correct non-duplicate canonical record.
 - Its title and body capture the authorized, type-appropriate task and verifiable positive/negative acceptance criteria.
 - The correct enabled Type is set where supported.
-- At least one meaningful repository label is applied; Type is not redundantly copied into a label unless legacy compatibility requires it.
+- A meaningful repository label is applied when an accurate existing or justified reusable label is available. Never invent an inaccurate one-off label to satisfy a checklist; report the classification gap and propose a reusable label when justified. Type is not redundantly copied into a label unless legacy compatibility requires it.
 - Priority is set in exactly one supported source (configured Issue Field or P0–P3 fallback) when evidence is sufficient.
 - Assignee, initial Status, Milestone, Project, parent and dependencies have each been evaluated; actual values are verified and legitimate omissions are explained.
 - No hidden, sensitive or exploit-enabling material is published.
