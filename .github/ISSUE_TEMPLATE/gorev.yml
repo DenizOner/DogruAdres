@@ -1,5 +1,6 @@
 name: "Geliştirme / teknik görev"
 description: "Yeni veya açık bir teknik işi kanonik GitHub Issue olarak planlayın."
+type: Task
 title: "[GÖREV] "
 body:
   - type: markdown

@@ -1,5 +1,8 @@
 name: "Ürün / mimari karar önerisi"
 description: "Onay gerektiren kararı, kanıtı ve seçenekleri tek kanonik Issue'da değerlendirin."
+type: Task
+labels:
+  - question
 title: "[KARAR ÖNERİSİ] "
 body:
   - type: markdown

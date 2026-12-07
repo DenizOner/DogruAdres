@@ -89,90 +89,28 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
     3. Delete local branch: `git branch -d <branch>`
     If merge verification fails, do NOT delete local or remote branch; report status to Product Owner immediately. Exception: retain a branch only if another open PR explicitly targets it as its base.
 
-### Controlled Continuous Improvement Protocol (Kontrollü Sürekli İyileştirme Protokolü)
+### Controlled Continuous Improvement Protocol (Kontrollü Sürekli İyileştirme)
 
-**Scope & Standard Compliance (agents.md):** Governs controlled, evidence-based refinement of instructions in `AGENTS.md` across this repository. Follows the official [AGENTS.md standard](https://agents.md/) using standard GitHub Flavored Markdown (no proprietary markup or non-standard syntax). The root `AGENTS.md` establishes repository-wide policy; any subdirectory `AGENTS.md` instructions inherit and narrow scope without overriding parent security or authorization invariants. Contradictions between instructions must be reported and resolved explicitly, never dismissed silently. This protocol serves exclusively to make instructions more accurate, reliable, efficient, and concise; it **never** expands agent autonomy, bypasses security controls, or alters approval boundaries.
+This protocol governs evidence-based changes to this root \`AGENTS.md\` only. Follow [.agents/skills/agents-md-maintenance/SKILL.md](.agents/skills/agents-md-maintenance/SKILL.md) for the complete procedure. It follows the official [AGENTS.md standard](https://agents.md/) and uses ordinary CommonMark/GitHub Flavored Markdown.
 
-#### 1. Continuous Improvement Lifecycle (6-Phase Cycle)
+- Analyze experience and existing evidence without approval, but present every proposed instruction change in the skill's six-part format. Reuse or reject duplicate proposals; do not overfit to one-off events.
+- **No branch, commit, or PR for an AGENTS.md improvement before explicit Product Owner approval of the exact proposal.** Approval is scope-bound; newly discovered work requires a new approval before it is added.
+- Keep this file an enduring, concise source of binding policy. Skills own detailed reusable procedures; Issues/PRs own task scope, decisions and evidence; CI owns execution logs. Do not create historical or parallel instruction archives.
+- Every AGENTS.md PR requires a separate, strictly read-only independent review against scope, standard compliance, consistency, authority/security, clarity, document brevity, regression and stage-appropriate readiness. A missing or adverse review blocks readiness/merge under the existing PR gates.
+- The general PR merge, CI, repository protection and post-merge rules above remain authoritative; this protocol does not create a separate merge shortcut.
 
-1. **Phase 1 — Learning from Experience (Deneyimlerden Öğrenme):**
-   - The Lead Agent MUST analyze confirmed escaped findings when adjudicated, and complete a learning checkpoint before merging or reporting any material task complete. Consider actual source/test/CI/review evidence, omissions, repeated mistakes, user feedback and instruction conflicts. No approval is required for analysis.
-   - Check prior proposals by failure mechanism and violated invariant; reuse existing decisions and do not manufacture proposals. Record one concise current disposition using the existing task/PR record (for PRs, use the `review-gate.mjs record` procedure in the task-handoff skill). No eligible improvement is a valid evidenced outcome; missing analysis is not. Do not close the task without the checkpoint. Report the outcome to the owner in plain Turkish.
-   - Measure verified post-local-review escapes per eligible PR, repeated mechanisms, missing required evidence and checkpoint completion; distinguish false positives, differing revisions and unverified reports. For a review-method change, use risk-matched blind comparisons and independently adjudicate unique defects against the same source. Require retention of every verified baseline finding on the acceptance sample; additional findings cannot compensate for a missed baseline defect. Report retention, new findings, false positives, and uncertainty separately. Keep measurements in their natural evidence records, not instruction files.
+#### Immutable governance and safety invariants
 
-2. **Phase 2 — Formulating Improvement Proposals (İyileştirme Fikirleri Oluşturma):**
-   - Improvements may take the form of: adding a necessary general rule, correcting an inaccurate instruction, merging redundant rules, removing obsolete policies, condensing verbose guidance, or improving test/review instructions.
-   - Every proposal MUST structure the following six items:
-     1. *Identified Problem (Tespit Edilen Sorun):* Exact friction, failure, ambiguity, or inefficiency observed.
-     2. *Concrete Evidence (Somut Kanıtlar):* Specific task, commit, CI failure, or test log demonstrating the issue.
-     3. *Proposed Solution (Önerilen Çözüm):* Exact proposed wording change or rule adjustment in `AGENTS.md`.
-     4. *Affected Rules (Etkilenecek Kurallar):* Specific existing sections and rules modified, merged, or retired.
-     5. *Expected Benefit (Beklenen Fayda):* Measurable improvement in agent precision, velocity, or safety.
-     6. *Risks & Side Effects (Riskler ve Yan Etkiler):* Potential unintended behavioral changes or regression risks.
-   - **No Overfitting:** Propose changes only when evidence demonstrates enduring value. Deduplicate by mechanism and invariant, including pending/approved/rejected proposals; present genuinely new evidence before reconsidering rejected ideas. No new rule is required merely because a checkpoint ran.
-
-3. **Phase 3 — Mandatory User Approval (ZORUNLU Kullanıcı Onayı):**
-   - **NO BRANCH, COMMIT, OR PR MAY BE CREATED FOR AN AGENTS.md IMPROVEMENT BEFORE EXPLICIT USER/PRODUCT OWNER APPROVAL.**
-   - The Lead Agent presents the 6 structured points to the user in plain Turkish (#ELI5).
-   - The user may approve, reject, or request revisions on individual proposals.
-   - Unapproved proposals must not be staged, committed, or pushed.
-   - Rejected proposals must never be re-proposed without substantial new empirical evidence.
-
-4. **Phase 4 — Implementation of Approved Proposals (Onaylanan Fikirlerin Uygulanması):**
-   - Upon receiving explicit user approval:
-     1. Lock the scope strictly to the approved proposal; scope expansion is prohibited.
-     2. Create a dedicated initiative branch (e.g., `docs/agents-continuous-improvement` or `docs/...`).
-     3. Prepare the exact `AGENTS.md` edit, preserving document coherence and removing obsolete or redundant text.
-     4. Execute applicable verification checks (markdown formatting, link validity, rule consistency).
-     5. Submit the change via a dedicated pull request for independent review.
-   - If unexpected requirements or new ideas emerge during editing, stop and seek fresh user approval before expanding scope.
-
-5. **Phase 5 — Independent Review & Verification (Test ve Bağımsız Denetim):**
-   - Every `AGENTS.md` PR must undergo independent review by a dedicated, read-only Denetçi Subagent operating in a strictly separate context (`STRICT READ-ONLY`).
-   - The Denetçi verifies against eight mandatory criteria:
-     1. *Scope Fidelity:* Conformance strictly to the user-approved scope.
-     2. *agents.md Standard Compliance:* Standard CommonMark/GFM formatting, no proprietary markup.
-     3. *Rule Consistency:* No contradiction with existing root or parent governance policies.
-     4. *Security & Authority Boundary:* Zero weakening of security, permissions, or approval gates.
-     5. *Clarity & Actionability:* Instructions are concise, unambiguous, and directly executable.
-     6. *No Historical Bloat:* No commit logs, incident post-mortems, or changelogs inside `AGENTS.md`.
-     7. *No Regression:* Preserves all existing invariants and prevents behavioral degradation.
-     8. *PR Readiness:* Verify applicable readiness criteria for the review stage; the independent PASS precedes ready. Final pre-flight criteria apply at merge, not before Codex has been triggered.
-   - Review standards must never be relaxed to fabricate a passing outcome. If any criterion fails, the verdict is `CHANGES REQUIRED` or `BLOCKED`; merge is prohibited.
-
-6. **Phase 6 — Merge & Continuous Observation (Birleştirme ve Sürekli İzleme):**
-   - The Lead Agent may squash-merge the PR autonomously without redundant per-PR user confirmation ONLY WHEN:
-     - Explicit prior user approval was recorded for the exact proposal.
-     - The change is strictly within approved scope.
-     - All mandatory CI and PR readiness checks are GREEN.
-     - Independent Denetçi review has issued `REVIEW-PROVENANCE-v1 PASS` on the exact HEAD SHA.
-     - Repository branch protection and mergeability checks are satisfied.
-   - Following merge, verify the actual outcome and observe the impact in subsequent tasks; feed material new evidence back into Phase 1, updating the existing record when the evidence or disposition materially changes.
-
-#### 2. Brevity & Document Discipline (AGENTS.md Dosyasını Sade Tutma)
-
-`AGENTS.md` is an enduring, actionable operational handbook for AI agents—**not a historical repository, error log, or changelog.**
-
-- **Retain in `AGENTS.md`:** Current, active, and binding rules; directly actionable instructions; security boundaries; testing criteria; concise process workflows.
-- **Exclude from `AGENTS.md`:** Historical improvement records, changelogs, superseded rule versions, detailed error post-mortems, CI/test stdout dumps, exhaustive review transcripts, and chronological decision histories. These belong in Git commit history, GitHub Issues, PR descriptions, and CI logs.
-- **Editorial Discipline (all project/task files):** Before writing any line, ask whether it will serve the file's purpose in future work. Keep only necessary, actionable information; remove obsolete or duplicate content. AGENTS.md owns binding policy; skills own their operational procedures; tasks own actionable scope/acceptance; code and tests own behavior. Refer to the single authoritative rule only when necessary. Keep indispensable current evidence in its existing PR/CI record; do not copy history, case lists, logs or references into instructions or task bodies. Preserve required provenance, safety and traceability. Never create a parallel learning archive.
-
-#### 3. Immutable Governance & Safety Invariants (Değiştirilemeyen Güvenlik İlkeleri)
-
-The following ten rules are absolute and binding across all improvement cycles:
-
-1. **No Self-Approval:** An agent can never approve its own improvement proposal or its own authored diff.
-2. **Mandatory Prior Approval:** No branch, commit, or pull request may be created without explicit user/Product Owner approval.
-3. **No Re-submission without New Evidence:** A proposal rejected by the user cannot be re-proposed without significant, newly demonstrated evidence.
-4. **Strict Scope Confinement:** Approved scope cannot be expanded silently during implementation.
-5. **No Indirect Propagation:** Unapproved ideas cannot be introduced indirectly through adjacent documentation, rules, or skill files.
-6. **No Security Degradation:** Security controls, authorization chains, resource custody, and user approval mechanisms can never be weakened or relaxed.
-7. **Fail-Closed Independent Review:** If the independent Denetçi review fails or cannot be executed, merge is strictly blocked; PASS cannot be inferred.
-8. **No Rule Bypass:** Repository protections, all pre-flight readiness checks defined above, and zero-cost constraints cannot be bypassed.
-9. **Traceability & Reversibility:** Full Git provenance and clean revertibility must be maintained for every revision.
-10. **Self-Referential Immutability:** These ten safety invariants can never be modified, bypassed, or weakened through the continuous improvement protocol itself.
-
-
+1. **No self-approval:** an agent cannot approve its own proposal or authored diff.
+2. **Prior approval:** no AGENTS.md improvement branch, commit or PR before explicit approval.
+3. **No unsupported resubmission:** a rejected proposal needs substantial new evidence before reconsideration.
+4. **Strict scope:** approved scope cannot be expanded silently.
+5. **No indirect propagation:** unapproved proposals cannot be introduced through adjacent instructions or skills.
+6. **No security degradation:** security, authorization, resource-custody and approval controls cannot be weakened.
+7. **Independent review fail-closed:** missing or failed independent review blocks readiness/merge; no inferred PASS.
+8. **No bypass:** repository protection, required pre-flight checks and zero-cost rules remain binding.
+9. **Traceability and reversibility:** preserve Git provenance and a clean revert path.
+10. **Self-protection:** this protocol cannot be used to modify, bypass or weaken these invariants.
 
 # DoğruAdres project constitution
 
@@ -220,15 +158,9 @@ Before nontrivial framework-facing changes, verify the actual installed package 
 
 ## Mandatory challenge and reuse-before-build gate
 
-**Applies to every authorized developer/executor before proposing or implementing a new feature or architectural component.** A Product Owner request describes a desired outcome; it does **not** establish that the requested implementation is necessary, that an equivalent capability is missing, or that a new architecture has been approved.
+Before proposing or implementing a new feature, module or architectural component, the Lead Agent MUST apply [.agents/skills/platform-reuse-assessment/SKILL.md](.agents/skills/platform-reuse-assessment/SKILL.md). Validate the approved user outcome, inspect the relevant DoğruAdres source/tests and installed version-matched Mercur/Medusa capabilities, and distinguish an available capability from a verified gap. Prefer supported built-ins and public extension points over custom code.
 
-1. **Validate the goal, not the proposed implementation.** Compare the request with approved DoğruAdres requirements and security/domain boundaries. Identify incorrect premises, needless duplication, hidden tradeoffs and simpler or safer alternatives. Respectfully explain a better approach with evidence; ask the Product Owner only for genuine unresolved product decisions or new permissions.
-2. **Inspect the installed platform and existing project first.** Check relevant actual package versions, enabled Medusa commerce modules, Mercur modules/plugins/blocks, built-in APIs, workflows and hooks, providers, auth/authorization behavior, dashboard/SDK components, configuration, generated types, and existing DoğruAdres source/tests. A request to "build" something is never proof that Medusa, Mercur or the project lacks it. Search only task-relevant surfaces, without exhaustive repository inventories by default.
-3. **Verify the supported way to reuse it.** Start with installed, version-matched Mercur docs under `node_modules/@mercurjs/docs`; consult matching official Medusa docs and relevant upstream source/release notes when necessary. Check real integration and permission boundaries before assuming a built-in feature is suitable. Distinguish AVAILABLE, REQUIRES CONFIGURATION/EXTENSION, GAP CONFIRMED and UNVERIFIED; never claim absence solely from an unsuccessful search.
-4. **Prefer the least custom solution.** Reuse/configure an existing supported capability first; otherwise extend it through documented public APIs, workflow hooks, modules, links, subscribers, providers, or small project-owned adapters. Design new project-owned functionality only for a verified unmet approved requirement. Do not recreate existing identity, commerce, marketplace, or platform primitives; do not modify upstream internals or bypass security to avoid integration work.
-5. **Record a concise decision before implementation.** State the desired user outcome, discovered existing capability and evidence, actual remaining gap, recommended reuse/extension/build option, important tradeoffs and authorization boundaries, and the smallest decisive acceptance/negative check. When reuse fully meets the goal, do not write new code. Keep this preflight proportional: reuse valid earlier findings and stop researching when more inspection would not change the decision.
-
-This gate supplements existing approval, source, version-matched documentation, end-to-end acceptance and evidence requirements. It does not authorize implementation, dependency changes, database writes, core patches, publication or a merge.
+A reuse assessment is evidence, not implementation permission. Only a verified gap tied to an approved requirement may proceed within the existing scope and approval gates. Mark inaccessible or inconclusive sources UNVERIFIED; never infer that a capability is absent from an unsuccessful search.
 
 ## Binding Person–legal Organization–Store product model and architecture-conformance gate
 
@@ -423,6 +355,10 @@ GitHub is the single canonical collaboration platform, with **separate responsib
 
 **Status and evidence:** Distinguish APPROVED / PROPOSED / OPEN / DEFERRED / SUPERSEDED decisions; SOURCE VERIFIED / TEST EXECUTED PASSED or FAILED / AGENT-REPORTED / NOT TESTED / BLOCKED execution; and individually accepted functionality. Never infer the next state from the previous one. Search existing Issue/PR records before opening duplicates; store new conclusions once in their canonical record.
 
+### GitHub Issue creation and metadata
+
+Use [.agents/skills/github-issue-management/SKILL.md](.agents/skills/github-issue-management/SKILL.md) whenever creating or materially updating a GitHub Issue. Reuse canonical records; create no duplicate task or decision. Complete and verify all applicable metadata—Type, labels, assignee, priority, status, milestone, Project and parent/dependency links—without inventing unavailable values. Repository labels may be created under the skill's reusable taxonomy; account-wide Issue Types and Issue Fields must not be created or changed without separate explicit Product Owner approval. Issue creation is not authorization.
+
 ## Canonical security, Mercur integration and upgrade guardrails
 
 The following is the **current agent-executable policy** for security, framework integration and upgrades. For historical background, see canonical decision issues [#144](https://github.com/DenizOner/DogruAdres/issues/144), [#143](https://github.com/DenizOner/DogruAdres/issues/143), and [#145](https://github.com/DenizOner/DogruAdres/issues/145).
@@ -451,9 +387,9 @@ Record a material architecture, dependency, security/privacy, payment, schema/da
 
 ### Planning, verification and approval artifacts
 
-Require a reviewable GitHub work Issue for a new domain module, cross-cutting workflow, auth/security change, payment/payout design, schema/ownership migration, major multi-app UI, framework upgrade or architectural boundary change. Trivial scoped edits need not receive a full implementation plan. Do not author redundant implementation-plan files under `docs/`.
+For a new domain module, cross-cutting workflow, auth/security change, payment/payout design, schema/ownership migration, major multi-app UI, framework upgrade or architectural boundary change, require a reviewable canonical GitHub work Issue. Trivial scoped edits do not need a ceremonial implementation plan. Follow [.agents/skills/github-issue-management/SKILL.md](.agents/skills/github-issue-management/SKILL.md) for duplicate discovery, record selection, body completeness, GitHub metadata, relationships and post-create verification.
 
-For significant work, its **Issue** must identify objective, user-visible outcome, explicitly authorized scope and non-goals, existing architecture, proposed design and official extension point, affected files/components, data/migration/security/upgrade impact, risks and open decisions, bounded implementation steps, test/negative acceptance criteria, rollback plan, evidence links and Product Owner approval state. Record completion and independent QA evidence in the Issue; review actual code changes via PR. No work item, GitHub assignment or Issue creation itself grants authorization.
+The Issue must make the approved outcome, scope/non-goals, authoritative sources, dependencies, user journeys, security/data/migration/upgrade impact, risks, bounded implementation, positive and negative acceptance criteria, rollback/recovery limits and Product Owner approval state discoverable. Store detailed task evidence and progress in that canonical Issue/PR, not in duplicate project-plan files under \`docs/\`. No Issue, label, assignment, Project status or successful research/test record grants implementation, architecture, merge, production-data or deployment permission.
 
 ## Canonical approved product decisions and architecture decisions
 
