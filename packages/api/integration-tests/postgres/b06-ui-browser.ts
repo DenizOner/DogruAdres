@@ -348,6 +348,21 @@ export class B06Chrome {
       "function(expected){return Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===expected)}",label)
     assert.ok(Number.isInteger(n)&&n>=0)
     await this.click(`#organizations button:nth-child(${n+1})`)
+    // Read-only navigation resilience: if an async workspace fetch shifted #organizations
+    // between coordinate measurement and mouseReleased, re-verify and click once more.
+    try {
+      await until(async()=>{try{return await this.callFunction(
+        "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+        role,name)===true}catch(error){const msg=String((error as any)?.message??error);if(error instanceof TestTimeoutError||error instanceof TransientTestError||msg.startsWith('CDP timeout ')||msg.includes('Execution context was destroyed')||msg.includes('Cannot find context'))return false;throw error}},6000,'B06 selected organization initial check')
+    } catch (firstErr) {
+      if(!(firstErr instanceof TestTimeoutError))throw firstErr
+      await this.send('Page.bringToFront')
+      await this.wait("document.readyState==='complete'&&document.visibilityState==='visible'&&!document.getElementById('workspace')?.hidden&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))")
+      const retryN=await this.callFunction(
+        "function(expected){return Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===expected)}",label)
+      assert.ok(Number.isInteger(retryN)&&retryN>=0)
+      await this.click(`#organizations button:nth-child(${retryN+1})`)
+    }
     // Use the same data-only CDP channel for the actual post-navigation check.
     // Names and roles must never become executable browser source.
     const selectDl=Deadline.fromTimeout(35000,'B06 selected organization document')
