@@ -158,7 +158,7 @@ Before nontrivial framework-facing changes, verify the actual installed package 
 
 ## Mandatory challenge and reuse-before-build gate
 
-Before proposing or implementing a new feature, module or architectural component, the Lead Agent MUST apply [.agents/skills/platform-reuse-assessment/SKILL.md](.agents/skills/platform-reuse-assessment/SKILL.md). Validate the approved user outcome, inspect the relevant DoğruAdres source/tests and installed version-matched Mercur/Medusa capabilities, and distinguish an available capability from a verified gap. Prefer supported built-ins and public extension points over custom code.
+Before proposing or implementing a new feature, module or architectural component, the Lead Agent MUST apply [.agents/skills/mercur-medusa-reuse-check/SKILL.md](.agents/skills/mercur-medusa-reuse-check/SKILL.md). Validate the approved user outcome, inspect the relevant DoğruAdres source/tests and installed version-matched Mercur/Medusa capabilities, and distinguish an available capability from a verified gap. Prefer supported built-ins and public extension points over custom code.
 
 A reuse assessment is evidence, not implementation permission. Only a verified gap tied to an approved requirement may proceed within the existing scope and approval gates. Mark inaccessible or inconclusive sources UNVERIFIED; never infer that a capability is absent from an unsuccessful search.
 
