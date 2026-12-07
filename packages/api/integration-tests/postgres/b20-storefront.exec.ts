@@ -68,7 +68,8 @@ export default async function({container}:any){
     for(const name of ['public','node_modules'])symlinkSync(join(storefront,name),join(nextRoot,name),'junction')
     for(const name of ['package.json','tsconfig.json','next-env.d.ts','postcss.config.mjs','tailwind.config.ts'])writeFileSync(join(nextRoot,name),readFileSync(join(storefront,name)))
     writeFileSync(join(nextRoot,'next.config.js'),'module.exports={outputFileTracingRoot:__dirname,reactStrictMode:true,images:{unoptimized:true},typescript:{ignoreBuildErrors:true}}')
-    tls=createTaskTlsFixture({baseDir:dir,prefix:'b20-storefront-tls-',commonName:'B20 Storefront CA'})
+    const storefrontTls=createTaskTlsFixture({baseDir:dir,prefix:'b20-storefront-tls-',commonName:'B20 Storefront CA'})
+    tls=storefrontTls
     const child=join(dir,'storefront-server.cjs')
     writeFileSync(child,`
 const fs=require('node:fs'),https=require('node:https'),path=require('node:path'),{createRequire}=require('node:module');
@@ -83,16 +84,16 @@ const close=async()=>{server.close();await app.close();process.exit(0)};process.
     // Determine vendor panel port now so NEXT_PUBLIC_VENDOR_URL is set correctly before Next starts.
     const vendorPort:number=await new Promise<number>((res,rej)=>{const s=createNetServer();s.listen(0,'127.0.0.1',()=>{const p=(s.address() as any).port;s.close(()=>res(p))});s.on('error',rej)})
     const vendorOrigin='http://127.0.0.1:'+vendorPort
-    nextProcess=spawn(process.execPath,[child],{cwd:nextRoot,env:{...process.env,NODE_ENV:'development',MEDUSA_BACKEND_URL:backend,NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY:key.token,NEXT_PUBLIC_DEFAULT_REGION:'de',NEXT_PUBLIC_VENDOR_URL:vendorOrigin,NEXT_PUBLIC_SITE_NAME:'B20 isolated Storefront',NEXT_TELEMETRY_DISABLED:'1',B20_TLS_CERT:tls.certPath,B20_TLS_KEY:tls.keyPath,B20_NEXT_READY:ready},stdio:['ignore',log,log],windowsHide:true})
+    nextProcess=spawn(process.execPath,[child],{cwd:nextRoot,env:{...process.env,NODE_ENV:'development',MEDUSA_BACKEND_URL:backend,NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY:key.token,NEXT_PUBLIC_DEFAULT_REGION:'de',NEXT_PUBLIC_VENDOR_URL:vendorOrigin,NEXT_PUBLIC_SITE_NAME:'B20 isolated Storefront',NEXT_TELEMETRY_DISABLED:'1',B20_TLS_CERT:storefrontTls.certPath,B20_TLS_KEY:storefrontTls.keyPath,B20_NEXT_READY:ready},stdio:['ignore',log,log],windowsHide:true})
     const state=await until(async()=>{assert.equal(nextProcess!.exitCode,null,'Next runtime exited');try{return JSON.parse(readFileSync(ready,'utf8'))}catch{return false}},60000,'task Next ready')
     const origin='https://127.0.0.1:'+state.port
     // Compile the genuine Next page before the shared browser helper's 25s CDP navigation deadline.
     const rendered=await new Promise<{status:number;hasPage:boolean}>((resolve,reject)=>{
-      const r=httpsRequest(origin+'/de',{ca:tls.cert},res=>{let body='';res.on('data',b=>body+=b);res.on('end',()=>resolve({status:res.statusCode!,hasPage:body.includes('Snag your style in a flash')}))})
+      const r=httpsRequest(origin+'/de',{ca:storefrontTls.cert},res=>{let body='';res.on('data',b=>body+=b);res.on('end',()=>resolve({status:res.statusCode!,hasPage:body.includes('Snag your style in a flash')}))})
       r.setTimeout(180000,()=>r.destroy(Error('Storefront compilation/render timeout')));r.on('error',reject);r.end()
     })
     record('storefront-http-render',rendered);assert.equal(rendered.status,200);assert.ok(rendered.hasPage)
-    chrome=new B19Chrome(origin,'B20 actual Storefront');await chrome.start(tls.certPath,'B20 Storefront CA')
+    chrome=new B19Chrome(origin,'B20 actual Storefront');await chrome.start(storefrontTls.certPath,'B20 Storefront CA')
     await chrome.send('Network.setBlockedURLs',{urls:['*vendor.mercurjs.com*','*i.imgur.com*','*fonts.googleapis.com*','*fonts.gstatic.com*']})
     await chrome.send('Page.navigate',{url:origin+'/de'})
     await chrome.wait("document.querySelector('main') && document.body.innerText.includes('Snag your style in a flash')",120000)
