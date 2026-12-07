@@ -27,13 +27,13 @@ rules:
     severity: ERROR
 
   - id: dogruadres-no-dangerously-set-inner-html
-    pattern-regex: 'dangerouslySetInnerHTML\s*=\s*\{\{'
+    pattern-regex: 'dangerouslySetInnerHTML\s*=\s*\{\{\s*__html:\s*(?!serializeJsonLd\(|sanitizeRichText\()'
     paths:
       include:
         - apps/*/src/**
       exclude:
         - "**/__tests__/**"
         - "**/*.test.*"
-    message: "Avoid dangerouslySetInnerHTML without explicit sanitization and security review."
+    message: "Avoid dangerouslySetInnerHTML without serializeJsonLd() or sanitizeRichText()."
     languages: [typescript]
-    severity: WARNING
+    severity: ERROR

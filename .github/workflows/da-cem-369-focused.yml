@@ -30,6 +30,9 @@ jobs:
       EXPECTED_PR_NUMBER: "${{ github.event.pull_request.number }}"
       EXPECTED_HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
       EXPECTED_BASE_SHA: "${{ github.event.pull_request.base.sha }}"
+      EXPECTED_BASE_REF: "${{ github.event.pull_request.base.ref }}"
+      EXPECTED_HEAD_REPO: "${{ github.event.pull_request.head.repo.full_name }}"
+      EXPECTED_HEAD_REF: "${{ github.event.pull_request.head.ref }}"
     steps:
       - name: Refuse wrong repository, PR or branch before checkout
         shell: bash
@@ -38,9 +41,9 @@ jobs:
           test "$GITHUB_EVENT_NAME" = "pull_request"
           test "$GITHUB_REPOSITORY" = "DenizOner/DogruAdres"
           test "$EXPECTED_PR_NUMBER" = "449"
-          test "${{ github.event.pull_request.base.ref }}" = "main"
-          test "${{ github.event.pull_request.head.repo.full_name }}" = "DenizOner/DogruAdres"
-          test "${{ github.event.pull_request.head.ref }}" = "test/cem-369-mfa-transition-guard-20261120"
+          test "$EXPECTED_BASE_REF" = "main"
+          test "$EXPECTED_HEAD_REPO" = "DenizOner/DogruAdres"
+          test "$EXPECTED_HEAD_REF" = "test/cem-369-mfa-transition-guard-20261120"
           test -n "$EXPECTED_HEAD_SHA"
           test -n "$EXPECTED_BASE_SHA"
           echo "Allowed PR #449: exact head/base metadata present"

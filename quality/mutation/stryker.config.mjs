@@ -4,7 +4,7 @@ export default {
   testRunner: "jest",
   jest: {
     projectType: "custom",
-    configFile: "packages/api/jest.unit-only.config.js",
+    configFile: "quality/mutation/jest.stryker.config.cjs",
     enableFindRelatedTests: true,
   },
   checkers: [],

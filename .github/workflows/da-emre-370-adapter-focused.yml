@@ -38,6 +38,9 @@ jobs:
       NODE_OPTIONS: --experimental-vm-modules
       EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
       EXPECTED_PR: ${{ github.event.pull_request.number }}
+      EXPECTED_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+      EXPECTED_BASE_REF: ${{ github.event.pull_request.base.ref }}
+      EXPECTED_HEAD_REF: ${{ github.event.pull_request.head.ref }}
     steps:
       - name: Verify exact authorized PR event metadata
         shell: bash
@@ -46,9 +49,9 @@ jobs:
           test "$GITHUB_REPOSITORY" = "DenizOner/DogruAdres"
           test "$GITHUB_EVENT_NAME" = "pull_request"
           test "$EXPECTED_PR" = "463"
-          test "${{ github.event.pull_request.head.repo.full_name }}" = "DenizOner/DogruAdres"
-          test "${{ github.event.pull_request.base.ref }}" = "main"
-          test "${{ github.event.pull_request.head.ref }}" = "test/emre-370-mfa-f-isolated-adapter-20261121"
+          test "$EXPECTED_HEAD_REPO" = "DenizOner/DogruAdres"
+          test "$EXPECTED_BASE_REF" = "main"
+          test "$EXPECTED_HEAD_REF" = "test/emre-370-mfa-f-isolated-adapter-20261121"
           test "${#EXPECTED_HEAD}" = 40
 
       - name: Checkout own ephemeral GitHub synthetic PR merge without credentials
