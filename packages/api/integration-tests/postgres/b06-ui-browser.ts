@@ -243,7 +243,7 @@ export class B06Chrome {
       },dl,description)
     }finally{dl.dispose()}
   }
-  async click(selector:string){const p=await this.callFunction("async function(selector){const e=document.querySelector(selector);if(!e)return null;e.scrollIntoView({block:'center'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=e.getBoundingClientRect();if(!(r.width&&r.height))return null;const x=r.x+r.width/2,y=r.y+r.height/2;const hit=document.elementFromPoint(x,y);return hit&&(hit===e||e.contains(hit))?{x,y}:{x,y}}",selector);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
+  async click(selector:string){const p=await until(async()=>await this.callFunction("async function(selector){const e=document.querySelector(selector);if(!e)return null;e.scrollIntoView({block:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=e.getBoundingClientRect();if(!(r.width&&r.height))return null;const x=r.x+r.width/2,y=r.y+r.height/2;const hit=document.elementFromPoint(x,y);return hit&&(hit===e||e.contains(hit))?{x,y}:null}",selector),10000,'Visible control '+selector);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
   /** Bind refresh clicks to the Person proven by the real native login. */
   async clickPlatformControlWhenReady(selector:string){
     const {clickPlatformPointer}=await import('./b06-platform-pointer.mjs')
