@@ -155,6 +155,7 @@ export class B06Chrome {
       }
       if(m.method==='Network.requestWillBeSent'){
         this.methods.set(m.params.requestId,m.params.request.method)
+        try{if(new URL(m.params.request.url).origin===this.origin)this.inFlightRequests.add(m.params.requestId)}catch{}
         if(m.params.request.method==='POST'){
           try{
             const url=new URL(m.params.request.url)
@@ -165,8 +166,9 @@ export class B06Chrome {
       }
       if(m.method==='Network.requestWillBeSentExtraInfo')
         this.recordRequestSessionProof(m.params.requestId,m.params?.headers)
-      if(m.method==='Network.loadingFinished')this.finishedRequests.add(m.params.requestId)
-      if(m.method==='Network.loadingFailed')this.failedRequests.add(m.params.requestId)
+      if(m.method==='Network.loadingFinished'){this.finishedRequests.add(m.params.requestId);this.inFlightRequests.delete(m.params.requestId)}
+      if(m.method==='Network.loadingFailed'){this.failedRequests.add(m.params.requestId);this.inFlightRequests.delete(m.params.requestId)}
+      if(m.method==='Page.frameNavigated'&&!m.params?.frame?.parentId)this.inFlightRequests.clear()
       if(m.method==='Runtime.exceptionThrown')this.recordRuntimeException(m.params?.exceptionDetails)
       if(m.method==='Network.responseReceived'){const r=m.params.response,u=new URL(r.url);if(u.origin===this.origin)this.http.push({requestId:m.params.requestId,phase:this.phase,method:this.methods.get(m.params.requestId),path:u.pathname,status:r.status,protocol:r.protocol,tls:r.securityDetails?{protocol:r.securityDetails.protocol,issuer:r.securityDetails.issuer}:null})}}
     for(const m of ['Page.enable','Runtime.enable','Network.enable','Security.enable','Log.enable'])await this.send(m)
@@ -208,6 +210,13 @@ export class B06Chrome {
   private async evalForWait(expression:string,timeoutOrDeadline:number|Deadline,signal?:AbortSignal){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},timeoutOrDeadline,signal);if(r.exceptionDetails)throw classifyCdpExceptionDetails(r.exceptionDetails,'B06 wait');return r.result?.value}
   // Pass test inputs as CDP values, never splice data into executable JS.
   // This keeps the real Chrome session, cookies, CSRF and HTTP behavior.
+  private inFlightRequests=new Set<string>()
+  private async settleNetwork(maxMs=1500){
+    const deadline=Date.now()+maxMs
+    while(this.inFlightRequests.size>0&&Date.now()<deadline){
+      await new Promise(r=>setTimeout(r,25))
+    }
+  }
   private activeDeadline?:Deadline
   async callFunction(functionDeclaration:string,...values:string[]){
     const bound=this.activeDeadline?Math.max(250,Math.min(10000,this.activeDeadline.remainingMs())):20000
@@ -243,9 +252,10 @@ export class B06Chrome {
       },dl,description)
     }finally{dl.dispose()}
   }
-  async click(selector:string){const p=await until(async()=>await this.callFunction("async function(selector){if(document.readyState!=='complete'||document.visibilityState!=='visible')return null;const e=document.querySelector(selector);if(!e)return null;const ws=document.getElementById('workspace');if(ws&&ws.contains(e)){if(ws.hidden)return null;if([...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor')))return null;if(location.pathname==='/organization'&&!e.closest('#organizations')&&e.id!=='logout'&&e.id!=='notification-bell'&&e.id!=='notification-close'&&!(document.getElementById('detail')?.textContent||'').trim().startsWith('{'))return null;}e.scrollIntoView({block:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r1=e.getBoundingClientRect();await new Promise(r=>setTimeout(r,80));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r2=e.getBoundingClientRect();if(!(r2.width&&r2.height)||Math.abs(r1.top-r2.top)>1||Math.abs(r1.left-r2.left)>1)return null;const x=r2.x+r2.width/2,y=r2.y+r2.height/2;const hit=document.elementFromPoint(x,y);return hit&&(hit===e||e.contains(hit))?{x,y}:null}",selector),25000,'Visible control '+selector);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
+  async click(selector:string){await this.settleNetwork(1500);const p=await until(async()=>await this.callFunction("async function(selector){if(document.readyState!=='complete'||document.visibilityState!=='visible')return null;const e=document.querySelector(selector);if(!e)return null;const ws=document.getElementById('workspace');if(ws&&ws.contains(e)){if(ws.hidden)return null;if([...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor')))return null;if(location.pathname==='/organization'&&!e.closest('#organizations')&&e.id!=='logout'&&e.id!=='notification-bell'&&e.id!=='notification-close'&&!(document.getElementById('detail')?.textContent||'').trim().startsWith('{'))return null;}e.scrollIntoView({block:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r1=e.getBoundingClientRect();await new Promise(r=>setTimeout(r,80));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r2=e.getBoundingClientRect();if(!(r2.width&&r2.height)||Math.abs(r1.top-r2.top)>1||Math.abs(r1.left-r2.left)>1)return null;const x=r2.x+r2.width/2,y=r2.y+r2.height/2;const hit=document.elementFromPoint(x,y);return hit&&(hit===e||e.contains(hit))?{x,y}:null}",selector),25000,'Visible control '+selector);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
   /** Bind refresh clicks to the Person proven by the real native login. */
   async clickPlatformControlWhenReady(selector:string){
+    await this.settleNetwork(1500)
     const {clickPlatformPointer}=await import('./b06-platform-pointer.mjs')
     await clickPlatformPointer({send:this.send.bind(this),origin:this.origin,
       person:this.expectedPlatformPerson,selector})
@@ -292,9 +302,13 @@ export class B06Chrome {
     await this.send('Page.bringToFront')
     await this.wait("document.visibilityState==='visible'",'B06 workspace foreground')
     const marker=path==='/personal'?'personal-entry':'platform-launcher-panel'
-    const ready=()=>this.callFunction(
-      "function(path,marker){return document.readyState==='complete'&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))}",
-      path,marker)
+    const ready=async()=>{
+      const ok=await this.callFunction(
+        "function(path,marker){return document.readyState==='complete'&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))}",
+        path,marker)===true
+      if(ok)await this.settleNetwork(1500)
+      return ok
+    }
     if(await ready()===true)return
     // The privacy lifecycle may have concealed an otherwise correct shell.
     // Re-enter through a single actual document load, not hidden-flag changes
@@ -304,6 +318,7 @@ export class B06Chrome {
     await until(async()=>await this.callFunction(
       "function(path,marker){return window.__b06PreviousWorkspace!==true&&document.readyState==='complete'&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))}",
       path,marker)===true,35000,'B06 fresh workspace document')
+    await this.settleNetwork(1500)
   }
   async select(name:string,role:string){
     await this.send('Page.bringToFront')
