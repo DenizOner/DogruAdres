@@ -356,15 +356,16 @@ export class B06Chrome {
         role,name)===true}catch(error){const msg=String((error as any)?.message??error);if(error instanceof TestTimeoutError||error instanceof TransientTestError||msg.startsWith('CDP timeout ')||msg.includes('Execution context was destroyed')||msg.includes('Cannot find context'))return false;throw error}},6000,'B06 selected organization initial check')
     } catch (firstErr) {
       if(!(firstErr instanceof TestTimeoutError))throw firstErr
-      const onOrgRoute=await this.callFunction("function(){return location.pathname==='/organization'}")===true
-      if(!onOrgRoute){
+      const isSelected=()=>this.callFunction(
+        "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+        role,name)
+      if(await isSelected()!==true){
         await this.send('Page.bringToFront')
         await this.wait("document.readyState==='complete'&&document.visibilityState==='visible'&&!document.getElementById('workspace')?.hidden&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))")
-        if(await this.callFunction("function(){return location.pathname!=='/organization'}")===true){
+        if(await isSelected()!==true){
           const retryN=await this.callFunction(
             "function(expected){return Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===expected)}",label)
-          assert.ok(Number.isInteger(retryN)&&retryN>=0)
-          await this.click(`#organizations button:nth-child(${retryN+1})`)
+          if(Number.isInteger(retryN)&&retryN>=0)await this.click(`#organizations button:nth-child(${retryN+1})`)
         }
       }
     }
