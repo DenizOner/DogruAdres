@@ -1114,8 +1114,8 @@ export default async function({container}:any){
     await notificationSettingsJourney(reviewer,"/platform",B.person)
     process.stdout.write("\nPASS B22 Chrome: Platform notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus\n")
     await reviewer.openWorkspace("/platform")
-    await reviewer.wait("document.readyState === 'complete' && document.getElementById('status').textContent === 'Oturum açık' && !!document.getElementById('platform-store-policy-open') && ![...document.querySelectorAll('[id$=\"-status\"]')].some(n => (n.textContent || '').includes('yükleniyor'))")
-    await reviewer.click("#platform-store-policy-open")
+    await reviewer.wait("document.readyState === 'complete' && document.getElementById('status').textContent === 'Oturum açık' && !!document.getElementById('platform-store-policy-open') && ![...document.querySelectorAll('[id$=\"-status\"]')].some(n => (n.textContent || '').toLowerCase().includes('yükleniyor'))")
+    await reviewer.clickPlatformControlWhenReady("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
     await reviewer.input("#platform-store-policy-form input[name=organization_id]",
       organizations[0].id)
@@ -1414,9 +1414,9 @@ export default async function({container}:any){
       await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.reload",{ignoreCache:true})
-      await reviewer.wait("document.visibilityState==='visible' && !document.getElementById('workspace').hidden")
+      await reviewer.wait("document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && document.getElementById('status').textContent === 'Oturum açık' && ![...document.querySelectorAll('[id$=\"-status\"]')].some(n => (n.textContent || '').toLowerCase().includes('yükleniyor'))")
     }
-    await reviewer.click("#platform-store-policy-open")
+    await reviewer.clickPlatformControlWhenReady("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
     await reviewer.input("#platform-store-policy-form input[name=organization_id]",
       organizations[0].id)
@@ -5883,7 +5883,7 @@ export default async function({container}:any){
     await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.eval("window.__b22ReloadMarker=true")
     await reviewer.send("Page.reload",{ignoreCache:true})
-    await reviewer.wait("window.__b22ReloadMarker!==true && document.getElementById('workspace').hidden===false && document.readyState==='complete'")
+    await reviewer.wait("window.__b22ReloadMarker!==true && document.getElementById('workspace').hidden===false && document.readyState==='complete' && document.getElementById('status').textContent === 'Oturum açık' && ![...document.querySelectorAll('[id$=\"-status\"]')].some(n => (n.textContent || '').toLowerCase().includes('yükleniyor'))")
     await reviewer.select(organizations[0].name,"member")
     await reviewer.wait("!document.getElementById('buyer-context-panel').hidden")
     assert.equal(await reviewer.eval(`document.getElementById('buyer-context-status').textContent.includes('Sepet ve ödeme henüz kullanıma açık değil')`),true)
