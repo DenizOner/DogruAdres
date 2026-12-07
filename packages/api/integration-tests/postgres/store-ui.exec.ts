@@ -1114,7 +1114,7 @@ export default async function({container}:any){
     await notificationSettingsJourney(reviewer,"/platform",B.person)
     process.stdout.write("\nPASS B22 Chrome: Platform notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus\n")
     await reviewer.openWorkspace("/platform")
-    await reviewer.click("#platform-store-policy-open")
+    await reviewer.clickPlatformControlWhenReady("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
     await reviewer.input("#platform-store-policy-form input[name=organization_id]",
       organizations[0].id)

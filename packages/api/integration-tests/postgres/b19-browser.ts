@@ -130,6 +130,7 @@ export class B19Chrome {
     }
     assert.ok(found?.nodeId, `${this.label} missing: ${sel}`)
     await this.send('DOM.scrollIntoViewIfNeeded', { nodeId: found.nodeId })
+    await this.eval("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     const box = await this.send('DOM.getBoxModel', { nodeId: found.nodeId })
     assert.ok(box.model, `${this.label} no box: ${sel}`)
     const cx = (box.model.content[0] + box.model.content[4]) / 2
