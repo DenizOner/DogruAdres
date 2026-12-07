@@ -12,7 +12,7 @@ import {Client} from '@medusajs/framework/pg'
 import {ApiLoader,expressLoader} from '@medusajs/framework/http'
 import {createRegionsWorkflow,createSalesChannelsWorkflow,createApiKeysWorkflow,linkSalesChannelsToApiKeyWorkflow,createProductsWorkflow} from '@medusajs/medusa/core-flows'
 import {B19Chrome,until} from './b19-browser'
-import {createTaskTlsFixture} from '../helpers/tls-fixture'
+import {createTaskTlsFixture,type TaskTlsFixture} from '../helpers/tls-fixture'
 
 export default async function({container}:any){
   const dir=process.env.B20_DIR!,api=process.cwd(),root=resolve(api,'../..'),storefront=join(root,'apps/storefront')
@@ -41,7 +41,7 @@ export default async function({container}:any){
   app.disable('x-powered-by');app.use((req:any,_res:any,next:any)=>{req.scope=container.createScope();next()})
   const runtime=await expressLoader({app,container})
   const nativeServer=createServer(app)
-  let nextProcess:ChildProcess|undefined,chrome:B19Chrome|undefined,log:number|undefined
+  let nextProcess:ChildProcess|undefined,chrome:B19Chrome|undefined,log:number|undefined,tls:TaskTlsFixture|undefined
   const protectedFiles=['next-env.d.ts','tsconfig.json','next.config.ts'].map(n=>join(storefront,n))
   const before=protectedFiles.map(p=>({path:p,hash:createHash('sha256').update(readFileSync(p)).digest('hex')}))
   try{
@@ -68,7 +68,7 @@ export default async function({container}:any){
     for(const name of ['public','node_modules'])symlinkSync(join(storefront,name),join(nextRoot,name),'junction')
     for(const name of ['package.json','tsconfig.json','next-env.d.ts','postcss.config.mjs','tailwind.config.ts'])writeFileSync(join(nextRoot,name),readFileSync(join(storefront,name)))
     writeFileSync(join(nextRoot,'next.config.js'),'module.exports={outputFileTracingRoot:__dirname,reactStrictMode:true,images:{unoptimized:true},typescript:{ignoreBuildErrors:true}}')
-    const tls=createTaskTlsFixture({baseDir:dir,prefix:'b20-storefront-tls-',commonName:'B20 Storefront CA'})
+    tls=createTaskTlsFixture({baseDir:dir,prefix:'b20-storefront-tls-',commonName:'B20 Storefront CA'})
     const child=join(dir,'storefront-server.cjs')
     writeFileSync(child,`
 const fs=require('node:fs'),https=require('node:https'),path=require('node:path'),{createRequire}=require('node:module');
@@ -108,7 +108,7 @@ const close=async()=>{server.close();await app.close();process.exit(0)};process.
   }finally{
     await chrome?.close();if(nextProcess){nextProcess.kill();await until(async()=>nextProcess!.exitCode!==null||nextProcess!.signalCode!==null,10000,'task Next exit')}
     if(log!==undefined)closeSync(log)
-    if(nativeServer.listening)await new Promise<void>(r=>nativeServer.close(()=>r()));await runtime.shutdown();await pg.end();tls.cleanup()
+    if(nativeServer.listening)await new Promise<void>(r=>nativeServer.close(()=>r()));await runtime.shutdown();await pg.end();tls?.cleanup()
     assert.deepEqual(protectedFiles.map(p=>({path:p,hash:createHash('sha256').update(readFileSync(p)).digest('hex')})),before)
     record('storefront-protected-readback',{unchanged:true,files:before})
   }
