@@ -11,9 +11,7 @@ import {spawn,type ChildProcess} from 'node:child_process'
 import {Client} from '@medusajs/framework/pg'
 import {ApiLoader,expressLoader} from '@medusajs/framework/http'
 import {B19Chrome,otp,until} from './b19-browser'
-import {approveSellerWorkflow,suspendSellerWorkflow,unsuspendSellerWorkflow} from '@mercurjs/core/workflows'
-
-const TLS='D:/DogruAdres/.worktrees/m0-vertical-evidence-20261020-a7f1/chrome-recovery-tls-20261021'
+import {createTaskTlsFixture} from '../helpers/tls-fixture'
 const port=()=>new Promise<number>((resolve,reject)=>{const s=netServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const n=(s.address() as any).port;s.close(()=>resolve(n))})})
 
 export default async function({container}:any){
@@ -21,6 +19,7 @@ export default async function({container}:any){
   const record=(name:string,value:unknown)=>writeFileSync(join(dir,name+'.json'),JSON.stringify(value,null,2),{flag:'wx'})
   const results:Record<string,unknown>={},privateHttp:Array<{path:string;status:number;serverBearer:boolean}>=[]
   const browsers:B19Chrome[]=[]
+  const tls=createTaskTlsFixture({baseDir:dir,prefix:'b20-login-tls-',commonName:'B20 Login CA'})
   let runtime:any,server:ReturnType<typeof createServer>|undefined,front:ChildProcess|undefined,log:number|undefined
   await pg.connect()
   const q=async(sql:string,args:any[]=[]) => (await pg.query(sql,args)).rows
@@ -38,10 +37,10 @@ export default async function({container}:any){
     await new ApiLoader({app,container,sourceDir:[join(dirname(require.resolve('@medusajs/medusa')),'api'),join(dirname(require.resolve('@mercurjs/core')),'api'),join(process.cwd(),'src/api')]}).load()
     server=createServer(app);await new Promise<void>(r=>server!.listen(0,'127.0.0.1',r))
     const backend='http://127.0.0.1:'+(server.address() as any).port,publicPort=await port(),origin='https://127.0.0.1:'+publicPort
-    Object.assign(process.env,{DOGRUADRES_PRIVATE_API:backend,DOGRUADRES_PUBLIC_ORIGIN:origin,DOGRUADRES_FRONTDOOR_PORT:String(publicPort),DOGRUADRES_TLS_CERT:join(TLS,'server.pem'),DOGRUADRES_TLS_KEY:join(TLS,'server-key.private.pem')})
+    Object.assign(process.env,{DOGRUADRES_PRIVATE_API:backend,DOGRUADRES_PUBLIC_ORIGIN:origin,DOGRUADRES_FRONTDOOR_PORT:String(publicPort),DOGRUADRES_TLS_CERT:tls.certPath,DOGRUADRES_TLS_KEY:tls.keyPath})
     log=openSync(join(dir,'frontdoor.log'),'wx')
     front=spawn(process.execPath,['scripts/personal-frontdoor.mjs'],{cwd:process.cwd(),env:process.env,stdio:['ignore',log,log],windowsHide:true})
-    const ca=readFileSync(join(TLS,'server.pem'))
+    const ca=tls.cert
     async function call(path:string,options:{method?:string;body?:unknown;cookie?:string;csrf?:string;headers?:Record<string,string>}={}){
       return new Promise<{status:number;body:any}>( (resolve,reject)=>{
         const r=request(origin+path,{ca,method:options.method??'GET',headers:{origin,...(options.body?{'content-type':'application/json'}:{}),...(options.cookie?{cookie:options.cookie}:{}),...(options.csrf?{'x-csrf-token':options.csrf}:{}),...options.headers}},res=>{
@@ -92,7 +91,7 @@ export default async function({container}:any){
     await q("update da_mfa_policy set platform_mode='required' where id='current'");await q("update da_session_policy set mfa_activated=true where id='current'")
     await until(async()=>Math.floor(Date.now()/30000)>enrolled,35000,'fresh primary and secondary TOTP')
     async function login(actor:typeof a,label:string){
-      const chrome=new B19Chrome(origin,label);browsers.push(chrome);await chrome.start()
+      const chrome=new B19Chrome(origin,label);browsers.push(chrome);await chrome.start(tls.certPath,'B20 Login CA')
       await chrome.input('#login input[name=email]',actor.primary.email);await chrome.input('#login input[name=password]',actor.primary.password);await chrome.click('#login button')
       await chrome.wait("!document.getElementById('challenge').hidden")
       await chrome.input('#challenge input[name=code]',otp(actor.primary.secret));await chrome.click('#challenge button');await chrome.wait("!document.getElementById('workspace').hidden")
@@ -245,5 +244,6 @@ export default async function({container}:any){
     if(server?.listening)await new Promise<void>(r=>server!.close(()=>r()))
     if(runtime)await runtime.shutdown()
     await pg.end()
+    tls.cleanup()
   }
 }

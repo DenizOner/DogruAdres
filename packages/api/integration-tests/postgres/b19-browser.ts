@@ -58,11 +58,11 @@ export class B19Chrome {
     })
   }
 
-  async start(): Promise<void> {
+  async start(caCertPath?: string, certName?: string): Promise<void> {
     assert.equal(new URL(this.origin).protocol, 'https:', 'B19_HTTPS_REQUIRED')
     mkdirSync(join(this.managed.root, 'profile'), { recursive: true })
     writeFileSync(join(this.managed.root, 'ownership.json'), JSON.stringify({ label: this.label, root: this.managed.root }))
-    await this.managed.start({ cdpStartupTimeoutMs: 15000 })
+    await this.managed.start({ cdpStartupTimeoutMs: 15000, caCertPath, certName })
     writeFileSync(join(this.managed.root, 'pid.json'), JSON.stringify({ pid: this.managed.chrome?.pid, root: this.managed.root }))
     for (const m of ['Page.enable', 'Runtime.enable', 'Network.enable', 'Security.enable']) await this.send(m)
     this.phase = 'nav'

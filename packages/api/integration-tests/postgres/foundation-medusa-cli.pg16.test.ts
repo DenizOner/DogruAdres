@@ -9,7 +9,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { Migration20261106090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261106090000"
 import { spawnSync } from "node:child_process"
 import { splitB06Diagnostic } from "./b06-diagnostic-output.mjs"
-import { mkdtempSync, readdirSync, unlinkSync, rmdirSync } from "node:fs"
+import { mkdtempSync, readdirSync, rmSync, unlinkSync, rmdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -27,8 +27,8 @@ if(typeof SQL!=="function")throw Error("Bun PostgreSQL driver unavailable")
 const scope = (process.env.PG_MFA_TEST_SCOPE ||
   process.argv.slice(2).find(arg => arg.startsWith("--scope="))?.split("=")[1] ||
   "all").toLowerCase()
-if (!["all", "mfa", "verification", "b22-ui", "b02", "b04", "b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui"].includes(scope))
-  throw Error(`REFUSED: invalid PG_MFA_TEST_SCOPE: "${scope}". Allowed: all, mfa, verification, b22-ui, b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui`)
+if (!["all", "mfa", "verification", "b22-ui", "b19-ui", "b02", "b04", "b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui"].includes(scope))
+  throw Error(`REFUSED: invalid PG_MFA_TEST_SCOPE: "${scope}". Allowed: all, mfa, verification, b22-ui, b19-ui, b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui`)
 if (scope === "b04-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B04_UI_DISPATCH_SCOPE !== "b04-ui"))
   throw Error("REFUSED: B04-UI requires explicit workflow_dispatch scope=b04-ui")
 if (scope === "b05-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B05_UI_DISPATCH_SCOPE !== "b05-ui"))
@@ -40,9 +40,15 @@ if (scope === "b07-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch"
 if (scope === "b08-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B08_UI_DISPATCH_SCOPE !== "b08-ui"))
   throw Error("REFUSED: B08-UI requires explicit workflow_dispatch scope=b08-ui")
 
-if (scope === "b22-ui" && (process.env.GITHUB_EVENT_NAME !== "pull_request" ||
-    process.env.B22_UI_AUTO_SCOPE !== "b22-ui"))
-  throw Error("REFUSED: task-owned B22 UI only from approved PR workflow")
+const isB22Auto = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.B22_UI_AUTO_SCOPE === "b22-ui"
+const isB22Dispatch = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B22_UI_DISPATCH_SCOPE === "b22-ui"
+if (scope === "b22-ui" && !isB22Auto && !isB22Dispatch)
+  throw Error("REFUSED: task-owned B22 UI only from approved PR or workflow_dispatch")
+
+const isB19Auto = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.B19_UI_AUTO_SCOPE === "b19-ui"
+const isB19Dispatch = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B19_UI_DISPATCH_SCOPE === "b19-ui"
+if (scope === "b19-ui" && !isB19Auto && !isB19Dispatch)
+  throw Error("REFUSED: task-owned B19 UI only from approved PR or workflow_dispatch")
 
 const admin=new SQL(adminUrl.toString())
 const dbName="mfa_cli_ci_"+randomBytes(8).toString("hex")
@@ -834,6 +840,49 @@ async function run(){
         invoke('./integration-tests/postgres/b08-activation.pg16.ts',b06Env,true)
         const output=invoke('./integration-tests/postgres/b08-revoke-session.exec.ts',{...b06Env,DOGRUADRES_MFA_SETTINGS_ENABLED:'true',DOGRUADRES_MFA_ENROLLMENT_ENABLED:'true',DOGRUADRES_MFA_RUNTIME_ENABLED:'true'})
         assert.ok(output.includes('PASS B08-UI real Chrome/native MFA/HTTP/SQL'))
+      }
+
+      if (scope === "b19-ui") {
+        const b19Dir = mkdtempSync(join(tmpdir(), "dogruadres-b19-"))
+        try {
+          const b19Env = {
+            ...nativeEnv,
+            REDIS_URL: undefined,
+            B19_DIR: b19Dir,
+            B19_DATABASE: dbName,
+            DOGRUADRES_MFA_SETTINGS_ENABLED: "true",
+            DOGRUADRES_MFA_ENROLLMENT_ENABLED: "true",
+            DOGRUADRES_MFA_RUNTIME_ENABLED: "true",
+          }
+          const runB19 = (full: boolean) => {
+            const child = spawnSync(
+              process.execPath,
+              ["run", "medusa", "exec", "./integration-tests/postgres/b19-notifications.exec.ts"],
+              {
+                cwd: process.cwd(),
+                env: { ...b19Env, B19_FULL: full ? "true" : "false" },
+                encoding: "utf8",
+                timeout: 360000,
+                maxBuffer: 4 * 1024 * 1024,
+              },
+            )
+            const out = String(child.stdout ?? "")
+            if (child.error || child.status !== 0) {
+              throw Error(
+                `B19 stage (${full ? "full" : "fixture"}) failed: ` +
+                  sanitized(String(child.error ?? "") + String(child.stderr ?? "") + out),
+              )
+            }
+            return out
+          }
+          runB19(false)
+          const b19FullOutput = runB19(true)
+          const b19Marker = "PASS B19 real Chrome/HTTPS/PG16: full notification reload, read persistence, uncertain POST, negative org/CSRF/Origin & audit cardinality"
+          assert.ok(b19FullOutput.includes(b19Marker), "Missing full B19 real Chrome/HTTPS/PG16 acceptance marker")
+          process.stdout.write(b19Marker + "\n")
+        } finally {
+          rmSync(b19Dir, { recursive: true, force: true })
+        }
       }
 
       if (scope === "all" || scope === "mfa") {
