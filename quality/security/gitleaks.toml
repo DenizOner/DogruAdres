@@ -1,0 +1,14 @@
+title = "DoğruAdres Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Exclude generated build/cache directories and lockfile integrity hashes"
+paths = [
+  '''^bun\.lock$''',
+  '''(^|/)node_modules/''',
+  '''(^|/)\.next/''',
+  '''(^|/)\.medusa/''',
+  '''(^|/)dist/''',
+]

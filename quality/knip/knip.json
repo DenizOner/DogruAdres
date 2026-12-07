@@ -1,0 +1,63 @@
+{
+  "$schema": "https://unpkg.com/knip@5/schema.json",
+  "ignore": [
+    "**/.medusa/**",
+    "**/.next/**",
+    "**/dist/**",
+    "**/migrations/**",
+    "quality/**"
+  ],
+  "ignoreWorkspaces": [],
+  "workspaces": {
+    "packages/api": {
+      "entry": [
+        "medusa-config.ts",
+        "src/api/**/route.ts",
+        "src/api/middlewares.ts",
+        "src/modules/*/index.ts",
+        "src/subscribers/*.ts",
+        "src/jobs/*.ts",
+        "src/links/*.ts",
+        "src/workflows/**/*.ts",
+        "src/scripts/*.ts",
+        "src/workspaces/**/*.ts",
+        "integration-tests/**/*.ts",
+        "integration-tests/**/*.mjs",
+        "jest.config.js",
+        "jest.unit-only.config.js"
+      ],
+      "project": ["src/**/*.{ts,tsx}"],
+      "ignoreDependencies": [
+        "@medusajs/*",
+        "@mercurjs/*",
+        "ts-node",
+        "@swc/core",
+        "@swc/jest"
+      ]
+    },
+    "apps/admin": {
+      "entry": [
+        "src/admin/**/*.{ts,tsx}",
+        "vite.config.*",
+        "eslint.config.js"
+      ],
+      "project": ["src/**/*.{ts,tsx}"]
+    },
+    "apps/vendor": {
+      "entry": [
+        "src/vendor/**/*.{ts,tsx}",
+        "vite.config.*",
+        "eslint.config.js"
+      ],
+      "project": ["src/**/*.{ts,tsx}"]
+    },
+    "apps/storefront": {
+      "entry": [
+        "src/app/**/*.{ts,tsx}",
+        "next.config.*",
+        "eslint.config.mjs"
+      ],
+      "project": ["src/**/*.{ts,tsx}"]
+    }
+  }
+}

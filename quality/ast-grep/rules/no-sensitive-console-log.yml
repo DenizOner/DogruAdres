@@ -1,0 +1,22 @@
+id: no-sensitive-console-log
+language: TypeScript
+severity: error
+message: "Never log sensitive credential/secret/token identifiers via console.*"
+files:
+  - packages/api/src/**/*.ts
+  - packages/api/src/**/*.tsx
+  - apps/**/src/**/*.ts
+  - apps/**/src/**/*.tsx
+ignores:
+  - "**/__tests__/**"
+  - "**/*.spec.ts"
+  - "**/*.test.ts"
+rule:
+  any:
+    - pattern: console.log($$$ARGS)
+    - pattern: console.error($$$ARGS)
+    - pattern: console.warn($$$ARGS)
+  has:
+    pattern: $IDENT
+    stopBy: end
+    regex: "(?i)(password|secret|privateKey|smtpPass|apiKey|accessToken|refreshToken)"

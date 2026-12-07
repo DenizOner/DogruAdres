@@ -1,0 +1,5 @@
+id: no-tls-reject-unauthorized-false
+valid:
+  - "const tlsOpts = { rejectUnauthorized: true };"
+invalid:
+  - "const tlsOpts = { rejectUnauthorized: false };"

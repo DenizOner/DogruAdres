@@ -1,0 +1,44 @@
+rules:
+  - id: dogruadres-no-math-random-security
+    patterns:
+      - pattern: Math.random()
+    paths:
+      include:
+        - packages/api/src/modules/dogruadres-access/**
+        - packages/api/src/api/**
+        - packages/api/src/infrastructure/**
+      exclude:
+        - "**/__tests__/**"
+        - "**/*.spec.ts"
+        - "**/*.test.ts"
+    message: "Do not use Math.random() in security/auth/API modules; use node:crypto randomBytes/randomUUID."
+    languages: [typescript, javascript]
+    severity: ERROR
+
+  - id: dogruadres-no-unvalidated-redirect
+    patterns:
+      - pattern: res.redirect($USER_INPUT)
+      - pattern-inside: |
+          export async function $FN(req: ..., res: ...) {
+            ...
+          }
+    paths:
+      include:
+        - packages/api/src/api/**
+      exclude:
+        - "**/__tests__/**"
+    message: "Avoid direct res.redirect() with unvalidated input; validate against safe origin/allowlist."
+    languages: [typescript]
+    severity: ERROR
+
+  - id: dogruadres-no-dangerously-set-inner-html
+    pattern: dangerouslySetInnerHTML={{ __html: $VAL }}
+    paths:
+      include:
+        - apps/*/src/**
+      exclude:
+        - "**/__tests__/**"
+        - "**/*.test.*"
+    message: "Avoid dangerouslySetInnerHTML without explicit sanitization and security review."
+    languages: [tsx, typescript]
+    severity: WARNING
