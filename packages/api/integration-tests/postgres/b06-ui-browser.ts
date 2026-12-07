@@ -313,6 +313,8 @@ export class B06Chrome {
     // Wait for the specific organization button to appear before querying its index.
     // The #organizations list is populated asynchronously; querying immediately
     // after bringToFront or login can race against the first render.
+    await this.send('Page.bringToFront')
+    await this.wait("document.readyState==='complete'&&document.visibilityState==='visible'&&!document.getElementById('workspace')?.hidden")
     const label=name+' — '+role
     try {
       await until(async()=>await this.callFunction(
