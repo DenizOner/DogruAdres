@@ -64,6 +64,7 @@ jobs:
         env:
           STRYKER_REPORT_PATH: ${{ runner.temp }}/stryker-report.json
           NODE_PATH: ${{ runner.temp }}/stryker/node_modules
+          NODE_OPTIONS: --experimental-vm-modules
         shell: bash
         run: |
           set -euo pipefail

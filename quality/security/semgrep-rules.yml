@@ -40,5 +40,5 @@ rules:
         - "**/__tests__/**"
         - "**/*.test.*"
     message: "Avoid dangerouslySetInnerHTML without explicit sanitization and security review."
-    languages: [tsx, typescript]
+    languages: [typescript]
     severity: WARNING
