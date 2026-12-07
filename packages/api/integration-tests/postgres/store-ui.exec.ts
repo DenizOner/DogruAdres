@@ -3981,7 +3981,9 @@ export default async function({container}:any){
       assert.deepEqual(deniedSuspendedSeller.body.stores,[],
         "Every Store of a suspended seller legal Organization must disappear")
       await reviewer.send("Page.bringToFront")
-      await reviewer.wait("document.visibilityState==='visible'")
+      await reviewer.eval("window.__b22ReloadMarker=true")
+      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.wait("window.__b22ReloadMarker!==true && document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden")
       await reviewer.click("#buyer-catalog-refresh")
       await reviewer.wait("!document.getElementById('buyer-catalog-panel').hidden&&"+
         "document.getElementById('buyer-catalog-items').children.length===0")
