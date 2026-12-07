@@ -117,22 +117,26 @@ export class B19Chrome {
 
   async click(sel: string): Promise<void> {
     // Use DOM CDP methods instead of eval with interpolated selector (avoids js/bad-code-sanitization)
-    let found: any
+    let box: any
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const doc = await this.send('DOM.getDocument', { depth: 0 })
-        found = await this.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: sel })
-        if (found?.nodeId) break
+        const found = await this.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: sel })
+        if (!found?.nodeId) {
+          if (attempt === 2) assert.ok(found?.nodeId, `${this.label} missing: ${sel}`)
+          await new Promise((r) => setTimeout(r, 150))
+          continue
+        }
+        await this.send('DOM.scrollIntoViewIfNeeded', { nodeId: found.nodeId })
+        await this.eval("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+        box = await this.send('DOM.getBoxModel', { nodeId: found.nodeId })
+        if (box?.model) break
       } catch (err: any) {
         if (attempt === 2 || !String(err?.message ?? err).includes('-32000')) throw err
       }
       await new Promise((r) => setTimeout(r, 150))
     }
-    assert.ok(found?.nodeId, `${this.label} missing: ${sel}`)
-    await this.send('DOM.scrollIntoViewIfNeeded', { nodeId: found.nodeId })
-    await this.eval("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
-    const box = await this.send('DOM.getBoxModel', { nodeId: found.nodeId })
-    assert.ok(box.model, `${this.label} no box: ${sel}`)
+    assert.ok(box?.model, `${this.label} no box: ${sel}`)
     const cx = (box.model.content[0] + box.model.content[4]) / 2
     const cy = (box.model.content[1] + box.model.content[5]) / 2
     for (const type of ['mousePressed', 'mouseReleased']) {
