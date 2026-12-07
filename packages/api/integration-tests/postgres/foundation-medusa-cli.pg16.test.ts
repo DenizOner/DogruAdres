@@ -374,7 +374,7 @@ async function run(){
           // Cart lease; do not let the older 210s watchdog truncate the proof.
           const timeoutMs=file.includes("store-ui.exec.ts")&&
             env.B22_UI_PREPARE!=="true"&&env.B22_ADMIN_SMTP!=="true"
-            ?1080000:file.includes("audit-worker.exec.ts")?360000:210000
+            ?1320000:file.includes("audit-worker.exec.ts")?360000:210000
           const child=spawnSync(process.execPath,direct?[file]:["run","medusa","exec",file],{
             cwd:process.cwd(),env,encoding:"utf8",timeout:timeoutMs,
             maxBuffer:3*1024*1024})

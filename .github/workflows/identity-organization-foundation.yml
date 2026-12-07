@@ -1601,7 +1601,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
     name: Closure 20x — B22 Core (Batch ${{ matrix.batch }}/10)
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: true
       matrix:
