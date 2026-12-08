@@ -359,6 +359,7 @@ export class B06Chrome {
       }
       throw error
     }
+    await this.settleNetwork(1500)
     const n=await this.callFunction(
       "function(expected){return Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===expected)}",label)
     assert.ok(Number.isInteger(n)&&n>=0)
@@ -375,8 +376,8 @@ export class B06Chrome {
         "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
         role,name)
       if(await isSelected()!==true){
-        await this.send('Page.bringToFront')
-        await this.wait("document.readyState==='complete'&&document.visibilityState==='visible'&&!document.getElementById('workspace')?.hidden&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))")
+        await this.openWorkspace('/personal')
+        await this.settleNetwork(1500)
         if(await isSelected()!==true){
           const retryN=await this.callFunction(
             "function(expected){return Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===expected)}",label)
