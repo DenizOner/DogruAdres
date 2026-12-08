@@ -37,7 +37,7 @@ rules:
         - quality/security/semgrep-rules.test.tsx
       exclude:
         - "**/__tests__/**"
-        - "**/*.test.*"
+        - "apps/**/*.test.*"
     message: "Avoid dangerouslySetInnerHTML without serializeJsonLd() or sanitizeRichText()."
     languages: [typescript]
     severity: ERROR

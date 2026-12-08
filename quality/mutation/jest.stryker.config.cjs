@@ -5,7 +5,8 @@ module.exports = {
   ...baseConfig,
   rootDir: path.resolve(__dirname, "../../packages/api"),
   testMatch: [
-    "<rootDir>/src/modules/dogruadres-access/**/__tests__/**/*.unit.spec.[jt]s",
-    "<rootDir>/src/modules/dogruadres-vehicle/**/__tests__/**/*.unit.spec.[jt]s",
+    "<rootDir>/src/modules/dogruadres-access/__tests__/session-policy.unit.spec.[jt]s",
+    "<rootDir>/src/modules/dogruadres-access/__tests__/security.unit.spec.[jt]s",
+    "<rootDir>/src/modules/dogruadres-vehicle/__tests__/validation.unit.spec.[jt]s",
   ],
 };

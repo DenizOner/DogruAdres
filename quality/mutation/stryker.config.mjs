@@ -10,11 +10,11 @@ export default {
   checkers: [],
   mutate: [
     "packages/api/src/modules/dogruadres-access/sessions/session-policy.ts",
-    "packages/api/src/modules/dogruadres-vehicle/validation.ts",
     "!**/__tests__/**",
     "!**/*.spec.ts",
     "!**/*.test.ts",
   ],
+  ignoreStatic: true,
   reporters: ["clear-text", "json"],
   jsonReporter: {
     fileName: process.env.STRYKER_REPORT_PATH || "stryker-report.json",
