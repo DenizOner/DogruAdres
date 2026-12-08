@@ -4655,6 +4655,7 @@ export default async function({container}:any){
     assert.equal(betaGraph.length,1)
     assert.deepEqual(new Set(betaGraph[0].items.map((line:any)=>
       line.offer?.seller_id)),new Set([ownerStoreId,gammaSellerId]))
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     const betaClaim=await claimCart(organizations[1].id,betaTwoSellerCart.id)
     assert.equal(betaClaim.status,200)
     assert.equal(betaClaim.body.organization_id,organizations[1].id)
@@ -5156,6 +5157,7 @@ export default async function({container}:any){
     assert.equal(paidCartGraph.items.length,1)
     assert.equal(paidCartGraph.items[0].requires_shipping,false)
     assert.equal(paidCartGraph.items[0].offer?.seller_id,gammaSellerId)
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     const paidClaim=await claimCart(organizations[1].id,paidCart.id)
     assert.equal(paidClaim.status,200)
     assert.equal(paidClaim.body.checkout_ready,false,
