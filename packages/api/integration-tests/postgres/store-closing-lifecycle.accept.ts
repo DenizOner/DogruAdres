@@ -1048,6 +1048,7 @@ export async function verifyOwnerTemporaryPauseBrowser(input:{
       "select id,name,handle,status,approved_at,closed_from,closed_to from seller where id=$1",
       [ownerStoreId]))[0],pauseNativeBefore)
     assert.equal((await cartService.retrieveCart(customerCart.id,{relations:["items"]})).items?.length,2)
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where id=$1 and status='active'",[sessionHash])
     await browser.send("Page.bringToFront")
     await browser.eval("window.__b22ReloadMarker=true")
     await browser.send("Page.reload",{ignoreCache:true})
