@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useState } from "react"
+import Link from "next/link"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
 type AuthStage = "credentials" | "challenge" | "enrollment"
@@ -232,7 +233,7 @@ export function LoginClient() {
       {/* Sol Panel: DoğruAdres Kurumsal B4B Marka Alanı */}
       <aside className="lg:w-5/12 bg-[#0e66c2] text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
         <div className="relative z-10">
-          <a
+          <Link
             href="/"
             className="inline-flex items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e66c2]"
             aria-label="DoğruAdres Ana Sayfa"
@@ -248,7 +249,7 @@ export function LoginClient() {
                 B4B Portalı
               </span>
             </div>
-          </a>
+          </Link>
 
           <div className="mt-12 lg:mt-16">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-medium text-blue-50 mb-4">
@@ -565,13 +566,13 @@ export function LoginClient() {
 
           <div className="mt-8 pt-6 border-t border-slate-200 text-center text-sm text-slate-600">
             Hesabınız yok mu?{" "}
-            <a
+            <Link
               href="/register"
               className="font-semibold text-[#0e66c2] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] rounded-xs px-1"
               data-testid="login-to-register-link"
             >
               Hesap Oluştur
-            </a>
+            </Link>
           </div>
         </div>
       </section>

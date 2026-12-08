@@ -10,6 +10,8 @@ import { usePathname } from "next/navigation"
 const ShippingAddress = ({
   customer,
   cart,
+  checked,
+  onChange,
 }: {
   customer: HttpTypes.StoreCustomer | null
   cart: HttpTypes.StoreCart | null

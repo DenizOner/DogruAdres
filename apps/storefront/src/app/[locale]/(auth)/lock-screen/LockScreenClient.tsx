@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useEffect, useMemo, useState } from "react"
+import Link from "next/link"
 import { useParams } from "next/navigation"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 import { getDictionary } from "@/lib/i18n/dictionary"
@@ -198,7 +199,7 @@ export function LockScreenClient() {
       {/* Sol Panel: DoğruAdres Kurumsal B4B Marka Alanı */}
       <aside className="lg:w-5/12 bg-[#0e66c2] text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
         <div className="relative z-10">
-          <a
+          <Link
             href="/"
             className="inline-flex items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e66c2]"
             aria-label="DoğruAdres Ana Sayfa"
@@ -214,7 +215,7 @@ export function LockScreenClient() {
                 B4B Portalı
               </span>
             </div>
-          </a>
+          </Link>
 
           <div className="mt-12 lg:mt-16">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-medium text-blue-50 mb-4">

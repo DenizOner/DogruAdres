@@ -79,10 +79,11 @@ jobs:
           FORCE_DEPLOY="${2:-}"
           cd "$HOME/DogruAdres"
 
-          # Reset temporary build patches and verify tracked worktree is clean
+          # Reset temporary/generated files and verify tracked worktree is clean
           git checkout -- \
             apps/storefront/next.config.ts \
-            apps/storefront/src/components/organisms/ShippingAddress/ShippingAddress.tsx
+            apps/storefront/src/components/organisms/ShippingAddress/ShippingAddress.tsx \
+            packages/api/.mercur/routes.d.ts
           git diff --quiet
 
           git fetch origin main

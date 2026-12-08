@@ -1,4 +1,5 @@
 import Image from "next/image"
+import Link from "next/link"
 import { HttpTypes } from "@medusajs/types"
 
 import { CartDropdown, MobileNavbar, Navbar } from "@/components/cells"
@@ -95,20 +96,20 @@ export const Header = async ({ locale }: { locale: string }) => {
             </>
           ) : (
             <div className="flex items-center gap-2" data-testid="header-guest-auth-actions">
-              <a
+              <Link
                 href={`/${safeLocale}/login`}
                 className="inline-flex items-center justify-center rounded-sm px-3.5 py-1.5 text-sm font-medium border border-primary text-primary hover:bg-component transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 data-testid="header-login-btn"
               >
                 {dict.login}
-              </a>
-              <a
+              </Link>
+              <Link
                 href={`/${safeLocale}/register`}
                 className="inline-flex items-center justify-center rounded-sm px-3.5 py-1.5 text-sm font-medium bg-blue-600 text-white hover:bg-blue-700 active:bg-blue-800 transition-colors shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
                 data-testid="header-register-btn"
               >
                 {dict.register}
-              </a>
+              </Link>
             </div>
           )}
         </div>
