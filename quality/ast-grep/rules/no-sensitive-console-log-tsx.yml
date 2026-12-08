@@ -1,0 +1,20 @@
+id: no-sensitive-console-log-tsx
+language: Tsx
+severity: error
+message: "Never log sensitive credential/secret/token identifiers via console.* in TSX."
+files:
+  - packages/api/src/**/*.tsx
+  - apps/**/src/**/*.tsx
+ignores:
+  - "**/__tests__/**"
+  - "**/*.spec.tsx"
+  - "**/*.test.tsx"
+rule:
+  any:
+    - pattern: console.log($$$ARGS)
+    - pattern: console.error($$$ARGS)
+    - pattern: console.warn($$$ARGS)
+  has:
+    pattern: $IDENT
+    stopBy: end
+    regex: "(?i)(password|secret|privateKey|smtpPass|apiKey|accessToken|refreshToken)"

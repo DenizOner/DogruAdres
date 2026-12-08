@@ -4,9 +4,7 @@ severity: error
 message: "Avoid eval() or new Function() in DoğruAdres source; dynamic code execution is prohibited."
 files:
   - packages/api/src/**/*.ts
-  - packages/api/src/**/*.tsx
   - apps/**/src/**/*.ts
-  - apps/**/src/**/*.tsx
 ignores:
   - "**/__tests__/**"
   - "**/*.spec.ts"

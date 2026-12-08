@@ -4,9 +4,7 @@ severity: error
 message: "Never log sensitive credential/secret/token identifiers via console.*"
 files:
   - packages/api/src/**/*.ts
-  - packages/api/src/**/*.tsx
   - apps/**/src/**/*.ts
-  - apps/**/src/**/*.tsx
 ignores:
   - "**/__tests__/**"
   - "**/*.spec.ts"

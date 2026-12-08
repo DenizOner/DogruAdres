@@ -78,7 +78,10 @@ jobs:
           rm -rf "$probe_dir"
           echo "PASS: OSV-Scanner negative probe detected vulnerable package"
 
-      - name: Scan bun.lock with OSV-Scanner
+      - name: Scan bun.lock with OSV-Scanner and fail on new vulnerabilities
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -91,19 +94,48 @@ jobs:
             exit "$rc"
           fi
           test -s "$RUNNER_TEMP/osv-bun.json"
+
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$PR_BASE_SHA"
+            git show "${PR_BASE_SHA}:bun.lock" > "$RUNNER_TEMP/base-bun.lock"
+            set +e
+            osv-scanner scan --lockfile="$RUNNER_TEMP/base-bun.lock" --format=json > "$RUNNER_TEMP/osv-base.json"
+            base_rc=$?
+            set -e
+            if [ "$base_rc" -gt 1 ]; then
+              echo "FAIL: OSV-Scanner base scan error (exit=$base_rc)"
+              exit "$base_rc"
+            fi
+          else
+            echo '{"results":[]}' > "$RUNNER_TEMP/osv-base.json"
+          fi
+
           node -e '
             const fs = require("node:fs");
-            const data = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/osv-bun.json", "utf8"));
-            const results = data.results || [];
-            let vulnCount = 0;
-            for (const r of results) {
-              for (const p of (r.packages || [])) {
-                vulnCount += (p.vulnerabilities || []).length;
+            const extract = (file) => {
+              const data = JSON.parse(fs.readFileSync(file, "utf8"));
+              const set = new Set();
+              for (const r of (data.results || [])) {
+                for (const p of (r.packages || [])) {
+                  const pkg = (p.package?.name || "unknown") + "@" + (p.package?.version || "unknown");
+                  for (const v of (p.vulnerabilities || [])) {
+                    set.add(pkg + "::" + (v.id || "unknown"));
+                  }
+                }
               }
+              return set;
+            };
+            const headVulns = extract(process.env.RUNNER_TEMP + "/osv-bun.json");
+            const baseVulns = extract(process.env.RUNNER_TEMP + "/osv-base.json");
+            const newVulns = [...headVulns].filter(x => !baseVulns.has(x));
+            console.log("OSV-Scanner bun.lock total:", headVulns.size, "baseline:", baseVulns.size, "new:", newVulns.length);
+            if (newVulns.length > 0) {
+              console.error("FAIL: New vulnerabilities detected:");
+              for (const v of newVulns.slice(0, 30)) console.error(" -", v);
+              process.exit(1);
             }
-            console.log("OSV-Scanner bun.lock scan completed. Vulnerabilities found:", vulnCount);
           '
-          echo "OSV-Scanner exit=$rc (report verified)" >> "$GITHUB_STEP_SUMMARY"
+          echo "OSV-Scanner exit=$rc (0 new vulnerabilities vs base)" >> "$GITHUB_STEP_SUMMARY"
 
   semgrep-ce-scan:
     name: Custom security rules (Semgrep CE OSS-only)
