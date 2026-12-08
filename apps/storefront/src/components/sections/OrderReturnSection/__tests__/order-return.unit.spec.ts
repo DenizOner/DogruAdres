@@ -178,7 +178,7 @@ describe("Storefront Return Submission & Double-Submit Protection (IR-10)", () =
     let isSubmitting = false
     let submitError: string | null = null
 
-    const mockEmptyIdApi = async (): Promise<any> => {
+    const mockEmptyIdApi = async (): Promise<{ order_return_request?: { id?: string } }> => {
       return { order_return_request: {} }
     }
 
