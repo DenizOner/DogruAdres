@@ -1,0 +1,160 @@
+name: Deploy to Oracle
+
+on:
+  workflow_dispatch:
+    inputs:
+      skip_healthcheck:
+        description: "Skip post-deploy HTTPS healthcheck"
+        required: false
+        default: false
+        type: boolean
+      force_deploy:
+        description: "Rebuild and restart even if server is already on latest main"
+        required: false
+        default: true
+        type: boolean
+  schedule:
+    # 05:30 TRT (UTC+3) every day = 02:30 UTC
+    - cron: "30 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-oracle-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy main to Oracle
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ github.event_name == 'schedule' && 'production-auto' || 'production' }}
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)
+
+    steps:
+      - name: Validate secrets and branch
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$ORACLE_HOST" ] || [ -z "$ORACLE_USER" ] || [ -z "$ORACLE_SSH_KEY" ] || [ -z "$ORACLE_SSH_KNOWN_HOSTS" ]; then
+            echo "::error::Missing one or more required ORACLE_* repository secrets."
+            exit 1
+          fi
+
+      - name: Configure SSH credentials
+        env:
+          ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p "$HOME/.ssh"
+          chmod 700 "$HOME/.ssh"
+          printf '%s\n' "$ORACLE_SSH_KEY" > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          printf '%s\n' "$ORACLE_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 644 "$HOME/.ssh/known_hosts"
+
+      - name: Check main for changes, build, and restart services
+        id: deploy_server
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_DEPLOY: ${{ inputs.force_deploy }}
+        run: |
+          set -euo pipefail
+          STATUS_FILE=$(mktemp)
+          ssh \
+            -i "$HOME/.ssh/deploy_key" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$EVENT_NAME" "$FORCE_DEPLOY" <<'EOF' | tee "$STATUS_FILE"
+          set -euo pipefail
+          EVENT_NAME="${1:-}"
+          FORCE_DEPLOY="${2:-}"
+          cd "$HOME/DogruAdres"
+
+          # Reset temporary build patches and verify tracked worktree is clean
+          git checkout -- \
+            apps/storefront/next.config.ts \
+            apps/storefront/src/components/organisms/ShippingAddress/ShippingAddress.tsx
+          git diff --quiet
+
+          git fetch origin main
+          git checkout main
+
+          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha"
+          DEPLOYED_SHA=$(cat "$MARKER_FILE" 2>/dev/null || true)
+          REMOTE_SHA=$(git rev-parse origin/main)
+          echo "Last deployed SHA: ${DEPLOYED_SHA:-none} | origin/main: $REMOTE_SHA"
+
+          if [ "$DEPLOYED_SHA" = "$REMOTE_SHA" ] && { [ "$EVENT_NAME" = "schedule" ] || [ "$FORCE_DEPLOY" != "true" ]; }; then
+            echo "No new commits on origin/main since last successful deploy. Skipping build and restart."
+            echo "DEPLOY_SKIPPED=true"
+            exit 0
+          fi
+
+          git pull --ff-only origin main
+          bun install --frozen-lockfile
+
+          cd "$HOME/DogruAdres/packages/api"
+          bun run build
+
+          cd "$HOME/DogruAdres/apps/storefront"
+          bun run build
+
+          pm2 restart all --update-env
+          pm2 status
+
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:9000/health >/dev/null 2>&1; then
+              echo "Backend API healthcheck passed."
+              break
+            fi
+            if [ "$i" -eq 15 ]; then
+              echo "::error::Backend API did not become healthy on 127.0.0.1:9000/health"
+              exit 1
+            fi
+            sleep 2
+          done
+          printf '%s\n' "$REMOTE_SHA" > "$MARKER_FILE"
+          echo "DEPLOY_SKIPPED=false"
+          EOF
+
+          if grep -q "DEPLOY_SKIPPED=true" "$STATUS_FILE"; then
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skipped=false" >> "$GITHUB_OUTPUT"
+          fi
+          rm -f "$STATUS_FILE"
+
+      - name: Verify live HTTPS endpoints
+        if: ${{ !inputs.skip_healthcheck && steps.deploy_server.outputs.skipped != 'true' }}
+        run: |
+          sleep 3
+          HOME_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr)
+          LOGIN_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr/login)
+          PERSONAL_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/personal)
+          echo "Live check -> /tr: ${HOME_CODE}, /tr/login: ${LOGIN_CODE}, /personal: ${PERSONAL_CODE}"
+          if [ "$HOME_CODE" != "200" ] && [ "$HOME_CODE" != "307" ]; then
+            echo "::error::Unexpected status for /tr: $HOME_CODE"
+            exit 1
+          fi
+          if [ "$LOGIN_CODE" != "200" ] && [ "$LOGIN_CODE" != "307" ]; then
+            echo "::error::Unexpected status for /tr/login: $LOGIN_CODE"
+            exit 1
+          fi
+          if [ "$PERSONAL_CODE" != "200" ]; then
+            echo "::error::Unexpected status for /personal (backend): $PERSONAL_CODE"
+            exit 1
+          fi
+
+      - name: Clean up SSH credentials
+        if: always()
+        run: |
+          rm -f "$HOME/.ssh/deploy_key" "$HOME/.ssh/known_hosts"
