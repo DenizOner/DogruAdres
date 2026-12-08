@@ -20,7 +20,7 @@ const storybookCompat = new FlatCompat({
 const eslintConfig = [
   ...nextCompat.extends('next/core-web-vitals', 'next/typescript'),
   ...storybookCompat.extends('plugin:storybook/recommended'),
-  { ignores: ['.next/**', 'out/**', 'storybook-static/**', 'node_modules/**'] },
+  { ignores: ['.next/**', 'out/**', 'storybook-static/**', 'node_modules/**', 'next-env.d.ts'] },
 ];
 
 export default eslintConfig;

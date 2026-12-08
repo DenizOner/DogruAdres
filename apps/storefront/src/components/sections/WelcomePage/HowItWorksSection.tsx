@@ -92,6 +92,7 @@ export function HowItWorksSection() {
             tarafından incelenir ve doğrulanır.
           </p>
           <div className="pt-2">
+            {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- /personal is proxied to the backend API, not a Next.js page */}
             <a
               href="/personal"
               className="inline-flex items-center justify-center px-6 py-2.5 rounded-sm text-sm font-semibold bg-blue-600 text-white hover:bg-blue-700 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"

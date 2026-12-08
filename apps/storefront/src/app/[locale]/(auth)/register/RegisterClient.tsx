@@ -1,6 +1,7 @@
 "use client"
 
 import React, { useMemo, useState } from "react"
+import Link from "next/link"
 import { evaluatePasswordStrength } from "./password-strength"
 
 export function RegisterClient() {
@@ -99,7 +100,7 @@ export function RegisterClient() {
       {/* Sol Panel: Stitch Split-Screen Kurumsal B4B Kayıt Tanıtımı */}
       <aside className="lg:w-5/12 bg-[#0e66c2] text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
         <div className="relative z-10">
-          <a
+          <Link
             href="/"
             className="inline-flex items-center gap-3 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0e66c2]"
             aria-label="DoğruAdres Ana Sayfa"
@@ -115,7 +116,7 @@ export function RegisterClient() {
                 B4B Portalı
               </span>
             </div>
-          </a>
+          </Link>
 
           <div className="mt-12 lg:mt-14">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-xs font-medium text-blue-50 mb-4">
@@ -202,13 +203,13 @@ export function RegisterClient() {
                 Kaydınız başarıyla tamamlandı. Şimdi giriş sayfasından oturum açarak
                 tek giriş kapınız olan Kişisel Çalışma Alanına (/personal) geçebilirsiniz.
               </p>
-              <a
+              <Link
                 href="/login"
                 data-testid="register-success-login-link"
                 className="inline-flex w-full h-12 items-center justify-center rounded-lg bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
               >
                 Giriş Yap Sayfasına Git (/login)
-              </a>
+              </Link>
             </div>
           ) : (
             <form onSubmit={handleRegisterSubmit} className="space-y-5" data-testid="register-form">
@@ -459,13 +460,13 @@ export function RegisterClient() {
 
           <div className="mt-8 pt-6 border-t border-slate-200 text-center text-sm text-slate-600">
             Zaten hesabınız var mı?{" "}
-            <a
+            <Link
               href="/login"
               className="font-semibold text-[#0e66c2] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] rounded-xs px-1"
               data-testid="register-to-login-link"
             >
               Giriş Yap
-            </a>
+            </Link>
           </div>
         </div>
       </section>
