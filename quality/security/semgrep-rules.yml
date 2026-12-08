@@ -28,9 +28,8 @@ rules:
 
   - id: dogruadres-no-dangerously-set-inner-html
     patterns:
-      - pattern: 'dangerouslySetInnerHTML={{ __html: $VAL }}'
-      - pattern-not: 'dangerouslySetInnerHTML={{ __html: serializeJsonLd(...) }}'
-      - pattern-not: 'dangerouslySetInnerHTML={{ __html: sanitizeRichText(...) }}'
+      - pattern-regex: 'dangerouslySetInnerHTML\s*=\s*\{\{'
+      - pattern-not-regex: 'dangerouslySetInnerHTML\s*=\s*\{\{\s*__html:\s*(serializeJsonLd|sanitizeRichText)\('
     paths:
       include:
         - apps/*/src/**
