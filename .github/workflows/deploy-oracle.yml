@@ -8,6 +8,14 @@ on:
         required: false
         default: false
         type: boolean
+      force_deploy:
+        description: "Rebuild and restart even if server is already on latest main"
+        required: false
+        default: true
+        type: boolean
+  schedule:
+    # 05:30 TRT (UTC+3) every day = 02:30 UTC
+    - cron: "30 2 * * *"
 
 permissions:
   contents: read
@@ -21,8 +29,8 @@ jobs:
     name: Deploy main to Oracle
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: production
-    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    environment: ${{ github.event_name == 'schedule' && 'production-auto' || 'production' }}
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)
 
     steps:
       - name: Validate secrets and branch
@@ -49,19 +57,26 @@ jobs:
           printf '%s\n' "$ORACLE_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 644 "$HOME/.ssh/known_hosts"
 
-      - name: Pull main, build, and restart services
+      - name: Check main for changes, build, and restart services
+        id: deploy_server
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE_DEPLOY: ${{ inputs.force_deploy }}
         run: |
+          set -euo pipefail
+          STATUS_FILE=$(mktemp)
           ssh \
             -i "$HOME/.ssh/deploy_key" \
             -o BatchMode=yes \
             -o ConnectTimeout=15 \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "${ORACLE_USER}@${ORACLE_HOST}" 'bash -s' <<'EOF'
+            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$EVENT_NAME" "$FORCE_DEPLOY" <<'EOF' | tee "$STATUS_FILE"
           set -euo pipefail
+          EVENT_NAME="${1:-}"
+          FORCE_DEPLOY="${2:-}"
           cd "$HOME/DogruAdres"
 
           # Reset temporary build patches and verify tracked worktree is clean
@@ -72,8 +87,18 @@ jobs:
 
           git fetch origin main
           git checkout main
-          git pull --ff-only origin main
 
+          LOCAL_SHA=$(git rev-parse HEAD)
+          REMOTE_SHA=$(git rev-parse origin/main)
+          echo "Server HEAD: $LOCAL_SHA | origin/main: $REMOTE_SHA"
+
+          if [ "$LOCAL_SHA" = "$REMOTE_SHA" ] && { [ "$EVENT_NAME" = "schedule" ] || [ "$FORCE_DEPLOY" != "true" ]; }; then
+            echo "No new commits on origin/main since last deploy. Skipping build and restart."
+            echo "DEPLOY_SKIPPED=true"
+            exit 0
+          fi
+
+          git pull --ff-only origin main
           bun install --frozen-lockfile
 
           cd "$HOME/DogruAdres/packages/api"
@@ -96,10 +121,18 @@ jobs:
             fi
             sleep 2
           done
+          echo "DEPLOY_SKIPPED=false"
           EOF
 
+          if grep -q "DEPLOY_SKIPPED=true" "$STATUS_FILE"; then
+            echo "skipped=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skipped=false" >> "$GITHUB_OUTPUT"
+          fi
+          rm -f "$STATUS_FILE"
+
       - name: Verify live HTTPS endpoints
-        if: ${{ !inputs.skip_healthcheck }}
+        if: ${{ !inputs.skip_healthcheck && steps.deploy_server.outputs.skipped != 'true' }}
         run: |
           sleep 3
           HOME_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr)
