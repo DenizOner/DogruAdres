@@ -921,8 +921,14 @@ export async function verifyOwnerTemporaryPauseBrowser(input:{
       "select paused,version from da_store_owner_pause where seller_id=$1",[ownerStoreId]))[0],
       {paused:false,version:2},"Invalid HTTP200 body must not disguise committed resume")
     await browser.click('#store-owner-pause-refresh')
-    await browser.wait("document.getElementById('store-owner-pause-status').textContent.includes('satışa açık')&&"+
-      "!document.querySelector('#store-owner-pause-form button[value=pause]').disabled")
+    try {
+      await browser.wait("document.getElementById('store-owner-pause-status').textContent.includes('satışa açık')&&"+
+        "!document.querySelector('#store-owner-pause-form button[value=pause]').disabled")
+    } catch (err) {
+      const diag = await browser.eval("({wsHidden:!!document.getElementById('workspace')?.hidden,panelHidden:!!document.getElementById('store-owner-pause-panel')?.hidden,pauseDisabled:!!document.querySelector('#store-owner-pause-form button[value=pause]')?.disabled,resumeDisabled:!!document.querySelector('#store-owner-pause-form button[value=resume]')?.disabled,statusLen:(document.getElementById('store-owner-pause-status')?.textContent||'').length,isUncertain:(document.getElementById('store-owner-pause-status')?.textContent||'').includes('belirsiz'),isOpen:(document.getElementById('store-owner-pause-status')?.textContent||'').includes('satışa açık'),isError:(document.getElementById('store-owner-pause-status')?.textContent||'').includes('doğrulanamadı')})").catch(()=>({}))
+      const tail = browser.http.slice(-4).map((x:any)=>({m:x.method,p:x.path,s:x.status}))
+      throw new Error(String((err as any)?.message ?? err) + " pause_diag=" + JSON.stringify({diag, tail}))
+    }
     assert.equal(ownerPausePostCount(),resumePosts+1,
       "Owner must reconcile invalid response by GET, never by a second mutation")
     const resumedRows=await q(
