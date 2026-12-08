@@ -1048,6 +1048,15 @@ export async function verifyOwnerTemporaryPauseBrowser(input:{
       "select id,name,handle,status,approved_at,closed_from,closed_to from seller where id=$1",
       [ownerStoreId]))[0],pauseNativeBefore)
     assert.equal((await cartService.retrieveCart(customerCart.id,{relations:["items"]})).items?.length,2)
+    await browser.send("Page.bringToFront")
+    await browser.eval("window.__b22ReloadMarker=true")
+    await browser.send("Page.reload",{ignoreCache:true})
+    await browser.wait("window.__b22ReloadMarker!==true && "+
+      "document.readyState==='complete' && "+
+      "document.visibilityState==='visible' && "+
+      "!document.getElementById('workspace').hidden")
+    await browser.select(organizations[0].name,"owner")
+    await browser.wait("!document.getElementById('store-owner-pause-panel').hidden")
     await browser.click('#store-owner-pause-refresh')
     await browser.wait("document.getElementById('store-owner-pause-status').textContent.includes('satışa açık')")
     process.stdout.write("PASS B22 real Owner pause concurrency/authorization: two HTTPS requests 200+409, one durable pause; revoked Owner and stale strong session denied without writes; resume restores unchanged Seller\n")
