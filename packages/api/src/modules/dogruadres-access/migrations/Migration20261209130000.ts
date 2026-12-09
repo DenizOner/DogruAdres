@@ -31,9 +31,10 @@ export class Migration20261209130000 extends Migration {
               exit;
             end if;
           end loop;
-          if base like 'store-%' then
+          loop
+            exit when base not like 'store-%';
             base := substr(base, 7);
-          end if;
+          end loop;
           if length(base) > 48 then
             base := left(base, 48);
             if position('-' in reverse(base)) > 1 and length(base) - position('-' in reverse(base)) >= 3 then
