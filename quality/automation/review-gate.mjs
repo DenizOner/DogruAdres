@@ -24,6 +24,24 @@ const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PRO
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict']
+export const CHALLENGE_VALUES = ['ACCEPTABLE', 'NON-BLOCKING-RECOMMENDATIONS', 'CONFIRMED-FINDINGS']
+// Transition boundary: the authoritative GitHub server timestamp of the initial
+// implementation Draft PR (its created_at), frozen into the literal below by a commit
+// pushed before independent review begins. Until that Draft PR exists the far-future
+// sentinel keeps every report in the historical (optional-field) regime. Reviews with
+// updated_at >= boundary (inclusive) must carry exactly one valid engineering_challenge
+// line; earlier historical v1 reports remain valid without it. Immutable once frozen.
+export const CHALLENGE_REQUIRED_FROM = '9999-12-31T23:59:59Z'
+export function parseChallengeFrom(value) {
+  const s = typeof value === 'string' ? value : ''
+  const canonical = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(s)
+  const ms = canonical ? Date.parse(s) : NaN
+  const roundTrip = Number.isFinite(ms) &&
+    (new Date(ms).toISOString() === s || new Date(ms).toISOString().replace('.000Z', 'Z') === s)
+  if (!canonical || !roundTrip) throw new Error('Invalid CHALLENGE_REQUIRED_FROM transition boundary: canonical UTC ISO-8601 required')
+  return ms
+}
+export const CHALLENGE_FROM_MS = parseChallengeFrom(CHALLENGE_REQUIRED_FROM)
 
 export function parseReview(c) {
   if (!trusted(c) || !marked(c, REPORT) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
@@ -36,6 +54,22 @@ export function parseReview(c) {
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) || !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
       (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+  const lines = c.body.split('\n')
+  const challengeLines = lines.filter(line => line.startsWith('engineering_challenge:'))
+  const required = Date.parse(c.updated_at) >= CHALLENGE_FROM_MS
+  if (challengeLines.length > 1 || (required && challengeLines.length !== 1)) return null
+  if (challengeLines.length === 1) {
+    const value = challengeLines[0].slice('engineering_challenge:'.length).trim()
+    if (!CHALLENGE_VALUES.includes(value)) return null
+    if (value === 'CONFIRMED-FINDINGS' && r.findings === 'none') return null
+    if (value === 'NON-BLOCKING-RECOMMENDATIONS') {
+      const at = lines.indexOf(challengeLines[0])
+      let detail = 0
+      for (let i = at + 1; i < lines.length && /^\s/.test(lines[i]); i++) if (lines[i].trim()) detail++
+      if (detail === 0) return null
+    }
+    r.engineering_challenge = value
+  }
   return r
 }
 

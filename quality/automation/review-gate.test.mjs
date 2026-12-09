@@ -2,10 +2,11 @@ import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { taskSnapshot, checkTask, reportVersion, readIntegratedTarget } from './task-completion-gate.mjs'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
@@ -687,5 +688,104 @@ test('G01: legacy pre-history non-PASS prior report without row.criteria require
   delete legacyPassMissingCriteria.historyVersion
   delete legacyPassMissingCriteria.rows[0].criteria
   assert.throws(()=>{h.savePrior(legacyPassMissingCriteria);taskSnapshot(h.scope,h.options)},/Missing prior criterion/)
+})
+
+// Engineering Challenge transition tests (R1-R12). Boundary stamps derive from the
+// exported constant so the sentinel bootstrap and the frozen boundary behave identically.
+const beforeBoundary = new Date(CHALLENGE_FROM_MS - 1).toISOString()
+const atBoundary = new Date(CHALLENGE_FROM_MS).toISOString()
+const afterBoundary = new Date(CHALLENGE_FROM_MS + 1000).toISOString()
+const challenged = (overrides = {}, stamp = afterBoundary, detail) => {
+  const c = review(overrides, 9, stamp)
+  if (detail) c.body += '\n  ' + detail
+  return c
+}
+test('R1 historical report before the boundary without engineering_challenge remains valid', () => {
+  const s = good(); s.comments[0] = review({}, 1, beforeBoundary)
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+})
+test('R2 report exactly at the transition boundary requires engineering_challenge', () => {
+  const missing = good(); missing.comments[0] = review({}, 1, atBoundary); blocked(missing, 'PR-READY-03')
+  const present = good(); present.comments[0] = challenged({ engineering_challenge: 'ACCEPTABLE' }, atBoundary)
+  assert.ok(!evaluate(present).failures.includes('PR-READY-03'))
+})
+test('R3 post-transition report without engineering_challenge is rejected', () => {
+  const s = good(); s.comments[0] = review({}, 1, afterBoundary); blocked(s, 'PR-READY-03')
+  assert.equal(parseReview(review({}, 1, afterBoundary)), null)
+})
+test('R4 historical compatibility and edited-report boundary', () => {
+  const present = good(); present.comments[0] = challenged({ engineering_challenge: 'ACCEPTABLE' }, beforeBoundary)
+  assert.ok(!evaluate(present).failures.includes('PR-READY-03'))
+  const original = review({}, 7, beforeBoundary)
+  assert.notEqual(parseReview(original), null)
+  const edited = { ...original, updated_at: afterBoundary, body: original.body + '\n  Edited after the boundary' }
+  assert.equal(parseReview(edited), null)
+  const s = good(); s.comments[0] = edited; blocked(s, 'PR-READY-03')
+  const fixed = { ...edited, body: edited.body + '\nengineering_challenge: ACCEPTABLE' }
+  assert.notEqual(parseReview(fixed), null)
+  assert.notEqual(version(fixed), version(original))
+})
+test('R5 Category B-only report with detail passes without a blocking finding', () => {
+  const s = good(); s.comments[0] = challenged({ engineering_challenge: 'NON-BLOCKING-RECOMMENDATIONS' }, afterBoundary, 'Optional benefit: simpler future change; current approach remains acceptable.')
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+})
+test('R6 NON-BLOCKING-RECOMMENDATIONS without an indented detail line is rejected', () => {
+  const c = challenged({ engineering_challenge: 'NON-BLOCKING-RECOMMENDATIONS' }, afterBoundary)
+  assert.equal(parseReview(c), null)
+  const s = good(); s.comments[0] = c; blocked(s, 'PR-READY-03')
+})
+test('R7 duplicate, malformed or inconsistent engineering_challenge values are rejected', () => {
+  assert.equal(parseReview(challenged({ engineering_challenge: 'CONFIRMED-FINDINGS' }, afterBoundary)), null)
+  const dup = challenged({ engineering_challenge: 'ACCEPTABLE' }, afterBoundary); dup.body += '\nengineering_challenge: ACCEPTABLE'
+  assert.equal(parseReview(dup), null)
+  assert.equal(parseReview(challenged({ engineering_challenge: 'PREFERENCE' }, afterBoundary)), null)
+})
+test('R8 Category A and B coexist with A in findings and B detail preserved', () => {
+  const c = challenged({ verdict: 'CHANGES REQUIRED', findings: 'Category A: unjustified duplication creates maintenance risk', engineering_challenge: 'CONFIRMED-FINDINGS' }, afterBoundary, 'Category B: optional extraction could simplify a future change; current structure remains acceptable.')
+  const parsed = parseReview(c)
+  assert.notEqual(parsed, null)
+  assert.equal(parsed.engineering_challenge, 'CONFIRMED-FINDINGS')
+  assert.ok(parsed.findings.includes('Category A'))
+  assert.ok(c.body.includes('Category B: optional extraction'))
+  const s = good(); s.comments[0] = c; blocked(s, 'PR-READY-03')
+})
+test('R9 both canonical UTC timestamp formats are accepted', () => {
+  assert.ok(Number.isFinite(parseChallengeFrom('2026-01-02T03:04:05Z')))
+  assert.ok(Number.isFinite(parseChallengeFrom('2026-01-02T03:04:05.123Z')))
+  assert.equal(parseChallengeFrom(CHALLENGE_REQUIRED_FROM), CHALLENGE_FROM_MS)
+})
+test('R10 invalid and noncanonical timestamp formats are rejected', () => {
+  for (const bad of ['', undefined, null, 42, '2026-01-02', '2026-01-02T03:04:05', '2026-01-02T03:04:05+03:00',
+    '2026-01-02 03:04:05Z', '2026-01-02T03:04:05z', '2026-01-02T03:04Z', '2026-01-02T03:04:05.1234Z',
+    '2026-02-30T03:04:05Z', 'not-a-date'])
+    assert.throws(() => parseChallengeFrom(bad), /canonical UTC/, String(bad))
+})
+test('R11 invalid transition configuration fails closed at module initialization', () => {
+  assert.equal(parseChallengeFrom(CHALLENGE_REQUIRED_FROM), CHALLENGE_FROM_MS)
+  const dir = mkdtempSync(join(tmpdir(), 'challenge-gate-'))
+  try {
+    const source = readFileSync(new URL('./review-gate.mjs', import.meta.url), 'utf8')
+      .replace(/CHALLENGE_REQUIRED_FROM = '[^']*'/, "CHALLENGE_REQUIRED_FROM = 'not-canonical'")
+    assert.ok(source.includes("'not-canonical'"))
+    writeFileSync(join(dir, 'gate.mjs'), source)
+    writeFileSync(join(dir, 'run.mjs'), "import './gate.mjs'\nconsole.log('IMPORTED_OK')\n")
+    let status = 0, stdout = ''
+    try { stdout = execFileSync(process.execPath, [join(dir, 'run.mjs')], { encoding: 'utf8' }) }
+    catch (e) { status = e.status; stdout = String(e.stdout ?? '') }
+    assert.notEqual(status, 0)
+    assert.ok(!stdout.includes('IMPORTED_OK'))
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+test('R12 engineeringRecommendations are shape-validated, version-bound and never blocking findings', () => {
+  const f = taskFixture()
+  const rec = { decision: 'Separated helper', evidence: 'exact source lines', optionalBenefit: 'Simpler future change', scenario: 'Next feature touches the helper', whyCurrentAcceptable: 'Current structure is correct and tested', alternative: 'Defer extraction', tradeOffs: ['Later refactor cost'], status: 'UNVERIFIED' }
+  const r = f.make(); r.report.engineeringRecommendations = [rec]; r.closure.reportVersion = reportVersion(r.report)
+  taskPass(f, r)
+  assert.deepEqual(r.report.findings, [])
+  assert.notEqual(reportVersion(r.report), reportVersion(f.make().report))
+  const bad = f.make(); bad.report.engineeringRecommendations = [{ ...rec, optionalBenefit: '' }]; bad.closure.reportVersion = reportVersion(bad.report)
+  taskBlock(f, bad, /Invalid engineering recommendations/)
+  const withFinding = f.make(); withFinding.report.engineeringRecommendations = [rec]; withFinding.report.findings = ['Open defect']; withFinding.closure.reportVersion = reportVersion(withFinding.report)
+  taskBlock(f, withFinding)
 })
 
