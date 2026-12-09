@@ -150,24 +150,25 @@ export default async function ({ container }: any) {
   assert.equal((await q('select current_database() db'))[0].db, process.env.B20_DATABASE)
   assert.match((await q('select version() v'))[0].v, /PostgreSQL 16\./)
 
-  const app = await createPersonalHttpApp(container)
-  const tls = createTaskTlsFixture({ baseDir: dir, prefix: 'b20-launcher-tls-', commonName: 'B20 Launcher CA' })
-  const cert = tls.cert
-  const key = tls.key
-  const server = createServer({ cert, key, minVersion: 'TLSv1.2' }, app.app)
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  const serverPort = String((server.address() as any).port)
-  const origin = 'https://127.0.0.1:' + serverPort
-  process.env.DOGRUADRES_PUBLIC_ORIGIN = origin
-  // Align ingressConfig read in route.ts GET: port + host must match publicOrigin.
-  process.env.DOGRUADRES_FRONTDOOR_HOST = '127.0.0.1'
-  process.env.DOGRUADRES_FRONTDOOR_PORT = serverPort
-
   const results: Record<string, unknown> = {}
   let chromeA: B19Chrome | undefined
   let chromeB: B19Chrome | undefined
+  let app: Awaited<ReturnType<typeof createPersonalHttpApp>> | undefined
+  let tls: ReturnType<typeof createTaskTlsFixture> | undefined
+  let server: ReturnType<typeof createServer> | undefined
 
   try {
+    app = await createPersonalHttpApp(container)
+    tls = createTaskTlsFixture({ baseDir: dir, prefix: 'b20-launcher-tls-', commonName: 'B20 Launcher CA' })
+    server = createServer({ cert: tls.cert, key: tls.key, minVersion: 'TLSv1.2' }, app.app)
+    const localServer = server
+    await new Promise<void>(r => localServer.listen(0, '127.0.0.1', r))
+    const serverPort = String((localServer.address() as any).port)
+    const origin = 'https://127.0.0.1:' + serverPort
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = origin
+    // Align ingressConfig read in route.ts GET: port + host must match publicOrigin.
+    process.env.DOGRUADRES_FRONTDOOR_HOST = '127.0.0.1'
+    process.env.DOGRUADRES_FRONTDOOR_PORT = serverPort
     // ── Provision two independent synthetic Persons ─────────────────────────
     const actorA = await makeActor(container, pg, 'personA')
     const actorB = await makeActor(container, pg, 'personB')
@@ -183,7 +184,7 @@ export default async function ({ container }: any) {
 
     // ── Helper: authenticate a Chrome instance and return the csrf token ────
     async function loginChrome(chrome: B19Chrome, actor: typeof actorA): Promise<string> {
-      await chrome.start(tls.certPath, 'B20 Launcher CA')
+      await chrome.start(tls!.certPath, 'B20 Launcher CA')
       await chrome.input('#login input[name=email]', actor.email)
       await chrome.input('#login input[name=password]', actor.password)
       await chrome.click('#login button')
@@ -731,9 +732,9 @@ export default async function ({ container }: any) {
   } finally {
     await chromeA?.close()
     await chromeB?.close()
-    await new Promise<void>(r => server.close(() => r()))
-    await app.close()
+    if (server) await new Promise<void>(r => server.close(() => r()))
+    await app?.close()
     await pg.end()
-    tls.cleanup()
+    tls?.cleanup()
   }
 }
