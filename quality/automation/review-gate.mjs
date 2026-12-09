@@ -25,13 +25,12 @@ const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict']
 export const CHALLENGE_VALUES = ['ACCEPTABLE', 'NON-BLOCKING-RECOMMENDATIONS', 'CONFIRMED-FINDINGS']
-// Transition boundary: the authoritative GitHub server timestamp of the initial
-// implementation Draft PR (its created_at), frozen into the literal below by a commit
-// pushed before independent review begins. Until that Draft PR exists the far-future
-// sentinel keeps every report in the historical (optional-field) regime. Reviews with
-// updated_at >= boundary (inclusive) must carry exactly one valid engineering_challenge
-// line; earlier historical v1 reports remain valid without it. Immutable once frozen.
-export const CHALLENGE_REQUIRED_FROM = '9999-12-31T23:59:59Z'
+// Transition boundary: the authoritative GitHub server timestamp of this mechanism's
+// initial implementation Draft PR (#735 created_at, frozen here before independent review
+// began). Reviews with updated_at >= boundary (inclusive) must carry exactly one valid
+// engineering_challenge line; earlier historical v1 reports remain valid without it.
+// Immutable once frozen; the sentinel used before the Draft PR existed must not reappear.
+export const CHALLENGE_REQUIRED_FROM = '2026-12-09T14:52:54Z'
 export function parseChallengeFrom(value) {
   const s = typeof value === 'string' ? value : ''
   const canonical = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(s)
