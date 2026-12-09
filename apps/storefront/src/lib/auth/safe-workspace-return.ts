@@ -35,7 +35,7 @@ export function safeWorkspaceReturnTo(raw: string | null): string {
       // accepted through the cases above and resolution in the console).
       const segment = path.startsWith("/organization/") ? path.slice("/organization/".length) : ""
       if (
-        (/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(segment) || /^daorg_[A-Za-z0-9_-]+$/.test(segment))
+        (/^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$/.test(segment) || /^daorg_[A-Za-z0-9_-]+$/.test(segment))
         && !ORGANIZATION_API_SEGMENTS.has(segment)
         && !segment.startsWith("store-")
       ) return path + suffix

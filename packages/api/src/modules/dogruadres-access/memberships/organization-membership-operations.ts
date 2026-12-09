@@ -321,18 +321,27 @@ export class OrganizationMembershipOperations {
     // backstop if a writer ever bypasses this lock.
     let slug = input.slug ?? organizationSlugBase(name)
     const slugManager = sharedContext.transactionManager as AdvisoryLockManager | undefined
-    if (slugManager && typeof slugManager.execute === "function") {
-      const slugBase = organizationSlugBase(name)
-      await slugManager.execute("SELECT pg_advisory_xact_lock(hashtext('da-organization-slug'), hashtext(?))", [slugBase])
-      const existing = await slugManager.execute("select slug from da_organization where slug=? or slug=? or slug like ?", [slugBase, slug, `${slugBase}-%`]) as Array<{ slug?: unknown }>
-      const taken = new Set(existing.map((row) => row.slug).filter((value): value is string => typeof value === "string"))
-      if (input.slug) {
-        if (taken.has(input.slug)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug is already in use")
-      } else {
-        slug = organizationSlugCandidate(slugBase, taken)
-      }
+    if (!slugManager || typeof slugManager.execute !== "function") throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug allocation requires an active database transaction")
+    const slugBase = organizationSlugBase(name)
+    // Lock on the slug actually being allocated so two provisions racing for
+    // the same custom slug serialize; derived allocations lock their base.
+    await slugManager.execute("SELECT pg_advisory_xact_lock(hashtext('da-organization-slug'), hashtext(?))", [slug])
+    const existing = await slugManager.execute("select slug from da_organization where slug=? or slug=? or slug like ?", [slugBase, slug, `${slugBase}-%`]) as Array<{ slug?: unknown }>
+    const taken = new Set(existing.map((row) => row.slug).filter((value): value is string => typeof value === "string"))
+    if (input.slug) {
+      if (taken.has(input.slug)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug is already in use")
+    } else {
+      slug = organizationSlugCandidate(slugBase, taken)
     }
-    const [organization] = await this.createOrganizations([{ name, slug, status: "active" }], sharedContext)
+    let organization
+    try {
+      [organization] = await this.createOrganizations([{ name, slug, status: "active" }], sharedContext)
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code
+      const message = error instanceof Error ? error.message : ""
+      if (code === "23505" || /duplicate key|da_organization.*slug/i.test(message)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug is already in use")
+      throw error
+    }
     const memberships = await this.createMemberships(
       owners.map((person) => ({
         organization_id: organization.id,

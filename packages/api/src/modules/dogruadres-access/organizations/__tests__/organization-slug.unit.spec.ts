@@ -11,6 +11,8 @@ describe("organization slug derivation", () => {
     ["Kadıköy Oto Servis A.Ş.", "kadikoy-oto-servis"],
     ["İSTANBUL Işık Ticaret Limited Şirketi", "istanbul-isik-ticaret"],
     ["Çınar & Özkan Kardeşler", "cinar-ozkan-kardesler"],
+    ["Store Lojistik Ltd.", "lojistik"],
+    ["Straße Transport GmbH", "strasse-transport"],
     ["AŞ", "sirket"],
     ["12345", "sirket"],
   ])("derives %j -> %s", (name, expected) => {
@@ -42,5 +44,6 @@ describe("organization slug derivation", () => {
     expect(organizationSlugCandidate("atlas", new Set(["atlas", "atlas-2"]))).toBe("atlas-3")
     expect(organizationSlugCandidate("atlas", new Set(["atlas-2"]))).toBe("atlas")
     expect(organizationSlugCandidate("platform", new Set())).toBe("platform-2")
+    expect(organizationSlugCandidate("store-lojistik", new Set())).toBe("lojistik")
   })
 })

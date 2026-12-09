@@ -97,8 +97,8 @@ export async function verifyB04Ui(p: {
     const network = async (path: string, status: number) => until(async () => responses.some(r => r.phase === phase && r.path === path && r.status === status), 20000, "UI network status")
     const scoped = async (org: typeof p.org1, role: string) => {
       await until(async () => {
-        const info = await evaluate(`(()=>{try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return {id:d.id,role:d.role,search:location.search,path:location.pathname}}catch{return null}})()`)
-        return !!(info && info.path.startsWith('/organization/') && info.id === org.id && info.role === role)
+        const info = await evaluate(`(()=>{try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return {id:d.id,slug:d.slug,role:d.role,search:location.search,path:location.pathname}}catch{return null}})()`)
+        return !!(info && info.path === '/organization/' + (info.slug || org.id) && info.id === org.id && info.role === role)
       }, 20000, "scoped role DOM and URL")
       await network(`/personal/organizations?scope=${org === p.org1 ? "Org1" : "Org2"}`, 200)
     }

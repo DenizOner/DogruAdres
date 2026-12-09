@@ -57,6 +57,10 @@ export function organizationSlugBase(name: string): string {
     break
   }
   let slug = words.join("-")
+  // Every "store-*" slug is reserved (storefront namespace), so a derived
+  // "store-..." base would never terminate in the candidate loop. Drop the
+  // leading token instead; collisions fall back to the numeric suffix.
+  if (slug.startsWith("store-")) slug = slug.slice("store-".length)
   if (slug.length > 48) {
     const cut = slug.slice(0, 48)
     const boundary = cut.lastIndexOf("-")
@@ -69,6 +73,7 @@ export function organizationSlugBase(name: string): string {
 /** First free candidate for `base`. A reserved base starts at "-2" so the
  * issued slug itself is never reserved. */
 export function organizationSlugCandidate(base: string, taken: ReadonlySet<string>): string {
+  if (base.startsWith("store-")) base = base.slice("store-".length) || "sirket"
   let n = isReservedOrganizationSlug(base) ? 2 : 1
   for (;;) {
     const candidate = n === 1 ? base : `${base}-${n}`

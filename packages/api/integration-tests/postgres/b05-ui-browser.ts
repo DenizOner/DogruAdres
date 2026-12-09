@@ -136,10 +136,10 @@ export async function verifyB05Ui(p: {
             const refHidden = !document.getElementById('memberships-refresh')?.getClientRects().length;
             const invHidden = !document.getElementById('invite-member')?.getClientRects().length;
             const auditHidden = !document.getElementById('audit-timeline-section')?.getClientRects().length;
-            return { path: location.pathname, id: d.id, role: d.role, concealed: noControls && refHidden && invHidden && auditHidden };
+            return { path: location.pathname, id: d.id, slug: d.slug, role: d.role, concealed: noControls && refHidden && invHidden && auditHidden };
           } catch { return null; }
         })()`)
-        return !!(state && state.path === '/organization' && state.id === org.id && state.role === role.toLowerCase() && state.concealed)
+        return !!(state && state.path === '/organization/' + (state.slug || org.id) && state.id === org.id && state.role === role.toLowerCase() && state.concealed)
       }, 20000, role + " scope DOM and concealed panels")
       const forbidden = await evaluate(`fetch('/organization/memberships?organization=' + ${JSON.stringify(org.id)}).then(r => r.status)`)
       assert.equal(forbidden, 403, role + " genuine HTTP403")
@@ -158,7 +158,7 @@ export async function verifyB05Ui(p: {
       phase = "member-denied"; await select(p.org2); await denied(p.org2, "Member")
       note("Org2 Member meaningful denial, no membership/Admin controls or stale Org1 rows")
       phase = "member-reload"; await send("Page.reload", { ignoreCache: true }); await denied(p.org2, "Member")
-      assert.equal(await evaluate(`location.pathname.startsWith('/organization/')`), true)
+      assert.equal(await evaluate(`(()=>{try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization/'+(d.slug||${JSON.stringify(p.org2.id)})&&d.id===${JSON.stringify(p.org2.id)}}catch{return false}})()`), true)
       note("Actual Member page reload retains correct Org2 scope and safe denial")
       const cookie = (await send("Network.getCookies", { urls: [p.origin] })).cookies.find((c: any) => c.name === "da_session")
       assert.ok(cookie?.value, "Browser session absent"); p.captureSession?.("da_session=" + cookie.value)

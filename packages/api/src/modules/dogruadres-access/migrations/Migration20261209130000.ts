@@ -19,7 +19,7 @@ export class Migration20261209130000 extends Migration {
         reserved text[] := array['personal','organization','organizations','platform','admin','api','app','www','destek','support','help','yardim','login','giris','register','kayit','davet','invitation','invitations','sifre','password','reset','lock-screen','yeni','new','seller','sellers','daorg','audit-timeline','buyer-context','buyer-permissions','catalog','contacts','inventory','launcher','memberships','notifications','order-groups','product-drafts','quotes','return-requests','stores','vehicles'];
       begin
         for rec in select id, name from da_organization where slug is null order by created_at, id loop
-          base := translate(lower(replace(replace(rec.name, 'İ', 'i'), 'I', 'ı')), 'şğıöçüâîû', 'sgiocuaiu');
+          base := translate(lower(replace(replace(replace(replace(rec.name, 'ẞ', 'ss'), 'ß', 'ss'), 'İ', 'i'), 'I', 'ı')), 'şğıöçüâîû', 'sgiocuaiu');
           base := regexp_replace(base, '[^a-z0-9]+', '-', 'g');
           base := trim(both '-' from base);
           loop
@@ -31,8 +31,15 @@ export class Migration20261209130000 extends Migration {
               exit;
             end if;
           end loop;
+          if base like 'store-%' then
+            base := substr(base, 7);
+          end if;
           if length(base) > 48 then
-            base := rtrim(left(base, 48), '-');
+            base := left(base, 48);
+            if position('-' in reverse(base)) > 1 and length(base) - position('-' in reverse(base)) >= 3 then
+              base := substr(base, 1, length(base) - position('-' in reverse(base)));
+            end if;
+            base := trim(both '-' from base);
           end if;
           if base is null or length(base) < 3 or base ~ '^[0-9]+$' then
             base := 'sirket';

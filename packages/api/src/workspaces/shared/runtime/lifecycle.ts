@@ -2,7 +2,7 @@
 export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerId=null;
   function currentReturnPath(){
     const p=location&&typeof location.pathname==='string'?location.pathname:'/personal';
-    const orgSlugPath=/^\\\/organization\\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p)||/^\\\/organization\\/daorg_[A-Za-z0-9_-]+$/.test(p);
+    const orgSlugPath=/^\\\/organization\\/[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$/.test(p)||/^\\\/organization\\/daorg_[A-Za-z0-9_-]+$/.test(p);
     if(!orgSlugPath&&!['/personal','/personal/','/organization','/organization/','/platform','/platform/'].includes(p))return '/personal';
     return p+(typeof location.search==='string'?location.search:'')+(typeof location.hash==='string'?location.hash:'');
   }
