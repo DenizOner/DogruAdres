@@ -423,7 +423,7 @@ describe("personal memberships route", () => {
       const h = createUiHarness(), old = await selection(h), latest = await selection(h, "daorg_other")
       latest.read.resolve({ memberships: [] }); await latest.done
       old.read.reject(Object.assign(new Error("private old error"), { httpStatus: 403 })); await old.done
-      expect(h.state.url).toBe("/organization?organization=daorg_other")
+      expect(h.state.url).toBe("/organization/daorg_other")
       expect(h.el("memberships-status").textContent).toBe("Gösterilecek üyelik bulunmuyor.")
       expect(h.el("memberships").children).toHaveLength(0)
     })

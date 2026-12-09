@@ -97,6 +97,10 @@ describe("personal ingress (unit contract only)",()=>{
       }
     }
     expect((await probe("/organization/stores","GET")).next).toHaveBeenCalledTimes(1)
+    expect((await probe("/organization/atlas-lojistik","GET")).next).toHaveBeenCalledTimes(1)
+    expect((await probe("/organization/daorg_test123","GET")).next).toHaveBeenCalledTimes(1)
+    expect((await probe("/organization/atlas-lojistik","POST")).res.status).toHaveBeenCalledWith(401)
+    expect((await probe("/organization/atlas-lojistik/extra","GET")).res.status).toHaveBeenCalledWith(401)
     expect((await probe("/organization/catalog","GET")).next).toHaveBeenCalledTimes(1)
     expect((await probe("/organization/catalog","POST")).res.status).toHaveBeenCalledWith(401)
     for(const [path,method] of [

@@ -78,7 +78,7 @@ describe("Audit timeline current authorization", () => {
     }
     await nativeOrganizationGet(req,response)
     expect(response.json).toHaveBeenCalledWith({
-      organization:{id:"org_a",name:undefined,status:"active"}
+      organization:{id:"org_a",slug:null,name:undefined,status:"active"}
     })
   })
 
