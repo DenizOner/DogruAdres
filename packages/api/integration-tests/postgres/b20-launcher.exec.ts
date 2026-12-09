@@ -234,7 +234,7 @@ export default async function ({ container }: any) {
           port: Number(surl.port),
           path: surl.pathname,
           method: 'POST',
-          ca: cert,
+          ca: tls!.cert,
           headers: {
             'content-type': 'application/json',
             'content-length': Buffer.byteLength(body),
@@ -732,7 +732,7 @@ export default async function ({ container }: any) {
   } finally {
     await chromeA?.close()
     await chromeB?.close()
-    if (server) await new Promise<void>(r => server.close(() => r()))
+    if (server) { const localServer = server; await new Promise<void>(r => localServer.close(() => r())) }
     await app?.close()
     await pg.end()
     tls?.cleanup()

@@ -881,6 +881,7 @@ jobs:
           sudo chown -R runner:docker /home/runner/.clamav-cache 2>/dev/null || true
       - name: B22 ClamAV acceptance probe (clean PNG, EICAR, isolated raster and PDF previews)
         if: github.event_name != 'workflow_dispatch'
+        timeout-minutes: 5
         shell: bash
         env:
           DOGRUADRES_CLAMD_SOCKET: ${{ env.DOGRUADRES_CLAMD_SOCKET }}
