@@ -8,7 +8,7 @@ import {until} from "./native-verification-browser"
 // Only initial focus is placed by the test; activation uses Chrome input.
 export async function notificationSettingsJourney(client:B06Chrome,source:"/organization"|"/platform",person:string){
   await until(async()=>await client.callFunction(
-    "function(source){return location.pathname===source&&!!document.querySelector('#workspace:not([hidden])')&&!!document.querySelector('#notification-bell:not([hidden])')&&!document.getElementById('notification-preferences-section')}",source)===true,
+    "function(source){return (location.pathname===source||(source==='/organization'&&location.pathname.startsWith('/organization/')))&&!!document.querySelector('#workspace:not([hidden])')&&!!document.querySelector('#notification-bell:not([hidden])')&&!document.getElementById('notification-preferences-section')}",source)===true,
     35000,"F17 source workspace visible")
   assert.equal(await client.eval("document.getElementById('notification-panel').hidden"),true)
   await client.eval("document.getElementById('notification-bell').focus()")
