@@ -56,7 +56,7 @@ describe("persistent identity/session boundaries (SQL mocks, not PostgreSQL evid
     // Keep the source mock's narrow implementation but allow typed SQL parameters
     // and heterogeneous result rows for this scoped read contract.
     const execute=jest.fn(async(sql:string,_parameters?:unknown[]):Promise<any[]> =>
-      sql.startsWith("select o.id,o.name,m.id as membership_id,m.role") ? rows : source.execute(sql))
+      sql.startsWith("select o.id,o.slug,o.name,m.id as membership_id,m.role") ? rows : source.execute(sql))
     return {execute,service:new IdentitySessions({execute})}
   }
   it.each(["owner","admin","member"])("B04: active %s reads only the requested Organization",async role=>{
@@ -65,27 +65,27 @@ describe("persistent identity/session boundaries (SQL mocks, not PostgreSQL evid
     await expect(service.organizations(opaque(),"daorg_allowed")).resolves.toEqual({
       person_id:"person",organizations:[row],
     })
-    const read=execute.mock.calls.find(([sql])=>sql.startsWith("select o.id,o.name,m.id as membership_id,m.role"))
+    const read=execute.mock.calls.find(([sql])=>sql.startsWith("select o.id,o.slug,o.name,m.id as membership_id,m.role"))
     expect(read).toBeDefined()
-    expect(read![1]).toEqual(["hash","person","daorg_allowed"])
+    expect(read![1]).toEqual(["hash","person","daorg_allowed","daorg_allowed"])
     for(const predicate of [
       "o.status='active'","o.deleted_at is null","m.status='active'",
       "m.deleted_at is null","p.disabled_at is null","p.deleted_at is null",
       "s.status='active'","e.epoch=s.epoch","b.revoked_at is null",
-      "a.deleted_at is null","and o.id=?",
+      "a.deleted_at is null","and (o.id=? or o.slug=?)",
     ])expect(read![0]).toContain(predicate)
   })
   it.each(["foreign","suspended","revoked membership","platform-only"])(
     "B04: %s has no Organization read scope without an active membership",async _case=>{
       const {execute,service}=organizationsWithRows([])
       await expect(service.organizations(opaque(),"daorg_denied")).resolves.toBeNull()
-      const read=execute.mock.calls.find(([sql])=>sql.startsWith("select o.id,o.name,m.id as membership_id,m.role"))
-      expect(read![1]).toEqual(["hash","person","daorg_denied"])
+      const read=execute.mock.calls.find(([sql])=>sql.startsWith("select o.id,o.slug,o.name,m.id as membership_id,m.role"))
+      expect(read![1]).toEqual(["hash","person","daorg_denied","daorg_denied"])
     })
   it("B04: unscoped chooser never invents an Organization for platform-only access",async()=>{
     const {execute,service}=organizationsWithRows([])
     await expect(service.organizations(opaque())).resolves.toEqual({person_id:"person",organizations:[]})
-    const read=execute.mock.calls.find(([sql])=>sql.startsWith("select o.id,o.name,m.id as membership_id,m.role"))
+    const read=execute.mock.calls.find(([sql])=>sql.startsWith("select o.id,o.slug,o.name,m.id as membership_id,m.role"))
     expect(read![1]).toEqual(["hash","person"])
     expect(read![0]).not.toContain("and o.id=?")
   })
@@ -93,7 +93,7 @@ describe("persistent identity/session boundaries (SQL mocks, not PostgreSQL evid
     const {service,execute}=organizationsWithRows([{id:'daorg_allowed',name:'Allowed',membership_id:'m',role:'member'}])
     await expect(service.organizations(opaque(),'daorg_allowed',false)).resolves.toMatchObject({person_id:'person'})
     expect(execute.mock.calls.some(([q])=>q.includes('last_activity_at=clock_timestamp'))).toBe(false)
-    expect(execute.mock.calls.find(([q])=>q.startsWith('select o.id'))![1]).toEqual(['hash','person','daorg_allowed'])
+    expect(execute.mock.calls.find(([q])=>q.startsWith('select o.id'))![1]).toEqual(['hash','person','daorg_allowed','daorg_allowed'])
   })
   it("B04: duplicate Organization scope is denied, not first-match selected",async()=>{
     const row={id:"daorg_allowed",name:"Allowed",membership_id:"damem_1",role:"owner"}
@@ -103,14 +103,14 @@ describe("persistent identity/session boundaries (SQL mocks, not PostgreSQL evid
   it("B04/B08: revoked session cannot even issue an Organization read",async()=>{
     const {execute,service}=organizationsWithRows([{id:"daorg_allowed",role:"owner"}],{status:"revoked"})
     await expect(service.organizations(opaque(),"daorg_allowed")).resolves.toBeNull()
-    expect(execute.mock.calls.some(([sql])=>sql.startsWith("select o.id,o.name,m.id as membership_id,m.role"))).toBe(false)
+    expect(execute.mock.calls.some(([sql])=>sql.startsWith("select o.id,o.slug,o.name,m.id as membership_id,m.role"))).toBe(false)
   })
   it("B08: another still-open browser session re-reads membership after revocation",async()=>{
     const source=setup()
     const organization={id:"daorg_allowed",name:"Allowed",membership_id:"damem_1",role:"member"}
     let membershipActive=true
     const execute=jest.fn(async(sql:string,_parameters?:unknown[]):Promise<any[]> =>
-      sql.startsWith("select o.id,o.name,m.id as membership_id,m.role")
+      sql.startsWith("select o.id,o.slug,o.name,m.id as membership_id,m.role")
         ? (membershipActive?[organization]:[]) : source.execute(sql))
     const sessions=new IdentitySessions({execute})
     const earlierBrowserToken=opaque(),otherBrowserToken=opaque()
@@ -122,10 +122,10 @@ describe("persistent identity/session boundaries (SQL mocks, not PostgreSQL evid
     // a syntactically valid session, but must gain no Organization grant.
     membershipActive=false
     await expect(sessions.organizations(otherBrowserToken,"daorg_allowed")).resolves.toBeNull()
-    const reads=execute.mock.calls.filter(([sql])=>sql.startsWith("select o.id,o.name,m.id as membership_id,m.role"))
+    const reads=execute.mock.calls.filter(([sql])=>sql.startsWith("select o.id,o.slug,o.name,m.id as membership_id,m.role"))
     expect(reads).toHaveLength(2)
-    expect(reads[0][1]).toEqual(["hash","person","daorg_allowed"])
-    expect(reads[1][1]).toEqual(["hash","person","daorg_allowed"])
+    expect(reads[0][1]).toEqual(["hash","person","daorg_allowed","daorg_allowed"])
+    expect(reads[1][1]).toEqual(["hash","person","daorg_allowed","daorg_allowed"])
     expect(reads[1][0]).toContain("m.status='active'")
   })
   it("rechecks retirement after waiting for the session lock",async()=>{

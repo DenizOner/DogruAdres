@@ -8,5 +8,5 @@ export const GET = async (req: AuthenticatedMedusaRequest, res: MedusaResponse) 
   if (!organization || organization.status !== "active") {
     throw new MedusaError(MedusaError.Types.NOT_FOUND, "Organization not found")
   }
-  res.json({ organization: { id: organization.id, name: organization.name, status: organization.status } })
+  res.json({ organization: { id: organization.id, slug: organization.slug ?? null, name: organization.name, status: organization.status } })
 }
