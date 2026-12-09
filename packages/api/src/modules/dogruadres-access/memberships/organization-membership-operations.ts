@@ -327,7 +327,7 @@ export class OrganizationMembershipOperations {
     // different bases can overlap (e.g. "Atlas" -> atlas-2 while "Atlas 2"
     // also derives atlas-2), so per-base locks would race to the unique
     // index. Provisioning is rare, so global serialization is cheap.
-    await slugManager.execute("SELECT pg_advisory_xact_lock(hashtext('da-organization-slug'), 0)")
+    await slugManager.execute("SELECT pg_advisory_xact_lock(hashtext('da-organization-slug'), 0)", [])
     const existing = await slugManager.execute("select slug from da_organization where slug=? or slug=? or slug like ?", [slugBase, slug, `${slugBase}-%`]) as Array<{ slug?: unknown }>
     const taken = new Set(existing.map((row) => row.slug).filter((value): value is string => typeof value === "string"))
     if (input.slug) {
