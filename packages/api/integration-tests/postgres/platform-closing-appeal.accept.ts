@@ -173,7 +173,7 @@ async function verifyCrossSessionClosingReason(input:{
       "mailReason:document.getElementById('platform-closing-email-link-status')?.textContent??'',"+
       "mailHidden:document.getElementById('platform-closing-email-link-panel')?.hidden??true,"+
       "bodyHasReason:document.body.textContent.includes("+JSON.stringify(reason)+")})")
-    const organization=await browser.eval("location.pathname==='/organization'")
+    const organization=await browser.eval("location.pathname.startsWith('/organization')")
     assert.deepEqual(state,{ownerPresent:organization,ownerReason:"",ownerHidden:true,
       mailPresent:!organization,mailReason:"",mailHidden:true,bodyHasReason:false},
       "No old private reason may survive in the page, even in hidden DOM")

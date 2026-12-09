@@ -352,12 +352,12 @@ export class B06Chrome {
     this.activeDeadline=selectDl
     try {
       await until(async()=>{try{return await this.callFunction(
-        "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+        "function(expectedRole,expectedName){if(!location.pathname.startsWith('/organization')||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
         role,name)===true}catch(error){const msg=String((error as any)?.message??error);if(error instanceof TestTimeoutError||error instanceof TransientTestError||msg.startsWith('CDP timeout ')||msg.includes('Execution context was destroyed')||msg.includes('Cannot find context'))return false;throw error}},35000,'B06 selected organization document')
     } catch (error) {
       try {
         const docState=await this.callFunctionWithTimeout(1000,
-          "function(expectedRole,expectedName){const w=document.getElementById('workspace');let detailParsed=false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');detailParsed=d.role===expectedRole&&d.name===expectedName}catch{};return {documentVisible:document.visibilityState==='visible',workspaceVisible:!!w?.getClientRects().length,pathnameMatched:location.pathname==='/organization',detailParsed}}",
+          "function(expectedRole,expectedName){const w=document.getElementById('workspace');let detailParsed=false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');detailParsed=d.role===expectedRole&&d.name===expectedName}catch{};return {documentVisible:document.visibilityState==='visible',workspaceVisible:!!w?.getClientRects().length,pathnameMatched:location.pathname.startsWith('/organization'),detailParsed}}",
           [role,name])
         console.error(formatSanitizedDiagnostic('B06 selected-org diagnostic',{
           ...docState,

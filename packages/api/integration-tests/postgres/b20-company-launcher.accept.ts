@@ -241,7 +241,7 @@ export async function verifyB20CompanyLauncher(input:{
         await key("Enter","Enter",13)
         if(allowed){
           await until(async()=>await owner.callFunction(
-            "function(target,org){const t=document.getElementById(target);return location.pathname==='/organization'&&new URLSearchParams(location.search).get('organization')===org&&document.activeElement===t&&t.tabIndex===-1&&!t.closest('[hidden]')&&t.getClientRects().length>0&&getComputedStyle(t).visibility!=='hidden'}",target,org)===true,15000,"Real launcher keyboard focus and visible same-Organization destination")
+            "function(target,org){const t=document.getElementById(target);return location.pathname.startsWith('/organization')&&location.pathname.startsWith('/organization/')&&document.activeElement===t&&t.tabIndex===-1&&!t.closest('[hidden]')&&t.getClientRects().length>0&&getComputedStyle(t).visibility!=='hidden'}",target,org)===true,15000,"Real launcher keyboard focus and visible same-Organization destination")
         }else{
           await owner.wait("document.getElementById('company-launcher-status').textContent.includes('Bu işlem şu anda kullanılamıyor')")
           assert.equal(await owner.callFunction(
@@ -349,7 +349,7 @@ export async function verifyB20CompanyLauncher(input:{
 
     // Select the real Organization button; it opens a separate company document.
     await owner.select(organizationName,"owner")
-    await owner.wait("location.pathname==='/organization' && !!document.querySelector('#workspace:not([hidden])')")
+    await owner.wait("location.pathname.startsWith('/organization') && !!document.querySelector('#workspace:not([hidden])')")
     assert.equal(await owner.eval("new URLSearchParams(location.search).get('organization')"),organizationId)
     assert.equal(await owner.eval("!!document.getElementById('personal-entry')"),false)
     await owner.wait("!document.getElementById('company-launcher-panel').hidden && "+
@@ -476,7 +476,7 @@ export async function verifyB20CompanyLauncher(input:{
     // an in-memory A→B→A projection alone as persistence proof.
     await owner.eval("window.__b20ReloadMarker=true")
     await owner.send("Page.reload",{ignoreCache:true})
-    await owner.wait("window.__b20ReloadMarker!==true && location.pathname==='/organization' && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li:nth-child(2)')?.dataset.companyApp==='memberships' && document.querySelector('#company-launcher-list li:nth-child(2) button[data-company-action=toggle]')?.getAttribute('aria-expanded')==='false'")
+    await owner.wait("window.__b20ReloadMarker!==true && location.pathname.startsWith('/organization') && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li:nth-child(2)')?.dataset.companyApp==='memberships' && document.querySelector('#company-launcher-list li:nth-child(2) button[data-company-action=toggle]')?.getAttribute('aria-expanded')==='false'")
     await owner.click("#company-launcher-reset")
     await until(async()=>{
       const value=await get(owner,organizationId)

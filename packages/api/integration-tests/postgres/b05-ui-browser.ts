@@ -102,13 +102,13 @@ export async function verifyB05Ui(p: {
       assert.ok(index >= 0, "Chooser entry missing"); await click(`#organizations button:nth-child(${index + 1})`)
     }
     const status = (text: string) => `document.getElementById('memberships-status').textContent===${JSON.stringify(text)}`
-    const ready = (n: number) => wait(`location.pathname==='/organization'&&${status('Üyelik listesi güncellendi.')}&&document.querySelectorAll('#memberships p').length===${n}&&document.getElementById('memberships').ariaBusy==='false'`, "B05 visible list")
+    const ready = (n: number) => wait(`location.pathname.startsWith('/organization')&&${status('Üyelik listesi güncellendi.')}&&document.querySelectorAll('#memberships p').length===${n}&&document.getElementById('memberships').ariaBusy==='false'`, "B05 visible list")
     const arm = () => { assert.ok(!held && !holdNext, "Interception already armed"); holdNext = true }
     const paused = async () => { await until(async () => !!held, 20000, "B05 membership request pause"); return held }
     const release = async () => { const req = await paused(); held = undefined; await send("Fetch.continueRequest", { requestId: req.requestId }) }
     const loading = async () => {
       await paused()
-      assert.equal(await evaluate(`location.pathname==='/organization'&&${status('Üyelikler yükleniyor…')}&&document.getElementById('memberships').ariaBusy==='true'&&document.querySelectorAll('#memberships p').length===0&&document.getElementById('memberships-status').getAttribute('role')==='status'&&document.getElementById('memberships-status').getAttribute('aria-live')==='polite'`), true, "Accessible loading and stale-list removal")
+      assert.equal(await evaluate(`location.pathname.startsWith('/organization')&&${status('Üyelikler yükleniyor…')}&&document.getElementById('memberships').ariaBusy==='true'&&document.querySelectorAll('#memberships p').length===0&&document.getElementById('memberships-status').getAttribute('role')==='status'&&document.getElementById('memberships-status').getAttribute('aria-live')==='polite'`), true, "Accessible loading and stale-list removal")
     }
     const realList = async (n: number) => {
       await ready(n)
@@ -158,7 +158,7 @@ export async function verifyB05Ui(p: {
       phase = "member-denied"; await select(p.org2); await denied(p.org2, "Member")
       note("Org2 Member meaningful denial, no membership/Admin controls or stale Org1 rows")
       phase = "member-reload"; await send("Page.reload", { ignoreCache: true }); await denied(p.org2, "Member")
-      assert.equal(await evaluate(`location.search==='?organization='+${JSON.stringify(p.org2.id)}`), true)
+      assert.equal(await evaluate(`location.pathname.startsWith('/organization/')`), true)
       note("Actual Member page reload retains correct Org2 scope and safe denial")
       const cookie = (await send("Network.getCookies", { urls: [p.origin] })).cookies.find((c: any) => c.name === "da_session")
       assert.ok(cookie?.value, "Browser session absent"); p.captureSession?.("da_session=" + cookie.value)

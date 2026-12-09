@@ -2,7 +2,8 @@
 export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerId=null;
   function currentReturnPath(){
     const p=location&&typeof location.pathname==='string'?location.pathname:'/personal';
-    if(!['/personal','/personal/','/organization','/organization/','/platform','/platform/'].includes(p))return '/personal';
+    const orgSlugPath=/^\\\/organization\\/[a-z0-9]+(?:-[a-z0-9]+)*$/.test(p)||/^\\\/organization\\/daorg_[A-Za-z0-9_-]+$/.test(p);
+    if(!orgSlugPath&&!['/personal','/personal/','/organization','/organization/','/platform','/platform/'].includes(p))return '/personal';
     return p+(typeof location.search==='string'?location.search:'')+(typeof location.hash==='string'?location.hash:'');
   }
   function clearIdleTimer(){
@@ -127,7 +128,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       el('organizations').replaceChildren();
       for(const o of data.organizations){
         const b=document.createElement('button');b.type='button';b.textContent=o.name+' — '+o.role;
-        b.onclick=()=>{if(isOrgRoute&&typeof selectOrg==='function')void selectOrg(o.id);else location.assign('/organization?organization='+encodeURIComponent(o.id));};
+        b.onclick=()=>{if(isOrgRoute&&typeof selectOrg==='function')void selectOrg(o.id);else location.assign('/organization/'+encodeURIComponent(o.slug||o.id));};
         el('organizations').append(b);
       }
     }
@@ -154,7 +155,8 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       if(inviteToken){setHidden('invitation-section',false);setHidden('invitation-card',false);setHidden('invitation-mismatch-banner',true);setText('invitation-result','');}
       else{setHidden('invitation-section',true);}
     }else if(isOrgRoute){
-      const selected=new URLSearchParams(location.search).get('organization');
+      const pathSegment=location.pathname.split('/').filter(Boolean)[1];
+      const selected=new URLSearchParams(location.search).get('organization')||pathSegment;
       if(selected&&typeof selectOrg==='function')await selectOrg(selected);
     }else if(isPlatRoute){
       if(typeof refreshMfa==='function')await refreshMfa();

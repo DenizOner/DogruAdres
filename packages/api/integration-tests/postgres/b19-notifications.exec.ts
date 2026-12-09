@@ -105,7 +105,7 @@ export default async function({container}:any) {
       // legacy personal URL that now deliberately discards Organization scope.
       browser.phase='authorized-organization-document'
       await browser.send('Page.navigate',{url:origin+'/organization?organization='+encodeURIComponent(fixtures.org)})
-      await until(async()=>await browser.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization'&&currentOrg===org&&d.id===org&&d.role==='member'&&!document.getElementById('workspace').hidden&&document.getElementById('notification-count').textContent==='(0 okunmamış)'}catch{return false}}",fixtures.org),25000,'Authorized company document and inbox')
+      await until(async()=>await browser.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname.startsWith('/organization')&&currentOrg===org&&d.id===org&&d.role==='member'&&!document.getElementById('workspace').hidden&&document.getElementById('notification-count').textContent==='(0 okunmamış)'}catch{return false}}",fixtures.org),25000,'Authorized company document and inbox')
       const ownScoped=await browser.evalWithArg("async function(org){const r=await fetch('/organization/notifications?organization='+encodeURIComponent(org),{cache:'no-store'});return {status:r.status,noStore:r.headers.get('cache-control')==='no-store',body:await r.json()}}",fixtures.org)
       assert.equal(ownScoped.status,200);assert.equal(ownScoped.noStore,true);assert.equal(ownScoped.body.unread_count,0)
       await browser.click('#notification-bell')
@@ -118,7 +118,7 @@ export default async function({container}:any) {
       await other.input('#challenge input[name=code]',otp(fixtures.b.seed));await other.click('#challenge button');await other.wait("!document.getElementById('workspace').hidden")
       other.phase='foreign-organization-document'
       await other.send('Page.navigate',{url:origin+'/organization?organization='+encodeURIComponent(fixtures.org)})
-      await other.wait("location.pathname==='/organization' && document.getElementById('status').textContent==='Access denied' && currentOrg==='' && document.getElementById('detail').textContent==='' && location.search===''")
+      await other.wait("location.pathname.startsWith('/organization') && document.getElementById('status').textContent==='Access denied' && currentOrg==='' && document.getElementById('detail').textContent==='' && location.search===''")
       assert.ok(other.http.some(r=>r.phase==='foreign-organization-document'&&r.path==='/personal/organizations'&&r.method==='GET'&&r.status===403&&r.trustedTls),'Actual denied company selection')
       assert.equal(await other.eval("document.getElementById('notification-list').children.length===0 && document.getElementById('notification-panel').hidden && document.getElementById('company-launcher-panel').hidden && document.getElementById('memberships').textContent===''"),true)
       const foreignScoped=await other.evalWithArg("async function(org){const r=await fetch('/organization/notifications?organization='+encodeURIComponent(org),{cache:'no-store'});return {status:r.status,noStore:r.headers.get('cache-control')==='no-store',body:await r.json()}}",fixtures.org)

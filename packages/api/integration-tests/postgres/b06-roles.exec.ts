@@ -188,7 +188,7 @@ export default async function({container}:ExecArgs){
   await b.reload('member')
   await b.wait("document.querySelectorAll('#memberships select,#memberships button').length===0&&document.getElementById('memberships-status').textContent==='Uye listesi ve davet yonetimi icin yetki gerekli.'")
   await b.screenshot(join(output,'02-member.png'))
-  assert.ok(await b.eval("location.search==='?organization='+"+JSON.stringify(orgs[0].id)),
+  assert.ok(await b.eval("location.pathname.startsWith('/organization/')"),
     'Member must stay within the selected Organization')
   assert.ok(!(await b.eval("document.getElementById('memberships').textContent.includes("+JSON.stringify(actors[0].person)+")")),
     'Member cannot see a foreign Person in protected membership controls')

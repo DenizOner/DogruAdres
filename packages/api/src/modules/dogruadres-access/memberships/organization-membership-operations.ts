@@ -7,6 +7,7 @@ import { organizationActionAllowed } from "../authorization/role-action-policy"
 import { verifiedStoreDraftGrant } from "../commerce/stores/applications/store-application-draft"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "../service"
 import { OrganizationInvitationOperations } from "../invitations/organization-invitation-operations"
+import { isValidOrganizationSlug, organizationSlugBase, organizationSlugCandidate } from "../organizations/organization-slug"
 
 const activeStatus = "active"
 const supportedActorTypes = new Set(["user", "member", "customer"])
@@ -314,7 +315,24 @@ export class OrganizationMembershipOperations {
     const uniqueOwnerIds = new Set(owners.map((person) => person.id))
     if (uniqueOwnerIds.size !== owners.length) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Initial Owners must be distinct canonical Persons")
 
-    const [organization] = await this.createOrganizations([{ name, status: "active" }], sharedContext)
+    if (input.slug !== undefined && !isValidOrganizationSlug(input.slug)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid Organization slug")
+    // The slug is permanent and unique. Serialize allocations for the same
+    // derived base inside this transaction; the unique index remains the
+    // backstop if a writer ever bypasses this lock.
+    let slug = input.slug ?? organizationSlugBase(name)
+    const slugManager = sharedContext.transactionManager as AdvisoryLockManager | undefined
+    if (slugManager && typeof slugManager.execute === "function") {
+      const slugBase = organizationSlugBase(name)
+      await slugManager.execute("SELECT pg_advisory_xact_lock(hashtext('da-organization-slug'), hashtext(?))", [slugBase])
+      const existing = await slugManager.execute("select slug from da_organization where slug=? or slug=? or slug like ?", [slugBase, slug, `${slugBase}-%`]) as Array<{ slug?: unknown }>
+      const taken = new Set(existing.map((row) => row.slug).filter((value): value is string => typeof value === "string"))
+      if (input.slug) {
+        if (taken.has(input.slug)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug is already in use")
+      } else {
+        slug = organizationSlugCandidate(slugBase, taken)
+      }
+    }
+    const [organization] = await this.createOrganizations([{ name, slug, status: "active" }], sharedContext)
     const memberships = await this.createMemberships(
       owners.map((person) => ({
         organization_id: organization.id,
@@ -336,7 +354,7 @@ export class OrganizationMembershipOperations {
         module: DOGRUADRES_AUDIT_MODULE,
         resource: "organization",
         target_id: organization.id,
-        new_values: { name: organization.name, initial_owner_count: memberships.length, ...(input.staff_grant_id?{staff_grant_id:input.staff_grant_id,staff_task:(input.staff_task??"organization.provision"),staff_resource:"platform"}:{}) },
+        new_values: { name: organization.name, slug: organization.slug ?? slug, initial_owner_count: memberships.length, ...(input.staff_grant_id?{staff_grant_id:input.staff_grant_id,staff_task:(input.staff_task??"organization.provision"),staff_resource:"platform"}:{}) },
         occurred_at: new Date(),
       },
       ...memberships.map((membership: any, index: number) => ({

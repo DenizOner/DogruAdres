@@ -57,6 +57,9 @@ export type ActorReference = Readonly<{ actor_type: string; actor_id: string }>
 
 export type ProvisionOrganizationInput = Readonly<{
   name: string
+  // Optional requested permanent URL short name; when omitted it is derived
+  // from the name and de-duplicated automatically.
+  slug?: string
   provisioned_by: ActorReference
   initial_owners: ActorReference[]
   staff_grant_id?: string

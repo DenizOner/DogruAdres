@@ -98,7 +98,7 @@ export async function verifyB04Ui(p: {
     const scoped = async (org: typeof p.org1, role: string) => {
       await until(async () => {
         const info = await evaluate(`(()=>{try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return {id:d.id,role:d.role,search:location.search,path:location.pathname}}catch{return null}})()`)
-        return !!(info && info.path === '/organization' && info.id === org.id && info.role === role && info.search === '?organization=' + org.id)
+        return !!(info && info.path.startsWith('/organization/') && info.id === org.id && info.role === role)
       }, 20000, "scoped role DOM and URL")
       await network(`/personal/organizations?scope=${org === p.org1 ? "Org1" : "Org2"}`, 200)
     }
@@ -157,7 +157,7 @@ export async function verifyB04Ui(p: {
     await p.revoke()
     await send("Page.reload", { ignoreCache: true })
     await network("/personal/organizations?scope=Org1", 403)
-    await wait(`location.pathname==='/organization'&&document.getElementById('detail').textContent===''&&document.getElementById('memberships').textContent===''&&!(${visible('invite-member')})&&!(${visible('audit-timeline-section')})&&location.search===''`, "revoked scope private DOM removal")
+    await wait(`location.pathname.startsWith('/organization')&&document.getElementById('detail').textContent===''&&document.getElementById('memberships').textContent===''&&!(${visible('invite-member')})&&!(${visible('audit-timeline-section')})&&location.search===''`, "revoked scope private DOM removal")
     observation("Revoked Org1 reload returned 403 and removed previously displayed private detail/membership/management DOM")
     phase = "unaffected-member"
     await wait(`document.querySelectorAll('#organizations button').length===1&&document.querySelector('#organizations button').textContent===${JSON.stringify(p.org2.name + " — member")}`, "chooser hides revoked Org1")
@@ -167,7 +167,7 @@ export async function verifyB04Ui(p: {
     await p.suspend()
     await send("Page.reload", { ignoreCache: true })
     await network("/personal/organizations?scope=Org2", 403)
-    await wait(`location.pathname==='/organization'&&${visible('workspace')}&&document.querySelectorAll('#organizations button').length===0&&document.getElementById('detail').textContent===''&&document.getElementById('memberships').textContent===''&&!(${visible('invite-member')})&&!(${visible('audit-timeline-section')})&&location.search===''`, "suspended private DOM removal and empty chooser")
+    await wait(`location.pathname.startsWith('/organization')&&${visible('workspace')}&&document.querySelectorAll('#organizations button').length===0&&document.getElementById('detail').textContent===''&&document.getElementById('memberships').textContent===''&&!(${visible('invite-member')})&&!(${visible('audit-timeline-section')})&&location.search===''`, "suspended private DOM removal and empty chooser")
     observation("Suspended Org2 reload returned 403; empty chooser and cleared private DOM")
     assert.deepEqual(posts, ["/personal/session"], "Exactly one browser mutation: credential login")
     p.report.http = responses
