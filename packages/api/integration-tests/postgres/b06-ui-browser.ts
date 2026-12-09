@@ -368,12 +368,12 @@ export class B06Chrome {
     // between coordinate measurement and mouseReleased, re-verify and click once more.
     try {
       await until(async()=>{try{return await this.callFunction(
-        "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+        "function(expectedRole,expectedName){if(!location.pathname.startsWith('/organization')||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
         role,name)===true}catch(error){const msg=String((error as any)?.message??error);if(error instanceof TestTimeoutError||error instanceof TransientTestError||msg.startsWith('CDP timeout ')||msg.includes('Execution context was destroyed')||msg.includes('Cannot find context'))return false;throw error}},6000,'B06 selected organization initial check')
     } catch (firstErr) {
       if(!(firstErr instanceof TestTimeoutError))throw firstErr
       const isSelected=()=>this.callFunction(
-        "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+        "function(expectedRole,expectedName){if(!location.pathname.startsWith('/organization')||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
         role,name)
       if(await isSelected()!==true){
         await this.openWorkspace('/personal')
