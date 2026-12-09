@@ -1,7 +1,7 @@
 # dependency-cruiser error-violation baseline (ratchet).
 # Generated 2026-12-09 with dependency-cruiser 17.3.10 glob cruise
 # (1160 modules cruised): 6 cross-domain + 1 modules-importing-api.
-# All 19 circular dependencies were resolved by PR #740 (D3): shared
+# All 19 circular dependencies were resolved by PR #741 (D3): shared
 # Foundation types moved below the service orchestrator and the
 # closing-email actor-candidate reader moved into its owning domain.
 # Remaining lines are resolved by sibling PRs #738 (D1) and #739 (D2).
