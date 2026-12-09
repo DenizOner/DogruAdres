@@ -33,6 +33,12 @@ export default class VehicleModuleService extends VehicleBaseService {
   // container (medusa-app-loader: asValue). The former setAuthorizationAdapter() pattern
   // stored request-scoped identity on a shared instance field — a concurrency hazard.
   // The adapter is now passed explicitly as a call parameter; no instance state is mutated.
+  private assertVehicleActor_(actor: VerifiedMutation, organizationId: string, operation?: string) {
+    if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
+      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role) ||
+      (operation === "delete" && actor.role === "member")) throw new Error("VEHICLE_ACCESS_DENIED")
+  }
+
   private async authorizeMutation_(operation: Operation, organizationId: string, adapter?: VehicleAuthorizationAdapter, context?: VehicleMutationContext): Promise<VerifiedMutation> {
     if (adapter) {
       return adapter(operation, organizationId, context)
@@ -64,9 +70,7 @@ export default class VehicleModuleService extends VehicleBaseService {
     // Final current-permission check AFTER lock/validation, BEFORE domain write.
     // ADR-0007 Policy A: adapter() is the L-point — called here, after FOR UPDATE, before write.
     const actor = await this.authorizeMutation_(operation, organizationId, adapter, sharedContext)
-    if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
-      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role) ||
-      (operation === "delete" && actor.role === "member")) throw new Error("VEHICLE_ACCESS_DENIED")
+    this.assertVehicleActor_(actor, organizationId, operation)
     let vehicle: any
     if (operation === "create") vehicle = await this.createVehicles({ ...values!, organization_id: organizationId }, sharedContext)
     else if (operation === "update") vehicle = await this.updateVehicles({ id: existing.id, ...values! }, sharedContext)
@@ -166,10 +170,7 @@ export default class VehicleModuleService extends VehicleBaseService {
     const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
     await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', [vehicleId, organizationId])
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
-    if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
-      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
-      throw new Error("VEHICLE_ACCESS_DENIED")
-    }
+    this.assertVehicleActor_(actor, organizationId, "update")
     const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
     if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
     const existing = await this.listVehicleContactLinksRaw_(
@@ -226,10 +227,7 @@ export default class VehicleModuleService extends VehicleBaseService {
     const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
     await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', [vehicleId, organizationId])
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
-    if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
-      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
-      throw new Error("VEHICLE_ACCESS_DENIED")
-    }
+    this.assertVehicleActor_(actor, organizationId, "update")
     const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { take: 2 }, sharedContext)
     if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
     const existing = await this.listVehicleContactLinksRaw_(
@@ -353,10 +351,7 @@ export default class VehicleModuleService extends VehicleBaseService {
     const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
     await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', [input.vehicleId, input.organizationId])
     const actor = await this.authorizeMutation_("update", input.organizationId, adapter, sharedContext)
-    if (actor.organizationId !== input.organizationId || !actor.personId || !actor.actorId ||
-      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
-      throw new Error("VEHICLE_ACCESS_DENIED")
-    }
+    this.assertVehicleActor_(actor, input.organizationId, "update")
     const vehicles = await this.listVehicles({ id: input.vehicleId, organization_id: input.organizationId }, { take: 2 }, sharedContext)
     if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
     await manager.execute(
@@ -425,10 +420,7 @@ export default class VehicleModuleService extends VehicleBaseService {
     const manager = sharedContext.transactionManager as { execute(sql: string, params?: unknown[]): Promise<unknown> }
     await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? FOR UPDATE', [vehicleId, organizationId])
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
-    if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
-      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
-      throw new Error("VEHICLE_ACCESS_DENIED")
-    }
+    this.assertVehicleActor_(actor, organizationId, "update")
     const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { withDeleted: true, take: 2 }, sharedContext)
     if (vehicles.length !== 1) throw new Error("VEHICLE_NOT_FOUND")
     const existing = await this.listVehicleOrderAssignments_(
