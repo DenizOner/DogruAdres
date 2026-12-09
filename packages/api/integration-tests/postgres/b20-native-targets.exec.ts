@@ -7,6 +7,7 @@ import {createServer,request} from 'node:https'
 import {Client} from '@medusajs/framework/pg'
 import {createPersonalHttpApp} from '../../src/scripts/personal-http-runtime'
 import {B19Chrome,otp,until} from './b19-browser'
+import {createTaskTlsFixture} from '../helpers/tls-fixture'
 
 export default async function({container}:any){
   const dir=process.env.B20_DIR!,pg=new Client({connectionString:process.env.DATABASE_URL});await pg.connect()
@@ -15,8 +16,8 @@ export default async function({container}:any){
   assert.match((await q('select version() v'))[0].v,/PostgreSQL 16\./)
   const dataDirectory=(await q('show data_directory'))[0].data_directory
   assert.equal(dataDirectory,'/var/lib/postgresql/data')
-  const tls='D:/DogruAdres/.worktrees/m0-vertical-evidence-20261020-a7f1/chrome-recovery-tls-20261021'
-  const cert=readFileSync(join(tls,'server.pem')),key=readFileSync(join(tls,'server-key.private.pem'))
+  const tls=createTaskTlsFixture({baseDir:dir,prefix:'b20-targets-tls-',commonName:'B20 Targets CA'})
+  const cert=tls.cert,key=tls.key
   const app=await createPersonalHttpApp(container),server=createServer({cert,key,minVersion:'TLSv1.2'},app.app)
   await new Promise<void>(r=>server.listen(0,'127.0.0.1',r))
   const origin='https://127.0.0.1:'+(server.address() as any).port;process.env.DOGRUADRES_PUBLIC_ORIGIN=origin
@@ -34,7 +35,7 @@ export default async function({container}:any){
     await q("update da_mfa_policy set platform_mode='required' where id='current'");await q("update da_session_policy set mfa_activated=true where id='current'")
     const [org]=await f.createOrganizations([{name:'B20 synthetic organization'}]);await f.createMemberships([{organization_id:org.id,person_id:p.id,role:'member'}])
     await until(async()=>Math.floor(Date.now()/30000)>enrollmentCounter,35000,'fresh native TOTP after enrollment')
-    await chrome.start();await chrome.input('#login input[name=email]',email);await chrome.input('#login input[name=password]',password)
+    await chrome.start(tls.certPath,'B20 Targets CA');await chrome.input('#login input[name=email]',email);await chrome.input('#login input[name=password]',password)
     await chrome.click('#login button');await chrome.wait("!document.getElementById('challenge').hidden")
     await chrome.input('#challenge input[name=code]',otp(setup.secret));await chrome.click('#challenge button');await chrome.wait("!document.getElementById('workspace').hidden")
     // Real Chrome fetches through the real native API middleware with its authenticated cookie.
@@ -48,5 +49,5 @@ export default async function({container}:any){
     const readback=await q("select s.person_id,s.status,b.actor_type from da_browser_session s join da_login_binding b on b.person_id=s.person_id where s.person_id=$1",[p.id]);assert.ok(readback.some(r=>r.status==='active'&&r.actor_type==='user'))
     await chrome.screenshot(join(dir,'native-targets-preflight.png'))
     writeFileSync(join(dir,'native-targets-result.json'),JSON.stringify({head:process.env.B20_HEAD,status:'ARCHITECTURE BLOCKED',nativeRuntime:true,postgres16:true,dataDirectory,chrome:true,origin,pid:process.pid,http,sessionReadback:readback,limitation:'Native API middleware probe, not full dashboard frontend acceptance. No two genuinely usable approved application targets were established; no entitlements invented. B20 interactions NOT TESTED.'},null,2),{flag:'wx'})
-  }finally{await chrome.close();await new Promise<void>(r=>server.close(()=>r()));await app.close();await pg.end()}
+  }finally{await chrome.close();await new Promise<void>(r=>server.close(()=>r()));await app.close();await pg.end();tls.cleanup()}
 }

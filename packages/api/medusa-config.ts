@@ -22,8 +22,11 @@ if(b22DisposablePgLock && b22DisposableRedisLock)
   throw new Error("REFUSED: two B22 CI Locking providers")
 if(b22DisposablePgLock || b22DisposableRedisLock){
   const db=new URL(process.env.DATABASE_URL??"postgres://invalid/invalid")
+  const isB22Event =
+    process.env.GITHUB_EVENT_NAME==="pull_request"||
+    (process.env.GITHUB_EVENT_NAME==="workflow_dispatch"&&process.env.B22_UI_DISPATCH_SCOPE==="b22-ui")
   if(process.env.CI!=="true"||process.env.GITHUB_ACTIONS!=="true"||
-      process.env.GITHUB_EVENT_NAME!=="pull_request"||
+      !isB22Event||
       process.env.PG_MFA_TEST_SCOPE!=="b22-ui"||
       process.env.PG_MFA_TEST_SENTINEL!=="mfa-pg16-disposable-ci-v1"||
       process.env.NODE_ENV!=="test"||

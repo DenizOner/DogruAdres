@@ -18,8 +18,7 @@ import { createServer } from 'node:https'
 import { Client } from '@medusajs/framework/pg'
 import { createPersonalHttpApp } from '../../src/scripts/personal-http-runtime'
 import { B19Chrome, otp, until } from './b19-browser'
-
-const TLS = 'D:/DogruAdres/.worktrees/m0-vertical-evidence-20261020-a7f1/chrome-recovery-tls-20261021'
+import { createTaskTlsFixture } from '../helpers/tls-fixture'
 
 /**
  * Provision a synthetic Person with MFA (TOTP required) + basic org membership.
@@ -152,8 +151,9 @@ export default async function ({ container }: any) {
   assert.match((await q('select version() v'))[0].v, /PostgreSQL 16\./)
 
   const app = await createPersonalHttpApp(container)
-  const cert = readFileSync(join(TLS, 'server.pem'))
-  const key = readFileSync(join(TLS, 'server-key.private.pem'))
+  const tls = createTaskTlsFixture({ baseDir: dir, prefix: 'b20-launcher-tls-', commonName: 'B20 Launcher CA' })
+  const cert = tls.cert
+  const key = tls.key
   const server = createServer({ cert, key, minVersion: 'TLSv1.2' }, app.app)
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
   const serverPort = String((server.address() as any).port)
@@ -183,7 +183,7 @@ export default async function ({ container }: any) {
 
     // ── Helper: authenticate a Chrome instance and return the csrf token ────
     async function loginChrome(chrome: B19Chrome, actor: typeof actorA): Promise<string> {
-      await chrome.start()
+      await chrome.start(tls.certPath, 'B20 Launcher CA')
       await chrome.input('#login input[name=email]', actor.email)
       await chrome.input('#login input[name=password]', actor.password)
       await chrome.click('#login button')
@@ -734,5 +734,6 @@ export default async function ({ container }: any) {
     await new Promise<void>(r => server.close(() => r()))
     await app.close()
     await pg.end()
+    tls.cleanup()
   }
 }

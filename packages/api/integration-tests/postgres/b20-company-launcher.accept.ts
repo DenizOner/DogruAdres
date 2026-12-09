@@ -34,7 +34,7 @@ export async function verifyB20CompanyLauncher(input:{
 }):Promise<void>{
   assert.equal(process.env.CI,"true","B20 requires existing task-owned CI runner")
   assert.equal(process.env.NODE_ENV,"test","B20 must never use production")
-  assert.equal(process.env.B22_UI_AUTO_SCOPE,"b22-ui","B20 requires isolated B22 browser scope")
+  assert.ok(process.env.B22_UI_AUTO_SCOPE==="b22-ui"||process.env.B22_UI_DISPATCH_SCOPE==="b22-ui","B20 requires isolated B22 browser scope")
   const {owner,other,q,ownerPersonId,otherPersonId,
     organizationId,organizationName,ownerEmail,ownerPassword}=input
   assert.notEqual(ownerPersonId,otherPersonId)

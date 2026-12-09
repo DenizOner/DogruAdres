@@ -109,8 +109,10 @@ import {
 export default async function({container}:any){
   const u=new URL(process.env.DATABASE_URL??"postgres://invalid/invalid")
   const preparing=process.env.B22_UI_PREPARE==="true"
+  const isB22Auto=process.env.GITHUB_EVENT_NAME==="pull_request"&&process.env.B22_UI_AUTO_SCOPE==="b22-ui"
+  const isB22Dispatch=process.env.GITHUB_EVENT_NAME==="workflow_dispatch"&&process.env.B22_UI_DISPATCH_SCOPE==="b22-ui"
   assert.ok(process.env.GITHUB_ACTIONS==="true"&&process.env.CI==="true"&&
-    process.env.GITHUB_EVENT_NAME==="pull_request"&&process.env.B22_UI_AUTO_SCOPE==="b22-ui"&&
+    (isB22Auto||isB22Dispatch)&&
     process.env.PG_MFA_TEST_SCOPE==="b22-ui"&&
     process.env.PG_MFA_TEST_SENTINEL==="mfa-pg16-disposable-ci-v1"&&
     process.env.PG_MFA_NATIVE_TEST_DATABASE===u.pathname.slice(1)&&
@@ -1112,7 +1114,8 @@ export default async function({container}:any){
     await notificationSettingsJourney(reviewer,"/platform",B.person)
     process.stdout.write("\nPASS B22 Chrome: Platform notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus\n")
     await reviewer.openWorkspace("/platform")
-    await reviewer.click("#platform-store-policy-open")
+    await reviewer.wait("document.readyState === 'complete' && document.getElementById('status').textContent === 'Oturum açık' && !!document.getElementById('platform-store-policy-open') && ![...document.querySelectorAll('[id$=\"-status\"]')].some(n => (n.textContent || '').toLowerCase().includes('yükleniyor'))")
+    await reviewer.clickPlatformControlWhenReady("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
     await reviewer.input("#platform-store-policy-form input[name=organization_id]",
       organizations[0].id)
@@ -1380,8 +1383,8 @@ export default async function({container}:any){
     if(!await reviewer.eval("location.pathname==='/platform' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel')?.hidden")){
       await reviewer.send("Page.bringToFront")
       await reviewer.wait("document.visibilityState==='visible'")
-      await reviewer.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
-      await reviewer.wait("location.pathname==='/platform' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
+      await reviewer.eval("window.__b22ReloadMarker=true;if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+      await reviewer.wait("window.__b22ReloadMarker!==true && location.pathname==='/platform' && document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && !document.getElementById('store-approval-panel').hidden")
     }
     await reviewer.click("#store-approval-refresh")
     await reviewer.wait("document.getElementById('store-approval-list').textContent.includes('inceleme bekletiliyor')")
@@ -1411,9 +1414,9 @@ export default async function({container}:any){
       await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.send("Page.reload",{ignoreCache:true})
-      await reviewer.wait("document.visibilityState==='visible' && !document.getElementById('workspace').hidden")
+      await reviewer.wait("document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && document.getElementById('status').textContent === 'Oturum açık' && ![...document.querySelectorAll('[id$=\"-status\"]')].some(n => (n.textContent || '').toLowerCase().includes('yükleniyor'))")
     }
-    await reviewer.click("#platform-store-policy-open")
+    await reviewer.clickPlatformControlWhenReady("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
     await reviewer.input("#platform-store-policy-form input[name=organization_id]",
       organizations[0].id)
@@ -2044,6 +2047,9 @@ export default async function({container}:any){
         updated_at=clock_timestamp() where id=$1 and role='member' and protected_owner=false`,
         [betaAdminMembership.id])
       await browser.send("Page.bringToFront")
+      await browser.eval("window.__b22ReloadMarker=true")
+      await browser.send("Page.reload",{ignoreCache:true})
+      await browser.wait("window.__b22ReloadMarker!==true && document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden")
       await browser.select(organizations[0].name,"owner")
     }
 
@@ -3975,7 +3981,9 @@ export default async function({container}:any){
       assert.deepEqual(deniedSuspendedSeller.body.stores,[],
         "Every Store of a suspended seller legal Organization must disappear")
       await reviewer.send("Page.bringToFront")
-      await reviewer.wait("document.visibilityState==='visible'")
+      await reviewer.eval("window.__b22ReloadMarker=true")
+      await reviewer.send("Page.reload",{ignoreCache:true})
+      await reviewer.wait("window.__b22ReloadMarker!==true && document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden")
       await reviewer.click("#buyer-catalog-refresh")
       await reviewer.wait("!document.getElementById('buyer-catalog-panel').hidden&&"+
         "document.getElementById('buyer-catalog-items').children.length===0")
@@ -4328,9 +4336,16 @@ export default async function({container}:any){
         cartId,nativeCustomer.id,[secondOwnerStoreId])
     })
 
+    // Sensitive pause/closing reads require recent strong auth
+    // (session-policy recent_auth_seconds=300). The long preceding stages
+    // can exhaust the browser-login window mid-stage (GET 403 while
+    // non-sensitive org reads stay 200), so align fixture timestamps
+    // before entry exactly like the stage-boundary refreshes below.
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     await verifyOwnerTemporaryPauseBrowser({browser,organizations,ownerStoreId,
       secondOwnerStoreId,nativeCustomer,customerCart,cartStoreIds,container,
       foundation,cartService,q,get,catalogUrl})
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     await verifyOwnerClosingBrowser({browser,reviewer,coOwnerPersonId:B.person,
       ownerPersonId:A.person,connectionString:u.toString(),
       organizations,ownerStoreId,secondOwnerStoreId,nativeCustomer,
@@ -4646,6 +4661,7 @@ export default async function({container}:any){
     assert.equal(betaGraph.length,1)
     assert.deepEqual(new Set(betaGraph[0].items.map((line:any)=>
       line.offer?.seller_id)),new Set([ownerStoreId,gammaSellerId]))
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     const betaClaim=await claimCart(organizations[1].id,betaTwoSellerCart.id)
     assert.equal(betaClaim.status,200)
     assert.equal(betaClaim.body.organization_id,organizations[1].id)
@@ -5147,6 +5163,7 @@ export default async function({container}:any){
     assert.equal(paidCartGraph.items.length,1)
     assert.equal(paidCartGraph.items[0].requires_shipping,false)
     assert.equal(paidCartGraph.items[0].offer?.seller_id,gammaSellerId)
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     const paidClaim=await claimCart(organizations[1].id,paidCart.id)
     assert.equal(paidClaim.status,200)
     assert.equal(paidClaim.body.checkout_ready,false,
@@ -5570,6 +5587,7 @@ export default async function({container}:any){
 
 
     // Redis Cart crash recovery extracted into helper to fix TS2563
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     await runB22NativeRedisCartCrashRecovery(
       container,u,
       cartService,nativeCustomer,organizations,
@@ -5880,7 +5898,7 @@ export default async function({container}:any){
     await reviewer.wait("document.visibilityState==='visible'")
     await reviewer.eval("window.__b22ReloadMarker=true")
     await reviewer.send("Page.reload",{ignoreCache:true})
-    await reviewer.wait("window.__b22ReloadMarker!==true && document.getElementById('workspace').hidden===false")
+    await reviewer.wait("window.__b22ReloadMarker!==true && document.getElementById('workspace').hidden===false && document.readyState==='complete' && document.getElementById('status').textContent === 'Oturum açık' && ![...document.querySelectorAll('[id$=\"-status\"]')].some(n => (n.textContent || '').toLowerCase().includes('yükleniyor'))")
     await reviewer.select(organizations[0].name,"member")
     await reviewer.wait("!document.getElementById('buyer-context-panel').hidden")
     assert.equal(await reviewer.eval(`document.getElementById('buyer-context-status').textContent.includes('Sepet ve ödeme henüz kullanıma açık değil')`),true)

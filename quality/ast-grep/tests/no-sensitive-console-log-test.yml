@@ -1,0 +1,7 @@
+id: no-sensitive-console-log
+valid:
+  - "console.log('User organization updated', orgId);"
+  - "console.error('Failed to process request', statusCode);"
+invalid:
+  - "console.log('Debug password:', password);"
+  - "console.error('Token failed:', accessToken);"

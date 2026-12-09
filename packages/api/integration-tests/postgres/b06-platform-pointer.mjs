@@ -43,8 +43,8 @@ export function platformPointerProbe(selector, origin, person, stage){
 export async function clickPlatformPointer({send,origin,person,selector,
   timeoutMs=35000,now=()=>performance.now(),pause=ms=>new Promise(r=>setTimeout(r,ms))}){
   assert.ok(typeof person==='string'&&person.length>0,'Verified B06 login Person required')
-  assert.ok(['#store-approval-refresh','#store-rename-review-refresh'].includes(selector),
-    'Known Platform refresh control required')
+  assert.ok(['#store-approval-refresh','#store-rename-review-refresh','#platform-store-policy-open'].includes(selector),
+    'Known Platform control required')
   origin=new URL(origin).origin
   const deadline=now()+timeoutMs
   const remaining=()=>Math.max(0,Math.floor(deadline-now()))

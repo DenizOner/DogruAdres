@@ -1,0 +1,19 @@
+{
+  "threshold": 15,
+  "reporters": ["console", "json"],
+  "output": "./jscpd-report",
+  "minLines": 12,
+  "minTokens": 80,
+  "ignore": [
+    "**/node_modules/**",
+    "**/.medusa/**",
+    "**/.next/**",
+    "**/dist/**",
+    "**/__tests__/**",
+    "**/*.spec.ts",
+    "**/*.test.ts",
+    "**/*.test.mjs",
+    "**/migrations/**"
+  ],
+  "format": ["typescript", "tsx", "javascript"]
+}

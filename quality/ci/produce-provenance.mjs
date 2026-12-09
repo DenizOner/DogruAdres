@@ -58,6 +58,11 @@ export const PRODUCER_DEFINITIONS = {
           "PASS B22 native HTTP negative:",
         ],
       },
+      {
+        id: "b19-notifications-pg16",
+        logFile: "b19-notifications.log",
+        markers: ["PASS B19 real Chrome/HTTPS/PG16:"],
+      },
     ],
   },
 }

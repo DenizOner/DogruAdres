@@ -993,9 +993,12 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
     // the product intentionally initializes hidden. Do not bypass the
     // session/privacy guard or directly alter DOM.hidden. A real Staff
     // user must reopen the policy panel with the existing native UI button.
+    await reviewer.eval("window.__b22ReloadMarker=true")
     await reviewer.send("Page.reload",{ignoreCache:true})
     await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible' && "+
+    await reviewer.wait("window.__b22ReloadMarker!==true && "+
+      "document.readyState==='complete' && "+
+      "document.visibilityState==='visible' && "+
       "!document.getElementById('workspace').hidden")
     if(await reviewer.eval("document.getElementById('platform-store-policy-panel').hidden")){
       await reviewer.click("#platform-store-policy-open")
