@@ -1,15 +1,10 @@
 import { isDeepStrictEqual } from "node:util"
 
-// Fixed source-only policy: five DELIVERY attempts including the initial claim.
-// A reconcile-only lease at attempt 5 never invokes another Index write.
-export const AUDIT_DELIVERY = Object.freeze({ maxAttempts: 5, leaseSeconds: 60, baseDelaySeconds: 30, maxDelaySeconds: 900 })
-export const DELIVERY_ERROR_CODES = ["SOURCE_INVALID", "ENVELOPE_INVALID", "INDEX_CONFLICT", "INDEX_UNAVAILABLE", "ATTEMPTS_EXHAUSTED", "RECONCILIATION_DEFERRED"] as const
-export type DeliveryErrorCode = typeof DELIVERY_ERROR_CODES[number]
-export type OutboxClaim = Readonly<{ id: string; leaseToken: string; attempt: number; reconcileOnly: boolean }>
-export const retryDelaySeconds = (attempt: number) => {
-  if (!Number.isInteger(attempt) || attempt < 1 || attempt > AUDIT_DELIVERY.maxAttempts) throw new Error("INVALID_DELIVERY_ATTEMPT")
-  return Math.min(AUDIT_DELIVERY.maxDelaySeconds, AUDIT_DELIVERY.baseDelaySeconds * 2 ** (attempt - 1))
-}
+// Foundation-specific canonical projection. The generic delivery contract
+// (AUDIT_DELIVERY, DELIVERY_ERROR_CODES, OutboxClaim, retryDelaySeconds)
+// lives in dogruadres-audit-index/delivery-policy (ADR-0006 shared index
+// infrastructure); this file keeps only the access-owned canonical-event
+// projection used by Foundation outbox delivery.
 export function canonicalEventForOutbox(outbox: Record<string, unknown>, event: Record<string, unknown> | null) {
   if (!event || outbox.source_module !== "dogruadres-access" || event.module !== "dogruadres-access" ||
       outbox.source_audit_event_id !== event.id || event.deleted_at != null || outbox.envelope_version !== 1) return null

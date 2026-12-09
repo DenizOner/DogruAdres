@@ -41,17 +41,19 @@ module.exports = {
       name: "no-cross-domain-module-direct-imports",
       // Promoted warn -> error 2026-12-09 (Codex P2, PR #730): warnings are
       // errors under repository policy, and the ratchet only gates errors.
-      // The 6 pre-existing violations are baselined in
-      // depcruiser-baseline.txt and tracked for burn-down in issue #734.
+      // The 6 pre-existing violations were resolved 2026-12-09 (#734 D2):
+      // delivery-policy generics moved to dogruadres-audit-index, the
+      // notification provider now uses a structural config-source type, and
+      // the single remaining exception below is deliberate and narrow.
       severity: "error",
-      comment: "ADR-0005/0006: Modules should coordinate via workflows/links, not direct cross-module internals (dogruadres-audit-index is shared audit sink).",
+      comment: "ADR-0005/0006: Modules should coordinate via workflows/links, not direct cross-module internals (dogruadres-audit-index is shared audit sink). Narrow exception: dogruadres-access/notifications/smtp/smtp-client.ts is Foundation-owned SSRF-guarded transport shared by the notification provider, jobs and API routes; duplicating it would diverge transport security controls.",
       from: {
         path: "^packages/api/src/modules/([^/]+)/",
         pathNot: "__tests__|\\.spec\\.|\\.test\\.",
       },
       to: {
         path: "^packages/api/src/modules/(?!$1/|dogruadres-audit-index/)",
-        pathNot: "__tests__|\\.spec\\.|\\.test\\.",
+        pathNot: "__tests__|\\.spec\\.|\\.test\\.|^packages/api/src/modules/dogruadres-access/notifications/smtp/smtp-client\\.ts$",
       },
     },
     {
