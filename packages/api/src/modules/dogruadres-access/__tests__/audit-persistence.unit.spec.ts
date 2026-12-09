@@ -66,12 +66,12 @@ describe("Foundation canonical audit and outbox persistence contract", () => {
     const exec = (f.context as any).transactionManager.execute as jest.Mock
     const original = exec.getMockImplementation()
     exec.mockImplementation(async (sql: string, params?: any[]) => {
-      if (sql.includes("from da_organization where slug=")) return [{ slug: "atlas" }]
+      if (sql.includes("from da_organization where slug=")) return [{ slug: "atlas-x" }]
       return original(sql, params)
     })
     try {
-      await f.service.provisionOrganization({ name: "Atlas", slug_preference: "atlas", provisioned_by: actor, initial_owners: [actor] }, f.context)
-      expect(f.organizations.mock.calls[0][0]).toEqual([{ name: "Atlas", slug: "atlas-2", status: "active" }])
+      await f.service.provisionOrganization({ name: "Atlas", slug_preference: "atlas-x", provisioned_by: actor, initial_owners: [actor] }, f.context)
+      expect(f.organizations.mock.calls[0][0]).toEqual([{ name: "Atlas", slug: "atlas-x-2", status: "active" }])
     } finally { exec.mockImplementation(original) }
   })
 

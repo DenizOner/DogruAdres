@@ -23,6 +23,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
       el('organization-application-submit').hidden=true;
       el('organization-document-section').hidden=true;
       el('organization-draft-form').reset();
+      {const slugInput=el('organization-draft-form').elements.requested_slug;if(slugInput)delete slugInput.dataset.touched;if(el('organization-slug-status'))el('organization-slug-status').textContent='';organizationSlugCheckSeq++;if(organizationSlugTimer)clearTimeout(organizationSlugTimer);}
       setOrgStep(1);
       await refreshOrganizationDrafts();
       if(mutation!==organizationDraftMutation||epoch!==viewEpoch)return;
@@ -292,6 +293,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
       el('organization-application-submit').hidden=true;
       el('organization-document-section').hidden=true;
       el('organization-draft-form').reset();
+      {const slugInput=el('organization-draft-form').elements.requested_slug;if(slugInput)delete slugInput.dataset.touched;if(el('organization-slug-status'))el('organization-slug-status').textContent='';organizationSlugCheckSeq++;if(organizationSlugTimer)clearTimeout(organizationSlugTimer);}
       setOrgStep(1);
       await refreshOrganizationDrafts();
       if(mutation!==organizationDraftMutation||epoch!==viewEpoch)return;
