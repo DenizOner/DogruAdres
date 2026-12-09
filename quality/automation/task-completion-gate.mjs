@@ -204,6 +204,8 @@ export function checkTask(scope, report, closure, options = {}) {
   const identity = x => x?.task === current.task && x.scopeVersion === current.scopeVersion && x.historyVersion === current.historyVersion && equal(x.target,current.target)
   need(report?.schema === FORMAT && text(report.reportId) && identity(report), 'Stale or wrong task audit')
   need(report.verdict === 'PASS' && Array.isArray(report.findings) && report.findings.length === 0, 'Unresolved GAP findings or non-PASS audit')
+  const rec = r => text(r?.decision) && text(r?.evidence) && text(r?.optionalBenefit) && text(r?.scenario) && text(r?.whyCurrentAcceptable) && text(r?.alternative) && Array.isArray(r?.tradeOffs) && r.tradeOffs.every(text) && (r.status === undefined || ['VERIFIED', 'UNVERIFIED'].includes(r.status))
+  need(report.engineeringRecommendations === undefined || (Array.isArray(report.engineeringRecommendations) && report.engineeringRecommendations.every(rec)), 'Invalid engineering recommendations')
   need(text(report.reviewer) && setEqual(report.writers,scope.writers) && !report.writers.includes(report.reviewer) &&
     report.independence === 'VERIFIED' && report.readOnly === true && text(report.provenance) &&
     ![report.reviewer,...report.writers,report.provenance].some(x => /\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\b/i.test(x)),
