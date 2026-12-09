@@ -1,0 +1,15 @@
+id: no-eval-or-new-function-tsx
+language: Tsx
+severity: error
+message: "Avoid eval() or new Function() in DoğruAdres TSX source; dynamic code execution is prohibited."
+files:
+  - packages/api/src/**/*.tsx
+  - apps/**/src/**/*.tsx
+ignores:
+  - "**/__tests__/**"
+  - "**/*.spec.tsx"
+  - "**/*.test.tsx"
+rule:
+  any:
+    - pattern: eval($$$)
+    - pattern: new Function($$$)

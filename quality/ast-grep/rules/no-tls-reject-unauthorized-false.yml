@@ -1,0 +1,15 @@
+id: no-tls-reject-unauthorized-false
+language: TypeScript
+severity: error
+message: "Do not disable TLS certificate verification (rejectUnauthorized: false) in production source."
+files:
+  - packages/api/src/**/*.ts
+  - apps/**/src/**/*.ts
+ignores:
+  - "**/__tests__/**"
+  - "**/*.spec.ts"
+  - "**/*.test.ts"
+  - "packages/api/src/scripts/**"
+rule:
+  kind: object
+  regex: "rejectUnauthorized\\s*:\\s*false"

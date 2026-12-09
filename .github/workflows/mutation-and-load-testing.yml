@@ -1,0 +1,163 @@
+name: Mutation & Load Testing
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'packages/api/src/modules/dogruadres-access/**'
+      - 'packages/api/src/modules/dogruadres-vehicle/**'
+      - 'quality/mutation/**'
+      - 'quality/performance/**'
+      - '.github/workflows/mutation-and-load-testing.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '47 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-load-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  stryker-mutation-testing:
+    name: Mutation testing — critical rules (StrykerJS)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+
+      - name: Install locked workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install ephemeral StrykerJS in runner temp
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/stryker"
+          npm --prefix "$RUNNER_TEMP/stryker" install --no-save --no-audit --no-fund \
+            @stryker-mutator/core@9.2.0 \
+            @stryker-mutator/jest-runner@9.2.0 \
+            typescript@5.9.3 \
+            jest@29.7.0
+          echo "$RUNNER_TEMP/stryker/node_modules/.bin" >> "$GITHUB_PATH"
+
+      - name: Run StrykerJS on critical domain modules
+        env:
+          STRYKER_REPORT_PATH: ${{ runner.temp }}/stryker-report.json
+          NODE_PATH: ${{ runner.temp }}/stryker/node_modules
+          NODE_OPTIONS: --experimental-vm-modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          stryker run quality/mutation/stryker.config.mjs
+          test -s "$STRYKER_REPORT_PATH"
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync(process.env.STRYKER_REPORT_PATH, "utf8"));
+            const counts = { killed: 0, survived: 0, noCoverage: 0, timeout: 0, runtimeError: 0, compileError: 0, ignored: 0 };
+            for (const file of Object.values(report.files || {})) {
+              for (const m of (file.mutants || [])) {
+                const s = m.status;
+                if (s === "Killed") counts.killed++;
+                else if (s === "Survived") counts.survived++;
+                else if (s === "NoCoverage") counts.noCoverage++;
+                else if (s === "Timeout") counts.timeout++;
+                else if (s === "RuntimeError") counts.runtimeError++;
+                else if (s === "CompileError") counts.compileError++;
+                else counts.ignored++;
+              }
+            }
+            console.log("Stryker mutant breakdown:", JSON.stringify(counts));
+            if (counts.killed + counts.survived + counts.noCoverage === 0) {
+              throw new Error("FAIL: Stryker produced zero testable mutants");
+            }
+          '
+
+  k6-load-smoke:
+    name: Ephemeral load & latency test (k6 OSS)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Install pinned k6 OSS with SHA256 verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-amd64.tar.gz" -o "$RUNNER_TEMP/k6.tar.gz"
+          echo "5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87  $RUNNER_TEMP/k6.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/k6.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/bin" "k6-v2.4.0-linux-amd64/k6"
+          chmod +x "$RUNNER_TEMP/bin/k6"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Run k6 OSS positive and negative probes against ephemeral loopback server
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat <<'JS' > "$RUNNER_TEMP/k6-target.mjs"
+          import http from "node:http";
+          const server = http.createServer((req, res) => {
+            if (req.url === "/slow") {
+              setTimeout(() => { res.writeHead(200); res.end("slow"); }, 60);
+              return;
+            }
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true }));
+          });
+          server.listen(19090, "127.0.0.1");
+          JS
+          node "$RUNNER_TEMP/k6-target.mjs" &
+          TARGET_PID=$!
+          trap 'kill "$TARGET_PID" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:19090/health > /dev/null; then break; fi
+            sleep 0.2
+          done
+
+          K6_BASE_URL="http://127.0.0.1:19090" K6_VUS=5 K6_DURATION=5s \
+            k6 run --summary-export="$RUNNER_TEMP/k6-summary.json" quality/performance/k6-smoke.js
+          test -s "$RUNNER_TEMP/k6-summary.json"
+
+          cat <<'JS' > "$RUNNER_TEMP/k6-neg.js"
+          import http from "k6/http";
+          export const options = { vus: 2, duration: "2s", thresholds: { http_req_duration: ["p(95)<10"] } };
+          export default function () { http.get("http://127.0.0.1:19090/slow"); }
+          JS
+          if k6 run "$RUNNER_TEMP/k6-neg.js" > /dev/null 2>&1; then
+            echo "FAIL: k6 accepted breached latency threshold"
+            exit 1
+          fi
+          echo "PASS: k6 positive and negative threshold probes verified"
