@@ -20,8 +20,8 @@ import {
   storeDraftPayload,
   type StoreDraftInput,
 } from "./store-application-draft"
-import type { FoundationAuditInput } from "../../../service"
-import { DOGRUADRES_AUDIT_MODULE } from "../../../service"
+import type { FoundationAuditInput } from "../../../foundation-types"
+import { DOGRUADRES_AUDIT_MODULE } from "../../../foundation-types"
 
 import { StoreDraftPermissionOperations } from "../../products/store-draft-permission-operations"
 

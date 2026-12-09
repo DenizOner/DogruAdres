@@ -22,7 +22,7 @@ import {
   DOGRUADRES_AUDIT_MODULE,
   type ActorReference,
   type FoundationAuditInput,
-} from "../service"
+} from "../foundation-types"
 
 export class IdentityCoreOperations {
   constructor(private svc: any) {}

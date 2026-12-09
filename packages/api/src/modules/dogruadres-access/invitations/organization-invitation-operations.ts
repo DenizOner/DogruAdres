@@ -14,7 +14,7 @@ import {
   DOGRUADRES_AUDIT_MODULE,
   type ActorReference,
   type FoundationAuditInput,
-} from "../service"
+} from "../foundation-types"
 
 type AdvisoryLockManager = Readonly<{ execute: (query: string, parameters: string[]) => Promise<unknown> }>
 

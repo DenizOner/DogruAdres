@@ -5,7 +5,7 @@ import { canManageMembership, isOwnerDemotionAllowed } from "../authorization/se
 import { IdentitySessions, securitySql, isCurrentProtectedOwner, IdentityAccessDenied, type SecuritySql } from "../sessions/identity-session"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
 import { verifiedStoreDraftGrant } from "../commerce/stores/applications/store-application-draft"
-import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "../service"
+import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "../foundation-types"
 import { OrganizationInvitationOperations } from "../invitations/organization-invitation-operations"
 
 const activeStatus = "active"
