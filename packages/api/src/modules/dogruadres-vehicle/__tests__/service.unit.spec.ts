@@ -11,14 +11,20 @@ function fixture() {
   const doubles = { listVehicles: jest.fn(async () => [existing]), createVehicles: jest.fn(async v => ({ id: "daveh_new", ...v })),
     updateVehicles: jest.fn(async v => ({ ...existing, ...v })), softDeleteVehicles: jest.fn(async () => undefined),
     createVehicleAuditEvents: jest.fn(async v => ({ id: "davaud_one", ...v })),
-    createVehicleAuditOutboxes: jest.fn(async v => ({ id: "davob_one", ...v })) }
+    createVehicleAuditOutboxes: jest.fn(async v => ({ id: "davob_one", ...v })),
+    createVehicleContactLinks: jest.fn(async v => ({ id: "davlink_one", ...v })),
+    updateVehicleContactLinks: jest.fn(async v => ({ id: "davlink_one", ...v })),
+    createVehicleOrderAssignments: jest.fn(async v => ({ id: "davassign_one", ...v })),
+    updateVehicleOrderAssignments: jest.fn(async v => ({ id: "davassign_one", ...v })),
+    listVehicleContactLinksBase: jest.fn(async () => []),
+    listVehicleOrderAssignmentsBase: jest.fn(async () => []) }
   for (const [k,v] of Object.entries(doubles)) Object.defineProperty(service, k, { value: v })
   // MedusaService's real injected repository. @InjectTransactionManager
   // routes through this.transaction(cb) whenever the caller context carries
   // no transactionManager; Object.create bypasses the constructor that
   // normally injects baseRepository_, so provide the faithful double:
   // the callback receives the fixture's transactionManager instance.
-  Object.defineProperty(service, "baseRepository_", { value: { transaction: async (cb: any) => cb(context.transactionManager) } })
+  Object.defineProperty(service, "baseRepository_", { configurable: true, writable: true, value: { transaction: async (cb: any) => cb(context.transactionManager) } })
   return { service, context, existing, actor, ...doubles }
 }
 describe("Closed Vehicle mutation foundation", () => {
@@ -106,5 +112,306 @@ describe("Closed Vehicle mutation foundation", () => {
 
     f.context.transactionManager.execute.mockResolvedValueOnce([{ id: "davob_1" }])
     expect(await f.service.quarantineVehicleAudit(claim, "INDEX_CONFLICT", f.context)).toBe(true)
+  })
+
+  // --- Real authorizeMutation_ seam (not doubled): adapter + mutationActor paths ---
+  it("authorizeMutation_ delegates to the supplied adapter with operation, organization and context", async () => {
+    const f = fixture()
+    const adapter = jest.fn(async () => f.actor)
+    await f.service.mutateVehicle_("create", "org_one", { plate: "34 XYZ" }, undefined, adapter, f.context)
+    expect(adapter).toHaveBeenCalledWith("create", "org_one", f.context)
+    expect(f.createVehicles).toHaveBeenCalledTimes(1)
+  })
+
+  it("authorizeMutation_ accepts a matching internal mutationActor and rejects org mismatch or missing context", async () => {
+    const f = fixture()
+    const withActor = { ...f.context, mutationActor: f.actor }
+    await f.service.mutateVehicle_("create", "org_one", { plate: "34 XYZ" }, undefined, undefined, withActor)
+    expect(f.createVehicles).toHaveBeenCalledTimes(1)
+    const f2 = fixture()
+    const wrongOrg = { ...f2.context, mutationActor: { ...f2.actor, organizationId: "org_other" } }
+    await expect(f2.service.mutateVehicle_("create", "org_one", { plate: "34 XYZ" }, undefined, undefined, wrongOrg)).rejects.toThrow("VEHICLE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    expect(f2.createVehicles).not.toHaveBeenCalled()
+    const f3 = fixture()
+    await expect(f3.service.authorizeMutation_("create", "org_one", undefined, undefined)).rejects.toThrow("VEHICLE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+  })
+
+  it("mutateVehicle_ requires a transactionManager from the repository transaction", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    Object.defineProperty(f.service, "baseRepository_", { configurable: true, writable: true, value: { transaction: async (cb: any) => cb(undefined) } })
+    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, undefined, {})).rejects.toThrow("VEHICLE_TRANSACTION_REQUIRED")
+    expect(f.createVehicles).not.toHaveBeenCalled()
+  })
+
+  it("mutateVehicle_ locks the vehicle row and reads it organization-scoped before update/delete", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    await f.service.mutateVehicle_("update", "org_one", { label: "changed" }, f.existing.id, undefined, f.context)
+    expect(f.context.transactionManager.execute).toHaveBeenCalledWith(
+      "SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [f.existing.id, "org_one"],
+    )
+    expect(f.listVehicles).toHaveBeenCalledWith({ id: f.existing.id, organization_id: "org_one" }, { take: 2 }, expect.objectContaining({ transactionManager: f.context.transactionManager }))
+    await expect(f.service.mutateVehicle_("update", "org_one", { label: "x" }, undefined, undefined, f.context)).rejects.toThrow("VEHICLE_NOT_FOUND")
+    f.listVehicles.mockResolvedValueOnce([] as never)
+    await expect(f.service.mutateVehicle_("update", "org_one", { label: "x" }, f.existing.id, undefined, f.context)).rejects.toThrow("VEHICLE_NOT_FOUND")
+  })
+
+  it("mutateVehicle_ rejects every invalid actor clause (org, person, actor, type, role, member-delete)", async () => {
+    const badActors: Array<[string, any]> = [
+      ["org mismatch", { organizationId: "org_other" }],
+      ["missing personId", { personId: "" }],
+      ["missing actorId", { actorId: "" }],
+      ["bad actorType", { actorType: "robot" }],
+      ["bad role", { role: "superadmin" }],
+    ]
+    for (const [label, patch] of badActors) {
+      const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => ({ ...f.actor, ...patch }))
+      await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, undefined, f.context)).rejects.toThrow("VEHICLE_ACCESS_DENIED")
+      expect(f.createVehicles).not.toHaveBeenCalled()
+      void label
+    }
+  })
+
+  it("mutateVehicle_ supports member/customer actor types and writes operation-specific audit actions", async () => {
+    const cases: Array<[string, string, any]> = [
+      ["create", "vehicle.created", { actorType: "member", role: "member" }],
+      ["update", "vehicle.updated", { actorType: "customer", role: "owner" }],
+      ["delete", "vehicle.deleted", { actorType: "user", role: "admin" }],
+    ]
+    for (const [operation, action, patch] of cases) {
+      const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => ({ ...f.actor, ...patch }))
+      await f.service.mutateVehicle_(operation, "org_one", { label: "changed", plate: "35" }, operation === "create" ? undefined : f.existing.id, undefined, f.context)
+      const auditArg = (f.createVehicleAuditEvents.mock.calls[0] as any[])[0]
+      expect(auditArg.action).toBe(action)
+      if (operation === "delete") expect(auditArg.changed_fields.fields).toEqual(["deleted_at"])
+    }
+  })
+
+  it("mutateVehicle_ passes normalized values and organization scope to domain writes", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    await f.service.mutateVehicle_("create", "org_one", { plate: "34 abc 34" }, undefined, undefined, f.context)
+    const createArg = (f.createVehicles.mock.calls[0] as any[])[0]
+    expect(createArg.organization_id).toBe("org_one")
+    expect(createArg.plate_key).toBe("34ABC34")
+    const f2 = fixture(); f2.service.authorizeMutation_ = jest.fn(async () => f2.actor)
+    await f2.service.mutateVehicle_("update", "org_one", { label: "renamed" }, f2.existing.id, undefined, f2.context)
+    const updateArg = (f2.updateVehicles.mock.calls[0] as any[])[0]
+    expect(updateArg).toMatchObject({ id: f2.existing.id, label: "renamed" })
+  })
+
+  it("mutateVehicle_ enforces audit and outbox cardinality (id, target, organization, source link)", async () => {
+    const badAudits: Array<[string, any]> = [
+      ["missing id", v => ({ ...v, id: undefined })],
+      ["wrong target", v => ({ ...v, target_id: "daveh_other" })],
+      ["wrong organization", v => ({ ...v, organization_id: "org_other" })],
+    ]
+    for (const [label, map] of badAudits) {
+      const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+      f.createVehicleAuditEvents.mockImplementationOnce(async (v: any) => map({ id: "davaud_one", ...v }))
+      await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, undefined, f.context)).rejects.toThrow("VEHICLE_AUDIT_CARDINALITY")
+      expect(f.createVehicleAuditOutboxes).not.toHaveBeenCalled()
+      void label
+    }
+    const badOutboxes: Array<[string, any]> = [
+      ["missing id", v => ({ ...v, id: undefined })],
+      ["wrong source", v => ({ ...v, source_audit_event_id: "davaud_other" })],
+    ]
+    for (const [label, map] of badOutboxes) {
+      const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+      f.createVehicleAuditOutboxes.mockImplementationOnce(async (v: any) => map({ id: "davob_one", ...v }))
+      await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, undefined, f.context)).rejects.toThrow("VEHICLE_OUTBOX_CARDINALITY")
+      void label
+    }
+  })
+
+  it("public wrappers createVehicle/updateVehicle/deleteVehicle delegate with operation, ids and context", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    const created = await f.service.createVehicle("org_one", { plate: "34 WRP" }, undefined, f.context)
+    expect(created.id).toBe("daveh_new")
+    const updated = await f.service.updateVehicle("org_one", f.existing.id, { label: "wrapped" }, undefined, f.context)
+    expect(updated.label).toBe("wrapped")
+    const deleted = await f.service.deleteVehicle("org_one", f.existing.id, undefined, f.context)
+    expect(deleted.id).toBe(f.existing.id)
+    expect(f.softDeleteVehicles).toHaveBeenCalledTimes(1)
+  })
+
+  it("listLiveVehicles paginates in batches of 100 and stops on short/empty/non-array batches", async () => {
+    const f = fixture()
+    const batch = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `v${i}` }))
+    f.listVehicles.mockResolvedValueOnce(batch(100) as never).mockResolvedValueOnce(batch(3) as never)
+    const all = await f.service.listLiveVehicles("org_one", f.context)
+    expect(all).toHaveLength(103)
+    expect(f.listVehicles).toHaveBeenNthCalledWith(1, { organization_id: "org_one", deleted_at: null }, { take: 100, skip: 0 }, expect.objectContaining({ transactionManager: f.context.transactionManager }))
+    expect(f.listVehicles).toHaveBeenNthCalledWith(2, { organization_id: "org_one", deleted_at: null }, { take: 100, skip: 100 }, expect.anything())
+    const f2 = fixture(); f2.listVehicles.mockResolvedValueOnce([] as never)
+    expect(await f2.service.listLiveVehicles("org_one", f2.context)).toEqual([])
+    const f3 = fixture(); f3.listVehicles.mockResolvedValueOnce(undefined as never)
+    expect(await f3.service.listLiveVehicles("org_one", f3.context)).toEqual([])
+  })
+
+  it("getLiveVehicle returns the single scoped row or null", async () => {
+    const f = fixture()
+    expect(await f.service.getLiveVehicle("org_one", f.existing.id, f.context)).toEqual(f.existing)
+    expect(f.listVehicles).toHaveBeenCalledWith({ id: f.existing.id, organization_id: "org_one", deleted_at: null }, { take: 1 }, expect.objectContaining({ transactionManager: f.context.transactionManager }))
+    const f2 = fixture(); f2.listVehicles.mockResolvedValueOnce([] as never)
+    expect(await f2.service.getLiveVehicle("org_one", "missing", f2.context)).toBeNull()
+  })
+
+  it("listVehicleContactLinks filters unlinked rows unless history is included, and paginates via Base", async () => {
+    const f = fixture()
+    f.listVehicleContactLinksBase.mockResolvedValueOnce([{ id: "l1" }] as never)
+    await f.service.listVehicleContactLinks("org_one", "veh_1", false, f.context)
+    expect(f.listVehicleContactLinksBase).toHaveBeenCalledWith(
+      { organization_id: "org_one", vehicle_id: "veh_1", deleted_at: null, unlinked_at: null }, { take: 100, skip: 0 }, expect.objectContaining({ transactionManager: f.context.transactionManager }),
+    )
+    const f2 = fixture()
+    f2.listVehicleContactLinksBase.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `l${i}` })) as never)
+    f2.listVehicleContactLinksBase.mockResolvedValueOnce([{ id: "last" }] as never)
+    const all = await f2.service.listVehicleContactLinks("org_one", "veh_1", true, f2.context)
+    expect(all).toHaveLength(101)
+    const histFilter = (f2.listVehicleContactLinksBase.mock.calls[0] as any[])[0]
+    expect(histFilter).not.toHaveProperty("unlinked_at")
+  })
+
+  it("listVehicleOrderAssignments builds scoped filters and paginates via Base", async () => {
+    const f = fixture()
+    f.listVehicleOrderAssignmentsBase.mockResolvedValueOnce([] as never)
+    await f.service.listVehicleOrderAssignments("org_one", { vehicle_id: "veh_1", order_item_id: "oi_1" }, f.context)
+    expect(f.listVehicleOrderAssignmentsBase).toHaveBeenCalledWith(
+      { organization_id: "org_one", deleted_at: null, vehicle_id: "veh_1", order_item_id: "oi_1", unassigned_at: null }, { take: 100, skip: 0 }, expect.objectContaining({ transactionManager: f.context.transactionManager }),
+    )
+    const f2 = fixture()
+    f2.listVehicleOrderAssignmentsBase.mockResolvedValueOnce([] as never)
+    await f2.service.listVehicleOrderAssignments("org_one", { include_history: true }, f2.context)
+    const filter = (f2.listVehicleOrderAssignmentsBase.mock.calls[0] as any[])[0]
+    expect(filter).not.toHaveProperty("unassigned_at")
+  })
+
+  it("linkContactToVehicle creates/updates links with lock, authorization and linked audit+outbox", async () => {
+    const mk = () => { const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor); Object.defineProperty(f.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => []) }); return f }
+    const f = mk()
+    const link = await f.service.linkContactToVehicle("org_one", f.existing.id, "contact_1", "driver", "note", undefined, f.context)
+    expect(link.id).toBe("davlink_one")
+    expect(f.context.transactionManager.execute).toHaveBeenCalledWith(
+      "SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE", [f.existing.id, "org_one"],
+    )
+    expect(f.createVehicleContactLinks).toHaveBeenCalledWith(expect.objectContaining({ linked_by_person_id: "person_one", contact_id: "contact_1", role_label: "driver" }), expect.objectContaining({ transactionManager: f.context.transactionManager }))
+    const auditArg = (f.createVehicleAuditEvents.mock.calls[0] as any[])[0]
+    expect(auditArg.action).toBe("vehicle.contact_linked")
+    expect(f.createVehicleAuditOutboxes).toHaveBeenCalledTimes(1)
+    const f2 = mk()
+    Object.defineProperty(f2.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davlink_existing" }]) })
+    await f2.service.linkContactToVehicle("org_one", f2.existing.id, "contact_1", "owner", null, undefined, f2.context)
+    expect(f2.updateVehicleContactLinks).toHaveBeenCalledWith(expect.objectContaining({ id: "davlink_existing", role_label: "owner" }), expect.anything())
+    expect(f2.createVehicleContactLinks).not.toHaveBeenCalled()
+    const f3 = mk()
+    Object.defineProperty(f3.service, "baseRepository_", { configurable: true, writable: true, value: { transaction: async (cb: any) => cb(undefined) } }); await expect(f3.service.linkContactToVehicle("org_one", f3.existing.id, "contact_1", "driver", null, undefined, {})).rejects.toThrow("VEHICLE_TRANSACTION_REQUIRED")
+    const f4 = mk(); f4.service.authorizeMutation_ = jest.fn(async () => ({ ...f4.actor, role: "robot" }))
+    await expect(f4.service.linkContactToVehicle("org_one", f4.existing.id, "contact_1", "driver", null, undefined, f4.context)).rejects.toThrow("VEHICLE_ACCESS_DENIED")
+    const f5 = mk(); f5.listVehicles.mockResolvedValueOnce([] as never)
+    await expect(f5.service.linkContactToVehicle("org_one", f5.existing.id, "contact_1", "driver", null, undefined, f5.context)).rejects.toThrow("VEHICLE_NOT_FOUND")
+  })
+
+  it("unlinkContactFromVehicle unlinks with audit, honors expectedLinkId and missing-link errors", async () => {
+    const mk = () => { const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor); Object.defineProperty(f.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davlink_one" }]) }); return f }
+    const f = mk()
+    const result = await f.service.unlinkContactFromVehicle("org_one", f.existing.id, "contact_1", undefined, f.context)
+    expect(result.id).toBe("davlink_one")
+    expect(f.updateVehicleContactLinks).toHaveBeenCalledWith(expect.objectContaining({ id: "davlink_one" }), expect.objectContaining({ transactionManager: f.context.transactionManager }))
+    expect((f.updateVehicleContactLinks.mock.calls[0] as any[])[0].unlinked_at).toBeInstanceOf(Date)
+    expect((f.createVehicleAuditEvents.mock.calls[0] as any[])[0].action).toBe("vehicle.contact_unlinked")
+    const f2 = mk()
+    expect(await f2.service.unlinkContactFromVehicle("org_one", f2.existing.id, "contact_1", undefined, f2.context, "davlink_other")).toBeNull()
+    expect(f2.updateVehicleContactLinks).not.toHaveBeenCalled()
+    expect(f2.createVehicleAuditEvents).not.toHaveBeenCalled()
+    const f3 = mk(); Object.defineProperty(f3.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => []) })
+    await expect(f3.service.unlinkContactFromVehicle("org_one", f3.existing.id, "contact_1", undefined, f3.context)).rejects.toThrow("VEHICLE_CONTACT_LINK_NOT_FOUND")
+    const f4 = mk()
+    Object.defineProperty(f4.service, "baseRepository_", { configurable: true, writable: true, value: { transaction: async (cb: any) => cb(undefined) } })
+    await expect(f4.service.unlinkContactFromVehicle("org_one", f4.existing.id, "contact_1", undefined, {})).rejects.toThrow("VEHICLE_TRANSACTION_REQUIRED")
+  })
+
+  const orderInput = (overrides: any = {}) => ({
+    organizationId: "org_one", vehicleId: "daveh_one", orderGroupId: "og_1", orderId: "ord_1", orderItemId: "oi_1",
+    quantity: 2, lineItemTotalQuantity: 5, itemTitleSnapshot: "Item", orderDisplayIdSnapshot: 7,
+    orderStatusSnapshot: "pending", unitPriceSnapshotTry: "100.00", notes: null, ...overrides,
+  })
+
+  it("assignOrderItemToVehicle creates/updates assignments with locks, quantity guard and audit", async () => {
+    const mk = () => {
+      const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+      Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => []) })
+      return f
+    }
+    const f = mk()
+    const assignment = await f.service.assignOrderItemToVehicle(orderInput(), undefined, f.context)
+    expect(assignment.id).toBe("davassign_one")
+    expect(f.createVehicleOrderAssignments).toHaveBeenCalledWith(expect.objectContaining({ assigned_by_person_id: "person_one", quantity: 2, order_item_id: "oi_1" }), expect.objectContaining({ transactionManager: f.context.transactionManager }))
+    expect((f.createVehicleAuditEvents.mock.calls[0] as any[])[0].action).toBe("vehicle.order_assigned")
+    const f2 = mk()
+    Object.defineProperty(f2.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davassign_existing", vehicle_id: "daveh_one", quantity: 1 }]) })
+    await f2.service.assignOrderItemToVehicle(orderInput({ quantity: 3 }), undefined, f2.context)
+    expect(f2.updateVehicleOrderAssignments).toHaveBeenCalledWith(expect.objectContaining({ id: "davassign_existing", quantity: 3 }), expect.anything())
+    expect(f2.createVehicleOrderAssignments).not.toHaveBeenCalled()
+    const f3 = mk()
+    await expect(f3.service.assignOrderItemToVehicle(orderInput({ quantity: 0 }), undefined, f3.context)).rejects.toThrow("VEHICLE_ORDER_QUANTITY_INVALID")
+    const f4 = mk()
+    await expect(f4.service.assignOrderItemToVehicle(orderInput({ quantity: 1.5 }), undefined, f4.context)).rejects.toThrow("VEHICLE_ORDER_QUANTITY_INVALID")
+    const f5 = mk()
+    Object.defineProperty(f5.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "a1", vehicle_id: "daveh_other", quantity: 4 }]) })
+    await expect(f5.service.assignOrderItemToVehicle(orderInput({ quantity: 2 }), undefined, f5.context)).rejects.toThrow("VEHICLE_ORDER_QUANTITY_EXCEEDED")
+    const f6 = mk()
+    Object.defineProperty(f6.service, "baseRepository_", { configurable: true, writable: true, value: { transaction: async (cb: any) => cb(undefined) } })
+    await expect(f6.service.assignOrderItemToVehicle(orderInput(), undefined, {})).rejects.toThrow("VEHICLE_TRANSACTION_REQUIRED")
+    const f7 = mk(); f7.listVehicles.mockResolvedValueOnce([] as never)
+    await expect(f7.service.assignOrderItemToVehicle(orderInput(), undefined, f7.context)).rejects.toThrow("VEHICLE_NOT_FOUND")
+  })
+
+  it("unassignOrderItemFromVehicle unassigns with audit and enforces existence", async () => {
+    const mk = () => {
+      const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+      Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davassign_one", vehicle_id: "daveh_one", order_item_id: "oi_1" }]) })
+      return f
+    }
+    const f = mk()
+    const result = await f.service.unassignOrderItemFromVehicle("org_one", "daveh_one", "oi_1", undefined, f.context)
+    expect(result.id).toBe("davassign_one")
+    expect(f.updateVehicleOrderAssignments).toHaveBeenCalledWith(expect.objectContaining({ id: "davassign_one" }), expect.anything())
+    expect((f.updateVehicleOrderAssignments.mock.calls[0] as any[])[0].unassigned_at).toBeInstanceOf(Date)
+    expect((f.createVehicleAuditEvents.mock.calls[0] as any[])[0].action).toBe("vehicle.order_unassigned")
+    const f2 = mk(); Object.defineProperty(f2.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => []) })
+    await expect(f2.service.unassignOrderItemFromVehicle("org_one", "daveh_one", "oi_1", undefined, f2.context)).rejects.toThrow("VEHICLE_ORDER_ASSIGNMENT_NOT_FOUND")
+    const f3 = mk(); f3.listVehicles.mockResolvedValueOnce([] as never)
+    await expect(f3.service.unassignOrderItemFromVehicle("org_one", "daveh_one", "oi_1", undefined, f3.context)).rejects.toThrow("VEHICLE_NOT_FOUND")
+    const f4 = mk()
+    Object.defineProperty(f4.service, "baseRepository_", { configurable: true, writable: true, value: { transaction: async (cb: any) => cb(undefined) } })
+    await expect(f4.service.unassignOrderItemFromVehicle("org_one", "daveh_one", "oi_1", undefined, {})).rejects.toThrow("VEHICLE_TRANSACTION_REQUIRED")
+  })
+
+  it("audit delivery methods require transactionManager, tolerate empty results and send exact SQL params", async () => {
+    const f = fixture()
+    const claim = { id: "davob_1", leaseToken: "tok_1", attempt: 1, reconcileOnly: false }
+    Object.defineProperty(f.service, "baseRepository_", { configurable: true, writable: true, value: { transaction: async (cb: any) => cb(undefined) } })
+    await expect(f.service.claimVehicleAuditOutbox({} as any)).rejects.toThrow("VEHICLE_DELIVERY_TRANSACTION_REQUIRED")
+    await expect(f.service.readClaimedVehicleAudit(claim, {} as any)).rejects.toThrow("VEHICLE_DELIVERY_TRANSACTION_REQUIRED")
+    Object.defineProperty(f.service, "baseRepository_", { configurable: true, writable: true, value: { transaction: async (cb: any) => cb(f.context.transactionManager) } })
+    f.context.transactionManager.execute.mockResolvedValueOnce(undefined as never)
+    expect(await f.service.claimVehicleAuditOutbox(f.context)).toBeNull()
+    f.context.transactionManager.execute.mockResolvedValueOnce(undefined as never)
+    expect(await f.service.readClaimedVehicleAudit(claim, f.context)).toEqual({ state: "lost" })
+    f.context.transactionManager.execute.mockResolvedValueOnce([{ source_audit_event_id: "davaud_1", id: "davaud_1", deleted_at: new Date() }])
+    expect(await f.service.readClaimedVehicleAudit(claim, f.context)).toEqual({ state: "invalid" })
+    f.context.transactionManager.execute.mockResolvedValueOnce([{ id: "davob_1" }])
+    await f.service.acknowledgeVehicleAudit(claim, f.context)
+    const ackCall = f.context.transactionManager.execute.mock.calls.at(-1) as any[]
+    expect(ackCall[0]).toContain('"status" = \'delivered\'')
+    expect(ackCall[1]).toEqual([claim.id, claim.leaseToken])
+    f.context.transactionManager.execute.mockResolvedValueOnce([{ id: "davob_1" }])
+    await f.service.deferVehicleAudit(claim, "INDEX_UNAVAILABLE", f.context)
+    const deferCall = f.context.transactionManager.execute.mock.calls.at(-1) as any[]
+    expect(deferCall[0]).toContain('"next_attempt_at" = now() + interval \'30 seconds\'')
+    expect(deferCall[1]).toEqual(["INDEX_UNAVAILABLE", claim.id, claim.leaseToken])
+    f.context.transactionManager.execute.mockResolvedValueOnce(undefined as never)
+    expect(await f.service.quarantineVehicleAudit(claim, "INDEX_CONFLICT", f.context)).toBe(false)
   })
 })
