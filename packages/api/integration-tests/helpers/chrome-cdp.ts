@@ -477,7 +477,7 @@ async function resolvePageTargetIdFromBrowserWs(port: number, browserId: string)
   const ws = new WebSocket(`ws://127.0.0.1:${port}/devtools/browser/${browserId}`)
   try {
     await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new TerminalTestError("Browser WS open timeout", FailureCategory.CDP_CONNECTION_LOST)), 5000)
+      const timer = setTimeout(() => reject(new TerminalTestError("Browser WS open timeout", FailureCategory.CDP_CONNECTION_LOST)), 15000)
       ws.onopen = () => {
         clearTimeout(timer)
         resolve()

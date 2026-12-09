@@ -34,7 +34,7 @@ export async function verifyB20CompanyLauncher(input:{
 }):Promise<void>{
   assert.equal(process.env.CI,"true","B20 requires existing task-owned CI runner")
   assert.equal(process.env.NODE_ENV,"test","B20 must never use production")
-  assert.equal(process.env.B22_UI_AUTO_SCOPE,"b22-ui","B20 requires isolated B22 browser scope")
+  assert.ok(process.env.B22_UI_AUTO_SCOPE==="b22-ui"||process.env.B22_UI_DISPATCH_SCOPE==="b22-ui","B20 requires isolated B22 browser scope")
   const {owner,other,q,ownerPersonId,otherPersonId,
     organizationId,organizationName,ownerEmail,ownerPassword}=input
   assert.notEqual(ownerPersonId,otherPersonId)
@@ -241,7 +241,7 @@ export async function verifyB20CompanyLauncher(input:{
         await key("Enter","Enter",13)
         if(allowed){
           await until(async()=>await owner.callFunction(
-            "function(target,org){const t=document.getElementById(target);return location.pathname==='/organization'&&new URLSearchParams(location.search).get('organization')===org&&document.activeElement===t&&t.tabIndex===-1&&!t.closest('[hidden]')&&t.getClientRects().length>0&&getComputedStyle(t).visibility!=='hidden'}",target,org)===true,15000,"Real launcher keyboard focus and visible same-Organization destination")
+            "function(target,org){const t=document.getElementById(target);let seg=org;try{seg=JSON.parse(document.getElementById('detail')?.textContent||'{}').slug||org}catch{}return location.pathname==='/organization/'+seg&&document.activeElement===t&&t.tabIndex===-1&&!t.closest('[hidden]')&&t.getClientRects().length>0&&getComputedStyle(t).visibility!=='hidden'}",target,org)===true,15000,"Real launcher keyboard focus and visible same-Organization destination")
         }else{
           await owner.wait("document.getElementById('company-launcher-status').textContent.includes('Bu işlem şu anda kullanılamıyor')")
           assert.equal(await owner.callFunction(
@@ -349,8 +349,8 @@ export async function verifyB20CompanyLauncher(input:{
 
     // Select the real Organization button; it opens a separate company document.
     await owner.select(organizationName,"owner")
-    await owner.wait("location.pathname==='/organization' && !!document.querySelector('#workspace:not([hidden])')")
-    assert.equal(await owner.eval("new URLSearchParams(location.search).get('organization')"),organizationId)
+    await owner.wait("location.pathname.startsWith('/organization') && !!document.querySelector('#workspace:not([hidden])')")
+    assert.equal(await owner.callFunction("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization/'+(d.slug||org)&&d.id===org&&location.search===''}catch{return false}}",organizationId),true,"Canonical slug URL for the selected Organization")
     assert.equal(await owner.eval("!!document.getElementById('personal-entry')"),false)
     await owner.wait("!document.getElementById('company-launcher-panel').hidden && "+
       "document.querySelectorAll('#company-launcher-list > li').length===8")
@@ -461,9 +461,9 @@ export async function verifyB20CompanyLauncher(input:{
       [otherPersonId,organizationId]))[0].n,0,
       "Another Person's read never creates a preference row")
     await owner.select(secondOrg.name,"owner")
-    await owner.wait("new URLSearchParams(location.search).get('organization')==="+JSON.stringify(secondOrg.id)+" && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li')?.dataset.companyApp==='memberships'")
+    await owner.wait("location.pathname==='/organization/'+(JSON.parse(document.getElementById('detail')?.textContent||'{}').slug||"+JSON.stringify(secondOrg.id)+") && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li')?.dataset.companyApp==='memberships'")
     await owner.select(organizationName,"owner")
-    await owner.wait("new URLSearchParams(location.search).get('organization')==="+JSON.stringify(organizationId)+" && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li:nth-child(2)')?.dataset.companyApp==='memberships'")
+    await owner.wait("location.pathname==='/organization/'+(JSON.parse(document.getElementById('detail')?.textContent||'{}').slug||"+JSON.stringify(organizationId)+") && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li:nth-child(2)')?.dataset.companyApp==='memberships'")
     const restored=await owner.eval("({names:Array.from(document.querySelectorAll("+
       "'#company-launcher-list li strong')).map(x=>x.textContent),"+
       "folded:document.querySelector('#company-launcher-list li:nth-child(2) "+
@@ -476,7 +476,7 @@ export async function verifyB20CompanyLauncher(input:{
     // an in-memory A→B→A projection alone as persistence proof.
     await owner.eval("window.__b20ReloadMarker=true")
     await owner.send("Page.reload",{ignoreCache:true})
-    await owner.wait("window.__b20ReloadMarker!==true && location.pathname==='/organization' && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li:nth-child(2)')?.dataset.companyApp==='memberships' && document.querySelector('#company-launcher-list li:nth-child(2) button[data-company-action=toggle]')?.getAttribute('aria-expanded')==='false'")
+    await owner.wait("window.__b20ReloadMarker!==true && location.pathname.startsWith('/organization') && !document.getElementById('company-launcher-panel').hidden && document.querySelector('#company-launcher-list li:nth-child(2)')?.dataset.companyApp==='memberships' && document.querySelector('#company-launcher-list li:nth-child(2) button[data-company-action=toggle]')?.getAttribute('aria-expanded')==='false'")
     await owner.click("#company-launcher-reset")
     await until(async()=>{
       const value=await get(owner,organizationId)

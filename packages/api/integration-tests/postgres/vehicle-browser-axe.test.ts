@@ -229,6 +229,10 @@ async function run() {
       })
       return
     }
+    if (u.pathname === "/organization/memberships" && req.method === "GET") {
+      res.end(JSON.stringify({ memberships: [] }))
+      return
+    }
     res.end(JSON.stringify({}))
   })
 
@@ -239,11 +243,11 @@ async function run() {
 
   try {
     await chrome.start({ cdpStartupTimeoutMs: 20000 })
-    const cdp = (method: string, params: Record<string, unknown> = {}, timeoutMs = 20000) =>
-      chrome.send(method, params, timeoutMs)
+    const cdp = (method: string, params: Record<string, unknown> = {}, timeoutOrDeadline: number | Deadline = 20000, signal?: AbortSignal) =>
+      chrome.send(method, params, timeoutOrDeadline, signal)
 
-    const evalJs = async (expression: string, timeoutMs = 20000) => {
-      const res = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, timeoutMs)
+    const evalJs = async (expression: string, timeoutOrDeadline: number | Deadline = 20000, signal?: AbortSignal) => {
+      const res = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, timeoutOrDeadline, signal)
       if (res.exceptionDetails) {
         throw new Error(`Browser eval error: ${JSON.stringify(res.exceptionDetails)}`)
       }
@@ -274,12 +278,16 @@ async function run() {
 
     const axeSource = readFileSync(require.resolve("axe-core/axe.min.js"), "utf8")
 
-    const browserHelpers = `
-      const waitFor = async (fn, msg) => {
-        for (let i = 0; i < 100; i++) {
+    const browserHelpers = (phaseBudgetMs: number) => `
+      const phaseEnd = performance.now() + ${Math.max(1000, Math.floor(phaseBudgetMs))};
+      const waitFor = async (fn, msg, stepBudgetMs = 15000) => {
+        const deadline = Math.min(phaseEnd, performance.now() + stepBudgetMs);
+        while (true) {
           const val = fn();
           if (val) return val;
-          await new Promise(r => setTimeout(r, 50));
+          const remaining = deadline - performance.now();
+          if (remaining <= 0) break;
+          await new Promise(r => setTimeout(r, Math.min(50, remaining)));
         }
         throw new Error('Timeout waiting for: ' + msg + ' (vehStatus=' + (document.getElementById('company-vehicles-status')?.textContent || '') + ', mainStatus=' + (document.getElementById('status')?.textContent || '') + ', memStatus=' + (document.getElementById('memberships-status')?.textContent || '') + ')');
       };
@@ -296,9 +304,12 @@ async function run() {
 
     `
     assert.equal(vehiclePostRequests, 0, "No vehicle POST before negative scenario")
-    const negative = await evalJs(`(async () => {
+    const negativeDeadline = Deadline.fromTimeout(25000, "vehicle-browser-axe negative phase")
+    let negative: any
+    try {
+      negative = await evalJs(`(async () => {
       ${axeSource};
-      ${browserHelpers}
+      ${browserHelpers(Math.max(5000, negativeDeadline.remainingMs() - 1000))}
       // Auto-accept confirm dialogs for archive test
       window.confirm = () => true;
 
@@ -343,12 +354,18 @@ async function run() {
       await waitFor(() => error.textContent === 'Plaka yalnızca İngilizce harf (A-Z), rakam, boşluk ve tire içerebilir.', 'VEH-02 exact validation error');
       const checkedFormErr = await runAxe('form-validation-error');
       return {checkedDetail, checkedFormErr};
-    })()`)
+    })()`, negativeDeadline, negativeDeadline.signal)
+    } finally {
+      negativeDeadline.dispose()
+    }
     assert.ok(negative?.checkedDetail > 0 && negative?.checkedFormErr > 0, "Both negative-phase axe scans must evaluate rules")
     assert.equal(vehiclePostRequests, 0, "VEH-02 invalid plate must send zero POST requests")
 
-    const result = await evalJs(`(async () => {
-      ${browserHelpers}
+    const positiveDeadline = Deadline.fromTimeout(25000, "vehicle-browser-axe positive phase")
+    let result: any
+    try {
+      result = await evalJs(`(async () => {
+      ${browserHelpers(Math.max(5000, positiveDeadline.remainingMs() - 1000))}
       const plateInput = document.getElementById('company-vehicle-plate');
       // VEH-06: live preview + valid create
       plateInput.value = '06 def 456';
@@ -409,7 +426,10 @@ async function run() {
         states: ['populated-list-and-detail', 'form-validation-error', 'empty-org-state'],
         violations: []
       };
-    })()`)
+    })()`, positiveDeadline, positiveDeadline.signal)
+    } finally {
+      positiveDeadline.dispose()
+    }
 
     assert.ok(result && result.checked > 0, "Empty-state axe scan must evaluate rules")
     assert.equal(vehiclePostRequests, 1, "Exactly one actual vehicle POST across negative and positive scenarios")

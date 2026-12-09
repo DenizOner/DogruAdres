@@ -6,6 +6,7 @@ import { createServer, request } from 'node:https'
 import { Client } from '@medusajs/framework/pg'
 import { createPersonalHttpApp } from '../../src/scripts/personal-http-runtime'
 import { B19Chrome, otp, until } from './b19-browser'
+import { createTaskTlsFixture, type TaskTlsFixture } from '../helpers/tls-fixture'
 
 export default async function({container}:any) {
   const dir=process.env.B19_DIR!,pg=new Client({connectionString:process.env.DATABASE_URL})
@@ -15,9 +16,9 @@ export default async function({container}:any) {
   assert.equal((await q('select current_database() as db'))[0].db,process.env.B19_DATABASE)
   assert.match((await q('select version() as v'))[0].v,/PostgreSQL 16\./)
   assert.equal((await q('select count(*)::int n from da_platform_smtp_settings'))[0].n,0)
-  const tlsRoot='D:/DogruAdres/.worktrees/m0-vertical-evidence-20261020-a7f1/chrome-recovery-tls-20261021'
-  const cert=readFileSync(join(tlsRoot,'server.pem')),key=readFileSync(join(tlsRoot,'server-key.private.pem'))
-  const x=new X509Certificate(cert);assert.ok(x.checkIP('127.0.0.1')&&x.checkPrivateKey(createPrivateKey(key))&&Date.parse(x.validTo)>Date.now())
+  const tls: TaskTlsFixture = createTaskTlsFixture({baseDir:dir,prefix:'b19-tls-',commonName:'B19 Task CA'})
+  try{
+  const cert=tls.cert,key=tls.key
   const app=await createPersonalHttpApp(container)
   let dropRead=false,readSubmissions=0,dropped=0
   const server=createServer({cert,key,minVersion:'TLSv1.2'},(req,res)=>{
@@ -77,7 +78,7 @@ export default async function({container}:any) {
       return {cookie:proof.cookie,csrf:proof.data.csrf_token}
     }
     if(process.env.B19_READ_ONLY_BROWSER==='true'){
-      const browser=new B19Chrome(origin,'ReadStates');browsers.push(browser);await browser.start()
+      const browser=new B19Chrome(origin,'ReadStates');browsers.push(browser);await browser.start(tls.certPath,'B19 Task CA')
       await browser.input('#login input[name=email]',fixtures.a.email);await browser.input('#login input[name=password]',fixtures.a.password)
       await browser.click('#login button');await browser.wait("!document.getElementById('challenge').hidden")
       await browser.input('#challenge input[name=code]',otp(fixtures.a.seed));await browser.click('#challenge button')
@@ -105,20 +106,20 @@ export default async function({container}:any) {
       // legacy personal URL that now deliberately discards Organization scope.
       browser.phase='authorized-organization-document'
       await browser.send('Page.navigate',{url:origin+'/organization?organization='+encodeURIComponent(fixtures.org)})
-      await until(async()=>await browser.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization'&&currentOrg===org&&d.id===org&&d.role==='member'&&!document.getElementById('workspace').hidden&&document.getElementById('notification-count').textContent==='(0 okunmamış)'}catch{return false}}",fixtures.org),25000,'Authorized company document and inbox')
+      await until(async()=>await browser.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname.startsWith('/organization')&&currentOrg===org&&d.id===org&&d.role==='member'&&!document.getElementById('workspace').hidden&&document.getElementById('notification-count').textContent==='(0 okunmamış)'}catch{return false}}",fixtures.org),25000,'Authorized company document and inbox')
       const ownScoped=await browser.evalWithArg("async function(org){const r=await fetch('/organization/notifications?organization='+encodeURIComponent(org),{cache:'no-store'});return {status:r.status,noStore:r.headers.get('cache-control')==='no-store',body:await r.json()}}",fixtures.org)
       assert.equal(ownScoped.status,200);assert.equal(ownScoped.noStore,true);assert.equal(ownScoped.body.unread_count,0)
       await browser.click('#notification-bell')
       const scopedStatus=ownScoped.body.notifications.length?'Bildirimler güncellendi.':'Henüz bildirim yok.'
       await until(async()=>await browser.evalWithArg("function(expected){return document.getElementById('notification-status').textContent===expected}",scopedStatus),25000,'Authorized scoped inbox rendered')
       assert.equal(await browser.eval("document.getElementById('notification-list').children.length"),ownScoped.body.notifications.length)
-      const other=new B19Chrome(origin,'ForeignOrganization');browsers.push(other);await other.start()
+      const other=new B19Chrome(origin,'ForeignOrganization');browsers.push(other);await other.start(tls.certPath,'B19 Task CA')
       await other.input('#login input[name=email]',fixtures.b.email);await other.input('#login input[name=password]',fixtures.b.password)
       await other.click('#login button');await other.wait("!document.getElementById('challenge').hidden")
       await other.input('#challenge input[name=code]',otp(fixtures.b.seed));await other.click('#challenge button');await other.wait("!document.getElementById('workspace').hidden")
       other.phase='foreign-organization-document'
       await other.send('Page.navigate',{url:origin+'/organization?organization='+encodeURIComponent(fixtures.org)})
-      await other.wait("location.pathname==='/organization' && document.getElementById('status').textContent==='Access denied' && currentOrg==='' && document.getElementById('detail').textContent==='' && location.search===''")
+      await other.wait("location.pathname.startsWith('/organization') && document.getElementById('status').textContent==='Access denied' && currentOrg==='' && document.getElementById('detail').textContent==='' && location.search===''")
       assert.ok(other.http.some(r=>r.phase==='foreign-organization-document'&&r.path==='/personal/organizations'&&r.method==='GET'&&r.status===403&&r.trustedTls),'Actual denied company selection')
       assert.equal(await other.eval("document.getElementById('notification-list').children.length===0 && document.getElementById('notification-panel').hidden && document.getElementById('company-launcher-panel').hidden && document.getElementById('memberships').textContent===''"),true)
       const foreignScoped=await other.evalWithArg("async function(org){const r=await fetch('/organization/notifications?organization='+encodeURIComponent(org),{cache:'no-store'});return {status:r.status,noStore:r.headers.get('cache-control')==='no-store',body:await r.json()}}",fixtures.org)
@@ -135,6 +136,8 @@ export default async function({container}:any) {
     // First decisive native Medusa + real HTTPS + migrated PostgreSQL integration.
     if(process.env.B19_FULL!=='true'){
       const a=await login(fixtures.a)
+      fixtures.counter=Math.floor(Date.now()/30000)
+      writeFileSync(fixtureFile,JSON.stringify(fixtures))
       assert.equal((await call('/organization/notifications','GET',a.cookie)).status,200)
       assert.equal((await call('/organization/notifications','GET',a.cookie)).data.unread_count,0)
       assert.equal((await call('/personal/session?action=lock','DELETE',a.cookie,a.csrf)).status,200)
@@ -157,12 +160,13 @@ export default async function({container}:any) {
       const all=await c.send('Network.getCookies',{urls:[origin+'/personal']});return 'da_session='+all.cookies.find((x:any)=>x.name==='da_session').value
     }
     const credentials=async(c:B19Chrome)=>{const value=await cookie(c),me=await call('/personal/session','GET',value);assert.equal(me.status,200);return {cookie:value,csrf:me.data.csrf_token}}
-    await a.start();await browserLogin(a,fixtures.a)
+    await until(async()=>Math.floor(Date.now()/30000)>fixtures.counter,35000,'fresh TOTP window before B19_FULL browser login')
+    await a.start(tls.certPath,'B19 Task CA');await browserLogin(a,fixtures.a)
     const old=await credentials(a)
     const before=await call('/organization/notifications','GET',old.cookie);assert.ok(before.data.notifications.length>=1)
     const initialId=(before.data.notifications.find((n:any)=>!n.read_at)||before.data.notifications[0]).id
     const readBaseline=(await q('select count(*)::int n from da_notification_receipt where read_at is not null'))[0].n
-    await b.start();await browserLogin(b,fixtures.b)
+    await b.start(tls.certPath,'B19 Task CA');await browserLogin(b,fixtures.b)
     const other=await credentials(b)
     await b.click('#notification-bell');await b.wait("document.getElementById('notification-status').textContent==='Henüz bildirim yok.'")
     await b.screenshot(join(dir,'01-person-b-empty.png'))
@@ -252,6 +256,7 @@ export default async function({container}:any) {
     await a.screenshot(join(dir,'06-mobile.png'))
     assert.equal((await q('select count(*)::int n from da_platform_smtp_settings'))[0].n,0)
     record('browser-acceptance',{outcomes,http,chromeA:a.http,chromeB:b.http,pid:process.pid,origin,zeroSmtp:true})
+    console.log('PASS B19 real Chrome/HTTPS/PG16: full notification reload, read persistence, uncertain POST, negative org/CSRF/Origin & audit cardinality')
   }catch(error){
     for(const b of browsers){try{record('failure-'+b.label,{message:(error as Error).message,dom:await b.eval("({status:document.getElementById('status').textContent,notification:document.getElementById('notification-status').textContent,hidden:document.getElementById('workspace').hidden,count:document.getElementById('notification-count').textContent})")});await b.screenshot(join(dir,'failure-'+b.label+'-'+Date.now()+'.png'))}catch{}}
     record('failure-sql',{readSubmissions,dropped,receipts:await q('select id,read_at from da_notification_receipt')})
@@ -261,4 +266,5 @@ export default async function({container}:any) {
     await new Promise<void>(resolve=>server.close(()=>resolve()));await app.close();await pg.end()
     record('runtime-closed',{pid:process.pid,origin,closed:true,http})
   }
+  } finally { tls.cleanup() }
 }

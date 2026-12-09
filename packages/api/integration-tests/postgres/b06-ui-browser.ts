@@ -155,6 +155,7 @@ export class B06Chrome {
       }
       if(m.method==='Network.requestWillBeSent'){
         this.methods.set(m.params.requestId,m.params.request.method)
+        try{if(new URL(m.params.request.url).origin===this.origin)this.inFlightRequests.add(m.params.requestId)}catch{}
         if(m.params.request.method==='POST'){
           try{
             const url=new URL(m.params.request.url)
@@ -165,8 +166,9 @@ export class B06Chrome {
       }
       if(m.method==='Network.requestWillBeSentExtraInfo')
         this.recordRequestSessionProof(m.params.requestId,m.params?.headers)
-      if(m.method==='Network.loadingFinished')this.finishedRequests.add(m.params.requestId)
-      if(m.method==='Network.loadingFailed')this.failedRequests.add(m.params.requestId)
+      if(m.method==='Network.loadingFinished'){this.finishedRequests.add(m.params.requestId);this.inFlightRequests.delete(m.params.requestId)}
+      if(m.method==='Network.loadingFailed'){this.failedRequests.add(m.params.requestId);this.inFlightRequests.delete(m.params.requestId)}
+      if(m.method==='Page.frameNavigated'&&!m.params?.frame?.parentId)this.inFlightRequests.clear()
       if(m.method==='Runtime.exceptionThrown')this.recordRuntimeException(m.params?.exceptionDetails)
       if(m.method==='Network.responseReceived'){const r=m.params.response,u=new URL(r.url);if(u.origin===this.origin)this.http.push({requestId:m.params.requestId,phase:this.phase,method:this.methods.get(m.params.requestId),path:u.pathname,status:r.status,protocol:r.protocol,tls:r.securityDetails?{protocol:r.securityDetails.protocol,issuer:r.securityDetails.issuer}:null})}}
     for(const m of ['Page.enable','Runtime.enable','Network.enable','Security.enable','Log.enable'])await this.send(m)
@@ -208,6 +210,13 @@ export class B06Chrome {
   private async evalForWait(expression:string,timeoutOrDeadline:number|Deadline,signal?:AbortSignal){const r=await this.send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},timeoutOrDeadline,signal);if(r.exceptionDetails)throw classifyCdpExceptionDetails(r.exceptionDetails,'B06 wait');return r.result?.value}
   // Pass test inputs as CDP values, never splice data into executable JS.
   // This keeps the real Chrome session, cookies, CSRF and HTTP behavior.
+  private inFlightRequests=new Set<string>()
+  private async settleNetwork(maxMs=1500){
+    const deadline=Date.now()+maxMs
+    while(this.inFlightRequests.size>0&&Date.now()<deadline){
+      await new Promise(r=>setTimeout(r,25))
+    }
+  }
   private activeDeadline?:Deadline
   async callFunction(functionDeclaration:string,...values:string[]){
     const bound=this.activeDeadline?Math.max(250,Math.min(10000,this.activeDeadline.remainingMs())):20000
@@ -243,9 +252,10 @@ export class B06Chrome {
       },dl,description)
     }finally{dl.dispose()}
   }
-  async click(selector:string){const p=await this.callFunction("async function(selector){const e=document.querySelector(selector);if(!e)return null;e.scrollIntoView({block:'center'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null}",selector);assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
+  async click(selector:string){await this.settleNetwork(1500);let p:any;try{p=await until(async()=>await this.callFunction("async function(selector){if(document.readyState!=='complete'||document.visibilityState!=='visible')return null;const e=document.querySelector(selector);if(!e)return null;const ws=document.getElementById('workspace');if(ws&&ws.contains(e)){if(ws.hidden)return null;if([...document.querySelectorAll('[id$=\"-status\"]')].some(n=>!n.closest('[hidden]')&&(n.textContent||'').toLowerCase().includes('yükleniyor')))return null;if(location.pathname.startsWith('/organization')&&!e.closest('#organizations')&&e.id!=='logout'&&e.id!=='notification-bell'&&e.id!=='notification-close'&&!(document.getElementById('detail')?.textContent||'').trim().startsWith('{'))return null;}e.scrollIntoView({block:'center',behavior:'instant'});await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r1=e.getBoundingClientRect();await new Promise(r=>setTimeout(r,80));await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));const r2=e.getBoundingClientRect();if(!(r2.width&&r2.height)||Math.abs(r1.top-r2.top)>1||Math.abs(r1.left-r2.left)>1)return null;const x=r2.x+r2.width/2,y=r2.y+r2.height/2;const hit=document.elementFromPoint(x,y);return hit&&(hit===e||e.contains(hit))?{x,y}:null}",selector),25000,'Visible control '+selector)}catch(err){if(err instanceof TestTimeoutError){const diag=await this.callFunctionWithTimeout(1000,"function(selector){const e=document.querySelector(selector);const ws=document.getElementById('workspace');const r=e?e.getBoundingClientRect():null;const x=r?r.x+r.width/2:0,y=r?r.y+r.height/2:0;const hit=e&&r&&r.width&&r.height?document.elementFromPoint(x,y):null;return {ready:document.readyState==='complete',vis:document.visibilityState==='visible',found:!!e,wsHidden:!!ws?.hidden,panelHidden:!!e?.closest('section')?.hidden,loading:[...document.querySelectorAll('[id$=\"-status\"]')].some(n=>!n.closest('[hidden]')&&(n.textContent||'').toLowerCase().includes('yükleniyor')),w:r?Math.round(r.width):0,h:r?Math.round(r.height):0,hitSelf:!!(hit&&e&&(hit===e||e.contains(hit)))}}",[selector]).catch(()=>null);throw new TestTimeoutError(`${err.message} diag=${JSON.stringify(diag)}`,err.category,err.elapsedMs,err.timeoutMs)}throw err};assert.ok(p,'Visible control '+selector);for(const type of ['mousePressed','mouseReleased'])await this.send('Input.dispatchMouseEvent',{type,...p,button:'left',clickCount:1})}
   /** Bind refresh clicks to the Person proven by the real native login. */
   async clickPlatformControlWhenReady(selector:string){
+    await this.settleNetwork(1500)
     const {clickPlatformPointer}=await import('./b06-platform-pointer.mjs')
     await clickPlatformPointer({send:this.send.bind(this),origin:this.origin,
       person:this.expectedPlatformPerson,selector})
@@ -292,9 +302,13 @@ export class B06Chrome {
     await this.send('Page.bringToFront')
     await this.wait("document.visibilityState==='visible'",'B06 workspace foreground')
     const marker=path==='/personal'?'personal-entry':'platform-launcher-panel'
-    const ready=()=>this.callFunction(
-      "function(path,marker){return location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'}",
-      path,marker)
+    const ready=async()=>{
+      const ok=await this.callFunction(
+        "function(path,marker){return document.readyState==='complete'&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))}",
+        path,marker)===true
+      if(ok)await this.settleNetwork(1500)
+      return ok
+    }
     if(await ready()===true)return
     // The privacy lifecycle may have concealed an otherwise correct shell.
     // Re-enter through a single actual document load, not hidden-flag changes
@@ -302,17 +316,20 @@ export class B06Chrome {
     await this.eval("window.__b06PreviousWorkspace=true")
     await this.send('Page.navigate',{url:this.origin+path})
     await until(async()=>await this.callFunction(
-      "function(path,marker){return window.__b06PreviousWorkspace!==true&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'}",
+      "function(path,marker){return window.__b06PreviousWorkspace!==true&&document.readyState==='complete'&&location.pathname===path&&!!document.getElementById(marker)&&!!document.querySelector('#workspace:not([hidden])')&&document.visibilityState==='visible'&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))}",
       path,marker)===true,35000,'B06 fresh workspace document')
+    await this.settleNetwork(1500)
   }
   async select(name:string,role:string){
     await this.send('Page.bringToFront')
     await this.wait("document.visibilityState==='visible'",'B06 organization-select foreground')
-    if(!await this.eval("['/personal','/organization'].includes(location.pathname)&&!!document.querySelector('#workspace:not([hidden])')"))
+    if(!await this.eval("(location.pathname==='/personal'||location.pathname.startsWith('/organization'))&&!!document.querySelector('#workspace:not([hidden])')"))
       await this.openWorkspace('/personal')
     // Wait for the specific organization button to appear before querying its index.
     // The #organizations list is populated asynchronously; querying immediately
     // after bringToFront or login can race against the first render.
+    await this.send('Page.bringToFront')
+    await this.wait("document.readyState==='complete'&&document.visibilityState==='visible'&&!document.getElementById('workspace')?.hidden&&![...document.querySelectorAll('[id$=\"-status\"]')].some(n=>(n.textContent||'').toLowerCase().includes('yükleniyor'))")
     const label=name+' — '+role
     try {
       await until(async()=>await this.callFunction(
@@ -342,22 +359,44 @@ export class B06Chrome {
       }
       throw error
     }
+    await this.settleNetwork(1500)
     const n=await this.callFunction(
       "function(expected){return Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===expected)}",label)
     assert.ok(Number.isInteger(n)&&n>=0)
     await this.click(`#organizations button:nth-child(${n+1})`)
+    // Read-only navigation resilience: if an async workspace fetch shifted #organizations
+    // between coordinate measurement and mouseReleased, re-verify and click once more.
+    try {
+      await until(async()=>{try{return await this.callFunction(
+        "function(expectedRole,expectedName){if(!location.pathname.startsWith('/organization')||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+        role,name)===true}catch(error){const msg=String((error as any)?.message??error);if(error instanceof TestTimeoutError||error instanceof TransientTestError||msg.startsWith('CDP timeout ')||msg.includes('Execution context was destroyed')||msg.includes('Cannot find context'))return false;throw error}},6000,'B06 selected organization initial check')
+    } catch (firstErr) {
+      if(!(firstErr instanceof TestTimeoutError))throw firstErr
+      const isSelected=()=>this.callFunction(
+        "function(expectedRole,expectedName){if(!location.pathname.startsWith('/organization')||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+        role,name)
+      if(await isSelected()!==true){
+        await this.openWorkspace('/personal')
+        await this.settleNetwork(1500)
+        if(await isSelected()!==true){
+          const retryN=await this.callFunction(
+            "function(expected){return Array.from(document.querySelectorAll('#organizations button')).findIndex(b=>b.textContent===expected)}",label)
+          if(Number.isInteger(retryN)&&retryN>=0)await this.click(`#organizations button:nth-child(${retryN+1})`)
+        }
+      }
+    }
     // Use the same data-only CDP channel for the actual post-navigation check.
     // Names and roles must never become executable browser source.
     const selectDl=Deadline.fromTimeout(35000,'B06 selected organization document')
     this.activeDeadline=selectDl
     try {
       await until(async()=>{try{return await this.callFunction(
-        "function(expectedRole,expectedName){if(location.pathname!=='/organization'||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
+        "function(expectedRole,expectedName){if(!location.pathname.startsWith('/organization')||!document.querySelector('#workspace:not([hidden])'))return false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return d.role===expectedRole&&d.name===expectedName}catch{return false}}",
         role,name)===true}catch(error){const msg=String((error as any)?.message??error);if(error instanceof TestTimeoutError||error instanceof TransientTestError||msg.startsWith('CDP timeout ')||msg.includes('Execution context was destroyed')||msg.includes('Cannot find context'))return false;throw error}},35000,'B06 selected organization document')
     } catch (error) {
       try {
         const docState=await this.callFunctionWithTimeout(1000,
-          "function(expectedRole,expectedName){const w=document.getElementById('workspace');let detailParsed=false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');detailParsed=d.role===expectedRole&&d.name===expectedName}catch{};return {documentVisible:document.visibilityState==='visible',workspaceVisible:!!w?.getClientRects().length,pathnameMatched:location.pathname==='/organization',detailParsed}}",
+          "function(expectedRole,expectedName){const w=document.getElementById('workspace');let detailParsed=false;try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');detailParsed=d.role===expectedRole&&d.name===expectedName}catch{};return {documentVisible:document.visibilityState==='visible',workspaceVisible:!!w?.getClientRects().length,pathnameMatched:location.pathname.startsWith('/organization'),detailParsed}}",
           [role,name])
         console.error(formatSanitizedDiagnostic('B06 selected-org diagnostic',{
           ...docState,

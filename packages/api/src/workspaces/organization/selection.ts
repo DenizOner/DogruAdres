@@ -17,7 +17,8 @@ export const scriptOrganizationsSelect: string = `  async function selectOrg(id)
     const request=++organizationRequest;currentOrg='';timelineCursor=null;timelineOrg='';++timelineRequest;el('audit-timeline-section').hidden=true;el('audit-timeline-entries').replaceChildren();el('audit-timeline-status').textContent='';clearInvitationForm();clearPendingInvitations();el('detail').textContent='';el('actor-result').textContent='';if(typeof el('seller').reset==='function')el('seller').reset();clearMemberships();clearOrganizationStores();history.replaceState(null,'','/organization');
     el('memberships').ariaBusy='true';el('memberships-status').textContent='Üyelikler yükleniyor…';
     try{const result=await api('organizations?id='+encodeURIComponent(id));if(request!==organizationRequest)return;
-      currentOrg=id;el('detail').textContent=JSON.stringify(result.organizations[0],null,2);history.replaceState(null,'','/organization?organization='+encodeURIComponent(id));
+      if(result.organizations[0]?.id)id=result.organizations[0].id;
+      currentOrg=id;el('detail').textContent=JSON.stringify(result.organizations[0],null,2);{const orgSlug=result.organizations[0]?.slug;history.replaceState(null,'','/organization/'+encodeURIComponent(orgSlug||id));}
       void loadCompanyLauncher(id,request);
       el('company-vehicles-panel').hidden=false;
       const managerRole=result.organizations[0]?.role;

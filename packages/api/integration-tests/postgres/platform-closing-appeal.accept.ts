@@ -39,7 +39,7 @@ async function verifySmtpTestCredentialScopeOverHttps(
 ):Promise<void>{
   assert.equal(process.env.CI,"true","This SMTP fixture is CI task-only")
   assert.equal(process.env.NODE_ENV,"test","Never use this fixture in production")
-  assert.equal(process.env.B22_UI_AUTO_SCOPE,"b22-ui","Require existing B22 isolated runner")
+  assert.ok(process.env.B22_UI_AUTO_SCOPE==="b22-ui"||process.env.B22_UI_DISPATCH_SCOPE==="b22-ui","Require existing B22 isolated runner")
   const existing=await q("select id from da_platform_smtp_settings")
   assert.equal(existing.length,0,"B22 SMTP negative requires empty task-owned settings table")
   let tcpAttempts=0
@@ -173,7 +173,7 @@ async function verifyCrossSessionClosingReason(input:{
       "mailReason:document.getElementById('platform-closing-email-link-status')?.textContent??'',"+
       "mailHidden:document.getElementById('platform-closing-email-link-panel')?.hidden??true,"+
       "bodyHasReason:document.body.textContent.includes("+JSON.stringify(reason)+")})")
-    const organization=await browser.eval("location.pathname==='/organization'")
+    const organization=await browser.eval("location.pathname.startsWith('/organization')")
     assert.deepEqual(state,{ownerPresent:organization,ownerReason:"",ownerHidden:true,
       mailPresent:!organization,mailReason:"",mailHidden:true,bodyHasReason:false},
       "No old private reason may survive in the page, even in hidden DOM")
@@ -655,8 +655,10 @@ export async function verifyB22PlatformClosingAppeal(input:{
   assert.equal(nativeProof.some((v:any)=>v.id===challenge.id&&v.verified_at),true)
   await staff.send("Page.bringToFront")
   await staff.openWorkspace("/platform")
+  await staff.eval("window.__b22ReloadMarker=true")
   await staff.send("Page.reload",{ignoreCache:true})
-  await staff.wait("document.readyState==='complete' && "+
+  await staff.wait("window.__b22ReloadMarker!==true && "+
+    "document.readyState==='complete' && "+
     "!document.getElementById('workspace').hidden && "+
     "!document.getElementById('platform-closing-panel').hidden")
   for(let page=0;page<foundPage;page++){
@@ -880,8 +882,9 @@ export async function verifyB22PlatformClosingAppeal(input:{
   // Real browser Owner UI: normal HTTPS reload, Organization selection and
   // CDP mouse/keyboard submit. No synthetic .onsubmit() or hidden DOM override.
   await browser.send("Page.bringToFront")
+  await browser.eval("window.__b22ReloadMarker=true")
   await browser.send("Page.reload",{ignoreCache:true})
-  await browser.wait("document.readyState==='complete'&&!document.getElementById('workspace').hidden")
+  await browser.wait("window.__b22ReloadMarker!==true&&document.readyState==='complete'&&document.visibilityState==='visible'&&!document.getElementById('workspace').hidden")
   await browser.select(ownerOrgName,"owner")
   await browser.wait("!document.getElementById('store-owner-pause-panel').hidden")
   await browser.click("#notification-bell")
@@ -1304,8 +1307,8 @@ export async function verifyB22PlatformClosingAppeal(input:{
   // the appeal: their separate authenticated Chrome must display the SAME
   // impersonal description, never a forged action attribution or reason.
   await staff.send("Page.bringToFront")
-  await staff.eval("if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
-  await staff.wait("document.readyState==='complete'&&!document.getElementById('workspace').hidden","F10-second-owner-platform-ready")
+  await staff.eval("window.__b22ReloadMarker=true;if(location.pathname!=='/platform')location.assign('/platform');else location.reload()")
+  await staff.wait("window.__b22ReloadMarker!==true&&location.pathname==='/platform'&&document.readyState==='complete'&&document.visibilityState==='visible'&&!document.getElementById('workspace').hidden","F10-second-owner-platform-ready")
   await staff.select(ownerOrgName,"owner")
   await staff.wait("document.getElementById('notification-bell')&&!document.getElementById('notification-bell').hidden","F10-second-owner-bell-ready")
   await staff.click("#notification-bell")
@@ -2055,8 +2058,10 @@ export async function verifyB22PlatformClosingSecondStageRequest(input:{
   // a genuine fresh page and current server-owned session, never by changing
   // hidden DOM flags or bypassing authorization.
   await browser.send("Page.bringToFront")
+  await browser.eval("window.__b22ReloadMarker=true")
   await browser.send("Page.reload",{ignoreCache:true})
-  await browser.wait("document.readyState==='complete' && "+
+  await browser.wait("window.__b22ReloadMarker!==true && "+
+    "document.readyState==='complete' && "+
     "document.visibilityState==='visible' && "+
     "!document.getElementById('workspace').hidden && "+
     "Array.from(document.querySelectorAll('#organizations button')).some(b=>"+

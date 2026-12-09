@@ -123,7 +123,7 @@ export async function verifyStoreApplicationInitialReadRetry(input:{
         'organization.store_application_created')) as audits`,[organizationId])
   assert.equal(before.length,1)
   await browser.send("Page.bringToFront")
-  await browser.wait("location.pathname==='/organization'&&document.visibilityState==='visible'&&!!document.querySelector('#workspace:not([hidden])')&&document.querySelectorAll('#organizations button').length>0&&!document.getElementById('store-application-panel').hidden&&!document.getElementById('store-application-form').hidden","F09-store-app-org-page-settled")
+  await browser.wait("location.pathname.startsWith('/organization')&&document.visibilityState==='visible'&&!!document.querySelector('#workspace:not([hidden])')&&document.querySelectorAll('#organizations button').length>0&&!document.getElementById('store-application-panel').hidden&&!document.getElementById('store-application-form').hidden","F09-store-app-org-page-settled")
   await browser.eval("(()=>{"+
     "const real=window.fetch.bind(window);"+
     "window.__daApplicationRetryOriginal=window.fetch;"+
@@ -993,9 +993,12 @@ export async function verifyReasonedStoreRejectionDuringPause(x:{
     // the product intentionally initializes hidden. Do not bypass the
     // session/privacy guard or directly alter DOM.hidden. A real Staff
     // user must reopen the policy panel with the existing native UI button.
+    await reviewer.eval("window.__b22ReloadMarker=true")
     await reviewer.send("Page.reload",{ignoreCache:true})
     await reviewer.send("Page.bringToFront")
-    await reviewer.wait("document.visibilityState==='visible' && "+
+    await reviewer.wait("window.__b22ReloadMarker!==true && "+
+      "document.readyState==='complete' && "+
+      "document.visibilityState==='visible' && "+
       "!document.getElementById('workspace').hidden")
     if(await reviewer.eval("document.getElementById('platform-store-policy-panel').hidden")){
       await reviewer.click("#platform-store-policy-open")

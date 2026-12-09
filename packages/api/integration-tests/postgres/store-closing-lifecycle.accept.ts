@@ -559,8 +559,10 @@ export async function verifyOwnerClosingBrowser(input:{
     // session and wait for the server-owned Store option; never inject
     // a synthetic option or bypass protected Owner authorization.
     await browser.send("Page.bringToFront")
+    await browser.eval("window.__b22ReloadMarker=true")
     await browser.send("Page.reload",{ignoreCache:true})
-    await browser.wait("document.readyState==='complete' && "+
+    await browser.wait("window.__b22ReloadMarker!==true && "+
+      "document.readyState==='complete' && "+
       "document.visibilityState==='visible' && "+
       "!document.getElementById('workspace').hidden")
     await browser.select(organizations[0].name,"owner")
@@ -898,6 +900,12 @@ export async function verifyOwnerTemporaryPauseBrowser(input:{
     await browser.eval("window.__b22PreviousConfirm=window.confirm;window.confirm=()=>true")
     assert.equal(await browser.eval("(()=>{const b=document.querySelector('#store-owner-pause-form button[value=resume]');b.focus();return document.activeElement===b})()"),true)
     const resumePosts=ownerPausePostCount()
+    // The corrupt-body resume POST and its reconciling GET are sensitive
+    // (recent strong auth, 300s policy window). A slow runner can cross
+    // the window between the committed POST and the refresh GET, wedging
+    // the panel in its verified-error state; align fixture timestamps
+    // immediately before this cycle, as at the stage boundaries elsewhere.
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     await corruptOwnerPauseReadback(JSON.stringify({
       organization_id:"daorg_wrong",seller_id:ownerStoreId,
       status:"resumed",version:2,replayed:false
@@ -919,8 +927,14 @@ export async function verifyOwnerTemporaryPauseBrowser(input:{
       "select paused,version from da_store_owner_pause where seller_id=$1",[ownerStoreId]))[0],
       {paused:false,version:2},"Invalid HTTP200 body must not disguise committed resume")
     await browser.click('#store-owner-pause-refresh')
-    await browser.wait("document.getElementById('store-owner-pause-status').textContent.includes('satışa açık')&&"+
-      "!document.querySelector('#store-owner-pause-form button[value=pause]').disabled")
+    try {
+      await browser.wait("document.getElementById('store-owner-pause-status').textContent.includes('satışa açık')&&"+
+        "!document.querySelector('#store-owner-pause-form button[value=pause]').disabled")
+    } catch (err) {
+      const diag = await browser.eval("({wsHidden:!!document.getElementById('workspace')?.hidden,panelHidden:!!document.getElementById('store-owner-pause-panel')?.hidden,pauseDisabled:!!document.querySelector('#store-owner-pause-form button[value=pause]')?.disabled,resumeDisabled:!!document.querySelector('#store-owner-pause-form button[value=resume]')?.disabled,statusLen:(document.getElementById('store-owner-pause-status')?.textContent||'').length,isUncertain:(document.getElementById('store-owner-pause-status')?.textContent||'').includes('belirsiz'),isOpen:(document.getElementById('store-owner-pause-status')?.textContent||'').includes('satışa açık'),isError:(document.getElementById('store-owner-pause-status')?.textContent||'').includes('doğrulanamadı')})").catch(()=>({}))
+      const tail = browser.http.slice(-4).map((x:any)=>({m:x.method,p:x.path,s:x.status}))
+      throw new Error(String((err as any)?.message ?? err) + " pause_diag=" + JSON.stringify({diag, tail}))
+    }
     assert.equal(ownerPausePostCount(),resumePosts+1,
       "Owner must reconcile invalid response by GET, never by a second mutation")
     const resumedRows=await q(
@@ -1046,6 +1060,16 @@ export async function verifyOwnerTemporaryPauseBrowser(input:{
       "select id,name,handle,status,approved_at,closed_from,closed_to from seller where id=$1",
       [ownerStoreId]))[0],pauseNativeBefore)
     assert.equal((await cartService.retrieveCart(customerCart.id,{relations:["items"]})).items?.length,2)
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where id=$1 and status='active'",[sessionHash])
+    await browser.send("Page.bringToFront")
+    await browser.eval("window.__b22ReloadMarker=true")
+    await browser.send("Page.reload",{ignoreCache:true})
+    await browser.wait("window.__b22ReloadMarker!==true && "+
+      "document.readyState==='complete' && "+
+      "document.visibilityState==='visible' && "+
+      "!document.getElementById('workspace').hidden")
+    await browser.select(organizations[0].name,"owner")
+    await browser.wait("!document.getElementById('store-owner-pause-panel').hidden")
     await browser.click('#store-owner-pause-refresh')
     await browser.wait("document.getElementById('store-owner-pause-status').textContent.includes('satışa açık')")
     process.stdout.write("PASS B22 real Owner pause concurrency/authorization: two HTTPS requests 200+409, one durable pause; revoked Owner and stale strong session denied without writes; resume restores unchanged Seller\n")
