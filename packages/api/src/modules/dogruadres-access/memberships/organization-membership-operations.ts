@@ -316,9 +316,9 @@ export class OrganizationMembershipOperations {
     if (uniqueOwnerIds.size !== owners.length) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Initial Owners must be distinct canonical Persons")
 
     if (input.slug !== undefined && !isValidOrganizationSlug(input.slug)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid Organization slug")
-    // The slug is permanent and unique. Serialize allocations for the same
-    // derived base inside this transaction; the unique index remains the
-    // backstop if a writer ever bypasses this lock.
+    // The slug is permanent and unique. Allocations serialize on the global
+    // slug lock below; the unique index remains the backstop if a writer
+    // ever bypasses this lock.
     let slug = input.slug ?? organizationSlugBase(name)
     const slugManager = sharedContext.transactionManager as AdvisoryLockManager | undefined
     if (!slugManager || typeof slugManager.execute !== "function") throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug allocation requires an active database transaction")
