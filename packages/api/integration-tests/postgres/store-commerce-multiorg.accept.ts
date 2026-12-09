@@ -376,8 +376,9 @@ export async function verifyB22TwoStoreIndependentStaffApproval(input:{
     try{
       await reviewChrome.send("Page.bringToFront")
       await reviewChrome.openWorkspace("/platform")
+      await reviewChrome.eval("window.__b22ReloadMarker=true")
       await reviewChrome.send("Page.reload",{ignoreCache:true})
-      await reviewChrome.wait("location.pathname==='/platform' && document.visibilityState==='visible' && "+
+      await reviewChrome.wait("window.__b22ReloadMarker!==true && location.pathname==='/platform' && document.readyState==='complete' && document.visibilityState==='visible' && "+
         "!document.getElementById('workspace').hidden && "+
         "!document.getElementById('store-approval-panel').hidden")
       await reviewChrome.click("#store-approval-refresh")
@@ -975,8 +976,9 @@ export async function restoreStorePriceGroupOwnerBrowser(input:{
   // Re-enter through a real reload and server-owned session validation; never
   // toggle hidden flags or fake credentials in the DOM.
   if(await browser.eval("document.getElementById('workspace').hidden")){
+    await browser.eval("window.__b22ReloadMarker=true")
     await browser.send("Page.reload",{ignoreCache:true})
-    await browser.wait("document.readyState==='complete' && "+
+    await browser.wait("window.__b22ReloadMarker!==true && document.readyState==='complete' && "+
       "document.visibilityState==='visible'")
   }
   await browser.wait("!document.getElementById('workspace').hidden")

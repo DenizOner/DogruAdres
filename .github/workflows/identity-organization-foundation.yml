@@ -7,7 +7,7 @@ on:
         description: Authorized isolated acceptance scope
         required: true
         type: choice
-        options: [b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui]
+        options: [b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui, b19-ui, closure-20x]
   pull_request:
     branches: [main]
     # Draft changes use targeted local checks; complete CI starts when ready.
@@ -649,7 +649,7 @@ jobs:
   mfa-postgres16:
     # Preserve isolated workflow_dispatch even though static intentionally skips on dispatch.
     needs: static
-    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true'))) }}
+    if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true'))) }}
     name: MFA migration and transaction — isolated PostgreSQL 16
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -780,10 +780,12 @@ jobs:
   b22-browser-core:
     # Dedicated parallel job for real Chrome, WCAG axe-core, ClamAV and UI acceptance.
     needs: static
-    if: ${{ always() && !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true'))) }}
+    if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true'))) }}
     name: B22 Chrome Core — Store, Buyer, Seller & ClamAV
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Full main-child trial legitimately takes ~24m (see pg16 harness budget
+    # evidence) plus ClamAV/setup steps; 25m truncated it mid-run.
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16.15
@@ -968,7 +970,7 @@ jobs:
       - name: B22 real Chrome after signed R1 activation on separate disposable database
         if: github.event_name != 'workflow_dispatch'
         working-directory: packages/api
-        timeout-minutes: 18
+        timeout-minutes: 35
         env:
           CI: 'true'
           PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
@@ -1138,6 +1140,26 @@ jobs:
             ${{ runner.temp }}/b08-ui-evidence.log
             ${{ runner.temp }}/b08-ui-evidence/
           if-no-files-found: error
+      - name: B19-only real Chrome HTTPS and PostgreSQL 16 notification acceptance
+        if: github.event_name == 'workflow_dispatch' && inputs.scope == 'b19-ui'
+        working-directory: packages/api
+        timeout-minutes: 8
+        env:
+          CI: 'true'
+          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
+          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
+          PG_MFA_TEST_SCOPE: b19-ui
+          B19_UI_DISPATCH_SCOPE: b19-ui
+        run: |
+          if ! command -v certutil >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y libnss3-tools
+          fi
+          command -v openssl
+          command -v certutil
+          command -v google-chrome
+          set -o pipefail
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b19-ui-evidence.log"
 
   b22-browser-admin-vehicle-verify:
     # Parallel Chrome/PG16 job for Vehicle WCAG, Admin SMTP, and full verification.
@@ -1274,6 +1296,19 @@ jobs:
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/b22-admin-vehicle-provenance"
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/verification.log"
+      - name: B19 real Chrome HTTPS and PostgreSQL 16 notification acceptance
+        working-directory: packages/api
+        timeout-minutes: 6
+        env:
+          CI: 'true'
+          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
+          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
+          PG_MFA_TEST_SCOPE: b19-ui
+          B19_UI_AUTO_SCOPE: b19-ui
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/b22-admin-vehicle-provenance"
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/b19-notifications.log"
       - name: Record Admin SMTP, Vehicle & Verification producer provenance
         run: |
           export GIT_HEAD_SHA="$(git rev-parse HEAD)"
@@ -1368,4 +1403,324 @@ jobs:
           export ACCEPTANCE_GATE_INPUT="$(node -e 'const d = JSON.parse(process.env.GATE_BASE_JSON); d.actualHeadSha = process.argv[1]; console.log(JSON.stringify(d))' "$ACTUAL_SHA")"
           node --test quality/ci/acceptance-gate.test.mjs
           node quality/ci/acceptance-gate.mjs
+
+  closure-20x-vehicle:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
+    name: Closure 20x — Vehicle Browser & F23 Readiness
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node & Bun
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Runner dependency preflight
+        run: |
+          test "$(bun --version)" = "1.4.2"
+          node --version
+          command -v google-chrome
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Run 20 consecutive vehicle-browser-axe trials
+        working-directory: packages/api
+        run: |
+          HEAD_SHA="$(git rev-parse --short HEAD)"
+          PASS=0
+          for i in $(seq 1 20); do
+            START_MS=$(date +%s%3N)
+            if bun integration-tests/postgres/vehicle-browser-axe.test.ts; then
+              END_MS=$(date +%s%3N)
+              echo "TRIAL $i/20 PASS head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=vehicle-browser-axe cleanup=ok"
+              PASS=$((PASS+1))
+            else
+              END_MS=$(date +%s%3N)
+              echo "TRIAL $i/20 FAIL head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=vehicle-browser-axe"
+              exit 1
+            fi
+          done
+          echo "VEHICLE_20X_PASS=$PASS/20"
+
+  closure-20x-b06:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
+    name: Closure 20x — B06 Setup, Native Challenge & Org Selection (Batch ${{ matrix.batch }}/5)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        batch: [1, 2, 3, 4, 5]
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: mfa_test
+          POSTGRES_PASSWORD: ci-disposable-only-not-a-real-secret
+          POSTGRES_DB: mfa_ci_ephemeral
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mfa_test -d mfa_ci_ephemeral"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout exact ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node & Bun
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Runner dependency preflight
+        run: |
+          if ! command -v certutil >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y libnss3-tools
+          fi
+          test "$(bun --version)" = "1.4.2"
+          node --version
+          command -v openssl
+          command -v certutil
+          command -v google-chrome
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Run 4 consecutive B06-UI trials on PG16 (batch ${{ matrix.batch }}/5)
+        working-directory: packages/api
+        env:
+          CI: 'true'
+          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
+          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
+          PG_MFA_TEST_SCOPE: b06-ui
+          B06_UI_DISPATCH_SCOPE: b06-ui
+          B06_EVIDENCE_DIR: ${{ runner.temp }}/b06-ui-evidence
+        run: |
+          HEAD_SHA="$(git rev-parse --short HEAD)"
+          PASS=0
+          for i in $(seq 1 4); do
+            rm -rf "$B06_EVIDENCE_DIR" && mkdir -p "$B06_EVIDENCE_DIR"
+            START_MS=$(date +%s%3N)
+            if bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts; then
+              END_MS=$(date +%s%3N)
+              echo "B06_BATCH_${{ matrix.batch }}_TRIAL $i/4 PASS head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b06-ui cleanup=ok"
+              PASS=$((PASS+1))
+            else
+              END_MS=$(date +%s%3N)
+              echo "B06_BATCH_${{ matrix.batch }}_TRIAL $i/4 FAIL head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b06-ui"
+              exit 1
+            fi
+          done
+          echo "B06_BATCH_${{ matrix.batch }}_PASS=$PASS/4"
+
+  closure-20x-b19:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
+    name: Closure 20x — B19 Notification Reload & Read Persistence (Batch ${{ matrix.batch }}/5)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        batch: [1, 2, 3, 4, 5]
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: mfa_test
+          POSTGRES_PASSWORD: ci-disposable-only-not-a-real-secret
+          POSTGRES_DB: mfa_ci_ephemeral
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mfa_test -d mfa_ci_ephemeral"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout exact ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node & Bun
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Runner dependency preflight
+        run: |
+          if ! command -v certutil >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y libnss3-tools
+          fi
+          test "$(bun --version)" = "1.4.2"
+          node --version
+          command -v openssl
+          command -v certutil
+          command -v google-chrome
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Run 4 consecutive B19-UI trials on PG16 (batch ${{ matrix.batch }}/5)
+        working-directory: packages/api
+        env:
+          CI: 'true'
+          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
+          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
+          PG_MFA_TEST_SCOPE: b19-ui
+          B19_UI_DISPATCH_SCOPE: b19-ui
+        run: |
+          HEAD_SHA="$(git rev-parse --short HEAD)"
+          PASS=0
+          for i in $(seq 1 4); do
+            START_MS=$(date +%s%3N)
+            if bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts; then
+              END_MS=$(date +%s%3N)
+              echo "B19_BATCH_${{ matrix.batch }}_TRIAL $i/4 PASS head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b19-ui cleanup=ok"
+              PASS=$((PASS+1))
+            else
+              END_MS=$(date +%s%3N)
+              echo "B19_BATCH_${{ matrix.batch }}_TRIAL $i/4 FAIL head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b19-ui"
+              exit 1
+            fi
+          done
+          echo "B19_BATCH_${{ matrix.batch }}_PASS=$PASS/4"
+
+  closure-20x-b22:
+    if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
+    name: Closure 20x — B22 Core (Batch ${{ matrix.batch }}/10)
+    runs-on: ubuntu-24.04
+    # Two sequential full trials (~24m each legitimately) plus setup need
+    # more than the former 60m job cap; the child cap itself is 29m.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: true
+      matrix:
+        batch: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: mfa_test
+          POSTGRES_PASSWORD: ci-disposable-only-not-a-real-secret
+          POSTGRES_DB: mfa_ci_ephemeral
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mfa_test -d mfa_ci_ephemeral"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7.4-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout exact ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node & Bun
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        id: setup_bun_b22
+        continue-on-error: true
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Fallback to official pinned Bun from npm
+        if: steps.setup_bun_b22.outcome == 'failure'
+        run: npm install -g --no-audit --no-fund bun@1.4.2
+      - name: Verify exact Bun and Node runtime
+        run: |
+          test "$(bun --version)" = "1.4.2"
+          node --version
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Runner dependency preflight (Chrome, NSS, ClamAV, Bubblewrap)
+        run: |
+          if ! command -v certutil >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y libnss3-tools
+          fi
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y -qq --no-install-recommends \
+            clamav-daemon clamav-freshclam bubblewrap poppler-utils imagemagick \
+            apparmor-profiles apparmor-utils acl
+          test -r /usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+          sudo install -m 0644 /usr/share/apparmor/extra-profiles/bwrap-userns-restrict /etc/apparmor.d/bwrap-userns-restrict
+          sudo apparmor_parser -r /etc/apparmor.d/bwrap-userns-restrict
+          test "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns)" = "1"
+          sudo systemctl stop clamav-freshclam.service >/dev/null 2>&1 || true
+          sudo sed -i '/^NotifyClamd[[:space:]]/d' /etc/clamav/freshclam.conf
+          sudo freshclam --config-file=/etc/clamav/freshclam.conf --stdout
+          test -s /var/lib/clamav/daily.cvd || test -s /var/lib/clamav/daily.cld
+          test -s /var/lib/clamav/main.cvd || test -s /var/lib/clamav/main.cld
+          /usr/bin/bwrap --unshare-all --new-session --ro-bind /usr /usr --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp -- /usr/bin/true
+          conf=/etc/clamav/clamd.conf
+          test -r "$conf"
+          sock=$(awk '$1=="LocalSocket" {print $2}' "$conf" | head -n1)
+          case "$sock" in
+            /run/clamav/clamd.ctl|/var/run/clamav/clamd.ctl) ;;
+            *) echo "REFUSED: unexpected ClamAV socket"; exit 1;;
+          esac
+          if grep -Eq '^[[:space:]]*TCPSocket[[:space:]]+[0-9]+' "$conf"; then
+            echo "REFUSED: ClamAV must have no TCP listener"
+            exit 1
+          fi
+          sudo systemctl restart clamav-daemon.socket clamav-daemon.service
+          for attempt in {1..100}; do
+            if [ -S "$sock" ] && sudo systemctl is-active --quiet clamav-daemon.service; then break; fi
+            sleep 1
+          done
+          test -S "$sock" && sudo systemctl is-active --quiet clamav-daemon.service
+          sudo setfacl -m "u:$(id -un):rw" "$sock"
+          test -r "$sock"
+          echo "DOGRUADRES_CLAMD_SOCKET=$sock" >> "$GITHUB_ENV"
+          echo "DOGRUADRES_B22_SAFE_REVIEW_TEST=true" >> "$GITHUB_ENV"
+          command -v openssl && command -v certutil && command -v google-chrome
+      - name: Run 2 consecutive B22-UI trials (batch ${{ matrix.batch }}/10)
+        working-directory: packages/api
+        env:
+          CI: 'true'
+          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
+          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
+          PG_MFA_TEST_SCOPE: b22-ui
+          B22_UI_DISPATCH_SCOPE: b22-ui
+        run: |
+          HEAD_SHA="$(git rev-parse --short HEAD)"
+          PASS=0
+          for i in $(seq 1 2); do
+            START_MS=$(date +%s%3N)
+            if bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts; then
+              END_MS=$(date +%s%3N)
+              echo "BATCH_${{ matrix.batch }}_TRIAL $i/2 PASS head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b22-ui cleanup=ok"
+              PASS=$((PASS+1))
+            else
+              END_MS=$(date +%s%3N)
+              echo "BATCH_${{ matrix.batch }}_TRIAL $i/2 FAIL head=$HEAD_SHA elapsed_ms=$((END_MS-START_MS)) scope=b22-ui"
+              exit 1
+            fi
+          done
+          echo "B22_BATCH_${{ matrix.batch }}_PASS=$PASS/2"
 
