@@ -62,6 +62,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
     const payload={...Object.fromEntries(new FormData(form)),
       declared_activities:selectedActivities,primary_activity:primaryActivity};
     if(!payload.tax_identifier)delete payload.tax_identifier;
+    if(!payload.requested_slug)delete payload.requested_slug;
     const id=organizationDraftId||'daorgapp_'+crypto.randomUUID().replaceAll('-','');
     organizationDraftId=id;
     const version=organizationDraftVersion,epoch=viewEpoch;
@@ -221,6 +222,50 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
       el('organization-document-file').value='';
       chooseOrganizationDocument(e.dataTransfer.files[0]);
     };
+  }
+
+  function deriveOrganizationSlug(name){
+    const folded=String(name||'').normalize('NFKC').replace(/İ/g,'i').replace(/I/g,'ı').toLowerCase()
+      .replace(/[şğüöçıâîûß]/g,c=>({'ş':'s','ğ':'g','ü':'u','ö':'o','ç':'c','ı':'i','â':'a','î':'i','û':'u','ß':'ss'}[c]||c));
+    const legal=['ltd','limited','sti','sirketi','as','anonim','company','inc','llc','gmbh','sarl'];
+    const words=folded.split(/[^a-z0-9]+/).filter(Boolean);
+    for(;;){const j=n=>words.slice(-n).join('');
+      if(words.length>1&&legal.includes(words[words.length-1])){words.pop();continue}
+      if(words.length>3&&legal.includes(j(3))){words.length-=3;continue}
+      if(words.length>2&&legal.includes(j(2))){words.length-=2;continue}
+      break}
+    let slug=words.join('-');
+    while(slug.startsWith('store-'))slug=slug.slice(6);
+    if(slug.length>48){const cut=slug.slice(0,48),b=cut.lastIndexOf('-');slug=(b>=3?cut.slice(0,b):cut).replace(/^-+|-+$/g,'')}
+    if(slug.length<3||/^\\d+$/.test(slug))return 'sirket';
+    return slug;
+  }
+  let organizationSlugCheckSeq=0,organizationSlugTimer=null;
+  async function checkOrganizationSlug(){
+    const form=el('organization-draft-form'),status=el('organization-slug-status');
+    if(!form||!status)return;
+    const slug=(form.elements.requested_slug?.value||'').trim();
+    const seq=++organizationSlugCheckSeq;
+    if(!slug){status.textContent='';return}
+    try{
+      const result=await api('organization-applications?action=slug_availability&slug='+encodeURIComponent(slug)+(organizationDraftId?'&application_id='+encodeURIComponent(organizationDraftId):''));
+      if(seq!==organizationSlugCheckSeq)return;
+      status.textContent=result.available?'Bu kısa ad uygun görünüyor.':'Bu kısa ad kullanılıyor veya geçerli değil; onay anında uygun türev atanır.';
+    }catch(error){if(seq===organizationSlugCheckSeq)status.textContent=''}
+  }
+  function queueOrganizationSlugCheck(){
+    if(organizationSlugTimer)clearTimeout(organizationSlugTimer);
+    organizationSlugTimer=setTimeout(()=>{void checkOrganizationSlug()},350);
+  }
+  if(el('organization-draft-form')){
+    const slugForm=el('organization-draft-form');
+    const legalInput=slugForm.elements.legal_name,slugInput=slugForm.elements.requested_slug;
+    if(legalInput&&slugInput)legalInput.addEventListener('input',()=>{
+      if(slugInput.dataset.touched)return;
+      slugInput.value=deriveOrganizationSlug(legalInput.value);
+      queueOrganizationSlugCheck();
+    });
+    if(slugInput)slugInput.addEventListener('input',()=>{slugInput.dataset.touched='1';queueOrganizationSlugCheck()});
   }
 
   if(el('organization-application-submit'))el('organization-application-submit').onclick=async()=>{

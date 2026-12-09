@@ -7,6 +7,7 @@ import { IdentityAccessDenied, IdentitySessions, type SecuritySql } from "../../
 
 
 import { draftPayload, withdrawDraftPayload, type OrganizationDraftCursor } from "./schemas"
+import { isValidOrganizationSlug } from "../organization-slug"
 
 const draftId = /^daorgapp_[0-9a-f]{32}$/
 const cursorTime = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/
@@ -18,7 +19,7 @@ export async function listOrganizationDrafts(
   if(!session)return null
   // Stable keyset: newest first, IDs break equal-timestamp ties.
   // PostgreSQL microseconds must not be truncated to JS Date milliseconds.
-  const rows=await db.execute(`select id,business_kind,legal_name,landline_phone,tax_identifier,
+  const rows=await db.execute(`select id,business_kind,legal_name,landline_phone,tax_identifier,requested_slug,
       declared_activities,primary_activity,status,version,review_notes,organization_id,created_at,updated_at,
       to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time,
       (select mime_type from da_organization_application_document where application_id=da_organization_application.id and is_current=true limit 1) as doc_mime,
@@ -44,6 +45,7 @@ export async function listOrganizationDrafts(
       id:r.id,business_kind:r.business_kind,
       legal_name:r.legal_name,landline_phone:r.landline_phone,
       tax_identifier:r.tax_identifier??null,
+      requested_slug:r.requested_slug??null,
       declared_activities:r.declared_activities,primary_activity:r.primary_activity,status:r.status,
       version:Number(r.version),
       review_notes:r.review_notes??null,
@@ -75,28 +77,28 @@ export async function saveOrganizationDraft(db:SecuritySql,token:string,value:un
   if(!found.length){
     if(input.expected_version!==0)return {conflict:true as const}
     await db.execute(`insert into da_organization_application
-      (id,applicant_person_id,business_kind,legal_name,landline_phone,tax_identifier,
+      (id,applicant_person_id,business_kind,legal_name,landline_phone,tax_identifier,requested_slug,
        declared_activities,primary_activity,status,version)
-      values(?,?,?,?,?,?,?::jsonb,?,'draft',1)`,
+      values(?,?,?,?,?,?,?,?::jsonb,?,'draft',1)`,
       [input.application_id,session.person_id,input.business_kind,
-        input.legal_name,input.landline_phone,input.tax_identifier??null,
+        input.legal_name,input.landline_phone,input.tax_identifier??null,input.requested_slug??null,
         JSON.stringify(input.declared_activities),input.primary_activity])
   }else{
     if(Number(found[0].version)!==input.expected_version)return {conflict:true as const}
     const updated=await db.execute(`update da_organization_application
-      set business_kind=?,legal_name=?,landline_phone=?,tax_identifier=?,
+      set business_kind=?,legal_name=?,landline_phone=?,tax_identifier=?,requested_slug=?,
         declared_activities=?::jsonb,primary_activity=?,status='draft',
         version=version+1,updated_at=clock_timestamp()
       where id=? and applicant_person_id=? and status in ('draft','correction_requested') and version=?
         and (status='draft' or
-          ROW(business_kind,legal_name,landline_phone,tax_identifier,primary_activity)
-            IS DISTINCT FROM ROW(?,?,?,?,?)
+          ROW(business_kind,legal_name,landline_phone,tax_identifier,requested_slug,primary_activity)
+            IS DISTINCT FROM ROW(?,?,?,?,?,?)
           or NOT (declared_activities @> ?::jsonb and declared_activities <@ ?::jsonb))
       returning id`,
-      [input.business_kind,input.legal_name,input.landline_phone,input.tax_identifier??null,
+      [input.business_kind,input.legal_name,input.landline_phone,input.tax_identifier??null,input.requested_slug??null,
         JSON.stringify(input.declared_activities),input.primary_activity,
         input.application_id,session.person_id,input.expected_version,
-        input.business_kind,input.legal_name,input.landline_phone,input.tax_identifier??null,
+        input.business_kind,input.legal_name,input.landline_phone,input.tax_identifier??null,input.requested_slug??null,
         input.primary_activity,JSON.stringify(input.declared_activities),JSON.stringify(input.declared_activities)])
     if(updated.length!==1)return {conflict:true as const}
   }
@@ -156,6 +158,29 @@ export async function withdrawOrganizationDraft(
     values(?,?,now())`,[randomUUID(),auditId])
   return {conflict:false as const,application_id:input.application_id,
     status:"withdrawn" as const,version:Number(updated[0].version)}
+}
+
+/**
+ * Advisory availability for an applicant-chosen Organization slug. Exact
+ * issued slugs are always taken; another Person's live application claim is
+ * also taken. The caller's own drafts never block the caller. Approval
+ * re-resolves under the global slug lock, so a race to approval suffixes
+ * instead of failing — this check only guides the form.
+ */
+export async function organizationSlugAvailability(
+  db:SecuritySql,token:string,slug:string,applicationId?:string
+) {
+  const session=await new IdentitySessions(db).current(token,false,false)
+  if(!session)return null
+  if(!isValidOrganizationSlug(slug))return {available:false as const}
+  const issued=await db.execute(`select 1 from da_organization where slug=? limit 1`,[slug])
+  if(issued.length)return {available:false as const}
+  const claims=await db.execute(`select 1 from da_organization_application
+      where requested_slug=? and applicant_person_id<>?
+        and status in ('draft','submitted','in_review','correction_requested')
+        ${applicationId?"and id<>?":""} limit 1`,
+    applicationId?[slug,session.person_id,applicationId]:[slug,session.person_id])
+  return claims.length?{available:false as const}:{available:true as const}
 }
 
 /**

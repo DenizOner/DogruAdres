@@ -37,6 +37,7 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
     el('organization-document-info').textContent='';
     el('organization-document-info').hidden=true;
     el('organization-draft-status').textContent='';
+    {const slugInput=el('organization-draft-form').elements.requested_slug;if(slugInput)delete slugInput.dataset.touched;if(el('organization-slug-status'))el('organization-slug-status').textContent='';}
     el('organization-draft-form').reset();
     lockOrganizationDraftSelection(false);
     setOrgStep(1);
@@ -113,6 +114,8 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
           form.elements.legal_name.value=item.legal_name;
           form.elements.landline_phone.value=item.landline_phone;
           if(form.elements.tax_identifier)form.elements.tax_identifier.value=item.tax_identifier||'';
+          if(form.elements.requested_slug){form.elements.requested_slug.value=item.requested_slug||'';if(item.requested_slug)form.elements.requested_slug.dataset.touched='1';else delete form.elements.requested_slug.dataset.touched}
+          if(el('organization-slug-status'))el('organization-slug-status').textContent=item.requested_slug?'Kayıtlı kısa ad tercihi kullanılacak.':'';
           form.querySelector('button').disabled=false;
           el('organization-draft-withdraw').hidden=false;
           el('organization-document-section').hidden=false;
@@ -168,6 +171,7 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
     if(!el('organization-draft-form'))return;
     el('organization-document-file').value='';
     el('organization-draft-form').reset();
+    {const slugInput=el('organization-draft-form').elements.requested_slug;if(slugInput)delete slugInput.dataset.touched;if(el('organization-slug-status'))el('organization-slug-status').textContent='';}
     el('organization-draft-form').querySelector('button').disabled=false;
     el('organization-draft-withdraw').hidden=true;
     el('organization-draft-status').textContent='Yeni taslak; hiçbir başvuru henüz gönderilmedi.';
