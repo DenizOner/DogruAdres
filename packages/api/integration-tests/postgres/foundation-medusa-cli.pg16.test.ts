@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import { verifyB22OwnedSellerConstraints } from "./ownership.pg16.test"
 import { createHash, randomBytes } from "node:crypto"
 import { Migration20261106090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261106090000"
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { splitB06Diagnostic } from "./b06-diagnostic-output.mjs"
 import { mkdtempSync, readdirSync, rmSync, unlinkSync, rmdirSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -369,15 +369,62 @@ async function run(){
           "PASS B22 Chrome/HTTPS/PG16: revoked Store ownership preserves historical application but hides live Seller status and private rejection reason in Owner HTTP and UI; no new audit",
           "PASS B22 Chrome/HTTPS/PG16: two authorized Stores; overlapping refresh dedup, second target and consent preserved, removed target resets name/URL/risk across repeat refresh; manual Store selection restores blank safe form, zero writes",
         ] as const
-        function invoke(file:string,env:NodeJS.ProcessEnv,direct=false){
+        async function invoke(file:string,env:NodeJS.ProcessEnv,direct=false){
           // The main B22 child now observes the genuine 120s Redis native
           // Cart lease; do not let the older 210s watchdog truncate the proof.
+          // Budget evidence (GitHub ubuntu-24.04): the only fully passing
+          // trial on record (834c2ef) took 1430670ms end-to-end, and run
+          // 48063310411 was killed at the old 1320s cap while PG16 fault
+          // timestamps prove continuous progress into the final stages
+          // (segment pace within ~10% of the passing trial). The cap is
+          // therefore 1740s: legitimate workload plus runner-variance
+          // margin, not a hang allowance. The streaming relay and 60s
+          // heartbeat below replace the old spawnSync silence, during
+          // which no output appeared for the child's entire lifetime.
           const timeoutMs=file.includes("store-ui.exec.ts")&&
             env.B22_UI_PREPARE!=="true"&&env.B22_ADMIN_SMTP!=="true"
-            ?1320000:file.includes("audit-worker.exec.ts")?360000:210000
-          const child=spawnSync(process.execPath,direct?[file]:["run","medusa","exec",file],{
-            cwd:process.cwd(),env,encoding:"utf8",timeout:timeoutMs,
-            maxBuffer:3*1024*1024})
+            ?1740000:file.includes("audit-worker.exec.ts")?360000:210000
+          const relayed=new Set<string>()
+          let lastProof="none"
+          const relayLine=(line:string)=>{
+            if(task.B22_SMTP_CANARY&&line.includes(task.B22_SMTP_CANARY))return
+            if(!/^(PASS B22|PASS B06|OBSERVED B22|NOT TESTED B22|CLEANUP:)/.test(line))return
+            relayed.add(line);lastProof=line.slice(0,160)
+            process.stdout.write(line+"\n")
+          }
+          const startedAt=Date.now()
+          const heartbeat=setInterval(()=>{
+            process.stdout.write("B22_CHILD_HEARTBEAT stage="+file.split("/").pop()+
+              " elapsed_s="+Math.round((Date.now()-startedAt)/1000)+
+              " last_proof="+JSON.stringify(lastProof)+"\n")
+          },60000)
+          heartbeat.unref?.()
+          const proc=spawn(process.execPath,direct?[file]:["run","medusa","exec",file],{
+            cwd:process.cwd(),env,stdio:["ignore","pipe","pipe"]})
+          let stdout="";let stderr="";let pending="";let timedOut=false;let overflow=false
+          let spawnError:Error|null=null
+          const killTimer=setTimeout(()=>{timedOut=true;proc.kill("SIGTERM");
+            setTimeout(()=>proc.kill("SIGKILL"),15000).unref?.()},timeoutMs)
+          proc.stdout?.setEncoding("utf8");proc.stderr?.setEncoding("utf8")
+          proc.stdout?.on("data",(chunk:string)=>{
+            stdout+=chunk
+            if(stdout.length>8*1024*1024){overflow=true;proc.kill("SIGKILL");return}
+            pending+=chunk
+            let idx=pending.indexOf("\n")
+            while(idx>=0){relayLine(pending.slice(0,idx).replace(/\r$/,""));pending=pending.slice(idx+1);idx=pending.indexOf("\n")}
+          })
+          proc.stderr?.on("data",(chunk:string)=>{stderr+=chunk;
+            if(stderr.length>8*1024*1024){overflow=true;proc.kill("SIGKILL")}})
+          proc.on("error",(err:Error)=>{spawnError=err})
+          const [exitCode,exitSignal]=await new Promise<[number|null,string|null]>(resolve=>{
+            proc.on("close",(code:number|null,signal:string|null)=>resolve([code,signal]))})
+          clearTimeout(killTimer);clearInterval(heartbeat)
+          if(pending)relayLine(pending.replace(/\r$/,""))
+          const childError:Error|null=timedOut
+            ?Object.assign(Error("spawnSync "+process.execPath+" ETIMEDOUT"),{code:"ETIMEDOUT"})
+            :overflow?Object.assign(Error("spawnSync maxBuffer exceeded"),{code:"ERR_CHILD_PROCESS_STDIO_MAXBUFFER"})
+            :spawnError
+          const child={stdout,stderr,status:exitCode,signal:exitSignal,error:childError}
           if(task.B22_SMTP_CANARY)assert.ok(!String(child.stdout??"").concat(String(child.stderr??"")).includes(task.B22_SMTP_CANARY),"SMTP canary leaked to child logs")
           const valid=String(child.stdout??"").split("\n")
             .filter(x=>/^PASS B22 Chrome:|^PASS B22 real PG16: post-primary-proof forced audit failure|^PASS B22 native organization\.read role policy:|^PASS B22 Owner role policy:|^PASS B22 protected Owner mutation negatives:|^PASS B22 protected Owner management:|^PASS B22 explicit permission:|^PASS B22 pre-revocation control:|^PASS B22 real Mercur validate:|^PASS B22 native payment simulation:|^PASS B22 native completed Cart retry:|^PASS B22 native payment denial:|^PASS B22 post-L cutoff:|^PASS B22 concurrent native Cart checkout:|^PASS B22 PostgreSQL expired lock behavior:|^OBSERVED B22 abrupt Medusa process exit:|^PASS B22 official Redis provider:|^PASS B22 Redis native Cart crash recovery:|^PASS B22 native Cart TTL units:|^PASS B22 native Mercur product workflow:|^PASS B22 Mercur 2\.4 Store regions:|^PASS B22 native Store BuyerOrg group PriceList capability:|^PASS B22 BuyerOrg native private TRY reference:|^PASS B22 Buyer catalogue:|^PASS B22 native TRY Offer list price:|^PASS B22 audited Store price group:|^PASS B22 Store price group F-01\/F-02:|^PASS B22 suspended Seller Organization:|^PASS B22 audit worker:|^PASS B22 real Owner 30-day closing intent\/withdraw:|^PASS B22 real audit relay:|^PASS B22 audit real ACK:|^PASS B22 audit natural lease:|^PASS B22 audit native scheduler and crash restart:|^PASS B22 native reconciliation confirmed:|^PASS B22 CR-03 real Chrome\/HTTP\/PG16:|^PASS B22 Chrome\/HTTP\/PG16: 10 MiB tax cert upload,|^PASS B22 Chrome\/HTTP\/PG16: staff unscanned document denied,|^PASS B22 Chrome\/HTTP\/PG16: corrected tax certificate|^PASS B22 Chrome\/HTTP\/PG16: PNG drag drop requires visible upload,|^PASS B22 Chrome\/HTTP\/PG16: reviewer 101 submitted queue pages,|^PASS B22 Chrome\/HTTP\/PG16: individual business PNG two retained versions,|^NOT TESTED B22 Chrome:|^PASS B22 test fixture:|^PASS B06 disposable native activation/.test(x) ||
@@ -424,7 +471,8 @@ async function run(){
               "PASS B22 Chrome: revoked products.edit prevents native Store connection via Owner HTTP; SellerMember and canonical audit unchanged",
               "PASS B22 Chrome/HTTP/PG16: corrected tax certificate resubmission required new upload; two versions retained; withdrawn approval denied",
             ].includes(x))
-            if(scoped.length)process.stdout.write(scoped.join("\n")+"\n")
+            const unrelayedScoped=scoped.filter(x=>!relayed.has(x))
+            if(unrelayedScoped.length)process.stdout.write(unrelayedScoped.join("\n")+"\n")
             // Diagnostics must survive a long task log without disclosing
             // request bodies, passwords, TOTP or personal records. The prior
             // tail-only error hid both the failing source line and ETIMEDOUT.
@@ -449,13 +497,14 @@ async function run(){
             throw Error("B22 dedicated task-only child stage failed ["+nativeStatus+"]: "+sanitized(
               String(child.error??"exit "+child.status)+"\n"+diagnostic.remainder))
           }
-          process.stdout.write(valid+"\n")
+          const unrelayed=valid.split("\n").filter(x=>x&&!relayed.has(x))
+          if(unrelayed.length)process.stdout.write(unrelayed.join("\n")+"\n")
           return valid
         }
         const script="./integration-tests/postgres/store-ui.exec.ts"
-        assert.ok(invoke(script,{...task,B22_UI_PREPARE:"true"}).includes("PASS B22 test fixture:"))
-        assert.ok(invoke("./integration-tests/postgres/b06-activation.pg16.ts",task,true).includes("PASS B06 disposable native activation"))
-        const result=invoke(script,{...task,DOGRUADRES_MFA_RUNTIME_ENABLED:"true",
+        assert.ok((await invoke(script,{...task,B22_UI_PREPARE:"true"})).includes("PASS B22 test fixture:"))
+        assert.ok((await invoke("./integration-tests/postgres/b06-activation.pg16.ts",task,true)).includes("PASS B06 disposable native activation"))
+        const result=await invoke(script,{...task,DOGRUADRES_MFA_RUNTIME_ENABLED:"true",
           DOGRUADRES_MFA_SETTINGS_ENABLED:"true",DOGRUADRES_MFA_ENROLLMENT_ENABLED:"true"})
         if(process.env.B22_ADMIN_SMTP==="true"){
           assert.ok(result.includes("PASS B22 Chrome: native Admin SMTP same-origin MFA/grant GET200"))
@@ -709,7 +758,7 @@ async function run(){
 
         // Run native Access/Index/crash test only after Chrome is finished,
         // using the same disposable database and installed Medusa modules.
-        const audit=invoke("./integration-tests/postgres/audit-worker.exec.ts",
+        const audit=await invoke("./integration-tests/postgres/audit-worker.exec.ts",
           {...task,DOGRUADRES_MFA_RUNTIME_ENABLED:"true",
             DOGRUADRES_MFA_SETTINGS_ENABLED:"true",
             DOGRUADRES_MFA_ENROLLMENT_ENABLED:"true"})

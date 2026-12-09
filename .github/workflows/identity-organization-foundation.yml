@@ -783,7 +783,9 @@ jobs:
     if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true'))) }}
     name: B22 Chrome Core — Store, Buyer, Seller & ClamAV
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    # Full main-child trial legitimately takes ~24m (see pg16 harness budget
+    # evidence) plus ClamAV/setup steps; 25m truncated it mid-run.
+    timeout-minutes: 45
     services:
       postgres:
         image: postgres:16.15
@@ -968,7 +970,7 @@ jobs:
       - name: B22 real Chrome after signed R1 activation on separate disposable database
         if: github.event_name != 'workflow_dispatch'
         working-directory: packages/api
-        timeout-minutes: 18
+        timeout-minutes: 35
         env:
           CI: 'true'
           PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
@@ -1601,7 +1603,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
     name: Closure 20x — B22 Core (Batch ${{ matrix.batch }}/10)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # Two sequential full trials (~24m each legitimately) plus setup need
+    # more than the former 60m job cap; the child cap itself is 29m.
+    timeout-minutes: 90
     strategy:
       fail-fast: true
       matrix:
