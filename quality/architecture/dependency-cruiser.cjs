@@ -39,7 +39,11 @@ module.exports = {
     },
     {
       name: "no-cross-domain-module-direct-imports",
-      severity: "warn",
+      // Promoted warn -> error 2026-12-09 (Codex P2, PR #730): warnings are
+      // errors under repository policy, and the ratchet only gates errors.
+      // The 6 pre-existing violations are baselined in
+      // depcruiser-baseline.txt and tracked for burn-down in issue #734.
+      severity: "error",
       comment: "ADR-0005/0006: Modules should coordinate via workflows/links, not direct cross-module internals (dogruadres-audit-index is shared audit sink).",
       from: {
         path: "^packages/api/src/modules/([^/]+)/",

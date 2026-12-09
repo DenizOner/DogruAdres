@@ -19,8 +19,8 @@ const cases = [
   {
     rule: "quality/ast-grep/rules/no-tls-reject-unauthorized-false.yml",
     ext: ".ts",
-    valid: "const tlsOpts = { rejectUnauthorized: true };\n",
-    invalid: "const tlsOpts = { rejectUnauthorized: false };\n",
+    valid: "const tlsOpts = { servername: 'x', rejectUnauthorized: true, ca: pem };\n",
+    invalid: "const tlsOpts = { servername: 'x', rejectUnauthorized: false, ca: pem };\n",
   },
   {
     rule: "quality/ast-grep/rules/no-sensitive-console-log.yml",
@@ -31,8 +31,8 @@ const cases = [
   {
     rule: "quality/ast-grep/rules/no-tls-reject-unauthorized-false-tsx.yml",
     ext: ".tsx",
-    valid: "export function TlsOk() { const tlsOpts = { rejectUnauthorized: true }; return <span>{String(tlsOpts.rejectUnauthorized)}</span>; }\n",
-    invalid: "export function TlsBad() { const tlsOpts = { rejectUnauthorized: false }; return <span>{String(tlsOpts.rejectUnauthorized)}</span>; }\n",
+    valid: "export function TlsOk() { const tlsOpts = { servername: 'x', rejectUnauthorized: true }; return <span>{String(tlsOpts.rejectUnauthorized)}</span>; }\n",
+    invalid: "export function TlsBad() { const tlsOpts = { servername: 'x', rejectUnauthorized: false, ca: pem }; return <span>{String(tlsOpts.rejectUnauthorized)}</span>; }\n",
   },
   {
     rule: "quality/ast-grep/rules/no-sensitive-console-log-tsx.yml",

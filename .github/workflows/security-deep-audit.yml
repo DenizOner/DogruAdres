@@ -259,4 +259,11 @@ jobs:
           set -e
           test -s "$RUNNER_TEMP/zap-work/zap-report.json"
           echo "OWASP ZAP baseline completed with exit=$rc against ephemeral loopback target." >> "$GITHUB_STEP_SUMMARY"
-          test "$rc" -le 2
+          # zap-baseline.py exit codes: 0 = pass, 1 = FAIL alerts present,
+          # 2 = WARN-only, 3+ = other errors. FAIL alerts must turn the job
+          # red (Codex P2, PR #730); WARN-only on the synthetic loopback
+          # target (toy server lacks production headers) stays acceptable.
+          if [ "$rc" -eq 1 ] || [ "$rc" -gt 2 ]; then
+            echo "FAIL: OWASP ZAP baseline reported FAIL-level alerts or errored (exit=$rc)"
+            exit 1
+          fi

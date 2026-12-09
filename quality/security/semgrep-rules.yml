@@ -16,7 +16,10 @@ rules:
     severity: ERROR
 
   - id: dogruadres-no-unvalidated-redirect
-    pattern: res.redirect($USER_INPUT)
+    patterns:
+      - pattern-either:
+          - pattern: res.redirect($USER_INPUT)
+          - pattern: res.redirect($STATUS, $USER_INPUT)
     paths:
       include:
         - packages/api/src/api/**

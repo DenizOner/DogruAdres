@@ -12,3 +12,6 @@ const goodJsonLd = <script dangerouslySetInnerHTML={{ __html: serializeJsonLd(da
 
 // ruleid: dogruadres-no-unvalidated-redirect
 res.redirect(userInput);
+
+// ruleid: dogruadres-no-unvalidated-redirect
+res.redirect(302, userInput);

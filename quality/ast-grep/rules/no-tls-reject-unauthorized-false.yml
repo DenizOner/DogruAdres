@@ -11,4 +11,5 @@ ignores:
   - "**/*.test.ts"
   - "packages/api/src/scripts/**"
 rule:
-  pattern: "{ rejectUnauthorized: false }"
+  kind: object
+  regex: "rejectUnauthorized\\s*:\\s*false"
