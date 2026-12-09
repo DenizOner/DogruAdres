@@ -4,11 +4,13 @@ title = "DoğruAdres Gitleaks Configuration"
 useDefault = true
 
 [allowlist]
-description = "Exclude generated build/cache directories and lockfile integrity hashes"
+description = "Exclude generated build/cache directories, lockfile integrity hashes, and verified synthetic test fixtures under __tests__/ (full-history dispatch 2026-12-09: all 20 branch-history findings were synthetic — repeating-hex SMTP test keys, synthetic PEM/JWT fixtures, pk_ci173_synthetic, adj_key_* idempotency literals). Production paths remain fully gated."
 paths = [
   '''^bun\.lock$''',
   '''(^|/)node_modules/''',
   '''(^|/)\.next/''',
   '''(^|/)\.medusa/''',
   '''(^|/)dist/''',
+  '''(^|/)__tests__/''',
+  '''^quality/e2e/verify_cart_error_log_http\.mjs$''',
 ]

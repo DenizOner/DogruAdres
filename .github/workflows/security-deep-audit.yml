@@ -243,6 +243,11 @@ jobs:
             sleep 0.5
           done
 
+          # ZAP container runs as its own user and must write reports into
+          # the mounted work dir (dispatch-verified 2026-12-09: without this
+          # it fails with Permission denied on zap.yaml/zap-report.json).
+          chmod 777 "$RUNNER_TEMP/zap-work"
+
           set +e
           # Image pinned by digest (stable index digest fetched 2026-12-09);
           # never pull a mutable tag alone. Re-pin deliberately on ZAP upgrades.
