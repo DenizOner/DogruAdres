@@ -62,6 +62,10 @@ describe("Vehicle P1/C1 and partial POST values", () => {
     expect(vehicleValues({ plate: "34", vin: null })).toMatchObject({ vin: null, vin_key: null })
     expect(vehicleValues({ plate: "34", label: null })).toMatchObject({ label: null })
   })
+  it("null identifiers return exact null pairs from plateP1/vinC1 directly", () => {
+    expect(plateP1(null)).toEqual({ plate: null, plate_key: null })
+    expect(vinC1(null)).toEqual({ vin: null, vin_key: null })
+  })
   it("changedFields reports all fields without before, none when identical, and single differences", () => {
     const after = vehicleValues({ plate: "34", label: "x" })
     expect(changedFields(undefined, after)).toEqual(["plate", "vin", "label", "make", "model", "model_year"])

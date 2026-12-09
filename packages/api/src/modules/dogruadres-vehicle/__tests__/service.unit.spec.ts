@@ -414,4 +414,119 @@ describe("Closed Vehicle mutation foundation", () => {
     f.context.transactionManager.execute.mockResolvedValueOnce(undefined as never)
     expect(await f.service.quarantineVehicleAudit(claim, "INDEX_CONFLICT", f.context)).toBe(false)
   })
+
+  it("mutateVehicle_ writes exact changed_fields for create (all fields) and update (diff only)", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    await f.service.mutateVehicle_("create", "org_one", { plate: "34 NEW" }, undefined, undefined, f.context)
+    expect((f.createVehicleAuditEvents.mock.calls[0] as any[])[0].changed_fields).toEqual({ fields: ["plate", "vin", "label", "make", "model", "model_year"] })
+    const f2 = fixture(); f2.service.authorizeMutation_ = jest.fn(async () => f2.actor)
+    await f2.service.mutateVehicle_("update", "org_one", { label: "changed", plate: "35" }, f2.existing.id, undefined, f2.context)
+    expect((f2.createVehicleAuditEvents.mock.calls[0] as any[])[0].changed_fields).toEqual({ fields: ["plate", "label"] })
+  })
+
+  it("mutateVehicle_ rejects null audit/outbox results with cardinality errors", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    f.createVehicleAuditEvents.mockResolvedValueOnce(null as never)
+    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, undefined, f.context)).rejects.toThrow("VEHICLE_AUDIT_CARDINALITY")
+    const f2 = fixture(); f2.service.authorizeMutation_ = jest.fn(async () => f2.actor)
+    f2.createVehicleAuditOutboxes.mockResolvedValueOnce(null as never)
+    await expect(f2.service.mutateVehicle_("create", "org_one", { plate: "34" }, undefined, undefined, f2.context)).rejects.toThrow("VEHICLE_OUTBOX_CARDINALITY")
+  })
+
+  it("link/unlink write exact audit attribution, changed_fields and outbox envelope fields", async () => {
+    const mk = () => { const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor); Object.defineProperty(f.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => []) }); return f }
+    const f = mk()
+    await f.service.linkContactToVehicle("org_one", f.existing.id, "contact_1", "driver", "note", undefined, f.context)
+    const audit = (f.createVehicleAuditEvents.mock.calls[0] as any[])[0]
+    expect(audit).toMatchObject({ module: "dogruadres-vehicle", organization_id: "org_one", actor_person_id: "person_one", actor_type: "user", actor_id: "user_one", role_context: "admin", action: "vehicle.contact_linked", resource: "vehicle", target_id: f.existing.id })
+    expect(audit.changed_fields).toEqual({ fields: ["contact_links"], contact_id: "contact_1", role_label: "driver" })
+    const outbox = (f.createVehicleAuditOutboxes.mock.calls[0] as any[])[0]
+    expect(outbox).toMatchObject({ source_audit_event_id: "davaud_one", source_module: "dogruadres-vehicle", envelope_version: 1, status: "pending" })
+    expect(outbox.envelope.action).toBe("vehicle.contact_linked")
+    const f2 = mk()
+    Object.defineProperty(f2.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davlink_one" }]) })
+    await f2.service.unlinkContactFromVehicle("org_one", f2.existing.id, "contact_1", undefined, f2.context)
+    const unlinkAudit = (f2.createVehicleAuditEvents.mock.calls[0] as any[])[0]
+    expect(unlinkAudit).toMatchObject({ module: "dogruadres-vehicle", organization_id: "org_one", actor_person_id: "person_one", actor_type: "user", actor_id: "user_one", role_context: "admin", action: "vehicle.contact_unlinked", resource: "vehicle", target_id: f2.existing.id })
+    expect(unlinkAudit.changed_fields).toEqual({ fields: ["contact_links"], contact_id: "contact_1" })
+  })
+
+  it("assignOrderItemToVehicle takes vehicle, advisory and assignment locks in order and writes exact audit payload", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => []) })
+    await f.service.assignOrderItemToVehicle(orderInput(), undefined, f.context)
+    const calls = f.context.transactionManager.execute.mock.calls as any[][]
+    expect(calls).toHaveLength(3)
+    expect(calls[0]).toEqual(['SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE', ["daveh_one", "org_one"]])
+    expect(calls[1][0]).toContain("pg_advisory_xact_lock(hashtext('da_vehicle_order_item'), hashtext(?))")
+    expect(calls[1][1]).toEqual(["org_one:oi_1"])
+    expect(calls[2]).toEqual(['SELECT id FROM da_vehicle_order_assignment WHERE organization_id = ? AND order_item_id = ? AND deleted_at IS NULL AND unassigned_at IS NULL FOR UPDATE', ["org_one", "oi_1"]])
+    const audit = (f.createVehicleAuditEvents.mock.calls[0] as any[])[0]
+    expect(audit).toMatchObject({ module: "dogruadres-vehicle", organization_id: "org_one", actor_person_id: "person_one", actor_type: "user", actor_id: "user_one", role_context: "admin", action: "vehicle.order_assigned", resource: "vehicle", target_id: "daveh_one" })
+    expect(audit.changed_fields).toEqual({ fields: ["order_assignments"], order_group_id: "og_1", order_id: "ord_1", order_item_id: "oi_1", quantity: 2 })
+  })
+
+  it("assignOrderItemToVehicle update branch carries snapshots and otherQty excludes same-vehicle rows", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davassign_existing", vehicle_id: "daveh_one", quantity: 1, order_item_id: "oi_1" }]) })
+    await f.service.assignOrderItemToVehicle(orderInput({ quantity: 3 }), undefined, f.context)
+    expect(f.updateVehicleOrderAssignments).toHaveBeenCalledWith(expect.objectContaining({
+      id: "davassign_existing", quantity: 3, item_title_snapshot: "Item", order_display_id_snapshot: 7,
+      order_status_snapshot: "pending", unit_price_snapshot_try: "100.00", notes: null,
+    }), expect.anything())
+    const f2 = fixture(); f2.service.authorizeMutation_ = jest.fn(async () => f2.actor)
+    Object.defineProperty(f2.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [
+      { id: "same", vehicle_id: "daveh_one", quantity: 1 }, { id: "other", vehicle_id: "daveh_other", quantity: 5 },
+    ]) })
+    await expect(f2.service.assignOrderItemToVehicle(orderInput({ quantity: 1 }), undefined, f2.context)).rejects.toThrow("VEHICLE_ORDER_QUANTITY_EXCEEDED")
+  })
+
+  it("assignOrderItemToVehicle accepts quantity/total of 1 and rejects fractional total quantity", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => []) })
+    await f.service.assignOrderItemToVehicle(orderInput({ quantity: 1, lineItemTotalQuantity: 1 }), undefined, f.context)
+    expect(f.createVehicleOrderAssignments).toHaveBeenCalledTimes(1)
+    const f2 = fixture(); f2.service.authorizeMutation_ = jest.fn(async () => f2.actor)
+    Object.defineProperty(f2.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => []) })
+    await expect(f2.service.assignOrderItemToVehicle(orderInput({ lineItemTotalQuantity: 2.5 }), undefined, f2.context)).rejects.toThrow("VEHICLE_ORDER_QUANTITY_INVALID")
+  })
+
+  it("unassignOrderItemFromVehicle writes exact audit changed_fields", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davassign_one", vehicle_id: "daveh_one", order_item_id: "oi_1" }]) })
+    await f.service.unassignOrderItemFromVehicle("org_one", "daveh_one", "oi_1", undefined, f.context)
+    const audit = (f.createVehicleAuditEvents.mock.calls[0] as any[])[0]
+    expect(audit).toMatchObject({ module: "dogruadres-vehicle", organization_id: "org_one", action: "vehicle.order_unassigned", resource: "vehicle", target_id: "daveh_one" })
+    expect(audit.changed_fields).toEqual({ fields: ["order_assignments"], order_item_id: "oi_1" })
+  })
+
+  it("listLiveVehicles stops on non-array batch even when its length is >= 100", async () => {
+    const f = fixture()
+    f.listVehicles.mockResolvedValueOnce({ length: 100 } as never)
+    expect(await f.service.listLiveVehicles("org_one", f.context)).toEqual([])
+  })
+
+  it("listVehicleContactLinks_ advances skip by full batch size", async () => {
+    const f = fixture()
+    f.listVehicleContactLinksBase.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `l${i}` })) as never)
+    f.listVehicleContactLinksBase.mockResolvedValueOnce([] as never)
+    const all = await f.service.listVehicleContactLinks("org_one", "veh_1", true, f.context)
+    expect(all).toHaveLength(100)
+    expect((f.listVehicleContactLinksBase.mock.calls[1] as any[])[1]).toEqual({ take: 100, skip: 100 })
+  })
+
+  it("listVehicleOrderAssignments builds exact filters for vehicle-only, item-only and org-level scopes", async () => {
+    const f = fixture()
+    f.listVehicleOrderAssignmentsBase.mockResolvedValueOnce([] as never)
+    await f.service.listVehicleOrderAssignments("org_one", { vehicle_id: "veh_1" }, f.context)
+    expect((f.listVehicleOrderAssignmentsBase.mock.calls[0] as any[])[0]).toEqual({ organization_id: "org_one", deleted_at: null, vehicle_id: "veh_1", unassigned_at: null })
+    const f2 = fixture()
+    f2.listVehicleOrderAssignmentsBase.mockResolvedValueOnce([] as never)
+    await f2.service.listVehicleOrderAssignments("org_one", { order_item_id: "oi_9" }, f2.context)
+    expect((f2.listVehicleOrderAssignmentsBase.mock.calls[0] as any[])[0]).toEqual({ organization_id: "org_one", deleted_at: null, order_item_id: "oi_9", unassigned_at: null })
+    const f3 = fixture()
+    f3.listVehicleOrderAssignmentsBase.mockResolvedValueOnce([] as never)
+    await f3.service.listVehicleOrderAssignments("org_one", {}, f3.context)
+    expect((f3.listVehicleOrderAssignmentsBase.mock.calls[0] as any[])[0]).toEqual({ organization_id: "org_one", deleted_at: null, unassigned_at: null })
+  })
 })

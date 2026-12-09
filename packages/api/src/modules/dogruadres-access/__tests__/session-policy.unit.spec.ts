@@ -323,6 +323,21 @@ describe("pure selective session eligibility", () => {
     expect(evaluate(session)).toEqual({ outcome: "expired_idle", permitted: false, session_status: "expired" })
   })
 
+  it("rejects unknown-to-unknown consistency transitions (status enum is enforced, not bypassed)", () => {
+    const unknown = { version: 1, generation: 0, status: "unknown" }
+    expect(() => assertSessionStateTransition(unknown, unknown)).toThrow(SessionPolicyContractError)
+  })
+
+  it("requires step-up for sensitive work at small clock values when strong-auth is null", () => {
+    const session = { created_at_ms: 0, last_activity_at_ms: 1000, last_strong_auth_at_ms: null, status: "active" }
+    expect(evaluateSessionEligibility(session, DEFAULT_SESSION_POLICY, 1000, true).outcome).toBe("reauthentication_required")
+  })
+
+  it("rejects activity recorded before creation even when all other facts are in range", () => {
+    const session = { ...facts(), created_at_ms: now - 1000, last_activity_at_ms: now - 2000, last_strong_auth_at_ms: now - 1000 }
+    expect(evaluate(session).outcome).toBe("invalid_input")
+  })
+
   it("rejects accessors without reading them and has no unsafe serialized output", () => {
     let reads = 0
     const session = Object.defineProperty(facts(), "created_at_ms", { get() { reads++; throw Error("secret") } })
