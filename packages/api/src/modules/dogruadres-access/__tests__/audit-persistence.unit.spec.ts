@@ -57,6 +57,7 @@ describe("Foundation canonical audit and outbox persistence contract", () => {
     expect(f.outbox.mock.calls[0][0].map(row => row.source_audit_event_id)).toEqual(["audit_0", "audit_1", "audit_2"])
     for (const mock of [f.organizations, f.memberships, f.audits, f.outbox]) expect(mock.mock.calls[0][1]).toBe(f.context)
     expect(f.organizations.mock.calls[0][0]).toEqual([{ name: "Test", slug: "test", status: "active" }])
+    expect(f.execute.mock.calls.some(([sql]: any[]) => String(sql).includes("pg_advisory_xact_lock(hashtext('da-organization-slug'), 0)"))).toBe(true)
     expect(f.audits.mock.calls[0][0][0].new_values).toMatchObject({ slug: "test" })
   })
 
