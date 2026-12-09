@@ -4,13 +4,20 @@ title = "DoğruAdres Gitleaks Configuration"
 useDefault = true
 
 [allowlist]
-description = "Exclude generated build/cache directories, lockfile integrity hashes, and verified synthetic test fixtures under __tests__/ (full-history dispatch 2026-12-09: all 20 branch-history findings were synthetic — repeating-hex SMTP test keys, synthetic PEM/JWT fixtures, pk_ci173_synthetic, adj_key_* idempotency literals). Production paths remain fully gated."
+description = "Exclude generated build/cache directories, lockfile integrity hashes, and the exact verified synthetic test fixtures listed below (full-history dispatch 2026-12-09: all 20 branch-history findings were synthetic — repeating-hex SMTP test keys, synthetic PEM/JWT fixtures, pk_ci173_synthetic, adj_key_* idempotency literals). Narrow per-file entries only: a broad __tests__ allowlist would hide real future credentials (Codex P2, PR #730). Production paths remain fully gated."
 paths = [
   '''^bun\.lock$''',
   '''(^|/)node_modules/''',
   '''(^|/)\.next/''',
   '''(^|/)\.medusa/''',
   '''(^|/)dist/''',
-  '''(^|/)__tests__/''',
+  '''^packages/api/src/scripts/__tests__/task-mfa-bootstrap\.unit\.spec\.ts$''',
+  '''^packages/api/src/modules/dogruadres-access/__tests__/smtp-crypto\.unit\.spec\.ts$''',
+  '''^packages/api/src/modules/dogruadres-access/__tests__/mfa-transition-369\.unit\.spec\.ts$''',
+  '''^packages/api/src/modules/notification-smtp/__tests__/password-reset-email\.unit\.spec\.ts$''',
+  '''^packages/api/src/modules/notification-smtp/__tests__/notification-transport\.unit\.spec\.ts$''',
+  '''^packages/api/src/modules/notification-smtp/__tests__/verification-origin\.unit\.spec\.ts$''',
+  '''^packages/api/src/modules/dogruadres-inventory/__tests__/service\.unit\.spec\.ts$''',
+  '''^apps/vendor/src/routes/vehicles/__tests__/vehicles-interactions\.unit\.spec\.ts$''',
   '''^quality/e2e/verify_cart_error_log_http\.mjs$''',
 ]

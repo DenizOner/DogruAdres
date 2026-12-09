@@ -131,6 +131,9 @@ jobs:
           trap - EXIT
 
       - name: Run dependency-cruiser architectural check (baseline ratchet)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         shell: bash
         run: |
           set -euo pipefail
@@ -143,6 +146,11 @@ jobs:
           # Any NEW error violation fails; any STALE baseline line (fixed
           # violation not removed from the baseline) also fails. The
           # cruised-module floor guards against a vacuous-pass regression.
+          # Anti-self-service: a PR may not ADD baseline entries either —
+          # additions vs the PR base baseline fail (Codex P2, PR #730). The
+          # only exception is bootstrap, when the baseline file does not
+          # exist on the base at all; schedule/dispatch compare against the
+          # already-merged main state and skip the additions check.
           set +e
           depcruise --config quality/architecture/dependency-cruiser.cjs \
             --output-type json \
@@ -159,6 +167,19 @@ jobs:
             echo "FAIL: dependency-cruiser execution error (exit=$cruise_rc)"
             exit "$cruise_rc"
           fi
+
+          BASELINE_BASE_FILE=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$PR_BASE_SHA"
+            if git cat-file -e "${PR_BASE_SHA}:quality/architecture/depcruiser-baseline.txt" 2>/dev/null; then
+              git show "${PR_BASE_SHA}:quality/architecture/depcruiser-baseline.txt" > "$RUNNER_TEMP/depcruise-baseline-base.txt"
+              BASELINE_BASE_FILE="$RUNNER_TEMP/depcruise-baseline-base.txt"
+            else
+              echo "Baseline bootstrap: file absent on PR base, additions check skipped"
+            fi
+          fi
+          export BASELINE_BASE_FILE
+
           node -e '
             const fs = require("node:fs");
             const report = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/depcruise-report.json", "utf8"));
@@ -179,16 +200,28 @@ jobs:
             );
             const fresh = [...current].filter(x => !baseline.has(x)).sort();
             const stale = [...baseline].filter(x => !current.has(x)).sort();
-            console.log("error violations:", current.size, "baseline:", baseline.size, "warnings:", warnings.length);
+            let additions = [];
+            if (process.env.BASELINE_BASE_FILE) {
+              const baseBaseline = new Set(
+                fs.readFileSync(process.env.BASELINE_BASE_FILE, "utf8")
+                  .split("\n").map(s => s.trim()).filter(s => s && !s.startsWith("#"))
+              );
+              additions = [...baseline].filter(x => !baseBaseline.has(x)).sort();
+            }
+            console.log("error violations:", current.size, "baseline:", baseline.size, "warnings:", warnings.length, "baseline additions vs PR base:", additions.length);
             if (fresh.length > 0) {
               console.error("FAIL: NEW dependency-cruiser error violations (burn-down: issue #734):");
               for (const v of fresh) console.error(" -", v);
+            }
+            if (additions.length > 0) {
+              console.error("FAIL: PR adds baseline entries — new violations must be fixed, not baselined (burn-down: issue #734):");
+              for (const v of additions) console.error(" -", v);
             }
             if (stale.length > 0) {
               console.error("FAIL: STALE baseline lines — remove fixed violations from quality/architecture/depcruiser-baseline.txt:");
               for (const v of stale) console.error(" -", v);
             }
-            process.exit(fresh.length === 0 && stale.length === 0 ? 0 : 1);
+            process.exit(fresh.length === 0 && stale.length === 0 && additions.length === 0 ? 0 : 1);
           '
 
       - name: Run jscpd code duplication check

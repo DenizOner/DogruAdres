@@ -14,7 +14,10 @@ rule:
     - pattern: console.log($$$ARGS)
     - pattern: console.error($$$ARGS)
     - pattern: console.warn($$$ARGS)
+    - pattern: console.info($$$ARGS)
+    - pattern: console.debug($$$ARGS)
+    - pattern: console.trace($$$ARGS)
   has:
     pattern: $IDENT
     stopBy: end
-    regex: "(?i)(password|secret|privateKey|smtpPass|apiKey|accessToken|refreshToken)"
+    regex: "(?i)(password|secret|privateKey|smtpPass|apiKey|token)"

@@ -40,6 +40,18 @@ const cases = [
     valid: "export function LogOk({ id }: { id: string }) { console.log('Loaded', id); return <span />; }\n",
     invalid: "export function LogBad({ password }: { password: string }) { console.log('pw', password); return <span />; }\n",
   },
+  {
+    rule: "quality/ast-grep/rules/no-sensitive-console-log.yml",
+    ext: ".ts",
+    valid: "console.info('Session loaded', sessionId);\n",
+    invalid: "console.info('auth', token);\n",
+  },
+  {
+    rule: "quality/ast-grep/rules/no-sensitive-console-log-tsx.yml",
+    ext: ".tsx",
+    valid: "export function DebugOk({ id }: { id: string }) { console.debug('Loaded', id); return <span />; }\n",
+    invalid: "export function DebugBad({ password }: { password: string }) { console.debug('pw', password); return <span />; }\n",
+  },
 ];
 
 function scanFile(rulePath, filePath) {
