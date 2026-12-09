@@ -7,6 +7,7 @@ import { organizationActionAllowed } from "../authorization/role-action-policy"
 import { verifiedStoreDraftGrant } from "../commerce/stores/applications/store-application-draft"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "../service"
 import { OrganizationInvitationOperations } from "../invitations/organization-invitation-operations"
+import { isValidOrganizationSlug, organizationSlugBase, organizationSlugCandidate } from "../organizations/organization-slug"
 
 const activeStatus = "active"
 const supportedActorTypes = new Set(["user", "member", "customer"])
@@ -314,7 +315,35 @@ export class OrganizationMembershipOperations {
     const uniqueOwnerIds = new Set(owners.map((person) => person.id))
     if (uniqueOwnerIds.size !== owners.length) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Initial Owners must be distinct canonical Persons")
 
-    const [organization] = await this.createOrganizations([{ name, status: "active" }], sharedContext)
+    if (input.slug !== undefined && !isValidOrganizationSlug(input.slug)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid Organization slug")
+    // The slug is permanent and unique. Allocations serialize on the global
+    // slug lock below; the unique index remains the backstop if a writer
+    // ever bypasses this lock.
+    let slug = input.slug ?? organizationSlugBase(name)
+    const slugManager = sharedContext.transactionManager as AdvisoryLockManager | undefined
+    if (!slugManager || typeof slugManager.execute !== "function") throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug allocation requires an active database transaction")
+    const slugBase = organizationSlugBase(name)
+    // Serialize ALL slug allocations on one lock: candidate families from
+    // different bases can overlap (e.g. "Atlas" -> atlas-2 while "Atlas 2"
+    // also derives atlas-2), so per-base locks would race to the unique
+    // index. Provisioning is rare, so global serialization is cheap.
+    await slugManager.execute("SELECT pg_advisory_xact_lock(hashtext('da-organization-slug'), 0)", [])
+    const existing = await slugManager.execute("select slug from da_organization where slug=? or slug=? or slug like ?", [slugBase, slug, `${slugBase}-%`]) as Array<{ slug?: unknown }>
+    const taken = new Set(existing.map((row) => row.slug).filter((value): value is string => typeof value === "string"))
+    if (input.slug) {
+      if (taken.has(input.slug)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug is already in use")
+    } else {
+      slug = organizationSlugCandidate(slugBase, taken)
+    }
+    let organization
+    try {
+      [organization] = await this.createOrganizations([{ name, slug, status: "active" }], sharedContext)
+    } catch (error) {
+      const code = (error as { code?: unknown })?.code
+      const message = error instanceof Error ? error.message : ""
+      if (code === "23505" || /duplicate key|da_organization.*slug/i.test(message)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug is already in use")
+      throw error
+    }
     const memberships = await this.createMemberships(
       owners.map((person) => ({
         organization_id: organization.id,
@@ -336,7 +365,7 @@ export class OrganizationMembershipOperations {
         module: DOGRUADRES_AUDIT_MODULE,
         resource: "organization",
         target_id: organization.id,
-        new_values: { name: organization.name, initial_owner_count: memberships.length, ...(input.staff_grant_id?{staff_grant_id:input.staff_grant_id,staff_task:(input.staff_task??"organization.provision"),staff_resource:"platform"}:{}) },
+        new_values: { name: organization.name, slug: organization.slug ?? slug, initial_owner_count: memberships.length, ...(input.staff_grant_id?{staff_grant_id:input.staff_grant_id,staff_task:(input.staff_task??"organization.provision"),staff_resource:"platform"}:{}) },
         occurred_at: new Date(),
       },
       ...memberships.map((membership: any, index: number) => ({
