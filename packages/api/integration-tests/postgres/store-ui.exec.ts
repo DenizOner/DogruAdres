@@ -4336,6 +4336,12 @@ export default async function({container}:any){
         cartId,nativeCustomer.id,[secondOwnerStoreId])
     })
 
+    // Sensitive pause/closing reads require recent strong auth
+    // (session-policy recent_auth_seconds=300). The long preceding stages
+    // can exhaust the browser-login window mid-stage (GET 403 while
+    // non-sensitive org reads stay 200), so align fixture timestamps
+    // before entry exactly like the stage-boundary refreshes below.
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     await verifyOwnerTemporaryPauseBrowser({browser,organizations,ownerStoreId,
       secondOwnerStoreId,nativeCustomer,customerCart,cartStoreIds,container,
       foundation,cartService,q,get,catalogUrl})

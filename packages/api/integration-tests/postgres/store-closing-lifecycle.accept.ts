@@ -900,6 +900,12 @@ export async function verifyOwnerTemporaryPauseBrowser(input:{
     await browser.eval("window.__b22PreviousConfirm=window.confirm;window.confirm=()=>true")
     assert.equal(await browser.eval("(()=>{const b=document.querySelector('#store-owner-pause-form button[value=resume]');b.focus();return document.activeElement===b})()"),true)
     const resumePosts=ownerPausePostCount()
+    // The corrupt-body resume POST and its reconciling GET are sensitive
+    // (recent strong auth, 300s policy window). A slow runner can cross
+    // the window between the committed POST and the refresh GET, wedging
+    // the panel in its verified-error state; align fixture timestamps
+    // immediately before this cycle, as at the stage boundaries elsewhere.
+    await q("update da_browser_session set last_strong_auth_at=clock_timestamp(), last_activity_at=clock_timestamp() where status='active'")
     await corruptOwnerPauseReadback(JSON.stringify({
       organization_id:"daorg_wrong",seller_id:ownerStoreId,
       status:"resumed",version:2,replayed:false
