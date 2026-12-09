@@ -1,0 +1,269 @@
+name: Security Deep Audit
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'bun.lock'
+      - 'package.json'
+      - 'packages/*/package.json'
+      - 'apps/*/package.json'
+      - 'packages/api/src/**'
+      - 'apps/*/src/**'
+      - 'quality/security/**'
+      - '.github/workflows/security-deep-audit.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '11 5 * * 1'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-deep-audit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  osv-dependency-scan:
+    name: Dependency vulnerability scan (OSV-Scanner)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned OSV-Scanner with SHA256 verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64" -o "$RUNNER_TEMP/bin/osv-scanner"
+          echo "fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8  $RUNNER_TEMP/bin/osv-scanner" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/osv-scanner"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Verify OSV-Scanner positive and negative probes (synthetic lockfile)
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe_dir="$RUNNER_TEMP/osv-probe"
+          rm -rf "$probe_dir"
+          mkdir -p "$probe_dir"
+          cat <<'JSON' > "$probe_dir/package-lock.json"
+          {
+            "name": "osv-negative-probe",
+            "version": "1.0.0",
+            "lockfileVersion": 3,
+            "packages": {
+              "node_modules/lodash": {
+                "version": "4.17.15"
+              }
+            }
+          }
+          JSON
+          set +e
+          osv-scanner scan --lockfile="$probe_dir/package-lock.json" --format=json > "$RUNNER_TEMP/osv-neg.json"
+          rc=$?
+          set -e
+          if [ "$rc" -ne 1 ]; then
+            echo "FAIL: OSV-Scanner did not detect known CVE in synthetic lodash@4.17.15 (exit=$rc)"
+            exit 1
+          fi
+          test -s "$RUNNER_TEMP/osv-neg.json"
+          rm -rf "$probe_dir"
+          echo "PASS: OSV-Scanner negative probe detected vulnerable package"
+
+      - name: Scan bun.lock with OSV-Scanner and fail on new vulnerabilities
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          osv-scanner scan --lockfile=bun.lock --format=json > "$RUNNER_TEMP/osv-bun.json"
+          rc=$?
+          set -e
+          if [ "$rc" -gt 1 ]; then
+            echo "FAIL: OSV-Scanner execution error (exit=$rc)"
+            exit "$rc"
+          fi
+          test -s "$RUNNER_TEMP/osv-bun.json"
+
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
+            git fetch --no-tags --depth=1 origin "$PR_BASE_SHA"
+            mkdir -p "$RUNNER_TEMP/osv-base"
+            git show "${PR_BASE_SHA}:bun.lock" > "$RUNNER_TEMP/osv-base/bun.lock"
+            set +e
+            osv-scanner scan --lockfile="$RUNNER_TEMP/osv-base/bun.lock" --format=json > "$RUNNER_TEMP/osv-base.json"
+            base_rc=$?
+            set -e
+            if [ "$base_rc" -gt 1 ]; then
+              echo "FAIL: OSV-Scanner base scan error (exit=$base_rc)"
+              exit "$base_rc"
+            fi
+          else
+            echo '{"results":[]}' > "$RUNNER_TEMP/osv-base.json"
+          fi
+
+          # OSV fail semantics (decision recorded in issue #726):
+          # - pull_request: fail only on vulnerabilities NEW vs the PR base
+          #   lockfile, so pre-existing baseline advisories (58 entries in
+          #   bun.lock measured 2026-12-09) never block unrelated PRs, while
+          #   a PR that introduces a vulnerable dependency still goes red.
+          # - schedule/workflow_dispatch: no stored baseline exists, so the
+          #   empty base makes this fail-on-any — a weekly audit alert that
+          #   stays red until baseline advisories are remediated.
+          # - Execution errors (rc > 1) and missing reports fail closed in
+          #   every mode; no advisory pass is ever produced.
+          node -e '
+            const fs = require("node:fs");
+            const extract = (file) => {
+              const data = JSON.parse(fs.readFileSync(file, "utf8"));
+              const set = new Set();
+              for (const r of (data.results || [])) {
+                for (const p of (r.packages || [])) {
+                  const pkg = (p.package?.name || "unknown") + "@" + (p.package?.version || "unknown");
+                  for (const v of (p.vulnerabilities || [])) {
+                    set.add(pkg + "::" + (v.id || "unknown"));
+                  }
+                }
+              }
+              return set;
+            };
+            const headVulns = extract(process.env.RUNNER_TEMP + "/osv-bun.json");
+            const baseVulns = extract(process.env.RUNNER_TEMP + "/osv-base.json");
+            const newVulns = [...headVulns].filter(x => !baseVulns.has(x));
+            console.log("OSV-Scanner bun.lock total:", headVulns.size, "baseline:", baseVulns.size, "new:", newVulns.length);
+            if (newVulns.length > 0) {
+              console.error("FAIL: New vulnerabilities detected:");
+              for (const v of newVulns.slice(0, 30)) console.error(" -", v);
+              process.exit(1);
+            }
+          '
+          echo "OSV-Scanner exit=$rc (0 new vulnerabilities vs base)" >> "$GITHUB_STEP_SUMMARY"
+
+  semgrep-ce-scan:
+    name: Custom security rules (Semgrep CE OSS-only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      SEMGREP_SEND_METRICS: "off"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install isolated Semgrep CE in venv
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/da-semgrep-venv
+          /tmp/da-semgrep-venv/bin/pip install --disable-pip-version-check --no-cache-dir "setuptools<75" semgrep==1.102.0
+
+      - name: Test Semgrep CE custom rules (positive & negative cases)
+        shell: bash
+        run: |
+          set -euo pipefail
+          /tmp/da-semgrep-venv/bin/semgrep --test --config quality/security/semgrep-rules.yml quality/security/semgrep-rules.test.tsx
+
+      - name: Run Semgrep CE scan on DoğruAdres source
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          /tmp/da-semgrep-venv/bin/semgrep scan \
+            --config quality/security/semgrep-rules.yml \
+            --error \
+            --no-git-ignore \
+            --json \
+            --output "$RUNNER_TEMP/semgrep-report.json" \
+            packages/api/src apps/admin/src apps/vendor/src apps/storefront/src
+          rc=$?
+          set -e
+          test -s "$RUNNER_TEMP/semgrep-report.json"
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/semgrep-report.json", "utf8"));
+            const findings = (r.results || []).map(x => x.check_id + " " + x.path + ":" + (x.start?.line || 0));
+            console.log("Semgrep CE findings count:", findings.length);
+            for (const f of findings.slice(0, 30)) console.log(" -", f);
+          '
+          exit "$rc"
+
+  zap-ephemeral-dast:
+    name: Ephemeral DAST passive baseline (OWASP ZAP)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Start isolated synthetic HTTP target and run OWASP ZAP baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/zap-work"
+          cat <<'JS' > "$RUNNER_TEMP/zap-target.mjs"
+          import http from "node:http";
+          const server = http.createServer((req, res) => {
+            res.setHeader("X-Content-Type-Options", "nosniff");
+            res.setHeader("X-Frame-Options", "DENY");
+            res.setHeader("Content-Security-Policy", "default-src 'self'");
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ status: "ok", target: "ephemeral-synthetic" }));
+          });
+          server.listen(19080, "127.0.0.1", () => console.log("Synthetic target listening on 19080"));
+          JS
+          node "$RUNNER_TEMP/zap-target.mjs" &
+          TARGET_PID=$!
+          trap 'kill "$TARGET_PID" 2>/dev/null || true' EXIT
+
+          for _ in $(seq 1 20); do
+            if curl -fsS http://127.0.0.1:19080/health > /dev/null; then break; fi
+            sleep 0.5
+          done
+
+          # ZAP container runs as its own user and must write reports into
+          # the mounted work dir (dispatch-verified 2026-12-09: without this
+          # it fails with Permission denied on zap.yaml/zap-report.json).
+          chmod 777 "$RUNNER_TEMP/zap-work"
+
+          set +e
+          # Image pinned by digest (stable index digest fetched 2026-12-09);
+          # never pull a mutable tag alone. Re-pin deliberately on ZAP upgrades.
+          docker run --rm --network host \
+            -v "$RUNNER_TEMP/zap-work:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t http://127.0.0.1:19080/health -J zap-report.json -I
+          rc=$?
+          set -e
+          test -s "$RUNNER_TEMP/zap-work/zap-report.json"
+          echo "OWASP ZAP baseline completed with exit=$rc against ephemeral loopback target." >> "$GITHUB_STEP_SUMMARY"
+          # zap-baseline.py exit codes: 0 = pass, 1 = FAIL alerts present,
+          # 2 = WARN-only, 3+ = other errors. FAIL alerts must turn the job
+          # red (Codex P2, PR #730); WARN-only on the synthetic loopback
+          # target (toy server lacks production headers) stays acceptable.
+          if [ "$rc" -eq 1 ] || [ "$rc" -gt 2 ]; then
+            echo "FAIL: OWASP ZAP baseline reported FAIL-level alerts or errored (exit=$rc)"
+            exit 1
+          fi
