@@ -13,6 +13,12 @@ function fixture() {
     createVehicleAuditEvents: jest.fn(async v => ({ id: "davaud_one", ...v })),
     createVehicleAuditOutboxes: jest.fn(async v => ({ id: "davob_one", ...v })) }
   for (const [k,v] of Object.entries(doubles)) Object.defineProperty(service, k, { value: v })
+  // MedusaService's real injected repository. @InjectTransactionManager
+  // routes through this.transaction(cb) whenever the caller context carries
+  // no transactionManager; Object.create bypasses the constructor that
+  // normally injects baseRepository_, so provide the faithful double:
+  // the callback receives the fixture's transactionManager instance.
+  Object.defineProperty(service, "baseRepository_", { value: { transaction: async (cb: any) => cb(context.transactionManager) } })
   return { service, context, existing, actor, ...doubles }
 }
 describe("Closed Vehicle mutation foundation", () => {
@@ -26,11 +32,15 @@ describe("Closed Vehicle mutation foundation", () => {
     await f.service.mutateVehicle_(operation, "org_one", { label: "changed", plate: "35" }, operation === "create" ? undefined : f.existing.id, undefined, f.context)
     expect(f.createVehicleAuditEvents).toHaveBeenCalledTimes(1)
     expect(f.createVehicleAuditOutboxes).toHaveBeenCalledTimes(1)
-    expect(f.createVehicleAuditEvents).toHaveBeenCalledWith(expect.objectContaining({ actor_person_id: "person_one", organization_id: "org_one", module: "dogruadres-vehicle" }), f.context)
-    expect(f.createVehicleAuditOutboxes).toHaveBeenCalledWith(expect.objectContaining({ source_audit_event_id: "davaud_one", status: "pending" }), f.context)
+    // Atomicity invariant: every write must run under the SAME
+    // transactionManager instance. Medusa may wrap the caller context
+    // (copiedContext) when routing through @InjectTransactionManager, so
+    // assert transactionManager identity rather than context-object identity.
+    expect(f.createVehicleAuditEvents).toHaveBeenCalledWith(expect.objectContaining({ actor_person_id: "person_one", organization_id: "org_one", module: "dogruadres-vehicle" }), expect.objectContaining({ transactionManager: f.context.transactionManager }))
+    expect(f.createVehicleAuditOutboxes).toHaveBeenCalledWith(expect.objectContaining({ source_audit_event_id: "davaud_one", status: "pending" }), expect.objectContaining({ transactionManager: f.context.transactionManager }))
     const write = operation === "create" ? f.createVehicles : operation === "update" ? f.updateVehicles : f.softDeleteVehicles
     const args = write.mock.calls[0] as unknown[]
-    expect(args[args.length - 1]).toBe(f.context)
+    expect((args[args.length - 1] as any).transactionManager).toBe(f.context.transactionManager)
   })
   it.each(["createVehicleAuditEvents", "createVehicleAuditOutboxes"] as const)("propagates %s errors to owning transaction", async name => {
     const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
