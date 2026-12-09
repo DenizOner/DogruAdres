@@ -8,7 +8,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   // Scope is established by the server-held session; no client-provided role,
   // actor, Organization override or implicit Query option is accepted.
   if (Object.keys(req.query).some(key => key !== "id") ||
-      (id !== undefined && (typeof id !== "string" || !/^daorg_[A-Za-z0-9_-]{1,80}$/.test(id))))
+      (id !== undefined && (typeof id !== "string" || !(id.length <= 60 && (/^daorg_[A-Za-z0-9_-]{1,80}$/.test(id) || /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id))))))
     return res.status(400).json({message:"Invalid input"})
   const result = req.headers['x-da-observe'] === '1'
     ? await access(req).observePersonalOrganizations(sessionToken(req),id)

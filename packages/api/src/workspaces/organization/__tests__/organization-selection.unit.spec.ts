@@ -36,7 +36,7 @@ function harness() {
   return {...state,context,state,select:(id:string)=>runInContext(`selectOrg(${JSON.stringify(id)})`,context)}
 }
 const settle=()=>new Promise<void>(resolve=>setImmediate(resolve))
-const org=(id:string)=>({organizations:[{id,name:id,role:'owner'}]})
+const org=(id:string)=>({organizations:[{id,slug:`slug-${id.toLowerCase()}`,name:id,role:'owner'}]})
 
 describe('Organization selection response ordering (UI-only)',()=>{
   it('keeps the latest selection when an older read resolves last',async()=>{
@@ -45,7 +45,7 @@ describe('Organization selection response ordering (UI-only)',()=>{
     h.pending.find(p=>p.path==='/organization/memberships?organization=B')!.resolve({memberships:[]});await b
     h.pending[0].resolve(org('A'));await settle()
     h.pending.find(p=>p.path==='/organization/memberships?organization=A')?.resolve({memberships:[]});await a
-    expect(h.state.url).toBe('/organization?organization=B')
+    expect(h.state.url).toBe('/organization/slug-b')
     expect(JSON.parse(h.el('detail').textContent).id).toBe('B')
   })
   it('does not restore a previous scope after the new selection is denied',async()=>{
@@ -87,7 +87,7 @@ describe('Organization selection response ordering (UI-only)',()=>{
     h.pending.find(p=>p.path==='/organization/memberships?organization=B')!.resolve({memberships:[]});await b
     h.pending.find(p=>p.path==='/organization/memberships?organization=A')!.resolve({memberships:[{person_id:'old-person',role:'member',status:'active',id:'old-member'}]});await a
     expect(h.el('memberships').children).toHaveLength(0)
-    expect(h.state.url).toBe('/organization?organization=B')
+    expect(h.state.url).toBe('/organization/slug-b')
   })
 })
 

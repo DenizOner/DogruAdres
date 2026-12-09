@@ -30,7 +30,7 @@ test('B06 organization selection transports exact names and roles only as CDP da
   assert.doesNotMatch(select,/JSON\.stringify\((?:name|role)|\$\{(?:label|name|role)\}/)
   assert.match(select,/\.some\(b=>b\.textContent===expected\)/)
   assert.match(select,/\.findIndex\(b=>b\.textContent===expected\)/)
-  assert.match(select,/location\.pathname!==\x27\/organization\x27/)
+  assert.match(select,/!location\.pathname\.startsWith\(\x27\/organization\x27\)/)
   assert.match(select,/d\.role===expectedRole&&d\.name===expectedName/)
   assert.match(select,/role,name\)===true\}catch\(error\)\{.+?\},35000,\x27B06 selected organization document\x27/)
   assert.match(source,/arguments:values\.map\(value=>\(\{value\}\)\)/)

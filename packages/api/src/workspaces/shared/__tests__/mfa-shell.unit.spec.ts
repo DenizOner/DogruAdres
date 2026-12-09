@@ -213,10 +213,10 @@ describe('lock screen workspace return destination',()=>{
   new Function("exports",compiled.outputText)(exported)
   const safeWorkspaceReturnTo=exported.safeWorkspaceReturnTo as (raw:string|null)=>string
 
-  it.each(['/personal','/organization?organization=daorg_a','/platform','/platform/','/personal?section=notification-preferences'])('preserves %s',path=>{
+  it.each(['/personal','/organization?organization=daorg_a','/organization/atlas-lojistik','/platform','/platform/','/personal?section=notification-preferences'])('preserves %s',path=>{
     expect(safeWorkspaceReturnTo(path)).toBe(path)
   })
-  it.each([null,'//foreign.invalid','/organization/../../outside','/platform/smtp','/personalized','/organization%2f..','/platform\\outside','https://foreign.invalid','/personal/\n'])('rejects non-document or unsafe return %s',path=>{
+  it.each([null,'//foreign.invalid','/organization/../../outside','/organization/memberships','/organization/store-applications','/platform/smtp','/personalized','/organization%2f..','/platform\\outside','https://foreign.invalid','/personal/\n'])('rejects non-document or unsafe return %s',path=>{
     expect(safeWorkspaceReturnTo(path)).toBe('/personal')
   })
 })

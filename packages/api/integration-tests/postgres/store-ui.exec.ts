@@ -5964,7 +5964,7 @@ export default async function({container}:any){
     // A matching role is not a sufficient signal if the previous selected
     // Organization also had an Owner role. Wait for exact Organization scope
     // and freshly loaded Store/member options before the real Chrome click.
-    await browser.wait(`new URLSearchParams(location.search).get('organization')===${JSON.stringify(organizations[0].id)} && JSON.parse(document.getElementById('detail').textContent||'{}').id===${JSON.stringify(organizations[0].id)}`)
+    await browser.wait(`location.pathname==='/organization/'+(JSON.parse(document.getElementById('detail').textContent||'{}').slug||${JSON.stringify(organizations[0].id)}) && JSON.parse(document.getElementById('detail').textContent||'{}').id===${JSON.stringify(organizations[0].id)}`)
     const adminMemberBefore=await q(`select role,status,protected_owner from da_organization_membership where id=$1`,[alphaMember.id])
     const adminAuditBefore=await q(`select id from da_audit_event where organization_id=$1 order by id`,[organizations[0].id])
     const attemptedAdmin=await browser.eval(`(async()=>{
@@ -7876,7 +7876,7 @@ export default async function({container}:any){
             workspaceVisible:!document.getElementById('workspace').hidden,
             scopeLoaded:loadedScope!=='',
             observing:observing,
-            selectedOrganization:!!new URLSearchParams(location.search).get('organization'),
+            selectedOrganization:location.pathname.startsWith('/organization/')||!!new URLSearchParams(location.search).get('organization'),
             statusKind:document.getElementById('status').textContent.includes('Erişim yeniden doğrulanmalı')
               ?'observer-denied':document.getElementById('status').textContent.includes('Giriş gerekli')
               ?'load-failed':document.getElementById('status').textContent.includes('Erişim değişti')

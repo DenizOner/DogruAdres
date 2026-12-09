@@ -139,7 +139,7 @@ export default async function({container}:any){
     assert.equal(await sa.chrome.eval("location.pathname==='/personal' && !document.getElementById('seller')"),true)
     await sa.chrome.send('Page.bringToFront')
     await sa.chrome.send('Page.navigate',{url:origin+'/organization?organization='+encodeURIComponent(a.organization)})
-    await until(async()=>await sa.chrome.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization'&&currentOrg===org&&d.id===org&&d.role==='owner'&&!document.getElementById('workspace').hidden&&!document.getElementById('seller').hidden}catch{return false}}",a.organization),25000,'Verified company document for native adapter')
+    await until(async()=>await sa.chrome.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname.startsWith('/organization')&&currentOrg===org&&d.id===org&&d.role==='owner'&&!document.getElementById('workspace').hidden&&!document.getElementById('seller').hidden}catch{return false}}",a.organization),25000,'Verified company document for native adapter')
     await sa.chrome.input('#seller input[name=seller]',a.seller);await sa.chrome.click('#seller button')
     await sa.chrome.wait("document.getElementById('status').textContent==='Satıcı erişimi doğrulandı'")
     const dto=await sa.chrome.eval("JSON.parse(document.getElementById('actor-result').textContent)")
@@ -194,7 +194,7 @@ export default async function({container}:any){
     // authorized company shell again before the DOM/token privacy assertions.
     await sa.chrome.send('Page.bringToFront')
     await sa.chrome.send('Page.navigate',{url:origin+'/organization?organization='+encodeURIComponent(a.organization)})
-    await until(async()=>await sa.chrome.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname==='/organization'&&currentOrg===org&&d.id===org&&d.role==='owner'&&!document.getElementById('workspace').hidden&&!document.getElementById('company-launcher-panel').hidden}catch{return false}}",a.organization),25000,'Revalidated company privacy boundary')
+    await until(async()=>await sa.chrome.evalWithArg("function(org){try{const d=JSON.parse(document.getElementById('detail')?.textContent||'{}');return location.pathname.startsWith('/organization')&&currentOrg===org&&d.id===org&&d.role==='owner'&&!document.getElementById('workspace').hidden&&!document.getElementById('company-launcher-panel').hidden}catch{return false}}",a.organization),25000,'Revalidated company privacy boundary')
     assert.equal('da_session='+await sa.chrome.cookie(),sa.cookie,'Company navigation must preserve opaque session')
     const companyPrivacy=await sa.chrome.eval(privacyProbe)
     await sa.chrome.send('Page.navigate',{url:origin+'/personal'})

@@ -8,6 +8,7 @@ const scoped = /^\/(personal|organization|platform)(?:\/|$)/
 // Dynamic parameter domains, independent of the ingress allowlists.
 // Declarations can precede a route; absent routes must remain denied.
 const domains = {
+  '/organization/[slug]': '',
   '/organization/contacts/[id]': 'dacnt_',
   '/organization/inventory/[id]/adjust': 'daii_',
   '/organization/inventory/[id]/transfer-to-offer': 'daii_',
@@ -37,6 +38,12 @@ function handlers(file) {
 }
 function specimens(template) {
   if (!template.includes('[')) return { allowed: [template], denied: [] }
+  if (template.includes('[slug]')) {
+    if (template !== '/organization/[slug]') throw Error('Declare approved dynamic parameter domain: ' + template)
+    const at = value => template.replace('[slug]', value)
+    return { allowed: [at('atlas-lojistik'), at('abc'), at('daorg_test123')],
+      denied: [at('a'), at('ab'), at('a_b'), at('a.b'), at('a@b'), at('a:b'), at('a+b'), at('a'.repeat(61))] }
+  }
   const prefix = domains[template]
   if (!prefix || template.split('[id]').length !== 2) throw Error('Declare approved dynamic parameter domain: ' + template)
   const at = value => template.replace('[id]', value)
