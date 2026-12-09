@@ -613,6 +613,46 @@ describe("Closed Vehicle mutation foundation", () => {
     expect((f2.updateVehicleContactLinks.mock.calls[0] as any[])[0]).toStrictEqual({ id: "davlink_one", unlinked_at: expect.any(Date) })
   })
 
+  it("unlink inline cardinality checks reject wrong-target audit and wrong-source outbox", async () => {
+    const mk = () => { const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor); Object.defineProperty(f.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davlink_one" }]) }); return f }
+    const f = mk(); f.createVehicleAuditEvents.mockImplementationOnce(async (v: any) => ({ id: "davaud_one", ...v, target_id: "daveh_other" }))
+    await expect(f.service.unlinkContactFromVehicle("org_one", f.existing.id, "contact_1", undefined, f.context)).rejects.toThrow("VEHICLE_AUDIT_CARDINALITY")
+    const f2 = mk(); f2.createVehicleAuditOutboxes.mockImplementationOnce(async (v: any) => ({ id: "davob_one", ...v, source_audit_event_id: "davaud_other" }))
+    await expect(f2.service.unlinkContactFromVehicle("org_one", f2.existing.id, "contact_1", undefined, f2.context)).rejects.toThrow("VEHICLE_OUTBOX_CARDINALITY")
+  })
+
+  it("assign path rejects wrong-organization audit through recordVehicleAudit_", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => []) })
+    f.createVehicleAuditEvents.mockImplementationOnce(async (v: any) => ({ id: "davaud_one", ...v, organization_id: "org_other" }))
+    await expect(f.service.assignOrderItemToVehicle(orderInput(), undefined, f.context)).rejects.toThrow("VEHICLE_AUDIT_CARDINALITY")
+    expect(f.createVehicleAuditOutboxes).not.toHaveBeenCalled()
+  })
+
+  it("delivery claim/read/quarantine send exact SQL fragments and lease params", async () => {
+    const f = fixture()
+    f.context.transactionManager.execute.mockResolvedValueOnce([{ id: "davob_1", lease_token: "tok_1", attempt: 1, reconcile_only: false }])
+    const claim = await f.service.claimVehicleAuditOutbox(f.context)
+    expect(claim?.id).toBe("davob_1")
+    const claimCall = f.context.transactionManager.execute.mock.calls.at(-1) as any[]
+    expect(claimCall[0]).toContain("FOR UPDATE SKIP LOCKED")
+    expect(claimCall[1]).toHaveLength(1)
+    expect(typeof claimCall[1][0]).toBe("string")
+    f.context.transactionManager.execute.mockResolvedValueOnce([{ id: "davob_1" }])
+    await f.service.quarantineVehicleAudit({ id: "davob_1", leaseToken: "tok_1", attempt: 1, reconcileOnly: false }, "INDEX_CONFLICT", f.context)
+    const qCall = f.context.transactionManager.execute.mock.calls.at(-1) as any[]
+    expect(qCall[1]).toEqual(["INDEX_CONFLICT", "davob_1", "tok_1"])
+  })
+
+  it("assign writes outbox envelope with source module and version", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => []) })
+    await f.service.assignOrderItemToVehicle(orderInput(), undefined, f.context)
+    const outbox = (f.createVehicleAuditOutboxes.mock.calls[0] as any[])[0]
+    expect(outbox).toMatchObject({ source_audit_event_id: "davaud_one", source_module: "dogruadres-vehicle", envelope_version: 1, status: "pending" })
+    expect(outbox.envelope).toMatchObject({ version: 1, source_module: "dogruadres-vehicle", action: "vehicle.order_assigned" })
+  })
+
   it("shared actor validator rejects each clause through the link path", async () => {
     const bad: Array<[string, any]> = [
       ["org mismatch", { organizationId: "org_other" }],
