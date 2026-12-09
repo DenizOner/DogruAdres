@@ -57,6 +57,22 @@ module.exports = {
       },
     },
     {
+      // Source-scoped companion to the smtp-client target exception above
+      // (#734 D2, Denetci F2): only the notification-smtp provider module
+      // (and the owning access module itself) may import the Foundation
+      // SSRF-guarded transport; every other module importing it fails.
+      name: "smtp-client-only-via-notification-provider",
+      severity: "error",
+      comment: "Only notification-smtp (provider) and dogruadres-access itself may import notifications/smtp/smtp-client.ts; other modules go through workflows/providers, not the transport directly.",
+      from: {
+        path: "^packages/api/src/modules/(?!notification-smtp/|dogruadres-access/)",
+        pathNot: "__tests__|\\.spec\\.|\\.test\\.",
+      },
+      to: {
+        path: "^packages/api/src/modules/dogruadres-access/notifications/smtp/smtp-client\\.ts$",
+      },
+    },
+    {
       name: "no-apps-importing-api-internals",
       severity: "error",
       comment: "Frontend apps (admin, vendor, storefront) must not import backend source internals directly.",
