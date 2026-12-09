@@ -574,6 +574,45 @@ describe("Closed Vehicle mutation foundation", () => {
     expect(await f.service.deferVehicleAudit(claim, "INDEX_UNAVAILABLE", f.context)).toBe(false)
   })
 
+  it("link create/update payloads are exact (no dropped or blanked fields)", async () => {
+    const mk = () => { const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor); Object.defineProperty(f.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => []) }); return f }
+    const f = mk()
+    await f.service.linkContactToVehicle("org_one", f.existing.id, "contact_1", "driver", "note", undefined, f.context)
+    expect((f.createVehicleContactLinks.mock.calls[0] as any[])[0]).toStrictEqual({
+      organization_id: "org_one", vehicle_id: f.existing.id, contact_id: "contact_1", role_label: "driver", notes: "note",
+      linked_by_person_id: "person_one", unlinked_at: null,
+    })
+    const f2 = mk()
+    Object.defineProperty(f2.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davlink_existing" }]) })
+    await f2.service.linkContactToVehicle("org_one", f2.existing.id, "contact_1", "owner", null, undefined, f2.context)
+    expect((f2.updateVehicleContactLinks.mock.calls[0] as any[])[0]).toStrictEqual({ id: "davlink_existing", role_label: "owner", notes: null })
+  })
+
+  it("link path rejects audit/outbox cardinality mismatches beyond null results", async () => {
+    const mk = () => { const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor); Object.defineProperty(f.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => []) }); return f }
+    const f = mk(); f.createVehicleAuditEvents.mockImplementationOnce(async (v: any) => ({ id: "davaud_one", ...v, target_id: "daveh_other" }))
+    await expect(f.service.linkContactToVehicle("org_one", f.existing.id, "contact_1", "driver", null, undefined, f.context)).rejects.toThrow("VEHICLE_AUDIT_CARDINALITY")
+    const f2 = mk(); f2.createVehicleAuditEvents.mockImplementationOnce(async (v: any) => ({ id: "davaud_one", ...v, organization_id: "org_other" }))
+    await expect(f2.service.linkContactToVehicle("org_one", f2.existing.id, "contact_1", "driver", null, undefined, f2.context)).rejects.toThrow("VEHICLE_AUDIT_CARDINALITY")
+    const f3 = mk(); f3.createVehicleAuditOutboxes.mockImplementationOnce(async (v: any) => ({ id: "davob_one", ...v, source_audit_event_id: "davaud_other" }))
+    await expect(f3.service.linkContactToVehicle("org_one", f3.existing.id, "contact_1", "driver", null, undefined, f3.context)).rejects.toThrow("VEHICLE_OUTBOX_CARDINALITY")
+  })
+
+  it("assign create payload is exact and unlink update payload is exact", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => []) })
+    await f.service.assignOrderItemToVehicle(orderInput(), undefined, f.context)
+    expect((f.createVehicleOrderAssignments.mock.calls[0] as any[])[0]).toStrictEqual({
+      organization_id: "org_one", vehicle_id: "daveh_one", order_group_id: "og_1", order_id: "ord_1", order_item_id: "oi_1",
+      quantity: 2, item_title_snapshot: "Item", order_display_id_snapshot: 7, order_status_snapshot: "pending",
+      unit_price_snapshot_try: "100.00", notes: null, assigned_by_person_id: "person_one", unassigned_at: null,
+    })
+    const f2 = fixture(); f2.service.authorizeMutation_ = jest.fn(async () => f2.actor)
+    Object.defineProperty(f2.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davlink_one" }]) })
+    await f2.service.unlinkContactFromVehicle("org_one", f2.existing.id, "contact_1", undefined, f2.context)
+    expect((f2.updateVehicleContactLinks.mock.calls[0] as any[])[0]).toStrictEqual({ id: "davlink_one", unlinked_at: expect.any(Date) })
+  })
+
   it("shared actor validator rejects each clause through the link path", async () => {
     const bad: Array<[string, any]> = [
       ["org mismatch", { organizationId: "org_other" }],
