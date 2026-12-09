@@ -31,4 +31,3 @@ no-cross-domain-module-direct-imports|packages/api/src/modules/dogruadres-rehber
 no-cross-domain-module-direct-imports|packages/api/src/modules/dogruadres-vehicle/service.ts|packages/api/src/modules/dogruadres-access/audit/audit-delivery-policy.ts
 no-cross-domain-module-direct-imports|packages/api/src/modules/notification-smtp/index.ts|packages/api/src/modules/dogruadres-access/notifications/smtp/smtp-client.ts
 no-cross-domain-module-direct-imports|packages/api/src/modules/notification-smtp/index.ts|packages/api/src/modules/dogruadres-access/service.ts
-no-modules-importing-api-or-workspaces|packages/api/src/modules/dogruadres-access/commerce/stores/closing/email/owner-worker.ts|packages/api/src/api/dogruadres/invitations/accept/route.ts
