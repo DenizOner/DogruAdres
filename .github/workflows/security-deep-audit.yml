@@ -97,9 +97,10 @@ jobs:
 
           if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
             git fetch --no-tags --depth=1 origin "$PR_BASE_SHA"
-            git show "${PR_BASE_SHA}:bun.lock" > "$RUNNER_TEMP/base-bun.lock"
+            mkdir -p "$RUNNER_TEMP/osv-base"
+            git show "${PR_BASE_SHA}:bun.lock" > "$RUNNER_TEMP/osv-base/bun.lock"
             set +e
-            osv-scanner scan --lockfile="$RUNNER_TEMP/base-bun.lock" --format=json > "$RUNNER_TEMP/osv-base.json"
+            osv-scanner scan --lockfile="$RUNNER_TEMP/osv-base/bun.lock" --format=json > "$RUNNER_TEMP/osv-base.json"
             base_rc=$?
             set -e
             if [ "$base_rc" -gt 1 ]; then
@@ -110,6 +111,16 @@ jobs:
             echo '{"results":[]}' > "$RUNNER_TEMP/osv-base.json"
           fi
 
+          # OSV fail semantics (decision recorded in issue #726):
+          # - pull_request: fail only on vulnerabilities NEW vs the PR base
+          #   lockfile, so pre-existing baseline advisories (58 entries in
+          #   bun.lock measured 2026-12-09) never block unrelated PRs, while
+          #   a PR that introduces a vulnerable dependency still goes red.
+          # - schedule/workflow_dispatch: no stored baseline exists, so the
+          #   empty base makes this fail-on-any — a weekly audit alert that
+          #   stays red until baseline advisories are remediated.
+          # - Execution errors (rc > 1) and missing reports fail closed in
+          #   every mode; no advisory pass is ever produced.
           node -e '
             const fs = require("node:fs");
             const extract = (file) => {
@@ -233,9 +244,11 @@ jobs:
           done
 
           set +e
+          # Image pinned by digest (stable index digest fetched 2026-12-09);
+          # never pull a mutable tag alone. Re-pin deliberately on ZAP upgrades.
           docker run --rm --network host \
             -v "$RUNNER_TEMP/zap-work:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy:stable \
+            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
             zap-baseline.py -t http://127.0.0.1:19080/health -J zap-report.json -I
           rc=$?
           set -e

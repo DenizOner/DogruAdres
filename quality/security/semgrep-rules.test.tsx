@@ -9,3 +9,6 @@ const badHtml = <div dangerouslySetInnerHTML={{ __html: userInput }} />;
 
 // ok: dogruadres-no-dangerously-set-inner-html
 const goodJsonLd = <script dangerouslySetInnerHTML={{ __html: serializeJsonLd(data) }} />;
+
+// ruleid: dogruadres-no-unvalidated-redirect
+res.redirect(userInput);

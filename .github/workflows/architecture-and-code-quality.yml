@@ -106,25 +106,90 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          probe_dir="$RUNNER_TEMP/depcruise-probe"
+          # In-repo probe: depcruise rule paths are repo-root relative, so the
+          # forbidden import must live under packages/api/src to be matched.
+          # The trap guarantees removal even on failure, so the deliberately
+          # violating file can never leak into the real scan below.
+          probe_dir="packages/api/src/modules/__da_depcruise_probe__"
+          trap 'rm -rf "$probe_dir"' EXIT
           rm -rf "$probe_dir"
-          mkdir -p "$probe_dir/packages/api/src/modules/alpha" "$probe_dir/packages/api/src/api/admin"
-          echo "export const handler = () => {};" > "$probe_dir/packages/api/src/api/admin/route.ts"
-          echo "import { handler } from '../../api/admin/route';" > "$probe_dir/packages/api/src/modules/alpha/bad.ts"
-          if depcruise --config quality/architecture/dependency-cruiser.cjs "$probe_dir/packages/api/src" --output-type err > /dev/null 2>&1; then
-            # depcruise config paths are repo-root relative; test against repo root by copying a temp file is avoided.
-            # Instead validate config + real source scan below.
-            echo "Note: probe outside repo root does not match ^packages/ anchor; testing rule regexes via unit contract."
+          mkdir -p "$probe_dir"
+          printf 'import "../../api/admin/custom/route";\nexport const probe = 1;\n' > "$probe_dir/bad.ts"
+          set +e
+          depcruise --config quality/architecture/dependency-cruiser.cjs \
+            --output-type err \
+            "$probe_dir/**/*.ts" > "$RUNNER_TEMP/depcruise-probe.txt" 2>&1
+          probe_rc=$?
+          set -e
+          cat "$RUNNER_TEMP/depcruise-probe.txt" || true
+          if [ "$probe_rc" -eq 0 ]; then
+            echo "FAIL: dependency-cruiser accepted a module importing an API route (no-modules-importing-api-or-workspaces)"
+            exit 1
           fi
+          echo "PASS: dependency-cruiser rejected synthetic forbidden import (exit=$probe_rc)"
           rm -rf "$probe_dir"
+          trap - EXIT
 
-      - name: Run dependency-cruiser architectural check
+      - name: Run dependency-cruiser architectural check (baseline ratchet)
         shell: bash
         run: |
           set -euo pipefail
+          # Glob args, NOT bare directories: with directory args depcruise
+          # 17.3.10 cruised only 5 modules / 4 dependencies in CI
+          # (run 48068412143) — a vacuous pass. Verified locally, the same
+          # globs cruise ~1900 modules. Quotes stop bash expanding them.
+          # Ratchet: pre-existing error violations on main are baselined in
+          # quality/architecture/depcruiser-baseline.txt (burn-down: #734).
+          # Any NEW error violation fails; any STALE baseline line (fixed
+          # violation not removed from the baseline) also fails. The
+          # cruised-module floor guards against a vacuous-pass regression.
+          set +e
           depcruise --config quality/architecture/dependency-cruiser.cjs \
-            --output-type err \
-            packages/api/src apps/admin/src apps/vendor/src apps/storefront/src
+            --output-type json \
+            "packages/api/src/**/*.ts" "packages/api/src/**/*.tsx" \
+            "apps/admin/src/**/*.ts" "apps/admin/src/**/*.tsx" \
+            "apps/vendor/src/**/*.ts" "apps/vendor/src/**/*.tsx" \
+            "apps/storefront/src/**/*.ts" "apps/storefront/src/**/*.tsx" \
+            > "$RUNNER_TEMP/depcruise-report.json" 2> "$RUNNER_TEMP/depcruise-stderr.txt"
+          cruise_rc=$?
+          set -e
+          cat "$RUNNER_TEMP/depcruise-stderr.txt" || true
+          test -s "$RUNNER_TEMP/depcruise-report.json"
+          if [ "$cruise_rc" -gt 1 ]; then
+            echo "FAIL: dependency-cruiser execution error (exit=$cruise_rc)"
+            exit "$cruise_rc"
+          fi
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/depcruise-report.json", "utf8"));
+            const totalCruised = report.summary?.totalCruised ?? 0;
+            console.log("dependency-cruiser modules cruised:", totalCruised);
+            if (totalCruised < 500) {
+              console.error("FAIL: vacuous cruise — only " + totalCruised + " modules (directory-arg regression?)");
+              process.exit(1);
+            }
+            const violations = report.summary?.violations || [];
+            const errors = violations.filter(v => v.rule.severity === "error");
+            const warnings = violations.filter(v => v.rule.severity !== "error");
+            const fmt = v => v.rule.name + "|" + v.from + "|" + (Array.isArray(v.to) ? v.to.join(",") : v.to);
+            const current = new Set(errors.map(fmt));
+            const baseline = new Set(
+              fs.readFileSync("quality/architecture/depcruiser-baseline.txt", "utf8")
+                .split("\n").map(s => s.trim()).filter(s => s && !s.startsWith("#"))
+            );
+            const fresh = [...current].filter(x => !baseline.has(x)).sort();
+            const stale = [...baseline].filter(x => !current.has(x)).sort();
+            console.log("error violations:", current.size, "baseline:", baseline.size, "warnings:", warnings.length);
+            if (fresh.length > 0) {
+              console.error("FAIL: NEW dependency-cruiser error violations (burn-down: issue #734):");
+              for (const v of fresh) console.error(" -", v);
+            }
+            if (stale.length > 0) {
+              console.error("FAIL: STALE baseline lines — remove fixed violations from quality/architecture/depcruiser-baseline.txt:");
+              for (const v of stale) console.error(" -", v);
+            }
+            process.exit(fresh.length === 0 && stale.length === 0 ? 0 : 1);
+          '
 
       - name: Run jscpd code duplication check
         shell: bash

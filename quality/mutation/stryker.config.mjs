@@ -11,6 +11,8 @@ export default {
   mutate: [
     "packages/api/src/modules/dogruadres-access/sessions/session-policy.ts",
     "packages/api/src/modules/dogruadres-vehicle/validation.ts",
+    "packages/api/src/modules/dogruadres-vehicle/service.ts",
+    "packages/api/src/modules/dogruadres-vehicle/audit-envelope.ts",
     "!**/__tests__/**",
     "!**/*.spec.ts",
     "!**/*.test.ts",

@@ -83,6 +83,12 @@ module.exports = {
       fileName: "packages/api/tsconfig.json",
     },
     enhancedResolveOptions: {
+      // Without extensions, extensionless relative imports (the codebase
+      // style, e.g. "../service") stay unresolved ("../../x") and every
+      // repo-path rule below silently never fires. Verified locally:
+      // 16/16 relative imports in dogruadres-vehicle were couldNotResolve
+      // before this list was added.
+      extensions: [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".json"],
       exportsFields: ["exports"],
       conditionNames: ["import", "require", "node", "default"],
       mainFields: ["module", "main", "types", "typings"],

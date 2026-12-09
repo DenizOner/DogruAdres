@@ -1,6 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 
@@ -30,6 +29,12 @@ const cases = [
     invalid: "console.error('Token failed:', accessToken);\n",
   },
   {
+    rule: "quality/ast-grep/rules/no-tls-reject-unauthorized-false-tsx.yml",
+    ext: ".tsx",
+    valid: "export function TlsOk() { const tlsOpts = { rejectUnauthorized: true }; return <span>{String(tlsOpts.rejectUnauthorized)}</span>; }\n",
+    invalid: "export function TlsBad() { const tlsOpts = { rejectUnauthorized: false }; return <span>{String(tlsOpts.rejectUnauthorized)}</span>; }\n",
+  },
+  {
     rule: "quality/ast-grep/rules/no-sensitive-console-log-tsx.yml",
     ext: ".tsx",
     valid: "export function LogOk({ id }: { id: string }) { console.log('Loaded', id); return <span />; }\n",
@@ -38,10 +43,21 @@ const cases = [
 ];
 
 function scanFile(rulePath, filePath) {
+  // Rule `files:` globs (e.g. packages/api/src/**) match repo-relative
+  // paths only; absolute fixture paths match nothing (verified locally:
+  // absolute -> [], relative -> hits). Pass a cwd-relative POSIX path.
+  const rel = path.relative(process.cwd(), path.resolve(filePath));
+  const scanPath =
+    rel && !rel.startsWith(`..${path.sep}`) && rel !== ".."
+      ? rel.split(path.sep).join("/")
+      : filePath;
   let stdout = "";
   try {
-    stdout = execFileSync("ast-grep", ["scan", "--rule", rulePath, "--json", filePath], {
+    stdout = execFileSync("ast-grep", ["scan", "--rule", rulePath, "--json", scanPath], {
       encoding: "utf8",
+      // Invalid fixtures intentionally trigger error-level diagnostics;
+      // capture stderr so expected detections do not pollute verifier logs.
+      stdio: ["ignore", "pipe", "pipe"],
     });
   } catch (err) {
     stdout = err.stdout ? String(err.stdout) : "";
@@ -52,7 +68,8 @@ function scanFile(rulePath, filePath) {
   return parsed;
 }
 
-const dir = mkdtempSync(path.join(tmpdir(), "da-ast-grep-verify-"));
+const dir = path.resolve("packages/api/src/__ast_grep_verify_probe__");
+mkdirSync(dir, { recursive: true });
 try {
   for (let i = 0; i < cases.length; i++) {
     const c = cases[i];

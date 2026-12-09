@@ -20,6 +20,7 @@ rules:
     paths:
       include:
         - packages/api/src/api/**
+        - quality/security/semgrep-rules.test.tsx
       exclude:
         - "**/__tests__/**"
     message: "Avoid direct res.redirect() with unvalidated input; validate against safe origin/allowlist."

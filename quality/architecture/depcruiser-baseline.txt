@@ -1,0 +1,26 @@
+# dependency-cruiser error-violation baseline (ratchet).
+# Generated 2026-12-09 with dependency-cruiser 17.3.10 glob cruise
+# (1903 modules, 3142 dependencies). Burn-down tracked in issue #734:
+# every line deleted there must also be deleted here — CI fails on
+# stale lines, and fails immediately on any NEW error violation.
+# Format: rule-name|from-path|to-path (sorted). Warnings are not baselined.
+no-circular-dependencies|packages/api/src/jobs/dogruadres-platform-closing-email.ts|packages/api/src/modules/dogruadres-access/commerce/stores/closing/email/owner-worker.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/buyer/buyer-follow-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/buyer/buyer-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/products/product-draft-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/products/store-draft-permission-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/products/store-product-permissions.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/stores/applications/store-application-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/stores/closing/store-closing-appeals.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/stores/closing/store-closing-email-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/stores/lifecycle/store-lifecycle.ts|packages/api/src/modules/dogruadres-access/commerce/stores/lifecycle/store-owner-lifecycle.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/stores/lifecycle/store-lifecycle.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/stores/lifecycle/store-owner-lifecycle.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/stores/naming/store-name-transfer-operations.ts|packages/api/src/modules/dogruadres-access/commerce/stores/applications/store-application-review-operations.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/stores/naming/store-name-transfer-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/stores/naming/store-rename-staff-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/commerce/stores/naming/store-rename.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/identity/identity-core-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/invitations/organization-invitation-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-circular-dependencies|packages/api/src/modules/dogruadres-access/memberships/organization-membership-operations.ts|packages/api/src/modules/dogruadres-access/service.ts
+no-modules-importing-api-or-workspaces|packages/api/src/modules/dogruadres-access/commerce/stores/closing/email/owner-worker.ts|packages/api/src/api/dogruadres/invitations/accept/route.ts
