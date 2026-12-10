@@ -36,6 +36,7 @@ import type { StoreRequest } from "./commerce/stores/applications/store-applicat
 import { type StoreDraftInput } from "./commerce/stores/applications/store-application-draft"
 import {
   listOrganizationDrafts,
+  organizationSlugAvailability,
   saveOrganizationDraft,
   withdrawOrganizationDraft,
   saveOrganizationDocument,
@@ -60,6 +61,11 @@ export type ProvisionOrganizationInput = Readonly<{
   // Optional requested permanent URL short name; when omitted it is derived
   // from the name and de-duplicated automatically.
   slug?: string
+  // Applicant-chosen preference from an approved organization application.
+  // Unlike `slug` (exact-or-fail for direct provisioning), a preference is a
+  // candidate base: when taken at approval time the next numeric suffix is
+  // issued instead of failing the approval.
+  slug_preference?: string
   provisioned_by: ActorReference
   initial_owners: ActorReference[]
   staff_grant_id?: string
@@ -158,6 +164,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   @InjectTransactionManager() async personalSessionPolicy(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).sessionPolicy(token) }
   @InjectTransactionManager() async updatePersonalSessionPolicy(token: string, idleTimeoutSeconds: number, expectedVersion: number, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).updateSessionPolicy(token, idleTimeoutSeconds, expectedVersion) }
   @InjectTransactionManager() async personalOrganizationApplicationDrafts(token:string,cursor?:OrganizationDraftCursor,@MedusaContext() context:Context={}) { return listOrganizationDrafts(securitySql(context.transactionManager),token,cursor) }
+  @InjectTransactionManager() async personalOrganizationSlugAvailability(token:string,slug:string,@MedusaContext() context:Context={}) { return organizationSlugAvailability(securitySql(context.transactionManager),token,slug) }
   @InjectTransactionManager() async personalSaveOrganizationApplicationDraft(token:string,input:DraftPayload,@MedusaContext() context:Context={}) { return saveOrganizationDraft(securitySql(context.transactionManager),token,input) }
   @InjectTransactionManager() async personalWithdrawOrganizationApplicationDraft(token:string,input:WithdrawDraftPayload,@MedusaContext() context:Context={}) { return withdrawOrganizationDraft(securitySql(context.transactionManager),token,input) }
   @InjectTransactionManager() async personalSaveOrganizationApplicationDocument(token:string,input:UploadDocumentPayload,overrideRoot?:string,@MedusaContext() context:Context={}) { return saveOrganizationDocument(securitySql(context.transactionManager),token,input,overrideRoot) }

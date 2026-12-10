@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
 import { sendSmtpEmail } from "../modules/dogruadres-access/notifications/smtp/smtp-client"
-import { verifiedEmailForActorContext } from "../api/dogruadres/invitations/accept/route"
+import { verifiedEmailForActorContext } from "../modules/dogruadres-access/authorization/actor-email"
 import {
   PersonalNotificationPreferences,
   type NotificationCategoryId,

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
 import type { MedusaContainer } from "@medusajs/framework/types"
 import { sendSmtpEmail, SmtpAcceptanceUncertainError } from "../../../../notifications/smtp/smtp-client"
-import { verifiedEmailForActorContext } from "../../../../../../api/dogruadres/invitations/accept/route"
+import { verifiedEmailForActorContext } from "../../../../authorization/actor-email"
 import { normalizeEmail, verifiedEmailForActor } from "../../../../authorization/security"
 import { type Sql, type Db, MAX_PER_TICK, scope } from "./db-scope"
 import { readCurrentActorCandidates } from "../../../../../../jobs/dogruadres-platform-closing-email"
