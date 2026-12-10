@@ -1413,8 +1413,9 @@ export default async function({container}:any){
     if(!await reviewer.eval("!document.getElementById('workspace').hidden")){
       await reviewer.send("Page.bringToFront")
     await reviewer.wait("document.visibilityState==='visible'")
+    await reviewer.eval("window.__b22ReloadMarker=true")
     await reviewer.send("Page.reload",{ignoreCache:true})
-      await reviewer.wait("document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && document.getElementById('status').textContent === 'Oturum açık' && ![...document.querySelectorAll('[id$=\"-status\"]')].some(n => (n.textContent || '').toLowerCase().includes('yükleniyor'))")
+      await reviewer.wait("window.__b22ReloadMarker!==true && document.readyState==='complete' && document.visibilityState==='visible' && !document.getElementById('workspace').hidden && document.getElementById('status').textContent === 'Oturum açık' && ![...document.querySelectorAll('[id$=\"-status\"]')].some(n => (n.textContent || '').toLowerCase().includes('yükleniyor'))")
     }
     await reviewer.clickPlatformControlWhenReady("#platform-store-policy-open")
     await reviewer.wait("!document.getElementById('platform-store-policy-panel').hidden")
