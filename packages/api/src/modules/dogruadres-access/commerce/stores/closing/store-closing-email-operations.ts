@@ -6,7 +6,7 @@ import {
   IdentityAccessDenied,
   type SecuritySql,
 } from "../../../sessions/identity-session"
-import { DOGRUADRES_AUDIT_MODULE, type FoundationAuditInput } from "../../../service"
+import { DOGRUADRES_AUDIT_MODULE, type FoundationAuditInput } from "../../../foundation-types"
 
 export class StoreClosingEmailOperations {
   constructor(
