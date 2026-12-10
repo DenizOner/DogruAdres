@@ -7,7 +7,7 @@ import { deriveInvitationToken } from "../../../modules/dogruadres-access/author
 import { organizationActionAllowed } from "../../../modules/dogruadres-access/authorization/role-action-policy"
 import { sendSmtpEmail } from "../../../modules/dogruadres-access/notifications/smtp/smtp-client"
 import { renderInvitationEmail } from "../../../modules/notification-smtp/invitation-email"
-import { verifiedEmailForActorContext } from "../../dogruadres/invitations/accept/route"
+import { verifiedEmailForActorContext } from "../../../modules/dogruadres-access/authorization/actor-email"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 
 // #482 Aşama 2: Moved from /personal/invitations → /organization/invitations

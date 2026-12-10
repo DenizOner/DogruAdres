@@ -2,7 +2,7 @@ import type {MedusaRequest,MedusaResponse} from "@medusajs/framework/http"
 import {z} from "@medusajs/framework/zod"
 import {access,enabled,sessionToken} from "../../../infrastructure/http/security"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
-import {verifiedEmailForActorContext} from "../../dogruadres/invitations/accept/route"
+import { verifiedEmailForActorContext } from "../../../modules/dogruadres-access/authorization/actor-email"
 
 export const AUTHENTICATE=false
 const query=z.object({
