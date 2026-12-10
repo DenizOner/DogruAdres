@@ -17,6 +17,7 @@ describe("organization slug derivation", () => {
     ["Store Store Lojistik Ltd.", "lojistik"],
     ["Store Store Store Lojistik", "lojistik"],
     ["Straße Transport GmbH", "strasse-transport"],
+    ["Atlas Taşıma L.T.D.", "atlas-tasima"],
     ["AŞ", "sirket"],
     ["12345", "sirket"],
   ]
