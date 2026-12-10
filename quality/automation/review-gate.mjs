@@ -144,8 +144,25 @@ export function codexFallback(s) {
   const marker = `CODEX-FALLBACK-EXCEPTION-v1 PR=${s.pr} HEAD=${s.head} BASE=${s.base}`
   const markers = s.comments.filter(c => trusted(c) && typeof c.body === 'string' &&
     c.body.split('\n')[0] === marker)
-  if (markers.length !== 1) return false
-  if (!s.comments.some(c => bot(c) && /usage limits/i.test(c.body ?? ''))) return false
+  if (markers.length !== 1 || !time(markers[0].updated_at)) return false
+  // A completed Codex review for this exact HEAD (even with findings) is a
+  // real review outcome, not service unavailability: never bypass it.
+  for (const c of s.comments.filter(c => bot(c) && marked(c, CODEX))) {
+    const line = c.body.split('\n').find(l => l.startsWith('<!-- codex-review-state:v1 ') && l.endsWith(' -->'))
+    if (!line) continue
+    try {
+      const st = JSON.parse(line.slice('<!-- codex-review-state:v1 '.length, -4))
+      if (st.code_review?.commit_sha === s.head && st.code_review?.status === 'completed') return false
+    } catch { /* malformed summary handled by codexReview returning null */ }
+  }
+  // Limit evidence must belong to the current attempt: valid timestamp at or
+  // after the latest Codex trigger and at or after the exception marker.
+  const requests = discussion(s).filter(codeTrigger).map(timestamp)
+  const floor = Math.max(Date.parse(markers[0].updated_at),
+    ...requests.filter(time).map(Date.parse), Date.parse(s.createdAt ?? 0) || 0)
+  if (!Number.isFinite(floor)) return false
+  if (!s.comments.some(c => bot(c) && /usage limits?/i.test(c.body ?? '') &&
+      time(c.updated_at) && Date.parse(c.updated_at) >= floor)) return false
   const target = REPO + ' PR #' + s.pr
   const reviewers = new Set()
   for (const c of s.comments) {

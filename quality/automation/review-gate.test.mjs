@@ -68,6 +68,19 @@ test('Codex fallback fails closed without marker, limit evidence, or two distinc
   { const s = fallbackGood(); s.comments.push(fallbackMarker(12)); cases.push(s) }
   for (const s of cases) { assert.equal(codexFallback(s), false); blocked(s, 'PR-READY-07') }
 })
+test('Codex fallback fails closed on completed-with-findings summary and stale limit evidence', () => {
+  const completedWithFindings = { ...codex({ has_unresolved_findings: true }), id: 20, updated_at: '2026-01-01T00:03:00Z' }
+  const s1 = snapshot()
+  s1.comments = [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two' }, 3), limitBot(), fallbackMarker(), completedWithFindings]
+  assert.equal(codexFallback(s1), false)
+  const staleLimit = { ...limitBot(), id: 21, updated_at: '2025-01-01T00:00:00Z' }
+  const s2 = snapshot()
+  s2.comments = [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two' }, 3), staleLimit, fallbackMarker()]
+  assert.equal(codexFallback(s2), false)
+  const s3 = snapshot()
+  s3.comments = [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two' }, 3), limitBot(), fallbackMarker(11, base)]
+  assert.equal(codexFallback(s3), false)
+})
 test('new trigger after completion cannot reuse previous receipt', () => {
   for (const event of ['ready_for_review', 'reopened', 'base_ref_changed']) {
     const s = good(); s.timeline.push({ event, created_at: late }); blocked(s, 'PR-READY-07')
