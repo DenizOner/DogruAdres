@@ -10,8 +10,8 @@ import {
 } from "../../sessions/identity-session"
 import { authorizedProductEditScope, platformApprovedSellerIds, verifiedStoreProductEditGrant } from "../stores/ownership/legal-store-ownership"
 import { organizationActionAllowed } from "../../authorization/role-action-policy"
-import type { FoundationAuditInput } from "../../service"
-import { DOGRUADRES_AUDIT_MODULE } from "../../service"
+import type { FoundationAuditInput } from "../../foundation-types"
+import { DOGRUADRES_AUDIT_MODULE } from "../../foundation-types"
 
 export class ProductDraftOperations {
   constructor(
