@@ -118,7 +118,7 @@ describe('split workspace shell startup (script regression only)',()=>{
   const makeNode=()=>{
     const fields=new Map<string,any>()
     const field=(name:string)=>{
-      if(!fields.has(name))fields.set(name,{value:'',checked:false,disabled:false,options:[]})
+      if(!fields.has(name))fields.set(name,{value:'',checked:false,disabled:false,options:[],dataset:{}})
       return fields.get(name)
     }
     const button={disabled:false,hidden:false,focus(){}}

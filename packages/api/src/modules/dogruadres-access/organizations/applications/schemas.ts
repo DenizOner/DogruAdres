@@ -1,5 +1,7 @@
 import { z } from "@medusajs/framework/zod"
 
+import { isValidOrganizationSlug } from "../organization-slug"
+
 // The six activity declarations have no verified status, discount, Organization
 // or Store entitlement. The customer's submitted profile is only a draft.
 export const declaredActivityCodes=[
@@ -22,6 +24,12 @@ export const draftPayload=z.object({
     .regex(/^[+0-9 ()-]+$/)
     .refine(s=>(s.match(/[0-9]/g)||[]).length>=7),
   tax_identifier:z.preprocess(v=>v===""?undefined:v,z.string().trim().regex(/^[0-9]{10,11}$/).optional()),
+  // Optional applicant-chosen workspace short name. Format/reserved-word
+  // validity is enforced here; availability is advisory (approval re-resolves
+  // under the global slug lock and suffixes when taken).
+  requested_slug:z.preprocess(v=>v===""?undefined:v,z.string().trim().min(3).max(60)
+    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+    .refine(isValidOrganizationSlug,"Invalid organization slug").optional()),
 }).strict().superRefine((data,ctx)=>{
   if(!data.declared_activities.includes(data.primary_activity)){
     ctx.addIssue({code:z.ZodIssueCode.custom,message:"Primary activity must be declared",path:["primary_activity"]})
