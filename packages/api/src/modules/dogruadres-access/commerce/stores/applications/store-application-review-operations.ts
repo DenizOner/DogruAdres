@@ -1,6 +1,6 @@
 import type { Context } from "@medusajs/framework/types"
 import { IdentitySessions, securitySql, IdentityAccessDenied } from "../../../sessions/identity-session"
-import { DOGRUADRES_AUDIT_MODULE, type FoundationAuditInput } from "../../../service"
+import { DOGRUADRES_AUDIT_MODULE, type FoundationAuditInput } from "../../../foundation-types"
 
 export class StoreApplicationReviewOperations {
   constructor(

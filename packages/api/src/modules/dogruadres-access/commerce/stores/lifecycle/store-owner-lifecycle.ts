@@ -10,8 +10,8 @@ import {
 } from "../../../sessions/identity-session"
 import { platformApprovedSellerIds } from "../ownership/legal-store-ownership"
 import { ActorDelegation } from "../../../authorization/actor-delegation"
-import type { FoundationAuditInput } from "../../../service"
-import { DOGRUADRES_AUDIT_MODULE } from "../../../service"
+import type { FoundationAuditInput } from "../../../foundation-types"
+import { DOGRUADRES_AUDIT_MODULE } from "../../../foundation-types"
 
 
 export class StoreOwnerLifecycleOperations {
