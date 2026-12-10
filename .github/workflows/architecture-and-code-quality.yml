@@ -130,27 +130,20 @@ jobs:
           rm -rf "$probe_dir"
           trap - EXIT
 
-      - name: Run dependency-cruiser architectural check (baseline ratchet)
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      - name: Run dependency-cruiser architectural check (direct zero-violation gate)
         shell: bash
         run: |
           set -euo pipefail
           # Glob args, NOT bare directories: with directory args depcruise
           # 17.3.10 cruised only 5 modules / 4 dependencies in CI
           # (run 48068412143) — a vacuous pass. Verified locally, the same
-          # globs cruise ~1900 modules. Quotes stop bash expanding them.
-          # Ratchet: pre-existing error violations on main are baselined in
-          # quality/architecture/depcruiser-baseline.txt (burn-down: #734).
-          # Any NEW error violation fails; any STALE baseline line (fixed
-          # violation not removed from the baseline) also fails. The
-          # cruised-module floor guards against a vacuous-pass regression.
-          # Anti-self-service: a PR may not ADD baseline entries either —
-          # additions vs the PR base baseline fail (Codex P2, PR #730). The
-          # only exception is bootstrap, when the baseline file does not
-          # exist on the base at all; schedule/dispatch compare against the
-          # already-merged main state and skip the additions check.
+          # globs cruise ~1170 modules. Quotes stop bash expanding them.
+          # Direct gate (D4, #734 complete): all 26 original violations were
+          # resolved by PRs #738/#739/#741, so the baseline ratchet and its
+          # baseline file were removed. ANY violation (error or warning
+          # severity) now fails this job; the cruised-module floor guards
+          # against a vacuous-pass regression, and the in-repo probe step
+          # above is the standing negative proof that the rules still fire.
           set +e
           depcruise --config quality/architecture/dependency-cruiser.cjs \
             --output-type json \
@@ -168,18 +161,6 @@ jobs:
             exit "$cruise_rc"
           fi
 
-          BASELINE_BASE_FILE=""
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE_SHA" ]; then
-            git fetch --no-tags --depth=1 origin "$PR_BASE_SHA"
-            if git cat-file -e "${PR_BASE_SHA}:quality/architecture/depcruiser-baseline.txt" 2>/dev/null; then
-              git show "${PR_BASE_SHA}:quality/architecture/depcruiser-baseline.txt" > "$RUNNER_TEMP/depcruise-baseline-base.txt"
-              BASELINE_BASE_FILE="$RUNNER_TEMP/depcruise-baseline-base.txt"
-            else
-              echo "Baseline bootstrap: file absent on PR base, additions check skipped"
-            fi
-          fi
-          export BASELINE_BASE_FILE
-
           node -e '
             const fs = require("node:fs");
             const report = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/depcruise-report.json", "utf8"));
@@ -190,38 +171,13 @@ jobs:
               process.exit(1);
             }
             const violations = report.summary?.violations || [];
-            const errors = violations.filter(v => v.rule.severity === "error");
-            const warnings = violations.filter(v => v.rule.severity !== "error");
-            const fmt = v => v.rule.name + "|" + v.from + "|" + (Array.isArray(v.to) ? v.to.join(",") : v.to);
-            const current = new Set(errors.map(fmt));
-            const baseline = new Set(
-              fs.readFileSync("quality/architecture/depcruiser-baseline.txt", "utf8")
-                .split("\n").map(s => s.trim()).filter(s => s && !s.startsWith("#"))
-            );
-            const fresh = [...current].filter(x => !baseline.has(x)).sort();
-            const stale = [...baseline].filter(x => !current.has(x)).sort();
-            let additions = [];
-            if (process.env.BASELINE_BASE_FILE) {
-              const baseBaseline = new Set(
-                fs.readFileSync(process.env.BASELINE_BASE_FILE, "utf8")
-                  .split("\n").map(s => s.trim()).filter(s => s && !s.startsWith("#"))
-              );
-              additions = [...baseline].filter(x => !baseBaseline.has(x)).sort();
+            const fmt = v => v.rule.severity + " " + v.rule.name + "|" + v.from + "|" + (Array.isArray(v.to) ? v.to.join(",") : v.to);
+            console.log("violations:", violations.length);
+            if (violations.length > 0) {
+              console.error("FAIL: dependency-cruiser violations (direct zero-violation gate, #734 D4):");
+              for (const v of violations) console.error(" -", fmt(v));
+              process.exit(1);
             }
-            console.log("error violations:", current.size, "baseline:", baseline.size, "warnings:", warnings.length, "baseline additions vs PR base:", additions.length);
-            if (fresh.length > 0) {
-              console.error("FAIL: NEW dependency-cruiser error violations (burn-down: issue #734):");
-              for (const v of fresh) console.error(" -", v);
-            }
-            if (additions.length > 0) {
-              console.error("FAIL: PR adds baseline entries — new violations must be fixed, not baselined (burn-down: issue #734):");
-              for (const v of additions) console.error(" -", v);
-            }
-            if (stale.length > 0) {
-              console.error("FAIL: STALE baseline lines — remove fixed violations from quality/architecture/depcruiser-baseline.txt:");
-              for (const v of stale) console.error(" -", v);
-            }
-            process.exit(fresh.length === 0 && stale.length === 0 && additions.length === 0 ? 0 : 1);
           '
 
       - name: Run jscpd code duplication check
