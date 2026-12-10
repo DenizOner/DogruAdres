@@ -1,3 +1,5 @@
+> **SUPERSEDED — RETIRED AS ACTIVE STARTUP GUIDANCE.** The named-agent roster model in this document was cancelled by the Product Owner on 2026-12-09. This file is preserved as historical evidence only and must not be used as current startup, assignment or authority guidance. Follow the current binding safeguards in root AGENTS.md and the Product Owner's latest explicit instructions; do not infer new task assignments or ownership transfers from this document. The proposed dynamic execution architecture remains pending Product Owner approval and is not yet the startup policy.
+
 # DoğruAdres — ajan sohbeti başlangıç komutu
 
 Yeni sohbeti DoğruAdres projesinde açın ve yalnız **[AJAN ADI]** alanını değiştirin: **Ali, Barış, Cem, Demir, Emre, Fikret, Gökhan, Hakan, İsmail, Kerem, Denetçi veya Koordinatör**. Mevcut sohbet için tek kullanıcı komutu **Devam et**.
