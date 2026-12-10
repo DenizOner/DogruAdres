@@ -141,33 +141,14 @@ export function codexReview(s) {
 // PASS reports on the exact HEAD/base are all required. This never counts as
 // a Codex PASS and grants no merge/deploy/cleanup authority by itself.
 export function codexFallback(s) {
+  if (!Array.isArray(s.comments) || !Array.isArray(s.timeline) || !Array.isArray(s.inline) ||
+      !Array.isArray(s.submitted) || !Array.isArray(s.reactions) || !time(s.createdAt)) return false
   const marker = `CODEX-FALLBACK-EXCEPTION-v1 PR=${s.pr} HEAD=${s.head} BASE=${s.base}`
   const markers = s.comments.filter(c => trusted(c) && typeof c.body === 'string' &&
     c.body.split('\n')[0] === marker)
   if (markers.length !== 1 || !time(markers[0].updated_at)) return false
-  // A completed Codex review for this exact HEAD (even with findings) is a
-  // real review outcome, not service unavailability: never bypass it. Mirror
-  // codexReview strictness: exactly one well-formed state line per marked
-  // summary, state must be a plain object, any completed code/security
-  // review for this HEAD blocks. Malformed evidence fails closed.
-  if (!Array.isArray(s.reactions) || !time(s.createdAt)) return false
-  for (const c of s.comments.filter(c => bot(c) && marked(c, CODEX))) {
-    const lines = c.body.split('\n').filter(l => l.startsWith('<!-- codex-review-state:v1 '))
-    if (lines.length !== 1 || !lines[0].endsWith(' -->')) return false
-    let st
-    try { st = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4)) } catch { return false }
-    if (!st || typeof st !== 'object' || Array.isArray(st)) return false
-    if (!st.code_review || typeof st.code_review !== 'object' || Array.isArray(st.code_review)) return false
-    for (const review of [st.code_review, st.security_review]) {
-      if (review === undefined) continue
-      if (!review || typeof review !== 'object' || Array.isArray(review)) return false
-      if (review.commit_sha === s.head && review.status === 'completed') return false
-    }
-  }
-  // Limit evidence must belong to the current attempt: valid timestamp at or
-  // after the latest Codex attempt signal (comment triggers of both kinds,
-  // timeline attempt events, exception marker) and at or after PR creation.
-  // Any unparseable attempt timestamp fails closed.
+  // Attempt floor: latest Codex attempt signal (both trigger kinds, timeline
+  // attempt events, exception marker, PR creation). Unparseable fails closed.
   const attemptTimes = [
     ...discussion(s).filter(codeTrigger).map(timestamp),
     ...discussion(s).filter(securityTrigger).map(timestamp),
@@ -175,11 +156,38 @@ export function codexFallback(s) {
   ]
   if (attemptTimes.some(t => !time(t))) return false
   const floor = Math.max(Date.parse(markers[0].updated_at),
-    ...attemptTimes.map(Date.parse), Date.parse(s.createdAt ?? 0) || 0)
+    ...attemptTimes.map(Date.parse), Date.parse(s.createdAt))
   if (!Number.isFinite(floor)) return false
+  // Mirror codexReview strictness for summaries: at most one marked summary,
+  // exactly one prefix state line, terminated, plain-object state, required
+  // string commit_sha/status on code_review, present keys on security_review.
+  // Any completed exact-HEAD code/security review blocks; a running or queued
+  // exact-HEAD review at/after the floor is a pending attempt and also blocks.
+  const summaries = s.comments.filter(c => bot(c) && marked(c, CODEX))
+  if (summaries.length > 1) return false
+  for (const c of summaries) {
+    const lines = c.body.split('\n').filter(l => l.startsWith('<!-- codex-review-state:v1 '))
+    if (lines.length !== 1 || !lines[0].endsWith(' -->')) return false
+    let st
+    try { st = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4)) } catch { return false }
+    if (!st || typeof st !== 'object' || Array.isArray(st)) return false
+    if (!st.code_review || typeof st.code_review !== 'object' || Array.isArray(st.code_review) ||
+        typeof st.code_review.commit_sha !== 'string' || typeof st.code_review.status !== 'string') return false
+    if (st.security_review !== undefined &&
+        (!st.security_review || typeof st.security_review !== 'object' || Array.isArray(st.security_review) ||
+         !('commit_sha' in st.security_review) || !('status' in st.security_review))) return false
+    for (const review of [st.code_review, st.security_review]) {
+      if (review?.commit_sha === s.head && review?.status === 'completed') return false
+      if (review?.commit_sha === s.head && ['running', 'queued', 'in_progress'].includes(review?.status) &&
+          (!time(c.updated_at) || Date.parse(c.updated_at) >= floor)) return false
+    }
+  }
   // A bot "eyes" reaction at/after the floor signals a newer pending attempt.
-  if ((s.reactions ?? []).some(x => bot(x) && x.content === 'eyes' &&
+  if (s.reactions.some(x => bot(x) && x.content === 'eyes' &&
       (!time(x.created_at) || Date.parse(x.created_at) >= floor))) return false
+  // Queued/in-progress bot activity at/after the floor is a pending attempt.
+  if (s.comments.some(c => bot(c) && !marked(c, CODEX) && time(c.updated_at) &&
+      Date.parse(c.updated_at) >= floor && /\bqueued\b|\bin progress\b/i.test(c.body ?? ''))) return false
   if (!s.comments.some(c => bot(c) && /usage limits?/i.test(c.body ?? '') &&
       time(c.updated_at) && Date.parse(c.updated_at) >= floor)) return false
   const target = REPO + ' PR #' + s.pr
@@ -189,7 +197,7 @@ export function codexFallback(s) {
     if (r && r.target === target && r.HEAD_SHA === s.head && r.base_SHA === s.base &&
         r.verdict === 'PASS' && r.required_proof === 'VERIFIED' && r.findings === 'none' &&
         !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer))
-      reviewers.add(r.reviewer.trim())
+      reviewers.add(r.reviewer.trim().replace(/\s+/gu, ' ').toLowerCase())
   }
   return reviewers.size >= 2
 }
