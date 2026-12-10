@@ -157,6 +157,7 @@ export function codexFallback(s) {
     let st
     try { st = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4)) } catch { return false }
     if (!st || typeof st !== 'object' || Array.isArray(st)) return false
+    if (!st.code_review || typeof st.code_review !== 'object' || Array.isArray(st.code_review)) return false
     for (const review of [st.code_review, st.security_review]) {
       if (review === undefined) continue
       if (!review || typeof review !== 'object' || Array.isArray(review)) return false
