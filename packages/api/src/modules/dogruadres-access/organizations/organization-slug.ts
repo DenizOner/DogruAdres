@@ -12,7 +12,7 @@ const LEGAL_SUFFIXES = new Set([
 // Reserved words must never be issued as slugs: platform areas, account
 // flows, and every existing static segment under /organization (the page
 // route is /organization/[slug], and static API segments must keep winning).
-const RESERVED_SLUGS = new Set([
+export const RESERVED_SLUGS = new Set([
   "personal", "organization", "organizations", "platform", "admin", "api", "app", "www",
   "destek", "support", "help", "yardim", "login", "giris", "register", "kayit", "davet",
   "invitation", "invitations", "sifre", "password", "reset", "lock-screen", "yeni", "new",
