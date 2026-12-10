@@ -407,7 +407,7 @@ jobs:
         id: asvs_authz_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
-        run: bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/scripts/__tests__/task-mfa-bootstrap.unit.spec.ts src/scripts/__tests__/reviewer-execution-grant.unit.spec.ts src/scripts/__tests__/native-fixture-runtime.unit.spec.ts src/scripts/__tests__/r1-readiness.unit.spec.ts src/scripts/__tests__/r1-readback.unit.spec.ts src/scripts/__tests__/r1-activation.unit.spec.ts src/scripts/__tests__/seed-security.unit.spec.ts
+        run: bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/actor-email.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/scripts/__tests__/task-mfa-bootstrap.unit.spec.ts src/scripts/__tests__/reviewer-execution-grant.unit.spec.ts src/scripts/__tests__/native-fixture-runtime.unit.spec.ts src/scripts/__tests__/r1-readiness.unit.spec.ts src/scripts/__tests__/r1-readback.unit.spec.ts src/scripts/__tests__/r1-activation.unit.spec.ts src/scripts/__tests__/seed-security.unit.spec.ts
       - name: Production HTTP secret guard regressions
         id: asvs_secrets_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}

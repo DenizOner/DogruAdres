@@ -77,7 +77,13 @@ export function organizationSlugCandidate(base: string, taken: ReadonlySet<strin
   if (!base) base = "sirket"
   let n = isReservedOrganizationSlug(base) ? 2 : 1
   for (;;) {
-    const candidate = n === 1 ? base : `${base}-${n}`
+    const suffix = n === 1 ? "" : `-${n}`
+    // Keep suffixed candidates inside the 60-char slug limit (a 60-char
+    // preference that is taken must still be approvable as <stem>-2).
+    const stem = suffix && base.length + suffix.length > 60
+      ? base.slice(0, 60 - suffix.length).replace(/-+$/, "")
+      : base
+    const candidate = stem + suffix
     if (!taken.has(candidate) && !isReservedOrganizationSlug(candidate)) return candidate
     n += 1
   }

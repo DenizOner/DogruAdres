@@ -2,14 +2,14 @@ import { POST,GET,DELETE } from "../session/route"
 import { access,enabled,sessionToken,trustedOrigin,secureCookies,csrf,csrfEnrollment,visitorRateAddress } from "../../../infrastructure/http/security"
 import { bindServerActor } from "../../../infrastructure/http/server-actor"
 import { readNativeMfaSummary } from "../../../modules/dogruadres-access/mfa/native-mfa-summary"
-import { verifiedEmailForActorContext } from "../../dogruadres/invitations/accept/route"
+import { verifiedEmailForActorContext } from "../../../modules/dogruadres-access/authorization/actor-email"
 
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn(),trustedOrigin:jest.fn(),visitorRateAddress:jest.fn(()=>"private-direct:synthetic"),
   secureCookies:jest.fn(()=>true),csrf:jest.fn(),csrfEnrollment:jest.fn(),
 }))
 jest.mock("../../../infrastructure/http/server-actor",()=>({bindServerActor:jest.fn()}))
-jest.mock("../../dogruadres/invitations/accept/route",()=>({verifiedEmailForActorContext:jest.fn()}))
+jest.mock("../../../modules/dogruadres-access/authorization/actor-email",()=>({verifiedEmailForActorContext:jest.fn()}))
 jest.mock("../../../modules/dogruadres-access/mfa/native-mfa-summary",()=>({
   readNativeMfaSummary:jest.fn(),
 }))

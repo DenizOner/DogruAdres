@@ -1,18 +1,11 @@
 # dependency-cruiser error-violation baseline (ratchet).
-# Generated 2026-12-09 with dependency-cruiser 17.3.10 glob cruise
-# (1160 modules cruised): 6 cross-domain + 1 modules-importing-api.
-# All 19 circular dependencies were resolved by PR #741 (D3): shared
-# Foundation types moved below the service orchestrator and the
-# closing-email actor-candidate reader moved into its owning domain.
-# Remaining lines are resolved by sibling PRs #738 (D1) and #739 (D2).
-# Burn-down tracked in issue #734:
-# every line deleted there must also be deleted here — CI fails on
-# stale lines, on any NEW error violation, and on baseline additions
-# vs the PR base. Format: rule-name|from-path|to-path (sorted).
-no-cross-domain-module-direct-imports|packages/api/src/modules/dogruadres-inventory/service.ts|packages/api/src/modules/dogruadres-access/audit/audit-delivery-policy.ts
-no-cross-domain-module-direct-imports|packages/api/src/modules/dogruadres-quote/service.ts|packages/api/src/modules/dogruadres-access/audit/audit-delivery-policy.ts
-no-cross-domain-module-direct-imports|packages/api/src/modules/dogruadres-rehber/service.ts|packages/api/src/modules/dogruadres-access/audit/audit-delivery-policy.ts
-no-cross-domain-module-direct-imports|packages/api/src/modules/dogruadres-vehicle/service.ts|packages/api/src/modules/dogruadres-access/audit/audit-delivery-policy.ts
-no-cross-domain-module-direct-imports|packages/api/src/modules/notification-smtp/index.ts|packages/api/src/modules/dogruadres-access/notifications/smtp/smtp-client.ts
-no-cross-domain-module-direct-imports|packages/api/src/modules/notification-smtp/index.ts|packages/api/src/modules/dogruadres-access/service.ts
-no-modules-importing-api-or-workspaces|packages/api/src/modules/dogruadres-access/commerce/stores/closing/email/owner-worker.ts|packages/api/src/api/dogruadres/invitations/accept/route.ts
+# All 26 original violations are resolved on this branch:
+# modules-importing-api by PR #738 (D1, merged), the 6 cross-domain
+# violations by PR #739 (D2, merged), and all 19 circular dependencies
+# by PR #741 (D3): shared Foundation types moved below the service
+# orchestrator and the closing-email actor-candidate reader moved
+# into its owning domain. This file intentionally lists zero
+# violations; the ratchet therefore expects a clean cruise and any
+# new error violation fails CI. The baseline mechanism itself is
+# removed by D4 once this PR merges.
+# Format: rule-name|from-path|to-path (sorted).

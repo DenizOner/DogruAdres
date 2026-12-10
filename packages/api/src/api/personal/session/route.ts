@@ -5,7 +5,7 @@ import { csrfToken, digest, mfaRuntimeEnforced } from "../../../modules/dogruadr
 import { readNativeMfaSummary } from "../../../modules/dogruadres-access/mfa/native-mfa-summary"
 import { z } from "@medusajs/framework/zod"
 import { bindServerActor } from "../../../infrastructure/http/server-actor"
-import { verifiedEmailForActorContext } from "../../dogruadres/invitations/accept/route"
+import { verifiedEmailForActorContext } from "../../../modules/dogruadres-access/authorization/actor-email"
 const credentials = z.object({email:z.string().email().max(254),password:z.string().min(1).max(1024)}).strict()
 
 export const AUTHENTICATE = false

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
-import { AUDIT_DELIVERY, DELIVERY_ERROR_CODES, canonicalEventForOutbox, type OutboxClaim, type DeliveryErrorCode } from "./audit-delivery-policy"
+import { AUDIT_DELIVERY, DELIVERY_ERROR_CODES, type OutboxClaim, type DeliveryErrorCode } from "../../dogruadres-audit-index/delivery-policy"
+import { canonicalEventForOutbox } from "./audit-delivery-policy"
 
 export type DeliveryManager = { execute(query: string, parameters?: unknown[]): Promise<Record<string, any>[]> }
 export async function claimAuditDelivery(tx: DeliveryManager): Promise<OutboxClaim | null> {

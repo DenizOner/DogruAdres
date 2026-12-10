@@ -3,7 +3,7 @@ import { access, csrf, enabled, sessionToken } from "../../../infrastructure/htt
 import { createInvitationWorkflow } from "../../../workflows/dogruadres-access/create-invitation"
 import { acceptInvitationWorkflow } from "../../../workflows/dogruadres-access/accept-invitation"
 import { revokeInvitationWorkflow } from "../../../workflows/dogruadres-access/revoke-invitation"
-import { verifiedEmailForActorContext } from "../../dogruadres/invitations/accept/route"
+import { verifiedEmailForActorContext } from "../../../modules/dogruadres-access/authorization/actor-email"
 import { sendSmtpEmail } from "../../../modules/dogruadres-access/notifications/smtp/smtp-client"
 import { renderInvitationEmail } from "../../../modules/notification-smtp/invitation-email"
 
@@ -25,7 +25,7 @@ jest.mock("../../../workflows/dogruadres-access/accept-invitation", () => ({
 jest.mock("../../../workflows/dogruadres-access/revoke-invitation", () => ({
   revokeInvitationWorkflow: jest.fn(),
 }))
-jest.mock("../../dogruadres/invitations/accept/route", () => ({
+jest.mock("../../../modules/dogruadres-access/authorization/actor-email", () => ({
   verifiedEmailForActorContext: jest.fn(),
 }))
 jest.mock("../../../modules/dogruadres-access/notifications/smtp/smtp-client", () => ({

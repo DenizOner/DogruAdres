@@ -117,7 +117,7 @@ export async function listSubmittedOrganizationApplications(
     : "status in ('submitted','in_review')"
 
   const rows=await db.execute(
-    `select id,applicant_person_id,business_kind,legal_name,landline_phone,tax_identifier,
+    `select id,applicant_person_id,business_kind,legal_name,landline_phone,tax_identifier,requested_slug,
        declared_activities,primary_activity,status,version,duplicate_review_required,
        created_at,updated_at,
        to_char(updated_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as cursor_time,
@@ -149,6 +149,7 @@ export async function listSubmittedOrganizationApplications(
       legal_name:r.legal_name,
       landline_phone:r.landline_phone,
       tax_identifier:r.tax_identifier??null,
+      requested_slug:r.requested_slug??null,
       declared_activities:r.declared_activities,
       primary_activity:r.primary_activity,
       status:r.status,
@@ -186,6 +187,7 @@ export type ApprovedApplicationProvisioner = (request:Readonly<{
   applicationId:string
   applicantPersonId:string
   legalName:string
+  requestedSlug?:string|null
   taxIdentifier:string
   reviewerPersonId:string
   reviewerActorType:string
@@ -220,7 +222,7 @@ export async function reviewOrganizationApplication(
   )
 
   const rows = await db.execute(
-    `select id, applicant_person_id, business_kind, legal_name, landline_phone, tax_identifier,
+    `select id, applicant_person_id, business_kind, legal_name, landline_phone, tax_identifier, requested_slug,
             declared_activities, primary_activity, status, version, duplicate_review_required
      from da_organization_application where id=? for update`,
     [input.application_id]
@@ -358,6 +360,7 @@ export async function reviewOrganizationApplication(
       applicationId:input.application_id,
       applicantPersonId:app.applicant_person_id,
       legalName:app.legal_name,
+      requestedSlug:app.requested_slug??null,
       taxIdentifier:app.tax_identifier,
       reviewerPersonId:staffSession.person_id,
       reviewerActorType:staffSession.actor_type,
