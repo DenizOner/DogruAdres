@@ -263,21 +263,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # Positive: unusedFixtureExport/UnusedFixtureType MUST be reported.
-          # Negative: usedFixtureExport (imported by the fixture entry) MUST NOT.
-          knip --config quality/knip/knip.fixtures.json --reporter json > "$RUNNER_TEMP/knip-fixtures.json" || true
+          # Positive: fixtures/unused.ts MUST be reported as an unused file
+          # and unusedInUsedFile MUST be reported as an unused export.
+          # Negative: usedFixtureExport (imported by the fixture entry) MUST NOT be reported.
+          (cd quality/knip && knip --config ./knip.fixtures.json --reporter json) > "$RUNNER_TEMP/knip-fixtures.json" || true
           node -e '
             const fs = require("node:fs");
-            const text = fs.readFileSync(process.env.RUNNER_TEMP + "/knip-fixtures.json", "utf8");
-            const report = JSON.parse(text);
-            const reported = JSON.stringify(report);
+            const report = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/knip-fixtures.json", "utf8"));
+            const files = (report.files || []).join("\n");
+            const issues = JSON.stringify(report.issues || []);
             let ok = true;
-            for (const name of ["unusedFixtureExport", "UnusedFixtureType"]) {
-              console.log("expect reported:", name, reported.includes(name));
-              if (!reported.includes(name)) ok = false;
-            }
-            console.log("expect NOT reported: usedFixtureExport", !reported.includes("usedFixtureExport"));
-            if (reported.includes("usedFixtureExport")) ok = false;
+            console.log("expect unused file reported:", files.includes("unused.ts"));
+            if (!files.includes("unused.ts")) ok = false;
+            console.log("expect unused export reported:", issues.includes("unusedInUsedFile"));
+            if (!issues.includes("unusedInUsedFile")) ok = false;
+            console.log("expect NOT reported: usedFixtureExport", !issues.includes("usedFixtureExport"));
+            if (issues.includes("usedFixtureExport")) ok = false;
             if (!ok) { console.error("FAIL: Knip fixture detection mismatch"); process.exit(1); }
           '
 
