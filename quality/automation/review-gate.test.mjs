@@ -87,6 +87,16 @@ test('Codex fallback fails closed on completed-with-findings summary and stale l
   { const s = snapshot(); const secDone = codex({ status: 'completed', has_unresolved_findings: true }); secDone.body = secDone.body.replace('"code_review"', '"security_review"'); s.comments = [...baseComments(), secDone]; assert.equal(codexFallback(s), false) }
   { const s = snapshot(); s.comments = [...baseComments(), { ...comment('<!-- codex-pull-request-review-summary -->\nmalformed', 13, done), user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' } }]; assert.equal(codexFallback(s), false) }
   { const s = snapshot(); s.comments = baseComments(); s.reactions = [{ content: 'eyes', created_at: '2026-01-01T00:05:00Z', user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' } }]; assert.equal(codexFallback(s), false) }
+  const botSummary = (state, id = 22) => ({ ...comment('<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ' + state + ' -->', id, done),
+    user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' } })
+  for (const bad of ['{}', '[]', '"x"', 'null', '{"code_review":null}', '{"security_review":null}']) {
+    const s = snapshot(); s.comments = [...baseComments(), botSummary(bad)]; assert.equal(codexFallback(s), false, bad)
+  }
+  { const s = snapshot(); const dup = botSummary(JSON.stringify({ code_review: { commit_sha: head, status: 'running' } }), 23);
+    dup.body += '\n<!-- codex-review-state:v1 ' + JSON.stringify({ code_review: { commit_sha: head, status: 'completed' } });
+    s.comments = [...baseComments(), dup]; assert.equal(codexFallback(s), false) }
+  { const s = snapshot(); s.comments = baseComments(); s.createdAt = 'not-a-time'; assert.equal(codexFallback(s), false) }
+  { const s = snapshot(); s.comments = baseComments(); delete s.reactions; assert.equal(codexFallback(s), false) }
 })
 test('new trigger after completion cannot reuse previous receipt', () => {
   for (const event of ['ready_for_review', 'reopened', 'base_ref_changed']) {

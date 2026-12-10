@@ -148,14 +148,19 @@ export function codexFallback(s) {
   // A completed Codex review for this exact HEAD (even with findings) is a
   // real review outcome, not service unavailability: never bypass it. Mirror
   // codexReview strictness: exactly one well-formed state line per marked
-  // summary, and any completed code/security review for this HEAD blocks.
+  // summary, state must be a plain object, any completed code/security
+  // review for this HEAD blocks. Malformed evidence fails closed.
+  if (!Array.isArray(s.reactions) || !time(s.createdAt)) return false
   for (const c of s.comments.filter(c => bot(c) && marked(c, CODEX))) {
-    const lines = c.body.split('\n').filter(l => l.startsWith('<!-- codex-review-state:v1 ') && l.endsWith(' -->'))
-    if (lines.length !== 1) return false
+    const lines = c.body.split('\n').filter(l => l.startsWith('<!-- codex-review-state:v1 '))
+    if (lines.length !== 1 || !lines[0].endsWith(' -->')) return false
     let st
     try { st = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4)) } catch { return false }
+    if (!st || typeof st !== 'object' || Array.isArray(st)) return false
     for (const review of [st.code_review, st.security_review]) {
-      if (review?.commit_sha === s.head && review?.status === 'completed') return false
+      if (review === undefined) continue
+      if (!review || typeof review !== 'object' || Array.isArray(review)) return false
+      if (review.commit_sha === s.head && review.status === 'completed') return false
     }
   }
   // Limit evidence must belong to the current attempt: valid timestamp at or
