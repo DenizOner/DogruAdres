@@ -188,6 +188,36 @@ jobs:
             --output "$RUNNER_TEMP/jscpd-report" \
             packages/api/src apps/admin/src apps/vendor/src apps/storefront/src
 
+      - name: Validate jscpd duplication fixtures (positive and negative)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Positive: the identical duplicated block in dup-a/dup-b MUST be
+          # detected (threshold 0 makes jscpd exit nonzero when clones exist,
+          # verified locally). Negative: the unique fixture alone MUST pass.
+          set +e
+          jscpd quality/jscpd/fixtures --min-lines 5 --min-tokens 50 --threshold 0 \
+            --reporters console > "$RUNNER_TEMP/jscpd-fixtures.log" 2>&1
+          dup_rc=$?
+          mkdir -p "$RUNNER_TEMP/jscpd-unique"
+          cp quality/jscpd/fixtures/unique.ts "$RUNNER_TEMP/jscpd-unique/"
+          jscpd "$RUNNER_TEMP/jscpd-unique" --min-lines 5 --min-tokens 50 --threshold 0 \
+            --reporters console > "$RUNNER_TEMP/jscpd-unique.log" 2>&1
+          uniq_rc=$?
+          set -e
+          cat "$RUNNER_TEMP/jscpd-fixtures.log"
+          if [ "$dup_rc" -eq 0 ]; then
+            echo "FAIL: jscpd did not detect the duplicated fixture block (exit=0)"
+            exit 1
+          fi
+          grep -q "Clone found" "$RUNNER_TEMP/jscpd-fixtures.log"
+          if [ "$uniq_rc" -ne 0 ]; then
+            echo "FAIL: jscpd reported clones in the unique fixture (exit=$uniq_rc)"
+            cat "$RUNNER_TEMP/jscpd-unique.log"
+            exit 1
+          fi
+          echo "PASS: jscpd detects duplicated fixture and accepts unique fixture"
+
   knip-unused-inventory:
     name: Unused source & dependency inventory (Knip — advisory)
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -229,6 +259,29 @@ jobs:
           npm --prefix "$RUNNER_TEMP/knip-tool" install --no-save --no-audit --no-fund knip@5.88.1
           echo "$RUNNER_TEMP/knip-tool/node_modules/.bin" >> "$GITHUB_PATH"
 
+      - name: Validate Knip fixture detection (positive and negative)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Positive: fixtures/unused.ts MUST be reported as an unused file
+          # and unusedInUsedFile MUST be reported as an unused export.
+          # Negative: usedFixtureExport (imported by the fixture entry) MUST NOT be reported.
+          (cd quality/knip && knip --config ./knip.fixtures.json --reporter json) > "$RUNNER_TEMP/knip-fixtures.json" || true
+          node -e '
+            const fs = require("node:fs");
+            const report = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + "/knip-fixtures.json", "utf8"));
+            const files = (report.files || []).join("\n");
+            const issues = JSON.stringify(report.issues || []);
+            let ok = true;
+            console.log("expect unused file reported:", files.includes("unused.ts"));
+            if (!files.includes("unused.ts")) ok = false;
+            console.log("expect unused export reported:", issues.includes("unusedInUsedFile"));
+            if (!issues.includes("unusedInUsedFile")) ok = false;
+            console.log("expect NOT reported: usedFixtureExport", !issues.includes("usedFixtureExport"));
+            if (issues.includes("usedFixtureExport")) ok = false;
+            if (!ok) { console.error("FAIL: Knip fixture detection mismatch"); process.exit(1); }
+          '
+
       - name: Run Knip inventory report (non-destructive)
         shell: bash
         run: |
@@ -236,3 +289,11 @@ jobs:
           knip --config quality/knip/knip.json --reporter compact > "$RUNNER_TEMP/knip-report.txt" || true
           head -n 120 "$RUNNER_TEMP/knip-report.txt" >> "$GITHUB_STEP_SUMMARY" || true
           echo "Knip inventory completed. Never auto-delete without verifying dynamic Medusa/Mercur loaders." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Knip inventory report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: knip-report
+          path: ${{ runner.temp }}/knip-report.txt
+          if-no-files-found: warn
+          retention-days: 7
