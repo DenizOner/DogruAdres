@@ -41,17 +41,35 @@ module.exports = {
       name: "no-cross-domain-module-direct-imports",
       // Promoted warn -> error 2026-12-09 (Codex P2, PR #730): warnings are
       // errors under repository policy, and the ratchet only gates errors.
-      // The 6 pre-existing violations are baselined in
-      // depcruiser-baseline.txt and tracked for burn-down in issue #734.
+      // The 6 pre-existing violations were resolved 2026-12-09 (#734 D2):
+      // delivery-policy generics moved to dogruadres-audit-index, the
+      // notification provider now uses a structural config-source type, and
+      // the single remaining exception below is deliberate and narrow.
       severity: "error",
-      comment: "ADR-0005/0006: Modules should coordinate via workflows/links, not direct cross-module internals (dogruadres-audit-index is shared audit sink).",
+      comment: "ADR-0005/0006: Modules should coordinate via workflows/links, not direct cross-module internals (dogruadres-audit-index is shared audit sink). Narrow exception: dogruadres-access/notifications/smtp/smtp-client.ts is Foundation-owned SSRF-guarded transport shared by the notification provider, jobs and API routes; duplicating it would diverge transport security controls.",
       from: {
         path: "^packages/api/src/modules/([^/]+)/",
         pathNot: "__tests__|\\.spec\\.|\\.test\\.",
       },
       to: {
         path: "^packages/api/src/modules/(?!$1/|dogruadres-audit-index/)",
+        pathNot: "__tests__|\\.spec\\.|\\.test\\.|^packages/api/src/modules/dogruadres-access/notifications/smtp/smtp-client\\.ts$",
+      },
+    },
+    {
+      // Source-scoped companion to the smtp-client target exception above
+      // (#734 D2, Denetci F2): only the notification-smtp provider module
+      // (and the owning access module itself) may import the Foundation
+      // SSRF-guarded transport; every other module importing it fails.
+      name: "smtp-client-only-via-notification-provider",
+      severity: "error",
+      comment: "Only notification-smtp (provider) and dogruadres-access itself may import notifications/smtp/smtp-client.ts; other modules go through workflows/providers, not the transport directly.",
+      from: {
+        path: "^packages/api/src/modules/(?!notification-smtp/|dogruadres-access/)",
         pathNot: "__tests__|\\.spec\\.|\\.test\\.",
+      },
+      to: {
+        path: "^packages/api/src/modules/dogruadres-access/notifications/smtp/smtp-client\\.ts$",
       },
     },
     {

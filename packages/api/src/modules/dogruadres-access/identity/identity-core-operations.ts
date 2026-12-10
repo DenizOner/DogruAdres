@@ -22,7 +22,7 @@ import {
   DOGRUADRES_AUDIT_MODULE,
   type ActorReference,
   type FoundationAuditInput,
-} from "../service"
+} from "../foundation-types"
 
 export class IdentityCoreOperations {
   constructor(private svc: any) {}
@@ -330,6 +330,7 @@ export class IdentityCoreOperations {
 
       const result = await this.svc.provisionOrganization({
         name: request.legalName,
+        slug_preference: request.requestedSlug ?? undefined,
         initial_owners: [ownerActor],
         provisioned_by: {
           actor_type: request.reviewerActorType,

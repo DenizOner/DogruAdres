@@ -10,8 +10,8 @@ import {
 } from "../../../sessions/identity-session"
 
 
-import type { FoundationAuditInput } from "../../../service"
-import { DOGRUADRES_AUDIT_MODULE } from "../../../service"
+import type { FoundationAuditInput } from "../../../foundation-types"
+import { DOGRUADRES_AUDIT_MODULE } from "../../../foundation-types"
 
 import { StoreOwnerLifecycleOperations } from "./store-owner-lifecycle"
 import { StoreClosingAppealOperations } from "../closing/store-closing-appeals"

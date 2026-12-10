@@ -11,8 +11,8 @@ import {
 } from "../../../sessions/identity-session"
 import { platformApprovedSellerIds } from "../ownership/legal-store-ownership"
 import { validStoreName, validStoreHandle } from "./store-name-policy"
-import type { FoundationAuditInput } from "../../../service"
-import { DOGRUADRES_AUDIT_MODULE } from "../../../service"
+import type { FoundationAuditInput } from "../../../foundation-types"
+import { DOGRUADRES_AUDIT_MODULE } from "../../../foundation-types"
 
 import { authorizedTransferredOldNameHoldExclusion } from "./store-rename-sql"
 import { StoreApplicationReviewOperations } from "../applications/store-application-review-operations"

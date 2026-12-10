@@ -1,6 +1,6 @@
 /// <reference lib="es2022.intl" />
 import { claimAuditDelivery, loadClaimedAuditEvent, acknowledgeAuditDelivery, deferAuditDelivery, quarantineAuditDelivery, type DeliveryManager } from "./audit/audit-delivery"
-import type { OutboxClaim, DeliveryErrorCode } from "./audit/audit-delivery-policy"
+import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
 import {
   InjectTransactionManager,
   MedusaContext,
@@ -36,6 +36,7 @@ import type { StoreRequest } from "./commerce/stores/applications/store-applicat
 import { type StoreDraftInput } from "./commerce/stores/applications/store-application-draft"
 import {
   listOrganizationDrafts,
+  organizationSlugAvailability,
   saveOrganizationDraft,
   withdrawOrganizationDraft,
   saveOrganizationDocument,
@@ -53,43 +54,9 @@ import {
 
 import { OrganizationMembershipOperations } from "./memberships/organization-membership-operations"
 import { IdentityCoreOperations } from "./identity/identity-core-operations"
-export type ActorReference = Readonly<{ actor_type: string; actor_id: string }>
+import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "./foundation-types"
 
-export type ProvisionOrganizationInput = Readonly<{
-  name: string
-  // Optional requested permanent URL short name; when omitted it is derived
-  // from the name and de-duplicated automatically.
-  slug?: string
-  provisioned_by: ActorReference
-  initial_owners: ActorReference[]
-  staff_grant_id?: string
-  staff_task?: "organization.provision"|"organization.review"
-}>
-
-export type ChangeMembershipInput = Readonly<{
-  organization_id: string
-  membership_id: string
-  actor_person_id: string
-  role?: "owner" | "admin" | "member"
-  status?: "active" | "revoked"
-  actor_type: string
-  actor_id: string
-}>
-
-export type FoundationAuditInput = {
-  actor_person_id: string
-  actor_type: string
-  actor_id: string
-  role_context?: string | null
-  organization_id?: string | null
-  action: string
-  module: string
-  resource: string
-  target_id?: string | null
-  previous_values?: Record<string, unknown> | null
-  new_values?: Record<string, unknown> | null
-  occurred_at: Date
-}
+export { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput }
 
 // Historical invitation contact may distinguish Members only if SQL
 // accepts it as a conservative ASCII address. The database computes the
@@ -103,8 +70,6 @@ export type FoundationAuditInput = {
 // native collision, application claim or the recipient's current authorization.
 // The source must have physically vacated BOTH native name and URL and the
 // assigned-right decision must have its intact canonical audit/outbox.
-
-export const DOGRUADRES_AUDIT_MODULE: "dogruadres-access" = "dogruadres-access"
 
 export default class DogruAdresAccessModuleService extends MedusaService({
   Person,
@@ -158,6 +123,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   @InjectTransactionManager() async personalSessionPolicy(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).sessionPolicy(token) }
   @InjectTransactionManager() async updatePersonalSessionPolicy(token: string, idleTimeoutSeconds: number, expectedVersion: number, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).updateSessionPolicy(token, idleTimeoutSeconds, expectedVersion) }
   @InjectTransactionManager() async personalOrganizationApplicationDrafts(token:string,cursor?:OrganizationDraftCursor,@MedusaContext() context:Context={}) { return listOrganizationDrafts(securitySql(context.transactionManager),token,cursor) }
+  @InjectTransactionManager() async personalOrganizationSlugAvailability(token:string,slug:string,@MedusaContext() context:Context={}) { return organizationSlugAvailability(securitySql(context.transactionManager),token,slug) }
   @InjectTransactionManager() async personalSaveOrganizationApplicationDraft(token:string,input:DraftPayload,@MedusaContext() context:Context={}) { return saveOrganizationDraft(securitySql(context.transactionManager),token,input) }
   @InjectTransactionManager() async personalWithdrawOrganizationApplicationDraft(token:string,input:WithdrawDraftPayload,@MedusaContext() context:Context={}) { return withdrawOrganizationDraft(securitySql(context.transactionManager),token,input) }
   @InjectTransactionManager() async personalSaveOrganizationApplicationDocument(token:string,input:UploadDocumentPayload,overrideRoot?:string,@MedusaContext() context:Context={}) { return saveOrganizationDocument(securitySql(context.transactionManager),token,input,overrideRoot) }

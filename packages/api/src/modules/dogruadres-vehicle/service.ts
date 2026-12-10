@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto"
 import { Vehicle, VehicleAuditEvent, VehicleAuditOutbox, VehicleContactLink, VehicleOrderAssignment } from "./models"
 import { vehicleValues, changedFields, type VehicleValues } from "./validation"
 import { projectVehicleAudit, VEHICLE_SOURCE } from "./audit-envelope"
-import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-access/audit/audit-delivery-policy"
+import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
 
 export type VerifiedMutation = {
   organizationId: string

@@ -5,7 +5,7 @@ import { canManageMembership, isOwnerDemotionAllowed } from "../authorization/se
 import { IdentitySessions, securitySql, isCurrentProtectedOwner, IdentityAccessDenied, type SecuritySql } from "../sessions/identity-session"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
 import { verifiedStoreDraftGrant } from "../commerce/stores/applications/store-application-draft"
-import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "../service"
+import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "../foundation-types"
 import { OrganizationInvitationOperations } from "../invitations/organization-invitation-operations"
 import { isValidOrganizationSlug, organizationSlugBase, organizationSlugCandidate } from "../organizations/organization-slug"
 
@@ -319,21 +319,26 @@ export class OrganizationMembershipOperations {
     // The slug is permanent and unique. Allocations serialize on the global
     // slug lock below; the unique index remains the backstop if a writer
     // ever bypasses this lock.
-    let slug = input.slug ?? organizationSlugBase(name)
+    const slugPreference = input.slug_preference && isValidOrganizationSlug(input.slug_preference) ? input.slug_preference : undefined
+    let slug = input.slug ?? slugPreference ?? organizationSlugBase(name)
     const slugManager = sharedContext.transactionManager as AdvisoryLockManager | undefined
     if (!slugManager || typeof slugManager.execute !== "function") throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug allocation requires an active database transaction")
-    const slugBase = organizationSlugBase(name)
+    const effectiveBase = slugPreference ?? organizationSlugBase(name)
     // Serialize ALL slug allocations on one lock: candidate families from
     // different bases can overlap (e.g. "Atlas" -> atlas-2 while "Atlas 2"
     // also derives atlas-2), so per-base locks would race to the unique
     // index. Provisioning is rare, so global serialization is cheap.
     await slugManager.execute("SELECT pg_advisory_xact_lock(hashtext('da-organization-slug'), 0)", [])
-    const existing = await slugManager.execute("select slug from da_organization where slug=? or slug=? or slug like ?", [slugBase, slug, `${slugBase}-%`]) as Array<{ slug?: unknown }>
+    // Load the whole candidate family, including truncated stems: a taken
+    // 60-char preference suffixes as <first-58>-2, which a full-length
+    // `preference-%` pattern would miss. The 50-char prefix covers every
+    // truncated variant while staying narrow.
+    const existing = await slugManager.execute("select slug from da_organization where slug=? or slug=? or slug like ?", [effectiveBase, slug, `${effectiveBase.slice(0, 50)}%`]) as Array<{ slug?: unknown }>
     const taken = new Set(existing.map((row) => row.slug).filter((value): value is string => typeof value === "string"))
     if (input.slug) {
       if (taken.has(input.slug)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug is already in use")
     } else {
-      slug = organizationSlugCandidate(slugBase, taken)
+      slug = organizationSlugCandidate(effectiveBase, taken)
     }
     let organization
     try {

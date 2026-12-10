@@ -12,7 +12,7 @@ const LEGAL_SUFFIXES = new Set([
 // Reserved words must never be issued as slugs: platform areas, account
 // flows, and every existing static segment under /organization (the page
 // route is /organization/[slug], and static API segments must keep winning).
-const RESERVED_SLUGS = new Set([
+export const RESERVED_SLUGS = new Set([
   "personal", "organization", "organizations", "platform", "admin", "api", "app", "www",
   "destek", "support", "help", "yardim", "login", "giris", "register", "kayit", "davet",
   "invitation", "invitations", "sifre", "password", "reset", "lock-screen", "yeni", "new",
@@ -77,7 +77,13 @@ export function organizationSlugCandidate(base: string, taken: ReadonlySet<strin
   if (!base) base = "sirket"
   let n = isReservedOrganizationSlug(base) ? 2 : 1
   for (;;) {
-    const candidate = n === 1 ? base : `${base}-${n}`
+    const suffix = n === 1 ? "" : `-${n}`
+    // Keep suffixed candidates inside the 60-char slug limit (a 60-char
+    // preference that is taken must still be approvable as <stem>-2).
+    const stem = suffix && base.length + suffix.length > 60
+      ? base.slice(0, 60 - suffix.length).replace(/-+$/, "")
+      : base
+    const candidate = stem + suffix
     if (!taken.has(candidate) && !isReservedOrganizationSlug(candidate)) return candidate
     n += 1
   }
