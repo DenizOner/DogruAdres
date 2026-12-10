@@ -815,6 +815,29 @@ describe("Closed Vehicle mutation foundation", () => {
     expect(f.createVehicleOrderAssignments).not.toHaveBeenCalled()
   })
 
+  it("unlink rejects multi-row vehicle reads and null audit/outbox results with cardinality errors", async () => {
+    const mk = () => { const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor); Object.defineProperty(f.service, "listVehicleContactLinksRaw_", { configurable: true, writable: true, value: jest.fn(async () => [{ id: "davlink_one" }]) }); return f }
+    const f = mk(); f.listVehicles.mockResolvedValueOnce([{ id: "a" }, { id: "b" }] as never)
+    await expect(f.service.unlinkContactFromVehicle("org_one", f.existing.id, "contact_1", undefined, f.context)).rejects.toThrow("VEHICLE_NOT_FOUND")
+    const f2 = mk(); f2.createVehicleAuditEvents.mockResolvedValueOnce(null as never)
+    await expect(f2.service.unlinkContactFromVehicle("org_one", f2.existing.id, "contact_1", undefined, f2.context)).rejects.toThrow("VEHICLE_AUDIT_CARDINALITY")
+    const f3 = mk(); f3.createVehicleAuditOutboxes.mockResolvedValueOnce(null as never)
+    await expect(f3.service.unlinkContactFromVehicle("org_one", f3.existing.id, "contact_1", undefined, f3.context)).rejects.toThrow("VEHICLE_OUTBOX_CARDINALITY")
+    const f4 = mk()
+    await f4.service.unlinkContactFromVehicle("org_one", f4.existing.id, "contact_1", undefined, f4.context)
+    expect((f4.createVehicleAuditOutboxes.mock.calls[0] as any[])[0]).toMatchObject({ status: "pending", envelope_version: 1, source_module: "dogruadres-vehicle" })
+  })
+
+  it("assign rejects null outbox via recordVehicleAudit_; order assignments stop on non-array batch", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => []) })
+    f.createVehicleAuditOutboxes.mockResolvedValueOnce(null as never)
+    await expect(f.service.assignOrderItemToVehicle(orderInput(), undefined, f.context)).rejects.toThrow("VEHICLE_OUTBOX_CARDINALITY")
+    const f2 = fixture()
+    f2.listVehicleOrderAssignmentsBase.mockResolvedValueOnce({ length: 100 } as never)
+    expect(await f2.service.listVehicleOrderAssignments("org_one", { vehicle_id: "veh_1" }, f2.context)).toEqual([])
+  })
+
   it("shared actor validator rejects each clause through the link path", async () => {
     const bad: Array<[string, any]> = [
       ["org mismatch", { organizationId: "org_other" }],

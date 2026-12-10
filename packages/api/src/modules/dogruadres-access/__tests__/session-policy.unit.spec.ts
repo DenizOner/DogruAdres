@@ -338,6 +338,16 @@ describe("pure selective session eligibility", () => {
     expect(evaluate(session).outcome).toBe("invalid_input")
   })
 
+  it("rejects extra, missing and wrong-name keys (exact key-set enforcement)", () => {
+    expect(() => parseSessionPolicy({ ...DEFAULT_SESSION_POLICY, extra_key: 1 })).toThrow(SessionPolicyContractError)
+    const missing = { idle_timeout_seconds: 1800, absolute_lifetime_seconds: 28800 }
+    expect(() => parseSessionPolicy(missing)).toThrow(SessionPolicyContractError)
+    const wrongName = { idleTimeoutSeconds: 1800, absolute_lifetime_seconds: 28800, recent_auth_seconds: 300 }
+    expect(() => parseSessionPolicy(wrongName)).toThrow(SessionPolicyContractError)
+    const wrongType = { idle_timeout_seconds: 1800, absolute_lifetime_seconds: 28800, recent_auth_seconds: "300" }
+    expect(() => parseSessionPolicy(wrongType)).toThrow(SessionPolicyContractError)
+  })
+
   it("rejects accessors without reading them and has no unsafe serialized output", () => {
     let reads = 0
     const session = Object.defineProperty(facts(), "created_at_ms", { get() { reads++; throw Error("secret") } })
