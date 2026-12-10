@@ -698,7 +698,7 @@ describe("Closed Vehicle mutation foundation", () => {
     await f.service.readClaimedVehicleAudit(claim, f.context)
     const readCall = f.context.transactionManager.execute.mock.calls.at(-1) as any[]
     expect(readCall[1]).toEqual([claim.id, claim.leaseToken])
-    expect(readCall[0]).toContain("FOR UPDATE")
+    expect(readCall[0]).toContain('o."lease_token" = ?')
   })
 
   it("listVehicleOrderAssignments_ advances skip by full batch size", async () => {
