@@ -1,6 +1,6 @@
 /// <reference lib="es2022.intl" />
 import { claimAuditDelivery, loadClaimedAuditEvent, acknowledgeAuditDelivery, deferAuditDelivery, quarantineAuditDelivery, type DeliveryManager } from "./audit/audit-delivery"
-import type { OutboxClaim, DeliveryErrorCode } from "./audit/audit-delivery-policy"
+import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
 import {
   InjectTransactionManager,
   MedusaContext,

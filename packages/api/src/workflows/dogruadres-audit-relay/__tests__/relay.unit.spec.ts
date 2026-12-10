@@ -1,5 +1,5 @@
 import { relayOneFoundationAudit } from "../relay"
-import type { OutboxClaim } from "../../../modules/dogruadres-access/audit/audit-delivery-policy"
+import type { OutboxClaim } from "../../../modules/dogruadres-audit-index/delivery-policy"
 
 // Module-port doubles only: no DB/runner/worker, no claim of actual at-least-once
 // transport, transaction identity, concurrent SKIP LOCKED or runtime acceptance.
