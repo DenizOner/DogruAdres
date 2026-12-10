@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, codexFallback } from './review-gate.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
@@ -42,6 +42,61 @@ test('missing, pending, stale, malformed and unresolved Codex block', () => {
     const s = good(); s.comments = [review(), ...(bot ? [bot] : [])]; blocked(s, 'PR-READY-07')
   }
   const s = good(); s.comments.push(codex()); blocked(s, 'PR-READY-07')
+})
+const limitBot = () => ({ ...comment('You have reached your Codex usage limits for code reviews.', 10, done),
+  user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' } })
+const fallbackMarker = (id = 11, markerHead = head) =>
+  comment(`CODEX-FALLBACK-EXCEPTION-v1 PR=1 HEAD=${markerHead} BASE=${base}`, id, done)
+const fallbackGood = () => {
+  const s = snapshot()
+  s.comments = [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two' }, 3), limitBot(), fallbackMarker()]
+  s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final'))
+  return s
+}
+test('Codex fallback: two distinct independent PASS reports with limit evidence pass', () => {
+  const s = fallbackGood()
+  assert.equal(codexFallback(s), true)
+  assert.deepEqual(evaluate(s).failures, [])
+})
+test('Codex fallback fails closed without marker, limit evidence, or two distinct PASS reports', () => {
+  const cases = []
+  { const s = fallbackGood(); s.comments = s.comments.filter(c => !c.body.startsWith('CODEX-FALLBACK')); cases.push(s) }
+  { const s = fallbackGood(); s.comments = s.comments.map(c => c.id === 11 ? fallbackMarker(11, base) : c); cases.push(s) }
+  { const s = fallbackGood(); s.comments = s.comments.filter(c => c.id !== 10); cases.push(s) }
+  { const s = snapshot(); s.comments = [review({ reviewer: 'same reviewer' }, 1), review({ reviewer: 'same reviewer' }, 3), limitBot(), fallbackMarker()]; cases.push(s) }
+  { const s = snapshot(); s.comments = [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two', findings: 'open defect' }, 3), limitBot(), fallbackMarker()]; cases.push(s) }
+  { const s = fallbackGood(); s.comments.push(fallbackMarker(12)); cases.push(s) }
+  for (const s of cases) { assert.equal(codexFallback(s), false); blocked(s, 'PR-READY-07') }
+})
+test('Codex fallback fails closed on completed-with-findings summary and stale limit evidence', () => {
+  const completedWithFindings = { ...codex({ has_unresolved_findings: true }), id: 20, updated_at: '2026-01-01T00:03:00Z' }
+  const s1 = snapshot()
+  s1.comments = [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two' }, 3), limitBot(), fallbackMarker(), completedWithFindings]
+  assert.equal(codexFallback(s1), false)
+  const staleLimit = { ...limitBot(), id: 21, updated_at: '2025-01-01T00:00:00Z' }
+  const s2 = snapshot()
+  s2.comments = [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two' }, 3), staleLimit, fallbackMarker()]
+  assert.equal(codexFallback(s2), false)
+  const s3 = snapshot()
+  s3.comments = [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two' }, 3), limitBot(), fallbackMarker(11, base)]
+  assert.equal(codexFallback(s3), false)
+  const baseComments = () => [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two' }, 3), limitBot(), fallbackMarker()]
+  { const s = snapshot(); s.comments = [...baseComments(), { ...comment('@codex security review', 12, '2026-01-01T00:05:00Z') }]; assert.equal(codexFallback(s), false) }
+  { const s = snapshot(); s.comments = baseComments(); s.timeline = [{ event: 'ready_for_review', created_at: '2026-01-01T00:05:00Z' }]; assert.equal(codexFallback(s), false) }
+  { const s = snapshot(); s.comments = [...baseComments(), { ...comment('@codex review', 12, 'not-a-time') }]; assert.equal(codexFallback(s), false) }
+  { const s = snapshot(); const secDone = codex({ status: 'completed', has_unresolved_findings: true }); secDone.body = secDone.body.replace('"code_review"', '"security_review"'); s.comments = [...baseComments(), secDone]; assert.equal(codexFallback(s), false) }
+  { const s = snapshot(); s.comments = [...baseComments(), { ...comment('<!-- codex-pull-request-review-summary -->\nmalformed', 13, done), user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' } }]; assert.equal(codexFallback(s), false) }
+  { const s = snapshot(); s.comments = baseComments(); s.reactions = [{ content: 'eyes', created_at: '2026-01-01T00:05:00Z', user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' } }]; assert.equal(codexFallback(s), false) }
+  const botSummary = (state, id = 22) => ({ ...comment('<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ' + state + ' -->', id, done),
+    user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' } })
+  for (const bad of ['{}', '[]', '"x"', 'null', '{"code_review":null}', '{"security_review":null}']) {
+    const s = snapshot(); s.comments = [...baseComments(), botSummary(bad)]; assert.equal(codexFallback(s), false, bad)
+  }
+  { const s = snapshot(); const dup = botSummary(JSON.stringify({ code_review: { commit_sha: head, status: 'running' } }), 23);
+    dup.body += '\n<!-- codex-review-state:v1 ' + JSON.stringify({ code_review: { commit_sha: head, status: 'completed' } });
+    s.comments = [...baseComments(), dup]; assert.equal(codexFallback(s), false) }
+  { const s = snapshot(); s.comments = baseComments(); s.createdAt = 'not-a-time'; assert.equal(codexFallback(s), false) }
+  { const s = snapshot(); s.comments = baseComments(); delete s.reactions; assert.equal(codexFallback(s), false) }
 })
 test('new trigger after completion cannot reuse previous receipt', () => {
   for (const event of ['ready_for_review', 'reopened', 'base_ref_changed']) {

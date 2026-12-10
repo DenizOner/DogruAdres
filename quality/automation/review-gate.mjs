@@ -135,6 +135,65 @@ export function codexReview(s) {
   } catch { return null }
 }
 
+// One-off PO-approved alternative when the Codex service itself is unavailable
+// (verified usage-limit evidence). Fail-closed: an exact PR/HEAD/base marker
+// comment, Codex limit evidence, and at least two distinct-reviewer valid
+// PASS reports on the exact HEAD/base are all required. This never counts as
+// a Codex PASS and grants no merge/deploy/cleanup authority by itself.
+export function codexFallback(s) {
+  const marker = `CODEX-FALLBACK-EXCEPTION-v1 PR=${s.pr} HEAD=${s.head} BASE=${s.base}`
+  const markers = s.comments.filter(c => trusted(c) && typeof c.body === 'string' &&
+    c.body.split('\n')[0] === marker)
+  if (markers.length !== 1 || !time(markers[0].updated_at)) return false
+  // A completed Codex review for this exact HEAD (even with findings) is a
+  // real review outcome, not service unavailability: never bypass it. Mirror
+  // codexReview strictness: exactly one well-formed state line per marked
+  // summary, state must be a plain object, any completed code/security
+  // review for this HEAD blocks. Malformed evidence fails closed.
+  if (!Array.isArray(s.reactions) || !time(s.createdAt)) return false
+  for (const c of s.comments.filter(c => bot(c) && marked(c, CODEX))) {
+    const lines = c.body.split('\n').filter(l => l.startsWith('<!-- codex-review-state:v1 '))
+    if (lines.length !== 1 || !lines[0].endsWith(' -->')) return false
+    let st
+    try { st = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4)) } catch { return false }
+    if (!st || typeof st !== 'object' || Array.isArray(st)) return false
+    if (!st.code_review || typeof st.code_review !== 'object' || Array.isArray(st.code_review)) return false
+    for (const review of [st.code_review, st.security_review]) {
+      if (review === undefined) continue
+      if (!review || typeof review !== 'object' || Array.isArray(review)) return false
+      if (review.commit_sha === s.head && review.status === 'completed') return false
+    }
+  }
+  // Limit evidence must belong to the current attempt: valid timestamp at or
+  // after the latest Codex attempt signal (comment triggers of both kinds,
+  // timeline attempt events, exception marker) and at or after PR creation.
+  // Any unparseable attempt timestamp fails closed.
+  const attemptTimes = [
+    ...discussion(s).filter(codeTrigger).map(timestamp),
+    ...discussion(s).filter(securityTrigger).map(timestamp),
+    ...triggerEvents(s).map(e => e.created_at),
+  ]
+  if (attemptTimes.some(t => !time(t))) return false
+  const floor = Math.max(Date.parse(markers[0].updated_at),
+    ...attemptTimes.map(Date.parse), Date.parse(s.createdAt ?? 0) || 0)
+  if (!Number.isFinite(floor)) return false
+  // A bot "eyes" reaction at/after the floor signals a newer pending attempt.
+  if ((s.reactions ?? []).some(x => bot(x) && x.content === 'eyes' &&
+      (!time(x.created_at) || Date.parse(x.created_at) >= floor))) return false
+  if (!s.comments.some(c => bot(c) && /usage limits?/i.test(c.body ?? '') &&
+      time(c.updated_at) && Date.parse(c.updated_at) >= floor)) return false
+  const target = REPO + ' PR #' + s.pr
+  const reviewers = new Set()
+  for (const c of s.comments) {
+    const r = parseReview(c)
+    if (r && r.target === target && r.HEAD_SHA === s.head && r.base_SHA === s.base &&
+        r.verdict === 'PASS' && r.required_proof === 'VERIFIED' && r.findings === 'none' &&
+        !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer))
+      reviewers.add(r.reviewer.trim())
+  }
+  return reviewers.size >= 2
+}
+
 const statuses = ['no-proposal', 'existing-proposal', 'proposal-pending', 'approved', 'rejected', 'implemented', 'measured']
 function validInput(v) {
   return !!v && v.dedupChecked === true && statuses.includes(v.disposition) &&
@@ -196,14 +255,15 @@ export function evaluate(s, { requireLearning = true } = {}) {
   fail(s.mergeable === 'MERGEABLE', 'PR-READY-05')
   fail(sha(s.head) && sha(s.base) && s.base === s.main && s.baseRef === 'main' && s.behind === 0 && s.state === 'OPEN', 'PR-READY-06')
   const codex = codexReview(s)
-  fail(!!codex, 'PR-READY-07')
+  const fallback = !codex && codexFallback(s)
+  fail(!!codex || fallback, 'PR-READY-07')
   if (requireLearning) {
     let v
     try { v = readSlot(s.body).value } catch { /* malformed slot blocks */ }
     fail(validInput(v) && v.phase === 'final' && v.head === s.head && v.base === s.base &&
-      v.evidenceVersion === evidenceVersion(s) && !!reports && !!codex && ciSettled(s.ci), 'PR-READY-08')
+      v.evidenceVersion === evidenceVersion(s) && !!reports && (!!codex || fallback) && ciSettled(s.ci), 'PR-READY-08')
   }
-  return { failures, reports, codex }
+  return { failures, reports, codex, codexFallback: fallback }
 }
 // Bind the Lead's semantic assessment to every observable feedback record, not just resolved threads.
 // Keep this distinct from the final learning fingerprint: CI progress alone is not new feedback.
