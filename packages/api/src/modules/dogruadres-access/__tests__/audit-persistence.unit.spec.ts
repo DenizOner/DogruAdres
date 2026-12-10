@@ -75,6 +75,21 @@ describe("Foundation canonical audit and outbox persistence contract", () => {
     } finally { exec.mockImplementation(original) }
   })
 
+  it("skips an already-issued truncated suffix candidate for a taken 60-char preference", async () => {
+    const f = fixture()
+    const exec = (f.context as any).transactionManager.execute as jest.Mock
+    const original = exec.getMockImplementation()
+    const preference = "a".repeat(60)
+    exec.mockImplementation(async (sql: string, params?: any[]) => {
+      if (sql.includes("from da_organization where slug=")) return [{ slug: preference }, { slug: `${"a".repeat(58)}-2` }]
+      return original ? original(sql, params) : []
+    })
+    try {
+      await f.service.provisionOrganization({ name: "Atlas", slug_preference: preference, provisioned_by: actor, initial_owners: [actor] }, f.context)
+      expect(f.organizations.mock.calls[0][0]).toEqual([{ name: "Atlas", slug: `${"a".repeat(58)}-3`, status: "active" }])
+    } finally { exec.mockImplementation(original) }
+  })
+
   it("uses the same audit/outbox integration for the other four mutation paths", async () => {
     const f = fixture()
     const input = { organization_id: "daorg_test", actor_person_id: "daprs_owner", actor_type: "user", actor_id: "owner" }

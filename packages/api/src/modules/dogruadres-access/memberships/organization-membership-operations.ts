@@ -329,7 +329,11 @@ export class OrganizationMembershipOperations {
     // also derives atlas-2), so per-base locks would race to the unique
     // index. Provisioning is rare, so global serialization is cheap.
     await slugManager.execute("SELECT pg_advisory_xact_lock(hashtext('da-organization-slug'), 0)", [])
-    const existing = await slugManager.execute("select slug from da_organization where slug=? or slug=? or slug like ?", [effectiveBase, slug, `${effectiveBase}-%`]) as Array<{ slug?: unknown }>
+    // Load the whole candidate family, including truncated stems: a taken
+    // 60-char preference suffixes as <first-58>-2, which a full-length
+    // `preference-%` pattern would miss. The 50-char prefix covers every
+    // truncated variant while staying narrow.
+    const existing = await slugManager.execute("select slug from da_organization where slug=? or slug=? or slug like ?", [effectiveBase, slug, `${effectiveBase.slice(0, 50)}%`]) as Array<{ slug?: unknown }>
     const taken = new Set(existing.map((row) => row.slug).filter((value): value is string => typeof value === "string"))
     if (input.slug) {
       if (taken.has(input.slug)) throw new MedusaError(MedusaError.Types.INVALID_DATA, "Organization slug is already in use")
