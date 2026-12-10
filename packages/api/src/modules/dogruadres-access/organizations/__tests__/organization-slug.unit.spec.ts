@@ -8,7 +8,7 @@ import {
 import { scriptOrganizationsDraftsPart2 } from "../../../../workspaces/personal/organizations/parts/part-2"
 
 describe("organization slug derivation", () => {
-  it.each([
+  const DERIVATION_CASES: ReadonlyArray<readonly [string, string]> = [
     ["Atlas Lojistik Ltd. Şti.", "atlas-lojistik"],
     ["Kadıköy Oto Servis A.Ş.", "kadikoy-oto-servis"],
     ["İSTANBUL Işık Ticaret Limited Şirketi", "istanbul-isik-ticaret"],
@@ -19,7 +19,8 @@ describe("organization slug derivation", () => {
     ["Straße Transport GmbH", "strasse-transport"],
     ["AŞ", "sirket"],
     ["12345", "sirket"],
-  ])("derives %j -> %s", (name, expected) => {
+  ]
+  it.each(DERIVATION_CASES)("derives %j -> %s", (name, expected) => {
     expect(organizationSlugBase(name)).toBe(expected)
   })
 
@@ -72,7 +73,7 @@ describe("organization slug derivation", () => {
   it("client reserved list mirrors the server reserved set", () => {
     const match = scriptOrganizationsDraftsPart2.match(/const reserved=\[([^\]]*)\]/)
     expect(match).not.toBeNull()
-    const clientReserved = [...match![1].matchAll(/'([a-z-]+)'/g)].map((m) => m[1]).sort()
+    const clientReserved = [...match![1].matchAll(/'([^']+)'/g)].map((m) => m[1]).sort()
     expect(clientReserved).toEqual([...RESERVED_SLUGS].sort())
   })
 
@@ -88,5 +89,10 @@ describe("organization slug derivation", () => {
     expect(derive("Platform Limited")).toBe("")
     expect(derive("Atlas Lojistik Ltd. Şti.")).toBe(organizationSlugBase("Atlas Lojistik Ltd. Şti."))
     expect(derive("Kadıköy Oto Servis A.Ş.")).toBe(organizationSlugBase("Kadıköy Oto Servis A.Ş."))
+    for (const [name, expected] of DERIVATION_CASES) {
+      expect(derive(name)).toBe(isReservedOrganizationSlug(expected) ? "" : expected)
+    }
+    const longName = "çok uzun bir şirket adı gerçekten çok uzun bir şirket adı daha"
+    expect(derive(longName)).toBe(organizationSlugBase(longName))
   })
 })
