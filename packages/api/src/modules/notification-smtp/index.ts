@@ -9,12 +9,28 @@ import { renderCustomerPasswordResetEmail } from "./password-reset-email"
 import { renderInvitationEmail } from "./invitation-email"
 import { renderStoreApplicationDecisionEmail } from "./store-application-email"
 import { renderMfaRecoveryCodesEmail } from "./mfa-recovery-email"
-import type DogruAdresAccessModuleService from "../dogruadres-access/service"
+// Structural source for the runtime SMTP configuration. The concrete
+// DogruAdresAccess service is resolved through the container at runtime;
+// depending on its class type here would couple this provider module to the
+// access module's internals (ADR-0005). Shape mirrors
+// ResolvedRuntimeSmtpConfig without importing it.
+type SmtpConfigSource = {
+  getActiveSmtpConfig: () => Promise<{
+    enabled: boolean
+    host: string
+    port: number
+    security: "ssl" | "tls"
+    username: string | null
+    password: string | null
+    from_email: string
+    from_name: string | null
+  } | null>
+}
 
 export class SmtpNotificationProviderService extends AbstractNotificationProviderService {
   static identifier = "notification-smtp"
 
-  constructor(protected readonly container: { dogruadresAccess: Pick<DogruAdresAccessModuleService, "getActiveSmtpConfig"> }) {
+  constructor(protected readonly container: { dogruadresAccess: SmtpConfigSource }) {
     super()
   }
 
