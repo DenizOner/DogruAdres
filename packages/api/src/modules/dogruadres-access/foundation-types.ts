@@ -11,6 +11,11 @@ export type ProvisionOrganizationInput = Readonly<{
   // Optional requested permanent URL short name; when omitted it is derived
   // from the name and de-duplicated automatically.
   slug?: string
+  // Applicant-chosen preference from an approved organization application.
+  // Unlike `slug` (exact-or-fail for direct provisioning), a preference is a
+  // candidate base: when taken at approval time the next numeric suffix is
+  // issued instead of failing the approval.
+  slug_preference?: string
   provisioned_by: ActorReference
   initial_owners: ActorReference[]
   staff_grant_id?: string
