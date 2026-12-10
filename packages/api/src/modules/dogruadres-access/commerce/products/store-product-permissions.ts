@@ -11,8 +11,8 @@ import {
   type SecuritySql,
 } from "../../sessions/identity-session"
 import { authorizedLegalSellerIds, platformApprovedSellerIds } from "../stores/ownership/legal-store-ownership"
-import type { FoundationAuditInput } from "../../service"
-import { DOGRUADRES_AUDIT_MODULE } from "../../service"
+import type { FoundationAuditInput } from "../../foundation-types"
+import { DOGRUADRES_AUDIT_MODULE } from "../../foundation-types"
 
 export class StoreProductPermissionOperations {
   constructor(

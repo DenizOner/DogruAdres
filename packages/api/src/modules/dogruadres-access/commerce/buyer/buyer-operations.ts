@@ -13,8 +13,8 @@ import {
 import { platformApprovedSellerIds } from "../stores/ownership/legal-store-ownership"
 import { authorizedBuyerOrganization, verifiedBuyerPurchaseGrant } from "./buyer-permission"
 import { organizationActionAllowed } from "../../authorization/role-action-policy"
-import type { FoundationAuditInput } from "../../service"
-import { DOGRUADRES_AUDIT_MODULE } from "../../service"
+import type { FoundationAuditInput } from "../../foundation-types"
+import { DOGRUADRES_AUDIT_MODULE } from "../../foundation-types"
 
 import { BuyerFollowAndCheckoutOperations } from "./buyer-follow-operations"
 
