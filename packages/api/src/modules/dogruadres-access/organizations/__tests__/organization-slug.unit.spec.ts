@@ -1,9 +1,11 @@
 import {
+  RESERVED_SLUGS,
   isReservedOrganizationSlug,
   isValidOrganizationSlug,
   organizationSlugBase,
   organizationSlugCandidate,
 } from "../organization-slug"
+import { scriptOrganizationsDraftsPart2 } from "../../../../workspaces/personal/organizations/parts/part-2"
 
 describe("organization slug derivation", () => {
   it.each([
@@ -53,5 +55,38 @@ describe("organization slug derivation", () => {
     const longCandidate = organizationSlugCandidate(longBase, new Set([longBase]))
     expect(longCandidate.length).toBeLessThanOrEqual(60)
     expect(longCandidate).toBe(`${"a".repeat(58)}-2`)
+  })
+
+  it("keeps suffixed candidates pattern-valid when truncation lands on a dash", () => {
+    const base = `${"a".repeat(57)}-bc`
+    expect(base.length).toBe(60)
+    const candidate = organizationSlugCandidate(base, new Set([base]))
+    expect(candidate).toBe(`${"a".repeat(57)}-2`)
+    expect(candidate.length).toBeLessThanOrEqual(60)
+    expect(isValidOrganizationSlug(candidate)).toBe(true)
+  })
+
+  // The personal-console client mirrors server derivation/reserved rules in a
+  // shipped script string; pin the mirror so drift fails here instead of in
+  // a rejected draft save.
+  it("client reserved list mirrors the server reserved set", () => {
+    const match = scriptOrganizationsDraftsPart2.match(/const reserved=\[([^\]]*)\]/)
+    expect(match).not.toBeNull()
+    const clientReserved = [...match![1].matchAll(/'([a-z-]+)'/g)].map((m) => m[1]).sort()
+    expect(clientReserved).toEqual([...RESERVED_SLUGS].sort())
+  })
+
+  it("client derivation leaves reserved names unset and matches server derivation otherwise", () => {
+    const start = scriptOrganizationsDraftsPart2.indexOf("function deriveOrganizationSlug")
+    const end = scriptOrganizationsDraftsPart2.indexOf("let organizationSlugCheckSeq")
+    expect(start).toBeGreaterThanOrEqual(0)
+    expect(end).toBeGreaterThan(start)
+    const derive = new Function(
+      `${scriptOrganizationsDraftsPart2.slice(start, end)};return deriveOrganizationSlug`,
+    )() as (name: string) => string
+    expect(derive("Admin Inc")).toBe("")
+    expect(derive("Platform Limited")).toBe("")
+    expect(derive("Atlas Lojistik Ltd. Şti.")).toBe(organizationSlugBase("Atlas Lojistik Ltd. Şti."))
+    expect(derive("Kadıköy Oto Servis A.Ş.")).toBe(organizationSlugBase("Kadıköy Oto Servis A.Ş."))
   })
 })

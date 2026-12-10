@@ -87,6 +87,8 @@ describe("Foundation canonical audit and outbox persistence contract", () => {
     try {
       await f.service.provisionOrganization({ name: "Atlas", slug_preference: preference, provisioned_by: actor, initial_owners: [actor] }, f.context)
       expect(f.organizations.mock.calls[0][0]).toEqual([{ name: "Atlas", slug: `${"a".repeat(58)}-3`, status: "active" }])
+      const slugCall = exec.mock.calls.find(([sql]: any[]) => String(sql).includes("from da_organization where slug="))
+      expect(slugCall?.[1]?.[2]).toBe(`${"a".repeat(50)}%`)
     } finally { exec.mockImplementation(original) }
   })
 
