@@ -20,6 +20,23 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
   if(req.headers.authorization)
     return res.status(400).json({message:"Invalid request"})
 
+  // Advisory slug availability for the application form: ?action=slug_availability&slug=...
+  if(query.action==="slug_availability"){
+    if(Object.keys(query).some(key=>!["action","slug"].includes(key)))
+      return res.status(400).json({message:"Invalid request"})
+    const slug=typeof query.slug==="string"?query.slug:""
+    if(slug.length<1||slug.length>60)
+      return res.status(400).json({message:"Invalid request"})
+    try{
+      const result=await access(req).personalOrganizationSlugAvailability(sessionToken(req),slug)
+      if(!result)return res.status(403).json({message:"Access denied"})
+      return res.status(200).json({slug,available:result.available})
+    }catch(error){
+      return res.status(error instanceof IdentityAccessDenied?403:503)
+        .json({message:error instanceof IdentityAccessDenied?"Access denied":"Unavailable"})
+    }
+  }
+
   // Document download request: ?action=document&application_id=...
   if(query.action==="document"){
     if(Object.keys(query).some(key=>!["action","application_id"].includes(key)))

@@ -1,6 +1,7 @@
 import {
   decodeOrganizationDraftCursor,
   listOrganizationDrafts,
+  organizationSlugAvailability,
   saveOrganizationDraft,
   withdrawOrganizationDraft,
   saveOrganizationDocument,
@@ -51,6 +52,7 @@ describe("B22 private business application DRAFT — never an Organization",()=>
     jest.resetAllMocks()
     service={
       personalOrganizationApplicationDrafts:jest.fn().mockResolvedValue({drafts:[],next_cursor:null}),
+      personalOrganizationSlugAvailability:jest.fn().mockResolvedValue({available:true}),
       personalSubmittedOrganizationApplications:jest.fn().mockResolvedValue({applications:[],next_cursor:null}),
       personalSaveOrganizationApplicationDraft:jest.fn().mockResolvedValue({
         conflict:false,application_id:payload.application_id,status:"draft",version:1
@@ -90,6 +92,39 @@ describe("B22 private business application DRAFT — never an Organization",()=>
     expect(JSON.stringify(res.json.mock.calls)).not.toContain(payload.landline_phone)
   })
 
+  it("answers advisory slug availability for the authenticated applicant only",async()=>{
+    req.query={action:"slug_availability",slug:"atlas-lojistik"}
+    await GET(req,res)
+    expect(service.personalOrganizationSlugAvailability).toHaveBeenCalledWith("opaque","atlas-lojistik")
+    expect(res.status).toHaveBeenLastCalledWith(200)
+    expect(res.json).toHaveBeenLastCalledWith({slug:"atlas-lojistik",available:true})
+
+    req.query={action:"slug_availability",slug:"atlas-lojistik",application_id:payload.application_id,extra:"no"}
+    await GET(req,res)
+    expect(res.status).toHaveBeenLastCalledWith(400)
+
+    service.personalOrganizationSlugAvailability.mockResolvedValueOnce(null)
+    req.query={action:"slug_availability",slug:"atlas-lojistik"}
+    await GET(req,res)
+    expect(res.status).toHaveBeenLastCalledWith(403)
+  })
+
+  it("slug availability: only issued slugs and invalid values are unavailable; other applications stay private",async()=>{
+    const spy=jest.spyOn(IdentitySessions.prototype,"current").mockResolvedValue({
+      person_id:"daprs_applicant",actor_type:"customer",actor_id:"cus_app"
+    } as any)
+    try{
+      const freeDb:any={execute:jest.fn(async(sql:string)=>[])}
+      expect(await organizationSlugAvailability(freeDb,"opaque","atlas-lojistik")).toEqual({available:true})
+      const issuedDb:any={execute:jest.fn(async(sql:string)=>
+        sql.includes("from da_organization where slug=")?[{slug:"atlas-lojistik"}]:[])}
+      expect(await organizationSlugAvailability(issuedDb,"opaque","atlas-lojistik")).toEqual({available:false})
+      expect(await organizationSlugAvailability(freeDb,"opaque","Platform")).toEqual({available:false})
+      // No query may read other applicants' application rows.
+      expect(freeDb.execute.mock.calls.every(([sql]:any[])=>!String(sql).includes("from da_organization_application"))).toBe(true)
+    }finally{spy.mockRestore()}
+  })
+
   it("requires a material field change before a correction can become a draft",async()=>{
     const spy=jest.spyOn(IdentitySessions.prototype,"current").mockResolvedValue({
       person_id:"daprs_applicant",actor_type:"customer",actor_id:"cus_app"
@@ -102,9 +137,9 @@ describe("B22 private business application DRAFT — never an Organization",()=>
         expect(sql).toContain("IS DISTINCT FROM ROW")
         expect(sql).toContain("status='draft' or")
         expect(sql).toContain("declared_activities @> ?::jsonb and declared_activities <@ ?::jsonb")
-        expect(params?.length).toBe(16)
+        expect(params?.length).toBe(18)
         // Model the previously persisted activity set, not the submitted order.
-        const selected=JSON.parse(String(params?.[4])) as string[]
+        const selected=JSON.parse(String(params?.[5])) as string[]
         const sameActivities=JSON.stringify([...selected].sort())===
           JSON.stringify([...payload.declared_activities].sort())
         return params?.[1]===payload.legal_name && sameActivities
