@@ -710,17 +710,29 @@ describe("Closed Vehicle mutation foundation", () => {
     expect((f.listVehicleOrderAssignmentsBase.mock.calls[1] as any[])[1]).toEqual({ take: 100, skip: 100 })
   })
 
-  it("pagination loops stop on empty second batch (live/contact/order)", async () => {
+  it("pagination loops stop on short batch and never fetch the sentinel batch beyond it", async () => {
+    // Sentinel design: a huge third batch sits behind the short second batch.
+    // Correct code breaks at the short batch (100+3, exactly 2 calls); a mutant
+    // that drops the <take break fetches the sentinel (1102 rows, 3 calls).
+    // The separate length===0 break is redundant given the <take break (empty
+    // batch is also short), so those clauses are equivalent by construction.
+    const hundred = Array.from({ length: 100 }, (_, i) => ({ id: `v${i}` }))
+    const three = [{ id: "s1" }, { id: "s2" }, { id: "s3" }]
+    const sentinel = Array.from({ length: 999 }, (_, i) => ({ id: `x${i}` }))
     const f = fixture()
-    f.listVehicles.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `v${i}` })) as never).mockResolvedValueOnce([] as never)
-    expect(await f.service.listLiveVehicles("org_one", f.context)).toHaveLength(100)
+    f.listVehicles.mockResolvedValueOnce(hundred as never).mockResolvedValueOnce(three as never).mockResolvedValueOnce(sentinel as never)
+    expect(await f.service.listLiveVehicles("org_one", f.context)).toHaveLength(103)
+    expect(f.listVehicles).toHaveBeenCalledTimes(2)
     expect((f.listVehicles.mock.calls[1] as any[])[1]).toEqual({ take: 100, skip: 100 })
     const f2 = fixture()
-    f2.listVehicleContactLinksBase.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `l${i}` })) as never).mockResolvedValueOnce([] as never)
-    expect(await f2.service.listVehicleContactLinks("org_one", "veh_1", true, f2.context)).toHaveLength(100)
+    f2.listVehicleContactLinksBase.mockResolvedValueOnce(hundred as never).mockResolvedValueOnce(three as never).mockResolvedValueOnce(sentinel as never)
+    expect(await f2.service.listVehicleContactLinks("org_one", "veh_1", true, f2.context)).toHaveLength(103)
+    expect(f2.listVehicleContactLinksBase).toHaveBeenCalledTimes(2)
+    expect((f2.listVehicleContactLinksBase.mock.calls[1] as any[])[1]).toEqual({ take: 100, skip: 100 })
     const f3 = fixture()
-    f3.listVehicleOrderAssignmentsBase.mockResolvedValueOnce(Array.from({ length: 100 }, (_, i) => ({ id: `a${i}` })) as never).mockResolvedValueOnce([] as never)
-    expect(await f3.service.listVehicleOrderAssignments("org_one", { vehicle_id: "veh_1" }, f3.context)).toHaveLength(100)
+    f3.listVehicleOrderAssignmentsBase.mockResolvedValueOnce(hundred as never).mockResolvedValueOnce(three as never).mockResolvedValueOnce(sentinel as never)
+    expect(await f3.service.listVehicleOrderAssignments("org_one", { vehicle_id: "veh_1" }, f3.context)).toHaveLength(103)
+    expect(f3.listVehicleOrderAssignmentsBase).toHaveBeenCalledTimes(2)
     expect((f3.listVehicleOrderAssignmentsBase.mock.calls[1] as any[])[1]).toEqual({ take: 100, skip: 100 })
   })
 
@@ -790,6 +802,17 @@ describe("Closed Vehicle mutation foundation", () => {
     await f.service.quarantineVehicleAudit(claim, "INDEX_CONFLICT", f.context)
     const qCall = f.context.transactionManager.execute.mock.calls.at(-1) as any[]
     expect(qCall[0]).toContain('"status" = \'quarantined\'')
+  })
+
+  it("assign update branch targets the same-vehicle row when other-vehicle quantity leaves room", async () => {
+    const f = fixture(); f.service.authorizeMutation_ = jest.fn(async () => f.actor)
+    Object.defineProperty(f.service, "listVehicleOrderAssignments_", { configurable: true, writable: true, value: jest.fn(async () => [
+      { id: "same_row", vehicle_id: "daveh_one", quantity: 1 }, { id: "other_row", vehicle_id: "daveh_other", quantity: 3 },
+    ]) })
+    await f.service.assignOrderItemToVehicle(orderInput({ quantity: 2, lineItemTotalQuantity: 5 }), undefined, f.context)
+    // otherQty excludes same-vehicle (3+2<=5); a flipped filter would update other_row instead.
+    expect(f.updateVehicleOrderAssignments).toHaveBeenCalledWith(expect.objectContaining({ id: "same_row", quantity: 2 }), expect.anything())
+    expect(f.createVehicleOrderAssignments).not.toHaveBeenCalled()
   })
 
   it("shared actor validator rejects each clause through the link path", async () => {
