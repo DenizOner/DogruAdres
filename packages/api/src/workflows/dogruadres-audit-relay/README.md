@@ -20,7 +20,9 @@ No workflow compensation deletes evidence or pretends these commits are atomic.
 
 ## Fixed initial policy
 
-`audit-delivery-policy.ts`: five delivery attempts including the initial claim;
+`dogruadres-audit-index/delivery-policy.ts` (shared delivery contract; the
+Foundation canonical projection stays in `dogruadres-access/audit/audit-delivery-policy.ts`):
+five delivery attempts including the initial claim;
 60-second leases; exponential delay 30/60/120/240/480 seconds with a 900-second cap.
 The claim SQL atomically locks with SKIP LOCKED, increments the durable count and
 assigns a fresh token. Mutations require the same unexpired DB-time lease token.
