@@ -17,4 +17,21 @@ describe("Vehicle source envelope v1", () => {
     expect(() => validateVehicleEnvelope({ ...value, version: 2 })).toThrow()
     expect(() => validateVehicleEnvelope({ ...value, plate: "unapproved" })).toThrow()
   })
+  it("carries precise rejection codes for source and envelope failures", () => {
+    expect(() => projectVehicleAudit({ ...event, module: "dogruadres-access" })).toThrow("INVALID_VEHICLE_SOURCE")
+    expect(() => projectVehicleAudit({ ...event, deleted_at: new Date() })).toThrow("INVALID_VEHICLE_SOURCE")
+    const value = projectVehicleAudit(event)
+    expect(() => validateVehicleEnvelope({ ...value, version: 2 })).toThrow("INVALID_VEHICLE_ENVELOPE")
+  })
+  it("requires canonical ISO timestamps (rejects date-only and unparsable values, accepts exact ISO)", () => {
+    const value = projectVehicleAudit(event)
+    expect(() => validateVehicleEnvelope({ ...value, occurred_at: "2026-10-19" })).toThrow("INVALID_VEHICLE_ENVELOPE")
+    expect(() => validateVehicleEnvelope({ ...value, occurred_at: "not-a-date" })).toThrow("INVALID_VEHICLE_ENVELOPE")
+    expect(() => validateVehicleEnvelope({ ...value, occurred_at: "2026-10-19T00:00:00Z" })).toThrow("INVALID_VEHICLE_ENVELOPE")
+    expect(validateVehicleEnvelope({ ...value, occurred_at: "2026-10-19T00:00:00.000Z" }).occurred_at).toBe("2026-10-19T00:00:00.000Z")
+  })
+  it("projects string timestamps unchanged when already canonical", () => {
+    const envelope = projectVehicleAudit({ ...event, occurred_at: "2026-10-19T00:00:00.000Z" })
+    expect(envelope.occurred_at).toBe("2026-10-19T00:00:00.000Z")
+  })
 })
