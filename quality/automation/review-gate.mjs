@@ -146,21 +146,34 @@ export function codexFallback(s) {
     c.body.split('\n')[0] === marker)
   if (markers.length !== 1 || !time(markers[0].updated_at)) return false
   // A completed Codex review for this exact HEAD (even with findings) is a
-  // real review outcome, not service unavailability: never bypass it.
+  // real review outcome, not service unavailability: never bypass it. Mirror
+  // codexReview strictness: exactly one well-formed state line per marked
+  // summary, and any completed code/security review for this HEAD blocks.
   for (const c of s.comments.filter(c => bot(c) && marked(c, CODEX))) {
-    const line = c.body.split('\n').find(l => l.startsWith('<!-- codex-review-state:v1 ') && l.endsWith(' -->'))
-    if (!line) continue
-    try {
-      const st = JSON.parse(line.slice('<!-- codex-review-state:v1 '.length, -4))
-      if (st.code_review?.commit_sha === s.head && st.code_review?.status === 'completed') return false
-    } catch { /* malformed summary handled by codexReview returning null */ }
+    const lines = c.body.split('\n').filter(l => l.startsWith('<!-- codex-review-state:v1 ') && l.endsWith(' -->'))
+    if (lines.length !== 1) return false
+    let st
+    try { st = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4)) } catch { return false }
+    for (const review of [st.code_review, st.security_review]) {
+      if (review?.commit_sha === s.head && review?.status === 'completed') return false
+    }
   }
   // Limit evidence must belong to the current attempt: valid timestamp at or
-  // after the latest Codex trigger and at or after the exception marker.
-  const requests = discussion(s).filter(codeTrigger).map(timestamp)
+  // after the latest Codex attempt signal (comment triggers of both kinds,
+  // timeline attempt events, exception marker) and at or after PR creation.
+  // Any unparseable attempt timestamp fails closed.
+  const attemptTimes = [
+    ...discussion(s).filter(codeTrigger).map(timestamp),
+    ...discussion(s).filter(securityTrigger).map(timestamp),
+    ...triggerEvents(s).map(e => e.created_at),
+  ]
+  if (attemptTimes.some(t => !time(t))) return false
   const floor = Math.max(Date.parse(markers[0].updated_at),
-    ...requests.filter(time).map(Date.parse), Date.parse(s.createdAt ?? 0) || 0)
+    ...attemptTimes.map(Date.parse), Date.parse(s.createdAt ?? 0) || 0)
   if (!Number.isFinite(floor)) return false
+  // A bot "eyes" reaction at/after the floor signals a newer pending attempt.
+  if ((s.reactions ?? []).some(x => bot(x) && x.content === 'eyes' &&
+      (!time(x.created_at) || Date.parse(x.created_at) >= floor))) return false
   if (!s.comments.some(c => bot(c) && /usage limits?/i.test(c.body ?? '') &&
       time(c.updated_at) && Date.parse(c.updated_at) >= floor)) return false
   const target = REPO + ' PR #' + s.pr
