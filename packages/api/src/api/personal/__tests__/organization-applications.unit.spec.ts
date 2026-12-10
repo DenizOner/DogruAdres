@@ -95,7 +95,7 @@ describe("B22 private business application DRAFT — never an Organization",()=>
   it("answers advisory slug availability for the authenticated applicant only",async()=>{
     req.query={action:"slug_availability",slug:"atlas-lojistik"}
     await GET(req,res)
-    expect(service.personalOrganizationSlugAvailability).toHaveBeenCalledWith("opaque","atlas-lojistik",undefined)
+    expect(service.personalOrganizationSlugAvailability).toHaveBeenCalledWith("opaque","atlas-lojistik")
     expect(res.status).toHaveBeenLastCalledWith(200)
     expect(res.json).toHaveBeenLastCalledWith({slug:"atlas-lojistik",available:true})
 
@@ -109,21 +109,19 @@ describe("B22 private business application DRAFT — never an Organization",()=>
     expect(res.status).toHaveBeenLastCalledWith(403)
   })
 
-  it("slug availability: invalid and taken slugs are unavailable, own claims never block",async()=>{
+  it("slug availability: only issued slugs and invalid values are unavailable; other applications stay private",async()=>{
     const spy=jest.spyOn(IdentitySessions.prototype,"current").mockResolvedValue({
       person_id:"daprs_applicant",actor_type:"customer",actor_id:"cus_app"
     } as any)
     try{
       const freeDb:any={execute:jest.fn(async(sql:string)=>[])}
       expect(await organizationSlugAvailability(freeDb,"opaque","atlas-lojistik")).toEqual({available:true})
-      const claimedDb:any={execute:jest.fn(async(sql:string)=>{
-        if(sql.includes("from da_organization_application"))return [{id:payload.application_id}]
-        return []
-      })}
-      expect(await organizationSlugAvailability(claimedDb,"opaque","atlas-lojistik")).toEqual({available:false})
+      const issuedDb:any={execute:jest.fn(async(sql:string)=>
+        sql.includes("from da_organization where slug=")?[{slug:"atlas-lojistik"}]:[])}
+      expect(await organizationSlugAvailability(issuedDb,"opaque","atlas-lojistik")).toEqual({available:false})
       expect(await organizationSlugAvailability(freeDb,"opaque","Platform")).toEqual({available:false})
-      const claimCall=claimedDb.execute.mock.calls.find(([sql]:any[])=>String(sql).includes("from da_organization_application"))
-      expect(claimCall?.[1]).toEqual(["atlas-lojistik","daprs_applicant"])
+      // No query may read other applicants' application rows.
+      expect(freeDb.execute.mock.calls.every(([sql]:any[])=>!String(sql).includes("from da_organization_application"))).toBe(true)
     }finally{spy.mockRestore()}
   })
 

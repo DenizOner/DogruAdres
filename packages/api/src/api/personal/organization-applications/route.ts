@@ -22,15 +22,13 @@ export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
 
   // Advisory slug availability for the application form: ?action=slug_availability&slug=...
   if(query.action==="slug_availability"){
-    if(Object.keys(query).some(key=>!["action","slug","application_id"].includes(key)))
+    if(Object.keys(query).some(key=>!["action","slug"].includes(key)))
       return res.status(400).json({message:"Invalid request"})
     const slug=typeof query.slug==="string"?query.slug:""
-    const applicationId=typeof query.application_id==="string"?query.application_id:undefined
-    if(slug.length<1||slug.length>60||
-      (applicationId!==undefined&&!/^daorgapp_[0-9a-f]{32}$/.test(applicationId)))
+    if(slug.length<1||slug.length>60)
       return res.status(400).json({message:"Invalid request"})
     try{
-      const result=await access(req).personalOrganizationSlugAvailability(sessionToken(req),slug,applicationId)
+      const result=await access(req).personalOrganizationSlugAvailability(sessionToken(req),slug)
       if(!result)return res.status(403).json({message:"Access denied"})
       return res.status(200).json({slug,available:result.available})
     }catch(error){

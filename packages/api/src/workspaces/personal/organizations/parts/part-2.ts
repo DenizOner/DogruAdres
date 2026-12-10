@@ -239,6 +239,11 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
     while(slug.startsWith('store-'))slug=slug.slice(6);
     if(slug.length>48){const cut=slug.slice(0,48),b=cut.lastIndexOf('-');slug=(b>=3?cut.slice(0,b):cut).replace(/^-+|-+$/g,'')}
     if(slug.length<3||/^\\d+$/.test(slug))return 'sirket';
+    // Mirror of server RESERVED_SLUGS: a reserved derivation stays unset
+    // (approval derives a non-reserved candidate server-side instead of
+    // rejecting the whole draft save).
+    const reserved=['personal','organization','organizations','platform','admin','api','app','www','destek','support','help','yardim','login','giris','register','kayit','davet','invitation','invitations','sifre','password','reset','lock-screen','yeni','new','seller','sellers','daorg','audit-timeline','buyer-context','buyer-permissions','catalog','contacts','inventory','launcher','memberships','notifications','order-groups','product-drafts','quotes','return-requests','stores','vehicles'];
+    if(reserved.includes(slug))return '';
     return slug;
   }
   let organizationSlugCheckSeq=0,organizationSlugTimer=null;
@@ -249,7 +254,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
     const seq=++organizationSlugCheckSeq;
     if(!slug){status.textContent='';return}
     try{
-      const result=await api('organization-applications?action=slug_availability&slug='+encodeURIComponent(slug)+(organizationDraftId?'&application_id='+encodeURIComponent(organizationDraftId):''));
+      const result=await api('organization-applications?action=slug_availability&slug='+encodeURIComponent(slug));
       if(seq!==organizationSlugCheckSeq)return;
       status.textContent=result.available?'Bu kısa ad uygun görünüyor.':'Bu kısa ad kullanılıyor veya geçerli değil; onay anında uygun türev atanır.';
     }catch(error){if(seq===organizationSlugCheckSeq)status.textContent=''}

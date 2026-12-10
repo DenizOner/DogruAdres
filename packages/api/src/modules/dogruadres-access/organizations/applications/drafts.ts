@@ -161,26 +161,20 @@ export async function withdrawOrganizationDraft(
 }
 
 /**
- * Advisory availability for an applicant-chosen Organization slug. Exact
- * issued slugs are always taken; another Person's live application claim is
- * also taken. The caller's own drafts never block the caller. Approval
- * re-resolves under the global slug lock, so a race to approval suffixes
- * instead of failing — this check only guides the form.
+ * Advisory availability for an applicant-chosen Organization slug. Only
+ * already-issued Organization slugs count as taken: other applicants' live
+ * application preferences are private and must not become an existence
+ * oracle. Approval re-resolves under the global slug lock, so a race to
+ * approval suffixes instead of failing — this check only guides the form.
  */
 export async function organizationSlugAvailability(
-  db:SecuritySql,token:string,slug:string,applicationId?:string
+  db:SecuritySql,token:string,slug:string
 ) {
   const session=await new IdentitySessions(db).current(token,false,false)
   if(!session)return null
   if(!isValidOrganizationSlug(slug))return {available:false as const}
   const issued=await db.execute(`select 1 from da_organization where slug=? limit 1`,[slug])
-  if(issued.length)return {available:false as const}
-  const claims=await db.execute(`select 1 from da_organization_application
-      where requested_slug=? and applicant_person_id<>?
-        and status in ('draft','submitted','in_review','correction_requested')
-        ${applicationId?"and id<>?":""} limit 1`,
-    applicationId?[slug,session.person_id,applicationId]:[slug,session.person_id])
-  return claims.length?{available:false as const}:{available:true as const}
+  return issued.length?{available:false as const}:{available:true as const}
 }
 
 /**
