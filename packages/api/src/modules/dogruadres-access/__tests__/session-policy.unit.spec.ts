@@ -77,6 +77,36 @@ describe("inactive session policy domain contract", () => {
     expect(parseSessionPolicy(input)).toEqual(DEFAULT_SESSION_POLICY)
   })
 
+  it("throws the exact contract error name and message", () => {
+    try { parseSessionPolicy(null) } catch (error) {
+      expect(error).toBeInstanceOf(SessionPolicyContractError)
+      expect((error as Error).name).toBe("SessionPolicyContractError")
+      expect((error as Error).message).toBe("Invalid session policy contract")
+    }
+  })
+
+  it("rejects a same-length symbol key replacing a required string field", () => {
+    const input = { idle_timeout_seconds: 1800, absolute_lifetime_seconds: 28800, [Symbol("recent")]: 300 }
+    expect(() => parseSessionPolicy(input)).toThrow(SessionPolicyContractError)
+  })
+
+  it("rejects non-enumerable data fields even when key count matches", () => {
+    const input = { ...DEFAULT_SESSION_POLICY }
+    Object.defineProperty(input, "recent_auth_seconds", { enumerable: false, value: 300 })
+    expect(() => parseSessionPolicy(input)).toThrow(SessionPolicyContractError)
+  })
+
+  it("accepts counter zero where the shape is valid (distinguishes -0 rejection)", () => {
+    expect(proposePolicyRevision(DEFAULT_SESSION_POLICY, DEFAULT_SESSION_POLICY, 0).version).toBe(0)
+    expect(() => assertSessionStateTransition(
+      { version: 0, generation: 0, status: "active" }, { version: 0, generation: 0, status: "active" },
+    )).not.toThrow()
+  })
+
+  it("accepts recent-auth equal to idle (ordering is inclusive, not strict)", () => {
+    expect(parseSessionPolicy({ idle_timeout_seconds: 300, absolute_lifetime_seconds: 3600, recent_auth_seconds: 300 }).recent_auth_seconds).toBe(300)
+  })
+
   it("increments only a changed revision and never chooses logout effects", () => {
     const result = proposePolicyRevision(DEFAULT_SESSION_POLICY, { ...DEFAULT_SESSION_POLICY, idle_timeout_seconds: 1860 }, 7)
     expect(result.version).toBe(8)
@@ -280,6 +310,32 @@ describe("pure selective session eligibility", () => {
     for (const invalid of [undefined, null, 0, "false"]) {
       expect(evaluateSessionEligibility(facts(), DEFAULT_SESSION_POLICY, now, invalid).outcome).toBe("invalid_input")
     }
+  })
+
+  it("accepts equality boundaries for creation, activity and strong-auth timestamps", () => {
+    expect(evaluate({ ...facts(), created_at_ms: now, last_activity_at_ms: now, last_strong_auth_at_ms: now }, DEFAULT_SESSION_POLICY, true).outcome).toBe("permitted")
+    expect(evaluate({ ...facts(), created_at_ms: now - 1000, last_activity_at_ms: now - 1000 }).outcome).toBe("permitted")
+    expect(evaluate({ ...facts(), created_at_ms: now - 1000, last_activity_at_ms: now - 1000, last_strong_auth_at_ms: now - 1000 }, DEFAULT_SESSION_POLICY, true).outcome).toBe("permitted")
+  })
+
+  it("reports full expired_idle result shape", () => {
+    const session = { ...facts(), last_activity_at_ms: now - DEFAULT_SESSION_POLICY.idle_timeout_seconds * 1000 }
+    expect(evaluate(session)).toEqual({ outcome: "expired_idle", permitted: false, session_status: "expired" })
+  })
+
+  it("rejects unknown-to-unknown consistency transitions (status enum is enforced, not bypassed)", () => {
+    const unknown = { version: 1, generation: 0, status: "unknown" }
+    expect(() => assertSessionStateTransition(unknown, unknown)).toThrow(SessionPolicyContractError)
+  })
+
+  it("requires step-up for sensitive work at small clock values when strong-auth is null", () => {
+    const session = { created_at_ms: 0, last_activity_at_ms: 1000, last_strong_auth_at_ms: null, status: "active" }
+    expect(evaluateSessionEligibility(session, DEFAULT_SESSION_POLICY, 1000, true).outcome).toBe("reauthentication_required")
+  })
+
+  it("rejects activity recorded before creation even when all other facts are in range", () => {
+    const session = { ...facts(), created_at_ms: now - 1000, last_activity_at_ms: now - 2000, last_strong_auth_at_ms: now - 1000 }
+    expect(evaluate(session).outcome).toBe("invalid_input")
   })
 
   it("rejects accessors without reading them and has no unsafe serialized output", () => {

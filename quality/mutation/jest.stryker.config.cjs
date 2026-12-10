@@ -9,5 +9,6 @@ module.exports = {
     "<rootDir>/src/modules/dogruadres-access/__tests__/security.unit.spec.[jt]s",
     "<rootDir>/src/modules/dogruadres-vehicle/__tests__/validation.unit.spec.[jt]s",
     "<rootDir>/src/modules/dogruadres-vehicle/__tests__/audit-envelope.unit.spec.[jt]s",
+    "<rootDir>/src/modules/dogruadres-vehicle/__tests__/service.unit.spec.[jt]s",
   ],
 };
