@@ -1,9 +1,9 @@
 {
   "$schema": "https://unpkg.com/knip@5/schema.json",
   "workspaces": {
-    ".": {
-      "entry": ["quality/knip/fixtures/entry.ts"],
-      "project": ["quality/knip/fixtures/**/*.ts"]
+    "quality/knip": {
+      "entry": ["fixtures/entry.ts"],
+      "project": ["fixtures/**/*.ts"]
     }
   }
 }
