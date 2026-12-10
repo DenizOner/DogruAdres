@@ -1,0 +1,22 @@
+name: Setup closure Node & Bun
+description: Pinned Node 24.22.1 + Bun 1.4.2 with npm fallback for closure-20x jobs (single contract, formerly duplicated per job; b22 job already followed this pattern)
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '24.22.1'
+        package-manager-cache: false
+    - id: setup_bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      continue-on-error: true
+      with:
+        bun-version: '1.4.2'
+        no-cache: true
+    - if: steps.setup_bun.outcome == 'failure'
+      run: npm install -g --no-audit --no-fund bun@1.4.2
+      shell: bash
+    - run: |
+        test "$(bun --version)" = "1.4.2"
+        node --version
+      shell: bash

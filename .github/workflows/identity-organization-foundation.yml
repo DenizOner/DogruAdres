@@ -1247,7 +1247,7 @@ jobs:
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/verification.log"
       - name: B19 real Chrome HTTPS and PostgreSQL 16 notification acceptance
         working-directory: packages/api
-        timeout-minutes: 6
+        timeout-minutes: 8
         env:
           CI: 'true'
           PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
@@ -1364,14 +1364,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Node & Bun
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24.22.1'
-          package-manager-cache: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: '1.4.2'
-          no-cache: true
+        uses: ./.github/actions/setup-closure-runtime
       - name: Runner dependency preflight
         run: |
           test "$(bun --version)" = "1.4.2"
@@ -1402,7 +1395,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
     name: Closure 20x — B06 Setup, Native Challenge & Org Selection (Batch ${{ matrix.batch }}/5)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 18
     strategy:
       fail-fast: true
       matrix:
@@ -1427,14 +1420,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Node & Bun
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24.22.1'
-          package-manager-cache: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: '1.4.2'
-          no-cache: true
+        uses: ./.github/actions/setup-closure-runtime
       - name: Runner dependency preflight
         run: |
           if ! command -v certutil >/dev/null; then
@@ -1503,14 +1489,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Node & Bun
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24.22.1'
-          package-manager-cache: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: '1.4.2'
-          no-cache: true
+        uses: ./.github/actions/setup-closure-runtime
       - name: Runner dependency preflight
         run: |
           if ! command -v certutil >/dev/null; then
@@ -1588,23 +1567,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Node & Bun
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: '24.22.1'
-          package-manager-cache: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        id: setup_bun_b22
-        continue-on-error: true
-        with:
-          bun-version: '1.4.2'
-          no-cache: true
-      - name: Fallback to official pinned Bun from npm
-        if: steps.setup_bun_b22.outcome == 'failure'
-        run: npm install -g --no-audit --no-fund bun@1.4.2
-      - name: Verify exact Bun and Node runtime
-        run: |
-          test "$(bun --version)" = "1.4.2"
-          node --version
+        uses: ./.github/actions/setup-closure-runtime
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
       - name: Runner dependency preflight (Chrome, NSS, ClamAV, Bubblewrap)

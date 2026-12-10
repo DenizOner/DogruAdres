@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomBytes, X509Certificate, createPrivateKey } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { createServer, request } from 'node:https'
 import { Client } from '@medusajs/framework/pg'
 import { createPersonalHttpApp } from '../../src/scripts/personal-http-runtime'
