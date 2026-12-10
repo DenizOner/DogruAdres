@@ -67,7 +67,7 @@ describe("Foundation canonical audit and outbox persistence contract", () => {
     const original = exec.getMockImplementation()
     exec.mockImplementation(async (sql: string, params?: any[]) => {
       if (sql.includes("from da_organization where slug=")) return [{ slug: "atlas-x" }]
-      return original(sql, params)
+      return original ? original(sql, params) : []
     })
     try {
       await f.service.provisionOrganization({ name: "Atlas", slug_preference: "atlas-x", provisioned_by: actor, initial_owners: [actor] }, f.context)

@@ -261,12 +261,12 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
   if(el('organization-draft-form')){
     const slugForm=el('organization-draft-form');
     const legalInput=slugForm.elements.legal_name,slugInput=slugForm.elements.requested_slug;
-    if(legalInput&&slugInput)legalInput.addEventListener('input',()=>{
+    if(legalInput&&slugInput)legalInput.oninput=()=>{
       if(slugInput.dataset.touched)return;
       slugInput.value=deriveOrganizationSlug(legalInput.value);
       queueOrganizationSlugCheck();
-    });
-    if(slugInput)slugInput.addEventListener('input',()=>{slugInput.dataset.touched='1';queueOrganizationSlugCheck()});
+    };
+    if(slugInput)slugInput.oninput=()=>{slugInput.dataset.touched='1';queueOrganizationSlugCheck()};
   }
 
   if(el('organization-application-submit'))el('organization-application-submit').onclick=async()=>{
