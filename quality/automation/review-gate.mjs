@@ -135,6 +135,29 @@ export function codexReview(s) {
   } catch { return null }
 }
 
+// One-off PO-approved alternative when the Codex service itself is unavailable
+// (verified usage-limit evidence). Fail-closed: an exact PR/HEAD/base marker
+// comment, Codex limit evidence, and at least two distinct-reviewer valid
+// PASS reports on the exact HEAD/base are all required. This never counts as
+// a Codex PASS and grants no merge/deploy/cleanup authority by itself.
+export function codexFallback(s) {
+  const marker = `CODEX-FALLBACK-EXCEPTION-v1 PR=${s.pr} HEAD=${s.head} BASE=${s.base}`
+  const markers = s.comments.filter(c => trusted(c) && typeof c.body === 'string' &&
+    c.body.split('\n')[0] === marker)
+  if (markers.length !== 1) return false
+  if (!s.comments.some(c => bot(c) && /usage limits/i.test(c.body ?? ''))) return false
+  const target = REPO + ' PR #' + s.pr
+  const reviewers = new Set()
+  for (const c of s.comments) {
+    const r = parseReview(c)
+    if (r && r.target === target && r.HEAD_SHA === s.head && r.base_SHA === s.base &&
+        r.verdict === 'PASS' && r.required_proof === 'VERIFIED' && r.findings === 'none' &&
+        !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer))
+      reviewers.add(r.reviewer.trim())
+  }
+  return reviewers.size >= 2
+}
+
 const statuses = ['no-proposal', 'existing-proposal', 'proposal-pending', 'approved', 'rejected', 'implemented', 'measured']
 function validInput(v) {
   return !!v && v.dedupChecked === true && statuses.includes(v.disposition) &&
@@ -196,14 +219,15 @@ export function evaluate(s, { requireLearning = true } = {}) {
   fail(s.mergeable === 'MERGEABLE', 'PR-READY-05')
   fail(sha(s.head) && sha(s.base) && s.base === s.main && s.baseRef === 'main' && s.behind === 0 && s.state === 'OPEN', 'PR-READY-06')
   const codex = codexReview(s)
-  fail(!!codex, 'PR-READY-07')
+  const fallback = !codex && codexFallback(s)
+  fail(!!codex || fallback, 'PR-READY-07')
   if (requireLearning) {
     let v
     try { v = readSlot(s.body).value } catch { /* malformed slot blocks */ }
     fail(validInput(v) && v.phase === 'final' && v.head === s.head && v.base === s.base &&
-      v.evidenceVersion === evidenceVersion(s) && !!reports && !!codex && ciSettled(s.ci), 'PR-READY-08')
+      v.evidenceVersion === evidenceVersion(s) && !!reports && (!!codex || fallback) && ciSettled(s.ci), 'PR-READY-08')
   }
-  return { failures, reports, codex }
+  return { failures, reports, codex, codexFallback: fallback }
 }
 // Bind the Lead's semantic assessment to every observable feedback record, not just resolved threads.
 // Keep this distinct from the final learning fingerprint: CI progress alone is not new feedback.

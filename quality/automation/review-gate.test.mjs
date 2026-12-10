@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, codexFallback } from './review-gate.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
@@ -42,6 +42,31 @@ test('missing, pending, stale, malformed and unresolved Codex block', () => {
     const s = good(); s.comments = [review(), ...(bot ? [bot] : [])]; blocked(s, 'PR-READY-07')
   }
   const s = good(); s.comments.push(codex()); blocked(s, 'PR-READY-07')
+})
+const limitBot = () => ({ ...comment('You have reached your Codex usage limits for code reviews.', 10, done),
+  user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' } })
+const fallbackMarker = (id = 11, markerHead = head) =>
+  comment(`CODEX-FALLBACK-EXCEPTION-v1 PR=1 HEAD=${markerHead} BASE=${base}`, id, done)
+const fallbackGood = () => {
+  const s = snapshot()
+  s.comments = [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two' }, 3), limitBot(), fallbackMarker()]
+  s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final'))
+  return s
+}
+test('Codex fallback: two distinct independent PASS reports with limit evidence pass', () => {
+  const s = fallbackGood()
+  assert.equal(codexFallback(s), true)
+  assert.deepEqual(evaluate(s).failures, [])
+})
+test('Codex fallback fails closed without marker, limit evidence, or two distinct PASS reports', () => {
+  const cases = []
+  { const s = fallbackGood(); s.comments = s.comments.filter(c => !c.body.startsWith('CODEX-FALLBACK')); cases.push(s) }
+  { const s = fallbackGood(); s.comments = s.comments.map(c => c.id === 11 ? fallbackMarker(11, base) : c); cases.push(s) }
+  { const s = fallbackGood(); s.comments = s.comments.filter(c => c.id !== 10); cases.push(s) }
+  { const s = snapshot(); s.comments = [review({ reviewer: 'same reviewer' }, 1), review({ reviewer: 'same reviewer' }, 3), limitBot(), fallbackMarker()]; cases.push(s) }
+  { const s = snapshot(); s.comments = [review({ reviewer: 'denetci one' }, 1), review({ reviewer: 'denetci two', findings: 'open defect' }, 3), limitBot(), fallbackMarker()]; cases.push(s) }
+  { const s = fallbackGood(); s.comments.push(fallbackMarker(12)); cases.push(s) }
+  for (const s of cases) { assert.equal(codexFallback(s), false); blocked(s, 'PR-READY-07') }
 })
 test('new trigger after completion cannot reuse previous receipt', () => {
   for (const event of ['ready_for_review', 'reopened', 'base_ref_changed']) {
