@@ -43,7 +43,7 @@ export const scriptPlatformOrganizationReviews: string = `  let organizationRevi
           currentPersonId===person&&!document.hidden&&
           !el('workspace').hidden&&row.isConnected;
         const dupText=item.duplicate_review_required?' [Mükerrerlik İncelemesi Gerekli]':'';
-        row.textContent=item.legal_name+' ('+item.business_kind+', VKN/TCKN: '+item.tax_identifier+')'+dupText+
+        row.textContent=item.legal_name+' ('+item.business_kind+', VKN/TCKN: '+item.tax_identifier+')'+(item.requested_slug?' — Kısa ad: '+item.requested_slug:'')+dupText+
           ' — Durum: '+(item.status==='in_review'?'İncelemede':'İnceleme bekliyor');
         if(item.has_document){
           const message=document.createElement('span');
