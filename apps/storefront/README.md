@@ -7,7 +7,7 @@
 - Alıcı ve satıcı işlevleri, kanonik Person'ın etkin ve yetkili tüzel Organization/Store bağlamında yürür; upstream Customer/Seller hesabı tek başına izin veya mülkiyet değildir.
 - Kullanıcıya gösterilen fiyat, stok, sipariş ve özel teklifler güncel sunucu yetkisi ile Store/Organization izolasyonunu korumalıdır. Ön bellek eski veya yabancı kuruluşa ait bilgiyi açmamalıdır.
 - [#254](https://github.com/DenizOner/DogruAdres/issues/254) nedeniyle gerçek checkout, ödeme/capture, ödeme sağlayıcısı ve callback akışları **kapalıdır**. Demo ekranlar veya kurulu Stripe/TalkJS/Algolia paketleri bu hizmetlerin kullanılmasına/onayına izin vermez.
-- Ücretli/deneme/kapalı üçüncü taraf hizmetleri, yeni gerçek kullanıcı verisi veya deployment için bu belgede izin verilmez; [#211](https://github.com/DenizOner/DogruAdres/issues/211) ve gizlilik sınırları uygulanır.
+- Ücretli/deneme/kapalı üçüncü taraf hizmetleri, yeni gerçek kullanıcı verisi veya Deployment için bu belgede izin verilmez; #211 ve gizlilik sınırları uygulanır.
 
 ## Çalışma ve test
 
