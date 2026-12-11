@@ -88,7 +88,15 @@ runs:
         DOGRUADRES_PUBLIC_ORIGIN: "http://127.0.0.1:9000"
         DOGRUADRES_PRIVATE_API: "http://127.0.0.1:9001"
         REALAPP_SEED_PASSWORD: "RealAppCIUser2026!"
-      run: bunx medusa exec ./src/scripts/realapp-seed.ts
+      run: |
+        # Identity-enabled config loading requires strong per-run secrets
+        # (CI-evidence: supersecret placeholders trip the personal-ingress
+        # strong-secret validation). Generate fresh values for this step only.
+        export JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+        export COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+        export DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+        export DOGRUADRES_MFA_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
+        bunx medusa exec ./src/scripts/realapp-seed.ts
 
     - name: Start real Medusa server on loopback and wait for readiness
       id: runtime
