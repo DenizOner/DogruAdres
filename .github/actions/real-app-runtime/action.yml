@@ -80,11 +80,17 @@ runs:
       working-directory: packages/api
       shell: bash
       env:
-        NODE_ENV: production
+        # Development mode: production ingress rules would require a public
+        # HTTPS origin + TLS cert/key files, which a loopback-only ephemeral
+        # CI server cannot honestly provide. Dev mode still enforces a
+        # distinct loopback private origin and the generated secrets below.
+        NODE_ENV: development
         PORT: ${{ inputs.port }}
       run: |
         set -euo pipefail
         BASE_URL="http://127.0.0.1:${PORT}"
+        export DOGRUADRES_PUBLIC_ORIGIN="${BASE_URL}"
+        export DOGRUADRES_PRIVATE_API="http://127.0.0.1:$((PORT + 1))"
         echo "base-url=${BASE_URL}" >> "$GITHUB_OUTPUT"
         export JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
         export COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
