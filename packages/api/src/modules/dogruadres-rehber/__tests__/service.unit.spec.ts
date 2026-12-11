@@ -84,7 +84,6 @@ describe("RehberModuleService", () => {
     svc.listOrgContactChannels = jest.fn(async (filter: any) =>
       channels.filter((c) => Object.entries(filter).every(([k, v]) => (v === null ? c[k] == null : c[k] === v)))
     )
-    const merges: any[] = []
     svc.createOrgContactMerges = jest.fn(async (data: any) => {
       const m = { id: `dacmrg_${merges.length + 1}`, ...data, unmerged_at: null }
       merges.push(m)
