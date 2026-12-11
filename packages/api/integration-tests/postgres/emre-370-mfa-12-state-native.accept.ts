@@ -867,6 +867,9 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         database: dbState,
         completion,
       }
+      // Safe observation summary (#761 diagnostic): enums/booleans only,
+      // never identities, bodies, cookies or tokens.
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_OBS mode=${String(livePlatformMode)} pref=${String(liveUserEnabled)} native=${liveNativeFactorEnabled} next=${String(liveTarget.next_step)} login=${loginRes.status}/${loginResult} get=${mfaGetRes.status} bind=${bindingMatches} strong=${strongSessionScopeMeasured} atomic=${auditOutboxAtomicityMeasured} xperson=${dbState.crossPersonRowsUnchanged} negReplay=${negatives.replayedOtp.httpStatus} negOwner=${negatives.ownerPlatformWrite.httpStatus}\n`)
       const result = assertMfa370Observation(entry, observed)
       results.push(result)
       process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_ASSERTED_OK\n`)
