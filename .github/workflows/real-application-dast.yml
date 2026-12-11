@@ -73,7 +73,7 @@ jobs:
           chmod 777 "$RUNNER_TEMP/zap-anon"
           docker run --rm --network host \
             -v "$RUNNER_TEMP/zap-anon:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9f9437c \
+            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
             zap-baseline.py -t "${BASE_URL}/" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I
           test -s "$RUNNER_TEMP/zap-anon/zap-anon.json"
 
@@ -90,7 +90,7 @@ jobs:
           # scan results are exported. Exit 2 (High/Medium alerts) fails.
           docker run -d --name zaproxy --network host \
             -v "$RUNNER_TEMP:/zap/wrk:rw" \
-            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9f9437c \
+            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
             zap.sh -daemon -host 127.0.0.1 -port 8090 \
             -config api.key="${ZAP_API_KEY}" -config api.addrs.addr.name=127.0.0.1 -config api.addrs.addr.regex=true
           python3 -m pip install --quiet "zaproxy==0.6.0"
