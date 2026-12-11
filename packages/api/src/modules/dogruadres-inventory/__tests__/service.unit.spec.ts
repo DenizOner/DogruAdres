@@ -180,7 +180,22 @@ describe("InventoryModuleService (DA-CAT-004 Option A)", () => {
       )
     ).rejects.toThrow("INVENTORY_TRANSFER_PENDING")
 
-    // Compensation uses captured actor directly (succeeds even if user session was revoked)
+    // Compensation requires a FRESH adapter decision (#761/GAP-FND-INT-04):
+    // the captured reserve actor only pre-validates shape; a revoked actor
+    // must fail closed via the fresh adapter.
+    const revokedAdapter = async () => { throw new Error("INVENTORY_ACCESS_DENIED") }
+    await expect(svc.compensateOfferTransfer(
+      "daorg_1",
+      created.id,
+      reserved.ledger.id,
+      4,
+      "sel_1",
+      "offer_1",
+      reserved.actor,
+      revokedAdapter as any,
+      { transactionManager: txManager } as any
+    )).rejects.toThrow("INVENTORY_ACCESS_DENIED")
+
     const compensated = await svc.compensateOfferTransfer(
       "daorg_1",
       created.id,
@@ -189,6 +204,7 @@ describe("InventoryModuleService (DA-CAT-004 Option A)", () => {
       "sel_1",
       "offer_1",
       reserved.actor,
+      ownerAdapter,
       { transactionManager: txManager } as any
     )
     expect(compensated.quantity_on_hand).toBe(12)
