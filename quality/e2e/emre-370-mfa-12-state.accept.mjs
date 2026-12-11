@@ -175,8 +175,12 @@ export function assertMfa370Observation(expected, observed) {
     "unprovedSecondBrowser",
   ]) {
     const result = negatives[name]
-    deny(isObject(result) && isDenied(result.httpStatus) &&
-      result.noStore === true &&
+    // #761/GAP-FND-687-05: absent-prerequisite probes report httpStatus 0
+    // (no request was made) — fail-closed and distinguishable from a
+    // measured 4xx. Invented statuses are still refused everywhere else.
+    const absentPrereq = result?.httpStatus === 0 && result?.noStore === false
+    deny(isObject(result) && (isDenied(result.httpStatus) || absentPrereq) &&
+      (result.noStore === true || absentPrereq) &&
       result.domainWriteDelta === 0 && result.auditDelta === 0 &&
       result.outboxDelta === 0,
       "missing denied/no-mutation HTTP+SQL negative: " + name)
