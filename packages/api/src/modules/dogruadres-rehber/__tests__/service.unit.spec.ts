@@ -353,13 +353,13 @@ describe("RehberModuleService", () => {
       { transactionManager: txManager } as any
     )
     // managerHasBusinessRefs_ queries relationships via execute; wire it:
-    const originalExecute = txManager.execute
-    txManager.execute = jest.fn(async (sql: string, params: any[]) => {
+    const originalExecute = txManager.execute as jest.Mock
+    txManager.execute = jest.fn(async (sql: string, params?: any[]) => {
       if (sql.includes("da_org_contact_relationship") && sql.includes("contact_id = ?")) {
         return [{ "?column?": 1 }]
       }
-      return originalExecute(sql, params)
-    })
+      return originalExecute(sql as any, params as any)
+    }) as any
     await expect(
       svc.deleteContact("daorg_1", created.id, adapter, { transactionManager: txManager } as any)
     ).rejects.toThrow("REHBER_CONTACT_HAS_BUSINESS_REFS")
