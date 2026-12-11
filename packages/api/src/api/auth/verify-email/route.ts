@@ -14,14 +14,20 @@ const tokenBodySchema = z.object({
   token: z.string().min(1).max(512),
 }).strict()
 
-const DEFAULT_TTL_MS = 15 * 60 * 1000
+/** KM-13 (#780, Denetci F1): expiry is measured from the provider record
+ * itself using the INSTALLED Medusa 2.22.3 contract (verified in
+ * `TokenVerificationProvider`, @medusajs/auth providers/verification/
+ * token.js): the provider persists ONLY `provider_metadata.token_hash`
+ * plus `requested_at`, and computes expiry as requested_at + ttl where
+ * ttl defaults to 900s (15 min) but is configurable via the module option
+ * `ttl_seconds`. There is no absolute expiry column to read, so the GET
+ * probe mirrors the provider's own confirm() arithmetic with the same
+ * 900s default — while POST confirmAuthVerification remains the single
+ * authoritative semantic result (replay/expiry/provider drift all fail
+ * closed there). If a future provider version persists an absolute
+ * expiry, prefer it; the fallback below stays the provider default. */
+const PROVIDER_DEFAULT_TTL_MS = 15 * 60 * 1000
 
-/** KM-13 (#780): derive expiry from the provider record itself, never a
- * hardcoded assumption. Medusa's TokenVerificationProvider stores the
- * absolute expiry in provider_metadata (expires_at / ttl_ms variants
- * across versions); when the provider record carries neither, the status
- * is honestly "unknown" instead of a fabricated expired/pending guess —
- * the POST confirm stays the single authoritative semantic result. */
 function providerExpiryMs(row: any): number | null {
   const meta = row?.provider_metadata ?? {}
   const candidates = [meta.expires_at, meta.expiry, meta.expiresAt, row?.expires_at]
@@ -33,9 +39,11 @@ function providerExpiryMs(row: any): number | null {
     if (typeof c === "number" && Number.isFinite(c)) return c
   }
   const ttl = meta.ttl_ms ?? meta.ttlMs ?? row?.ttl_ms
-  if (typeof ttl === "number" && Number.isFinite(ttl) && row?.requested_at) {
-    const t = new Date(row.requested_at).getTime() + ttl
-    return Number.isFinite(t) ? t : null
+  if (row?.requested_at) {
+    const base = new Date(row.requested_at).getTime()
+    if (!Number.isFinite(base)) return null
+    const effective = typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0 ? ttl : PROVIDER_DEFAULT_TTL_MS
+    return base + effective
   }
   return null
 }
@@ -81,7 +89,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     }
 
     const rows = await pgConnection("auth_verification")
-      .select("id", "verified_at", "requested_at")
+      .select("id", "verified_at", "requested_at", "provider_metadata")
       .whereRaw("provider_metadata->>'token_hash' = ?", [tokenHash])
       .whereNull("deleted_at")
       .limit(1)

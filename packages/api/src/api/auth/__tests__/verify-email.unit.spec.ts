@@ -78,6 +78,9 @@ describe("verify-email route unit tests", () => {
 
       expect(res.status).toHaveBeenCalledWith(200)
       expect(JSON.stringify(res.json.mock.calls)).not.toContain("user@example.com")
+      // F1 (#780): the select list must carry provider_metadata so the
+      // production query cannot silently drop the expiry evidence.
+      expect(mockQueryBuilder.select).toHaveBeenCalledWith("id", "verified_at", "requested_at", "provider_metadata")
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
           status: "pending",
@@ -134,7 +137,7 @@ describe("verify-email route unit tests", () => {
         entity_type: "email",
         verified_at: null,
         requested_at: past.toISOString(),
-        provider_metadata: { expires_at: past.toISOString() },
+        provider_metadata: { token_hash: "deadbeef" },
       }
 
       const mockQueryBuilder: any = {
@@ -163,7 +166,7 @@ describe("verify-email route unit tests", () => {
       )
     })
 
-    it("never guesses expiry when the provider record carries no expiry fields", async () => {
+    it("applies the provider default TTL when no absolute expiry is persisted (F1 #780)", async () => {
       const rawToken = "no-expiry-token-xyz"
       const mockRow = {
         id: "authver_test_4",
@@ -186,9 +189,9 @@ describe("verify-email route unit tests", () => {
       }
       const res = createMockResponse()
       await GET(req, res)
-      expect(res.status).toHaveBeenCalledWith(200)
+      expect(res.status).toHaveBeenCalledWith(410)
       expect(res.json).toHaveBeenCalledWith(
-        expect.objectContaining({ status: "pending_unconfirmed_expiry" })
+        expect.objectContaining({ ok: false, status: "expired" })
       )
     })
   })

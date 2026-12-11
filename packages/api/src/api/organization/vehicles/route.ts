@@ -62,9 +62,18 @@ function buildPolicyAAdapter(
       // Baseline actions (read/create/update) are member entitlements.
       // vehicle.delete is non-delegable by role: only a protected Owner
       // (handled above) or an explicit KM-03 group/personal grant may do
-      // it — the auditedMemberGrant flag is false here, so it denies.
+      // it. F3 (#780): consult the fresh live effective decision for the
+      // caller's membership; fail closed on any doubt.
       if (!organizationActionAllowed(activeOrg.role, action, false, false)) {
-        throw new Error("VEHICLE_ACCESS_DENIED")
+        const membershipId = (activeOrg as any).membership_id ?? (activeOrg as any).id
+        let granted = false
+        try {
+          granted = typeof membershipId === "string" &&
+            await accessSvc.personalEffectivePermission(membershipId, action)
+        } catch {
+          granted = false
+        }
+        if (!granted) throw new Error("VEHICLE_ACCESS_DENIED")
       }
     } else {
       throw new Error("VEHICLE_ACCESS_DENIED")

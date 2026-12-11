@@ -89,13 +89,18 @@ export async function requireOrganizationAccess(
         return false
       }
       if (requestedAction === "vehicle.delete") {
-        // Legacy company "admin" has no inherent privilege (KM-07). Only a
-        // current protected Owner may delete; non-Owners need an explicit
-        // KM-03 group/personal grant evaluated at the service boundary.
+        // Legacy company "admin" has no inherent privilege (KM-07). A
+        // current protected Owner may delete; a non-Owner needs an
+        // explicit KM-02/KM-03 group/personal grant proven by a fresh
+        // live effective-permission read (F3, #780) — never the label.
         if (membership.role === "owner") {
           return membership.protected_owner === true
         }
-        return false
+        try {
+          return await service.personalEffectivePermission(membership.id, "vehicle.delete")
+        } catch {
+          return false
+        }
       }
       return false
     },

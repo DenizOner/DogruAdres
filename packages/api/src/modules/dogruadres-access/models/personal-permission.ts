@@ -12,7 +12,7 @@ import { Membership } from "./membership"
 export const PersonalPermission = model
   .define("da_organization_personal_permission", {
     id: model.id({ prefix: "dappm" }).primaryKey(),
-    membership: model.belongsTo(() => Membership, { mappedBy: "personalPermissions" }),
+    membership: model.belongsTo(() => Membership),
     action: model.text(),
     mode: model.enum(["allow", "deny", "inherit"]),
     issued_by_person_id: model.text().nullable(),

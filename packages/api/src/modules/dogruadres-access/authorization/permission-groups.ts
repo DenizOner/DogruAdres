@@ -355,11 +355,14 @@ export class PermissionGroupOperations {
     if (input.action === "add") {
       if (target.status !== "active") throw new IdentityAccessDenied()
       const existing = await db.execute(
-        `select id from da_organization_permission_group_member
-         where group_id = ? and membership_id = ? and deleted_at is null`,
+        `select id, deleted_at from da_organization_permission_group_member
+         where group_id = ? and membership_id = ?`,
         [input.group_id, input.membership_id],
       )
-      if (existing.length) return { status: "active" as const, group_id: input.group_id, membership_id: input.membership_id }
+      if (existing.length > 1) throw new IdentityAccessDenied()
+      if (existing.length && existing[0].deleted_at === null) {
+        return { status: "active" as const, group_id: input.group_id, membership_id: input.membership_id }
+      }
       const audit = await this.audit(db, ctx, {
         actor_person_id: owner.current.person_id,
         actor_type: owner.current.actor_type,
@@ -373,11 +376,22 @@ export class PermissionGroupOperations {
         new_values: { group_id: input.group_id, membership_id: input.membership_id, person_id: target.person_id },
         occurred_at: new Date(),
       })
-      await db.execute(
-        `insert into da_organization_permission_group_member (id, group_id, membership_id, added_by_person_id)
-         values (?, ?, ?, ?)`,
-        ["daggmem_" + randomUUID(), input.group_id, input.membership_id, owner.current.person_id],
-      )
+      if (existing.length) {
+        // F2 (#780): revive the soft-deleted row — the FULL unique
+        // (group_id, membership_id) index would otherwise reject re-add.
+        await db.execute(
+          `update da_organization_permission_group_member
+           set deleted_at = null, added_by_person_id = ?, updated_at = clock_timestamp()
+           where id = ?`,
+          [owner.current.person_id, existing[0].id],
+        )
+      } else {
+        await db.execute(
+          `insert into da_organization_permission_group_member (id, group_id, membership_id, added_by_person_id)
+           values (?, ?, ?, ?)`,
+          ["daggmem_" + randomUUID(), input.group_id, input.membership_id, owner.current.person_id],
+        )
+      }
       if (target.person_id !== owner.current.person_id) await this.notify(db, target.person_id, audit.id)
       return { status: "active" as const, group_id: input.group_id, membership_id: input.membership_id }
     }

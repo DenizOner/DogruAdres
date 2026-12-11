@@ -85,13 +85,17 @@ export class IdentityCoreOperations {
   }
 
   async personalMemberships(token: string, org: string, context: Context = {}) {
-    const page = await this.personalMembershipsPage(token, org, { limit: 100, offset: 0 }, context)
+    // F5 (#780): restore the pre-existing active-only contract of this
+    // wrapper (it previously listed status:"active" only). Revoked rows
+    // remain queryable ONLY through the paged endpoint's explicit
+    // ?status=revoked filter.
+    const page = await this.personalMembershipsPage(token, org, { limit: 100, offset: 0, status: "active" }, context)
     if (!page) throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
     // Backward-compatible full list for internal callers: follow cursors.
     const all: any[] = [...page.memberships]
     let offset = page.memberships.length
     while (page.has_more && offset < 10000) {
-      const next = await this.personalMembershipsPage(token, org, { limit: 100, offset }, context)
+      const next = await this.personalMembershipsPage(token, org, { limit: 100, offset, status: "active" }, context)
       if (!next || !next.memberships.length) break
       all.push(...next.memberships)
       offset += next.memberships.length
@@ -129,7 +133,14 @@ export class IdentityCoreOperations {
     const limit = Math.max(1, Math.min(100, Math.trunc(opts.limit || 50)))
     const offset = Math.max(0, Math.trunc(opts.offset || 0))
     const q = typeof opts.q === "string" ? opts.q.trim() : ""
-    const where: string[] = [`m.organization_id = ?`]
+    // F5 (#780): soft-deleted persons/memberships never leak PII into the
+    // directory; disabled persons are excluded together with their phone.
+    const where: string[] = [
+      `m.organization_id = ?`,
+      `m.deleted_at is null`,
+      `p.deleted_at is null`,
+      `p.disabled_at is null`,
+    ]
     const params: unknown[] = [org]
     if (opts.status) { where.push(`m.status = ?`); params.push(opts.status) }
     if (opts.role) { where.push(`m.role = ?`); params.push(opts.role) }

@@ -67,7 +67,17 @@ export function buildWorkflowPolicyAAdapter(
       }
     } else if (role === "member" || role === "admin") {
       if (!organizationActionAllowed(role, action, false, false)) {
-        throw new Error("VEHICLE_ACCESS_DENIED")
+        // F3 (#780): non-baseline actions (vehicle.delete) may still be
+        // granted to this membership via KM-02/KM-03 group/personal rows.
+        // Consult the fresh live effective-permission decision — never a
+        // cached or role-label grant — and fail closed on any doubt.
+        let granted = false
+        try {
+          granted = await accessService.personalEffectivePermission(membership.id, action)
+        } catch {
+          granted = false
+        }
+        if (!granted) throw new Error("VEHICLE_ACCESS_DENIED")
       }
     } else {
       throw new Error("VEHICLE_ACCESS_DENIED")

@@ -23,12 +23,44 @@ describe("B05 active membership listing service boundary (mock-only)", () => {
     expect(authorize).toHaveBeenCalledWith("synthetic", "daorg_test")
   })
 
-  it("paginates beyond the default 100-row boundary via page offsets", async () => {
+  it("paginates beyond the default 100-row boundary via page offsets (F6 #780)", async () => {
     const authorize = jest.spyOn(IdentitySessions.prototype, "organizations").mockResolvedValue({ person_id: "daprs_p", organizations: [{ id: "daorg_test", role: "owner" }] } as any)
-    const page1 = await service.personalMembershipsPage("synthetic", "daorg_test", { limit: 100, offset: 0 }, context)
+    // Stateful mock over the NEW SQL path: page size 2 over 3 rows proves
+    // offset pagination actually walks >1 page (the pre-F6 test only saw
+    // an empty page). The SQL is asserted to carry deleted/disabled guards.
+    const allRows = [0, 1, 2].map(i => ({
+      id: `daomem_${i}`, person_id: `daprs_${i}`, role: "member", status: "active",
+      protected_owner: false, display_name: `Üye ${i}`, mobile_phone: null,
+      invitation_email: null, contact_display_name: null, contact_business_email: null,
+      contact_business_phone: null, contact_status: null,
+    }))
+    const seenSql: string[] = []
+    const pagingContext = { transactionManager: { execute: jest.fn(async (sql: string, params: any[] = []) => {
+      seenSql.push(sql)
+      // isCurrentProtectedOwner proof query runs BEFORE the directory SQL;
+      // it checks "m.protected_owner=true and m.status='active'" (see identity-session.ts).
+      if (sql.includes("protected_owner=true")) return [{ id: "damem_valid" }]
+      if (sql.includes("count(*)::int as total")) return [{ total: allRows.length }]
+      if (sql.includes("from da_organization_membership m")) {
+        const limit = params[params.length - 2] as number
+        const offset = params[params.length - 1] as number
+        return allRows.slice(offset, offset + limit)
+      }
+      return []
+    }), flush: jest.fn(async () => undefined) } } as unknown as Context
+    const page1 = await service.personalMembershipsPage("synthetic", "daorg_test", { limit: 2, offset: 0 }, pagingContext)
+    const page2 = await service.personalMembershipsPage("synthetic", "daorg_test", { limit: 2, offset: 2 }, pagingContext)
     expect(authorize).toHaveBeenCalledWith("synthetic", "daorg_test")
-    expect(page1).toMatchObject({ total: 0, limit: 100, offset: 0, has_more: false })
-    expect(page1?.memberships).toEqual([])
+    expect(page1).toMatchObject({ total: 3, limit: 2, offset: 0, has_more: true })
+    expect(page1?.memberships).toHaveLength(2)
+    expect(page2).toMatchObject({ total: 3, limit: 2, offset: 2, has_more: false })
+    expect(page2?.memberships).toHaveLength(1)
+    // F5 guards are present in every directory query.
+    expect(seenSql.join("\n")).toContain("m.deleted_at is null")
+    expect(seenSql.join("\n")).toContain("p.disabled_at is null")
+    // Wrapper contract: active-only, walks both pages.
+    const all = await service.personalMemberships("synthetic", "daorg_test", pagingContext)
+    expect(all).toHaveLength(3)
   })
 
   it("ignores obsolete deployment narrowing for protected Owner lists, but not legacy Admin",async()=>{
@@ -53,8 +85,16 @@ describe("B05 active membership listing service boundary (mock-only)", () => {
 
   it.each([null, { person_id: "p", organizations: [{ id: "daorg_test", role: "member" }] }])("does not disclose the list after a denied identity/scope/role decision", async decision => {
     jest.spyOn(IdentitySessions.prototype, "organizations").mockResolvedValue(decision as any)
-    await expect(service.personalMembershipsPage("synthetic", "daorg_test", { limit: 50, offset: 0 }, context)).resolves.toBeNull()
-    await expect(service.personalMemberships("synthetic", "daorg_test", context)).rejects.toThrow("Access denied")
+    const exec = jest.fn(async (sql: string) => {
+      if (sql.includes("count(*)::int as total")) return [{ total: 0 }]
+      if (sql.includes("m.protected_owner=true")) return [{ id: "damem_valid" }]
+      return []
+    })
+    const deniedContext = { transactionManager: { execute: exec } } as unknown as Context
+    await expect(service.personalMembershipsPage("synthetic", "daorg_test", { limit: 50, offset: 0 }, deniedContext)).resolves.toBeNull()
+    await expect(service.personalMemberships("synthetic", "daorg_test", deniedContext)).rejects.toThrow("Access denied")
+    // F6 (#780): no directory rows were ever queried or disclosed.
+    expect(exec.mock.calls.some(([sql]: any[]) => String(sql).toLowerCase().includes("from da_organization_membership"))).toBe(false)
   })
 })
 
