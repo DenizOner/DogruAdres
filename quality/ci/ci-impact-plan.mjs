@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
+import { mintVerifiedProof, isApiVerifiedProof } from "./verified-proof.mjs";
 
 export const REPOSITORY = "DenizOner/DogruAdres";
 export const MAX_CHANGED_FILES = 2999;
@@ -193,12 +194,9 @@ function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
 
 // Verify each candidate proof against a real completed successful Actions run:
 // run id, attempt, status/conclusion, head SHA (= proof merge tree), workflow
-// name and repository must all match read-only GitHub API truth.
-const VERIFIED_PROOF = Symbol("ci-impact-plan:api-verified-proof");
-export function mintVerifiedProofForTest(proof) {
-  Object.defineProperty(proof, VERIFIED_PROOF, { value: true, enumerable: false });
-  return proof;
-}
+// name and repository must all match read-only GitHub API truth. Verified
+// proofs are minted through the internal boundary (verified-proof.mjs); this
+// production module does not export the minter.
 export async function verifyProofsViaApi(proofs, { token, request = fetch } = {}) {
   if (!Array.isArray(proofs) || typeof token !== "string" || !token) return [];
   const verified = [];
@@ -215,7 +213,7 @@ export async function verifyProofsViaApi(proofs, { token, request = fetch } = {}
           run.status !== "completed" || run.conclusion !== "success" ||
           run.head_sha !== p.mergeTreeId || run.name !== "Identity Organization Foundation" ||
           run.repository?.full_name !== REPOSITORY) continue;
-      verified.push(mintVerifiedProofForTest({ ...p }));
+      verified.push(mintVerifiedProof({ ...p }));
     } catch { continue; }
   }
   return verified;
@@ -276,10 +274,10 @@ export function classifyImpact(input = {}) {
   // can reuse. verifyProofsViaApi mints it as a non-enumerable Symbol-keyed
   // property that caller-supplied JSON (parsed from files/env/API payloads)
   // cannot reproduce; pure classifyImpact called with raw previousProofs
-  // therefore never emits REUSED. Internal test helpers in this package use
-  // mintVerifiedProofForTest(), which is not exported to production callers.
+  // therefore never emits REUSED. Tests mint through the test-only helper
+  // (ci-impact-plan.test-helpers.mjs); production callers have no minter.
   const proofs = (Array.isArray(input.previousProofs) ? input.previousProofs : [])
-    .filter(p => p && p[VERIFIED_PROOF] === true);
+    .filter(p => isApiVerifiedProof(p));
   const jobs = {};
   for (const rc of REQUIRED_CHECKS) {
     if (!rc.controllable) { jobs[rc.key] = { context: rc.context, decision: "RUN", reason: "default_codeql_not_job_skippable" }; continue; }
