@@ -127,9 +127,16 @@ runs:
         # password from seed.ts); the password is a public test-fixture
         # constant, never printed. Token stays inside RUNNER_TEMP (0600).
         DEMO_PASSWORD="DemoSellerTestPassword2026!"
-        LOGIN_RESPONSE="$(curl -fsS -X POST "${BASE_URL}/auth/seller/emailpass" -H 'Content-Type: application/json' -d "{\"email\":\"seller@mercur.dev\",\"password\":\"${DEMO_PASSWORD}\"}")"
-        TOKEN="$(printf '%s' "${LOGIN_RESPONSE}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);process.stdout.write(j.token||'')})")"
-        test -n "${TOKEN}"
+        LOGIN_CODE="$(curl -sS -o "$RUNNER_TEMP/login-response.json" -w '%{http_code}' -X POST "${BASE_URL}/auth/seller/emailpass" -H 'Content-Type: application/json' -d "{\"email\":\"seller@mercur.dev\",\"password\":\"${DEMO_PASSWORD}\"}")"
+        echo "login HTTP status: ${LOGIN_CODE}"
+        node -e "const j=JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/login-response.json','utf8')); console.log('login response keys:', Object.keys(j).join(','))"
+        TOKEN="$(node -e "const j=JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/login-response.json','utf8'));process.stdout.write(j.token||'')")"
+        if [ -z "${TOKEN}" ]; then
+          echo "FAIL: no token in login response (status ${LOGIN_CODE}); response body:"
+          head -c 400 "$RUNNER_TEMP/login-response.json"; echo
+          tail -n 40 "$RUNNER_TEMP/medusa-server.log" || true
+          exit 1
+        fi
         umask 077
         printf '%s' "${TOKEN}" > "$RUNNER_TEMP/realapp-seller-token.txt"
         # Authenticated-zation proof: protected vendor endpoint must answer
