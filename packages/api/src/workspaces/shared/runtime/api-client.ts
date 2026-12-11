@@ -24,7 +24,16 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
     const notifPrefWrite=path==='notification-preferences'&&options.method==='POST';
     const vehicleWrite=(path.startsWith('/organization/vehicles/contacts')||path.startsWith('/organization/vehicles/orders'))&&(options.method==='POST'||options.method==='DELETE');
     const quoteWrite=path.startsWith('/organization/quotes')&&['POST','PATCH','DELETE'].includes(options.method);
-    const write=notifPrefWrite||transferWrite||groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||vehicleWrite||quoteWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
+    // #761/GAP-FND-614-1: every non-GET mutation is a write. MFA lifecycle
+    // paths (enroll/verify/challenge/recovery/disable/manage) and invitation
+    // accept must fence malformed 200 bodies as uncertain, never blind-retry.
+    const mfaWrite=['POST','PATCH','PUT','DELETE'].includes(options.method||'')
+      &&(path.startsWith('/personal/mfa')||path.startsWith('personal/mfa')
+        ||path.startsWith('/personal/challenge')||path.startsWith('personal/challenge')
+        ||path.startsWith('/personal/session')||path.startsWith('personal/session'));
+    const invitationWrite=['POST','PATCH','PUT','DELETE'].includes(options.method||'')
+      &&(path.includes('invitation')||path.includes('davet'));
+    const write=notifPrefWrite||transferWrite||groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||vehicleWrite||quoteWrite||mfaWrite||invitationWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
     let data;
     if(r.status===204&&!write){
       data={};

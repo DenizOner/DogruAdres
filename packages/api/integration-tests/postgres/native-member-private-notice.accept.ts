@@ -215,6 +215,14 @@ export async function verifyB22CoownerNativeMemberReadback(input:{
       "(()=>{const b=document.getElementById('product-draft-refresh');"+
       "if(!b)return false;const r=b.getBoundingClientRect();"+
       "return r.width>0&&r.height>0})()")
+    // #761/GAP-FND-686-02: after demotion the restored Member must NOT see
+    // Owner-only controls. The closing panel and pause form must be hidden
+    // or inert in the reloaded document; a stale Owner document fails here.
+    await reviewer.wait("(()=>{const c=document.getElementById('store-owner-closing-panel');"+
+      "const p=document.getElementById('store-owner-pause-form');"+
+      "const closingHidden=!c||c.hidden||c.offsetParent===null;"+
+      "const pauseHidden=!p||p.hidden||p.offsetParent===null;"+
+      "return closingHidden&&pauseHidden})()")
   }
   process.stdout.write("PASS B22 Chrome/HTTPS/PG16: second Person native SellerMember linked through Owner UI; member GET403, test-only protected Owner GET200 own queued receipt and 2/2 coverage, foreign Org403, reversible role removal GET403 and no mailbox delivery/finalizer\n")
 }
