@@ -85,6 +85,8 @@ runs:
         COOKIE_SECRET: supersecret
         MERCUR_DISABLE_TELEMETRY: "true"
         DOGRUADRES_IDENTITY_ENABLED: "true"
+        DOGRUADRES_PUBLIC_ORIGIN: "http://127.0.0.1:9000"
+        DOGRUADRES_PRIVATE_API: "http://127.0.0.1:9001"
         REALAPP_SEED_PASSWORD: "RealAppCIUser2026!"
       run: bunx medusa exec ./src/scripts/realapp-seed.ts
 
