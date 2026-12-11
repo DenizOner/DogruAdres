@@ -29,12 +29,17 @@ export const options = {
   scenarios: {
     main: { executor: "constant-vus", vus: 3, duration: "20s" },
   },
-  // INTERIM thresholds for the measurement run that establishes the valid
-  // baseline; tightened to measured-derived values in the same PR before
-  // merge (see workflow header). The negative segment must violate p(95)<1.
+  // Measured-derived thresholds. Valid baseline run 48865651271 at
+  // 04deaeba (3 VU x 20s, all scenarios executed every iteration):
+  // http_req_duration med=18.73ms p(90)=31.34ms p(95)=41.18ms max=100.25ms,
+  // http_req_failed rate=0 (0/659), checks 1034/1034, iterations=94.
+  // p(95)<250 allows ~6x the measured p95 and >2x the measured max for CI
+  // runner variance while still catching order-of-magnitude regressions;
+  // any systematic scenario failure aborts the run before thresholds.
+  // The negative segment must violate p(95)<1.
   thresholds: NEGATIVE
     ? { http_req_duration: ["p(95)<1"] }
-    : { http_req_failed: ["rate<0.05"], http_req_duration: ["p(95)<3000"], checks: ["rate>0.9"] },
+    : { http_req_failed: ["rate<0.05"], http_req_duration: ["p(95)<250"], checks: ["rate>0.9"] },
 }
 
 function authHeaders(extra = {}) {
