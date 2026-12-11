@@ -79,8 +79,8 @@ test('catalog envelopes written by the service match the index schema', () => {
   }
 });
 
-test('exactly eight workflows exist and MFA12 workflow is task-scoped', () => {
+test('nine workflows exist and MFA12 workflow is task-scoped', () => {
   const wfDir = new URL('../../.github/workflows/', import.meta.url);
   const files = readdirSync(wfDir).filter(f => f.endsWith('.yml'));
-  assert.equal(files.length, 8, `workflow count drift: ${files.join(',')}`);
+  assert.equal(files.length, 9, `workflow count drift: ${files.join(',')}`);
 });
