@@ -1,5 +1,6 @@
 import { IdentityAccessDenied, IdentitySessions, isCurrentProtectedOwner, type SecuritySql } from "../../../sessions/identity-session"
-import { organizationActionAllowed } from "../../../authorization/role-action-policy"
+import { organizationActionAllowed, effectiveOrganizationActionAllowed } from "../../../authorization/role-action-policy"
+import { verifiedGroupActionGrant, verifiedPersonalOverride } from "../../../authorization/permission-groups"
 
 /**
  * Store-to-Organization origin read. New applications are connected during
@@ -130,6 +131,17 @@ export async function authorizedProductEditScope(
     await isCurrentProtectedOwner(db,member.person_id,organizationId)
   const grant=role==="owner"?false:
     await verifiedStoreProductEditGrant(db,member.person_id,organizationId,sellerId)
-  if(!organizationActionAllowed(role,"products.edit",owner,grant))return null
+  // #778 Slice 2: audited group grants + personal overrides compose for
+  // ordinary members; Store-origin and seller-scope checks above still apply.
+  if(role!=="owner"){
+    const [personalDecision,groupGrant]=await Promise.all([
+      verifiedPersonalOverride(db,member.person_id,organizationId,"products.edit"),
+      verifiedGroupActionGrant(db,member.person_id,organizationId,"products.edit"),
+    ])
+    if(!effectiveOrganizationActionAllowed({
+      role,action:"products.edit",protectedOwner:false,
+      personalDecision,groupAllowed:groupGrant,auditedMemberGrant:grant,
+    }))return null
+  }else if(!organizationActionAllowed(role,"products.edit",owner,grant))return null
   return {person_id:member.person_id,organization_id:organizationId,seller_id:sellerId}
 }

@@ -1,6 +1,7 @@
 import { z } from "@medusajs/framework/zod"
 import { IdentityAccessDenied, IdentitySessions, isCurrentProtectedOwner, type SecuritySql } from "../../../sessions/identity-session"
-import { organizationActionAllowed } from "../../../authorization/role-action-policy"
+import { organizationActionAllowed, effectiveOrganizationActionAllowed } from "../../../authorization/role-action-policy"
+import { verifiedGroupActionGrant, verifiedPersonalOverride } from "../../../authorization/permission-groups"
 
 // Only unfinished Organization-private input. No native Seller, no Store
 // entitlement and no irreversible native application reservation.
@@ -80,7 +81,16 @@ export async function authorizedStoreDraftActor(db:SecuritySql,token:string,org:
   await db.execute(`select pg_advisory_xact_lock(
     hashtext('b22-store-draft-grant'),hashtext(?))`,[org+":"+person.person_id])
   const granted=await verifiedStoreDraftGrant(db,person.person_id,org,membership.membership_id)
-  if(!organizationActionAllowed("member","store.application.draft.manage",false,granted))
+  // #778 Slice 2: audited group grants + personal overrides compose here too;
+  // the live-membership lock and grant advisory lock above are unchanged.
+  const [personalDecision,groupGrant]=await Promise.all([
+    verifiedPersonalOverride(db,person.person_id,org,"store.application.draft.manage"),
+    verifiedGroupActionGrant(db,person.person_id,org,"store.application.draft.manage"),
+  ])
+  if(!effectiveOrganizationActionAllowed({
+    role:"member",action:"store.application.draft.manage",protectedOwner:false,
+    personalDecision,groupAllowed:groupGrant,auditedMemberGrant:granted,
+  }))
     return null
   return {...person,role_context:"member" as const}
 }
