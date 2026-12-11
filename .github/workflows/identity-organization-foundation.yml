@@ -777,6 +777,16 @@ jobs:
       # Task-owned step on the ready-PR path only: the driver requires a real
       # pull_request event, the exact head branch and PR number from the
       # workflow env (never hard-coded). Draft/dispatch never run it.
+      - name: Chrome task CA support for MFA 12-state acceptance
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        run: |
+          if ! command -v certutil >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y libnss3-tools
+          fi
+          command -v openssl
+          command -v certutil
+          command -v google-chrome
       - name: MFA 12-state real acceptance — Chrome/HTTPS/PG16 (#687)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
         working-directory: packages/api
