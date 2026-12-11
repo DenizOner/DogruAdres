@@ -309,7 +309,7 @@ jobs:
                 .head == $head and .base == $base and
                 (.evidenceVersion | test("^[a-f0-9]{64}$")) and
                 (.ci.checks | type == "array") and (.ci.runs | length > 0) and
-                ($draft != "true" or (.failures | index("PR-READY-04") != null))'
+                ($draft != "true" or ((.failures | index("PR-READY-04") != null) and (.failures | index("PR-GAP-01") != null)))'
               echo 'Live gh metadata read verified; this is not final review or learning acceptance.'
               exit 0
             fi

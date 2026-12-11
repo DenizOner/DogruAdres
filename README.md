@@ -8,7 +8,7 @@ DoğruAdres, açık kaynak Mercur 2.4.1 ve MedusaJS 2.22.3 üzerinde geliştiril
 - [#216](https://github.com/DenizOner/DogruAdres/issues/216): güncel görev/koordinasyon ve tek bağımsız inceleme kuyruğu
 - [#208](https://github.com/DenizOner/DogruAdres/issues/208): ayrı, gerçek kaynağa dayalı bağımsız inceleme ve PR merge koşulları
 - [#229](https://github.com/DenizOner/DogruAdres/issues/229): korunan veri, çalışma ortamı ve geri yükleme engelleri
-- [#211](https://github.com/DenizOner/DogruAdres/issues/211): yalnız ücretsiz araç ve hizmetler
+- #211: yalnız ücretsiz araç ve hizmetler
 - [#147](https://github.com/DenizOner/DogruAdres/issues/147) ve [#252](https://github.com/DenizOner/DogruAdres/issues/252): M0/B22 gerçek kullanıcı kabulü
 - [#254](https://github.com/DenizOner/DogruAdres/issues/254): checkout/ödeme PARK; ödeme etkinleştirmesi yok
 
