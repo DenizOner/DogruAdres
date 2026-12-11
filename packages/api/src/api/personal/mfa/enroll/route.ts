@@ -31,6 +31,27 @@ function setupCookie(req:MedusaRequest):string {
     .filter(s=>s.startsWith("da_mfa_setup="))
   return matches.length===1?matches[0].slice("da_mfa_setup=".length):""
 }
+
+// #761/#614-5: enroll-purpose status re-read. An enrollment-only session can
+// now ask the server for its own factor state (enabled/pending/not_enrolled)
+// without any factor id, secret or Person identifier ever leaving the server.
+// This replaces blind retry after timeout/unknown outcomes.
+export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
+  res.setHeader("Cache-Control","no-store")
+  res.setHeader("Referrer-Policy","no-referrer")
+  if(!enrollmentEnabled())return res.status(503).json({message:"MFA enrollment unavailable"})
+  const token=sessionToken(req),service=access(req)
+  let current
+  try{current=await service.personalEnrollmentSession(token)}
+  catch{return res.status(503).json({message:"Service unavailable"})}
+  if(!current)return res.status(403).json({message:"Access denied"})
+  const auth:IAuthModuleService=req.scope.resolve("auth")
+  let summary
+  try{summary=await readNativeMfaSummary(auth,current.auth_identity_id)}
+  catch{return res.status(503).json({message:"Native MFA factor state unavailable"})}
+  return res.json({state:summary.state})
+}
+
 export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
   res.setHeader("Cache-Control","no-store")
   res.setHeader("Referrer-Policy","no-referrer")
