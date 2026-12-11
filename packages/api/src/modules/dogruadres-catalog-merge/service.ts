@@ -1,7 +1,7 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 import { randomBytes } from "node:crypto"
-import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
+import { retryDelaySeconds, type OutboxClaim, type DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
 import {
   CanonicalProductMapping,
   CatalogMergeAuditEvent,
@@ -401,10 +401,10 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
     const manager = this.auditDeliveryManager_(context)
     const rows = await manager.execute(
       `UPDATE "da_catalog_merge_audit_outbox"
-       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + interval '30 seconds', "last_error_code" = ?, "updated_at" = now()
+       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + (? * interval '1 second'), "last_error_code" = ?, "updated_at" = now()
        WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
        RETURNING "id"`,
-      [code, claim.id, claim.leaseToken]
+      [retryDelaySeconds(claim.attempt), code, claim.id, claim.leaseToken]
     )
     return Boolean(rows?.length)
   }

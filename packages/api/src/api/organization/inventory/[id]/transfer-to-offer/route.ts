@@ -216,7 +216,8 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       quantity,
       sellerId,
       offerId,
-      reserved.actor
+      reserved.actor,
+      adapter
     )
     return res.status(503).json({
       message: "Teklif stoğu güncellenemediği için iç stok geri yüklendi",
@@ -224,7 +225,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   try {
-    await invService.completeOfferTransfer(orgId, reserved.ledger.id)
+    await invService.completeOfferTransfer(orgId, reserved.ledger.id, reserved.actor)
   } catch {
     // Medusa offer inventory was already incremented; never blindly restore internal stock.
     // Attempt to revert the offer increment first; only compensate internal stock if revert succeeds.
@@ -243,7 +244,8 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         quantity,
         sellerId,
         offerId,
-        reserved.actor
+        reserved.actor,
+        adapter
       )
       return res.status(503).json({
         message: "Aktarım tamamlanamadığı için teklif ve iç stok geri alındı",

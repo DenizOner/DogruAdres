@@ -51,18 +51,19 @@ async function resolveDisplayNames(
   orgParam: string
 ): Promise<Map<string, string>> {
   const map = new Map<string, string>()
-  try {
-    const pg = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
-    if (pg && typeof pg.raw === "function") {
-      const res = await pg.raw(
-        "SELECT m.person_id, p.display_name FROM da_organization_membership m JOIN da_person p ON p.id = m.person_id WHERE m.organization_id = ? AND m.deleted_at IS NULL",
-        [orgParam]
-      )
-      for (const row of res?.rows ?? []) {
-        if (row?.person_id && row?.display_name) map.set(String(row.person_id), String(row.display_name))
-      }
+  const pg = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
+  if (pg && typeof pg.raw === "function") {
+    // #761/GAP-FND-INT-06: only CURRENT active memberships contribute display
+    // names (revoked members excluded); failures surface as 503 instead of
+    // silently degrading attribution.
+    const res = await pg.raw(
+      "SELECT m.person_id, p.display_name FROM da_organization_membership m JOIN da_person p ON p.id = m.person_id WHERE m.organization_id = ? AND m.deleted_at IS NULL AND m.revoked_at IS NULL AND m.status = 'active'",
+      [orgParam]
+    )
+    for (const row of res?.rows ?? []) {
+      if (row?.person_id && row?.display_name) map.set(String(row.person_id), String(row.display_name))
     }
-  } catch {}
+  }
   return map
 }
 
