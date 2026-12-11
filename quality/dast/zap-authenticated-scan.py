@@ -21,7 +21,8 @@ import sys
 import time
 
 BASE = os.environ["REALAPP_BASE_URL"]
-PASSWORD = os.environ.get("REALAPP_DEMO_PASSWORD", "DemoSellerTestPassword2026!")
+PASSWORD = os.environ.get("REALAPP_SEED_PASSWORD", "RealAppCIUser2026!")
+EMAIL = "realapp-owner@example.invalid"
 ZAP_API = "http://127.0.0.1:8090"
 API_KEY = os.environ.get("ZAP_API_KEY", "realapp-ci-local")
 
@@ -44,20 +45,18 @@ ctx = "realapp-auth"
 zap.contexts.new_context(ctx)
 params = json.dumps(
     {
-        "loginURL": f"{BASE}/auth/seller/emailpass",
-        "loginPostData": json.dumps(
-            {"email": "seller@mercur.dev", "password": PASSWORD}
-        ),
+        "loginURL": f"{BASE}/personal/session",
+        "loginPostData": json.dumps({"email": EMAIL, "password": PASSWORD}),
         "authHeaderName": "Authorization",
     }
 )
 zap.contexts.set_authentication_method(ctx, "httpAuthentication", params)
 zap.contexts.set_logged_in_user_id(ctx, "")
-user_id = zap.users.new_user(ctx, "demo-seller")
+user_id = zap.users.new_user(ctx, "realapp-owner")
 zap.users.set_authentication_credentials(
     ctx,
     user_id,
-    json.dumps({"user": "seller@mercur.dev", "pass": PASSWORD}),
+    json.dumps({"user": EMAIL, "pass": PASSWORD}),
 )
 zap.users.set_user_enabled(ctx, user_id, "true")
 zap.forceduser.set_forced_user(ctx, user_id)
@@ -72,7 +71,7 @@ import urllib.request  # noqa: E402
 proxy_handler = urllib.request.ProxyHandler({"http": ZAP_API, "https": ZAP_API})
 opener = urllib.request.build_opener(proxy_handler)
 try:
-    req = urllib.request.Request(f"{BASE}/vendor/products")
+    req = urllib.request.Request(f"{BASE}/personal/session")
     with opener.open(req, timeout=30) as resp:
         code = resp.status
 except urllib.error.HTTPError as e:
@@ -82,7 +81,7 @@ if code != 200:
     print("FAIL: authenticated context did not produce an authenticated 200 response")
     sys.exit(1)
 
-targets = ["/vendor/products", "/vendor/orders", "/vendor/inventory-items"]
+targets = ["/organization", "/organization/vehicles", "/organization/quotes", "/organization/inventory", "/personal/session"]
 for path in targets:
     zap.spider.scan(f"{BASE}{path}", contextname=ctx, userid=user_id)
 for _ in range(60):
