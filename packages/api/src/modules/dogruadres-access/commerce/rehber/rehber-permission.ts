@@ -70,7 +70,7 @@ export async function authorizedRehberOrganizationDecision(
   action: OrganizationAction
 ): Promise<{ person_id: string; organization_id: string; actor_type: string; actor_id: string; role: string } | null> {
   if (!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId)) throw new IdentityAccessDenied()
-  if (!isRehberPermission(action) && action !== "contacts.manage" && action !== "contacts.read") throw new IdentityAccessDenied()
+  if (!(isRehberPermission(action) || action === "contacts.manage")) throw new IdentityAccessDenied()
   const membership = await new IdentitySessions(db).organizations(token, organizationId, false)
   if (!membership || membership.organizations.length !== 1 ||
      membership.organizations[0].id !== organizationId) return null
@@ -82,10 +82,7 @@ export async function authorizedRehberOrganizationDecision(
     action === "contacts.manage" ? "contacts.update" : (action as RehberPermission)
   const grant = role === "owner" ? false :
     await verifiedRehberGrant(db, membership.person_id, organizationId, grantAction)
-  const audited = (action === "contacts.read" || action === "contacts.manage")
-    ? grant
-    : grant
-  if (!organizationActionAllowed(role, action, owner, audited)) return null
+  if (!organizationActionAllowed(role, action, owner, grant)) return null
   return {
     person_id: membership.person_id,
     organization_id: organizationId,
