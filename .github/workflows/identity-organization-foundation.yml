@@ -943,7 +943,8 @@ jobs:
           DOGRUADRES_CLAMD_SOCKET: ${{ env.DOGRUADRES_CLAMD_SOCKET }}
         run: |
           set -euo pipefail
-          # shellcheck disable=SC2016 -- single-quoted bun script intentionally contains a template-literal $ that must not expand in shell
+          # Single-quoted bun script intentionally contains a template-literal $ that must not expand in shell.
+          # shellcheck disable=SC2016
           bun -e '
             import { verifyTaxCertificateWithClamd, TaxCertificateScannerUnavailable } from "./packages/api/src/modules/dogruadres-access/organizations/documents/tax-certificate-scanner.ts";
             import { makeSafeTaxCertificatePreview } from "./packages/api/src/modules/dogruadres-access/organizations/documents/tax-certificate-safe-preview.ts";
