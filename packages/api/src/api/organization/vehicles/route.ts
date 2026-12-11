@@ -5,6 +5,7 @@ import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
 import type { VehicleAuthorizationAdapter } from "../../../modules/dogruadres-vehicle/service"
 import { VehicleInputError } from "../../../modules/dogruadres-vehicle/validation"
+import { organizationActionAllowed, type OrganizationAction } from "../../../modules/dogruadres-access/authorization/role-action-policy"
 
 export const AUTHENTICATE = false
 
@@ -31,7 +32,7 @@ function buildPolicyAAdapter(
   token: string,
   orgParam: string
 ): VehicleAuthorizationAdapter {
-  return async (_operation, orgId) => {
+  return async (operation, orgId) => {
     // Post-lock L-point: fresh READ COMMITTED Foundation SELECT (ADR-0007).
     let orgDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
     try {
@@ -47,7 +48,27 @@ function buildPolicyAAdapter(
     const actorType = orgDecision.actor_type ?? ""
     const actorId = orgDecision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("VEHICLE_ACCESS_DENIED")
-    if (!["owner", "admin", "member"].includes(activeOrg.role)) throw new Error("VEHICLE_ACCESS_DENIED")
+    // KM-04 (DA-KM-04/#780): the central catalog is the decision. The role
+    // label alone never grants vehicle.delete (legacy admin included); a
+    // non-Owner needs an effective group/personal permission for it, which
+    // is evaluated by the membership service boundary — here the adapter
+    // fails closed for every non-baseline action it cannot prove.
+    const action = (`vehicle.${operation}`) as OrganizationAction
+    const protectedOwner = activeOrg.role === "owner" && (activeOrg as any).protected_owner === true
+    if (activeOrg.role === "owner") {
+      if (!protectedOwner) throw new Error("VEHICLE_ACCESS_DENIED")
+      if (!organizationActionAllowed("owner", action, true, false)) throw new Error("VEHICLE_ACCESS_DENIED")
+    } else if (activeOrg.role === "member" || activeOrg.role === "admin") {
+      // Baseline actions (read/create/update) are member entitlements.
+      // vehicle.delete is non-delegable by role: only a protected Owner
+      // (handled above) or an explicit KM-03 group/personal grant may do
+      // it — the auditedMemberGrant flag is false here, so it denies.
+      if (!organizationActionAllowed(activeOrg.role, action, false, false)) {
+        throw new Error("VEHICLE_ACCESS_DENIED")
+      }
+    } else {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
     return {
       organizationId: activeOrg.id,
       personId: orgDecision.person_id,

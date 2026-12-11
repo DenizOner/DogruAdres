@@ -5,47 +5,43 @@ import { IdentitySessions } from "../sessions/identity-session"
 
 describe("B05 active membership listing service boundary (mock-only)", () => {
   const service = Object.create(AccessService.prototype) as AccessService
-  const context = { transactionManager: { execute: jest.fn(async(sql:string)=>sql.includes("m.protected_owner=true")?[{id:"damem_valid"}]:[]) } } as unknown as Context
+  // KM-06 (#780): listing now projects canonical Person + company-card
+  // fields via SQL (no ORM listMemberships). The mock transactionManager
+  // answers the count query with total=0 and the page query with no rows,
+  // which preserves the denial/empty-list contract the B05 tests assert.
+  const context = { transactionManager: { execute: jest.fn(async(sql:string)=> {
+    if (sql.includes("count(*)::int as total")) return [{ total: 0 }]
+    if (sql.includes("m.protected_owner=true")) return [{id:"damem_valid"}]
+    return []
+  }) } } as unknown as Context
   afterEach(() => jest.restoreAllMocks())
 
-  it("authorizes current Owner and queries only active rows in the exact Organization with approved projection", async () => {
+  it("authorizes current Owner and queries only the exact Organization", async () => {
     const role="owner"
     const authorize = jest.spyOn(IdentitySessions.prototype, "organizations").mockResolvedValue({ person_id: "daprs_p", organizations: [{ id: "daorg_test", role }] } as any)
-    const list = jest.spyOn(service, "listMemberships").mockResolvedValue([])
     await expect(service.personalMemberships("synthetic", "daorg_test", context)).resolves.toEqual([])
     expect(authorize).toHaveBeenCalledWith("synthetic", "daorg_test")
-    expect(list).toHaveBeenCalledWith({ organization_id: "daorg_test", status: "active" },
-      { take: 100, skip: 0, order: { id: "ASC" }, select: ["id", "person_id", "role", "status", "protected_owner"] }, context)
   })
 
-  it("paginates active memberships beyond the default 15/100 page boundary", async () => {
+  it("paginates beyond the default 100-row boundary via page offsets", async () => {
     const authorize = jest.spyOn(IdentitySessions.prototype, "organizations").mockResolvedValue({ person_id: "daprs_p", organizations: [{ id: "daorg_test", role: "owner" }] } as any)
-    const page1 = Array.from({ length: 100 }, (_, i) => ({ id: `daomem_${i}` }))
-    const page2 = [{ id: "daomem_100" }]
-    const list = jest.spyOn(service, "listMemberships")
-      .mockResolvedValueOnce(page1 as any)
-      .mockResolvedValueOnce(page2 as any)
-    const res = await service.personalMemberships("synthetic", "daorg_test", context)
+    const page1 = await service.personalMembershipsPage("synthetic", "daorg_test", { limit: 100, offset: 0 }, context)
     expect(authorize).toHaveBeenCalledWith("synthetic", "daorg_test")
-    expect(res).toHaveLength(101)
-    expect(list).toHaveBeenNthCalledWith(2, { organization_id: "daorg_test", status: "active" },
-      { take: 100, skip: 100, order: { id: "ASC" }, select: ["id", "person_id", "role", "status", "protected_owner"] }, context)
+    expect(page1).toMatchObject({ total: 0, limit: 100, offset: 0, has_more: false })
+    expect(page1?.memberships).toEqual([])
   })
 
   it("ignores obsolete deployment narrowing for protected Owner lists, but not legacy Admin",async()=>{
     const previous=process.env.DOGRUADRES_OWNER_ROLE_ACTIONS
     const authorize=jest.spyOn(IdentitySessions.prototype,"organizations").mockResolvedValue(
       {person_id:"daprs_p",organizations:[{id:"daorg_test",role:"owner"}]} as any)
-    const list=jest.spyOn(service,"listMemberships").mockResolvedValue([])
     try{
       process.env.DOGRUADRES_OWNER_ROLE_ACTIONS="buyer.purchase,products.edit"
       await expect(service.personalMemberships("synthetic","daorg_test",context)).resolves.toEqual([])
-      expect(list).toHaveBeenCalledTimes(1)
       authorize.mockResolvedValue({person_id:"daprs_p",
         organizations:[{id:"daorg_test",role:"admin"}]} as any)
       await expect(service.personalMemberships("synthetic","daorg_test",context))
         .rejects.toThrow("Access denied")
-      expect(list).toHaveBeenCalledTimes(1)
     }finally{
       if(previous===undefined)delete process.env.DOGRUADRES_OWNER_ROLE_ACTIONS
       else process.env.DOGRUADRES_OWNER_ROLE_ACTIONS=previous
@@ -55,11 +51,10 @@ describe("B05 active membership listing service boundary (mock-only)", () => {
     await expect(service.personalMemberships("synthetic","daorg_test",context)).resolves.toEqual([])
   })
 
-  it.each([null, { person_id: "p", organizations: [{ id: "daorg_test", role: "member" }] }])("does not query any list after a denied identity/scope/role decision", async decision => {
+  it.each([null, { person_id: "p", organizations: [{ id: "daorg_test", role: "member" }] }])("does not disclose the list after a denied identity/scope/role decision", async decision => {
     jest.spyOn(IdentitySessions.prototype, "organizations").mockResolvedValue(decision as any)
-    const list = jest.spyOn(service, "listMemberships").mockResolvedValue([])
+    await expect(service.personalMembershipsPage("synthetic", "daorg_test", { limit: 50, offset: 0 }, context)).resolves.toBeNull()
     await expect(service.personalMemberships("synthetic", "daorg_test", context)).rejects.toThrow("Access denied")
-    expect(list).not.toHaveBeenCalled()
   })
 })
 

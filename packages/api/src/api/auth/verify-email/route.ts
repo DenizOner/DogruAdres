@@ -14,7 +14,31 @@ const tokenBodySchema = z.object({
   token: z.string().min(1).max(512),
 }).strict()
 
-const DEFAULT_TTL_MS = 15 * 60 * 1000 // 15 minutes default TTL in Medusa TokenVerificationProvider
+const DEFAULT_TTL_MS = 15 * 60 * 1000
+
+/** KM-13 (#780): derive expiry from the provider record itself, never a
+ * hardcoded assumption. Medusa's TokenVerificationProvider stores the
+ * absolute expiry in provider_metadata (expires_at / ttl_ms variants
+ * across versions); when the provider record carries neither, the status
+ * is honestly "unknown" instead of a fabricated expired/pending guess —
+ * the POST confirm stays the single authoritative semantic result. */
+function providerExpiryMs(row: any): number | null {
+  const meta = row?.provider_metadata ?? {}
+  const candidates = [meta.expires_at, meta.expiry, meta.expiresAt, row?.expires_at]
+  for (const c of candidates) {
+    if (typeof c === "string" && c) {
+      const t = new Date(c).getTime()
+      if (Number.isFinite(t)) return t
+    }
+    if (typeof c === "number" && Number.isFinite(c)) return c
+  }
+  const ttl = meta.ttl_ms ?? meta.ttlMs ?? row?.ttl_ms
+  if (typeof ttl === "number" && Number.isFinite(ttl) && row?.requested_at) {
+    const t = new Date(row.requested_at).getTime() + ttl
+    return Number.isFinite(t) ? t : null
+  }
+  return null
+}
 
 /**
  * GET /auth/verify-email?token=<token>
@@ -71,31 +95,30 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     }
 
     const verification = rows[0]
-    const requestedAtMs = new Date(verification.requested_at).getTime()
-    const expiresAt = new Date(requestedAtMs + DEFAULT_TTL_MS)
 
+    // KM-13 (#780): never report success-shaped `ok:true` for consumed or
+    // expired links — naive clients must not render a false success. The
+    // only success shape is ok:true + status "confirmed" from POST.
     if (verification.verified_at) {
       return res.status(200).json({
-        ok: true,
+        ok: false,
         status: "consumed",
-
         message: "Verification link has already been used",
       })
     }
 
-    if (Date.now() > expiresAt.getTime()) {
-      return res.status(200).json({
-        ok: true,
+    const expiresAtMs = providerExpiryMs(verification)
+    if (expiresAtMs !== null && Date.now() > expiresAtMs) {
+      return res.status(410).json({
+        ok: false,
         status: "expired",
-
         message: "Verification link has expired",
       })
     }
 
     return res.status(200).json({
       ok: true,
-      status: "pending",
-
+      status: expiresAtMs === null ? "pending_unconfirmed_expiry" : "pending",
     })
   } catch (err) {
     // G-01 (OWASP #376): 503 for unhandled internal errors — not a client fault
