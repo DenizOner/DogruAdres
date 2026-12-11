@@ -158,10 +158,6 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   }
   const subresource = req.query.subresource
   if (subresource === "relationships" || subresource === "channels") {
-    const filter = (col: string, includeHistory: unknown) =>
-      includeHistory === "true"
-        ? { organization_id: activeOrg.id, contact_id: contactId }
-        : { organization_id: activeOrg.id, contact_id: contactId, deleted_at: null }
     if (subresource === "relationships") {
       const relationships = await rehberService.listContactRelationships(
         activeOrg.id,
@@ -228,9 +224,6 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   const { organization_id: orgId, action, ...payload } = parsed.data
-  const token = sessionToken(req)
-  const svc = access(req)
-  const rehberService = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
 
   try {
     const contact =
