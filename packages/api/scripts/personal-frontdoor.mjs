@@ -17,7 +17,7 @@ export function allowedPublicRequest(method,path){
     '/personal/profile':['GET','POST'],
     '/personal/notification-preferences':['GET','POST'],
     '/personal/organization-applications':['GET','POST'],
-    '/personal/mfa':['GET','POST'], '/personal/mfa/enroll':['POST'], '/personal/mfa/manage':['POST'],
+    '/personal/mfa':['GET','POST'], '/personal/mfa/enroll':['GET','POST'], '/personal/mfa/manage':['POST'],
     '/personal/contexts':['GET'],
     '/personal/links':['GET','POST'],
     '/personal/launcher':['GET','POST'],
