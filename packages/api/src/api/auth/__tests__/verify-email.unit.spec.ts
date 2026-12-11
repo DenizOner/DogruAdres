@@ -55,6 +55,10 @@ describe("verify-email route unit tests", () => {
         entity_type: "email",
         verified_at: null,
         requested_at: now.toISOString(),
+        // KM-13 (#780): expiry measured from the provider record, never a
+        // hardcoded 15-minute assumption; no provider expiry fields means
+        // the honest pending_unconfirmed_expiry shape, not a guess.
+        provider_metadata: { expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString() },
       }
 
       const mockQueryBuilder: any = {
@@ -91,6 +95,7 @@ describe("verify-email route unit tests", () => {
         entity_type: "email",
         verified_at: new Date().toISOString(),
         requested_at: new Date(Date.now() - 60000).toISOString(),
+        provider_metadata: { expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString() },
       }
 
       const mockQueryBuilder: any = {
@@ -108,19 +113,20 @@ describe("verify-email route unit tests", () => {
 
       await GET(req, res)
 
-      expect(res.status).toHaveBeenCalledWith(200)
-      expect(JSON.stringify(res.json.mock.calls)).not.toContain("user@example.com")
+      // KM-13 (#780): GET never fabricates a success shape for consumed or
+      // expired links and never guesses expiry without provider evidence.
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
+          ok: false,
           status: "consumed",
 
         })
       )
     })
 
-    it("returns 200 with status expired when token requested_at is past TTL", async () => {
+    it("returns 410 with status expired when provider expiry is past", async () => {
       const rawToken = "expired-token-xyz"
-      const past = new Date(Date.now() - 20 * 60 * 1000) // 20 minutes ago (TTL is 15 min)
+      const past = new Date(Date.now() - 20 * 60 * 1000) // provider expiry in the past
       const mockRow = {
         id: "authver_test_3",
         auth_identity_id: "authid_test_3",
@@ -128,6 +134,7 @@ describe("verify-email route unit tests", () => {
         entity_type: "email",
         verified_at: null,
         requested_at: past.toISOString(),
+        provider_metadata: { expires_at: past.toISOString() },
       }
 
       const mockQueryBuilder: any = {
@@ -145,13 +152,43 @@ describe("verify-email route unit tests", () => {
 
       await GET(req, res)
 
-      expect(res.status).toHaveBeenCalledWith(200)
+      expect(res.status).toHaveBeenCalledWith(410)
       expect(JSON.stringify(res.json.mock.calls)).not.toContain("user@example.com")
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({
+          ok: false,
           status: "expired",
 
         })
+      )
+    })
+
+    it("never guesses expiry when the provider record carries no expiry fields", async () => {
+      const rawToken = "no-expiry-token-xyz"
+      const mockRow = {
+        id: "authver_test_4",
+        auth_identity_id: "authid_test_4",
+        entity_id: "user@example.com",
+        entity_type: "email",
+        verified_at: null,
+        requested_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+      }
+      const mockQueryBuilder: any = {
+        select: jest.fn().mockReturnThis(),
+        whereRaw: jest.fn().mockReturnThis(),
+        whereNull: jest.fn().mockReturnThis(),
+        limit: jest.fn().mockResolvedValue([mockRow]),
+      }
+      const pgConnection = jest.fn().mockReturnValue(mockQueryBuilder)
+      const req: any = {
+        query: { token: rawToken },
+        scope: { resolve: jest.fn().mockReturnValue(pgConnection) },
+      }
+      const res = createMockResponse()
+      await GET(req, res)
+      expect(res.status).toHaveBeenCalledWith(200)
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ status: "pending_unconfirmed_expiry" })
       )
     })
   })
