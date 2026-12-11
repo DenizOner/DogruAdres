@@ -114,14 +114,15 @@ export const scriptInvitations: string = `  async function links(){
         el('invitation-result').textContent='Davet sonucu belirsiz. Sayfayı yenilemeden tekrar göndermeyin; durumunuz kontrol edilecek.';
         status('Davet sonucu belirsiz; kart korundu. Yeniden yükleyerek durumu kontrol edin.');
         btn.disabled=true;
-        try{await load();}catch{}
+        try{await load();}catch(loadErr){status('Davet sonucu belirsiz; durum okunamadı: '+loadErr.message)}
         return;
       }
+      btn.disabled=false;
       el('invitation-card').hidden=true;
       el('invitation-mismatch-banner').hidden=false;
       el('invitation-mismatch-text').textContent='Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.';
       status('Bu bağlantıyla mevcut oturumda devam edilemiyor.');
-    }finally{if(!err?.uncertain)btn.disabled=false}
+    }
   };
 `;
 
