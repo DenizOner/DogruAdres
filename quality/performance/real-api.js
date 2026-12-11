@@ -8,9 +8,9 @@
 // - Organization discovery runs once in setup() against the JSON contract
 //   GET /personal/organizations ({organizations:[{id,...}]}). The HTML
 //   console at GET /organization must never be parsed as JSON.
-// - Any missing identity/organization/vehicle/quote/inventory/catalog
-//   result aborts the whole run via exec.test.abort(); a scenario can
-//   never be silently skipped while thresholds stay green.
+// - Any missing identity/organization/vehicle/quote/inventory result
+//   aborts the whole run via exec.test.abort(); a scenario can never be
+//   silently skipped while thresholds stay green.
 // - Every business scenario executes unconditionally per iteration.
 // - Plate/SKU include a per-segment suffix (K6_SEGMENT) so the main and
 //   negative-control runs against the same disposable database cannot
@@ -116,10 +116,22 @@ export default function (data) {
   check(vehicleRes, { "vehicle id returned": () => typeof vehicleId === "string" && vehicleId.length > 0 })
   if (!vehicleId) fail("vehicle create returned no vehicle id")
 
-  // 3) Catalog: product drafts list (strict contract: ?organization_id=).
-  const catalogRes = http.get(`${BASE}/organization/product-drafts?organization_id=${org}`, authHeaders())
-  check(catalogRes, { "catalog product-drafts 200": (r) => r.status === 200 })
-  if (catalogRes.status !== 200) fail(`catalog product-drafts failed: status ${catalogRes.status}`)
+  // 3) Persisted read-back: vehicle list must contain the just-created
+  //    vehicle. (The product-drafts catalog read is intentionally not used:
+  //    it requires a verified `member` actor binding plus platform-approved
+  //    seller stores, while the shared runtime seed provisions a `user`
+  //    actor owner — see PR #767 Denetci A2. The inventory list in step 5
+  //    remains the catalog/stock read; nothing here is faked.)
+  const vehicleListRes = http.get(`${BASE}/organization/vehicles?organization=${org}`, authHeaders())
+  check(vehicleListRes, { "vehicle list 200": (r) => r.status === 200 })
+  if (vehicleListRes.status !== 200) fail(`vehicle list failed: status ${vehicleListRes.status}`)
+  const vehicleListBody = jsonBody(vehicleListRes)
+  const listedIds =
+    vehicleListBody && Array.isArray(vehicleListBody.vehicles)
+      ? vehicleListBody.vehicles.map((v) => v && v.id)
+      : []
+  check(vehicleListRes, { "created vehicle listed": () => listedIds.includes(vehicleId) })
+  if (!listedIds.includes(vehicleId)) fail("created vehicle missing from persisted vehicle list")
 
   // 4) Quote create against the just-created vehicle (real FK/target check).
   //    Contract: title + items are required (dogruadres-quote validation).

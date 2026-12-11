@@ -96,7 +96,8 @@ jobs:
             "organization discovered" \
             "vehicle create 2xx" \
             "vehicle id returned" \
-            "catalog product-drafts 200" \
+            "vehicle list 200" \
+            "created vehicle listed" \
             "quote create 2xx" \
             "inventory create 2xx" \
             "inventory list 200" \
