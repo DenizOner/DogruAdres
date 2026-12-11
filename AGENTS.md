@@ -13,8 +13,6 @@ This repository implements DoğruAdres on the open-source Mercur marketplace sta
 
 **Effective November 2026.** The authoritative execution policy of DoğruAdres is built on a **Local Lead Agent + Specialized Subagents** model operating directly in the project workspace (`d:\DogruAdres`). Direct local execution on the repository workspace is the primary development standard. This structure supersedes legacy multi-chat-window simulation models and manual copy-paste handoffs with native local agentic orchestration, isolated subagents, and direct verification.
 
-### Interim transition rule — The fixed five-person and ten-person named developer-agent rosters and permanent named specialist-agent assignments are cancelled as current architecture by explicit Product Owner instruction (2026-12-09). Historical names in records do not create active task assignments. Except where they directly conflict with this cancellation or later Product Owner decisions, existing generic operating instructions in this file remain applicable during the transition. Existing direct local execution, accountable execution, independent Denetçi review, CI, security, merge, source-custody, zero-cost and force-push safeguards remain in force. This paragraph does not create a new task-record schema, task-assignment mechanism, write permission, merge permission, deployment permission or deletion permission. Existing writers, branches, worktrees and unfinished work are not automatically transferred or released. The proposed dynamic target architecture remains pending explicit Product Owner approval and is not yet effective.
-
 ### Roles and Architecture
 
 - **Product Owner (Ürün Sahibi):** Exclusively approves business goals, product scope, priorities, cost policies (#211 zero-cost policy), architecture decision records (ADR), payment boundaries ([#254 checkout/payment PARK](https://github.com/DenizOner/DogruAdres/issues/254)), destructive operations, repository protection settings, and production deployments. The Lead Agent communicates with the Product Owner using plain Turkish #ELI5 summaries. Once technical gates and independent reviews are satisfied, no redundant per-PR merge approval is required.
@@ -366,7 +364,7 @@ Use [.agents/skills/github-issue-management/SKILL.md](.agents/skills/github-issu
 
 ## Canonical security, Mercur integration and upgrade guardrails
 
-The following is the **current agent-executable policy** for security, framework integration and upgrades. For historical background, see canonical decision issues [#144](https://github.com/DenizOner/DogruAdres/issues/144), [#143](https://github.com/DenizOner/DogruAdres/issues/143), and [#145](https://github.com/DenizOner/DogruAdres/issues/145).
+The following is the **current agent-executable policy** for security, framework integration and upgrades. Canonical decision issues [#144](https://github.com/DenizOner/DogruAdres/issues/144), [#143](https://github.com/DenizOner/DogruAdres/issues/143), and [#145](https://github.com/DenizOner/DogruAdres/issues/145) record the approved upgrade guardrails.
 
 ### Mandatory security and Organization access rules
 
@@ -514,7 +512,7 @@ Proposed requirements and archived research do not become binding automatically.
 
 DoğruAdres is the product and development target. Mercur, Medusa, Redis and PostgreSQL are dependencies. Explicitly approved DoğruAdres requirements take priority; proposals remain proposals. Surface a framework constraint instead of silently changing product behavior.
 
-- Never modify Mercur or Medusa upstream source, including installed dependency source. Use official APIs, modules and supported extension points. Historical escalation options are not standing permission to patch or fork dependencies.
+- Never modify Mercur or Medusa upstream source, including installed dependency source. Use official APIs, modules and supported extension points. No escalation option grants standing permission to patch or fork dependencies.
 - Investigate dependency defects only in proportion to their material impact on DoğruAdres. Search existing upstream GitHub issues before proposing new dependency work. If unreported, open a sanitized issue only within the task's authorization and available permissions; never publish secrets or project-private evidence.
 - Continue independent authorized product work. Stop only the affected unsafe operation when necessary, report evidence and a recommended resolution, and never expand implementation scope without Product Owner approval.
 - Use risk-based, proportionate verification. Reuse valid evidence and distinguish a dependency checkpoint from functional, security, financial and deployment acceptance.
@@ -546,7 +544,7 @@ These permanent rules apply to Foundation, Vehicle, Audit Index and future modul
 5. Stop the affected behavior if it cannot be verified; do not add layers over an unproven assumption.
 6. Immediately investigate confirmed defects and repair them through an explicitly bounded change; report additional scope rather than hiding or indefinitely deferring a defect.
 7. Reuse verified evidence with its version, target and limitations; never generalize it beyond what was tested.
-8. Eliminate redundant temporary paths after the replacement works and cleanup is independently reviewed; preserve historical evidence until then.
+8. Eliminate redundant temporary paths after the replacement works and cleanup is independently reviewed.
 9. Verify source, framework runtime, persistence, concurrency and security boundaries independently.
 10. Before crossing a major architecture or security gate, obtain the **applicable explicit Product Owner authorization** and **genuinely independent #208 Denetçi Subagent source/security review**, plus separately authorized real-runtime/browser acceptance when required. An implementing agent is not its own independent acceptor; implementation/publication is not self-acceptance.
 
