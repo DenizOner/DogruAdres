@@ -812,6 +812,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       )
       process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_NEGATIVES_OK\n`)
       // Build DB state proof
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_DBSTATE_START\n`)
       const policyRow = await db.query(
         "select platform_mode from da_mfa_policy where id='current'"
       )
@@ -834,6 +835,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         strongSessionScopeVerified: strongSessionScopeMeasured,
         auditOutboxAtomicityVerified: auditOutboxAtomicityMeasured,
       }
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_DBSTATE_OK\n`)
       const observed = {
         provenance: { ...provenanceBase },
         // #761/GAP-FND-687-01: serverState/effective MEASURED from the live
@@ -987,7 +989,7 @@ async function parent(){
           cli:/command not found|unknown command|invalid argument/i.test(captured),
         }
         const markers=String(child.stdout??"").split("\n").filter(
-          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+|POLICY_OK|BINDING_OK|ATOMICITY_OK|SCOPE_OK|NEGATIVES_OK))$/.test(line))
+          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+|POLICY_OK|BINDING_OK|ATOMICITY_OK|SCOPE_OK|NEGATIVES_OK|DBSTATE_START|DBSTATE_OK))$/.test(line))
         // Safe micro-diagnostic (#761): first PG error code / node error name
         // only — never raw messages, URLs or credentials.
         const pgCode=(captured.match(/\bcode:\s*'?([0-9A-Z]{5})'?/)||captured.match(/\(([0-9A-Z]{5})\)/))?.[1]??"none"
