@@ -7,6 +7,33 @@ description: Preserve the original user-assigned task scope and conduct an indep
 
 Root [AGENTS.md](../../../AGENTS.md) controls policy. This skill owns the task-level procedure; it does not replace [independent-pr-review](../independent-pr-review/SKILL.md), existing PR readiness, real-runtime/browser acceptance, learning or permission gates. Reuse the existing Denetçi Subagent in a distinct read-only context, not a new permanent agent or runner.
 
+## 0. Per-PR final GAP (mandatory before every merge)
+
+Before any PR merge, after the normal independent source review (`REVIEW-PROVENANCE-v1`) findings are adjudicated and required CI has settled, a genuinely separate read-only execution performs the final GAP audit on the exact HEAD/base and emits `TASK-GAP-AUDIT-v1` in the canonical PR/Issue record (no separate manifest/archive system). It independently re-derives the original user scope and acceptance criteria, traces changed files plus affected unchanged producers/consumers and callers/callees, backend/frontend/API/data/authorization/error-negative paths, what tests actually prove, prior reviewer finding closure, new debt/security risk and planned-but-unimplemented work. Reading only the diff is insufficient. The auditor is strictly read-only and never acts as a test runner.
+
+Exact first-line field format (one field per line, verdict values `GAP PASS | GAP FINDINGS | GAP BLOCKED`):
+
+```
+TASK-GAP-AUDIT-v1
+target: DenizOner/DogruAdres PR #<number>
+HEAD_SHA: <full SHA>
+base_SHA: <full SHA>
+writers: <actual authoring execution identity or UNVERIFIED>
+reviewer: <actual separate execution identity>
+transport: <access path>
+inspected: <complete coverage incl. unchanged dependencies>
+coverage: <requirement-by-requirement GAP coverage>
+evidence: <verified tests/CI/evidence>
+findings: none | <real gaps only>
+required_proof: VERIFIED | INCOMPLETE
+independence: VERIFIED | UNVERIFIED
+read_only: true
+resolves: none | <comma-separated adverse report versions this PASS reconciles>
+verdict: GAP PASS | GAP FINDINGS | GAP BLOCKED
+```
+
+`review-gate.mjs check` requires a valid `GAP PASS` (`PR-GAP-01`); `GAP FINDINGS`/`GAP BLOCKED`, stale HEAD/base, unresolved writers/reviewer, non-verified independence or non-read-only reports block merge. Real defects are fixed by the Lead, affected tests rerun, and GAP repeated on the new exact HEAD. Category B optional recommendations alone never block GAP PASS. Any source/test/feedback/base change after the report invalidates it. For multi-PR parent outcomes the integrated parent GAP (§1–5) additionally covers the combined result and does not gratuitously block safe individual PR merges.
+
 ## 1. Preserve the parent scope from intake
 
 - Assign a stable parent task identity to the actual user-requested outcome, not a slice/PR. Reuse the canonical task Issue where available; otherwise use the existing private task record. Separate independently assigned user tasks; internal decomposition never shrinks their original scope.
@@ -16,7 +43,7 @@ Root [AGENTS.md](../../../AGENTS.md) controls policy. This skill owns the task-l
 
 ## 2. Trigger at the correct boundary
 
-Run the full independent GAP audit when the Lead believes the entire user-assigned task is delivered, before any COMPLETE claim, final success report or canonical task closure. Intermediate PRs, slice checkpoints, context handoffs and progress reports do not trigger a full GAP audit. For high-risk irreversible design boundaries a justified bounded early check is allowed; it is not final acceptance. Preserve all per-PR gates and cross-PR integration planning. A small single-PR task may combine both independent protocols in one separate reviewer execution, producing both distinct verdicts; if merge/integration or scope changes invalidate evidence, reconcile before claiming task completion. Never require parent-task PASS to merge an intermediate PR. A parent task is not a slice: use non-closing references (`Refs #<parent>`) in PR bodies, commit messages and squash titles/messages, including the final slice. Audit actual closing keywords and linked closing Issues before merge; only genuinely completed slice Issues may auto-close. After final integration and all applicable gates, close the parent manually only with the current successful task-completion receipt. If a parent closed automatically too early, reopen it with a concise status explanation; do not reopen a correctly completed slice or override an owner's explicit closure decision.
+Run the full independent GAP audit when the Lead believes the entire user-assigned task is delivered, before any COMPLETE claim, final success report or canonical task closure. Intermediate PRs, slice checkpoints, context handoffs and progress reports do not trigger a full parent GAP audit; every PR instead receives the bounded per-PR final GAP of §0 before its merge. For high-risk irreversible design boundaries a justified bounded early check is allowed; it is not final acceptance. Preserve all per-PR gates and cross-PR integration planning. A small single-PR task may combine both independent protocols in one separate reviewer execution, producing both distinct verdicts; if merge/integration or scope changes invalidate evidence, reconcile before claiming task completion. Never require parent-task PASS to merge an intermediate PR. A parent task is not a slice: use non-closing references (`Refs #<parent>`) in PR bodies, commit messages and squash titles/messages, including the final slice. Audit actual closing keywords and linked closing Issues before merge; only genuinely completed slice Issues may auto-close. After final integration and all applicable gates, close the parent manually only with the current successful task-completion receipt. If a parent closed automatically too early, reopen it with a concise status explanation; do not reopen a correctly completed slice or override an owner's explicit closure decision.
 
 Freeze the actual authorized integrated source: live branch ref, full HEAD and tree, baseline where relevant, all contributing PRs/commits and applicable execution evidence. Multiple separately green PRs are not joint acceptance. For a task requiring delivered functionality, verify the actual integrated result and applicable user journeys; for an explicitly requested analysis or draft-publication task, audit that bounded deliverable without claiming product, merge or deployment acceptance. Bind non-code outputs to their actual artifact hashes; do not force a new commit/PR for research. Missing joint execution or a genuine authorization/environment blocker means BLOCKED for the affected completion claim, not fabricated PASS. Progress and truthful incomplete/BLOCKED final responses remain permitted.
 
