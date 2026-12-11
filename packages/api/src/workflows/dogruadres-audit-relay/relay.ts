@@ -1,5 +1,5 @@
 import type { OutboxClaim, DeliveryErrorCode } from "../../modules/dogruadres-audit-index/delivery-policy"
-import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, projectQuoteAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
+import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, projectQuoteAuditEvent, projectCatalogMergeAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
 
 // Narrow module ports intentionally have NO Context/EntityManager parameter.
 export interface FoundationAuditRelaySource {
@@ -61,6 +61,18 @@ export interface QuoteAuditRelaySource {
 export interface QuoteAuditRelayIndex {
   inspectQuoteAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
   indexQuoteAuditEvent(event: unknown): Promise<unknown>
+}
+
+export interface CatalogMergeAuditRelaySource {
+  claimCatalogMergeAuditOutbox(): Promise<OutboxClaim | null>
+  readClaimedCatalogMergeAudit(claim: OutboxClaim): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }>
+  acknowledgeCatalogMergeAudit(claim: OutboxClaim): Promise<boolean>
+  deferCatalogMergeAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+  quarantineCatalogMergeAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+}
+export interface CatalogMergeAuditRelayIndex {
+  inspectCatalogMergeAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
+  indexCatalogMergeAuditEvent(event: unknown): Promise<unknown>
 }
 
 type GenericAuditRelaySource = {
@@ -209,5 +221,22 @@ export async function relayOneQuoteAudit(source: QuoteAuditRelaySource, index: Q
       indexFoundationAuditEvent: (event) => index.indexQuoteAuditEvent(event),
     },
     projectQuoteAuditEvent
+  )
+}
+
+export async function relayOneCatalogMergeAudit(source: CatalogMergeAuditRelaySource, index: CatalogMergeAuditRelayIndex): Promise<RelayOutcome> {
+  return relayOneAudit(
+    {
+      claim: () => source.claimCatalogMergeAuditOutbox(),
+      readClaimed: (c) => source.readClaimedCatalogMergeAudit(c),
+      acknowledge: (c) => source.acknowledgeCatalogMergeAudit(c),
+      defer: (c, code) => source.deferCatalogMergeAudit(c, code),
+      quarantine: (c, code) => source.quarantineCatalogMergeAudit(c, code),
+    },
+    {
+      inspectFoundationAuditEvent: (event) => index.inspectCatalogMergeAuditEvent(event),
+      indexFoundationAuditEvent: (event) => index.indexCatalogMergeAuditEvent(event),
+    },
+    projectCatalogMergeAuditEvent
   )
 }

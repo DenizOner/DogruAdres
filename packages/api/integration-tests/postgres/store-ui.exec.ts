@@ -7001,6 +7001,59 @@ export default async function({container}:any){
       await reviewer.wait("document.visibilityState==='visible'")
       await reviewer.click("#product-draft-refresh")
       await reviewer.wait("!document.getElementById('product-draft-panel').hidden && document.getElementById('product-draft-guidance').hidden && !document.getElementById('product-draft-form').hidden && !document.querySelector('#product-draft-form button').disabled && [...document.querySelector('#product-draft-form select[name=seller_id]').options].some(o=>o.value==="+JSON.stringify(ownerStoreId)+")")
+      // #761/GAP-FND-686-01: exact Store-set equality across DB, API and DOM.
+      // The Member DOM/API set is NOT the raw approved-association set: it
+      // is the candidate set intersected with the restored Member's verified
+      // products.edit grant (verifiedStoreProductEditGrant SQL). Derive that
+      // intersection independently here; DOM may only show granted Stores.
+      const allowedStoreRows = await q(`select o.seller_id
+         from da_organization_seller_ownership o
+         join da_organization current_owner
+           on current_owner.id=o.organization_id
+           and current_owner.status='active' and current_owner.deleted_at is null
+         join da_audit_event e
+           on e.id=o.verification_audit_event_id
+           and e.deleted_at is null
+           and e.organization_id=o.organization_id and e.target_id=o.seller_id
+           and e.module='dogruadres-access'
+           and ((e.action='organization.store_application_created'
+             and e.resource='store-application'
+             and exists (select 1 from da_store_application a
+               where a.id=(e.new_values->>'application_id')
+                 and a.organization_id=o.organization_id and a.seller_id=o.seller_id
+                 and a.status='created' and a.person_id=e.actor_person_id))
+            or (e.action='organization.store_association_approved'
+             and e.resource='store-association'))
+         join da_store_product_permission g
+           on g.person_id=$2 and g.organization_id=o.organization_id
+           and g.seller_id=o.seller_id and g.permission='products.edit'
+           and g.revoked_at is null
+           and (g.expires_at is null or g.expires_at>statement_timestamp())
+         join da_audit_event ge
+           on ge.id=g.source_audit_event_id and ge.deleted_at is null
+           and ge.actor_person_id=g.issued_by_person_id
+           and ge.organization_id=g.organization_id and ge.target_id=g.seller_id
+           and ge.module='dogruadres-access'
+           and ge.action='organization.store_product_permission_granted'
+           and ge.resource='store-product-permission'
+           and ge.new_values->>'grant_id'=g.id
+           and ge.new_values->>'person_id'=g.person_id
+           and ge.new_values->>'permission'=g.permission
+         where o.organization_id=$1 and o.revoked_at is null
+           and exists (select 1 from da_audit_outbox x
+             where x.source_audit_event_id=e.id
+               and x.source_module='dogruadres-access' and x.deleted_at is null)
+           and exists (select 1 from da_audit_outbox gx
+             where gx.source_audit_event_id=ge.id
+               and gx.source_module='dogruadres-access' and gx.deleted_at is null)
+         order by o.seller_id`, [organizations[0].id, B.person])
+      const allowedStoreIds = allowedStoreRows.map((r: any) => r.seller_id)
+      const domStoreIds = await reviewer.eval(
+        "[...document.querySelectorAll('#product-draft-form select[name=seller_id] option')].map(o=>o.value)")
+      assert.deepEqual([...domStoreIds].sort(), [...allowedStoreIds].sort(),
+        "DOM Store set must exactly equal the DB-derived allowed Store set")
+      assert.ok(allowedStoreIds.includes(ownerStoreId),
+        "DB-derived allowed set must contain the approved Owner Store")
       process.stdout.write("PASS B22 Chrome: denied native Member/Store UI stays visible without product submit; verified association enables product form\n")
       // B06Chrome.ready() waits for the Owner-only membership panel.
       // This actor is an ordinary Member; verify the actual product scope instead.
@@ -7011,8 +7064,8 @@ export default async function({container}:any){
         return {status:r.status,stores:(body.stores||[]).map(x=>x.id)}
       })()`)
       assert.equal(memberScope.status,200,"Real Member must reach private draft API with approved grant")
-      assert.ok(memberScope.stores.includes(ownerStoreId),
-        "Actual Member must see only their Organization's approved Store")
+      assert.deepEqual([...memberScope.stores].sort(), [...allowedStoreIds].sort(),
+        "API Store set must exactly equal the DB-derived allowed Store set (extra or foreign Store fails)")
       // Task-owned disposable PG16 only. ID is generated hex, not user input.
       await q("create function b22_native_product_pause_v1() returns trigger language plpgsql as $b22$ begin if NEW.id='"+raceProductId+"' then perform pg_advisory_xact_lock(hashtext('b22-native-draft-pause'),hashtext('"+raceProductId+"')); end if; return NEW; end $b22$")
       raceFn=true

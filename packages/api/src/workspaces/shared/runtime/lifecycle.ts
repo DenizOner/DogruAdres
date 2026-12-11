@@ -79,6 +79,9 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     if(typeof clearPersonMobile==='function')clearPersonMobile();if(typeof clearNotificationPreferences==='function')clearNotificationPreferences();if(typeof clearOrganizationDrafts==='function')clearOrganizationDrafts();setHidden('workspace',true);setHidden('session-lock',true);setHidden('invitation-section',true);setHidden('mfa-enrollment',true);setHidden('challenge',true);setHidden('audit-timeline-section',true);if(typeof clearMemberships==='function')clearMemberships();if(typeof clearOrganizationStores==='function')clearOrganizationStores();if(typeof clearStoreApprovals==='function')clearStoreApprovals();if(typeof clearPlatformClosings==='function')clearPlatformClosings();if(typeof clearPlatformClosingReviews==='function')clearPlatformClosingReviews();if(typeof clearStoreRenameReviews==='function')clearStoreRenameReviews();if(typeof clearPendingInvitations==='function')clearPendingInvitations();if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();
     for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings','invite-result','invitation-result','mfa-info','smtp-status','smtp-test-result','mfa-enroll-secret','audit-timeline-entries','audit-timeline-status']){const n=el(id);if(n)n.replaceChildren();}
     if(el('workspace'))for(const form of el('workspace').querySelectorAll('form'))form.reset();
+    // #761/GAP-FND-614-8: enrollment/challenge forms live outside #workspace;
+    // reset them too so stale codes/secrets never survive a scope change.
+    for(const fid of ['mfa-enrollment','challenge']){const sec=el(fid);if(sec)for(const form of sec.querySelectorAll('form'))form.reset();}
     if(el('mfa-seed'))el('mfa-seed').value='';setHidden('invite-member',true);status('Erişim yeniden doğrulanıyor');
   }
   async function observeAccess(){
@@ -197,7 +200,12 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     const button=form.querySelector('button');button.disabled=true;
     let uncertain=false;
     try{
-      await api('mfa',{method:'POST',body:JSON.stringify(body)});
+      const saved=await api('mfa',{method:'POST',body:JSON.stringify(body)});
+      // #761/GAP-FND-614-10: "saved" requires a shaped server body; a bare
+      // or malformed 200 is not a save confirmation.
+      if(!saved||typeof saved!=='object'||Array.isArray(saved)
+        ||(!saved.personal&&!saved.platform))
+        throw new Error('MFA ayarı yanıtı doğrulanamadı; kayıt kontrolü gerekli.');
       await refreshMfa();if(!mfaState){await load();status('MFA ayarı kaydedildi. Güncel güvenlik politikası için yeniden giriş yapın.')}else status('MFA ayarı kaydedildi. Native faktör ve oturum geçişi ayrıca doğrulanmalıdır.');
     }catch(e){
       status(e.message);await refreshMfa();
@@ -249,6 +257,17 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
         el('mfa-enroll-verify').hidden=true;
         button.disabled=false;
         status('Bekleyen TOTP kurulumu sıfırlandı. Yeni kurulum için parolanızı yeniden doğrulayın.');
+        // #761/GAP-FND-614-3 (workspace half): never keep stale pending
+        // UI state after a confirmed reset — re-read server truth.
+        if(typeof refreshMfa==='function')await refreshMfa();
+        return;
+      }
+      // #761/GAP-FND-614-3 (workspace half): a start/resume body without
+      // setup_required is not ready. Keep the button fenced and require
+      // a server re-read before any verify step is offered.
+      if(data.setup_required!==true){
+        status('Kurulum sonucu doğrulanamadı. Durumu yenileyin; doğrulama istemi sunulmadan kurulumu hazır saymayın.');
+        if(typeof refreshMfa==='function')await refreshMfa();
         return;
       }
       el('mfa-seed').value=data.resumed?'':(data.secret||data.otpauth_url||'');
