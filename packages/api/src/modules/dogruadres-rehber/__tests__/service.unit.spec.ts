@@ -61,16 +61,18 @@ describe("RehberModuleService", () => {
     })
     svc.deleteOrgContactRelationships = jest.fn(async (filter: any) => {
       for (let i = relationships.length - 1; i >= 0; i--) {
-        if (relationships[i].organization_id === filter.organization_id && relationships[i].contact_id === filter.contact_id) {
-          relationships.splice(i, 1)
-        }
+        const matchId = !filter.id || relationships[i].id === filter.id
+        const matchOrg = !filter.organization_id || relationships[i].organization_id === filter.organization_id
+        const matchContact = !filter.contact_id || relationships[i].contact_id === filter.contact_id
+        if (matchId && matchOrg && matchContact) relationships.splice(i, 1)
       }
     })
     svc.deleteOrgContactChannels = jest.fn(async (filter: any) => {
       for (let i = channels.length - 1; i >= 0; i--) {
-        if (channels[i].organization_id === filter.organization_id && channels[i].contact_id === filter.contact_id) {
-          channels.splice(i, 1)
-        }
+        const matchId = !filter.id || channels[i].id === filter.id
+        const matchOrg = !filter.organization_id || channels[i].organization_id === filter.organization_id
+        const matchContact = !filter.contact_id || channels[i].contact_id === filter.contact_id
+        if (matchId && matchOrg && matchContact) channels.splice(i, 1)
       }
     })
     svc.listOrgContactRelationships = jest.fn(async (filter: any) =>
