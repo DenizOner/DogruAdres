@@ -630,6 +630,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       // POST /personal/session
       const loginRes = await httpsCall("/personal/session", "POST",
         {email: creds.emails[0], password: creds.passwords[0]}, {})
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_LOGIN_${loginRes.status}\n`)
       const noStore = (res: {headers:Record<string,string[]>}) =>
         (res.headers["cache-control"] || []).some(v => v === "no-store")
       const loginBody = loginRes.body as any
@@ -666,6 +667,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       const mfaCookies: Record<string,string> = {}
       if (sessionCookie) mfaCookies["da_session"] = sessionCookie
       const mfaGetRes = await httpsCall("/personal/mfa", "GET", null, mfaCookies)
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_MFA_GET_${mfaGetRes.status}\n`)
       const mfaBody = mfaGetRes.body as any
       // #761/GAP-FND-687: observations are MEASURED from the live GET body
       // and DB rows. Expected case values never feed serverState/effective.
@@ -977,8 +979,12 @@ async function parent(){
           cli:/command not found|unknown command|invalid argument/i.test(captured),
         }
         const markers=String(child.stdout??"").split("\n").filter(
-          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK))$/.test(line))
-        process.stderr.write("EMRE370 FAIL: "+label+" "+code+" "+JSON.stringify(categories)+" last_stage="+(markers.at(-1)??"NO_MARKER")+"; secret-bearing output withheld.\n")
+          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+))$/.test(line))
+        // Safe micro-diagnostic (#761): first PG error code / node error name
+        // only — never raw messages, URLs or credentials.
+        const pgCode=(captured.match(/\bcode:\s*'?([0-9A-Z]{5})'?/)||captured.match(/\(([0-9A-Z]{5})\)/))?.[1]??"none"
+        const errName=(captured.match(/\b([A-Z][A-Za-z]*Error)\b/)||[])[1]??"none"
+        process.stderr.write("EMRE370 FAIL: "+label+" "+code+" "+JSON.stringify(categories)+" pgcode="+pgCode+" err="+errName+" last_stage="+(markers.at(-1)??"NO_MARKER")+"; secret-bearing output withheld.\n")
         throw Error("native stage failed")
       }
       const safe=phase==="seed"?"EMRE370_REAL_NATIVE_SEED_OK":"EMRE370_12_CASES_ASSERTED_OK"
