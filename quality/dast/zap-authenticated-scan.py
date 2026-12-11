@@ -50,12 +50,8 @@ else:
     print("FAIL: ZAP daemon not reachable after 180s")
     sys.exit(1)
 
-ctx_name = "realapp-auth"
-try:
-    context_id = api_result("contexts/action/newContext", {"contextName": ctx_name})
-except Exception:
-    contexts = api_result("contexts/view/contexts")
-    context_id = next(c.get("id") for c in contexts if c.get("name") == ctx_name)
+ctx_name = f"realapp-auth-{os.environ.get('GITHUB_RUN_ID', 'x')}"
+context_id = api_result("context/action/newContext", {"contextName": ctx_name})
 print(f"context id: {context_id}")
 
 method_params = json.dumps(
@@ -81,10 +77,10 @@ api_result(
 api_result("users/action/setUserEnabled", {"contextId": context_id, "userId": user_id, "enabled": "true"})
 api_result("forcedUser/action/setForcedUser", {"contextId": context_id, "userId": user_id})
 api_result("forcedUser/action/setForcedUserModeEnabled", {"boolean": "true"})
-api_result("contexts/action/setContextInScope", {"contextName": ctx_name, "booleanInScope": "true"})
+api_result("context/action/setContextInScope", {"contextName": ctx_name, "booleanInScope": "true"})
 escaped = BASE.replace(".", r"\.")
-api_result("contexts/action/includeInContext", {"contextName": ctx_name, "regex": escaped + ".*"})
-api_result("contexts/action/excludeFromContext", {"contextName": ctx_name, "regex": escaped + "/health"})
+api_result("context/action/includeInContext", {"contextName": ctx_name, "regex": escaped + ".*"})
+api_result("context/action/excludeFromContext", {"contextName": ctx_name, "regex": escaped + "/health"})
 
 proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:8090", "https": "http://127.0.0.1:8090"})
 opener = urllib.request.build_opener(proxy)
