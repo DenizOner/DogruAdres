@@ -49,13 +49,16 @@ describe("RehberModuleService", () => {
       outboxes.push(ob)
       return ob
     })
+    const merges: any[] = []
+    let relSeq = 0
+    let chSeq = 0
     svc.createOrgContactRelationships = jest.fn(async (data: any) => {
-      const rel = { id: `dacrel_${relationships.length + 1}`, ...data }
+      const rel = { id: `dacrel_${++relSeq}`, ...data }
       relationships.push(rel)
       return rel
     })
     svc.createOrgContactChannels = jest.fn(async (data: any) => {
-      const ch = { id: `dacch_${channels.length + 1}`, ...data }
+      const ch = { id: `dacch_${++chSeq}`, ...data }
       channels.push(ch)
       return ch
     })
