@@ -30,8 +30,17 @@ KEY = os.environ.get("ZAP_API_KEY", "realapp-ci-local")
 def api(path: str, params: dict | None = None):
     url = f"{API}/{path}/" + (f"?{urllib.parse.urlencode(params)}" if params else "")
     req = urllib.request.Request(url, headers={"X-ZAP-API-Key": KEY})
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        return json.loads(resp.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            body = json.loads(e.read().decode())
+            detail = str(body.get("code", "")) + ": " + str(body.get("message", ""))[:200]
+        except Exception:
+            detail = "(unparsable error body)"
+        raise RuntimeError(f"ZAP API {path} HTTP {e.code} {detail}") from e
 
 
 def api_result(path: str, params: dict | None = None):
