@@ -258,8 +258,8 @@ test("CLI: malformed event publishes full-fallback decisions; missing output fai
     writeFileSync(eventFile, "{invalid", "utf8");
     const env = { ...process.env, GITHUB_ACTIONS: "true", GITHUB_EVENT_NAME: "pull_request",
       GITHUB_REPOSITORY: REPOSITORY, GITHUB_EVENT_PATH: eventFile, GITHUB_OUTPUT: outFile, GITHUB_TOKEN: "" };
-    const cli = new URL("./ci-impact-plan.mjs", import.meta.url).pathname;
-    const cliPath = decodeURIComponent(cli.replace(/^\//, ""));
+    const { fileURLToPath } = await import("node:url");
+    const cliPath = fileURLToPath(new URL("./ci-impact-plan.mjs", import.meta.url));
     const run = spawnSync(process.execPath, [cliPath, "--out=" + planFile], { env, encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     const out = readFileSync(outFile, "utf8");
