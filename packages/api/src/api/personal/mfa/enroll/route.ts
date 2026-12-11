@@ -5,7 +5,7 @@ import { access,csrfEnrollment,enabled,sessionToken,secureCookies } from "../../
 import { mfaRuntimeEnforced } from "../../../../modules/dogruadres-access/sessions/identity-session"
 import { bindServerActor } from "../../../../infrastructure/http/server-actor"
 import { digest } from "../../../../modules/dogruadres-access/sessions/identity-session"
-import { readNativeMfaSummary, findResumablePendingTotpId } from "../../../../modules/dogruadres-access/mfa/native-mfa-summary"
+import { readNativeMfaSummary, findResumablePendingTotpId, NativeMfaStateUnavailable } from "../../../../modules/dogruadres-access/mfa/native-mfa-summary"
 
 // CLOSED by default. Separate rollout review MUST precede enabling both gates.
 // This is an enrollment-only capability, never a Person/Organization grant.
@@ -69,7 +69,11 @@ export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
       // belonging to this exact password-verified AuthIdentity can be reset.
       if(process.env.DOGRUADRES_MFA_PENDING_RESET_ENABLED!=="true")
         return res.status(503).json({message:"Pending MFA reset unavailable"})
-      const pendingId=await findResumablePendingTotpId(auth,current.auth_identity_id)
+      // #761/#614-4: multi-pending ambiguity (concurrent starts) must surface
+      // as a shaped 409, never an unhandled throw dead-end.
+      let pendingId: string | null
+      try{pendingId=await findResumablePendingTotpId(auth,current.auth_identity_id)}
+      catch(e){if(e instanceof NativeMfaStateUnavailable)return res.status(409).json({message:"Multiple or unavailable pending MFA enrollments; refresh state"});throw e}
       if(!pendingId)return res.status(409).json({message:"No pending TOTP enrollment"})
       const verified=await auth.retrieveAuthMfa({
         id:pendingId,auth_identity_id:current.auth_identity_id,
@@ -96,7 +100,10 @@ export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
       // Recovery uses the *existing* pending factor with no metadata/secret
       // disclosed. A user who lost the old authenticator secret must instead
       // use a separately authorized pending-reset workflow.
-      const pendingId=await findResumablePendingTotpId(auth,current.auth_identity_id)
+      // #761/#614-4: same shaped-409 mapping for resume.
+      let pendingId: string | null
+      try{pendingId=await findResumablePendingTotpId(auth,current.auth_identity_id)}
+      catch(e){if(e instanceof NativeMfaStateUnavailable)return res.status(409).json({message:"Multiple or unavailable pending MFA enrollments; refresh state"});throw e}
       if(!pendingId)return res.status(409).json({message:"No pending TOTP enrollment to resume"})
       factorId=pendingId
     }else{
