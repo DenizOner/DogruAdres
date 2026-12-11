@@ -234,20 +234,24 @@ jobs:
             # Bootstrap fallback: trusted base predates the impact planner.
             node .ci_trusted_base/quality/ci/docs-only-classifier.mjs
             docs_only=$(grep '^docs_only=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
-            echo 'plan_mode=full-fallback' >> "$GITHUB_OUTPUT"
-            echo 'plan_schema=CI-IMPACT-PLAN-v1-bootstrap' >> "$GITHUB_OUTPUT"
-            echo 'decision_foundation_static=RUN' >> "$GITHUB_OUTPUT"
-            if [ "$docs_only" = "true" ]; then
-              for k in api_build codeql_js_ts r1_windows mfa_postgres b22_browser; do echo "decision_${k}=NOT_APPLICABLE" >> "$GITHUB_OUTPUT"; done
-            else
-              for k in api_build codeql_js_ts r1_windows mfa_postgres b22_browser; do echo "decision_${k}=FULL_FALLBACK" >> "$GITHUB_OUTPUT"; done
-            fi
+            {
+              echo 'plan_mode=full-fallback'
+              echo 'plan_schema=CI-IMPACT-PLAN-v1-bootstrap'
+              echo 'decision_foundation_static=RUN'
+              if [ "$docs_only" = "true" ]; then
+                for k in api_build codeql_js_ts r1_windows mfa_postgres b22_browser; do echo "decision_${k}=NOT_APPLICABLE"; done
+              else
+                for k in api_build codeql_js_ts r1_windows mfa_postgres b22_browser; do echo "decision_${k}=FULL_FALLBACK"; done
+              fi
+            } >> "$GITHUB_OUTPUT"
           else
-            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
-            echo 'classification=full' >> "$GITHUB_OUTPUT"
-            echo 'plan_mode=full-fallback' >> "$GITHUB_OUTPUT"
-            echo 'plan_schema=CI-IMPACT-PLAN-v1-bootstrap' >> "$GITHUB_OUTPUT"
-            for k in foundation_static api_build codeql_js_ts r1_windows mfa_postgres b22_browser; do echo "decision_${k}=FULL_FALLBACK" >> "$GITHUB_OUTPUT"; done
+            {
+              echo 'docs_only=false'
+              echo 'classification=full'
+              echo 'plan_mode=full-fallback'
+              echo 'plan_schema=CI-IMPACT-PLAN-v1-bootstrap'
+              for k in foundation_static api_build codeql_js_ts r1_windows mfa_postgres b22_browser; do echo "decision_${k}=FULL_FALLBACK"; done
+            } >> "$GITHUB_OUTPUT"
             echo 'Trusted base has no approved classifier; full checks remain mandatory.'
           fi
       - name: Preserve CI impact plan
@@ -310,6 +314,7 @@ jobs:
               exit 0
             fi
             cat "$RUNNER_TEMP/da-review-read.err" >&2
+            echo "Review metadata snapshot attempt $attempt failed; retrying while evidence-change attempts remain." >&2
             grep -Fq 'PR evidence changed during check' "$RUNNER_TEMP/da-review-read.err" || exit 1
           done
           exit 1
@@ -570,8 +575,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
+      - name: Validate API build impact decision is a known enum
+        if: ${{ needs.static.result == 'success' && needs.static.outputs.decision_api_build != 'RUN' && needs.static.outputs.decision_api_build != 'FULL_FALLBACK' && needs.static.outputs.decision_api_build != 'NOT_APPLICABLE' && needs.static.outputs.decision_api_build != 'REUSED' }}
+        run: |
+          echo "FAIL: unknown/empty CI impact decision for api_build ('${{ needs.static.outputs.decision_api_build }}'); refusing to skip or claim the API build" >&2
+          exit 1
       - name: Document-only required status — API compilation deliberately not run
-        if: ${{ needs.static.result == 'success' && needs.static.outputs.decision_api_build != 'RUN' && needs.static.outputs.decision_api_build != 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result == 'success' && (needs.static.outputs.decision_api_build == 'NOT_APPLICABLE' || needs.static.outputs.decision_api_build == 'REUSED') }}
         run: |
           test "${{ needs.static.result }}" = 'success'
           echo 'CI impact plan decision for API build is NOT_APPLICABLE/REUSED (see Foundation static summary): required Foundation static verified the trusted planner classification. API backend compilation was NOT performed in this job; this sentinel retains the existing required context name without claiming an API build or a fresh test execution.' >> "$GITHUB_STEP_SUMMARY"
@@ -634,9 +644,12 @@ jobs:
           AUTH_CORS: http://127.0.0.1:19040
         run: |
           # Build only: no API, migrations, services or production dashboard claim.
-          export JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
-          export COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
-          export DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          export JWT_SECRET
+          COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          export COOKIE_SECRET
+          DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          export DOGRUADRES_INVITATION_SECRET
           bun run build
       - name: Production Medusa CLI rejects scaffold JWT and cookie secrets (no database)
         if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
@@ -680,9 +693,12 @@ jobs:
           FILE_BACKEND_URL: http://127.0.0.1:19040/static
         shell: bash
         run: |
-          export JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
-          export COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
-          export DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          export JWT_SECRET
+          COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          export COOKIE_SECRET
+          DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          export DOGRUADRES_INVITATION_SECRET
           # Compile only: never launch a server, create a database, migrate or deploy.
           timeout 420s bunx medusa build
 
@@ -927,6 +943,7 @@ jobs:
           DOGRUADRES_CLAMD_SOCKET: ${{ env.DOGRUADRES_CLAMD_SOCKET }}
         run: |
           set -euo pipefail
+          # shellcheck disable=SC2016 -- single-quoted bun script intentionally contains a template-literal $ that must not expand in shell
           bun -e '
             import { verifyTaxCertificateWithClamd, TaxCertificateScannerUnavailable } from "./packages/api/src/modules/dogruadres-access/organizations/documents/tax-certificate-scanner.ts";
             import { makeSafeTaxCertificatePreview } from "./packages/api/src/modules/dogruadres-access/organizations/documents/tax-certificate-safe-preview.ts";
@@ -973,7 +990,8 @@ jobs:
       - name: Record B22 core producer provenance
         if: github.event_name != 'workflow_dispatch'
         run: |
-          export GIT_HEAD_SHA="$(git rev-parse HEAD)"
+          GIT_HEAD_SHA="$(git rev-parse HEAD)"
+          export GIT_HEAD_SHA
           node quality/ci/produce-provenance.mjs
         env:
           PRODUCER_JOB_ID: b22-browser-core
@@ -1300,7 +1318,8 @@ jobs:
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-admin-vehicle-provenance/b19-notifications.log"
       - name: Record Admin SMTP, Vehicle & Verification producer provenance
         run: |
-          export GIT_HEAD_SHA="$(git rev-parse HEAD)"
+          GIT_HEAD_SHA="$(git rev-parse HEAD)"
+          export GIT_HEAD_SHA
           node quality/ci/produce-provenance.mjs
         env:
           PRODUCER_JOB_ID: b22-browser-admin-vehicle-verify
@@ -1395,7 +1414,8 @@ jobs:
             ))) }}
         run: |
           ACTUAL_SHA="$(git rev-parse HEAD)"
-          export ACCEPTANCE_GATE_INPUT="$(node -e 'const d = JSON.parse(process.env.GATE_BASE_JSON); d.actualHeadSha = process.argv[1]; console.log(JSON.stringify(d))' "$ACTUAL_SHA")"
+          ACCEPTANCE_GATE_INPUT="$(node -e 'const d = JSON.parse(process.env.GATE_BASE_JSON); d.actualHeadSha = process.argv[1]; console.log(JSON.stringify(d))' "$ACTUAL_SHA")"
+          export ACCEPTANCE_GATE_INPUT
           node --test quality/ci/acceptance-gate.test.mjs
           node quality/ci/acceptance-gate.mjs
 

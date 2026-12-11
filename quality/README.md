@@ -23,9 +23,12 @@ uncertainty runs everything). `quality/ci/docs-only-classifier.mjs` is a thin le
 delegating to the planner; it remains only as a bootstrap fallback for bases predating the planner.
 Required status-check context names are unchanged; jobs are skipped only at job level. The four
 GitHub default CodeQL checks always run. `closure-20x` stays manual-only (`workflow_dispatch`).
-Previous-proof reuse is accepted only via validated proof records (`--proofs=<file>` or
-`CI_IMPACT_PROOFS_JSON`) with matching relevant-input fingerprint, blob SHAs, workflow/toolchain
-fingerprints, successful completed attempt and unexpired record; absence of proof always means `RUN`.
+Previous-proof reuse is accepted only via proof records (`--proofs=<file>` or
+`CI_IMPACT_PROOFS_JSON`) that pass strict pure-shape checks (mandatory repository/PR, matching
+relevant-input fingerprint, exact blob map, workflow/toolchain fingerprints, unexpired within a
+7-day TTL) AND are verified read-only against a real completed successful Foundation Actions run
+(run id, attempt, conclusion, head SHA) in the GitHub layer; absence or non-verification of proof
+always means `RUN`.
 
 ## 13-Tool Decisions
 

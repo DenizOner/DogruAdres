@@ -98,6 +98,8 @@ test("unrelated main delta does not invalidate; relevant main delta flips decisi
 function proofFor(p, job, patch = {}) {
   return { job, pr: 757, repository: REPOSITORY, runId: "12345", attempt: 2,
     conclusion: "success", status: "completed", mergeTreeId: "f".repeat(40),
+    expiresAt: "2026-12-12T00:00:00Z",
+    relevantBlobs: { "packages/api/src/a.ts": BLOB },
     fingerprint: p.jobs[job].fingerprint, workflowFingerprint: "wf1", toolchainFingerprint: "tc1",
     ...patch };
 }
@@ -116,7 +118,14 @@ test("verified previous proof reuses; every mismatch runs again", () => {
     proofFor(base, "api_build", { toolchainFingerprint: "other" }),
     proofFor(base, "api_build", { pr: 999 }),
     proofFor(base, "api_build", { expiresAt: "2026-01-01T00:00:00Z" }),
-    proofFor(base, "api_build", { relevantBlobs: { "packages/api/src/a.ts": "d".repeat(40) } })
+    proofFor(base, "api_build", { relevantBlobs: { "packages/api/src/a.ts": "d".repeat(40) } }),
+    proofFor(base, "api_build", { expiresAt: undefined }),
+    proofFor(base, "api_build", { expiresAt: "2027-06-01T00:00:00Z" }),
+    proofFor(base, "api_build", { repository: undefined }),
+    proofFor(base, "api_build", { pr: undefined }),
+    proofFor(base, "api_build", { relevantBlobs: undefined }),
+    proofFor(base, "api_build", { mergeTreeId: "not-a-sha" }),
+    proofFor(base, "api_build", { workflowFingerprint: undefined })
   ];
   for (const proof of mismatches) {
     assert.equal(dec(plan(files, { previousProofs: [proof] }), "api_build"), "RUN", JSON.stringify(proof));
@@ -178,7 +187,8 @@ test("fingerprint is order-stable and job-scoped", () => {
 
 // --- GitHub-layer stub ------------------------------------------------------
 function stubApi({ files, mainSha = BASE, failStatus = 0, treeMode = "100644", treeTruncated = false,
-  driftAfterFirst = false, deltaFiles = null, mergeSha = MERGE } = {}) {
+  driftAfterFirst = false, deltaFiles = null, mergeSha = MERGE, runHeadSha = "f".repeat(40),
+  runConclusion = "success" } = {}) {
   let meta = 0; const seen = [];
   const request = async (url, options) => {
     seen.push(url);
@@ -189,6 +199,10 @@ function stubApi({ files, mainSha = BASE, failStatus = 0, treeMode = "100644", t
       meta++;
       data = { number: 757, head: { sha: driftAfterFirst && meta > 1 ? "c".repeat(40) : HEAD },
         base: { ref: "main", sha: BASE }, changed_files: files.length, merge_commit_sha: mergeSha };
+    } else if (path.includes("/actions/runs/")) {
+      data = { id: 12345, run_attempt: 2, status: "completed", conclusion: runConclusion,
+        head_sha: runHeadSha, name: "Identity Organization Foundation",
+        repository: { full_name: REPOSITORY } };
     } else if (path.endsWith("/git/ref/heads/main")) data = { object: { sha: mainSha } };
     else if (path.includes("/compare/")) {
       data = { merge_base_commit: { sha: BASE }, status: "ahead", files: deltaFiles ?? [] };
@@ -245,6 +259,30 @@ test("GitHub layer: wrong repo / missing token never calls the API", async () =>
     { ...ghArgs(api.request), token: "" });
   assert.equal(p.mode, "full-fallback");
   assert.equal(api.seen.length, 0);
+});
+
+test("GitHub layer: REUSED only after Actions API verification of the proof run", async () => {
+  const files = [F("packages/api/src/a.ts")];
+  const base = plan(files);
+  const proof = proofFor(base, "api_build");
+  // verifyProofsViaApi expiry uses wall clock; use a far-future (within TTL of real now is
+  // impossible in tests) — instead pass workflow/toolchain and a proof expiring in 1 day
+  // from real now, which also satisfies the pure 7-day TTL window.
+  const liveProof = { ...proof, expiresAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString() };
+  const apiOk = stubApi({ files });
+  const p1 = await classifyGithubPullRequest(ghEvent(files),
+    { ...ghArgs(apiOk.request), workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [liveProof] });
+  assert.equal(dec(p1, "api_build"), "REUSED");
+  // Run head mismatch (proof merge tree is not the verified run's head) -> RUN.
+  const apiBad = stubApi({ files, runHeadSha: "9".repeat(40) });
+  const p2 = await classifyGithubPullRequest(ghEvent(files),
+    { ...ghArgs(apiBad.request), workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [liveProof] });
+  assert.equal(dec(p2, "api_build"), "RUN");
+  // Non-successful run conclusion -> RUN.
+  const apiFail = stubApi({ files, runConclusion: "failure" });
+  const p3 = await classifyGithubPullRequest(ghEvent(files),
+    { ...ghArgs(apiFail.request), workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [liveProof] });
+  assert.equal(dec(p3, "api_build"), "RUN");
 });
 
 test("CLI: malformed event publishes full-fallback decisions; missing output fails in Actions", async () => {

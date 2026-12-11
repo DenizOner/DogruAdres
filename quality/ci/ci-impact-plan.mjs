@@ -155,38 +155,64 @@ export function relevantFilesForJob(jobKey, taggedFiles) {
 
 export function fingerprintForJob(jobKey, relevant, { workflowFingerprint = "", toolchainFingerprint = "" } = {}) {
   const entries = relevant.map(f => ({ p: f.filename, s: f.status, sha: f.sha ?? null, prev: f.previous_filename ?? null }))
-    .sort((a, b) => a.p.localeCompare(b.p));
+    .sort((a, b) => (a.p < b.p ? -1 : a.p > b.p ? 1 : 0));
   return sha256({ job: jobKey, relevant: entries, workflowFingerprint, toolchainFingerprint });
 }
 
+const PROOF_MAX_TTL_MS = 7 * 24 * 3600 * 1000;
+// Pure-shape proof check. Production REUSED additionally requires every proof
+// to be verified against a real GitHub Actions run (verifyProofsViaApi) in
+// classifyGithubPullRequest; self-asserted JSON alone is never sufficient
+// there. All binding fields are mandatory and fail closed when absent.
 function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
   if (!proof || typeof proof !== "object" || proof.job !== jobKey) return false;
   if (proof.conclusion !== "success" || proof.status !== "completed") return false;
   if (!Number.isSafeInteger(proof.attempt) || proof.attempt < 1) return false;
   if (!(typeof proof.runId === "string" && proof.runId.trim()) && !Number.isSafeInteger(proof.runId)) return false;
   if (proof.fingerprint !== currentFingerprint) return false;
-  if ((proof.workflowFingerprint ?? "") !== (ctx.workflowFingerprint ?? "")) return false;
-  if (ctx.toolchainFingerprint && proof.toolchainFingerprint !== ctx.toolchainFingerprint) return false;
-  if (proof.repository !== undefined && proof.repository !== REPOSITORY) return false;
-  if (ctx.pr !== null && ctx.pr !== undefined && proof.pr !== undefined && proof.pr !== ctx.pr) return false;
-  if (proof.mergeTreeId !== undefined && !validSha(proof.mergeTreeId)) return false;
+  if (!nonempty(proof.workflowFingerprint) || proof.workflowFingerprint !== ctx.workflowFingerprint) return false;
+  if (!nonempty(ctx.toolchainFingerprint) || proof.toolchainFingerprint !== ctx.toolchainFingerprint) return false;
+  if (proof.repository !== REPOSITORY) return false;
+  if (ctx.pr === null || ctx.pr === undefined || proof.pr !== ctx.pr) return false;
+  if (!validSha(proof.mergeTreeId)) return false;
   if (!ctx.mergeTreeId || !validSha(ctx.mergeTreeId)) return false;
-  if (proof.expiresAt !== undefined) {
-    const exp = Date.parse(proof.expiresAt);
-    if (!Number.isFinite(exp) || exp <= ctx.now) return false;
+  const exp = Date.parse(proof.expiresAt);
+  if (!Number.isFinite(exp) || exp <= ctx.now || exp > ctx.now + PROOF_MAX_TTL_MS) return false;
+  if (!proof.relevantBlobs || typeof proof.relevantBlobs !== "object" || Array.isArray(proof.relevantBlobs)) return false;
+  const current = {};
+  for (const f of relevant) {
+    if (!validSha(f.sha)) return false;
+    current[f.filename] = f.sha;
   }
-  if (proof.relevantBlobs !== undefined) {
-    if (!proof.relevantBlobs || typeof proof.relevantBlobs !== "object" || Array.isArray(proof.relevantBlobs)) return false;
-    const current = {};
-    for (const f of relevant) {
-      if (!validSha(f.sha)) return false;
-      current[f.filename] = f.sha;
-    }
-    const keys = Object.keys(current).sort(), pkeys = Object.keys(proof.relevantBlobs).sort();
-    if (keys.length !== pkeys.length || keys.some((k, i) => k !== pkeys[i])) return false;
-    if (keys.some(k => proof.relevantBlobs[k] !== current[k])) return false;
-  }
+  const keys = Object.keys(current).sort(), pkeys = Object.keys(proof.relevantBlobs).sort();
+  if (keys.length !== pkeys.length || keys.some((k, i) => k !== pkeys[i])) return false;
+  if (keys.some(k => proof.relevantBlobs[k] !== current[k])) return false;
   return true;
+}
+
+// Verify each candidate proof against a real completed successful Actions run:
+// run id, attempt, status/conclusion, head SHA (= proof merge tree), workflow
+// name and repository must all match read-only GitHub API truth.
+export async function verifyProofsViaApi(proofs, { token, request = fetch } = {}) {
+  if (!Array.isArray(proofs) || typeof token !== "string" || !token) return [];
+  const verified = [];
+  for (const p of proofs) {
+    try {
+      if (!p || typeof p !== "object" || !validSha(p.mergeTreeId) ||
+          !Number.isSafeInteger(Number(p.runId))) continue;
+      const res = await request("https://api.github.com/repos/" + REPOSITORY + "/actions/runs/" + p.runId, {
+        headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28" }
+      });
+      if (!res?.ok) continue;
+      const run = await res.json();
+      if (String(run?.id) !== String(p.runId) || run.run_attempt !== p.attempt ||
+          run.status !== "completed" || run.conclusion !== "success" ||
+          run.head_sha !== p.mergeTreeId || run.name !== "Identity Organization Foundation" ||
+          (run.repository?.full_name && run.repository.full_name !== REPOSITORY)) continue;
+      verified.push(p);
+    } catch { continue; }
+  }
+  return verified;
 }
 
 function fullFallbackPlan(ctx, reason, extra = {}) {
@@ -350,12 +376,14 @@ export async function classifyGithubPullRequest(event, opts = {}) {
     baseSha: event?.pull_request?.base?.sha ?? null, mainSha: null, mergeTreeId: null,
     workflowFingerprint: opts.workflowFingerprint ?? "", toolchainFingerprint: opts.toolchainFingerprint ?? "", now: started };
   if (!ctxFetch.ok) return fullFallbackPlan(baseCtx, ctxFetch.reason);
+  const verifiedProofs = await verifyProofsViaApi(opts.previousProofs ?? [],
+    { token: opts.token, request: opts.request ?? fetch });
   return classifyImpact({
     ...baseCtx, pr: ctxFetch.pr, headSha: ctxFetch.headSha, baseSha: ctxFetch.baseSha,
     mainSha: ctxFetch.mainSha, mergeTreeId: ctxFetch.mergeTreeId,
     files: ctxFetch.files, declaredCount: ctxFetch.declaredCount,
     mainDeltaFiles: ctxFetch.mainDeltaFiles, unsafePaths: ctxFetch.unsafePaths,
-    previousProofs: opts.previousProofs ?? []
+    previousProofs: verifiedProofs
   });
 }
 
