@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, mintVerifiedProofForTest,
+import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest,
   classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY } from "./ci-impact-plan.mjs";
+import { mintVerifiedProofForTest } from "./ci-impact-plan.test-helpers.mjs";
 
 const HEAD = "b".repeat(40), BASE = "a".repeat(40), MAIN = BASE, MERGE = "e".repeat(40);
 const BLOB = "c".repeat(40);

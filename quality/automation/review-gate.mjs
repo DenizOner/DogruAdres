@@ -238,8 +238,10 @@ export function gapFeedbackVersion(s) {
     inline: (s.inline ?? []).filter(c => !gapLike(c)),
     submitted: (s.submitted ?? []).filter(c => !gapLike(c)) }
   // Strip the learning slot so record() writes do not self-invalidate GAP;
-  // any other body change still changes the prefix and thus the fingerprint.
-  try { withoutGap.body = readSlot(s.body).prefix } catch { /* malformed slot: keep raw body */ }
+  // any other body change still changes the prefix. A malformed slot throws
+  // in feedbackInventory, so gapFeedbackVersion returns null (fail-closed:
+  // no GAP PASS can match null).
+  try { withoutGap.body = readSlot(s.body).prefix } catch { /* malformed slot: inventory below fails closed to null */ }
   try { return feedbackInventory(withoutGap).feedbackVersion } catch { return null }
 }
 // Deterministic fingerprint over settled applicable CI evidence only. Pending,
