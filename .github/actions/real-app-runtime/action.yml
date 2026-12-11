@@ -157,8 +157,8 @@ runs:
         COOKIE="$(grep -i '^set-cookie: da_session=' "$RUNNER_TEMP/personal-login.headers" | head -1 | sed -E 's/^[Ss]et-[Cc]ookie: da_session=([^;]+).*/da_session=\1/' | tr -d '\r')"
         CSRF="$(node -e "const j=JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/personal-login.json','utf8'));process.stdout.write(j.csrf_token||'')")"
         if [ -z "${COOKIE}" ] || [ -z "${CSRF}" ]; then
-          echo "FAIL: no session cookie/csrf in personal login response (status ${LOGIN_CODE})"
-          head -c 400 "$RUNNER_TEMP/personal-login.json"; echo
+          echo "FAIL: no session cookie/csrf in personal login response (status ${LOGIN_CODE}); response keys only:"
+          node -e "try{const j=JSON.parse(require('fs').readFileSync(process.env.RUNNER_TEMP + '/personal-login.json','utf8')); console.log(Object.keys(j).join(','))}catch{console.log('(unparsable body)')}"
           tail -n 40 "$RUNNER_TEMP/medusa-server.log" || true
           exit 1
         fi

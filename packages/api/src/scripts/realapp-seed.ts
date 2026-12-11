@@ -1,6 +1,7 @@
 import { Client } from "@medusajs/framework/pg"
 import type { ExecArgs } from "@medusajs/framework/types"
 import Foundation from "../modules/dogruadres-access/service"
+import { assertRealappSeedEnvironment } from "./realapp-seed-guard"
 
 /**
  * Synthetic Foundation provisioning for the real-application DAST/load
@@ -15,6 +16,7 @@ import Foundation from "../modules/dogruadres-access/service"
  * (synthetic CI fixture value, never a real credential).
  */
 export default async function ({ container }: ExecArgs) {
+  assertRealappSeedEnvironment()
   const logger = container.resolve("logger") as unknown as { info: (message: string) => void }
   const password = process.env.REALAPP_SEED_PASSWORD
   if (!password) throw new Error("REFUSED: REALAPP_SEED_PASSWORD is required for the real-app seed")

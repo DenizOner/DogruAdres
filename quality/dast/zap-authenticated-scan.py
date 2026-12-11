@@ -118,10 +118,15 @@ if code_with != 200 or code_without == 200:
 for path in ["/organization", "/organization/vehicles", "/organization/quotes", "/organization/inventory", "/personal/session"]:
     status = proxied_get(path, True)
     print(f"authenticated GET {path} -> HTTP {status}")
+drained = False
 for _ in range(60):
     if str(api_result("pscan/view/recordsToScan")) == "0":
+        drained = True
         break
     time.sleep(5)
+if not drained:
+    print("FAIL: passive scan queue did not drain within 300s; refusing to export a partial alert set")
+    sys.exit(1)
 raw_alerts = api_result("core/view/alerts", {"baseurl": BASE})
 alerts = raw_alerts
 if isinstance(alerts, str):
