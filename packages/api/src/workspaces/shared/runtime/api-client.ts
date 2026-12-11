@@ -24,11 +24,15 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
     const notifPrefWrite=path==='notification-preferences'&&options.method==='POST';
     const vehicleWrite=(path.startsWith('/organization/vehicles/contacts')||path.startsWith('/organization/vehicles/orders'))&&(options.method==='POST'||options.method==='DELETE');
     const quoteWrite=path.startsWith('/organization/quotes')&&['POST','PATCH','DELETE'].includes(options.method);
-    // #761/GAP-FND-614-1: every non-GET mutation is a write. MFA lifecycle
-    // paths (enroll/verify/challenge/recovery/disable/manage) and invitation
-    // accept must fence malformed 200 bodies as uncertain, never blind-retry.
+    // #761/GAP-FND-614-1: every non-GET mutation is a write. Callers pass
+    // BARE relative paths ('mfa','mfa/enroll','challenge','session') that
+    // api() prefixes with '/personal/'; the fence must match bare forms too.
+    const barePath=(path.startsWith('/')?path.slice(1):path).split('?')[0];
     const mfaWrite=['POST','PATCH','PUT','DELETE'].includes(options.method||'')
-      &&(path.startsWith('/personal/mfa')||path.startsWith('personal/mfa')
+      &&(barePath==='mfa'||barePath.startsWith('mfa/')
+        ||barePath==='challenge'||barePath.startsWith('challenge/')
+        ||barePath==='session'||barePath.startsWith('session/')
+        ||path.startsWith('/personal/mfa')||path.startsWith('personal/mfa')
         ||path.startsWith('/personal/challenge')||path.startsWith('personal/challenge')
         ||path.startsWith('/personal/session')||path.startsWith('personal/session'));
     const invitationWrite=['POST','PATCH','PUT','DELETE'].includes(options.method||'')

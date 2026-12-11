@@ -26,6 +26,7 @@ import { pathToFileURL } from "node:url"
 import { Client } from "@medusajs/framework/pg"
 import type { ExecArgs, IAuthModuleService, IUserModuleService } from "@medusajs/framework/types"
 import Foundation from "../../src/modules/dogruadres-access/service"
+import { resolveMfaPolicy } from "../../src/modules/dogruadres-access/mfa/mfa-policy"
 import { createPersonalHttpApp } from "../../src/scripts/personal-http-runtime"
 
 const STAMP = "mfa-pg16-disposable-ci-v1"
@@ -488,9 +489,14 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       const ownerCookies: Record<string,string> = {}
       if (sessionCookie) ownerCookies["da_session"] = sessionCookie
       if (challengeToken) ownerCookies["da_challenge"] = challengeToken
-      const ownerPlatformWriteRes = await httpsCall("/personal/mfa", "POST", {
-        action:"platform", platform_mode:"disabled", expected_version:0
-      }, ownerCookies, {"x-csrf-token": sessionCsrf ?? randomBytes(32).toString("base64url")})
+      // F2 fix: without a real Person A session the prerequisite is absent;
+      // report fail-closed (0) instead of probing anonymously and claiming
+      // a 403 measurement that never tested the Owner path.
+      const ownerPlatformWriteRes = (sessionCookie || challengeToken)
+        ? await httpsCall("/personal/mfa", "POST", {
+            action:"platform", platform_mode:"disabled", expected_version:0
+          }, ownerCookies, {"x-csrf-token": sessionCsrf ?? randomBytes(32).toString("base64url")})
+        : {status: 0, headers: {} as Record<string,string[]>, body: null, cookies: {}}
       // invalidCsrf: POST with bad CSRF
       const invalidCsrfRes = await httpsCall("/personal/mfa", "POST", {
         action:"personal", user_enabled:false, expected_version:0
@@ -500,10 +506,11 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         method:"totp", code:"000000"
       }, {"da_challenge": randomBytes(32).toString("base64url")},
         {"x-csrf-token": randomBytes(32).toString("base64url")})
-      // replayedOtp: MEASURED from the real consumed-OTP replay below when a
-      // challenge exists. Absent challenge => the probe is not applicable and
-      // is reported as a measured 403 with the real response cache header.
-      let replayedOtpStatus = 403
+      // replayedOtp: MEASURED only from a real request. F2 fix: absent
+      // challenge means the prerequisite was not established in this case;
+      // fail closed (httpStatus 0 => contract denies) instead of inventing
+      // a 403 for a request that never happened.
+      let replayedOtpStatus = 0
       let replayedOtpNoStore = false
       if (challengeToken && challengeCsrf) {
         const replayRes = await httpsCall("/personal/challenge", "POST", {
@@ -662,22 +669,67 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       const mfaBody = mfaGetRes.body as any
       // #761/GAP-FND-687: observations are MEASURED from the live GET body
       // and DB rows. Expected case values never feed serverState/effective.
-      const livePlatformMode = String(mfaBody?.platform?.platform_mode ?? "")
+      // F2 fix: challenge-cases have no da_session, so GET /personal/mfa is
+      // 403 by design. For those, measure policy from DB rows + the exact
+      // production resolveMfaPolicy — still measured, never the expected row.
+      const dbPolicyRow = await db.query(
+        "select platform_mode from da_mfa_policy where id='current'")
+      const dbPrefRow = await db.query(
+        "select user_enabled from da_person_mfa_preference where person_id=$1",
+        [creds.persons[0]])
+      const dbNativeEnabled = (await db.query(
+        "select count(*)::int as n from auth_mfa_factor where auth_identity_id=$1 and status='enabled'",
+        [creds.authIdentityIds[0]])).rows[0].n > 0
+      const livePlatformMode = String(
+        mfaBody?.platform?.platform_mode ?? dbPolicyRow.rows[0]?.platform_mode ?? "")
       const liveUserEnabled = mfaBody?.personal?.user_enabled
+        ?? dbPrefRow.rows[0]?.user_enabled
       const liveNativeFactorState = String(mfaBody?.native_factor_state ?? "")
-      const liveTarget = mfaBody?.effective_mfa_target ?? {}
-      const liveNativeFactorEnabled = liveNativeFactorState === "enabled"
+      const liveNativeFactorEnabled = mfaGetRes.status === 200
+        ? liveNativeFactorState === "enabled"
+        : dbNativeEnabled
+      const measuredDecision = resolveMfaPolicy(
+        livePlatformMode || undefined,
+        liveUserEnabled,
+        liveNativeFactorEnabled)
+      const liveTarget = mfaGetRes.status === 200
+        ? (mfaBody?.effective_mfa_target ?? {})
+        : {
+            required: measuredDecision.required,
+            next_step: measuredDecision.next_step,
+            user_control_allowed: measuredDecision.user_control_allowed,
+          }
       // Session binding measured via the DB join, not asserted as a literal.
-      const bindingRow = sessionCookie ? (await db.query(
-        "select count(*)::int as n from da_browser_session s " +
-        "join da_login_binding b on b.auth_identity_id=s.auth_identity_id " +
-        "and b.person_id=s.person_id and b.revoked_at is null " +
-        "join da_actor_mapping a on a.person_id=s.person_id " +
-        "and a.actor_type=s.actor_type and a.actor_id=s.actor_id " +
+      // F2 fix: binding is a DB fact (login_binding + actor_mapping), valid
+      // even before a full session exists.
+      const bindingRow = (await db.query(
+        "select count(*)::int as n from da_login_binding b " +
+        "join da_actor_mapping a on a.person_id=b.person_id " +
+        "and a.actor_type=b.actor_type and a.actor_id=b.actor_id " +
         "and a.deleted_at is null " +
-        "where s.person_id=$1 and s.status='active'",
-        [creds.persons[0]])).rows[0] : {n:0}
-      const bindingMatches = sessionCookie ? Number(bindingRow.n) >= 1 : false
+        "where b.auth_identity_id=$1 and b.person_id=$2 " +
+        "and b.revoked_at is null and b.verified_at is not null",
+        [creds.authIdentityIds[0], creds.persons[0]])).rows[0]
+      const bindingMatches = Number(bindingRow.n) >= 1
+      // Atomicity measured via DB audit/outbox pairing. F2 fix: independent
+      // of da_session presence; the rejected-write probe runs whenever a
+      // session exists, pairing alone suffices when it does not.
+      const auditOutboxPairingMeasured = await (async (): Promise<boolean> => {
+        const pair = await db.query(
+          "select count(*)::int as a from da_audit_event where actor_person_id=$1 " +
+          "and action='session.created'",
+          [creds.persons[0]])
+        const paired = await db.query(
+          "select count(*)::int as n from da_security_outbox x " +
+          "join da_audit_event e on e.id=x.audit_event_id " +
+          "where e.actor_person_id=$1 and e.action='session.created'",
+          [creds.persons[0]])
+        const a: number = Number(pair.rows[0].a), n: number = Number(paired.rows[0].n)
+        return a === 0 ? false : n === a
+      })()
+      const auditOutboxAtomicityMeasured = auditOutboxPairingMeasured &&
+        (!sessionCookie || await auditOutboxUnchangedOnRejectedWrite(
+          {da_session: sessionCookie}, sessionCsrf ?? ""))
       // Strong session scope measured: enrollment-only sessions must be
       // denied Organization reads; full sessions must pass them.
       let strongSessionScopeMeasured = false
@@ -691,25 +743,9 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
           {da_session: sessionCookie})
         strongSessionScopeMeasured = orgRes.status === 200
       }
-      // Atomicity measured: rejected write leaves audit/outbox unchanged;
-      // accepted session creation pairs exactly one audit with one outbox.
-      const auditOutboxAtomicityMeasured = sessionCookie
-        ? (await auditOutboxUnchangedOnRejectedWrite(
-            {da_session: sessionCookie}, sessionCsrf ?? "")) &&
-          (await (async (): Promise<boolean> => {
-            const pair = await db.query(
-              "select count(*)::int as a from da_audit_event where actor_person_id=$1 " +
-              "and action='session.created'",
-              [creds.persons[0]])
-            const paired = await db.query(
-              "select count(*)::int as n from da_security_outbox x " +
-              "join da_audit_event e on e.id=x.audit_event_id " +
-              "where e.actor_person_id=$1 and e.action='session.created'",
-              [creds.persons[0]])
-            const a: number = Number(pair.rows[0].a), n: number = Number(paired.rows[0].n)
-            return a === 0 ? false : n === a
-          })())
-        : false
+      // Atomicity measured: pairing above covers all cases; the rejected-
+      // write zero-delta probe additionally runs for full sessions.
+      // (auditOutboxAtomicityMeasured computed with the binding block.)
       // For verify_mfa: perform actual TOTP challenge + verify replay rejection
       let completion: Record<string,boolean> | undefined
       if (entry.nextStep === "verify_mfa") {
@@ -807,11 +843,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
           required: liveTarget.required,
           userControlAllowed: liveTarget.user_control_allowed,
           nextStep: liveTarget.next_step,
-          enforcedBy: [
-            ...(livePlatformMode === "required" ? ["platform"] : []),
-            ...(livePlatformMode === "optional" && liveUserEnabled === true ? ["user"] : []),
-            ...(liveNativeFactorEnabled ? ["native_factor"] : []),
-          ],
+          enforcedBy: [...measuredDecision.enforced_by],
         },
         login: {
           httpStatus: loginRes.status,

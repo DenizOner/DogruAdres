@@ -22,6 +22,23 @@ test('api-client fences MFA + invitation writes as uncertain on malformed bodies
   assert.match(apiClient, /e\.uncertain=true/, 'malformed write bodies must raise uncertain');
 });
 
+// #761/GAP-FND-614-1 (Denetçi F1): the fence must match the BARE relative
+// paths real callers pass ('mfa','mfa/enroll','challenge','session'), not
+// only '/personal/...' prefixed forms. Executed behaviorally.
+test('api-client fence matches bare caller paths (behavioral)', () => {
+  const start = apiClient.indexOf('const mfaWrite=');
+  assert.ok(start >= 0, 'mfaWrite definition missing');
+  const end = apiClient.indexOf(';', start);
+  const expr = apiClient.slice(start + 'const mfaWrite='.length, end);
+  assert.ok(expr.length > 0, 'mfaWrite expression empty');
+  const evalWrite = new Function('path', 'options',
+    `const barePath=(path.startsWith('/')?path.slice(1):path).split('?')[0]; return (${expr});`);
+  for (const p of ['mfa','mfa/enroll','mfa/manage','challenge','session','session?x=1'])
+    assert.equal(evalWrite(p, {method:'POST'}), true, `bare write path must fence: ${p}`);
+  assert.equal(evalWrite('organizations', {method:'GET'}), false, 'GET must not fence');
+  assert.equal(evalWrite('mfa', {method:'GET'}), false, 'GET mfa must not fence');
+});
+
 test('workspace re-reads server state after reset and refuses unshaped start bodies', () => {
   assert.match(lifecycle, /data\.reset[\s\S]{0,600}refreshMfa\(\)/,
     'reset must refreshMfa before returning');
