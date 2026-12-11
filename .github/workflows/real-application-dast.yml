@@ -92,7 +92,7 @@ jobs:
             -v "$RUNNER_TEMP:/zap/wrk:rw" \
             ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
             zap.sh -daemon -host 127.0.0.1 -port 8090 \
-            -config api.key="${ZAP_API_KEY}" -config api.addrs.addr(0).name=zap -config api.addrs.addr(0).regex=true -config api.addrs.addr(0).ip=127.0.0.1
+            -config api.key="${ZAP_API_KEY}" -config "api.addrs.addr(0).name=zap" -config "api.addrs.addr(0).regex=true" -config "api.addrs.addr(0).ip=127.0.0.1"
           python3 -m pip install --quiet "zaproxy==0.6.0"
           if ! REALAPP_BASE_URL="${BASE_URL}" ZAP_AUTH_REPORT="$RUNNER_TEMP/zap-auth-report.json" \
             python3 quality/dast/zap-authenticated-scan.py; then
