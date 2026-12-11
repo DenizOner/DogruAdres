@@ -2,16 +2,15 @@
 """Authenticated passive ZAP scan against the real Medusa server.
 
 Talks to the ZAP daemon API directly (http://127.0.0.1:8090/JSON/...) with
-the X-ZAP-API-Key header instead of the zapv2 client library: zapv2 sends
-API calls through the proxy with Host \"zap\", which the daemon's API
-address restrictions reject. Direct calls keep Host = 127.0.0.1:8090,
-matching the daemon's permitted-address config.
+the X-ZAP-API-Key header and stdlib urllib only. (The zapv2 client sends
+API calls through the proxy with Host "zap", which the daemon's API
+address restrictions reject; direct calls keep Host 127.0.0.1.)
 
-Flow: create context -> httpAuthentication (real /personal/session login)
--> user + credentials -> forced user -> probe through the proxy must
-return 200 (loopback-only) -> spider protected endpoints -> wait passive
-scan -> export alerts. Exit 2 on High/Medium alerts, 1 on setup/auth
-failure. The session token/cookie values are never printed.
+Flow: create context -> httpAuthentication (real /personal/session login
+performed by ZAP itself) -> user + credentials -> forced user -> probe
+through the proxy must return 200 -> spider protected endpoints as the
+user -> wait passive scan -> export alerts. Exit 2 on High/Medium alerts,
+1 on setup/auth failure. Credentials and tokens are never printed.
 """
 import json
 import os
@@ -40,7 +39,6 @@ def api_result(path: str, params: dict | None = None):
     return out.get("Result", out)
 
 
-# wait for daemon
 for _ in range(90):
     try:
         version = api_result("core/view/version")
@@ -52,11 +50,14 @@ else:
     print("FAIL: ZAP daemon not reachable after 180s")
     sys.exit(1)
 
-ctx = "realapp-auth"
+ctx_name = "realapp-auth"
 try:
-    api_result("contexts/action/newContext", {"contextName": ctx})
+    context_id = api_result("contexts/action/newContext", {"contextName": ctx_name})
 except Exception:
-    pass  # context may already exist on daemon reuse
+    contexts = api_result("contexts/view/contexts")
+    context_id = next(c.get("id") for c in contexts if c.get("name") == ctx_name)
+print(f"context id: {context_id}")
+
 method_params = json.dumps(
     {
         "loginURL": f"{BASE}/personal/session",
@@ -66,24 +67,25 @@ method_params = json.dumps(
 )
 api_result(
     "authentication/action/setAuthenticationMethod",
-    {"contextName": ctx, "authMethodName": "httpAuthentication", "authMethodParams": method_params},
+    {"contextId": context_id, "authMethodName": "httpAuthentication", "authMethodConfigParams": method_params},
 )
-user_id = api_result("users/action/newUser", {"contextName": ctx, "name": "realapp-owner"})
+user_id = api_result("users/action/newUser", {"contextId": context_id, "name": "realapp-owner"})
 api_result(
     "users/action/setAuthenticationCredentials",
     {
-        "contextName": ctx,
+        "contextId": context_id,
         "userId": user_id,
-        "credentials": json.dumps({"user": EMAIL, "pass": PASSWORD}),
+        "authcredentialsconfigparams": json.dumps({"user": EMAIL, "pass": PASSWORD}),
     },
 )
-api_result("users/action/setUserEnabled", {"contextName": ctx, "userId": user_id, "enabled": "true"})
-api_result("forcedUser/action/setForcedUser", {"contextName": ctx, "userId": user_id})
-api_result("contexts/action/setContextInScope", {"contextName": ctx, "inScope": "true"})
-api_result("contexts/action/includeInContext", {"contextName": ctx, "regex": BASE.replace(".", r"\.") + ".*"})
-api_result("contexts/action/excludeFromContext", {"contextName": ctx, "regex": BASE.replace(".", r"\.") + "/health"})
+api_result("users/action/setUserEnabled", {"contextId": context_id, "userId": user_id, "enabled": "true"})
+api_result("forcedUser/action/setForcedUser", {"contextId": context_id, "userId": user_id})
+api_result("forcedUser/action/setForcedUserModeEnabled", {"boolean": "true"})
+api_result("contexts/action/setContextInScope", {"contextName": ctx_name, "booleanInScope": "true"})
+escaped = BASE.replace(".", r"\.")
+api_result("contexts/action/includeInContext", {"contextName": ctx_name, "regex": escaped + ".*"})
+api_result("contexts/action/excludeFromContext", {"contextName": ctx_name, "regex": escaped + "/health"})
 
-# Prove the context really authenticates through the ZAP proxy.
 proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:8090", "https": "http://127.0.0.1:8090"})
 opener = urllib.request.build_opener(proxy)
 try:
@@ -98,11 +100,20 @@ if code != 200:
     sys.exit(1)
 
 targets = ["/organization", "/organization/vehicles", "/organization/quotes", "/organization/inventory", "/personal/session"]
+scan_ids = []
 for path in targets:
-    api_result("spider/action/scan", {"url": f"{BASE}{path}", "contextName": ctx, "userId": user_id})
+    scan_id = api_result(
+        "spider/action/scanAsUser",
+        {"contextId": context_id, "userId": user_id, "url": f"{BASE}{path}"},
+    )
+    scan_ids.append(str(scan_id))
 for _ in range(60):
-    status = api_result("pscan/view/recordsToScan")
-    if str(status) == "0":
+    done = all(str(api_result("spider/view/status", {"scanId": s})) == "100" for s in scan_ids)
+    if done:
+        break
+    time.sleep(5)
+for _ in range(60):
+    if str(api_result("pscan/view/recordsToScan")) == "0":
         break
     time.sleep(5)
 alerts = api_result("core/view/alerts", {"baseurl": BASE})
