@@ -94,8 +94,12 @@ jobs:
             zap.sh -daemon -host 127.0.0.1 -port 8090 \
             -config api.key="${ZAP_API_KEY}" -config api.addrs.addr.name=127.0.0.1 -config api.addrs.addr.regex=true
           python3 -m pip install --quiet "zaproxy==0.6.0"
-          REALAPP_BASE_URL="${BASE_URL}" ZAP_AUTH_REPORT="$RUNNER_TEMP/zap-auth-report.json" \
-            python3 quality/dast/zap-authenticated-scan.py
+          if ! REALAPP_BASE_URL="${BASE_URL}" ZAP_AUTH_REPORT="$RUNNER_TEMP/zap-auth-report.json" \
+            python3 quality/dast/zap-authenticated-scan.py; then
+            echo "--- zaproxy container logs (tail) ---"
+            docker logs --tail 60 zaproxy || true
+            exit 1
+          fi
 
       - name: Upload DAST reports (synthetic test data only)
         if: always()

@@ -30,15 +30,15 @@ from zapv2 import ZAPv2  # noqa: E402
 
 zap = ZAPv2(apikey=API_KEY, proxies={"http": ZAP_API, "https": ZAP_API})
 
-# wait for daemon
-for _ in range(30):
+# wait for daemon (cold JVM start in container can exceed 60s)
+for _ in range(90):
     try:
         zap.core.version
         break
     except Exception:
         time.sleep(2)
 else:
-    print("FAIL: ZAP daemon not reachable")
+    print("FAIL: ZAP daemon not reachable after 180s")
     sys.exit(1)
 
 ctx = "realapp-auth"
