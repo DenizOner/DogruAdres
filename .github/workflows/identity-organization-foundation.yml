@@ -29,7 +29,7 @@ jobs:
   codeql-javascript-typescript:
     needs: static
     # Preserve full scanning when Foundation itself fails; a failure must not conceal security jobs.
-    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true') }}
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.decision_codeql_js_ts == 'RUN' || needs.static.outputs.decision_codeql_js_ts == 'FULL_FALLBACK') }}
     name: CodeQL — JavaScript/TypeScript (local SARIF)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -94,7 +94,7 @@ jobs:
 
   r1-windows-authz:
     needs: static
-    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true') }}
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.decision_r1_windows == 'RUN' || needs.static.outputs.decision_r1_windows == 'FULL_FALLBACK') }}
     name: R1 Windows native Authz — synthetic token/ACL only
     runs-on: windows-2025
     timeout-minutes: 6
@@ -185,6 +185,14 @@ jobs:
       actions: read
     outputs:
       docs_only: ${{ steps.docs_classify.outputs.docs_only }}
+      classification: ${{ steps.docs_classify.outputs.classification }}
+      plan_mode: ${{ steps.docs_classify.outputs.plan_mode }}
+      decision_foundation_static: ${{ steps.docs_classify.outputs.decision_foundation_static }}
+      decision_api_build: ${{ steps.docs_classify.outputs.decision_api_build }}
+      decision_codeql_js_ts: ${{ steps.docs_classify.outputs.decision_codeql_js_ts }}
+      decision_r1_windows: ${{ steps.docs_classify.outputs.decision_r1_windows }}
+      decision_mfa_postgres: ${{ steps.docs_classify.outputs.decision_mfa_postgres }}
+      decision_b22_browser: ${{ steps.docs_classify.outputs.decision_b22_browser }}
     steps:
       - name: Checkout PR merge ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -220,16 +228,46 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git -C .ci_trusted_base rev-parse HEAD)" = "$EXPECTED_BASE"
-          if test -f .ci_trusted_base/quality/ci/docs-only-classifier.mjs && test -f .ci_trusted_base/quality/ci/docs-only-classifier.test.mjs; then
+          if test -f .ci_trusted_base/quality/ci/ci-impact-plan.mjs; then
+            node .ci_trusted_base/quality/ci/ci-impact-plan.mjs --out="$RUNNER_TEMP/ci-impact-plan.json"
+          elif test -f .ci_trusted_base/quality/ci/docs-only-classifier.mjs && test -f .ci_trusted_base/quality/ci/docs-only-classifier.test.mjs; then
+            # Bootstrap fallback: trusted base predates the impact planner.
             node .ci_trusted_base/quality/ci/docs-only-classifier.mjs
+            docs_only=$(grep '^docs_only=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)
+            echo 'plan_mode=full-fallback' >> "$GITHUB_OUTPUT"
+            echo 'plan_schema=CI-IMPACT-PLAN-v1-bootstrap' >> "$GITHUB_OUTPUT"
+            echo 'decision_foundation_static=RUN' >> "$GITHUB_OUTPUT"
+            if [ "$docs_only" = "true" ]; then
+              for k in api_build codeql_js_ts r1_windows mfa_postgres b22_browser; do echo "decision_${k}=NOT_APPLICABLE" >> "$GITHUB_OUTPUT"; done
+            else
+              for k in api_build codeql_js_ts r1_windows mfa_postgres b22_browser; do echo "decision_${k}=FULL_FALLBACK" >> "$GITHUB_OUTPUT"; done
+            fi
           else
             echo 'docs_only=false' >> "$GITHUB_OUTPUT"
             echo 'classification=full' >> "$GITHUB_OUTPUT"
+            echo 'plan_mode=full-fallback' >> "$GITHUB_OUTPUT"
+            echo 'plan_schema=CI-IMPACT-PLAN-v1-bootstrap' >> "$GITHUB_OUTPUT"
+            for k in foundation_static api_build codeql_js_ts r1_windows mfa_postgres b22_browser; do echo "decision_${k}=FULL_FALLBACK" >> "$GITHUB_OUTPUT"; done
             echo 'Trusted base has no approved classifier; full checks remain mandatory.'
           fi
+      - name: Preserve CI impact plan
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-impact-plan-${{ github.sha }}
+          path: ${{ runner.temp }}/ci-impact-plan.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Run trusted classifier contract tests on real Actions Node
-        if: ${{ hashFiles('.ci_trusted_base/quality/ci/docs-only-classifier.test.mjs') != '' }}
-        run: node --test .ci_trusted_base/quality/ci/docs-only-classifier.test.mjs
+        if: ${{ hashFiles('.ci_trusted_base/quality/ci/docs-only-classifier.test.mjs') != '' || hashFiles('.ci_trusted_base/quality/ci/ci-impact-plan.test.mjs') != '' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if test -f .ci_trusted_base/quality/ci/docs-only-classifier.test.mjs; then
+            node --test .ci_trusted_base/quality/ci/docs-only-classifier.test.mjs
+          fi
+          if test -f .ci_trusted_base/quality/ci/ci-impact-plan.test.mjs; then
+            node --test .ci_trusted_base/quality/ci/ci-impact-plan.test.mjs
+          fi
       - name: Verify Markdown diff (document-only)
         if: steps.docs_classify.outputs.docs_only == 'true'
         env:
@@ -243,6 +281,8 @@ jobs:
       # Execute PR-authored JavaScript only after the protected-base classification and validation.
       - name: Review and learning record unit contracts
         run: node --test quality/automation/review-gate.test.mjs
+      - name: CI impact planner and acceptance gate contract tests (PR tree)
+        run: node --test quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs
       - name: Live read-only review metadata contract
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
@@ -531,17 +571,17 @@ jobs:
     timeout-minutes: 25
     steps:
       - name: Document-only required status — API compilation deliberately not run
-        if: needs.static.outputs.docs_only == 'true'
+        if: ${{ needs.static.result == 'success' && needs.static.outputs.decision_api_build != 'RUN' && needs.static.outputs.decision_api_build != 'FULL_FALLBACK' }}
         run: |
           test "${{ needs.static.result }}" = 'success'
-          echo 'Document-only: required Foundation static verified Markdown and the trusted classifier. API backend compilation was NOT performed; this job retains the existing required context name without claiming an API build.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'CI impact plan decision for API build is NOT_APPLICABLE/REUSED (see Foundation static summary): required Foundation static verified the trusted planner classification. API backend compilation was NOT performed in this job; this sentinel retains the existing required context name without claiming an API build or a fresh test execution.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout PR merge ref
-        if: needs.static.outputs.docs_only != 'true'
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Record source provenance
-        if: needs.static.outputs.docs_only != 'true'
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_SHA: ${{ github.sha }}
@@ -550,13 +590,13 @@ jobs:
           echo "Merge ref: $MERGE_SHA"
           test "$(git rev-parse HEAD)" = "$MERGE_SHA"
       - name: Setup Node
-        if: needs.static.outputs.docs_only != 'true'
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.1'
           package-manager-cache: false
       - name: Setup Bun
-        if: needs.static.outputs.docs_only != 'true'
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         id: setup_bun
         continue-on-error: true
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -565,13 +605,13 @@ jobs:
           no-cache: true
       # Fallback is only for GitHub release download errors. Never skip tests.
       - name: Fallback to official pinned Bun from npm
-        if: needs.static.outputs.docs_only != 'true' && steps.setup_bun.outcome == 'failure'
+        if: ${{ (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') && steps.setup_bun.outcome == 'failure' }}
         run: npm install -g --no-audit --no-fund bun@1.4.2
       - name: Verify exact Bun runtime
-        if: needs.static.outputs.docs_only != 'true'
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         run: test "$(bun --version)" = "1.4.2"
       - name: Cache Bun package store
-        if: needs.static.outputs.docs_only != 'true'
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -579,10 +619,10 @@ jobs:
           restore-keys: |
             bun-cache-${{ runner.os }}-1.4.2-
       - name: Install locked dependencies
-        if: needs.static.outputs.docs_only != 'true'
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         run: bun install --frozen-lockfile
       - name: Build API backend under test configuration
-        if: needs.static.outputs.docs_only != 'true'
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         working-directory: packages/api
         env:
           NODE_ENV: test
@@ -599,7 +639,7 @@ jobs:
           export DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
           bun run build
       - name: Production Medusa CLI rejects scaffold JWT and cookie secrets (no database)
-        if: needs.static.outputs.docs_only != 'true'
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         working-directory: packages/api
         timeout-minutes: 4
         env:
@@ -626,7 +666,7 @@ jobs:
           fi
           echo "PASS: production Medusa CLI rejected scaffold secrets before server startup"
       - name: Production Medusa build accepts unique synthetic secrets (no database)
-        if: needs.static.outputs.docs_only != 'true'
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         working-directory: packages/api
         timeout-minutes: 10
         env:
@@ -649,7 +689,7 @@ jobs:
   mfa-postgres16:
     # Preserve isolated workflow_dispatch even though static intentionally skips on dispatch.
     needs: static
-    if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true'))) }}
+    if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.decision_mfa_postgres == 'RUN' || needs.static.outputs.decision_mfa_postgres == 'FULL_FALLBACK'))) }}
     name: MFA migration and transaction — isolated PostgreSQL 16
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -780,7 +820,7 @@ jobs:
   b22-browser-core:
     # Dedicated parallel job for real Chrome, WCAG axe-core, ClamAV and UI acceptance.
     needs: static
-    if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true'))) }}
+    if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK'))) }}
     name: B22 Chrome Core — Store, Buyer, Seller & ClamAV
     runs-on: ubuntu-24.04
     # Full main-child trial legitimately takes ~24m (see pg16 harness budget
@@ -1113,7 +1153,7 @@ jobs:
   b22-browser-admin-vehicle-verify:
     # Parallel Chrome/PG16 job for Vehicle WCAG, Admin SMTP, and full verification.
     needs: static
-    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.docs_only != 'true') }}
+    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK') }}
     name: B22 Chrome — Vehicle, Admin SMTP & Verification
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -1306,19 +1346,19 @@ jobs:
           node-version: '24.22.1'
           package-manager-cache: false
       - name: Download B22 core producer provenance
-        if: ${{ github.event.pull_request.draft == false && needs.static.outputs.docs_only != 'true' && needs.b22-browser-core.result == 'success' }}
+        if: ${{ github.event.pull_request.draft == false && (needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK') && needs.b22-browser-core.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: b22-core-provenance
           path: ${{ runner.temp }}/gate-artifacts/b22-core-provenance
       - name: Download Admin SMTP evidence artifact
-        if: ${{ github.event.pull_request.draft == false && needs.static.outputs.docs_only != 'true' && needs.b22-browser-admin-vehicle-verify.result == 'success' }}
+        if: ${{ github.event.pull_request.draft == false && (needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK') && needs.b22-browser-admin-vehicle-verify.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: b22-admin-smtp-chrome-http-pg16
           path: ${{ runner.temp }}/gate-artifacts/b22-admin-smtp-chrome-http-pg16
       - name: Download Admin SMTP, Vehicle & Verification provenance
-        if: ${{ github.event.pull_request.draft == false && needs.static.outputs.docs_only != 'true' && needs.b22-browser-admin-vehicle-verify.result == 'success' }}
+        if: ${{ github.event.pull_request.draft == false && (needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK') && needs.b22-browser-admin-vehicle-verify.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: b22-admin-vehicle-provenance
@@ -1329,7 +1369,7 @@ jobs:
           ACCEPTANCE_ARTIFACTS_DIR: ${{ runner.temp }}/gate-artifacts
           GATE_BASE_JSON: >-
             ${{ toJSON(fromJSON(format(
-              '{{"eventName":"{0}","isDraft":{1},"docsOnly":{2},"expectedHeadSha":"{3}","prHeadSha":"{4}","baseSha":"{5}","mergeRef":"{6}","runId":"{7}","runAttempt":{8},"jobs":{{"static":"{9}","build":"{10}","codeql-javascript-typescript":"{11}","r1-windows-authz":"{12}","mfa-postgres16":"{13}","b22-browser-core":"{14}","b22-browser-admin-vehicle-verify":"{15}"}},"requiredArtifacts":["b22-core-provenance","b22-admin-smtp-chrome-http-pg16","b22-admin-vehicle-provenance"]}}',
+              '{{"eventName":"{0}","isDraft":{1},"docsOnly":{2},"expectedHeadSha":"{3}","prHeadSha":"{4}","baseSha":"{5}","mergeRef":"{6}","runId":"{7}","runAttempt":{8},"jobs":{{"static":"{9}","build":"{10}","codeql-javascript-typescript":"{11}","r1-windows-authz":"{12}","mfa-postgres16":"{13}","b22-browser-core":"{14}","b22-browser-admin-vehicle-verify":"{15}"}},"impactDecisions":{{"foundation_static":"{16}","api_build":"{17}","codeql_js_ts":"{18}","r1_windows":"{19}","mfa_postgres":"{20}","b22_browser":"{21}"}},"requiredArtifacts":["b22-core-provenance","b22-admin-smtp-chrome-http-pg16","b22-admin-vehicle-provenance"]}}',
               github.event_name,
               github.event.pull_request.draft == true,
               needs.static.outputs.docs_only == 'true',
@@ -1345,7 +1385,13 @@ jobs:
               needs.r1-windows-authz.result,
               needs.mfa-postgres16.result,
               needs.b22-browser-core.result,
-              needs.b22-browser-admin-vehicle-verify.result
+              needs.b22-browser-admin-vehicle-verify.result,
+              needs.static.outputs.decision_foundation_static,
+              needs.static.outputs.decision_api_build,
+              needs.static.outputs.decision_codeql_js_ts,
+              needs.static.outputs.decision_r1_windows,
+              needs.static.outputs.decision_mfa_postgres,
+              needs.static.outputs.decision_b22_browser
             ))) }}
         run: |
           ACTUAL_SHA="$(git rev-parse HEAD)"

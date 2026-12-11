@@ -13,6 +13,20 @@ This directory and its companion workflows under `.github/workflows/` implement 
 - **Class D (Periodic weekly):** Full-history `Gitleaks`, full `actionlint`/`zizmor`, `Knip` unused inventory, `OSV-Scanner`, `Semgrep CE`, `OWASP ZAP` ephemeral baseline, `StrykerJS`, and `k6 OSS` ephemeral load smoke.
 - **Class E (On-demand):** `workflow_dispatch` on all four workflows.
 
+## CI Impact Planner (`CI-IMPACT-PLAN-v1`)
+
+`quality/ci/ci-impact-plan.mjs` is the single deterministic decision source for required-check
+selection on PRs. It runs from the trusted PR-base checkout in the Foundation workflow and emits
+per-required-check decisions: `RUN`, `REUSED` (verified previous real run with matching input
+fingerprint for the exact SHA), `NOT_APPLICABLE` (proven no impact), or `FULL_FALLBACK` (any
+uncertainty runs everything). `quality/ci/docs-only-classifier.mjs` is a thin legacy wrapper
+delegating to the planner; it remains only as a bootstrap fallback for bases predating the planner.
+Required status-check context names are unchanged; jobs are skipped only at job level. The four
+GitHub default CodeQL checks always run. `closure-20x` stays manual-only (`workflow_dispatch`).
+Previous-proof reuse is accepted only via validated proof records (`--proofs=<file>` or
+`CI_IMPACT_PROOFS_JSON`) with matching relevant-input fingerprint, blob SHAs, workflow/toolchain
+fingerprints, successful completed attempt and unexpired record; absence of proof always means `RUN`.
+
 ## 13-Tool Decisions
 
 | Tool | Verdict | Environment | Notes |
