@@ -6,17 +6,18 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseGapReport, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseGapReport, parseGapReportV2, gapFeedbackVersion, ciEvidenceFingerprint, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
 const early = '2026-01-01T00:00:00Z', done = '2026-01-01T00:01:00Z', late = '2026-01-01T00:02:00Z'
 const comment = (body, id = 1, updated_at = early) => ({ id, body, updated_at, user, author_association: 'OWNER' })
+const reviewFp = reviewDiffFingerprint({ prFiles: [] })
 const review = (overrides = {}, id = 1, stamp = early) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     writers: 'writer session', reviewer: 'separate session', transport: 'relay', inspected: 'source',
     coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
-    verdict: 'PASS', ...overrides }
+    verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
   return comment(['REVIEW-PROVENANCE-v1', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
 const codex = (overrides = {}) => ({
@@ -26,19 +27,25 @@ const codex = (overrides = {}) => ({
   user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' }
 })
 const gap = (overrides = {}, id = 2, stamp = done) => {
+  const baseSnap = { pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
+    draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
+    comments: [review()], timeline: [], ci: ciFixture(), createdAt: early, author: user.login, body: 'Scope' }
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
+    feedbackVersion: gapFeedbackVersion(baseSnap), ciEvidenceFingerprint: ciEvidenceFingerprint(baseSnap.ci),
     writers: 'writer session', reviewer: 'gap session', transport: 'relay', inspected: 'complete diff',
     coverage: 'requirements traced end to end', evidence: 'executed tests and CI', findings: 'none',
     required_proof: 'VERIFIED', independence: 'VERIFIED', read_only: 'true', resolves: 'none',
     verdict: 'GAP PASS', ...overrides }
-  return comment(['TASK-GAP-AUDIT-v1', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
+  return comment(['TASK-GAP-AUDIT-v2', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
+function ciFixture() { return { checks:[{id:10,app:1,name:'static',status:'completed',conclusion:'success',started:early,completed:done}], runs:[{id:11,workflow:1,attempt:1,status:'completed',conclusion:'success',updated:done}], statuses:[] } }
 const input = { dedupChecked: true, disposition: 'no-proposal', summary: 'No enduring change supported.', search: 'Existing rules and PR search checked.' }
-const ci = () => ({ checks:[{id:10,app:1,name:'static',status:'completed',conclusion:'success',started:early,completed:done}], runs:[{id:11,workflow:1,attempt:1,status:'completed',conclusion:'success',updated:done}], statuses:[] })
+const ci = ciFixture
 const snapshot = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
   draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
   comments: [review(), gap()], timeline: [], ci:ci(), createdAt: early, author: user.login, body: 'Scope' })
 const analyzed = s => ({ ...input, ...analysisContext(s) })
+const restampGap = s => { s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci) }); return s }
 const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final')); return s }
 function blocked(s, id) { assert.ok(evaluate(s).failures.includes(id), id) }
 
@@ -48,6 +55,7 @@ test('absence of Codex never blocks; unresolved Codex findings stay adverse inve
   assert.deepEqual(evaluate(s).failures, [])
   const withFindings = good()
   withFindings.comments.push({ ...codex({ has_any_findings: true, has_unresolved_findings: true }), id: 7 })
+  restampGap(withFindings)
   // evaluate() no longer has a Codex gate; the finding must be dispositioned as feedback.
   assert.deepEqual(evaluate(withFindings, { requireLearning: false }).failures, [])
   const inv = feedbackInventory(withFindings)
@@ -57,8 +65,9 @@ test('absence of Codex never blocks; unresolved Codex findings stay adverse inve
 })
 
 test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
-  assert.notEqual(parseGapReport(gap()), null)
-  assert.equal(parseGapReport({ ...gap(), author_association: 'NONE' }), null)
+  assert.notEqual(parseGapReportV2(gap()), null)
+  assert.equal(parseGapReport(gap()), null)
+  assert.equal(parseGapReportV2({ ...gap(), author_association: 'NONE' }), null)
   assert.deepEqual(evaluate(good()).failures, [])
   for (const bad of [
     gap({ verdict: 'GAP FINDINGS', findings: 'Missing journey' }),
@@ -67,14 +76,54 @@ test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
     gap({ required_proof: 'INCOMPLETE' }), gap({ findings: 'Open defect' }),
     gap({ independence: 'UNVERIFIED' }), gap({ read_only: 'false' }),
     gap({ writers: 'UNVERIFIED writer' }), gap({ reviewer: 'UNKNOWN' }),
+    gap({ feedbackVersion: '0'.repeat(64) }), gap({ ciEvidenceFingerprint: '0'.repeat(64) }),
     { ...gap(), author_association: 'NONE' },
-    comment('TASK-GAP-AUDIT-v1\ntarget: malformed', 2, done)
+    comment('TASK-GAP-AUDIT-v2\ntarget: malformed', 2, done)
   ]) {
     const s = good(); s.comments = [review(), bad]
     blocked(s, 'PR-GAP-01')
   }
   const noGap = good(); noGap.comments = [review()]
   blocked(noGap, 'PR-GAP-01')
+})
+
+test('GAP v2 bindings: feedback or CI change invalidates, posting GAP does not', () => {
+  const s0 = snapshot()
+  const fv0 = gapFeedbackVersion(s0), ci0 = ciEvidenceFingerprint(s0.ci)
+  // Posting the GAP report itself must not change its own feedbackVersion.
+  assert.equal(gapFeedbackVersion({ ...s0, comments: [...s0.comments, gap()] }), fv0)
+  // New ordinary feedback changes feedbackVersion.
+  const withComment = { ...s0, comments: [...s0.comments, comment('New finding', 31, late)] }
+  assert.notEqual(gapFeedbackVersion(withComment), fv0)
+  // CI progress alone (new pending check) changes CI fingerprint but not feedback.
+  assert.equal(gapFeedbackVersion({ ...s0, ci: { ...s0.ci, checks: [...s0.ci.checks, { id: 99, app: 1, name: 'extra', status: 'in_progress', conclusion: null, started: late, completed: null }] } }), fv0)
+  assert.notEqual(ciEvidenceFingerprint({ ...s0.ci, checks: [...s0.ci.checks, { id: 99, app: 1, name: 'extra', status: 'in_progress', conclusion: null, started: late, completed: null }] }), ci0)
+  // Settled-CI requirement: pending check blocks GAP acceptance even with matching fingerprints.
+  const pending = good()
+  pending.ci = { ...pending.ci, checks: [...pending.ci.checks, { id: 99, app: 1, name: 'extra', status: 'in_progress', conclusion: null, started: late, completed: null }] }
+  pending.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(pending), ciEvidenceFingerprint: ciEvidenceFingerprint(pending.ci) })
+  blocked(pending, 'PR-GAP-01')
+  // Feedback change after GAP invalidates it.
+  const drifted = good()
+  drifted.comments.push(comment('Late feedback', 32, late))
+  blocked(drifted, 'PR-GAP-01')
+})
+
+test('review applicability: unrelated main delta reuses, relevant delta requires targeted review', () => {
+  const prior = { head, author: 'maintainer', prFilesFingerprint: reviewDiffFingerprint({ prFiles: [] }) }
+  const cur = (mainDeltaFiles, extra = {}) => ({ head, author: 'maintainer',
+    prFilesFingerprint: prior.prFilesFingerprint, prFiles: [], mainDeltaFiles, ...extra })
+  assert.equal(assessReviewApplicability(prior, cur([])).reuse, true)
+  assert.equal(assessReviewApplicability(prior, cur([{ filename: 'docs/notes.md' }])).reuse, true)
+  const api = assessReviewApplicability(prior, cur([{ filename: 'packages/api/src/modules/dogruadres-access/service.ts' }]))
+  assert.equal(api.reuse, false); assert.ok(api.scope.includes('api-src'))
+  assert.equal(assessReviewApplicability(prior, cur([{ filename: 'bun.lock' }])).reuse, false)
+  assert.equal(assessReviewApplicability(prior, cur([{ filename: 'mystery/file.bin' }])).reuse, false)
+  assert.equal(assessReviewApplicability(prior, { ...cur([]), head: base }).reuse, false)
+  assert.equal(assessReviewApplicability(prior, { ...cur([]), prFilesFingerprint: '0'.repeat(64) }).reuse, false)
+  assert.equal(assessReviewApplicability(prior, cur(undefined)).reuse, false)
+  assert.equal(assessReviewApplicability(prior, { ...cur([]), prFiles: [{ filename: 'packages/api/src/a.ts' }],
+    mainDeltaFiles: [{ filename: 'packages/api/src/a.ts' }] }).reuse, false)
 })
 
 test('adverse GAP reports require later resolving GAP PASS; edits invalidate resolution', () => {
@@ -171,13 +220,17 @@ function fixture(options = {}) {
     if (path.includes('/actions/runs?')) return [{total_count:1,workflow_runs:[{id:11,workflow_id:1,run_attempt:1,status:'completed',conclusion:'success',updated_at:done}]}]
     if (path.includes('/statuses?')) return [[]]
     if (path.includes('/issues/') && path.includes('/comments')) return [s.comments.slice(0,1),s.comments.slice(1)]
+    if (path.includes('/pulls/') && path.includes('/files')) return [[]]
     if (path.includes('/timeline') || path.includes('/reactions') || path.includes('/pulls/')) return [[]]
     throw Error('Unexpected call: ' + args.join(' '))
   }
-  return { c:client(run), writes:() => writes, calls }
+  return { c:client(run), writes:() => writes, calls, restamp: () => {
+    const loaded = client(run).load(1)
+    s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(loaded), ciEvidenceFingerprint: ciEvidenceFingerprint(loaded.ci) })
+  } }
 }
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
-  const f = fixture()
+  const f = fixture(); f.restamp()
   assert.equal(f.c.load(1).comments.length,2)
   const payload = analyzed(f.c.load(1))
   assert.equal(f.c.record(1,payload,'final'),'updated')
@@ -189,7 +242,7 @@ test('CLI adapter paginates, writes one slot, rereads, and retries without mutat
 test('CLI adapter fails closed on partial pagination, drift or API failure', () => {
   assert.throws(() => fixture({incomplete:true}).c.load(1),/pagination/)
   assert.throws(() => fixture({drift:true}).c.load(1),/changed/)
-  const f = fixture({writeError:true})
+  const f = fixture({writeError:true}); f.restamp()
   assert.throws(() => f.c.record(1,analyzed(f.c.load(1)),'final'),/API error/)
   blocked(f.c.load(1),'PR-READY-08')
 })
@@ -198,6 +251,8 @@ test('Codex activity alone never blocks the gate; only evidence gaps do', () => 
   const s = good()
   s.reactions.push({ user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' }, content: 'eyes', created_at: late })
   s.comments.push(comment('@codex review', 12, late))
+  // New feedback requires a fresh GAP bound to it; Codex itself adds no gate failure.
+  s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(s) })
   assert.deepEqual(evaluate(s, { requireLearning: false }).failures, [])
   assert.ok(!evaluate(s).failures.includes('PR-READY-07'))
 })
@@ -231,6 +286,8 @@ test('invalid PASS can be reconciled; unauthorized report-shaped comments have n
   blocked(s,'PR-READY-03')
   const t = good()
   t.comments.push({...review({verdict:'BLOCKED'},9,late),author_association:'NONE'})
+  restampGap(t)
+  t.body = writeSlot(t.body,makeRecord(t,analyzed(t),'final'))
   assert.deepEqual(evaluate(t).failures,[])
   t.comments = t.comments.filter(c => c.id !== 1)
   blocked(t,'PR-READY-03')
@@ -252,10 +309,11 @@ test('record input cannot be relabeled with new review or CI evidence', () => {
   blocked(t,'PR-READY-08')
   assert.throws(() => makeRecord(t,oldInput,'final'),/Analyzed evidence changed/)
   assert.throws(() => makeRecord(t,analyzed(t),'final'),/settled CI/)
-  assert.deepEqual(evaluate(t,{requireLearning:false}).failures,[])
+  assert.deepEqual(evaluate(t,{requireLearning:false}).failures,['PR-GAP-01'])
   t.ci.runs[0] = {...t.ci.runs[0],status:'completed',conclusion:'success'}
   t.ci.checks.push({...t.ci.checks[0],id:12,completed:late})
   blocked(t,'PR-READY-08')
+  restampGap(t)
   t.body = writeSlot(t.body,makeRecord(t,analyzed(t),'final'))
   assert.deepEqual(evaluate(t).failures,[])
 })
@@ -265,7 +323,8 @@ test('pagination rejects repeated cursors, repeated nodes and incomplete totals'
   assert.throws(() => fixture({badTotal:true}).c.load(1),/Incomplete check_runs/)
 })
 test('response lost after successful write: fresh retry leaves one unchanged slot', () => {
-  const f = fixture({lostResponse:true}), payload = analyzed(f.c.load(1))
+  const f = fixture({lostResponse:true}); f.restamp()
+  const payload = analyzed(f.c.load(1))
   assert.throws(() => f.c.record(1,payload,'final'),/Response lost/)
   assert.equal(f.c.record(1,payload,'final'),'unchanged')
   assert.equal(f.writes(),1)
@@ -278,12 +337,15 @@ test('trusted ordinary feedback invalidates final learning until reanalysis', ()
   s.comments.push(feedback)
   blocked(s,'PR-READY-08')
   assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
+  restampGap(s)
   s.body = writeSlot(s.body,makeRecord(s,analyzed(s),'final'))
   assert.deepEqual(evaluate(s).failures,[])
   feedback.body = 'Updated finding disposition'
   blocked(s,'PR-READY-08')
   const fresh = good()
   fresh.comments.push({...feedback,author_association:'NONE'})
+  restampGap(fresh)
+  fresh.body = writeSlot(fresh.body,makeRecord(fresh,analyzed(fresh),'final'))
   assert.deepEqual(evaluate(fresh).failures,[])
 })
 test('separate pending CI work blocks final learning despite a newer successful run', () => {
@@ -296,8 +358,9 @@ test('separate pending CI work blocks final learning despite a newer successful 
       {...previous,[clock]:late,id:previous.id+100,status:'completed',conclusion:'success'}
     ]
     assert.throws(() => makeRecord(s,analyzed(s),'final'),/settled CI/)
-    assert.deepEqual(evaluate(s,{requireLearning:false}).failures,[])
+    assert.deepEqual(evaluate(s,{requireLearning:false}).failures,['PR-GAP-01'])
     s.ci[kind][0] = {...s.ci[kind][0],status:'completed',conclusion:'failure'}
+    restampGap(s)
     s.body = writeSlot(s.body,makeRecord(s,analyzed(s),'final'))
     assert.deepEqual(evaluate(s).failures,[])
   }
@@ -312,6 +375,7 @@ test('material PR body changes invalidate learning without hashing the slot itse
   s.body = writeSlot(prefix + '\n\nChanged acceptance evidence', value)
   blocked(s,'PR-READY-08')
   assert.throws(() => makeRecord(s,old,'final'),/Analyzed evidence changed/)
+  restampGap(s)
   const fresh = analyzed(s)
   s.body = writeSlot(s.body,makeRecord(s,fresh,'final'))
   assert.deepEqual(evaluate(s).failures,[])

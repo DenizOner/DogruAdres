@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest,
   classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY } from "./ci-impact-plan.mjs";
+import { mintVerifiedProofForTest } from "./ci-impact-plan.test-helpers.mjs";
 
 const HEAD = "b".repeat(40), BASE = "a".repeat(40), MAIN = BASE, MERGE = "e".repeat(40);
 const BLOB = "c".repeat(40);
@@ -96,12 +97,16 @@ test("unrelated main delta does not invalidate; relevant main delta flips decisi
 });
 
 function proofFor(p, job, patch = {}) {
-  return { job, pr: 757, repository: REPOSITORY, runId: "12345", attempt: 2,
+  return mintVerifiedProofForTest({ job, pr: 757, repository: REPOSITORY, runId: "12345", attempt: 2,
     conclusion: "success", status: "completed", mergeTreeId: "f".repeat(40),
     expiresAt: "2026-12-12T00:00:00Z",
     relevantBlobs: { "packages/api/src/a.ts": BLOB },
     fingerprint: p.jobs[job].fingerprint, workflowFingerprint: "wf1", toolchainFingerprint: "tc1",
-    ...patch };
+    ...patch });
+}
+function rawProofFor(p, job, patch = {}) {
+  const { ...rest } = proofFor(p, job, patch);
+  return rest;
 }
 
 test("verified previous proof reuses; every mismatch runs again", () => {
@@ -109,6 +114,8 @@ test("verified previous proof reuses; every mismatch runs again", () => {
   const base = plan(files);
   const ok = plan(files, { previousProofs: [proofFor(base, "api_build")] });
   assert.equal(dec(ok, "api_build"), "REUSED");
+  // Self-asserted JSON (no API-verification marker) can never produce REUSED.
+  assert.equal(dec(plan(files, { previousProofs: [rawProofFor(base, "api_build")] }), "api_build"), "RUN");
   assert.equal(dec(ok, "mfa_postgres"), "RUN"); // no proof for it
   const mismatches = [
     proofFor(base, "api_build", { fingerprint: "0".repeat(64) }),
