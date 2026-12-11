@@ -14,7 +14,8 @@ import Foundation from "../modules/dogruadres-access/service"
  * test traffic. The demo password comes from REALAPP_SEED_PASSWORD
  * (synthetic CI fixture value, never a real credential).
  */
-export default async function ({ container, logger }: ExecArgs) {
+export default async function ({ container }: ExecArgs) {
+  const logger = container.resolve("logger") as unknown as { info: (message: string) => void }
   const password = process.env.REALAPP_SEED_PASSWORD
   if (!password) throw new Error("REFUSED: REALAPP_SEED_PASSWORD is required for the real-app seed")
   const email = "realapp-owner@example.invalid"
