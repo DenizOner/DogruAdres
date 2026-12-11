@@ -79,8 +79,22 @@ describe("RehberModuleService", () => {
     svc.listOrgContactChannels = jest.fn(async (filter: any) =>
       channels.filter((c) => Object.entries(filter).every(([k, v]) => (v === null ? c[k] == null : c[k] === v)))
     )
+    const merges: any[] = []
+    svc.createOrgContactMerges = jest.fn(async (data: any) => {
+      const m = { id: `dacmrg_${merges.length + 1}`, ...data, unmerged_at: null }
+      merges.push(m)
+      return m
+    })
+    svc.listOrgContactMerges = jest.fn(async (filter: any) =>
+      merges.filter((m) => Object.entries(filter).every(([k, v]) => (v === null ? m[k] == null : m[k] === v)))
+    )
+    svc.updateOrgContactMerges = jest.fn(async (data: any) => {
+      const idx = merges.findIndex((m) => m.id === data.id)
+      merges[idx] = { ...merges[idx], ...data }
+      return merges[idx]
+    })
 
-    return { svc, txManager, calls, store, audits, outboxes, relationships, channels }
+    return { svc, txManager, calls, store, audits, outboxes, relationships, channels, merges }
   }
 
   it("creates an org-private contact with atomic audit and outbox", async () => {
@@ -293,5 +307,181 @@ describe("RehberModuleService", () => {
         { transactionManager: txManager } as any
       )
     ).rejects.toThrow()
+  })
+
+  it("archives and restores a card with distinct audit actions", async () => {
+    const { svc, txManager, audits } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const created = await svc.createContact(
+      "daorg_1",
+      { display_name: "Arşivlenecek Kişi", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const archived = await svc.archiveContact("daorg_1", created.id, adapter, { transactionManager: txManager } as any)
+    expect(archived.status).toBe("archived")
+    expect(audits[audits.length - 1].action).toBe("contact.archived")
+
+    const restored = await svc.restoreContact("daorg_1", created.id, adapter, { transactionManager: txManager } as any)
+    expect(restored.status).toBe("active")
+    expect(audits[audits.length - 1].action).toBe("contact.restored")
+  })
+
+  it("blocks delete when the card has business relationships", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const created = await svc.createContact(
+      "daorg_1",
+      {
+        display_name: "İlişkili Kişi",
+        contact_type: "customer",
+        relationships: [{ relationship_type: "customer" }],
+      },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    // managerHasBusinessRefs_ queries relationships via execute; wire it:
+    const originalExecute = txManager.execute
+    txManager.execute = jest.fn(async (sql: string, params: any[]) => {
+      if (sql.includes("da_org_contact_relationship") && sql.includes("contact_id = ?")) {
+        return [{ "?column?": 1 }]
+      }
+      return originalExecute(sql, params)
+    })
+    await expect(
+      svc.deleteContact("daorg_1", created.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_CONTACT_HAS_BUSINESS_REFS")
+    expect(store[0].deleted_at).toBeNull()
+  })
+
+  it("is idempotent for repeated client_mutation_id creates", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const first = await svc.createContact(
+      "daorg_1",
+      { display_name: "Idempotent Kişi", client_mutation_id: "mut-1" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const second = await svc.createContact(
+      "daorg_1",
+      { display_name: "Idempotent Kişi", client_mutation_id: "mut-1" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    expect(second.id).toBe(first.id)
+    expect(store).toHaveLength(1)
+  })
+
+  it("merges a source card into canonical and unmerges it back", async () => {
+    const { svc, txManager, store, relationships, channels, merges } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const canonical = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kanonik Kart", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const source = await svc.createContact(
+      "daorg_1",
+      {
+        display_name: "Kanonik Kart",
+        contact_type: "customer",
+        relationships: [{ relationship_type: "supplier" }],
+        channels: [{ channel_kind: "email", purpose: "general", value: "eski@firma.tr" }],
+      },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+
+    const merged = await svc.mergeContacts(
+      "daorg_1",
+      canonical.id,
+      source.id,
+      { reason: "Aynı kişi, mükerrer kayıt", preserved_fields: {} },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    expect(merged.merge.id).toBeTruthy()
+    expect(store.find((r: any) => r.id === source.id).status).toBe("archived")
+    expect(relationships.filter((r: any) => r.contact_id === canonical.id)).toHaveLength(1)
+    expect(channels.filter((c: any) => c.contact_id === canonical.id)).toHaveLength(1)
+    expect(merges).toHaveLength(1)
+
+    const unmerged = await svc.unmergeContacts(
+      "daorg_1",
+      merged.merge.id,
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    expect(unmerged.merge.unmerged_at).toBeTruthy()
+    expect(store.find((r: any) => r.id === source.id).status).toBe("active")
+    expect(relationships.filter((r: any) => r.contact_id === source.id)).toHaveLength(1)
+    expect(channels.filter((c: any) => c.contact_id === source.id)).toHaveLength(1)
+    expect(relationships.filter((r: any) => r.contact_id === canonical.id)).toHaveLength(0)
+  })
+
+  it("lists duplicate candidates within the same organization only", async () => {
+    const { svc, txManager } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    await svc.createContact(
+      "daorg_1",
+      { display_name: "Aynı Kişi", business_email: "ayni@firma.tr" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    await svc.createContact(
+      "daorg_1",
+      { display_name: "Aynı Kişi", business_email: "ayni@firma.tr" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const otherAdapter = jest.fn(async () => ({
+      organizationId: "daorg_2",
+      personId: "daprs_owner2",
+      actorType: "user" as const,
+      actorId: "usr_owner2",
+      role: "owner" as const,
+    }))
+    await svc.createContact(
+      "daorg_2",
+      { display_name: "Aynı Kişi", business_email: "ayni@firma.tr" },
+      otherAdapter,
+      { transactionManager: txManager } as any
+    )
+    const groups = await svc.listDuplicateCandidates("daorg_1", {} as any)
+    expect(groups).toHaveLength(1)
+    expect(groups[0]).toHaveLength(2)
+    expect(groups[0].every((r: any) => r.organization_id === "daorg_1")).toBe(true)
   })
 })

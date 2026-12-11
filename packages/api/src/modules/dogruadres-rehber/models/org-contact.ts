@@ -28,6 +28,7 @@ export const OrgContact = model
     notes: model.text().nullable(),
     status: model.enum(["active", "archived"]).default("active"),
     departed_at: model.dateTime().nullable(),
+    client_mutation_id: model.text().nullable(),
     created_by_person_id: model.text(),
     updated_by_person_id: model.text(),
   })
@@ -47,6 +48,12 @@ export const OrgContact = model
       name: "IDX_da_org_contact_org_kind_live",
       on: ["organization_id", "card_kind"],
       where: "deleted_at IS NULL",
+    },
+    {
+      name: "IDX_da_org_contact_org_client_mutation_live",
+      on: ["organization_id", "client_mutation_id"],
+      unique: true,
+      where: "deleted_at IS NULL AND client_mutation_id IS NOT NULL",
     },
   ])
   .checks([

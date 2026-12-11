@@ -52,6 +52,7 @@ const createContactRequestSchema = z
     notes: z.string().nullable().optional(),
     relationships: z.array(relationshipRequestSchema).max(50).optional(),
     channels: z.array(channelRequestSchema).max(100).optional(),
+    client_mutation_id: z.string().max(128).optional(),
   })
   .strict()
 

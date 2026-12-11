@@ -56,6 +56,8 @@ export function allowedPublicRequest(method,path){
     '/organization/catalog':['GET'],
     '/organization/catalog/canonical':['GET'],
     '/organization/contacts':['GET','POST'],
+    '/organization/contacts/candidates':['GET'],
+    '/organization/contacts/merge':['GET','POST'],
     '/organization/inventory':['GET','POST'],
     '/organization/buyer-context':['GET','POST'],
     '/organization/buyer-permissions':['GET','POST'],

@@ -16,7 +16,7 @@ const contactIdSchema = z.string().regex(/^dacnt_[A-Za-z0-9_-]{1,80}$/)
 const updateOrDepartSchema = z
   .object({
     organization_id: orgIdSchema,
-    action: z.enum(["update", "depart"]).optional(),
+    action: z.enum(["update", "depart", "archive", "restore"]).optional(),
     display_name: z.string().optional(),
     card_kind: z.enum(["person", "company", "unknown"]).optional(),
     first_name: z.string().nullable().optional(),
@@ -200,19 +200,15 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   const { organization_id: orgId, action, ...payload } = parsed.data
 
   try {
+    const adapter = buildPolicyAAdapter(svc, token, orgId)
     const contact =
       action === "depart"
-        ? await rehberService.markContactDeparted(
-            orgId,
-            contactId,
-            buildPolicyAAdapter(svc, token, orgId)
-          )
-        : await rehberService.updateContact(
-            orgId,
-            contactId,
-            payload,
-            buildPolicyAAdapter(svc, token, orgId)
-          )
+        ? await rehberService.markContactDeparted(orgId, contactId, adapter)
+        : action === "archive"
+          ? await rehberService.archiveContact(orgId, contactId, adapter)
+          : action === "restore"
+            ? await rehberService.restoreContact(orgId, contactId, adapter)
+            : await rehberService.updateContact(orgId, contactId, payload, adapter)
     return res.json({ contact: mapContactResponse(contact) })
   } catch (error: any) {
     if (error instanceof RehberInputError) {
@@ -256,6 +252,9 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
   } catch (error: any) {
     if (error?.message === "REHBER_CONTACT_NOT_FOUND") {
       return res.status(404).json({ message: "Not found" })
+    }
+    if (error?.message === "REHBER_CONTACT_HAS_BUSINESS_REFS") {
+      return res.status(409).json({ message: "İlişkili iş kaydı bulunan kart silinemez" })
     }
     if (error?.message === "REHBER_ACCESS_DENIED") {
       return res.status(403).json({ message: "Access denied" })
