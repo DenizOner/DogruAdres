@@ -10,6 +10,7 @@ import { randomUUID } from "node:crypto"
 import { Migration20261205000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261205000001"
 import { Migration20261205030000 } from "../../src/modules/dogruadres-quote/migrations/Migration20261205030000"
 import { Migration20261206000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261206000001"
+import { Migration20261211000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261211000001"
 import { Migration20261205020000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261205020000"
 import QuoteModuleService from "../../src/modules/dogruadres-quote/service"
 
@@ -244,6 +245,48 @@ function bindQuoteServiceToTx(tx: Query) {
     )
     return rows[0]
   }
+  // #779 send-history + idempotency adapters (real PG tables, raw tx).
+  svc.createQuoteSends = async (data: Record<string, any>) => {
+    const id = `daqs_${randomUUID().slice(0, 12)}`
+    const rows = await tx.unsafe(
+      `INSERT INTO "da_quote_send" (id, organization_id, quote_id, version_number, recipient_name, recipient_contact_id, recipient_channel, sent_at, sent_by_person_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [
+        id,
+        data.organization_id,
+        data.quote_id,
+        data.version_number,
+        data.recipient_name,
+        data.recipient_contact_id ?? null,
+        data.recipient_channel,
+        data.sent_at instanceof Date ? data.sent_at.toISOString() : data.sent_at,
+        data.sent_by_person_id,
+      ]
+    )
+    return rows[0]
+  }
+  svc.listQuoteSends = async (filter: Record<string, any>, cfg?: any) => {
+    const limit = Math.max(1, Math.min(500, Number(cfg?.take ?? 100)))
+    return tx.unsafe(
+      `SELECT * FROM "da_quote_send" WHERE organization_id = $1 AND quote_id = $2 AND deleted_at IS NULL ORDER BY sent_at ASC LIMIT $3`,
+      [filter.organization_id, filter.quote_id, limit]
+    )
+  }
+  svc.listQuoteIdempotencies = async (filter: Record<string, any>) => {
+    return tx.unsafe(
+      `SELECT * FROM "da_quote_idempotency" WHERE organization_id = $1 AND actor_person_id = $2 AND operation = $3 AND idempotency_key = $4 AND deleted_at IS NULL`,
+      [filter.organization_id, filter.actor_person_id, filter.operation, filter.idempotency_key]
+    )
+  }
+  svc.createQuoteIdempotencies = async (data: Record<string, any>) => {
+    const id = `daqi_${randomUUID().slice(0, 12)}`
+    const rows = await tx.unsafe(
+      `INSERT INTO "da_quote_idempotency" (id, organization_id, actor_person_id, operation, idempotency_key, quote_id)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+      [id, data.organization_id, data.actor_person_id, data.operation, data.idempotency_key, data.quote_id]
+    )
+    return rows[0]
+  }
   return { svc: svc as QuoteModuleService, ctx }
 }
 
@@ -261,15 +304,25 @@ async function run() {
   await applyMigration(new Migration20261205030000(null as any, null as any))
   await applyMigration(new Migration20261206000001(null as any, null as any))
   await applyMigration(new Migration20261205020000(null as any, null as any))
+  await applyMigration(new Migration20261211000001(null as any, null as any))
 
   const orgId = `daorg_qt_${randomUUID().slice(0, 8)}`
   const otherOrgId = `daorg_other_${randomUUID().slice(0, 8)}`
   const personId = `daper_qt_${randomUUID().slice(0, 8)}`
+  const approverPersonId = `daper_qa_${randomUUID().slice(0, 8)}`
   const allowOwner = async () => ({
     organizationId: orgId,
     personId,
     actorType: "customer" as const,
     actorId: "cus_qt_1",
+    role: "owner" as const,
+  })
+  // #779 four-eyes: approver must differ from the quote creator.
+  const allowApprover = async () => ({
+    organizationId: orgId,
+    personId: approverPersonId,
+    actorType: "customer" as const,
+    actorId: "cus_qt_2",
     role: "owner" as const,
   })
 
@@ -291,17 +344,17 @@ async function run() {
     )
     quoteId = created.id
     await assert.rejects(
-      () => svc.recordSend(orgId, quoteId, { recipient_name: "Mehmet", recipient_channel: "whatsapp" }, allowOwner, ctx as any),
+      () => svc.recordSend(orgId, quoteId, { recipient_name: "Mehmet", recipient_channel: "whatsapp", expected_version: 1 }, allowOwner, ctx as any),
       /QUOTE_APPROVAL_REQUIRED/
     )
-    await svc.approveQuote(orgId, quoteId, allowOwner, ctx as any)
+    await svc.approveQuote(orgId, quoteId, allowApprover, ctx as any, { expected_version: 1 })
     const [v1Approved] = await tx.unsafe(`SELECT status FROM "da_quote_version" WHERE quote_id = $1 AND version_number = 1`, [quoteId])
     assert.equal(v1Approved.status, "approved")
-    await svc.recordSend(orgId, quoteId, { recipient_name: "Mehmet", recipient_channel: "whatsapp" }, allowOwner, ctx as any)
+    await svc.recordSend(orgId, quoteId, { recipient_name: "Mehmet", recipient_channel: "whatsapp", expected_version: 1 }, allowOwner, ctx as any)
     const [qRow] = await tx.unsafe(`SELECT recipient_contact_id, status, approved_by_person_id, approved_version FROM "da_quote" WHERE id = $1`, [quoteId])
     assert.equal(qRow.status, "sent")
     assert.equal(qRow.recipient_contact_id, "dact_keep_99")
-    assert.equal(qRow.approved_by_person_id, personId)
+    assert.equal(qRow.approved_by_person_id, approverPersonId)
     assert.equal(Number(qRow.approved_version), 1)
     const [v1Row] = await tx.unsafe(`SELECT recipient_name, status FROM "da_quote_version" WHERE quote_id = $1 AND version_number = 1`, [quoteId])
     assert.equal(v1Row.recipient_name, "Mehmet")

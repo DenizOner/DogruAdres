@@ -7,6 +7,8 @@ import {
   renderQuoteJpgAsync,
   shouldRenderDraftWatermark,
   wrapText,
+  pdfHexText,
+  pdfHexToText,
 } from "../../../modules/dogruadres-quote/document-renderer"
 import { addBusinessDaysIstanbul, isQuoteExpired } from "../../../modules/dogruadres-quote/business-days"
 import {
@@ -73,10 +75,20 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const pdfBuf = renderQuotePdf(base)
     const pdfText = pdfBuf.toString("utf8")
     expect(pdfText.slice(0, 8)).toBe("%PDF-1.4")
-    expect(pdfText).toContain("Şekerpınar")
-    expect(pdfText).toContain("Örnek Otomotiv")
-    expect(pdfText).toContain("Vergi No")
-    expect(pdfText).toContain("(TASLAKKİTAPÇI1234567890)".slice(0, 24) === "(TASLAKKİTAPÇI1234567890)" ? "TASLAKKİTAPÇI1234567890" : "")
+    // Denetçi A1: glyphs must be selected via CID hex strings, not raw
+    // UTF-8 literals. Decode the emitted hex back through the font cmap
+    // and require the original Turkish strings to round-trip.
+    const hexes = [...pdfText.matchAll(/<([0-9a-fA-F]{8,})>/g)].map((m) => m[1])
+    expect(hexes.length).toBeGreaterThan(3)
+    const decoded390 = hexes.map((h) => pdfHexToText(h, 400)).join(" ")
+    expect(decoded390).toContain("Şekerpınar")
+    expect(decoded390).toContain("Örnek Otomotiv")
+    expect(decoded390).toContain("Vergi No")
+    expect(decoded390).toContain("DOĞRUADRES - TEKLİF BELGESİ")
+    expect(decoded390).toContain("TASLAKKİTAPÇI1234567890")
+    const decoded700 = hexes.map((h) => pdfHexToText(h, 700)).join(" ")
+    expect(decoded700).toContain("Şekerpınar")
+    expect(pdfHexToText(pdfHexText("ĞüşıİöçABC 123", 400).slice(1, -1), 400)).toBe("ĞüşıİöçABC 123")
     expect(pdfBuf.length).toBeGreaterThan(50000) // embedded font present
 
     // JPG: 2 x 1000 vs 1 x 2000 must differ now (unit price rendered).
@@ -118,13 +130,17 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       items,
     }
 
-    const pdf = renderQuotePdf(base).toString("ascii")
+    const pdfBuf2 = renderQuotePdf(base)
+    const pdf = pdfBuf2.toString("ascii")
     expect(pdf.startsWith("%PDF-1.4")).toBe(true)
     expect(pdf.trimEnd().endsWith("%%EOF")).toBe(true)
     expect(pdf).toContain("/Count 2")
-    expect(pdf).toContain("Bakim Kalemi 40")
+    const decoded2 = [...pdf.matchAll(/<([0-9a-fA-F]{8,})>/g)]
+      .map((m) => pdfHexToText(m[1], 400))
+      .join(" ")
+    expect(decoded2).toContain("Bakim Kalemi 40")
+    expect(decoded2).toContain("TASLAK")
     expect(pdf).toContain("0.85 0.08 0.08 rg")
-    expect(pdf).toContain("(TASLAK)")
 
     const disabledWm = renderQuotePdf({ ...base, draft_watermark_enabled: false }).toString("ascii")
     expect(disabledWm).not.toContain("0.85 0.08 0.08 rg")
@@ -286,7 +302,10 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       recipient_name: "Marmara Anadolu Lojistik Dagitim ve Otomotiv Sanayi Ticaret Anonim Sirketi Merkez Sube B",
       items: [{ description: "Fren Balatasi", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
     }).toString("ascii")
-    expect(pdfLongRecipient).toContain("Sube B")
+    const decodedLong = [...pdfLongRecipient.matchAll(/<([0-9a-fA-F]{8,})>/g)]
+      .map((m) => pdfHexToText(m[1], 400))
+      .join(" ")
+    expect(decodedLong).toContain("Sube B")
   })
 
   test("normalizeQuoteItems rejects totals exceeding PG integer range with ZodError (HTTP 400)", () => {

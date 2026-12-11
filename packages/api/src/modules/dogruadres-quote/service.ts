@@ -110,7 +110,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       !["user", "member", "customer"].includes(actor.actorType) ||
       !["owner", "admin", "member"].includes(actor.role) ||
       ((operation === "delete" || operation === "settings") && actor.role === "member") ||
-      (operation === "approve" && actor.role === "member")
+      (operation === "approve" && actor.role !== "owner")
     ) {
       throw new Error("QUOTE_ACCESS_DENIED")
     }

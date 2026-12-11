@@ -88,6 +88,127 @@ function pdfEscape(text: string): string {
   return pdfSafeText(text)
 }
 
+// --- CID/GID encoding for Type0 Identity-H fonts -------------------------
+// The embedded subset is a CIDFontType2 with /CIDToGIDMap /Identity, so
+// content streams must emit 2-byte CIDs (= glyph IDs of the subset font)
+// as hex strings, e.g. <00410042> Tj. Literal UTF-8 strings would be
+// misinterpreted as CID pairs and render wrong glyphs (Denetçi A1).
+type CmapTable = Map<number, number>
+
+function parseCmapFormat4(font: Buffer, offset: number): CmapTable {
+  const map = new Map<number, number>()
+  const length = font.readUInt16BE(offset + 2)
+  const segCount = font.readUInt16BE(offset + 6) / 2
+  const endCodes = offset + 14
+  const startCodes = endCodes + segCount * 2 + 2
+  const idDeltas = startCodes + segCount * 2
+  const idRangeOffsets = idDeltas + segCount * 2
+  for (let i = 0; i < segCount; i++) {
+    const endCode = font.readUInt16BE(endCodes + i * 2)
+    const startCode = font.readUInt16BE(startCodes + i * 2)
+    const delta = font.readInt16BE(idDeltas + i * 2)
+    const rangeOffsetPos = idRangeOffsets + i * 2
+    const rangeOffset = font.readUInt16BE(rangeOffsetPos)
+    for (let code = startCode; code <= endCode; code++) {
+      let gid: number
+      if (rangeOffset === 0) {
+        gid = (code + delta) & 0xffff
+      } else {
+        const glyphPos = rangeOffsetPos + rangeOffset + (code - startCode) * 2
+        if (glyphPos + 1 >= offset + length) continue
+        const raw = font.readUInt16BE(glyphPos)
+        gid = raw === 0 ? 0 : (raw + delta) & 0xffff
+      }
+      if (gid !== 0) map.set(code, gid)
+    }
+  }
+  return map
+}
+
+function parseFontCmap(font: Buffer): CmapTable {
+  const numTables = font.readUInt16BE(4)
+  let cmapOffset = -1
+  for (let i = 0; i < numTables; i++) {
+    const rec = 12 + i * 16
+    const tag = font.toString("ascii", rec, rec + 4)
+    if (tag === "cmap") {
+      cmapOffset = font.readUInt32BE(rec + 8)
+      break
+    }
+  }
+  if (cmapOffset < 0) throw new Error("QUOTE_FONT_CMAP_MISSING")
+  const numSub = font.readUInt16BE(cmapOffset + 2)
+  let format12Map: CmapTable | null = null
+  let format4Map: CmapTable | null = null
+  for (let i = 0; i < numSub; i++) {
+    const rec = cmapOffset + 4 + i * 8
+    const subOffset = font.readUInt32BE(rec + 4)
+    const abs = cmapOffset + subOffset
+    const format = font.readUInt16BE(abs)
+    if (format === 12) {
+      const m = new Map<number, number>()
+      const nGroups = font.readUInt32BE(abs + 12)
+      for (let g = 0; g < nGroups; g++) {
+        const gp = abs + 16 + g * 12
+        const startChar = font.readUInt32BE(gp)
+        const endChar = font.readUInt32BE(gp + 4)
+        const startGlyph = font.readUInt32BE(gp + 8)
+        for (let code = startChar; code <= endChar; code++) {
+          m.set(code, startGlyph + (code - startChar))
+        }
+      }
+      format12Map = m
+    } else if (format === 4) {
+      format4Map = parseCmapFormat4(font, abs)
+    }
+  }
+  const merged = new Map<number, number>()
+  if (format4Map) for (const [k, v] of format4Map) merged.set(k, v)
+  if (format12Map) for (const [k, v] of format12Map) merged.set(k, v)
+  if (merged.size === 0) throw new Error("QUOTE_FONT_CMAP_EMPTY")
+  return merged
+}
+
+let cachedCmap400: CmapTable | null = null
+let cachedCmap700: CmapTable | null = null
+
+function quoteCmap400(): CmapTable {
+  if (!cachedCmap400) cachedCmap400 = parseFontCmap(quoteFont400())
+  return cachedCmap400
+}
+
+function quoteCmap700(): CmapTable {
+  if (!cachedCmap700) cachedCmap700 = parseFontCmap(quoteFont700())
+  return cachedCmap700
+}
+
+/** Encode text as a PDF hex string of 2-byte GIDs (CID = GID identity). */
+export function pdfHexText(text: string, weight: 400 | 700): string {
+  const cmap = weight === 700 ? quoteCmap700() : quoteCmap400()
+  let hex = ""
+  for (const ch of String(text || "")) {
+    const code = ch.codePointAt(0) ?? 0x20
+    const gid = cmap.get(code) ?? cmap.get(0x20) ?? 0
+    hex += gid.toString(16).padStart(4, "0")
+  }
+  return `<${hex}>`
+}
+
+/** Decode a hex-string content fragment back to text via the font cmap (tests). */
+export function pdfHexToText(hexInner: string, weight: 400 | 700): string {
+  const cmap = weight === 700 ? quoteCmap700() : quoteCmap400()
+  const rev = new Map<number, number>()
+  for (const [code, gid] of cmap) if (!rev.has(gid)) rev.set(gid, code)
+  let out = ""
+  const clean = hexInner.replace(/\s+/g, "")
+  for (let i = 0; i + 3 < clean.length + 1 && i + 4 <= clean.length; i += 4) {
+    const gid = parseInt(clean.slice(i, i + 4), 16)
+    const code = rev.get(gid)
+    out += code !== undefined ? String.fromCodePoint(code) : "\uFFFD"
+  }
+  return out
+}
+
 let cachedFont400: Buffer | null = null
 let cachedFont700: Buffer | null = null
 
@@ -124,6 +245,8 @@ function quoteFont700(): Buffer {
 export function resetQuoteFontCacheForTests(): void {
   cachedFont400 = null
   cachedFont700 = null
+  cachedCmap400 = null
+  cachedCmap700 = null
 }
 
 function formatTry(kurus: number): string {
@@ -182,21 +305,21 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
     pages.push(currentLines)
     y = 770
     currentLines.push(
-      "BT /F1 15 Tf 50 770 Td (" +
-        pdfEscape(pageIndex === 0 ? "DOĞRUADRES - TEKLİF BELGESİ" : `DOĞRUADRES - TEKLİF (${input.quote_number} devamı)`) +
-        ") Tj ET"
+      "BT /F1 15 Tf 50 770 Td " +
+        pdfHexText(pageIndex === 0 ? "DOĞRUADRES - TEKLİF BELGESİ" : `DOĞRUADRES - TEKLİF (${input.quote_number} devamı)`, 400) +
+        " Tj ET"
     )
     y = 748
     if (pageIndex === 0) {
       if (input.company_legal_name) {
         for (const cLine of wrapText(`${input.company_legal_name}`, 78)) {
-          currentLines.push("BT /F2 11 Tf 50 " + y + " Td (" + pdfEscape(cLine) + ") Tj ET")
+          currentLines.push("BT /F2 11 Tf 50 " + y + " Td " + pdfHexText(cLine, 700) + " Tj ET")
           y -= 14
         }
       }
       if (input.company_address) {
         for (const cLine of wrapText(`${input.company_address}`, 78)) {
-          currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape(cLine) + ") Tj ET")
+          currentLines.push("BT /F1 9 Tf 50 " + y + " Td " + pdfHexText(cLine, 400) + " Tj ET")
           y -= 12
         }
       }
@@ -205,40 +328,40 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
           input.company_tax_identifier ? `Vergi No: ${input.company_tax_identifier}` : null,
           input.company_phone ? `Telefon: ${input.company_phone}` : null,
         ].filter(Boolean)
-        currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape(parts.join("   ")) + ") Tj ET")
+        currentLines.push("BT /F1 9 Tf 50 " + y + " Td " + pdfHexText(parts.join("   "), 400) + " Tj ET")
         y -= 12
       }
       currentLines.push(
         "BT /F1 10 Tf 50 " +
           y +
-          " Td (" +
-          pdfEscape(`Teklif No: ${input.quote_number}   Durum: ${input.status.toLocaleUpperCase("tr-TR")}   Versiyon: v${input.active_version}`) +
-          ") Tj ET"
+          " Td " +
+          pdfHexText(`Teklif No: ${input.quote_number}   Durum: ${input.status.toLocaleUpperCase("tr-TR")}   Versiyon: v${input.active_version}`, 400) +
+          " Tj ET"
       )
       y -= 16
       for (const tLine of wrapText(`Başlık: ${input.title}`, 78)) {
-        currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(tLine) + ") Tj ET")
+        currentLines.push("BT /F1 10 Tf 50 " + y + " Td " + pdfHexText(tLine, 400) + " Tj ET")
         y -= 14
       }
-      currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Geçerlilik Tarihi: ${formatDateIso(input.valid_until)}`) + ") Tj ET")
+      currentLines.push("BT /F1 10 Tf 50 " + y + " Td " + pdfHexText(`Geçerlilik Tarihi: ${formatDateIso(input.valid_until)}`, 400) + " Tj ET")
       y -= 14
       if (input.vehicle_label) {
-        currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Araç: ${input.vehicle_label}`) + ") Tj ET")
+        currentLines.push("BT /F1 10 Tf 50 " + y + " Td " + pdfHexText(`Araç: ${input.vehicle_label}`, 400) + " Tj ET")
         y -= 14
       }
       if (input.recipient_name) {
         for (const rLine of wrapText(`Alıcı: ${input.recipient_name}`, 78)) {
-          currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(rLine) + ") Tj ET")
+          currentLines.push("BT /F1 10 Tf 50 " + y + " Td " + pdfHexText(rLine, 400) + " Tj ET")
           y -= 14
         }
       }
       y -= 8
     }
     // Column headers within 595pt page width (x=50..545)
-    currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape("Açıklama") + ") Tj ET")
-    currentLines.push("BT /F1 9 Tf 320 " + y + " Td (" + pdfEscape("Adet") + ") Tj ET")
-    currentLines.push("BT /F1 9 Tf 380 " + y + " Td (" + pdfEscape("Birim Fiyat") + ") Tj ET")
-    currentLines.push("BT /F1 9 Tf 465 " + y + " Td (" + pdfEscape("Kalem Tutar") + ") Tj ET")
+    currentLines.push("BT /F1 9 Tf 50 " + y + " Td " + pdfHexText("Açıklama", 400) + " Tj ET")
+    currentLines.push("BT /F1 9 Tf 320 " + y + " Td " + pdfHexText("Adet", 400) + " Tj ET")
+    currentLines.push("BT /F1 9 Tf 380 " + y + " Td " + pdfHexText("Birim Fiyat", 400) + " Tj ET")
+    currentLines.push("BT /F1 9 Tf 465 " + y + " Td " + pdfHexText("Kalem Tutar", 400) + " Tj ET")
     y -= 14
   }
 
@@ -252,11 +375,11 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
       startNewPage(pages.length)
     }
     descLines.forEach((dl, idx) => {
-      currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape(dl) + ") Tj ET")
+      currentLines.push("BT /F1 9 Tf 50 " + y + " Td " + pdfHexText(dl, 400) + " Tj ET")
       if (idx === 0) {
-        currentLines.push("BT /F1 9 Tf 320 " + y + " Td (" + pdfEscape(`x${item.quantity}`) + ") Tj ET")
-        currentLines.push("BT /F1 9 Tf 380 " + y + " Td (" + pdfEscape(formatTry(item.unit_price_kurus)) + ") Tj ET")
-        currentLines.push("BT /F1 9 Tf 465 " + y + " Td (" + pdfEscape(formatTry(item.line_total_kurus)) + ") Tj ET")
+        currentLines.push("BT /F1 9 Tf 320 " + y + " Td " + pdfHexText(`x${item.quantity}`, 400) + " Tj ET")
+        currentLines.push("BT /F1 9 Tf 380 " + y + " Td " + pdfHexText(formatTry(item.unit_price_kurus), 400) + " Tj ET")
+        currentLines.push("BT /F1 9 Tf 465 " + y + " Td " + pdfHexText(formatTry(item.line_total_kurus), 400) + " Tj ET")
       }
       y -= 13
     })
@@ -270,23 +393,23 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
   currentLines.push(
     "BT /F1 10 Tf 50 " +
       y +
-      " Td (" +
-      pdfEscape(`Ara Toplam: ${formatTry(input.subtotal_kurus)}   KDV: ${formatTry(input.tax_kurus)}   Genel Toplam: ${formatTry(input.total_kurus)}`) +
-      ") Tj ET"
+      " Td " +
+      pdfHexText(`Ara Toplam: ${formatTry(input.subtotal_kurus)}   KDV: ${formatTry(input.tax_kurus)}   Genel Toplam: ${formatTry(input.total_kurus)}`, 400) +
+      " Tj ET"
   )
   if (input.notes) {
     y -= 16
     for (const nLine of wrapText(`Not: ${input.notes}`, 82)) {
       if (y < 60) startNewPage(pages.length)
-      currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape(nLine) + ") Tj ET")
+      currentLines.push("BT /F1 9 Tf 50 " + y + " Td " + pdfHexText(nLine, 400) + " Tj ET")
       y -= 13
     }
   }
 
   if (shouldRenderDraftWatermark(input)) {
-    const wm = pdfEscape((input.watermark_text || "TASLAK").slice(0, 24))
+    const wm = pdfHexText((input.watermark_text || "TASLAK").slice(0, 24), 400)
     for (const pageLines of pages) {
-      pageLines.push("q 0.85 0.08 0.08 rg 0.707 0.707 -0.707 0.707 180 280 cm BT /F1 54 Tf 0 0 Td (" + wm + ") Tj ET Q")
+      pageLines.push("q 0.85 0.08 0.08 rg 0.707 0.707 -0.707 0.707 180 280 cm BT /F1 54 Tf 0 0 Td " + wm + " Tj ET Q")
     }
   }
 

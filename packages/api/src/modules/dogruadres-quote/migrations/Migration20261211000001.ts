@@ -75,19 +75,23 @@ export class Migration20261211000001 extends Migration {
         AND q."deleted_at" IS NULL;
     `)
 
-    // One synthetic send row per currently-sent quote (current truth only).
+    // One send row per currently-sent quote ONLY when all fields are
+    // known truth. Incomplete legacy rows are skipped (history starts
+    // clean for them; nothing is invented).
     this.addSql(`
       INSERT INTO "da_quote_send" ("id","organization_id","quote_id","version_number","recipient_name","recipient_contact_id","recipient_channel","sent_at","sent_by_person_id","created_at","updated_at")
       SELECT 'daqs_backfill_' || replace(replace(q."id", 'daqt_', ''), '-', ''),
              q."organization_id", q."id", q."active_version",
-             COALESCE(q."recipient_name", ''),
+             q."recipient_name",
              q."recipient_contact_id",
-             COALESCE(q."recipient_channel", 'manual'),
-             COALESCE(q."sent_at", now()),
-             COALESCE(q."sent_by_person_id", q."created_by_person_id"),
+             q."recipient_channel",
+             q."sent_at",
+             q."sent_by_person_id",
              now(), now()
       FROM "da_quote" q
       WHERE q."status" = 'sent' AND q."deleted_at" IS NULL
+        AND q."recipient_name" IS NOT NULL AND q."recipient_channel" IS NOT NULL
+        AND q."sent_at" IS NOT NULL AND q."sent_by_person_id" IS NOT NULL
         AND NOT EXISTS (SELECT 1 FROM "da_quote_send" s WHERE s."quote_id" = q."id" AND s."deleted_at" IS NULL);
     `)
 
