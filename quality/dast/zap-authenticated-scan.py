@@ -120,7 +120,10 @@ for path in ["/organization", "/organization/vehicles", "/organization/quotes", 
     print(f"authenticated GET {path} -> HTTP {status}")
 drained = False
 for attempt in range(120):
-    remaining = str(api_result("pscan/view/recordsToScan")).strip()
+    raw_remaining = api_result("pscan/view/recordsToScan")
+    if isinstance(raw_remaining, dict):
+        raw_remaining = raw_remaining.get("recordsToScan", "")
+    remaining = str(raw_remaining).strip()
     if attempt % 12 == 0:
         print(f"pscan records remaining: {remaining}")
     if remaining == "0":
