@@ -1,0 +1,139 @@
+name: Real Medusa runtime (build, migrate, seed, start)
+description: >-
+  Shared ephemeral real-application runtime for DAST/load acceptance (#751/#752):
+  builds the real Medusa server, migrates a disposable PostgreSQL 16
+  (job-level service, caller-provided DATABASE_URL), seeds synthetic demo
+  data, starts the server as a separate process on a runner-local loopback
+  port, and waits for HTTP readiness. Caller workflows own teardown
+  (kill via the pid file in RUNNER_TEMP) and must never scan non-loopback
+  targets. No production secrets are used; all credentials are per-run
+  synthetic values generated on the runner.
+
+inputs:
+  port:
+    description: Loopback port for the Medusa server
+    required: false
+    default: "9000"
+  seed:
+    description: Run the demo seed script after migrations
+    required: false
+    default: "true"
+
+outputs:
+  base-url:
+    description: Loopback base URL of the running server
+    value: ${{ steps.runtime.outputs.base-url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Setup Node
+      uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      with:
+        node-version: '24.22.1'
+        package-manager-cache: false
+
+    - name: Setup Bun
+      uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+      with:
+        bun-version: '1.4.2'
+
+    - name: Install dependencies (frozen lockfile)
+      shell: bash
+      run: bun install --frozen-lockfile
+
+    - name: Build Medusa server (production-secret rejection probe retained)
+      working-directory: packages/api
+      shell: bash
+      run: |
+        set -euo pipefail
+        # Same build shape as the Foundation API build job: non-production
+        # placeholder secrets are accepted at build time only; the runtime
+        # below generates fresh per-run secrets and starts in production mode.
+        JWT_SECRET=supersecret COOKIE_SECRET=supersecret bun run build
+        test -d .medusa/server
+        echo "build ok: .medusa/server present"
+
+    - name: Migrate disposable PostgreSQL with real Medusa migrations
+      working-directory: packages/api
+      shell: bash
+      env:
+        NODE_ENV: test
+        JWT_SECRET: supersecret
+        COOKIE_SECRET: supersecret
+        MERCUR_DISABLE_TELEMETRY: "true"
+      run: bunx medusa db:migrate
+
+    - name: Seed synthetic demo data (idempotent demo seed)
+      if: inputs.seed == 'true'
+      working-directory: packages/api
+      shell: bash
+      env:
+        NODE_ENV: test
+        JWT_SECRET: supersecret
+        COOKIE_SECRET: supersecret
+        MERCUR_DISABLE_TELEMETRY: "true"
+      run: bun run seed
+
+    - name: Start real Medusa server on loopback and wait for readiness
+      id: runtime
+      working-directory: packages/api
+      shell: bash
+      env:
+        NODE_ENV: production
+        PORT: ${{ inputs.port }}
+      run: |
+        set -euo pipefail
+        BASE_URL="http://127.0.0.1:${PORT}"
+        echo "base-url=${BASE_URL}" >> "$GITHUB_OUTPUT"
+        export JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+        export COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+        export DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+        export DOGRUADRES_MFA_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
+        export DOGRUADRES_IDENTITY_ENABLED=true
+        export MERCUR_DISABLE_TELEMETRY=true
+        export STORE_CORS="${BASE_URL}"
+        export ADMIN_CORS="${BASE_URL}"
+        export VENDOR_CORS="${BASE_URL}"
+        export AUTH_CORS="${BASE_URL}"
+        nohup bunx medusa start --port "${PORT}" > "$RUNNER_TEMP/medusa-server.log" 2>&1 &
+        echo $! > "$RUNNER_TEMP/medusa-server.pid"
+        echo "server pid $(cat "$RUNNER_TEMP/medusa-server.pid") starting on ${BASE_URL}"
+        for attempt in $(seq 1 60); do
+          if curl -fsS "${BASE_URL}/health" > /dev/null 2>&1; then
+            echo "health ok after ${attempt} attempts"
+            exit 0
+          fi
+          sleep 5
+        done
+        echo "FAIL: server did not become healthy within 300s; last log lines:"
+        tail -n 80 "$RUNNER_TEMP/medusa-server.log" || true
+        exit 1
+
+    - name: Verify seeded seller login over real HTTP (session proof)
+      if: inputs.seed == 'true'
+      shell: bash
+      env:
+        BASE_URL: ${{ steps.runtime.outputs.base-url }}
+      run: |
+        set -euo pipefail
+        # Synthetic demo seller created by the seed (NODE_ENV=test default
+        # password from seed.ts); the password is a public test-fixture
+        # constant, never printed. Token stays inside RUNNER_TEMP (0600).
+        DEMO_PASSWORD="DemoSellerTestPassword2026!"
+        LOGIN_RESPONSE="$(curl -fsS -X POST "${BASE_URL}/auth/seller/emailpass" -H 'Content-Type: application/json' -d "{\"email\":\"seller@mercur.dev\",\"password\":\"${DEMO_PASSWORD}\"}")"
+        TOKEN="$(printf '%s' "${LOGIN_RESPONSE}" | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const j=JSON.parse(s);process.stdout.write(j.token||'')})")"
+        test -n "${TOKEN}"
+        umask 077
+        printf '%s' "${TOKEN}" > "$RUNNER_TEMP/realapp-seller-token.txt"
+        # Authenticated-zation proof: protected vendor endpoint must answer
+        # 200 with the token and must NOT answer 200 without it.
+        CODE_WITH="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/vendor/products" -H "Authorization: Bearer ${TOKEN}")"
+        CODE_WITHOUT="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/vendor/products")"
+        echo "vendor/products with token: ${CODE_WITH}; without token: ${CODE_WITHOUT}"
+        if [ "${CODE_WITH}" != "200" ] || [ "${CODE_WITHOUT}" = "200" ]; then
+          echo "FAIL: authenticated context not proven (with=${CODE_WITH} without=${CODE_WITHOUT})"
+          tail -n 40 "$RUNNER_TEMP/medusa-server.log" || true
+          exit 1
+        fi
+        echo "PASS: real login + authenticated request verified; anonymous request rejected"
