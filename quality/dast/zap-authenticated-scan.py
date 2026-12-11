@@ -119,13 +119,16 @@ for path in ["/organization", "/organization/vehicles", "/organization/quotes", 
     status = proxied_get(path, True)
     print(f"authenticated GET {path} -> HTTP {status}")
 drained = False
-for _ in range(60):
-    if str(api_result("pscan/view/recordsToScan")) == "0":
+for attempt in range(120):
+    remaining = str(api_result("pscan/view/recordsToScan")).strip()
+    if attempt % 12 == 0:
+        print(f"pscan records remaining: {remaining}")
+    if remaining == "0":
         drained = True
         break
     time.sleep(5)
 if not drained:
-    print("FAIL: passive scan queue did not drain within 300s; refusing to export a partial alert set")
+    print("FAIL: passive scan queue did not drain within 600s; refusing to export a partial alert set")
     sys.exit(1)
 raw_alerts = api_result("core/view/alerts", {"baseurl": BASE})
 alerts = raw_alerts

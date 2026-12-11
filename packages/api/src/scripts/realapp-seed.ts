@@ -67,13 +67,14 @@ export default async function ({ container }: ExecArgs) {
       organizationId = orgs[0].id
       logger.info(`realapp seed: organization ${organizationId} already exists, reusing`)
     } else {
-      const organization: any = await (foundation as any).provisionOrganization({
+      const provisioned: any = await (foundation as any).provisionOrganization({
         name: "RealApp CI Organization",
         slug: "realapp-ci-org",
         provisioned_by: { actor_type: "user", actor_id: user.id },
         initial_owners: [{ actor_type: "user", actor_id: user.id }],
       })
-      organizationId = organization.id
+      organizationId = provisioned.organization?.id ?? provisioned.id
+      if (!organizationId) throw new Error("REFUSED: provisionOrganization returned no organization id")
       logger.info(`realapp seed: provisioned organization ${organizationId}`)
     }
     // Machine-readable coordinates for the caller workflow (no secrets).
