@@ -404,7 +404,12 @@ export function client(run = gh) {
   }
   function load(pr) {
     const first = read(pr), second = read(pr)
-    if (digest(first) !== digest(second)) throw Error('PR evidence changed during check; retry from a fresh read')
+    // CI progress alone is not feedback-evidence drift (same invariant as
+    // feedbackVersion): concurrent runs legitimately add/update check entries
+    // between the two reads. Compare everything except volatile CI metadata;
+    // a settled-vs-running transition is still caught downstream by ciSettled.
+    const stable = s => ({ ...s, ci: undefined })
+    if (digest(stable(first)) !== digest(stable(second))) throw Error('PR evidence changed during check; retry from a fresh read')
     return second
   }
   function record(pr, input, phase) {
