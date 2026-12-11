@@ -129,6 +129,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
 (path==="/organization/contacts" && ["GET","POST"].includes(req.method)) ||
 (path==="/organization/contacts/candidates" && req.method==="GET") ||
 (path==="/organization/contacts/merge" && ["GET","POST"].includes(req.method)) ||
+(path==="/organization/contacts/import" && req.method==="POST") ||
 (/^\/organization\/contacts\/dacnt_[A-Za-z0-9_-]{1,80}$/.test(path) && ["GET","POST","DELETE"].includes(req.method)) ||
       (path==="/organization/inventory" && ["GET","POST"].includes(req.method)) ||
       (/^\/organization\/inventory\/daii_[A-Za-z0-9_-]{1,80}\/(adjust|transfer-to-offer)$/.test(path) && req.method==="POST") ||
