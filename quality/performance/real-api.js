@@ -17,7 +17,7 @@ export const options = {
   },
   thresholds: NEGATIVE
     ? { http_req_duration: ["p(95)<1"] }
-    : { http_req_failed: ["rate<0.05"], http_req_duration: ["p(95)<3000"] },
+    : { http_req_failed: ["rate<0.05"], http_req_duration: ["p(95)<3000"], checks: ["rate>0.9"] },
 }
 
 function authHeaders(extra = {}) {
@@ -43,13 +43,15 @@ export default function () {
   if (!cachedOrgId) {
     const orgsRes = http.get(`${BASE}/organization`, authHeaders())
     check(orgsRes, { "organization list 200": (r) => r.status === 200 })
-    const orgs = orgsRes.json("organizations") || []
-    cachedOrgId = orgs[0]?.id || null
+    const body = orgsRes.json()
+    const orgs = body.organizations || body.organization || (Array.isArray(body) ? body : [])
+    cachedOrgId = (Array.isArray(orgs) ? orgs[0]?.id : orgs?.id) || null
     check(null, { "organization discovered": () => cachedOrgId !== null })
   }
   if (!cachedOrgId) {
-    sleep(0.5)
-    return
+    // Fail loud: silently skipping the remaining scenarios would manufacture
+    // a pass (caught in CI run 48846545361 check breakdown).
+    throw new Error("organization discovery failed: no organization in GET /organization response")
   }
   const org = encodeURIComponent(cachedOrgId)
 
