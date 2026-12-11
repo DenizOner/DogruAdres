@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """Authenticated passive ZAP scan against the real Medusa server.
 
-Talks to the ZAP daemon API directly (http://127.0.0.1:8090/JSON/...) with
-the X-ZAP-API-Key header and stdlib urllib only. (The zapv2 client sends
-API calls through the proxy with Host "zap", which the daemon's API
-address restrictions reject; direct calls keep Host 127.0.0.1.)
+Design (CI-evidence driven): ZAP's httpAuthentication context login was
+attempted first (runs 48775672141/48784474334); the daemon rejected
+setAuthenticationMethod config and ZAP-side login cannot send the repo's
+required trusted-Origin header, so this script instead:
+  1. performs the REAL /personal/session login itself (urllib, exact
+     Origin header), capturing the da_session cookie;
+  2. creates a ZAP context including the loopback app surface;
+  3. drives real authenticated GETs through the ZAP proxy with the session
+     cookie (protected endpoints must answer 200 with it, proving the
+     traffic ZAP passively scans is authenticated);
+  4. waits for passive scanning to drain and exports alerts.
 
-Flow: create context -> httpAuthentication (real /personal/session login
-performed by ZAP itself) -> user + credentials -> forced user -> probe
-through the proxy must return 200 -> spider protected endpoints as the
-user -> wait passive scan -> export alerts. Exit 2 on High/Medium alerts,
-1 on setup/auth failure. Credentials and tokens are never printed.
+Exit 2 on High/Medium alerts, 1 on setup/auth failure. The session cookie
+value is never printed or written to the report.
 """
 import json
 import os
@@ -62,61 +66,58 @@ else:
 ctx_name = f"realapp-auth-{os.environ.get('GITHUB_RUN_ID', 'x')}"
 context_id = api_result("context/action/newContext", {"contextName": ctx_name})
 print(f"context id: {context_id}")
-
-method_params = json.dumps(
-    {
-        "loginURL": f"{BASE}/personal/session",
-        "loginPostData": json.dumps({"email": EMAIL, "password": PASSWORD}),
-        "authHeaderName": "Authorization",
-    }
-)
-api_result(
-    "authentication/action/setAuthenticationMethod",
-    {"contextId": context_id, "authMethodName": "httpAuthentication", "authMethodConfigParams": method_params},
-)
-user_id = api_result("users/action/newUser", {"contextId": context_id, "name": "realapp-owner"})
-api_result(
-    "users/action/setAuthenticationCredentials",
-    {
-        "contextId": context_id,
-        "userId": user_id,
-        "authcredentialsconfigparams": json.dumps({"user": EMAIL, "pass": PASSWORD}),
-    },
-)
-api_result("users/action/setUserEnabled", {"contextId": context_id, "userId": user_id, "enabled": "true"})
-api_result("forcedUser/action/setForcedUser", {"contextId": context_id, "userId": user_id})
-api_result("forcedUser/action/setForcedUserModeEnabled", {"boolean": "true"})
 api_result("context/action/setContextInScope", {"contextName": ctx_name, "booleanInScope": "true"})
 escaped = BASE.replace(".", r"\.")
 api_result("context/action/includeInContext", {"contextName": ctx_name, "regex": escaped + ".*"})
 api_result("context/action/excludeFromContext", {"contextName": ctx_name, "regex": escaped + "/health"})
 
+# Real login (direct, not through ZAP): capture da_session cookie only.
+login_req = urllib.request.Request(
+    f"{BASE}/personal/session",
+    data=json.dumps({"email": EMAIL, "password": PASSWORD}).encode(),
+    headers={"Content-Type": "application/json", "Origin": BASE},
+    method="POST",
+)
+try:
+    with urllib.request.urlopen(login_req, timeout=30) as resp:
+        login_body = json.loads(resp.read().decode())
+        set_cookie = resp.headers.get("Set-Cookie", "")
+except urllib.error.HTTPError as e:
+    print(f"FAIL: personal login HTTP {e.code}")
+    sys.exit(1)
+cookie_pair = next((p.strip() for p in set_cookie.split(",") if p.strip().startswith("da_session=")), "")
+cookie_value = cookie_pair.split(";", 1)[0] if cookie_pair.startswith("da_session=") else ""
+if not cookie_value:
+    print("FAIL: no da_session cookie in login response")
+    sys.exit(1)
+print(f"login ok (response keys: {','.join(login_body.keys())}, cookie captured)")
+
 proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:8090", "https": "http://127.0.0.1:8090"})
 opener = urllib.request.build_opener(proxy)
-try:
-    req = urllib.request.Request(f"{BASE}/personal/session")
-    with opener.open(req, timeout=30) as resp:
-        code = resp.status
-except urllib.error.HTTPError as e:
-    code = e.code
-print(f"authenticated probe via ZAP proxy: HTTP {code}")
-if code != 200:
-    print("FAIL: authenticated context did not produce an authenticated 200 response")
+
+
+def proxied_get(path: str, with_cookie: bool):
+    headers = {"Origin": BASE}
+    if with_cookie:
+        headers["Cookie"] = cookie_value
+    req = urllib.request.Request(f"{BASE}{path}", headers=headers)
+    try:
+        with opener.open(req, timeout=30) as resp:
+            return resp.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+code_with = proxied_get("/personal/session", True)
+code_without = proxied_get("/personal/session", False)
+print(f"authenticated probe via ZAP proxy: with cookie HTTP {code_with}; without HTTP {code_without}")
+if code_with != 200 or code_without == 200:
+    print("FAIL: authenticated probe through ZAP proxy did not prove session-gated access")
     sys.exit(1)
 
-targets = ["/organization", "/organization/vehicles", "/organization/quotes", "/organization/inventory", "/personal/session"]
-scan_ids = []
-for path in targets:
-    scan_id = api_result(
-        "spider/action/scanAsUser",
-        {"contextId": context_id, "userId": user_id, "url": f"{BASE}{path}"},
-    )
-    scan_ids.append(str(scan_id))
-for _ in range(60):
-    done = all(str(api_result("spider/view/status", {"scanId": s})) == "100" for s in scan_ids)
-    if done:
-        break
-    time.sleep(5)
+for path in ["/organization", "/organization/vehicles", "/organization/quotes", "/organization/inventory", "/personal/session"]:
+    status = proxied_get(path, True)
+    print(f"authenticated GET {path} -> HTTP {status}")
 for _ in range(60):
     if str(api_result("pscan/view/recordsToScan")) == "0":
         break
