@@ -10,6 +10,8 @@ import {
 } from "../sessions/identity-session"
 import { organizationActionAllowed, isDelegableOrganizationAction, DELEGABLE_ORGANIZATION_ACTIONS, type OrganizationAction } from "../authorization/role-action-policy"
 import { verifiedGroupActionGrant, verifiedPersonalOverride } from "../authorization/permission-groups"
+import { verifiedBuyerPurchaseGrant } from "../commerce/buyer/buyer-permission"
+import { verifiedStoreDraftGrant } from "../commerce/stores/applications/store-application-draft"
 import { DOGRUADRES_AUDIT_MODULE, type FoundationAuditInput } from "../foundation-types"
 
 /**
@@ -284,6 +286,9 @@ export class PermissionGroupOperations {
     if (target.protected_owner || target.role === "owner") {
       throw new MedusaError(MedusaError.Types.FORBIDDEN, "Protected Owner permissions cannot be overridden")
     }
+    if (target.status !== "active") {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Overrides require an active membership")
+    }
     const existing = await db.execute(
       `select id, decision from da_personal_permission_override
        where person_id=? and organization_id=? and action=? and deleted_at is null for update`,
@@ -340,13 +345,18 @@ export class PermissionGroupOperations {
         verifiedPersonalOverride(db, target.person_id, org, action),
         target.protected_owner || target.role === "owner" ? Promise.resolve(false)
           : verifiedGroupActionGrant(db, target.person_id, org, action),
-        this.legacyGrant_(db, target.person_id, org, action),
+        this.legacyGrant_(db, target.person_id, org, action, membershipId),
       ])
       let allowed = false
       let source = "none"
       if (target.role === "owner" && target.protected_owner) {
         allowed = true
         source = "protected_owner"
+      } else if (target.role === "owner") {
+        // Non-protected owner label: real decision paths reject personal/
+        // group evidence for owners, so the projection must not claim it.
+        allowed = false
+        source = "none"
       } else if (personalDecision === "deny") {
         allowed = false
         source = "personal_deny"
@@ -373,17 +383,17 @@ export class PermissionGroupOperations {
     }
   }
 
-  private async legacyGrant_(db: SecuritySql, personId: string, org: string, action: OrganizationAction): Promise<boolean> {
-    const tableByAction: Record<string, string> = {
-      "buyer.purchase": "da_organization_buyer_permission",
-      "products.edit": "da_store_product_permission",
-      "store.application.draft.manage": "da_organization_store_draft_permission",
+  private async legacyGrant_(db: SecuritySql, personId: string, org: string, action: OrganizationAction, membershipId: string): Promise<boolean> {
+    // #778 review A2: the projection must use the same audited evidence the
+    // real decision paths require — never a bare row count.
+    try {
+      if (action === "buyer.purchase") return await verifiedBuyerPurchaseGrant(db, personId, org)
+      if (action === "store.application.draft.manage") {
+        return await verifiedStoreDraftGrant(db, personId, org, membershipId)
+      }
+    } catch {
+      return false
     }
-    const table = tableByAction[action]
-    if (!table) return false
-    const rows = await db.execute(
-      `select count(*)::int as n from ${table} where person_id=? and organization_id=? and revoked_at is null and deleted_at is null`,
-      [personId, org])
-    return Number((rows as any[])[0]?.n ?? 0) >= 1
+    return false
   }
 }

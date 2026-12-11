@@ -1,9 +1,9 @@
-import { IdentityAccessDenied, type SecuritySql } from "../../sessions/identity-session"
+import { IdentityAccessDenied, type SecuritySql } from "../sessions/identity-session"
 import {
   isDelegableOrganizationAction,
   type OrganizationAction,
   type PersonalPermissionDecision,
-} from "../role-action-policy"
+} from "./role-action-policy"
 
 /**
  * #778 Slice 2: audited permission-group and personal-override evidence.
@@ -16,14 +16,22 @@ function assertIds(personId: string, organizationId: string) {
       !/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId)) throw new IdentityAccessDenied()
 }
 
-const groupAuditJoin = (targetExpr: string) => `
-  join da_audit_event e on e.id=g.source_audit_event_id
-    and e.deleted_at is null and e.module='dogruadres-access'
-    and e.organization_id=g.organization_id
-    and e.target_id=${targetExpr}
-    and exists (select 1 from da_audit_outbox x
-      where x.source_audit_event_id=e.id
-        and x.source_module='dogruadres-access' and x.deleted_at is null)`
+/**
+ * Live-membership gate for Slice 2 proofs (#778 review A3): group/override
+ * rows are keyed by (person, organization), but only a currently ACTIVE
+ * membership may consume them. A revoked-then-reinvited membership must
+ * start from a clean slate — old group actions and personal allows must
+ * never silently resurrect.
+ */
+async function hasLiveMembership(db: SecuritySql, personId: string, organizationId: string): Promise<boolean> {
+  const rows = await db.execute(
+    `select id from da_organization_membership
+     where person_id=? and organization_id=? and status='active'
+       and revoked_at is null and deleted_at is null limit 2`,
+    [personId, organizationId]) as { id: unknown }[]
+  if (rows.length > 1 || rows.some(r => typeof r.id !== "string")) throw new IdentityAccessDenied()
+  return rows.length === 1
+}
 
 /** OR across all groups the Person belongs to in this Organization. */
 export async function verifiedGroupActionGrant(
@@ -31,6 +39,7 @@ export async function verifiedGroupActionGrant(
 ): Promise<boolean> {
   assertIds(personId, organizationId)
   if (!isDelegableOrganizationAction(action)) return false
+  if (!await hasLiveMembership(db, personId, organizationId)) return false
   const rows = await db.execute(`select a.id from da_permission_group_member gm
     join da_permission_group grp on grp.id=gm.group_id and grp.deleted_at is null
       and grp.organization_id=gm.organization_id
@@ -51,8 +60,6 @@ export async function verifiedGroupActionGrant(
   if (rows.length > 200 || rows.some(r => typeof r.id !== "string" || !/^dapgra_[A-Za-z0-9_-]+$/.test(r.id as string))) {
     throw new IdentityAccessDenied()
   }
-  // Membership liveness is the caller's job (active member + Person checks);
-  // here we only prove the audited group chain exists.
   return rows.length >= 1
 }
 
@@ -62,6 +69,7 @@ export async function verifiedPersonalOverride(
 ): Promise<PersonalPermissionDecision> {
   assertIds(personId, organizationId)
   if (!isDelegableOrganizationAction(action)) return "inherit"
+  if (!await hasLiveMembership(db, personId, organizationId)) return "inherit"
   const rows = await db.execute(`select o.decision from da_personal_permission_override o
     join da_audit_event e on e.id=o.source_audit_event_id
       and e.deleted_at is null and e.module='dogruadres-access'
@@ -81,5 +89,3 @@ export async function verifiedPersonalOverride(
   }
   return rows.length === 1 ? (rows[0].decision as PersonalPermissionDecision) : "inherit"
 }
-
-export { groupAuditJoin }

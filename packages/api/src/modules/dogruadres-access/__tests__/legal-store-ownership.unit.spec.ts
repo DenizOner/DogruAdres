@@ -103,14 +103,23 @@ describe("B22 distinct products.edit grant (SQL mock only)",()=>{
   it("requires current membership, recorded Store and independently issued product action",async()=>{
     jest.spyOn(IdentitySessions.prototype,"organizations").mockResolvedValue(
       {person_id:person,organizations:[{id:org,role:"member"}]} as any)
-    const execute=jest.fn()
-      .mockResolvedValueOnce([{seller_id:seller}])
-      .mockResolvedValueOnce([{id:"daspg_A"}])
+    // #778 Slice 2: live-membership + personal-override + group proofs run
+    // alongside the legacy grant check; answer by query content so parallel
+    // ordering cannot break the mock.
+    const execute=jest.fn(async(sql:string)=>{
+      if(sql.includes("da_permission_group_member"))return[]
+      if(sql.includes("da_personal_permission_override"))return[]
+      if(sql.includes("da_store_product_permission"))return[{id:"daspg_A"}]
+      if(sql.includes("from da_organization_membership"))return[{id:"daomem_A"}]
+      return[{seller_id:seller}]
+    })
     await expect(authorizedProductEditScope({execute},token,org,seller))
       .resolves.toEqual({person_id:person,organization_id:org,seller_id:seller})
-    expect(execute.mock.calls[1][0]).toContain("da_audit_outbox")
-    expect(execute.mock.calls[1][0]).toContain("e.new_values->>'permission'=g.permission")
-    expect(execute.mock.calls[1][1]).toEqual([person,org,seller])
+    const grantCall=execute.mock.calls.find(c=>String(c[0]).includes("da_store_product_permission"))
+    expect(grantCall).toBeDefined()
+    expect(grantCall[0]).toContain("da_audit_outbox")
+    expect(grantCall[0]).toContain("e.new_values->>'permission'=g.permission")
+    expect(grantCall[1]).toEqual([person,org,seller])
   })
   it("permits active protected Owner without extra product permission",async()=>{
     jest.spyOn(IdentitySessions.prototype,"organizations").mockResolvedValue(

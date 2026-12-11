@@ -412,7 +412,42 @@ export class BuyerFollowAndCheckoutOperations {
             and g.permission='buyer.purchase'
             and g.revoked_at is null
             and (g.expires_at is null or g.expires_at>statement_timestamp())
-          )=1)
+          )=1
+          -- #778 Slice 2 (review A4): audited group grant also satisfies L,
+          -- but an audited personal deny always vetoes a non-Owner here.
+          -- Tables may not exist on older ledgers; to_regclass guard keeps
+          -- the pre-Slice-2 behavior fail-closed instead of erroring.
+          or (exists(select 1 from da_permission_group_member gm2
+            join da_permission_group grp2 on grp2.id=gm2.group_id and grp2.deleted_at is null
+              and grp2.organization_id=gm2.organization_id
+            join da_permission_group_action ga2 on ga2.group_id=grp2.id and ga2.deleted_at is null
+              and ga2.organization_id=gm2.organization_id and ga2.action='buyer.purchase'
+            join da_audit_event ga_event on ga_event.id=ga2.source_audit_event_id
+              and ga_event.deleted_at is null and ga_event.module='dogruadres-access'
+              and ga_event.organization_id=ga2.organization_id and ga_event.target_id=ga2.group_id
+              and ga_event.action='organization.permission_group_action_assigned'
+              and ga_event.resource='permission-group-action'
+              and ga_event.new_values->>'group_id'=ga2.group_id
+              and ga_event.new_values->>'action'=ga2.action
+            join da_audit_outbox ga_outbox on ga_outbox.source_audit_event_id=ga_event.id
+              and ga_outbox.source_module='dogruadres-access' and ga_outbox.deleted_at is null
+            where gm2.person_id=a.person_id and gm2.organization_id=a.organization_id
+              and gm2.deleted_at is null
+              and to_regclass('public.da_permission_group_member') is not null)
+          and not exists(select 1 from da_personal_permission_override po
+            join da_audit_event po_event on po_event.id=po.source_audit_event_id
+              and po_event.deleted_at is null and po_event.module='dogruadres-access'
+              and po_event.organization_id=po.organization_id and po_event.target_id=po.person_id
+              and po_event.action='organization.personal_permission_denied'
+              and po_event.resource='personal-permission-override'
+              and po_event.new_values->>'person_id'=po.person_id
+              and po_event.new_values->>'action'=po.action
+              and po_event.new_values->>'decision'=po.decision
+            join da_audit_outbox po_outbox on po_outbox.source_audit_event_id=po_event.id
+              and po_outbox.source_module='dogruadres-access' and po_outbox.deleted_at is null
+            where po.person_id=a.person_id and po.organization_id=a.organization_id
+              and po.action='buyer.purchase' and po.decision='deny' and po.deleted_at is null)
+          )
         )
         and (
           select count(*) from da_verified_actor_binding binding
