@@ -747,6 +747,13 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         const orgRes = await httpsCall("/personal/organizations", "GET", null,
           {da_session: sessionCookie})
         strongSessionScopeMeasured = orgRes.status === 200
+      } else if (challengeCookie) {
+        // Challenge-only state (reconcile cases): no full session exists yet.
+        // Measure strong scope as: challenge session grants NO org privilege
+        // (denied) — same fail-closed scope property, measured not assumed.
+        const orgRes = await httpsCall("/personal/organizations", "GET", null,
+          {da_challenge: challengeCookie})
+        strongSessionScopeMeasured = orgRes.status >= 400
       }
       process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_SCOPE_OK\n`)
       // Atomicity measured: pairing above covers all cases; the rejected-
