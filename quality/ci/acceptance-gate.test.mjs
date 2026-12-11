@@ -490,3 +490,44 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
     fs.rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("impact decisions: proven NOT_APPLICABLE skips need no job success or artifacts", () => {
+  const jobs = { ...allSuccessJobs(), "r1-windows-authz": "skipped", "mfa-postgres16": "skipped", "b22-browser-core": "skipped", "b22-browser-admin-vehicle-verify": "skipped" }
+  const result = evaluateAcceptanceGate(validInput({
+    jobs,
+    impactDecisions: { foundation_static: "RUN", api_build: "RUN", codeql_js_ts: "RUN", r1_windows: "NOT_APPLICABLE", mfa_postgres: "NOT_APPLICABLE", b22_browser: "NOT_APPLICABLE" },
+    presentArtifacts: [], producerManifests: {},
+  }))
+  assert.equal(result.passed, true, result.errors.join("; "))
+  assert.equal(result.mode, "ready_impact_scoped")
+})
+
+test("impact decisions: skipped without a legitimising decision still fails closed", () => {
+  const jobs = { ...allSuccessJobs(), "b22-browser-core": "skipped", "b22-browser-admin-vehicle-verify": "skipped" }
+  for (const impactDecisions of [undefined, "RUN", { b22_browser: "RUN" }, { b22_browser: "FULL_FALLBACK" }, { b22_browser: "MAYBE" }]) {
+    const result = evaluateAcceptanceGate(validInput({ jobs, impactDecisions, presentArtifacts: [], producerManifests: {} }))
+    assert.equal(result.passed, false, JSON.stringify(impactDecisions))
+  }
+  const failed = evaluateAcceptanceGate(validInput({
+    jobs: { ...allSuccessJobs(), "mfa-postgres16": "failure" },
+    impactDecisions: { mfa_postgres: "NOT_APPLICABLE" },
+  }))
+  assert.equal(failed.passed, false)
+})
+
+test("impact decisions: REUSED browser skip passes while the other producer still validates", () => {
+  const jobs = { ...allSuccessJobs(), "b22-browser-core": "skipped" }
+  const result = evaluateAcceptanceGate(validInput({
+    jobs,
+    impactDecisions: { b22_browser: "REUSED" },
+    presentArtifacts: ["b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+  }))
+  assert.equal(result.passed, true, result.errors.join("; "))
+  // Both B22 jobs share one decision: if the verify job is also skipped it needs the same decision.
+  const both = evaluateAcceptanceGate(validInput({
+    jobs: { ...jobs, "b22-browser-admin-vehicle-verify": "skipped" },
+    impactDecisions: { b22_browser: "REUSED" },
+    presentArtifacts: [],
+  }))
+  assert.equal(both.passed, true, both.errors.join("; "))
+})

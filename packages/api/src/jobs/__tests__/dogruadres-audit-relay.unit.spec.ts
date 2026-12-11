@@ -1,5 +1,5 @@
-import dogruadresAuditRelayJob, { config, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch } from "../dogruadres-audit-relay"
-import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow } from "../../workflows/dogruadres-audit-relay"
+import dogruadresAuditRelayJob, { config, runAuditRelayBatch, runVehicleAuditRelayBatch, runRehberAuditRelayBatch, runInventoryAuditRelayBatch, runQuoteAuditRelayBatch, runCatalogMergeAuditRelayBatch } from "../dogruadres-audit-relay"
+import { relayFoundationAuditWorkflow, relayVehicleAuditWorkflow, relayRehberAuditWorkflow, relayInventoryAuditWorkflow, relayQuoteAuditWorkflow, relayCatalogMergeAuditWorkflow } from "../../workflows/dogruadres-audit-relay"
 
 jest.mock("../../workflows/dogruadres-audit-relay", () => ({
   relayFoundationAuditWorkflow: jest.fn(),
@@ -7,6 +7,7 @@ jest.mock("../../workflows/dogruadres-audit-relay", () => ({
   relayRehberAuditWorkflow: jest.fn(),
   relayInventoryAuditWorkflow: jest.fn(),
   relayQuoteAuditWorkflow: jest.fn(),
+  relayCatalogMergeAuditWorkflow: jest.fn(),
 }))
 
 describe("dogruadres-audit-relay scheduled job", () => {
@@ -62,17 +63,19 @@ describe("dogruadres-audit-relay scheduled job", () => {
     expect(outcome.lastOutcome).toBe("source_unavailable")
   })
 
-  it("default job handler executes runAuditRelayBatch, runVehicleAuditRelayBatch, and runRehberAuditRelayBatch", async () => {
+  it("default job handler executes all six source relay batches", async () => {
     const runSpy = jest.fn().mockResolvedValue({ result: "idle" })
     const vehicleRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
     const rehberRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
     const inventoryRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
     const quoteRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
+    const catalogRunSpy = jest.fn().mockResolvedValue({ result: "idle" })
     ;(relayFoundationAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: runSpy })
     ;(relayVehicleAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: vehicleRunSpy })
     ;(relayRehberAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: rehberRunSpy })
     ;(relayInventoryAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: inventoryRunSpy })
     ;(relayQuoteAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: quoteRunSpy })
+    ;(relayCatalogMergeAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: catalogRunSpy })
 
     const fakeContainer = {} as any
     await dogruadresAuditRelayJob(fakeContainer)
@@ -81,6 +84,7 @@ describe("dogruadres-audit-relay scheduled job", () => {
     expect(rehberRunSpy).toHaveBeenCalled()
     expect(inventoryRunSpy).toHaveBeenCalled()
     expect(quoteRunSpy).toHaveBeenCalled()
+    expect(catalogRunSpy).toHaveBeenCalled()
   })
 
   it("runQuoteAuditRelayBatch relays quote items and stops when idle", async () => {
@@ -135,6 +139,20 @@ describe("dogruadres-audit-relay scheduled job", () => {
 
     const outcome = await runVehicleAuditRelayBatch({} as any, 10)
     expect(vehicleRunSpy).toHaveBeenCalledTimes(3)
+    expect(outcome.delivered).toBe(2)
+    expect(outcome.idle).toBe(true)
+  })
+
+  it("runCatalogMergeAuditRelayBatch relays catalog-merge items and stops when idle (#761 GAP-FND-INT-01)", async () => {
+    let callCount = 0
+    const catalogRunSpy = jest.fn().mockImplementation(async () => {
+      callCount++
+      return callCount <= 2 ? { result: "delivered" } : { result: "idle" }
+    })
+    ;(relayCatalogMergeAuditWorkflow as unknown as jest.Mock).mockReturnValue({ run: catalogRunSpy })
+
+    const outcome = await runCatalogMergeAuditRelayBatch({} as any, 10)
+    expect(catalogRunSpy).toHaveBeenCalledTimes(3)
     expect(outcome.delivered).toBe(2)
     expect(outcome.idle).toBe(true)
   })

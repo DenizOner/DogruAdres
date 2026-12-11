@@ -7,6 +7,7 @@ export const VEHICLE_AUDIT_SOURCE = "dogruadres-vehicle" as const
 export const REHBER_AUDIT_SOURCE = "dogruadres-rehber" as const
 export const INVENTORY_AUDIT_SOURCE = "dogruadres-inventory" as const
 export const QUOTE_AUDIT_SOURCE = "dogruadres-quote" as const
+export const CATALOG_MERGE_AUDIT_SOURCE = "dogruadres-catalog-merge" as const
 const reference = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,127}$/)
 const timestamp = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/).refine(value => {
   const date = new Date(value)
@@ -229,7 +230,28 @@ const quoteSchema = z.object({
   occurred_at: timestamp,
 }).strict()
 
-const schema = z.union([foundationSchema, vehicleSchema, rehberSchema, inventorySchema, quoteSchema])
+// Catalog merge is a platform-Staff action with no Organization scope. The
+// Index contract still requires an organization_id column; use the stable
+// platform scope identifier so timeline reads never match a real Org row.
+export const CATALOG_MERGE_PLATFORM_SCOPE = "platform" as const
+const catalogMergeSchema = z.object({
+  version: z.literal(1),
+  source_module: z.literal(CATALOG_MERGE_AUDIT_SOURCE),
+  source_event_id: reference,
+  organization_id: z.literal(CATALOG_MERGE_PLATFORM_SCOPE),
+  actor: z.object({
+    person_id: reference,
+    type: z.enum(["user", "member", "customer"]),
+    id: reference,
+    role_context: z.literal("platform_staff"),
+  }).strict(),
+  action: z.enum(["catalog.merged", "catalog.unmerged"]),
+  resource: z.literal("canonical_product_mapping"),
+  target_id: reference,
+  occurred_at: timestamp,
+}).strict()
+
+const schema = z.union([foundationSchema, vehicleSchema, rehberSchema, inventorySchema, quoteSchema, catalogMergeSchema])
 
 export type AuditIndexEnvelopeV1 = z.infer<typeof schema>
 export function validateAuditIndexEnvelope(value: unknown): AuditIndexEnvelopeV1 {
@@ -329,6 +351,25 @@ export function projectQuoteAuditEvent(value: unknown): AuditIndexEnvelopeV1 {
     source_event_id: source.id,
     organization_id: source.organization_id,
     actor: { person_id: source.actor_person_id, type: source.actor_type, id: source.actor_id, role_context: source.role_context },
+    action: source.action,
+    resource: source.resource,
+    target_id: source.target_id,
+    occurred_at: occurredAt instanceof Date ? occurredAt.toISOString() : occurredAt,
+  })
+}
+
+export function projectCatalogMergeAuditEvent(value: unknown): AuditIndexEnvelopeV1 {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_CATALOG_MERGE_AUDIT_SOURCE")
+  const source = value as Record<string, unknown>
+  if (source.module !== CATALOG_MERGE_AUDIT_SOURCE || source.deleted_at != null) throw new Error("INVALID_CATALOG_MERGE_AUDIT_SOURCE")
+  const occurredAt = source.occurred_at
+  if (occurredAt instanceof Date && !Number.isFinite(occurredAt.getTime())) throw new Error("INVALID_CATALOG_MERGE_AUDIT_SOURCE")
+  return validateAuditIndexEnvelope({
+    version: 1,
+    source_module: CATALOG_MERGE_AUDIT_SOURCE,
+    source_event_id: source.id,
+    organization_id: CATALOG_MERGE_PLATFORM_SCOPE,
+    actor: { person_id: source.actor_person_id, type: source.actor_type, id: source.actor_id, role_context: "platform_staff" },
     action: source.action,
     resource: source.resource,
     target_id: source.target_id,

@@ -19,6 +19,21 @@ export const REQUIRED_READY_JOBS = [
   "b22-browser-admin-vehicle-verify",
 ]
 
+// CI impact planner keys (ci-impact-plan.mjs) mapped to workflow job ids.
+// Both B22 producer jobs share the b22_browser decision. A job may be
+// legitimately skipped only when its planner decision is NOT_APPLICABLE or
+// REUSED; REUSED is trusted only as a planner output (verified previous
+// proof), never inferred here from a skipped result alone.
+export const JOB_TO_PLANNER_KEY = {
+  "static": "foundation_static",
+  "build": "api_build",
+  "codeql-javascript-typescript": "codeql_js_ts",
+  "r1-windows-authz": "r1_windows",
+  "mfa-postgres16": "mfa_postgres",
+  "b22-browser-core": "b22_browser",
+  "b22-browser-admin-vehicle-verify": "b22_browser",
+}
+
 function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attemptProof, ctx, errors) {
   if (!manifest || typeof manifest !== "object") {
     errors.push(`Producer manifest missing for '${jobId}'`)
@@ -127,7 +142,17 @@ export function evaluateAcceptanceGate(input) {
     producerAttemptProofs = {},
     duplicateProducerManifests = [],
     invalidManifestFiles = [],
+    impactDecisions,
   } = input ?? {}
+
+  const decisions = (impactDecisions && typeof impactDecisions === "object" && !Array.isArray(impactDecisions))
+    ? impactDecisions : {}
+  const decisionFor = (jobId) => {
+    const v = decisions[JOB_TO_PLANNER_KEY[jobId]]
+    return ["RUN", "REUSED", "NOT_APPLICABLE", "FULL_FALLBACK"].includes(v) ? v : null
+  }
+  const legitSkip = (jobId) =>
+    jobs[jobId] === "skipped" && ["NOT_APPLICABLE", "REUSED"].includes(decisionFor(jobId))
 
   const errors = []
 
@@ -168,12 +193,18 @@ export function evaluateAcceptanceGate(input) {
 
   for (const job of REQUIRED_READY_JOBS) {
     const res = jobs[job]
-    if (res !== "success") {
+    if (res !== "success" && !legitSkip(job)) {
       errors.push(`Mandatory ready job '${job}' failed gate (result=${res ?? "missing"})`)
     }
   }
 
+  const producerJobByArtifact = Object.fromEntries(
+    Object.entries(PRODUCER_DEFINITIONS).map(([jobId, def]) => [def.artifactName, jobId]))
+  // The verify producer also uploads the standalone Admin SMTP evidence artifact.
+  producerJobByArtifact["b22-admin-smtp-chrome-http-pg16"] = "b22-browser-admin-vehicle-verify"
   for (const artifact of requiredArtifacts) {
+    const producerJob = producerJobByArtifact[artifact]
+    if (producerJob && legitSkip(producerJob)) continue
     if (!presentArtifacts.includes(artifact)) {
       errors.push(`Mandatory acceptance artifact missing: ${artifact}`)
       continue
@@ -196,12 +227,14 @@ export function evaluateAcceptanceGate(input) {
 
   const ctx = { actualHeadSha, prHeadSha, baseSha, mergeRef, runId, runAttempt }
   for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
+    if (legitSkip(jobId)) continue
     validateProducerManifest(jobId, def, producerManifests[jobId], artifactIntegrity, producerAttemptProofs[jobId], ctx, errors)
   }
 
+  const anyLegitSkip = REQUIRED_READY_JOBS.some((job) => legitSkip(job))
   return {
     passed: errors.length === 0,
-    mode: "ready_full",
+    mode: anyLegitSkip ? "ready_impact_scoped" : "ready_full",
     errors,
   }
 }
