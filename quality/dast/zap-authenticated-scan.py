@@ -122,7 +122,15 @@ for _ in range(60):
     if str(api_result("pscan/view/recordsToScan")) == "0":
         break
     time.sleep(5)
-alerts = api_result("core/view/alerts", {"baseurl": BASE})
+raw_alerts = api_result("core/view/alerts", {"baseurl": BASE})
+alerts = raw_alerts
+if isinstance(alerts, str):
+    try:
+        alerts = json.loads(alerts)
+    except Exception:
+        alerts = []
+if isinstance(alerts, dict):
+    alerts = alerts.get("alerts", [])
 out = os.environ.get("ZAP_AUTH_REPORT", "zap-auth-report.json")
 with open(out, "w", encoding="utf-8") as fh:
     json.dump(alerts, fh, indent=2)
