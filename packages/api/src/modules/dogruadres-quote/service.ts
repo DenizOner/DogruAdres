@@ -319,7 +319,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     return byQuote
   }
 
-  async listQuoteSends(organizationId: string, quoteId: string) {
+  async listQuoteSendHistory(organizationId: string, quoteId: string) {
     const rows = await this.listQuoteSends({ organization_id: organizationId, quote_id: quoteId }, { take: 100 })
     const list: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
     return list
