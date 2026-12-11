@@ -1,7 +1,6 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../../infrastructure/http/security"
-import { organizationActionAllowed } from "../../../../modules/dogruadres-access/authorization/role-action-policy"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../../modules/dogruadres-vehicle/service"
 import type { VehicleAuthorizationAdapter } from "../../../../modules/dogruadres-vehicle/service"
@@ -31,29 +30,22 @@ function buildPolicyAAdapter(
   orgParam: string
 ): VehicleAuthorizationAdapter {
   return async (_operation, orgId) => {
-    let orgDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
+    let decision: Awaited<ReturnType<typeof accessSvc.personalAuthorizedRehberDecision>>
     try {
-      orgDecision = await accessSvc.personalOrganizations(token, orgParam)
+      decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.manage")
     } catch {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
-    if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
-      throw new Error("VEHICLE_ACCESS_DENIED")
-    }
-    const activeOrg = orgDecision.organizations[0]
-    if (orgId !== activeOrg.id) throw new Error("VEHICLE_ACCESS_DENIED")
-    const actorType = orgDecision.actor_type ?? ""
-    const actorId = orgDecision.actor_id ?? ""
+    if (!decision || decision.organization_id !== orgId) throw new Error("VEHICLE_ACCESS_DENIED")
+    const actorType = decision.actor_type ?? ""
+    const actorId = decision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("VEHICLE_ACCESS_DENIED")
-    if (!organizationActionAllowed(activeOrg.role, "contacts.manage", activeOrg.role === "owner", false)) {
-      throw new Error("VEHICLE_ACCESS_DENIED")
-    }
     return {
-      organizationId: activeOrg.id,
-      personId: orgDecision.person_id,
+      organizationId: decision.organization_id,
+      personId: decision.person_id,
       actorType: actorType as "user" | "member" | "customer",
       actorId,
-      role: activeOrg.role as "owner" | "admin" | "member",
+      role: decision.role as "owner" | "admin" | "member",
     }
   }
 }
@@ -73,14 +65,11 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   const svc = access(req)
-  const orgDecision = await svc.personalOrganizations(token, orgParam)
-  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+  const rehberDecision = await svc.personalAuthorizedRehberDecision(token, orgParam, "contacts.read")
+  if (!rehberDecision) {
     return res.status(403).json({ message: "Access denied" })
   }
-  const activeOrg = orgDecision.organizations[0]
-  if (!organizationActionAllowed(activeOrg.role, "contacts.read", activeOrg.role === "owner", false)) {
-    return res.status(403).json({ message: "Access denied" })
-  }
+  const activeOrg = { id: rehberDecision.organization_id }
 
   const includeHistory = req.query.include_history === "true"
   const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
@@ -140,14 +129,11 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
 
   const token = sessionToken(req)
   const svc = access(req)
-  const orgDecision = await svc.personalOrganizations(token, organization_id)
-  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+  const rehberDecision = await svc.personalAuthorizedRehberDecision(token, organization_id, "contacts.manage")
+  if (!rehberDecision) {
     return res.status(403).json({ message: "Access denied" })
   }
-  const activeOrg = orgDecision.organizations[0]
-  if (!organizationActionAllowed(activeOrg.role, "contacts.manage", activeOrg.role === "owner", false)) {
-    return res.status(403).json({ message: "Access denied" })
-  }
+  const activeOrg = { id: rehberDecision.organization_id }
 
   const rehberSvc = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
   const foundContacts = await rehberSvc.listOrgContacts({
@@ -260,14 +246,11 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
 
   const token = sessionToken(req)
   const svc = access(req)
-  const orgDecision = await svc.personalOrganizations(token, orgParam)
-  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
+  const rehberDecision = await svc.personalAuthorizedRehberDecision(token, orgParam, "contacts.manage")
+  if (!rehberDecision) {
     return res.status(403).json({ message: "Access denied" })
   }
-  const activeOrg = orgDecision.organizations[0]
-  if (!organizationActionAllowed(activeOrg.role, "contacts.manage", activeOrg.role === "owner", false)) {
-    return res.status(403).json({ message: "Access denied" })
-  }
+  const activeOrg = { id: rehberDecision.organization_id }
 
   const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
   try {

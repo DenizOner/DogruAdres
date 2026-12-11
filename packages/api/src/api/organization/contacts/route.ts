@@ -2,7 +2,6 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
-import { organizationActionAllowed } from "../../../modules/dogruadres-access/authorization/role-action-policy"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
 import type { RehberAuthorizationAdapter } from "../../../modules/dogruadres-rehber/service"
@@ -62,37 +61,23 @@ function buildPolicyAAdapter(
   orgParam: string
 ): RehberAuthorizationAdapter {
   return async (_operation, orgId) => {
-    let orgDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
+    let decision: Awaited<ReturnType<typeof accessSvc.personalAuthorizedRehberDecision>>
     try {
-      orgDecision = await accessSvc.personalOrganizations(token, orgParam)
+      // Fresh Policy A decision at call time (pre-lock and L-point in service).
+      decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.manage")
     } catch {
       throw new Error("REHBER_ACCESS_DENIED")
     }
-    if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
-      throw new Error("REHBER_ACCESS_DENIED")
-    }
-    const activeOrg = orgDecision.organizations[0]
-    if (orgId !== activeOrg.id) throw new Error("REHBER_ACCESS_DENIED")
-    const actorType = orgDecision.actor_type ?? ""
-    const actorId = orgDecision.actor_id ?? ""
+    if (!decision || decision.organization_id !== orgId) throw new Error("REHBER_ACCESS_DENIED")
+    const actorType = decision.actor_type ?? ""
+    const actorId = decision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("REHBER_ACCESS_DENIED")
-    const isOwner = activeOrg.role === "owner"
-    if (
-      !organizationActionAllowed(
-        activeOrg.role,
-        "contacts.manage",
-        isOwner,
-        false
-      )
-    ) {
-      throw new Error("REHBER_ACCESS_DENIED")
-    }
     return {
-      organizationId: activeOrg.id,
-      personId: orgDecision.person_id,
+      organizationId: decision.organization_id,
+      personId: decision.person_id,
       actorType: actorType as "user" | "member" | "customer",
       actorId,
-      role: activeOrg.role as "owner" | "admin" | "member",
+      role: decision.role as "owner" | "admin" | "member",
     }
   }
 }
@@ -173,32 +158,21 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
 
   const token = sessionToken(req)
   const svc = access(req)
-  let orgDecision: Awaited<ReturnType<typeof svc.personalOrganizations>>
+  let rehberDecision: Awaited<ReturnType<typeof svc.personalAuthorizedRehberDecision>>
   try {
-    orgDecision = await svc.personalOrganizations(token, orgParam)
+    rehberDecision = await svc.personalAuthorizedRehberDecision(token, orgParam, "contacts.read")
   } catch (error) {
     if (error instanceof IdentityAccessDenied) {
       return res.status(403).json({ message: "Access denied" })
     }
     throw error
   }
-  if (!orgDecision || !orgDecision.organizations || orgDecision.organizations.length === 0) {
-    return res.status(403).json({ message: "Access denied" })
-  }
-  const activeOrg = orgDecision.organizations[0]
-  if (
-    !organizationActionAllowed(
-      activeOrg.role,
-      "contacts.read",
-      activeOrg.role === "owner",
-      false
-    )
-  ) {
+  if (!rehberDecision) {
     return res.status(403).json({ message: "Access denied" })
   }
 
   const rehberService = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
-  const contacts = await rehberService.listLiveContacts(activeOrg.id, {
+  const contacts = await rehberService.listLiveContacts(rehberDecision.organization_id, {
     contact_type: typeParam,
     status: statusParam,
   })
@@ -222,6 +196,11 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
 
   // If linking to a canonical Person, verify that Person is currently an active member
   // of THIS Organization (prevents probing or binding foreign Persons).
+  // A membership id alone never proves a Person link (REH-K06): without an
+  // explicit person_id there is nothing to verify, so reject the binding.
+  if (!contactPayload.person_id && contactPayload.linked_membership_id) {
+    return res.status(400).json({ message: "linked_membership_id requires person_id" })
+  }
   if (contactPayload.person_id) {
     try {
       const memberships = await svc.personalMemberships(token, orgId)

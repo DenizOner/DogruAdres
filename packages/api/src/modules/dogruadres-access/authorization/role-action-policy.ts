@@ -4,10 +4,10 @@
  * cannot narrow it. This is not a role-label bypass: the caller must still
  * prove a current active protected Owner and an eligible Organization/resource.
  */
-export type OrganizationAction = "buyer.purchase" | "products.edit" | "invitation.manage" | "membership.manage" | "membership.list" | "audit.timeline.read" | "organization.read" | "price.group.manage" | "store.follow" | "store.application.draft.manage" | "contacts.read" | "contacts.manage" | "inventory.read" | "inventory.manage"
+export type OrganizationAction = "buyer.purchase" | "products.edit" | "invitation.manage" | "membership.manage" | "membership.list" | "audit.timeline.read" | "organization.read" | "price.group.manage" | "store.follow" | "store.application.draft.manage" | "contacts.read" | "contacts.manage" | "contacts.create" | "contacts.update" | "contacts.archive" | "contacts.delete" | "contacts.merge" | "contacts.identity.link" | "contacts.sensitive.read" | "contacts.sensitive.manage" | "contacts.import" | "inventory.read" | "inventory.manage"
 
 export const DEFAULT_OWNER_ACTIONS: readonly OrganizationAction[] =
-  Object.freeze(["buyer.purchase","products.edit","invitation.manage","membership.manage","membership.list","audit.timeline.read","organization.read","price.group.manage","store.follow","store.application.draft.manage","contacts.read","contacts.manage","inventory.read","inventory.manage"])
+  Object.freeze(["buyer.purchase","products.edit","invitation.manage","membership.manage","membership.list","audit.timeline.read","organization.read","price.group.manage","store.follow","store.application.draft.manage","contacts.read","contacts.manage","contacts.create","contacts.update","contacts.archive","contacts.delete","contacts.merge","contacts.identity.link","contacts.sensitive.read","contacts.sensitive.manage","contacts.import","inventory.read","inventory.manage"])
 
 /** One central decision, using server-authenticated membership and action
  * proofs. Historic Organization "admin" rows have no inherent management

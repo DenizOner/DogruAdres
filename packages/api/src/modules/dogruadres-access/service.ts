@@ -21,6 +21,8 @@ import { StoreRenameOperations } from './commerce/stores/naming/store-rename'
 import { StoreApplicationOperations } from './commerce/stores/applications/store-application-operations'
 import { StoreProductPermissionOperations } from './commerce/products/store-product-permissions'
 import { BuyerOperations } from './commerce/buyer/buyer-operations'
+import { RehberPermissionOperations } from './commerce/rehber/rehber-permission-operations'
+import { authorizedRehberOrganizationDecision } from './commerce/rehber/rehber-permission'
 import { ProductDraftOperations } from './commerce/products/product-draft-operations'
 import { LauncherOperations } from './launchers/launcher-operations'
 import { NativeMfaOperations } from './mfa/native-mfa-operations'
@@ -355,6 +357,19 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   async personalChangeBuyerPermission( token:string,input:{action:"grant"|"revoke";organization_id:string;membership_id:string}, @MedusaContext() context:Context={} ) { return this.buyerOperations_(context).personalChangeBuyerPermission(token, input, context) }
   @InjectTransactionManager()
   async personalListBuyerPermissions( token:string,organizationId:string,@MedusaContext() context:Context={} ) { return this.buyerOperations_(context).personalListBuyerPermissions(token, organizationId, context) }
+  private rehberPermissionOperations_(context: Context) {
+    return new RehberPermissionOperations(
+      securitySql(context.transactionManager),
+      this.persistAuditEventsWithOutbox_.bind(this),
+      context
+    )
+  }
+  @InjectTransactionManager()
+  async personalChangeRehberPermission( token:string,input:{action:"grant"|"revoke";organization_id:string;membership_id:string;permission:"contacts.read"|"contacts.create"|"contacts.update"|"contacts.archive"|"contacts.delete"|"contacts.merge"|"contacts.identity.link"|"contacts.sensitive.read"|"contacts.sensitive.manage"|"contacts.import"}, @MedusaContext() context:Context={} ) { return this.rehberPermissionOperations_(context).personalChangeRehberPermission(token, input, context) }
+  @InjectTransactionManager()
+  async personalListRehberPermissions( token:string,organizationId:string,@MedusaContext() context:Context={} ) { return this.rehberPermissionOperations_(context).personalListRehberPermissions(token, organizationId, context) }
+  @InjectTransactionManager()
+  async personalAuthorizedRehberDecision( token:string,organizationId:string,action:"contacts.read"|"contacts.manage"|"contacts.create"|"contacts.update"|"contacts.archive"|"contacts.delete"|"contacts.merge"|"contacts.identity.link"|"contacts.sensitive.read"|"contacts.sensitive.manage"|"contacts.import", @MedusaContext() context:Context={} ) { return authorizedRehberOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
   @InjectTransactionManager()
   async personalChangeStoreBuyerBlock( token:string,input:{action:"block"|"unblock";organization_id:string; seller_id:string;buyer_organization_id:string}, @MedusaContext() context:Context={} ) { return this.buyerOperations_(context).personalChangeStoreBuyerBlock(token, input, context) }
   @InjectTransactionManager()
