@@ -1,39 +1,50 @@
 #!/usr/bin/env python3
-"""Authenticated passive ZAP baseline against the real Medusa server.
+"""Authenticated passive ZAP scan against the real Medusa server.
 
-Connects to a local ZAP daemon (started by the workflow), creates an
-authenticated context whose credentials come from a REAL login performed
-by ZAP itself (httpAuthentication against /auth/seller/emailpass), forces
-that user, spiders a small set of protected vendor endpoints, waits for
-passive scanning, then exports alerts as JSON.
+Talks to the ZAP daemon API directly (http://127.0.0.1:8090/JSON/...) with
+the X-ZAP-API-Key header instead of the zapv2 client library: zapv2 sends
+API calls through the proxy with Host \"zap\", which the daemon's API
+address restrictions reject. Direct calls keep Host = 127.0.0.1:8090,
+matching the daemon's permitted-address config.
 
-Exit codes: 0 = scan completed (alert details in report), 1 = setup/auth
-failure, 2 = FAIL-level alerts present (High/Medium). The caller workflow
-decides how to treat WARN/INFO findings; FAIL must never pass silently.
-
-Secrets: the demo seller password is the public seed-fixture constant for
-NODE_ENV=test (see packages/api/src/scripts/seed.ts); the session token is
-never printed, logged or written to the report.
+Flow: create context -> httpAuthentication (real /personal/session login)
+-> user + credentials -> forced user -> probe through the proxy must
+return 200 (loopback-only) -> spider protected endpoints -> wait passive
+scan -> export alerts. Exit 2 on High/Medium alerts, 1 on setup/auth
+failure. The session token/cookie values are never printed.
 """
 import json
 import os
 import sys
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 BASE = os.environ["REALAPP_BASE_URL"]
 PASSWORD = os.environ.get("REALAPP_SEED_PASSWORD", "RealAppCIUser2026!")
 EMAIL = "realapp-owner@example.invalid"
-ZAP_API = "http://127.0.0.1:8090"
-API_KEY = os.environ.get("ZAP_API_KEY", "realapp-ci-local")
+API = "http://127.0.0.1:8090/JSON"
+KEY = os.environ.get("ZAP_API_KEY", "realapp-ci-local")
 
-from zapv2 import ZAPv2  # noqa: E402
 
-zap = ZAPv2(apikey=API_KEY, proxies={"http": ZAP_API, "https": ZAP_API})
+def api(path: str, params: dict | None = None):
+    url = f"{API}/{path}/" + (f"?{urllib.parse.urlencode(params)}" if params else "")
+    req = urllib.request.Request(url, headers={"X-ZAP-API-Key": KEY})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode())
 
-# wait for daemon (cold JVM start in container can exceed 60s)
+
+def api_result(path: str, params: dict | None = None):
+    out = api(path, params)
+    return out.get("Result", out)
+
+
+# wait for daemon
 for _ in range(90):
     try:
-        zap.core.version
+        version = api_result("core/view/version")
+        print(f"ZAP daemon ready: {version}")
         break
     except Exception:
         time.sleep(2)
@@ -42,34 +53,39 @@ else:
     sys.exit(1)
 
 ctx = "realapp-auth"
-zap.contexts.new_context(ctx)
-params = json.dumps(
+try:
+    api_result("contexts/action/newContext", {"contextName": ctx})
+except Exception:
+    pass  # context may already exist on daemon reuse
+method_params = json.dumps(
     {
         "loginURL": f"{BASE}/personal/session",
         "loginPostData": json.dumps({"email": EMAIL, "password": PASSWORD}),
         "authHeaderName": "Authorization",
     }
 )
-zap.contexts.set_authentication_method(ctx, "httpAuthentication", params)
-zap.contexts.set_logged_in_user_id(ctx, "")
-user_id = zap.users.new_user(ctx, "realapp-owner")
-zap.users.set_authentication_credentials(
-    ctx,
-    user_id,
-    json.dumps({"user": EMAIL, "pass": PASSWORD}),
+api_result(
+    "authentication/action/setAuthenticationMethod",
+    {"contextName": ctx, "authMethodName": "httpAuthentication", "authMethodParams": method_params},
 )
-zap.users.set_user_enabled(ctx, user_id, "true")
-zap.forceduser.set_forced_user(ctx, user_id)
-zap.contexts.set_context_in_scope(ctx, "true")
-zap.contexts.include_in_context(ctx, f"{BASE}.*")
-zap.contexts.exclude_from_context(ctx, f"{BASE}/health")
+user_id = api_result("users/action/newUser", {"contextName": ctx, "name": "realapp-owner"})
+api_result(
+    "users/action/setAuthenticationCredentials",
+    {
+        "contextName": ctx,
+        "userId": user_id,
+        "credentials": json.dumps({"user": EMAIL, "pass": PASSWORD}),
+    },
+)
+api_result("users/action/setUserEnabled", {"contextName": ctx, "userId": user_id, "enabled": "true"})
+api_result("forcedUser/action/setForcedUser", {"contextName": ctx, "userId": user_id})
+api_result("contexts/action/setContextInScope", {"contextName": ctx, "inScope": "true"})
+api_result("contexts/action/includeInContext", {"contextName": ctx, "regex": BASE.replace(".", r"\.") + ".*"})
+api_result("contexts/action/excludeFromContext", {"contextName": ctx, "regex": BASE.replace(".", r"\.") + "/health"})
 
-# Prove the context really authenticates: one request through the proxy to
-# a protected vendor endpoint must come back 200 (anonymous is 401).
-import urllib.request  # noqa: E402
-
-proxy_handler = urllib.request.ProxyHandler({"http": ZAP_API, "https": ZAP_API})
-opener = urllib.request.build_opener(proxy_handler)
+# Prove the context really authenticates through the ZAP proxy.
+proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:8090", "https": "http://127.0.0.1:8090"})
+opener = urllib.request.build_opener(proxy)
 try:
     req = urllib.request.Request(f"{BASE}/personal/session")
     with opener.open(req, timeout=30) as resp:
@@ -83,12 +99,13 @@ if code != 200:
 
 targets = ["/organization", "/organization/vehicles", "/organization/quotes", "/organization/inventory", "/personal/session"]
 for path in targets:
-    zap.spider.scan(f"{BASE}{path}", contextname=ctx, userid=user_id)
+    api_result("spider/action/scan", {"url": f"{BASE}{path}", "contextName": ctx, "userId": user_id})
 for _ in range(60):
-    if zap.pscan.records_to_scan == "0":
+    status = api_result("pscan/view/recordsToScan")
+    if str(status) == "0":
         break
     time.sleep(5)
-alerts = zap.core.alerts(baseurl=BASE)
+alerts = api_result("core/view/alerts", {"baseurl": BASE})
 out = os.environ.get("ZAP_AUTH_REPORT", "zap-auth-report.json")
 with open(out, "w", encoding="utf-8") as fh:
     json.dump(alerts, fh, indent=2)
