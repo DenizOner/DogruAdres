@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 const REPO = 'DenizOner/DogruAdres'
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
-const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1'
+const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', GAP = 'TASK-GAP-AUDIT-v1'
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
@@ -17,8 +17,6 @@ const marked = (c, marker) => typeof c.body === 'string' && c.body.startsWith(ma
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
-const codeTrigger = c => !bot(c) && /@codex\s+review\b/i.test(c.body ?? '')
-const securityTrigger = c => !bot(c) && /@codex\s+security review\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
 const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v1\b/.test(c.body)
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
@@ -90,117 +88,47 @@ function reviewState(s) {
   return current.map(({ c }) => version(c)).sort()
 }
 
-export function codexReview(s) {
-  const summaries = s.comments.filter(c => bot(c) && marked(c, CODEX))
-  if (summaries.length !== 1) return null
-  const c = summaries[0]
-  const lines = c.body.split('\n').filter(line => line.startsWith('<!-- codex-review-state:v1 '))
-  if (lines.length !== 1 || !lines[0].endsWith(' -->')) return null
-  try {
-    const states = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4))
-    const code = states.code_review, security = states.security_review
-    const complete = state => state?.commit_sha === s.head && state.status === 'completed' &&
-      typeof state.has_any_findings === 'boolean' && state.has_unresolved_findings === false
-    if (!complete(code) || !time(c.updated_at) || !Number.isSafeInteger(c.id) ||
-        !Array.isArray(s.timeline) || !Array.isArray(s.reactions)) return null
-    function completedAt(label) {
-      const rows = c.body.split('\n').filter(line => line.startsWith('|') && line.includes(label))
-      const stamps = rows.length === 1 ? [...rows[0].matchAll(/<relative-time datetime="([^"]+)"/g)] : []
-      return stamps.length === 1 && time(stamps[0][1]) ? stamps[0][1] : null
-    }
-    const completed = completedAt('Code Review')
-    if (!completed) return null
-    const requests = discussion(s)
-    const triggers = [s.createdAt, ...triggerEvents(s).map(e => e.created_at), ...requests.filter(codeTrigger).map(timestamp)]
-    if (triggers.some(t => !time(t) || Date.parse(t) >= Date.parse(completed))) return null
-    const securityRequests = requests.filter(securityTrigger).map(timestamp)
-    const securityActive = securityRequests.length || (security?.status != null)
-    const codeDone = Date.parse(completed)
-    let securityDone = null
-    if (securityActive) {
-      const finished = completedAt('Security Review')
-      if (!complete(security) || !finished ||
-          securityRequests.some(t => !time(t) || Date.parse(t) >= Date.parse(finished))) return null
-      securityDone = Date.parse(finished)
-    }
-    // Activity without a reliable review-type association must be newer than neither completion.
-    const earliest = Math.min(codeDone, securityDone ?? codeDone)
-    if (s.reactions.some(x => bot(x) && x.content === 'eyes' &&
-      (!time(x.created_at) || Date.parse(x.created_at) >= earliest))) return null
-    if (s.comments.some(x => bot(x) && x.id !== c.id &&
-      /usage limit|review failed|review.*(?:queued|in progress)/i.test(x.body ?? '') &&
-      (!time(x.updated_at) || Date.parse(x.updated_at) >= earliest))) return null
-    return { version: version(c), completed }
-
-  } catch { return null }
-}
-
-// One-off PO-approved alternative when the Codex service itself is unavailable
-// (verified usage-limit evidence). Fail-closed: an exact PR/HEAD/base marker
-// comment, Codex limit evidence, and at least two distinct-reviewer valid
-// PASS reports on the exact HEAD/base are all required. This never counts as
-// a Codex PASS and grants no merge/deploy/cleanup authority by itself.
-export function codexFallback(s) {
-  if (!Array.isArray(s.comments) || !Array.isArray(s.timeline) || !Array.isArray(s.inline) ||
-      !Array.isArray(s.submitted) || !Array.isArray(s.reactions) || !time(s.createdAt)) return false
-  const marker = `CODEX-FALLBACK-EXCEPTION-v1 PR=${s.pr} HEAD=${s.head} BASE=${s.base}`
-  const markers = s.comments.filter(c => trusted(c) && typeof c.body === 'string' &&
-    c.body.split('\n')[0] === marker)
-  if (markers.length !== 1 || !time(markers[0].updated_at)) return false
-  // Attempt floor: latest Codex attempt signal (both trigger kinds, timeline
-  // attempt events, exception marker, PR creation). Unparseable fails closed.
-  const attemptTimes = [
-    ...discussion(s).filter(codeTrigger).map(timestamp),
-    ...discussion(s).filter(securityTrigger).map(timestamp),
-    ...triggerEvents(s).map(e => e.created_at),
-  ]
-  if (attemptTimes.some(t => !time(t))) return false
-  const floor = Math.max(Date.parse(markers[0].updated_at),
-    ...attemptTimes.map(Date.parse), Date.parse(s.createdAt))
-  if (!Number.isFinite(floor)) return false
-  // Mirror codexReview strictness for summaries: at most one marked summary,
-  // exactly one prefix state line, terminated, plain-object state, required
-  // string commit_sha/status on code_review, present keys on security_review.
-  // Any completed exact-HEAD code/security review blocks; a running or queued
-  // exact-HEAD review at/after the floor is a pending attempt and also blocks.
-  const summaries = s.comments.filter(c => bot(c) && marked(c, CODEX))
-  if (summaries.length > 1) return false
-  for (const c of summaries) {
-    const lines = c.body.split('\n').filter(l => l.startsWith('<!-- codex-review-state:v1 '))
-    if (lines.length !== 1 || !lines[0].endsWith(' -->')) return false
-    let st
-    try { st = JSON.parse(lines[0].slice('<!-- codex-review-state:v1 '.length, -4)) } catch { return false }
-    if (!st || typeof st !== 'object' || Array.isArray(st)) return false
-    if (!st.code_review || typeof st.code_review !== 'object' || Array.isArray(st.code_review) ||
-        typeof st.code_review.commit_sha !== 'string' || typeof st.code_review.status !== 'string') return false
-    if (st.security_review !== undefined &&
-        (!st.security_review || typeof st.security_review !== 'object' || Array.isArray(st.security_review) ||
-         !('commit_sha' in st.security_review) || !('status' in st.security_review))) return false
-    for (const review of [st.code_review, st.security_review]) {
-      if (review?.commit_sha === s.head && review?.status === 'completed') return false
-      if (review?.commit_sha === s.head && ['running', 'queued', 'in_progress'].includes(review?.status) &&
-          (!time(c.updated_at) || Date.parse(c.updated_at) >= floor)) return false
-    }
+// Final per-PR GAP audit (TASK-GAP-AUDIT-v1). Codex is optional feedback and
+// never a merge gate; GAP PASS from a genuinely separate read-only execution
+// is required at the final `check` stage (failure id PR-GAP-01).
+const gapFields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport',
+  'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'independence',
+  'read_only', 'resolves', 'verdict']
+export function parseGapReport(c) {
+  if (!trusted(c) || !marked(c, GAP) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  const r = {}
+  for (const name of gapFields) {
+    const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
+    if (matches.length !== 1 || !matches[0].slice(name.length + 1).trim()) return null
+    r[name] = matches[0].slice(name.length + 1).trim()
   }
-  // A bot "eyes" reaction at/after the floor signals a newer pending attempt.
-  if (s.reactions.some(x => bot(x) && x.content === 'eyes' &&
-      (!time(x.created_at) || Date.parse(x.created_at) >= floor))) return false
-  // Queued/in-progress bot activity at/after the floor is a pending attempt.
-  if (s.comments.some(c => bot(c) && !marked(c, CODEX) && time(c.updated_at) &&
-      Date.parse(c.updated_at) >= floor && /\bqueued\b|\bin progress\b/i.test(c.body ?? ''))) return false
-  if (!s.comments.some(c => bot(c) && /usage limits?/i.test(c.body ?? '') &&
-      time(c.updated_at) && Date.parse(c.updated_at) >= floor)) return false
+  if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) ||
+      !['GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED'].includes(r.verdict) ||
+      !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
+      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+  return r
+}
+const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v1\b/.test(c.body)
+function gapState(s) {
+  const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
+    .filter(c => trusted(c) && gapLike(c))
   const target = REPO + ' PR #' + s.pr
-  const reviewers = new Set()
-  for (const c of s.comments) {
-    const r = parseReview(c)
-    if (r && r.target === target && r.HEAD_SHA === s.head && r.base_SHA === s.base &&
-        r.verdict === 'PASS' && r.required_proof === 'VERIFIED' && r.findings === 'none' &&
-        !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer))
-      reviewers.add(r.reviewer.trim().replace(/\s+/gu, ' ').toLowerCase())
-  }
-  return reviewers.size >= 2
+  const current = reports.map(c => ({ c, r: parseGapReport(c) }))
+    .filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
+  const validPass = ({ r }) => r?.target === target && r.verdict === 'GAP PASS' &&
+    r.required_proof === 'VERIFIED' && r.findings === 'none' &&
+    r.independence === 'VERIFIED' && r.read_only === 'true' &&
+    !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
+  const passes = current.filter(validPass)
+  if (!passes.length) return null
+  // Adverse/invalid GAP reports for this target+HEAD/base must be explicitly
+  // reconciled by a later valid GAP PASS (resolves carries their versions).
+  if (current.filter(x => !validPass(x)).some(({ c }) => !passes.some(({ c: p, r }) =>
+    time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
+    r.resolves.split(',').includes(version(c))))) return null
+  return current.map(({ c }) => version(c)).sort()
 }
+
 
 const statuses = ['no-proposal', 'existing-proposal', 'proposal-pending', 'approved', 'rejected', 'implemented', 'measured']
 function validInput(v) {
@@ -262,16 +190,18 @@ export function evaluate(s, { requireLearning = true } = {}) {
   fail(s.draft === false, 'PR-READY-04')
   fail(s.mergeable === 'MERGEABLE', 'PR-READY-05')
   fail(sha(s.head) && sha(s.base) && s.base === s.main && s.baseRef === 'main' && s.behind === 0 && s.state === 'OPEN', 'PR-READY-06')
-  const codex = codexReview(s)
-  const fallback = !codex && codexFallback(s)
-  fail(!!codex || fallback, 'PR-READY-07')
+  // PR-READY-07 (Codex) intentionally removed: Codex is optional feedback.
+  // Its comments, when present, are ordinary trusted/untrusted feedback in the
+  // inventory below; absence or a usage-limit failure never blocks merge.
+  const gap = gapState(s)
+  fail(!!gap, 'PR-GAP-01')
   if (requireLearning) {
     let v
     try { v = readSlot(s.body).value } catch { /* malformed slot blocks */ }
     fail(validInput(v) && v.phase === 'final' && v.head === s.head && v.base === s.base &&
-      v.evidenceVersion === evidenceVersion(s) && !!reports && (!!codex || fallback) && ciSettled(s.ci), 'PR-READY-08')
+      v.evidenceVersion === evidenceVersion(s) && !!reports && ciSettled(s.ci), 'PR-READY-08')
   }
-  return { failures, reports, codex, codexFallback: fallback }
+  return { failures, reports, gapReports: gap }
 }
 // Bind the Lead's semantic assessment to every observable feedback record, not just resolved threads.
 // Keep this distinct from the final learning fingerprint: CI progress alone is not new feedback.
@@ -294,6 +224,13 @@ export function feedbackInventory(s) {
       const r = parseReview({ ...c, updated_at: timestamp(c) })
       return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'PASS' ||
         r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
+        /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
+    }
+    if (trusted(c) && gapLike(c)) {
+      const r = parseGapReport({ ...c, updated_at: timestamp(c) })
+      return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'GAP PASS' ||
+        r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
+        r.independence !== 'VERIFIED' || r.read_only !== 'true' ||
         /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
     }
     if (bot(c) && marked(c, CODEX)) {
@@ -373,6 +310,8 @@ export function evaluateStage(s, stage, assessment) {
     stage === 'pre-ready' ? ['PR-READY-01', 'PR-READY-02', 'PR-READY-03', 'PR-READY-05', 'PR-READY-06'] : null
   for (const id of evaluate(s, { requireLearning: stage === 'check' }).failures) {
     if (required && !required.includes(id)) continue
+    // Final GAP is the last pre-merge step (after CI settles); pre-ci must not demand it yet.
+    if (stage === 'pre-ci' && id === 'PR-GAP-01') continue
     // A reviewer may be required to confirm a correction before a native request/thread can close.
     // Only the explicit reconciliation mode may pass this step; the exact active records above
     // must each have correction/challenge evidence. All subsequent delivery gates remain strict.
@@ -465,7 +404,12 @@ export function client(run = gh) {
   }
   function load(pr) {
     const first = read(pr), second = read(pr)
-    if (digest(first) !== digest(second)) throw Error('PR evidence changed during check; retry from a fresh read')
+    // CI progress alone is not feedback-evidence drift (same invariant as
+    // feedbackVersion): concurrent runs legitimately add/update check entries
+    // between the two reads. Compare everything except volatile CI metadata;
+    // a settled-vs-running transition is still caught downstream by ciSettled.
+    const stable = s => ({ ...s, ci: undefined })
+    if (digest(stable(first)) !== digest(stable(second))) throw Error('PR evidence changed during check; retry from a fresh read')
     return second
   }
   function record(pr, input, phase) {
