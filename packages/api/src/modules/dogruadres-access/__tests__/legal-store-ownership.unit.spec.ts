@@ -115,7 +115,7 @@ describe("B22 distinct products.edit grant (SQL mock only)",()=>{
     })
     await expect(authorizedProductEditScope({execute},token,org,seller))
       .resolves.toEqual({person_id:person,organization_id:org,seller_id:seller})
-    const grantCall=execute.mock.calls.find(c=>String(c[0]).includes("da_store_product_permission"))
+    const grantCall=(execute.mock.calls as any[]).find(c=>String(c[0]).includes("da_store_product_permission"))
     expect(grantCall).toBeDefined()
     expect(grantCall[0]).toContain("da_audit_outbox")
     expect(grantCall[0]).toContain("e.new_values->>'permission'=g.permission")
