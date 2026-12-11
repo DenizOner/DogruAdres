@@ -1,10 +1,11 @@
 import { model } from "@medusajs/framework/utils"
 
 /**
- * Organization-private contact card ("Rehber", DA-CAT-003).
- *
- * Shared across User Management, Rehber, Personnel Management, and Commercial/Accounting
- * within a single Organization. Never auto-creates a platform Person/User and never
+ * Organization-private contact card ("Rehber", DA-CAT-003 / REH-K02).
+ * Card kind (person/company) is a Rehber-owned classification, separate from
+ * business relationships. Unknown legacy rows are never silently classified:
+ * kind stays "unknown" and `needs_reconciliation` flags them for controlled
+ * reconciliation. Never auto-creates a platform Person/User and never
  * auto-merges by email or phone.
  */
 export const OrgContact = model
@@ -13,6 +14,11 @@ export const OrgContact = model
     organization_id: model.text(),
     person_id: model.text().nullable(),
     linked_membership_id: model.text().nullable(),
+    card_kind: model.enum(["person", "company", "unknown"]).default("unknown"),
+    first_name: model.text().nullable(),
+    last_name: model.text().nullable(),
+    legal_name: model.text().nullable(),
+    needs_reconciliation: model.boolean().default(false),
     contact_type: model.enum(["customer", "supplier", "employee", "other"]).default("other"),
     display_name: model.text(),
     business_email: model.text().nullable(),
@@ -37,10 +43,20 @@ export const OrgContact = model
       unique: true,
       where: "deleted_at IS NULL AND person_id IS NOT NULL",
     },
+    {
+      name: "IDX_da_org_contact_org_kind_live",
+      on: ["organization_id", "card_kind"],
+      where: "deleted_at IS NULL",
+    },
   ])
   .checks([
     {
       name: "da_org_contact_display_name_nonempty",
       expression: 'length(btrim("display_name")) > 0',
+    },
+    {
+      name: "da_org_contact_kind_name_coherence",
+      expression:
+        '("card_kind" = \'person\' AND length(btrim(coalesce("first_name", \'\'))) > 0 AND length(btrim(coalesce("last_name", \'\'))) > 0) OR ("card_kind" = \'company\' AND length(btrim(coalesce("legal_name", \'\'))) > 0) OR ("card_kind" = \'unknown\' AND "needs_reconciliation" = true)',
     },
   ])

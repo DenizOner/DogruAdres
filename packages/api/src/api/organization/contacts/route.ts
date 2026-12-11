@@ -14,10 +14,35 @@ const orgIdSchema = z.string().regex(/^daorg_[A-Za-z0-9_-]{1,80}$/)
 const contactTypeSchema = z.enum(["customer", "supplier", "employee", "other"])
 const statusSchema = z.enum(["active", "archived"])
 
+const relationshipRequestSchema = z
+  .object({
+    relationship_type: z.enum(["customer", "supplier", "employee", "representative", "other"]).optional(),
+    related_contact_id: z.string().regex(/^dacnt_[A-Za-z0-9_-]{1,80}$/).nullable().optional(),
+    role_label: z.string().nullable().optional(),
+    starts_at: z.string().nullable().optional(),
+    ends_at: z.string().nullable().optional(),
+    notes: z.string().nullable().optional(),
+  })
+  .strict()
+
+const channelRequestSchema = z
+  .object({
+    channel_kind: z.enum(["phone", "email", "address"]).optional(),
+    label: z.string().nullable().optional(),
+    purpose: z.enum(["general", "billing", "shipping", "warehouse", "headquarters"]).optional(),
+    value: z.string(),
+    is_default: z.boolean().optional(),
+  })
+  .strict()
+
 const createContactRequestSchema = z
   .object({
     organization_id: orgIdSchema,
-    display_name: z.string(),
+    display_name: z.string().optional(),
+    card_kind: z.enum(["person", "company", "unknown"]).optional(),
+    first_name: z.string().nullable().optional(),
+    last_name: z.string().nullable().optional(),
+    legal_name: z.string().nullable().optional(),
     contact_type: contactTypeSchema.optional(),
     person_id: z.string().regex(/^daprs_[A-Za-z0-9_-]{1,80}$/).nullable().optional(),
     linked_membership_id: z.string().regex(/^daomem_[A-Za-z0-9_-]{1,80}$/).nullable().optional(),
@@ -26,6 +51,8 @@ const createContactRequestSchema = z
     tax_office: z.string().nullable().optional(),
     tax_number: z.string().nullable().optional(),
     notes: z.string().nullable().optional(),
+    relationships: z.array(relationshipRequestSchema).max(50).optional(),
+    channels: z.array(channelRequestSchema).max(100).optional(),
   })
   .strict()
 
@@ -76,6 +103,11 @@ export function mapContactResponse(c: any) {
     organization_id: c.organization_id,
     person_id: c.person_id ?? null,
     linked_membership_id: c.linked_membership_id ?? null,
+    card_kind: c.card_kind ?? "unknown",
+    first_name: c.first_name ?? null,
+    last_name: c.last_name ?? null,
+    legal_name: c.legal_name ?? null,
+    needs_reconciliation: c.needs_reconciliation ?? c.card_kind === "unknown",
     contact_type: c.contact_type,
     display_name: c.display_name,
     business_email: c.business_email ?? null,
@@ -87,6 +119,37 @@ export function mapContactResponse(c: any) {
     departed_at: c.departed_at ?? null,
     created_at: c.created_at,
     updated_at: c.updated_at,
+  }
+}
+
+export function mapRelationshipResponse(r: any) {
+  return {
+    id: r.id,
+    organization_id: r.organization_id,
+    contact_id: r.contact_id,
+    relationship_type: r.relationship_type,
+    related_contact_id: r.related_contact_id ?? null,
+    role_label: r.role_label ?? null,
+    starts_at: r.starts_at ?? null,
+    ends_at: r.ends_at ?? null,
+    notes: r.notes ?? null,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+  }
+}
+
+export function mapChannelResponse(ch: any) {
+  return {
+    id: ch.id,
+    organization_id: ch.organization_id,
+    contact_id: ch.contact_id,
+    channel_kind: ch.channel_kind,
+    label: ch.label ?? null,
+    purpose: ch.purpose,
+    value: ch.value,
+    is_default: ch.is_default ?? false,
+    created_at: ch.created_at,
+    updated_at: ch.updated_at,
   }
 }
 

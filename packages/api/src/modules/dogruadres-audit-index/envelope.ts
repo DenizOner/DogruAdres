@@ -179,7 +179,7 @@ const rehberSchema = z.object({
     id: reference,
     role_context: z.enum(["owner", "admin", "member"]),
   }).strict(),
-  action: z.enum(["contact.created", "contact.updated", "contact.departed", "contact.deleted"]),
+  action: z.enum(["contact.created", "contact.updated", "contact.departed", "contact.deleted", "contact.relationship_updated", "contact.channel_updated"]),
   resource: z.literal("org_contact"),
   target_id: reference,
   occurred_at: timestamp,

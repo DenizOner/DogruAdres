@@ -7,7 +7,7 @@ import { DOGRUADRES_REHBER_MODULE } from "../../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../../modules/dogruadres-rehber/service"
 import type { RehberAuthorizationAdapter } from "../../../../modules/dogruadres-rehber/service"
 import { RehberInputError } from "../../../../modules/dogruadres-rehber/validation"
-import { mapContactResponse } from "../route"
+import { mapContactResponse, mapRelationshipResponse, mapChannelResponse } from "../route"
 
 export const AUTHENTICATE = false
 
@@ -19,6 +19,10 @@ const updateOrDepartSchema = z
     organization_id: orgIdSchema,
     action: z.enum(["update", "depart"]).optional(),
     display_name: z.string().optional(),
+    card_kind: z.enum(["person", "company", "unknown"]).optional(),
+    first_name: z.string().nullable().optional(),
+    last_name: z.string().nullable().optional(),
+    legal_name: z.string().nullable().optional(),
     contact_type: z.enum(["customer", "supplier", "employee", "other"]).optional(),
     business_email: z.string().nullable().optional(),
     business_phone: z.string().nullable().optional(),
@@ -26,6 +30,45 @@ const updateOrDepartSchema = z
     tax_number: z.string().nullable().optional(),
     notes: z.string().nullable().optional(),
     status: z.enum(["active", "archived"]).optional(),
+  })
+  .strict()
+
+const relationshipsBodySchema = z
+  .object({
+    organization_id: orgIdSchema,
+    relationships: z
+      .array(
+        z
+          .object({
+            relationship_type: z.enum(["customer", "supplier", "employee", "representative", "other"]).optional(),
+            related_contact_id: z.string().regex(/^dacnt_[A-Za-z0-9_-]{1,80}$/).nullable().optional(),
+            role_label: z.string().nullable().optional(),
+            starts_at: z.string().nullable().optional(),
+            ends_at: z.string().nullable().optional(),
+            notes: z.string().nullable().optional(),
+          })
+          .strict()
+      )
+      .max(50),
+  })
+  .strict()
+
+const channelsBodySchema = z
+  .object({
+    organization_id: orgIdSchema,
+    channels: z
+      .array(
+        z
+          .object({
+            channel_kind: z.enum(["phone", "email", "address"]).optional(),
+            label: z.string().nullable().optional(),
+            purpose: z.enum(["general", "billing", "shipping", "warehouse", "headquarters"]).optional(),
+            value: z.string(),
+            is_default: z.boolean().optional(),
+          })
+          .strict()
+      )
+      .max(100),
   })
   .strict()
 
@@ -113,6 +156,22 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!contact) {
     return res.status(404).json({ message: "Not found" })
   }
+  const subresource = req.query.subresource
+  if (subresource === "relationships" || subresource === "channels") {
+    const filter = (col: string, includeHistory: unknown) =>
+      includeHistory === "true"
+        ? { organization_id: activeOrg.id, contact_id: contactId }
+        : { organization_id: activeOrg.id, contact_id: contactId, deleted_at: null }
+    if (subresource === "relationships") {
+      const relationships = await rehberService.listContactRelationships(
+        activeOrg.id,
+        contactId
+      )
+      return res.json({ relationships: relationships.map(mapRelationshipResponse) })
+    }
+    const channels = await rehberService.listContactChannels(activeOrg.id, contactId)
+    return res.json({ channels: channels.map(mapChannelResponse) })
+  }
   return res.json({ contact: mapContactResponse(contact) })
 }
 
@@ -126,6 +185,43 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!contactIdSchema.safeParse(contactId).success) {
     return res.status(400).json({ message: "Invalid contact ID" })
   }
+  const subresource = (req.body as any)?.subresource
+  const rehberService = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
+  const token = sessionToken(req)
+  const svc = access(req)
+
+  if (subresource === "relationships" || subresource === "channels") {
+    const schema = subresource === "relationships" ? relationshipsBodySchema : channelsBodySchema
+    const parsedSub = schema.safeParse(req.body)
+    if (!parsedSub.success) {
+      return res.status(400).json({ message: "Invalid input" })
+    }
+    const orgId = (parsedSub.data as any).organization_id
+    try {
+      if (subresource === "relationships") {
+        const rels = (parsedSub.data as any).relationships
+        await rehberService.upsertContactRelationships(orgId, contactId, rels, buildPolicyAAdapter(svc, token, orgId))
+        const relationships = await rehberService.listContactRelationships(orgId, contactId)
+        return res.json({ relationships: relationships.map(mapRelationshipResponse) })
+      }
+      const chs = (parsedSub.data as any).channels
+      await rehberService.upsertContactChannels(orgId, contactId, chs, buildPolicyAAdapter(svc, token, orgId))
+      const channels = await rehberService.listContactChannels(orgId, contactId)
+      return res.json({ channels: channels.map(mapChannelResponse) })
+    } catch (error: any) {
+      if (error instanceof RehberInputError) {
+        return res.status(400).json({ message: error.message })
+      }
+      if (error?.message === "REHBER_CONTACT_NOT_FOUND") {
+        return res.status(404).json({ message: "Not found" })
+      }
+      if (error?.message === "REHBER_ACCESS_DENIED") {
+        return res.status(403).json({ message: "Access denied" })
+      }
+      throw error
+    }
+  }
+
   const parsed = updateOrDepartSchema.safeParse(req.body)
   if (!parsed.success) {
     return res.status(400).json({ message: "Invalid input" })

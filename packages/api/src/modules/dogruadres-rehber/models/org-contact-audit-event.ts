@@ -13,6 +13,8 @@ export const OrgContactAuditEvent = model.define("da_org_contact_audit_event", {
     "contact.updated",
     "contact.departed",
     "contact.deleted",
+    "contact.relationship_updated",
+    "contact.channel_updated",
   ]),
   resource: model.enum(["org_contact"]).default("org_contact"),
   target_id: model.text(),

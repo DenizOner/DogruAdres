@@ -27,6 +27,8 @@ const schema = z
       "contact.updated",
       "contact.departed",
       "contact.deleted",
+      "contact.relationship_updated",
+      "contact.channel_updated",
     ]),
     resource: z.literal("org_contact"),
     target_id: reference,

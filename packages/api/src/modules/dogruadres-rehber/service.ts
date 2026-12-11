@@ -1,11 +1,16 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 import { randomBytes } from "node:crypto"
-import { OrgContact, OrgContactAuditEvent, OrgContactAuditOutbox } from "./models"
+import { OrgContact, OrgContactAuditEvent, OrgContactAuditOutbox, OrgContactChannel, OrgContactRelationship } from "./models"
 import {
   changedContactFields,
+  RehberInputError,
+  validateChannels,
   validateCreateContact,
+  validateRelationships,
   validateUpdateContact,
+  type ContactChannelValues,
+  type ContactRelationshipValues,
   type ContactValues,
 } from "./validation"
 import { projectRehberAudit, REHBER_SOURCE } from "./audit-envelope"
@@ -19,7 +24,7 @@ export type VerifiedContactMutation = {
   role: "owner" | "admin" | "member"
 }
 
-export type ContactOperation = "create" | "update" | "depart" | "delete"
+export type ContactOperation = "create" | "update" | "depart" | "delete" | "relationship" | "channel"
 
 export type RehberAuthorizationAdapter = (
   operation: ContactOperation,
@@ -35,6 +40,8 @@ const RehberBaseService = MedusaService({
   OrgContact,
   OrgContactAuditEvent,
   OrgContactAuditOutbox,
+  OrgContactRelationship,
+  OrgContactChannel,
 }) as unknown as {
   new (...args: any[]): any
 }
@@ -115,6 +122,14 @@ export default class RehberModuleService extends RehberBaseService {
           ? validateUpdateContact(input, this.values_(existing))
           : this.values_(existing)
 
+    let createRelationships: ContactRelationshipValues[] = []
+    let createChannels: ContactChannelValues[] = []
+    if (operation === "create") {
+      const raw = input as Record<string, unknown>
+      createRelationships = validateRelationships(raw?.relationships)
+      createChannels = validateChannels(raw?.channels)
+    }
+
     // Policy A L-point: fresh authorization check AFTER FOR UPDATE lock, BEFORE domain write.
     const actor = await this.authorizeMutation_(
       operation,
@@ -154,6 +169,55 @@ export default class RehberModuleService extends RehberBaseService {
         },
         sharedContext
       )
+      for (const rel of createRelationships) {
+        if (rel.relationship_type === "representative") {
+          if (!rel.related_contact_id) throw new Error("REHBER_REPRESENTATIVE_TARGET_REQUIRED")
+          const related = await this.listOrgContacts(
+            { id: rel.related_contact_id, organization_id: organizationId },
+            { take: 1 },
+            sharedContext
+          )
+          if (related.length !== 1) throw new Error("REHBER_RELATED_NOT_FOUND")
+        } else if (rel.related_contact_id) {
+          const related = await this.listOrgContacts(
+            { id: rel.related_contact_id, organization_id: organizationId },
+            { take: 1 },
+            sharedContext
+          )
+          if (related.length !== 1) throw new Error("REHBER_RELATED_NOT_FOUND")
+        }
+        await this.createOrgContactRelationships(
+          {
+            organization_id: organizationId,
+            contact_id: contact.id,
+            relationship_type: rel.relationship_type,
+            related_contact_id: rel.related_contact_id,
+            role_label: rel.role_label,
+            starts_at: rel.starts_at ? new Date(rel.starts_at) : null,
+            ends_at: rel.ends_at ? new Date(rel.ends_at) : null,
+            notes: rel.notes,
+            created_by_person_id: actor.personId,
+            updated_by_person_id: actor.personId,
+          },
+          sharedContext
+        )
+      }
+      for (const ch of createChannels) {
+        await this.createOrgContactChannels(
+          {
+            organization_id: organizationId,
+            contact_id: contact.id,
+            channel_kind: ch.channel_kind,
+            label: ch.label,
+            purpose: ch.purpose,
+            value: ch.value,
+            is_default: ch.is_default,
+            created_by_person_id: actor.personId,
+            updated_by_person_id: actor.personId,
+          },
+          sharedContext
+        )
+      }
     } else if (operation === "update") {
       contact = await this.updateOrgContacts(
         {
@@ -301,6 +365,216 @@ export default class RehberModuleService extends RehberBaseService {
     return all
   }
 
+  async listContactRelationships(
+    organizationId: string,
+    contactId: string,
+    @MedusaContext() sharedContext: Context = {}
+  ) {
+    return this.listOrgContactRelationships(
+      { organization_id: organizationId, contact_id: contactId, deleted_at: null },
+      { take: 100, order: { created_at: "ASC", id: "ASC" } },
+      sharedContext
+    )
+  }
+
+  async listContactChannels(
+    organizationId: string,
+    contactId: string,
+    @MedusaContext() sharedContext: Context = {}
+  ) {
+    return this.listOrgContactChannels(
+      { organization_id: organizationId, contact_id: contactId, deleted_at: null },
+      { take: 200, order: { created_at: "ASC", id: "ASC" } },
+      sharedContext
+    )
+  }
+
+  @InjectTransactionManager()
+  async upsertContactRelationships(
+    organizationId: string,
+    contactId: string,
+    relationships: ContactRelationshipValues[],
+    adapter?: RehberAuthorizationAdapter,
+    @MedusaContext() sharedContext: RehberMutationContext = {}
+  ) {
+    return this.mutateContactWithChildren_(
+      "relationship",
+      organizationId,
+      contactId,
+      { relationships },
+      adapter,
+      sharedContext
+    )
+  }
+
+  @InjectTransactionManager()
+  async upsertContactChannels(
+    organizationId: string,
+    contactId: string,
+    channels: ContactChannelValues[],
+    adapter?: RehberAuthorizationAdapter,
+    @MedusaContext() sharedContext: RehberMutationContext = {}
+  ) {
+    return this.mutateContactWithChildren_(
+      "channel",
+      organizationId,
+      contactId,
+      { channels },
+      adapter,
+      sharedContext
+    )
+  }
+
+  private async mutateContactWithChildren_(
+    operation: "relationship" | "channel",
+    organizationId: string,
+    contactId: string,
+    input: { relationships?: ContactRelationshipValues[]; channels?: ContactChannelValues[] },
+    adapter?: RehberAuthorizationAdapter,
+    sharedContext: RehberMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) {
+      throw new Error("REHBER_TRANSACTION_REQUIRED")
+    }
+    const manager = sharedContext.transactionManager as {
+      execute(sql: string, params: unknown[]): Promise<unknown>
+    }
+    const preAuth = await this.authorizeMutation_(operation, organizationId, adapter, sharedContext)
+    if (
+      preAuth.organizationId !== organizationId ||
+      !preAuth.personId ||
+      !preAuth.actorId ||
+      !["user", "member", "customer"].includes(preAuth.actorType) ||
+      !["owner", "admin", "member"].includes(preAuth.role)
+    ) {
+      throw new Error("REHBER_ACCESS_DENIED")
+    }
+    await manager.execute(
+      "SELECT id FROM da_org_contact WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [contactId, organizationId]
+    )
+    const rows = await this.listOrgContacts(
+      { id: contactId, organization_id: organizationId },
+      { take: 2 },
+      sharedContext
+    )
+    if (rows.length !== 1 || rows[0].deleted_at) {
+      throw new Error("REHBER_CONTACT_NOT_FOUND")
+    }
+    const actor = await this.authorizeMutation_(operation, organizationId, adapter, sharedContext)
+    if (
+      actor.organizationId !== organizationId ||
+      !actor.personId ||
+      !actor.actorId ||
+      !["user", "member", "customer"].includes(actor.actorType) ||
+      !["owner", "admin", "member"].includes(actor.role)
+    ) {
+      throw new Error("REHBER_ACCESS_DENIED")
+    }
+
+    if (operation === "relationship") {
+      const rels = input.relationships ?? []
+      for (const rel of rels) {
+        if (rel.relationship_type === "representative") {
+          if (!rel.related_contact_id) throw new RehberInputError("Temsil ilişkisi için ilgili şirket kartı zorunludur")
+          const related = await this.listOrgContacts(
+            { id: rel.related_contact_id, organization_id: organizationId },
+            { take: 1 },
+            sharedContext
+          )
+          if (related.length !== 1) throw new RehberInputError("Temsil edilen kart bu kuruluşta bulunamadı")
+          if (related[0].id === contactId) throw new RehberInputError("Kart kendini temsil edemez")
+        } else if (rel.related_contact_id) {
+          const related = await this.listOrgContacts(
+            { id: rel.related_contact_id, organization_id: organizationId },
+            { take: 1 },
+            sharedContext
+          )
+          if (related.length !== 1) throw new RehberInputError("Bağlantılı kart bu kuruluşta bulunamadı")
+        }
+      }
+      await this.deleteOrgContactRelationships(
+        { organization_id: organizationId, contact_id: contactId },
+        {},
+        sharedContext
+      )
+      for (const rel of rels) {
+        await this.createOrgContactRelationships(
+          {
+            organization_id: organizationId,
+            contact_id: contactId,
+            relationship_type: rel.relationship_type,
+            related_contact_id: rel.related_contact_id,
+            role_label: rel.role_label,
+            starts_at: rel.starts_at ? new Date(rel.starts_at) : null,
+            ends_at: rel.ends_at ? new Date(rel.ends_at) : null,
+            notes: rel.notes,
+            created_by_person_id: actor.personId,
+            updated_by_person_id: actor.personId,
+          },
+          sharedContext
+        )
+      }
+    } else {
+      const channels = input.channels ?? []
+      await this.deleteOrgContactChannels(
+        { organization_id: organizationId, contact_id: contactId },
+        {},
+        sharedContext
+      )
+      for (const ch of channels) {
+        await this.createOrgContactChannels(
+          {
+            organization_id: organizationId,
+            contact_id: contactId,
+            channel_kind: ch.channel_kind,
+            label: ch.label,
+            purpose: ch.purpose,
+            value: ch.value,
+            is_default: ch.is_default,
+            created_by_person_id: actor.personId,
+            updated_by_person_id: actor.personId,
+          },
+          sharedContext
+        )
+      }
+    }
+
+    const audit = await this.createOrgContactAuditEvents(
+      {
+        module: REHBER_SOURCE,
+        organization_id: organizationId,
+        actor_person_id: actor.personId,
+        actor_type: actor.actorType,
+        actor_id: actor.actorId,
+        role_context: actor.role,
+        action: operation === "relationship" ? "contact.relationship_updated" : "contact.channel_updated",
+        resource: "org_contact",
+        target_id: contactId,
+        occurred_at: new Date(),
+        changed_fields: { fields: [operation] },
+      },
+      sharedContext
+    )
+    if (!audit?.id || audit.target_id !== contactId || audit.organization_id !== organizationId) {
+      throw new Error("REHBER_AUDIT_CARDINALITY")
+    }
+    const outbox = await this.createOrgContactAuditOutboxes(
+      {
+        source_audit_event_id: audit.id,
+        source_module: REHBER_SOURCE,
+        envelope_version: 1,
+        envelope: projectRehberAudit(audit),
+        status: "pending",
+      },
+      sharedContext
+    )
+    if (!outbox?.id || outbox.source_audit_event_id !== audit.id) {
+      throw new Error("REHBER_OUTBOX_CARDINALITY")
+    }
+    return rows[0]
+  }
+
   async getLiveContact(
     organizationId: string,
     contactId: string,
@@ -330,6 +604,11 @@ export default class RehberModuleService extends RehberBaseService {
   private values_(row: any): ContactValues {
     return {
       display_name: row.display_name,
+      card_kind: row.card_kind ?? "unknown",
+      first_name: row.first_name ?? null,
+      last_name: row.last_name ?? null,
+      legal_name: row.legal_name ?? null,
+      needs_reconciliation: row.needs_reconciliation ?? row.card_kind === "unknown",
       contact_type: row.contact_type,
       person_id: row.person_id ?? null,
       linked_membership_id: row.linked_membership_id ?? null,

@@ -1,3 +1,5 @@
 export { OrgContact } from "./org-contact"
+export { OrgContactRelationship } from "./org-contact-relationship"
+export { OrgContactChannel } from "./org-contact-channel"
 export { OrgContactAuditEvent } from "./org-contact-audit-event"
 export { OrgContactAuditOutbox } from "./org-contact-audit-outbox"
