@@ -216,6 +216,7 @@ const createContactSchema = z
     notes: optionalTrimmed(1000),
     relationships: z.array(relationshipSchema).max(50).optional(),
     channels: z.array(channelSchema).max(100).optional(),
+    client_mutation_id: z.string().max(128).optional(),
   })
   .strict()
   .superRefine((c, ctx) => {
