@@ -781,6 +781,9 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         // Scope measured, never asserted: full session must read Orgs.
         const scopedOrgRes = await httpsCall("/personal/organizations", "GET", null,
           {da_session: fullSession})
+        // Strong scope is measured AFTER challenge completion: the pre-
+        // challenge state has no full session by design (CASE_03 OBS).
+        strongSessionScopeMeasured = scopedOrgRes.status === 200
         completion = {
           realNativeChallengeVerified: verifyRes.status < 300 && !!fullSession,
           afterValidChallengeFullScope: scopedOrgRes.status === 200,
