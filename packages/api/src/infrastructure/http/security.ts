@@ -149,7 +149,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/platform/catalog-merges" && ["GET","POST"].includes(req.method)) ||
       (/^\/platform\/catalog-merges\/dacpm_[A-Za-z0-9_-]{1,80}\/unmerge$/.test(path) && req.method==="POST") ||
       (path==="/personal/mfa" && ["GET","POST"].includes(req.method)) ||
-      (path==="/personal/mfa/enroll" && req.method==="POST") ||
+      (path==="/personal/mfa/enroll" && ["GET","POST"].includes(req.method)) ||
       (path==="/personal/mfa/manage" && req.method==="POST") ||
       ((path==="/health" || path==="/cloud/auth") && req.method==="GET") ||
       // MİMARİ NOT (DA-ARCH-INGRESS-001 - Issue #217, #252, #482, #255):
