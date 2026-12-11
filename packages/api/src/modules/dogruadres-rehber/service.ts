@@ -705,6 +705,12 @@ export default class RehberModuleService extends RehberBaseService {
       { id: merge.id, unmerged_at: new Date(), unmerged_by_person_id: actor.personId },
       sharedContext
     )
+    const refreshed = await this.listOrgContactMerges(
+      { id: merge.id, organization_id: organizationId },
+      { take: 1 },
+      sharedContext
+    )
+    const currentMerge = refreshed[0] ?? merge
     const audit = await this.createOrgContactAuditEvents(
       {
         module: REHBER_SOURCE,
@@ -735,7 +741,7 @@ export default class RehberModuleService extends RehberBaseService {
       sharedContext
     )
     if (!outbox?.id || outbox.source_audit_event_id !== audit.id) throw new Error("REHBER_OUTBOX_CARDINALITY")
-    return { merge }
+    return { merge: currentMerge }
   }
 
   async listLiveContacts(
