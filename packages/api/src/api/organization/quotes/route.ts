@@ -95,6 +95,28 @@ function sanitizeQuoteForClient(q: any, names: Map<string, string>) {
   }
 }
 
+async function resolveCompanySnapshot(req: MedusaRequest, orgParam: string) {
+  const pg = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
+  if (!pg || typeof pg.raw !== "function") {
+    return { legal_name: null, tax_identifier: null, phone: null, address: null }
+  }
+  try {
+    const res = await pg.raw(
+      "SELECT name, tax_identifier FROM da_organization WHERE id = ? AND deleted_at IS NULL LIMIT 1",
+      [orgParam]
+    )
+    const row = res?.rows?.[0]
+    return {
+      legal_name: row?.name ? String(row.name) : null,
+      tax_identifier: row?.tax_identifier ? String(row.tax_identifier) : null,
+      phone: null,
+      address: null,
+    }
+  } catch {
+    return { legal_name: null, tax_identifier: null, phone: null, address: null }
+  }
+}
+
 async function verifyTargets(
   req: MedusaRequest,
   orgParam: string,
@@ -162,8 +184,14 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
   if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 100 || !Number.isInteger(offsetRaw) || offsetRaw < 0) {
     return res.status(400).json({ message: "Geçersiz sayfalama parametresi" })
   }
+  let contactId: string | null = null
+  if (req.query?.recipient_contact_id !== undefined && req.query.recipient_contact_id !== "") {
+    const v = String(req.query.recipient_contact_id)
+    if (!/^[A-Za-z0-9_-]{4,128}$/.test(v)) return res.status(400).json({ message: "Geçerli rehber kişi kimliği gerekli" })
+    contactId = v
+  }
   const [page, settings, names] = await Promise.all([
-    quoteSvc.listLiveQuotes(activeOrg.id, vehicleId, { limit: limitRaw, offset: offsetRaw }),
+    quoteSvc.listLiveQuotes(activeOrg.id, vehicleId, { limit: limitRaw, offset: offsetRaw, recipientContactId: contactId }),
     quoteSvc.getOrgSettings(activeOrg.id),
     resolveDisplayNames(req, orgParam),
   ])
@@ -222,7 +250,10 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       const srcTargetErr = await verifyTargets(req, orgParam, src.vehicle_id, src.recipient_contact_id)
       if (srcTargetErr) return res.status(srcTargetErr.status).json({ message: srcTargetErr.message })
       const [quote, names] = await Promise.all([
-        quoteSvc.cloneQuote(orgParam, parsedSource.data, adapter),
+        quoteSvc.cloneQuote(orgParam, parsedSource.data, adapter, {}, {
+          idempotencyKey: typeof body.idempotency_key === "string" ? body.idempotency_key : undefined,
+          companySnapshot: await resolveCompanySnapshot(req, orgParam),
+        }),
         resolveDisplayNames(req, orgParam),
       ])
       return res.status(201).json({ quote: sanitizeQuoteForClient(quote, names) })
@@ -236,7 +267,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     )
     if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
     const [quote, names] = await Promise.all([
-      quoteSvc.createQuote(orgParam, rest, adapter),
+      quoteSvc.createQuote(orgParam, rest, adapter, {}, await resolveCompanySnapshot(req, orgParam)),
       resolveDisplayNames(req, orgParam),
     ])
     return res.status(201).json({ quote: sanitizeQuoteForClient(quote, names) })
@@ -319,10 +350,11 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
     const existing = (existingRows || []).find((r: any) => !r.deleted_at)
     if (!existing) return res.status(404).json({ message: "Teklif bulunamadı" })
     const nextContactId = rest.recipient_contact_id !== undefined ? (rest.recipient_contact_id as string | null) : existing.recipient_contact_id
-    const targetErr = await verifyTargets(req, orgParam, existing.vehicle_id, nextContactId)
+    const nextVehicleId = rest.vehicle_id !== undefined ? (rest.vehicle_id as string | null) : existing.vehicle_id
+    const targetErr = await verifyTargets(req, orgParam, nextVehicleId, nextContactId)
     if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
     const [quote, names] = await Promise.all([
-      quoteSvc.updateQuoteVersion(orgParam, quoteId, rest, adapter),
+      quoteSvc.updateQuoteVersion(orgParam, quoteId, rest, adapter, {}, await resolveCompanySnapshot(req, orgParam)),
       resolveDisplayNames(req, orgParam),
     ])
     return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
@@ -332,6 +364,18 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
     if (msg === "QUOTE_NOT_FOUND") return res.status(404).json({ message: "Teklif bulunamadı" })
     if (msg === "QUOTE_VERSION_CONFLICT") {
       return res.status(409).json({ message: "Teklif başka bir oturumda güncellendi; lütfen yenileyip tekrar deneyin" })
+    }
+    if (msg === "QUOTE_SELF_APPROVAL_FORBIDDEN") {
+      return res.status(403).json({ message: "Teklifinizi kendiniz onaylayamazsınız; başka bir yetkili onayı gereklidir" })
+    }
+    if (msg === "QUOTE_EXPIRED") {
+      return res.status(409).json({ message: "Teklifin geçerlilik süresi dolmuş; yeni sürüm oluşturup geçerliliği uzatın" })
+    }
+    if (msg === "QUOTE_INVALID_TRANSITION") {
+      return res.status(409).json({ message: "Bu durum geçişi tanımlı değildir" })
+    }
+    if (msg === "QUOTE_ITEMS_REQUIRED" || msg === "QUOTE_VERSION_NOT_FOUND") {
+      return res.status(409).json({ message: "Teklif sürümü eksik veya kalemsiz; işlem tamamlanamadı" })
     }
     if (msg === "QUOTE_APPROVAL_REQUIRED") {
       return res.status(409).json({ message: "Gönderim öncesi teklif onayı gereklidir" })
@@ -383,6 +427,9 @@ export async function DELETE(req: MedusaRequest, res: MedusaResponse) {
     const msg = String(err?.message ?? "")
     if (msg === "QUOTE_ACCESS_DENIED") return res.status(403).json({ message: "Yetkisiz erişim" })
     if (msg === "QUOTE_NOT_FOUND") return res.status(404).json({ message: "Teklif bulunamadı" })
+    if (msg === "QUOTE_DELETE_FORBIDDEN") {
+      return res.status(409).json({ message: "Onaylanmış veya gönderilmiş teklif silinemez; iptal edin" })
+    }
     return res.status(500).json({ message: "Teklif silinemedi" })
   }
 }

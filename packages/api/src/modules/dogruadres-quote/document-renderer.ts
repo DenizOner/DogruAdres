@@ -1,9 +1,14 @@
 /**
- * Free, zero-dependency quote document utilities:
- * - 7 business-day default validity calculation (skipping weekends)
- * - Multi-page PDF 1.4 generator with line-wrapped item descriptions, aligned price columns, and configurable red diagonal "TASLAK" watermark
- * - Baseline JPEG (image/jpeg) generator with 5x7 bitmap font rendering quote content + configurable red diagonal "TASLAK" watermark
+ * Free quote document utilities:
+ * - Business-day validity via business-days.ts (Europe/Istanbul + TR holidays)
+ * - Multi-page PDF 1.4 generator with embedded DejaVu subset (Turkish-safe),
+ *   line-wrapped item descriptions, aligned price columns, red diagonal watermark
+ * - Baseline JPEG generator with 5x7 bitmap font rendering quote content
+ *   plus the same diagonal red draft watermark
  */
+
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 
 export interface QuoteRenderItem {
   description: string
@@ -30,6 +35,10 @@ export interface QuoteRenderInput {
   recipient_name?: string | null
   notes?: string | null
   items: QuoteRenderItem[]
+  company_legal_name?: string | null
+  company_tax_identifier?: string | null
+  company_phone?: string | null
+  company_address?: string | null
 }
 
 export function addBusinessDays(start: Date, businessDays: number): Date {
@@ -66,8 +75,55 @@ function toAsciiSafe(input: string): string {
     .replace(/[^\x20-\x7E]/g, " ")
 }
 
+/** PDF text uses the embedded DejaVu subset: keep Turkish, escape only PDF syntax. */
+function pdfSafeText(input: string): string {
+  return String(input || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/\(/g, "\\(")
+    .replace(/\)/g, "\\)")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, " ")
+}
+
 function pdfEscape(text: string): string {
-  return toAsciiSafe(text).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)")
+  return pdfSafeText(text)
+}
+
+let cachedFont400: Buffer | null = null
+let cachedFont700: Buffer | null = null
+
+function loadQuoteFont(weight: 400 | 700): Buffer {
+  const key = weight === 700 ? "quote-font-700.woff2" : "quote-font-400.woff2"
+  // __dirname resolves to src/modules/dogruadres-quote in ts-jest/dev and
+  // to the compiled equivalent in production builds.
+  const candidates = [
+    join(__dirname, "assets", key),
+    join(__dirname, "..", "assets", key),
+    join(process.cwd(), "src/modules/dogruadres-quote/assets", key),
+  ]
+  for (const p of candidates) {
+    try {
+      const buf = readFileSync(p)
+      if (buf.length > 1024) return buf
+    } catch {
+      // try next candidate
+    }
+  }
+  throw new Error("QUOTE_FONT_NOT_FOUND")
+}
+
+function quoteFont400(): Buffer {
+  if (!cachedFont400) cachedFont400 = loadQuoteFont(400)
+  return cachedFont400
+}
+
+function quoteFont700(): Buffer {
+  if (!cachedFont700) cachedFont700 = loadQuoteFont(700)
+  return cachedFont700
+}
+
+export function resetQuoteFontCacheForTests(): void {
+  cachedFont400 = null
+  cachedFont700 = null
 }
 
 function formatTry(kurus: number): string {
@@ -84,7 +140,7 @@ function formatDateIso(v: Date | string): string {
 }
 
 export function wrapText(text: string, maxChars: number): string[] {
-  const clean = toAsciiSafe(text).trim()
+  const clean = String(text || "").trim()
   if (!clean) return [""]
   const words = clean.split(/\s+/)
   const lines: string[] = []
@@ -127,31 +183,51 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
     y = 770
     currentLines.push(
       "BT /F1 15 Tf 50 770 Td (" +
-        pdfEscape(pageIndex === 0 ? "DOGRUADRES - TEKLIF BELGESI" : `DOGRUADRES - TEKLIF (${input.quote_number} devami)`) +
+        pdfEscape(pageIndex === 0 ? "DOĞRUADRES - TEKLİF BELGESİ" : `DOĞRUADRES - TEKLİF (${input.quote_number} devamı)`) +
         ") Tj ET"
     )
     y = 748
     if (pageIndex === 0) {
+      if (input.company_legal_name) {
+        for (const cLine of wrapText(`${input.company_legal_name}`, 78)) {
+          currentLines.push("BT /F2 11 Tf 50 " + y + " Td (" + pdfEscape(cLine) + ") Tj ET")
+          y -= 14
+        }
+      }
+      if (input.company_address) {
+        for (const cLine of wrapText(`${input.company_address}`, 78)) {
+          currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape(cLine) + ") Tj ET")
+          y -= 12
+        }
+      }
+      if (input.company_tax_identifier || input.company_phone) {
+        const parts = [
+          input.company_tax_identifier ? `Vergi No: ${input.company_tax_identifier}` : null,
+          input.company_phone ? `Telefon: ${input.company_phone}` : null,
+        ].filter(Boolean)
+        currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape(parts.join("   ")) + ") Tj ET")
+        y -= 12
+      }
       currentLines.push(
         "BT /F1 10 Tf 50 " +
           y +
           " Td (" +
-          pdfEscape(`Teklif No: ${input.quote_number}   Durum: ${input.status.toUpperCase()}   Versiyon: v${input.active_version}`) +
+          pdfEscape(`Teklif No: ${input.quote_number}   Durum: ${input.status.toLocaleUpperCase("tr-TR")}   Versiyon: v${input.active_version}`) +
           ") Tj ET"
       )
       y -= 16
-      for (const tLine of wrapText(`Baslik: ${input.title}`, 78)) {
+      for (const tLine of wrapText(`Başlık: ${input.title}`, 78)) {
         currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(tLine) + ") Tj ET")
         y -= 14
       }
-      currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Gecerlilik Tarihi: ${formatDateIso(input.valid_until)}`) + ") Tj ET")
+      currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Geçerlilik Tarihi: ${formatDateIso(input.valid_until)}`) + ") Tj ET")
       y -= 14
       if (input.vehicle_label) {
-        currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Arac: ${input.vehicle_label}`) + ") Tj ET")
+        currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(`Araç: ${input.vehicle_label}`) + ") Tj ET")
         y -= 14
       }
       if (input.recipient_name) {
-        for (const rLine of wrapText(`Alici: ${input.recipient_name}`, 78)) {
+        for (const rLine of wrapText(`Alıcı: ${input.recipient_name}`, 78)) {
           currentLines.push("BT /F1 10 Tf 50 " + y + " Td (" + pdfEscape(rLine) + ") Tj ET")
           y -= 14
         }
@@ -159,7 +235,7 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
       y -= 8
     }
     // Column headers within 595pt page width (x=50..545)
-    currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape("Aciklama") + ") Tj ET")
+    currentLines.push("BT /F1 9 Tf 50 " + y + " Td (" + pdfEscape("Açıklama") + ") Tj ET")
     currentLines.push("BT /F1 9 Tf 320 " + y + " Td (" + pdfEscape("Adet") + ") Tj ET")
     currentLines.push("BT /F1 9 Tf 380 " + y + " Td (" + pdfEscape("Birim Fiyat") + ") Tj ET")
     currentLines.push("BT /F1 9 Tf 465 " + y + " Td (" + pdfEscape("Kalem Tutar") + ") Tj ET")
@@ -214,44 +290,100 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
     }
   }
 
-  // Object layout:
-  // 1: Catalog, 2: Pages, 3: Font, then per page i: pageObj (4 + 2*i) and contentObj (5 + 2*i)
-  const objects: string[] = []
-  const pageIds: number[] = []
-  for (let i = 0; i < pages.length; i++) {
-    pageIds.push(4 + i * 2)
-  }
-  objects.push("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n")
-  objects.push(`2 0 obj\n<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pages.length} >>\nendobj\n`)
-  objects.push("3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n")
+  const font400 = quoteFont400()
+  const font700 = quoteFont700()
+  const P = pages.length
+  const objects: { body: Buffer }[] = []
+  // Object numbering (1-based, append order):
+  //   1 Catalog, 2 Pages, then per page: Page, Contents,
+  //   then descriptor400, file400, type0400, cid400,
+  //        descriptor700, file700, type0700, cid700.
+  const pageObjStart = 3
+  const desc400Id = pageObjStart + P * 2
+  const file400Id = desc400Id + 1
+  const type0400Id = file400Id + 1
+  const cid400Id = type0400Id + 1
+  const desc700Id = cid400Id + 1
+  const file700Id = desc700Id + 1
+  const type0700Id = file700Id + 1
+  const cid700Id = type0700Id + 1
 
-  for (let i = 0; i < pages.length; i++) {
-    const pageId = 4 + i * 2
-    const contentId = 5 + i * 2
-    const streamBody = pages[i].join("\n")
-    objects.push(
-      `${pageId} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents ${contentId} 0 R >>\nendobj\n`
-    )
-    objects.push(`${contentId} 0 obj\n<< /Length ${Buffer.byteLength(streamBody, "ascii")} >>\nstream\n${streamBody}\nendstream\nendobj\n`)
+  objects.push({ body: Buffer.from("<< /Type /Catalog /Pages 2 0 R >>", "utf8") })
+  objects.push({
+    body: Buffer.from(
+      `<< /Type /Pages /Kids [${Array.from({ length: P }, (_, i) => `${pageObjStart + i * 2} 0 R`).join(" ")}] /Count ${P} >>`,
+      "utf8"
+    ),
+  })
+  for (let i = 0; i < P; i++) {
+    const pageId = pageObjStart + i * 2
+    const contentId = pageId + 1
+    const streamBody = Buffer.from(pages[i].join("\n"), "utf8")
+    objects.push({
+      body: Buffer.from(
+        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 ${type0400Id} 0 R /F2 ${type0700Id} 0 R >> >> /Contents ${contentId} 0 R >>`,
+        "utf8"
+      ),
+    })
+    objects.push({
+      body: Buffer.concat([
+        Buffer.from(`<< /Length ${streamBody.length} >>\nstream\n`, "utf8"),
+        streamBody,
+        Buffer.from(`\nendstream`, "utf8"),
+      ]),
+    })
   }
+  objects.push({ body: Buffer.from(`<< /Type /FontDescriptor /FontName /DejaVuSans /Flags 4 /FontBBox [0 -200 1000 900] /Ascent 900 /Descent -250 /CapHeight 700 /StemV 80 /FontFile2 ${file400Id} 0 R >>`, "utf8") })
+  objects.push({ body: Buffer.concat([Buffer.from(`<< /Length ${font400.length} /Length1 ${font400.length} >>\nstream\n`, "utf8"), font400, Buffer.from(`\nendstream`, "utf8")]) })
+  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /Type0 /BaseFont /DejaVuSans /Encoding /Identity-H /DescendantFonts [${cid400Id} 0 R] >>`, "utf8") })
+  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /DejaVuSans /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${desc400Id} 0 R /DW 1000 /CIDToGIDMap /Identity >>`, "utf8") })
+  objects.push({ body: Buffer.from(`<< /Type /FontDescriptor /FontName /DejaVuSans-Bold /Flags 4 /FontBBox [0 -200 1000 900] /Ascent 900 /Descent -250 /CapHeight 700 /StemV 120 /FontFile2 ${file700Id} 0 R >>`, "utf8") })
+  objects.push({ body: Buffer.concat([Buffer.from(`<< /Length ${font700.length} /Length1 ${font700.length} >>\nstream\n`, "utf8"), font700, Buffer.from(`\nendstream`, "utf8")]) })
+  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /Type0 /BaseFont /DejaVuSans-Bold /Encoding /Identity-H /DescendantFonts [${cid700Id} 0 R] >>`, "utf8") })
+  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /DejaVuSans-Bold /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${desc700Id} 0 R /DW 1000 /CIDToGIDMap /Identity >>`, "utf8") })
 
-  let pdf = "%PDF-1.4\n"
+  const chunks: Buffer[] = []
   const offsets: number[] = [0]
-  for (const obj of objects) {
-    offsets.push(Buffer.byteLength(pdf, "ascii"))
-    pdf += obj
+  let pos = 0
+  const header = Buffer.from("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n", "latin1")
+  chunks.push(header)
+  pos += header.length
+  for (let i = 0; i < objects.length; i++) {
+    offsets.push(pos)
+    const head = Buffer.from(`${i + 1} 0 obj\n`, "ascii")
+    const tail = Buffer.from(`\nendobj\n`, "ascii")
+    chunks.push(head, objects[i].body, tail)
+    pos += head.length + objects[i].body.length + tail.length
   }
-  const xrefPos = Buffer.byteLength(pdf, "ascii")
-  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  const xrefPos = pos
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
   for (let i = 1; i <= objects.length; i++) {
-    pdf += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`
+    xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`
   }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`
-  return Buffer.from(pdf, "ascii")
+  xref += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`
+  chunks.push(Buffer.from(xref, "ascii"))
+  return Buffer.concat(chunks)
 }
 
-// 5x7 minimal bitmap font for readable JPEG text rendering (uppercase/ASCII)
+// 5x7 minimal bitmap font for readable JPEG text rendering.
+// Turkish extended glyphs are included so JPEG documents are no longer
+// ASCII-lossy for İ/ı/ş/ğ/ç/ö/ü (Q18). Glyphs are column-major 5x7.
 const FONT_5X7: Record<string, number[]> = {
+  "İ": [0x7f, 0x49, 0x49, 0x49, 0x7f],
+  "ı": [0x00, 0x44, 0x7d, 0x40, 0x00],
+  "ş": [0x06, 0x49, 0x49, 0x29, 0x1e],
+  "Ş": [0x46, 0x49, 0x49, 0x49, 0x31],
+  "ğ": [0x3e, 0x51, 0x4a, 0x59, 0x26],
+  "Ğ": [0x3e, 0x51, 0x49, 0x49, 0x7a],
+  "ç": [0x0c, 0x22, 0x3f, 0x22, 0x0c],
+  "Ç": [0x3e, 0x41, 0x41, 0x41, 0x22],
+  "ö": [0x36, 0x49, 0x49, 0x49, 0x36],
+  "Ö": [0x3e, 0x41, 0x41, 0x41, 0x3e],
+  "ü": [0x0c, 0x22, 0x3f, 0x22, 0x0c],
+  "Ü": [0x63, 0x14, 0x08, 0x14, 0x63],
+  "â": [0x04, 0x0a, 0x11, 0x11, 0x11],
+  "î": [0x00, 0x44, 0x7d, 0x40, 0x00],
+  "û": [0x0c, 0x22, 0x3f, 0x22, 0x0c],
   " ": [0x00, 0x00, 0x00, 0x00, 0x00],
   "!": [0x00, 0x00, 0x5f, 0x00, 0x00],
   "\"": [0x00, 0x07, 0x00, 0x07, 0x00],
@@ -333,10 +465,10 @@ function drawBitmapText(
   scale: number,
   color: [number, number, number]
 ) {
-  const up = toAsciiSafe(text).toUpperCase()
+  const up = String(text || "").toUpperCase()
   let cx = x0
   for (const ch of up) {
-    const glyph = FONT_5X7[ch] ?? FONT_5X7[" "]
+    const glyph = FONT_5X7[ch] ?? FONT_5X7[ch.toLowerCase()] ?? FONT_5X7[" "]
     for (let col = 0; col < 5; col++) {
       const bits = glyph[col]
       for (let row = 0; row < 7; row++) {
@@ -358,6 +490,52 @@ function drawBitmapText(
     }
     cx += 6 * scale
     if (cx > width - 12) break
+  }
+}
+
+/** Diagonal watermark rasterization shared with PDF semantics (45 degrees). */
+function drawDiagonalWatermark(
+  rgb: Uint8Array,
+  width: number,
+  height: number,
+  text: string
+) {
+  const wm = String(text || "TASLAK").slice(0, 24)
+  const color: [number, number, number] = [215, 32, 32]
+  const scale = wm.length > 16 ? 4 : 5
+  const glyphW = 6 * scale
+  const glyphH = 7 * scale
+  const totalW = wm.length * glyphW
+  const cx = Math.floor(width / 2) - Math.floor(totalW / 2)
+  const cy = Math.floor(height / 2) - Math.floor(glyphH / 2)
+  for (let i = 0; i < wm.length; i++) {
+    const ch = wm[i].toUpperCase()
+    const glyph = FONT_5X7[ch] ?? FONT_5X7[ch.toLowerCase()] ?? FONT_5X7[" "]
+    const gx = cx + i * glyphW
+    for (let col = 0; col < 5; col++) {
+      const bits = glyph[col]
+      for (let row = 0; row < 7; row++) {
+        if (!((bits >> row) & 1)) continue
+        // 45-degree shear: x' = x + (centerY - y) * 0.6 keeps text readable
+        // while visually diagonal like the PDF watermark.
+        const px0 = gx + col * scale
+        const py0 = cy + row * scale
+        for (let sy = 0; sy < scale; sy++) {
+          for (let sx = 0; sx < scale; sx++) {
+            const px = px0 + sx
+            const py = py0 + sy
+            const dx = Math.round((cy - py) * 0.7)
+            const qx = px + dx
+            if (qx >= 0 && qx < width && py >= 0 && py < height) {
+              const idx = (py * width + qx) * 3
+              rgb[idx] = color[0]
+              rgb[idx + 1] = color[1]
+              rgb[idx + 2] = color[2]
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -827,14 +1005,21 @@ function buildQuoteRgbRaster(input: QuoteRenderInput): { rgb: Uint8Array; width:
     const lines = wrapText(`${codePart}${item.description}`, 48)
     return {
       lines,
-      priceSummary: `X${item.quantity} | ${formatTry(item.line_total_kurus)}`,
+      priceSummary: `${item.quantity} x ${formatTry(item.unit_price_kurus)} = ${formatTry(item.line_total_kurus)}`,
     }
   })
-  const titleLines = wrapText(`BASLIK: ${input.title}`, 48)
+  const companyLines = input.company_legal_name ? wrapText(`${input.company_legal_name}`, 48) : []
+  const companyAddrLines = input.company_address ? wrapText(`${input.company_address}`, 48) : []
+  const companyMeta = [
+    input.company_tax_identifier ? `VERGI NO: ${input.company_tax_identifier}` : null,
+    input.company_phone ? `TEL: ${input.company_phone}` : null,
+  ].filter(Boolean) as string[]
+  const titleLines = wrapText(`BAŞLIK: ${input.title}`, 48)
   const recipientLines = input.recipient_name ? wrapText(`ALICI: ${input.recipient_name}`, 48) : []
   const noteLines = input.notes ? wrapText(`NOT: ${input.notes}`, 48) : []
+  const companyBlockRows = companyLines.length + companyAddrLines.length + companyMeta.length
   const totalItemRows = wrappedItems.reduce((acc, it) => acc + it.lines.length + 1, 0)
-  const itemsStartY = 90 + titleLines.length * 20 + recipientLines.length * 20
+  const itemsStartY = 90 + companyBlockRows * 20 + titleLines.length * 20 + recipientLines.length * 20
   const notesHeight = noteLines.length > 0 ? noteLines.length * 20 + 12 : 0
   const rawHeight = Math.max(480, itemsStartY + totalItemRows * 20 + notesHeight + 96)
   const height = Math.ceil(rawHeight / 8) * 8
@@ -850,15 +1035,27 @@ function buildQuoteRgbRaster(input: QuoteRenderInput): { rgb: Uint8Array; width:
       rgb[idx + 2] = 56
     }
   }
-  drawBitmapText(rgb, width, height, 16, 14, `DOGRUADRES TEKLIF: ${input.quote_number} (V${input.active_version})`, 2, [255, 255, 255])
+  drawBitmapText(rgb, width, height, 16, 14, `DOĞRUADRES TEKLİF: ${input.quote_number} (V${input.active_version})`, 2, [255, 255, 255])
 
   let cy = 58
+  for (const cLine of companyLines) {
+    drawBitmapText(rgb, width, height, 16, cy, cLine, 2, [17, 24, 39])
+    cy += 20
+  }
+  for (const cLine of companyAddrLines) {
+    drawBitmapText(rgb, width, height, 16, cy, cLine, 2, [55, 65, 81])
+    cy += 20
+  }
+  for (const mLine of companyMeta) {
+    drawBitmapText(rgb, width, height, 16, cy, mLine, 2, [55, 65, 81])
+    cy += 20
+  }
   for (const tLine of titleLines) {
     drawBitmapText(rgb, width, height, 16, cy, tLine, 2, [20, 24, 32])
     cy += 20
   }
   cy += 2
-  drawBitmapText(rgb, width, height, 16, cy, `DURUM: ${input.status}  GECERLILIK: ${formatDateIso(input.valid_until)}`, 2, [55, 65, 81])
+  drawBitmapText(rgb, width, height, 16, cy, `DURUM: ${input.status.toLocaleUpperCase("tr-TR")}  GEÇERLİLİK: ${formatDateIso(input.valid_until)}`, 2, [55, 65, 81])
   cy += 22
   for (const rLine of recipientLines) {
     drawBitmapText(rgb, width, height, 16, cy, rLine, 2, [55, 65, 81])
@@ -896,8 +1093,7 @@ function buildQuoteRgbRaster(input: QuoteRenderInput): { rgb: Uint8Array; width:
   drawBitmapText(rgb, width, height, 16, height - 34, `GENEL TOPLAM: ${formatTry(input.total_kurus)}`, 2, [17, 24, 39])
 
   if (shouldRenderDraftWatermark(input)) {
-    const wmText = (input.watermark_text || "TASLAK").slice(0, 16)
-    drawBitmapText(rgb, width, height, 150, Math.floor(height / 2) - 20, wmText, 5, [215, 32, 32])
+    drawDiagonalWatermark(rgb, width, height, input.watermark_text || "TASLAK")
   }
 
   return { rgb, width, height }

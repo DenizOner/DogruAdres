@@ -458,6 +458,9 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
         <label class="da-label">Rehber Kişisi
           <select id="company-quote-edit-contact-select" name="recipient_contact_id" class="da-input"></select>
         </label>
+        <label class="da-label">Araç
+          <select id="company-quote-edit-vehicle-select" name="vehicle_id" class="da-input"></select>
+        </label>
         <label class="da-label">Alıcı Adı
           <input name="recipient_name" type="text" maxlength="120" class="da-input">
         </label>

@@ -1,7 +1,15 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 import { randomBytes } from "node:crypto"
-import { Quote, QuoteVersion, QuoteOrgSettings, QuoteAuditEvent, QuoteAuditOutbox } from "./models"
+import {
+  Quote,
+  QuoteVersion,
+  QuoteOrgSettings,
+  QuoteAuditEvent,
+  QuoteAuditOutbox,
+  QuoteSend,
+  QuoteIdempotency,
+} from "./models"
 import {
   approveQuoteSchema,
   createQuoteSchema,
@@ -10,8 +18,10 @@ import {
   recordSendSchema,
   updateSettingsSchema,
   normalizeQuoteItems,
+  companySnapshotSchema,
 } from "./validation"
-import { addBusinessDays, renderQuotePdf, renderQuoteJpgAsync } from "./document-renderer"
+import { renderQuotePdf, renderQuoteJpgAsync } from "./document-renderer"
+import { addBusinessDaysIstanbul, isQuoteExpired } from "./business-days"
 import { projectQuoteAudit } from "./audit-envelope"
 import { QUOTE_SOURCE } from "./constants"
 import { retryDelaySeconds, type OutboxClaim, type DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
@@ -23,7 +33,15 @@ export type VerifiedQuoteMutation = {
   actorId: string
   role: "owner" | "admin" | "member"
 }
-export type QuoteOperation = "create" | "update" | "delete" | "export" | "settings"
+export type QuoteOperation =
+  | "create"
+  | "update"
+  | "delete"
+  | "export"
+  | "settings"
+  | "approve"
+  | "send"
+  | "clone"
 export type QuoteAuthorizationAdapter = (
   operation: QuoteOperation,
   organizationId: string,
@@ -37,8 +55,34 @@ const QuoteBaseService = MedusaService({
   QuoteOrgSettings,
   QuoteAuditEvent,
   QuoteAuditOutbox,
+  QuoteSend,
+  QuoteIdempotency,
 }) as unknown as {
   new (...args: any[]): any
+}
+
+/**
+ * Strict status transition matrix (#779 owner decision 2026-12-11):
+ * draft -> approved (approveQuote only) -> sent (recordSend only)
+ * -> accepted | rejected | expired | cancelled.
+ * Pre-send cancel/expire is allowed from draft/approved.
+ * No backwards transitions; editing creates a new draft version.
+ */
+export const QUOTE_TRANSITIONS: Record<string, readonly string[]> = Object.freeze({
+  draft: Object.freeze(["cancelled", "expired"]),
+  approved: Object.freeze(["cancelled", "expired"]),
+  sent: Object.freeze(["accepted", "rejected", "expired", "cancelled"]),
+  accepted: Object.freeze([]),
+  rejected: Object.freeze([]),
+  expired: Object.freeze([]),
+  cancelled: Object.freeze([]),
+})
+
+export type QuoteCompanySnapshot = {
+  legal_name: string | null
+  tax_identifier: string | null
+  phone: string | null
+  address: string | null
 }
 
 export default class QuoteModuleService extends QuoteBaseService {
@@ -65,10 +109,74 @@ export default class QuoteModuleService extends QuoteBaseService {
       !actor.actorId ||
       !["user", "member", "customer"].includes(actor.actorType) ||
       !["owner", "admin", "member"].includes(actor.role) ||
-      ((operation === "delete" || operation === "settings") && actor.role === "member")
+      ((operation === "delete" || operation === "settings") && actor.role === "member") ||
+      (operation === "approve" && actor.role === "member")
     ) {
       throw new Error("QUOTE_ACCESS_DENIED")
     }
+  }
+
+  private assertNotExpired_(validUntil: unknown) {
+    if (isQuoteExpired(validUntil as Date | string | null | undefined)) {
+      throw new Error("QUOTE_EXPIRED")
+    }
+  }
+
+  private async findIdempotentQuote_(
+    organizationId: string,
+    actorPersonId: string,
+    operation: "create" | "clone",
+    key: string | undefined,
+    sharedContext: QuoteMutationContext
+  ): Promise<any | null> {
+    if (!key) return null
+    const rows = await this.listQuoteIdempotencies(
+      {
+        organization_id: organizationId,
+        actor_person_id: actorPersonId,
+        operation,
+        idempotency_key: key,
+      },
+      { take: 2 },
+      sharedContext
+    )
+    const hit = (rows || []).find((r: any) => !r.deleted_at)
+    if (!hit?.quote_id) return null
+    const quotes = await this.listQuotes(
+      { id: hit.quote_id, organization_id: organizationId },
+      { take: 2 },
+      sharedContext
+    )
+    const live = (quotes || []).find((r: any) => !r.deleted_at)
+    if (!live) return null
+    const versions = await this.listQuoteVersions(
+      { organization_id: organizationId, quote_id: live.id },
+      { order: { version_number: "DESC" }, take: 1 },
+      sharedContext
+    )
+    const latest = (versions || []).find((v: any) => !v.deleted_at)
+    return { ...live, versions: latest ? [latest] : [] }
+  }
+
+  private async recordIdempotency_(
+    organizationId: string,
+    actorPersonId: string,
+    operation: "create" | "clone",
+    key: string | undefined,
+    quoteId: string,
+    sharedContext: QuoteMutationContext
+  ) {
+    if (!key) return
+    await this.createQuoteIdempotencies(
+      {
+        organization_id: organizationId,
+        actor_person_id: actorPersonId,
+        operation,
+        idempotency_key: key,
+        quote_id: quoteId,
+      },
+      sharedContext
+    )
   }
 
   private async emitAudit_(
@@ -128,64 +236,95 @@ export default class QuoteModuleService extends QuoteBaseService {
   async listLiveQuotes(
     organizationId: string,
     vehicleId?: string | null,
-    options?: { limit?: number; offset?: number }
+    options?: { limit?: number; offset?: number; recipientContactId?: string | null }
   ) {
     const limit = Math.max(1, Math.min(100, Math.trunc(options?.limit ?? 100)))
     const offset = Math.max(0, Math.trunc(options?.offset ?? 0))
     const filters: Record<string, unknown> = { organization_id: organizationId, deleted_at: null }
     if (vehicleId) filters.vehicle_id = vehicleId
+    if (options?.recipientContactId) filters.recipient_contact_id = options.recipientContactId
 
-    const allRows: any[] = []
-    let scanSkip = 0
-    while (true) {
-      const batch = await this.listQuotes(filters, {
-        order: { created_at: "DESC", id: "DESC" },
-        take: 100,
-        skip: scanSkip,
-      })
-      if (!Array.isArray(batch) || batch.length === 0) break
-      for (const r of batch) {
-        if (!r.deleted_at) allRows.push(r)
-      }
-      if (batch.length < 100) break
-      scanSkip += batch.length
-    }
-
-    const total = allRows.length
-    const pageRows = allRows.slice(offset, offset + limit)
-    const has_more = offset + pageRows.length < total
-    const quoteIds = pageRows.map((q: any) => q.id)
-    const byQuote = new Map<string, any[]>()
-
-    if (quoteIds.length > 0) {
-      let vSkip = 0
+    // DB-level pagination: try a Medusa count query first (listQuotes with
+    // pagination meta returns [rows, count] in real registrations).
+    const countObj: any = await (this as any).listQuotes(filters, {
+      order: { created_at: "DESC", id: "DESC" },
+      take: 0,
+      skip: 0,
+    })
+    const pageResult: any = await this.listQuotes(filters, {
+      order: { created_at: "DESC", id: "DESC" },
+      take: limit,
+      skip: offset,
+    })
+    const pageRows: any[] = (Array.isArray(pageResult?.[0]) ? pageResult[0] : pageResult) || []
+    const livePage = pageRows.filter((r: any) => !r.deleted_at)
+    let total: number
+    if (Array.isArray(countObj) && Array.isArray(countObj[0]) && typeof countObj[1] === "number") {
+      total = Number(countObj[1])
+    } else if (Array.isArray(countObj) && countObj.length > 0 && countObj[0] && typeof countObj[0].count === "number") {
+      total = Number(countObj[0].count)
+    } else if (!Array.isArray(countObj) && typeof countObj?.count === "number") {
+      total = Number(countObj.count)
+    } else {
+      // Adapter without count support: exact total requires a full scan.
+      // Only reached with stubbed adapters; real Medusa registration
+      // returns the count tuple above. Scan in bounded batches.
+      let scanned = 0
+      let scanSkip = 0
       while (true) {
-        const vBatch = await this.listQuoteVersions(
-          { organization_id: organizationId, quote_id: quoteIds },
-          { order: { version_number: "DESC" }, take: 200, skip: vSkip }
-        )
-        if (!Array.isArray(vBatch) || vBatch.length === 0) break
-        for (const v of vBatch) {
-          if (v.deleted_at) continue
-          const arr = byQuote.get(v.quote_id) ?? []
-          arr.push(v)
-          byQuote.set(v.quote_id, arr)
-        }
-        if (vBatch.length < 200) break
-        vSkip += vBatch.length
+        const batch: any = await this.listQuotes(filters, {
+          order: { created_at: "DESC", id: "DESC" },
+          take: 200,
+          skip: scanSkip,
+        })
+        const rows: any[] = Array.isArray(batch?.[0]) ? batch[0] : batch || []
+        if (!Array.isArray(rows) || rows.length === 0) break
+        scanned += rows.filter((r: any) => !r.deleted_at).length
+        if (rows.length < 200) break
+        scanSkip += rows.length
       }
+      total = scanned
     }
-
+    const quoteIds = livePage.map((q: any) => q.id)
+    const byQuote = await this.loadVersionsForPage_(organizationId, quoteIds)
     return {
-      quotes: pageRows.map((q: any) => ({
-        ...q,
-        versions: byQuote.get(q.id) ?? [],
-      })),
+      quotes: livePage.map((q: any) => ({ ...q, versions: byQuote.get(q.id) ?? [] })),
       total,
       limit,
       offset,
-      has_more,
+      has_more: offset + livePage.length < total,
     }
+  }
+
+  private async loadVersionsForPage_(organizationId: string, quoteIds: string[]): Promise<Map<string, any[]>> {
+    const byQuote = new Map<string, any[]>()
+    if (quoteIds.length === 0) return byQuote
+    let vSkip = 0
+    while (true) {
+      const vBatch = await this.listQuoteVersions(
+        { organization_id: organizationId, quote_id: quoteIds },
+        { order: { version_number: "DESC" }, take: 200, skip: vSkip }
+      )
+      const rows: any[] = Array.isArray((vBatch as any)?.[0]) ? (vBatch as any)[0] : (vBatch as any) || []
+      if (!Array.isArray(rows) || rows.length === 0) break
+      for (const v of rows) {
+        if (v.deleted_at) continue
+        const arr = byQuote.get(v.quote_id) ?? []
+        arr.push(v)
+        byQuote.set(v.quote_id, arr)
+      }
+      if (rows.length < 200) break
+      vSkip += rows.length
+    }
+    return byQuote
+  }
+
+  async listQuoteSends(organizationId: string, quoteId: string) {
+    const rows = await this.listQuoteSends({ organization_id: organizationId, quote_id: quoteId }, { take: 100 })
+    const list: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
+    return list
+      .filter((r: any) => !r.deleted_at)
+      .sort((a: any, b: any) => String(a.sent_at).localeCompare(String(b.sent_at)))
   }
 
   async getOrgSettings(organizationId: string) {
@@ -262,12 +401,16 @@ export default class QuoteModuleService extends QuoteBaseService {
     organizationId: string,
     input: unknown,
     adapter?: QuoteAuthorizationAdapter,
-    @MedusaContext() sharedContext: QuoteMutationContext = {}
+    @MedusaContext() sharedContext: QuoteMutationContext = {},
+    companySnapshot?: QuoteCompanySnapshot
   ) {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = createQuoteSchema.parse(input)
+    const snapshot = companySnapshotSchema.parse(companySnapshot ?? {})
     const totals = normalizeQuoteItems(parsed.items)
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    const preAuth = await this.authorizeMutation_("create", organizationId, adapter, sharedContext)
+    this.assertActor_(preAuth, organizationId, "create")
     await manager.execute(
       `SELECT pg_advisory_xact_lock(hashtext('da_quote_org_settings'), hashtext(?))`,
       [organizationId]
@@ -278,6 +421,11 @@ export default class QuoteModuleService extends QuoteBaseService {
     )
     const actor = await this.authorizeMutation_("create", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "create")
+
+    if (parsed.idempotency_key) {
+      const existing = await this.findIdempotentQuote_(organizationId, actor.personId, "create", parsed.idempotency_key, sharedContext)
+      if (existing) return existing
+    }
 
     const settingsRows = await this.listQuoteOrgSettings({ organization_id: organizationId }, { take: 2 }, sharedContext)
     const settings = (settingsRows || []).find((r: any) => !r.deleted_at)
@@ -301,7 +449,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     const validityDays = parsed.validity_business_days ?? settings?.default_validity_business_days ?? 7
     const draftWatermark = parsed.draft_watermark_enabled ?? settings?.default_draft_watermark ?? true
     const watermarkText = parsed.watermark_text ?? settings?.watermark_text ?? "TASLAK"
-    const validUntil = addBusinessDays(new Date(), validityDays)
+    const validUntil = addBusinessDaysIstanbul(new Date(), validityDays)
     const year = new Date().getUTCFullYear()
     const quoteNumber = `TKL-${year}-${String(seq).padStart(4, "0")}`
 
@@ -351,11 +499,25 @@ export default class QuoteModuleService extends QuoteBaseService {
         draft_watermark_enabled: draftWatermark,
         watermark_text: watermarkText,
         recipient_name: parsed.recipient_name ?? null,
+        recipient_contact_id: parsed.recipient_contact_id ?? null,
+        vehicle_id: parsed.vehicle_id ?? null,
+        approved_by_person_id: null,
+        approved_at: null,
+        approved_version: null,
+        sent_at: null,
+        sent_by_person_id: null,
+        recipient_channel: null,
+        company_legal_name: snapshot.legal_name ?? null,
+        company_tax_identifier: snapshot.tax_identifier ?? null,
+        company_phone: snapshot.phone ?? null,
+        company_address: snapshot.address ?? null,
         notes: parsed.notes ?? null,
         created_by_person_id: actor.personId,
       },
       sharedContext
     )
+
+    await this.recordIdempotency_(organizationId, actor.personId, "create", parsed.idempotency_key, quote.id, sharedContext)
 
     await this.emitAudit_(
       organizationId,
@@ -376,10 +538,12 @@ export default class QuoteModuleService extends QuoteBaseService {
     quoteId: string,
     input: unknown,
     adapter?: QuoteAuthorizationAdapter,
-    @MedusaContext() sharedContext: QuoteMutationContext = {}
+    @MedusaContext() sharedContext: QuoteMutationContext = {},
+    companySnapshot?: QuoteCompanySnapshot
   ) {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = updateQuoteSchema.parse(input)
+    const snapshot = companySnapshotSchema.parse(companySnapshot ?? {})
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
     // #761/GAP-FND-INT-03: pre-lock authorization — never disclose existence,
     // version or validation state to unauthorized callers. L-point below stays.
@@ -395,7 +559,7 @@ export default class QuoteModuleService extends QuoteBaseService {
 
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "update")
-    if (parsed.expected_version !== undefined && Number(existing.active_version || 1) !== parsed.expected_version) {
+    if (Number(existing.active_version || 1) !== parsed.expected_version) {
       throw new Error("QUOTE_VERSION_CONFLICT")
     }
 
@@ -405,18 +569,22 @@ export default class QuoteModuleService extends QuoteBaseService {
       sharedContext
     )
     const latestVersion = (existingVersions || []).find((v: any) => !v.deleted_at)
+    if (!latestVersion) throw new Error("QUOTE_VERSION_NOT_FOUND")
     const totals = parsed.items
       ? normalizeQuoteItems(parsed.items)
       : {
-          items: latestVersion?.items_json ?? [],
-          subtotal_kurus: existing.subtotal_kurus,
-          tax_kurus: existing.tax_kurus,
-          total_kurus: existing.total_kurus,
+          items: latestVersion.items_json ?? [],
+          subtotal_kurus: latestVersion.subtotal_kurus ?? existing.subtotal_kurus,
+          tax_kurus: latestVersion.tax_kurus ?? existing.tax_kurus,
+          total_kurus: latestVersion.total_kurus ?? existing.total_kurus,
         }
+    if (!Array.isArray(totals.items) || totals.items.length === 0) {
+      throw new Error("QUOTE_ITEMS_REQUIRED")
+    }
     const nextVersionNumber = Number(existing.active_version || 1) + 1
     const validityDays = parsed.validity_business_days ?? existing.validity_business_days
     const validUntil = parsed.validity_business_days
-      ? addBusinessDays(new Date(), validityDays)
+      ? addBusinessDaysIstanbul(new Date(), validityDays)
       : existing.valid_until
     const draftWatermark = parsed.draft_watermark_enabled ?? existing.draft_watermark_enabled
     const watermarkText = parsed.watermark_text ?? existing.watermark_text
@@ -425,7 +593,9 @@ export default class QuoteModuleService extends QuoteBaseService {
 
     const nextContactId =
       parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id
-    if (!existing.vehicle_id && !nextContactId) {
+    const nextVehicleId =
+      parsed.vehicle_id !== undefined ? parsed.vehicle_id : existing.vehicle_id
+    if (!nextVehicleId && !nextContactId) {
       throw new Error("QUOTE_TARGET_REQUIRED")
     }
     const resetToDraft = existing.status !== "draft"
@@ -441,9 +611,11 @@ export default class QuoteModuleService extends QuoteBaseService {
               approved_version: null,
               sent_at: null,
               sent_by_person_id: null,
+              recipient_channel: null,
             }
           : {}),
         title,
+        vehicle_id: nextVehicleId,
         subtotal_kurus: totals.subtotal_kurus,
         tax_kurus: totals.tax_kurus,
         total_kurus: totals.total_kurus,
@@ -474,6 +646,18 @@ export default class QuoteModuleService extends QuoteBaseService {
         draft_watermark_enabled: draftWatermark,
         watermark_text: watermarkText,
         recipient_name: parsed.recipient_name !== undefined ? parsed.recipient_name : existing.recipient_name,
+        recipient_contact_id: nextContactId,
+        vehicle_id: nextVehicleId,
+        approved_by_person_id: null,
+        approved_at: null,
+        approved_version: null,
+        sent_at: null,
+        sent_by_person_id: null,
+        recipient_channel: null,
+        company_legal_name: snapshot.legal_name ?? latestVersion.company_legal_name ?? null,
+        company_tax_identifier: snapshot.tax_identifier ?? latestVersion.company_tax_identifier ?? null,
+        company_phone: snapshot.phone ?? latestVersion.company_phone ?? null,
+        company_address: snapshot.address ?? latestVersion.company_address ?? null,
         notes,
         created_by_person_id: actor.personId,
       },
@@ -497,10 +681,14 @@ export default class QuoteModuleService extends QuoteBaseService {
     organizationId: string,
     sourceQuoteId: string,
     adapter?: QuoteAuthorizationAdapter,
-    @MedusaContext() sharedContext: QuoteMutationContext = {}
+    @MedusaContext() sharedContext: QuoteMutationContext = {},
+    options?: { idempotencyKey?: string; companySnapshot?: QuoteCompanySnapshot }
   ) {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    // #779/N2: pre-lock authorization before any read (existence oracle fix).
+    const preAuth = await this.authorizeMutation_("clone", organizationId, adapter, sharedContext)
+    this.assertActor_(preAuth, organizationId, "clone")
     await manager.execute(
       `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [sourceQuoteId, organizationId]
@@ -508,19 +696,36 @@ export default class QuoteModuleService extends QuoteBaseService {
     const rows = await this.listQuotes({ id: sourceQuoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
     const source = (rows || []).find((r: any) => !r.deleted_at)
     if (!source) throw new Error("QUOTE_NOT_FOUND")
+    const actor = await this.authorizeMutation_("clone", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "clone")
+
+    if (options?.idempotencyKey) {
+      const existing = await this.findIdempotentQuote_(
+        organizationId,
+        actor.personId,
+        "clone",
+        options.idempotencyKey,
+        sharedContext
+      )
+      if (existing) return existing
+    }
+
     const versions = await this.listQuoteVersions(
       { organization_id: organizationId, quote_id: sourceQuoteId },
       { order: { version_number: "DESC" }, take: 5 },
       sharedContext
     )
     const latest = (versions || []).find((v: any) => !v.deleted_at)
+    if (!latest || !Array.isArray(latest.items_json) || latest.items_json.length === 0) {
+      throw new Error("QUOTE_ITEMS_REQUIRED")
+    }
     const baseTitle = String(source.title ?? "").slice(0, 152).trimEnd() || "Teklif"
     const cloned = await this.createQuote(
       organizationId,
       {
         vehicle_id: source.vehicle_id ?? null,
         title: `${baseTitle} (Kopya)`,
-        items: (latest?.items_json ?? []).map((it: any) => ({
+        items: (latest.items_json as any[]).map((it: any) => ({
           description: it.description,
           part_code: it.part_code ?? null,
           quantity: it.quantity,
@@ -532,13 +737,14 @@ export default class QuoteModuleService extends QuoteBaseService {
         notes: source.notes ?? null,
       },
       adapter,
-      sharedContext
+      sharedContext,
+      options?.companySnapshot
     )
     const updatedClone = await this.updateQuotes(
       { id: cloned.id, cloned_from_quote_id: source.id },
       sharedContext
     )
-    const actor = await this.authorizeMutation_("create", organizationId, adapter, sharedContext)
+    await this.recordIdempotency_(organizationId, actor.personId, "clone", options?.idempotencyKey, cloned.id, sharedContext)
     await this.emitAudit_(
       organizationId,
       actor,
@@ -562,8 +768,8 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = approveQuoteSchema.parse(input ?? {})
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
-    const preAuth = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
-    this.assertActor_(preAuth, organizationId, "update")
+    const preAuth = await this.authorizeMutation_("approve", organizationId, adapter, sharedContext)
+    this.assertActor_(preAuth, organizationId, "approve")
     await manager.execute(
       `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [quoteId, organizationId]
@@ -571,14 +777,19 @@ export default class QuoteModuleService extends QuoteBaseService {
     const rows = await this.listQuotes({ id: quoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
     const existing = (rows || []).find((r: any) => !r.deleted_at)
     if (!existing) throw new Error("QUOTE_NOT_FOUND")
-    const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
-    this.assertActor_(actor, organizationId, "update")
-    if (parsed.expected_version !== undefined && Number(existing.active_version || 1) !== parsed.expected_version) {
+    const actor = await this.authorizeMutation_("approve", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "approve")
+    if (Number(existing.active_version || 1) !== parsed.expected_version) {
       throw new Error("QUOTE_VERSION_CONFLICT")
     }
     if (existing.status !== "draft") {
       throw new Error("QUOTE_APPROVAL_INVALID_STATE")
     }
+    // #779 owner decision: four-eyes approval.
+    if (actor.personId === existing.created_by_person_id) {
+      throw new Error("QUOTE_SELF_APPROVAL_FORBIDDEN")
+    }
+    this.assertNotExpired_(existing.valid_until)
     const updated = await this.updateQuotes(
       {
         id: existing.id,
@@ -589,7 +800,13 @@ export default class QuoteModuleService extends QuoteBaseService {
       },
       sharedContext
     )
-    await this.syncActiveVersion_(organizationId, existing.id, Number(existing.active_version || 1), { status: "approved" }, sharedContext)
+    await this.syncActiveVersion_(
+      organizationId,
+      existing.id,
+      Number(existing.active_version || 1),
+      { status: "approved", approved_by_person_id: actor.personId, approved_at: new Date(), approved_version: Number(existing.active_version || 1) },
+      sharedContext
+    )
     await this.emitAudit_(
       organizationId,
       actor,
@@ -624,53 +841,20 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!existing) throw new Error("QUOTE_NOT_FOUND")
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "update")
-    if (parsed.expected_version !== undefined && Number(existing.active_version || 1) !== parsed.expected_version) {
+    if (Number(existing.active_version || 1) !== parsed.expected_version) {
       throw new Error("QUOTE_VERSION_CONFLICT")
     }
-    if (parsed.status === "sent" && existing.status !== "approved" && existing.status !== "sent") {
-      throw new Error("QUOTE_APPROVAL_REQUIRED")
+    // Strict matrix (#779): transitionStatus can never set sent/approved/draft.
+    const allowed = QUOTE_TRANSITIONS[String(existing.status)] ?? []
+    if (!allowed.includes(parsed.status)) {
+      throw new Error("QUOTE_INVALID_TRANSITION")
     }
-    if ((parsed.status === "accepted" || parsed.status === "rejected") && existing.status === "draft") {
-      throw new Error("QUOTE_APPROVAL_REQUIRED")
-    }
-    if (parsed.status === "approved") {
-      if (existing.status !== "draft") throw new Error("QUOTE_APPROVAL_INVALID_STATE")
-      const updatedApproved = await this.updateQuotes(
-        {
-          id: existing.id,
-          status: "approved",
-          approved_by_person_id: actor.personId,
-          approved_at: new Date(),
-          approved_version: Number(existing.active_version || 1),
-        },
-        sharedContext
-      )
-      await this.syncActiveVersion_(organizationId, existing.id, Number(existing.active_version || 1), { status: "approved" }, sharedContext)
-      await this.emitAudit_(
-        organizationId,
-        actor,
-        "quote.approved",
-        "quote",
-        existing.id,
-        ["status", "approved_by_person_id", "approved_at", "approved_version"],
-        sharedContext
-      )
-      return updatedApproved
+    // Post-send cancel requires Owner/Admin (#779 decision).
+    if (parsed.status === "cancelled" && existing.status === "sent" && actor.role === "member") {
+      throw new Error("QUOTE_ACCESS_DENIED")
     }
     const updated = await this.updateQuotes(
-      {
-        id: existing.id,
-        status: parsed.status,
-        ...(parsed.status === "draft"
-          ? {
-              approved_by_person_id: null,
-              approved_at: null,
-              approved_version: null,
-              sent_at: null,
-              sent_by_person_id: null,
-            }
-          : {}),
-      },
+      { id: existing.id, status: parsed.status },
       sharedContext
     )
     await this.syncActiveVersion_(organizationId, existing.id, Number(existing.active_version || 1), { status: parsed.status }, sharedContext)
@@ -682,7 +866,18 @@ export default class QuoteModuleService extends QuoteBaseService {
     organizationId: string,
     quoteId: string,
     versionNumber: number,
-    patch: { status?: string; recipient_name?: string | null },
+    patch: {
+      status?: string
+      recipient_name?: string | null
+      recipient_contact_id?: string | null
+      recipient_channel?: string | null
+      approved_by_person_id?: string | null
+      approved_at?: Date | null
+      approved_version?: number | null
+      sent_at?: Date | null
+      sent_by_person_id?: string | null
+      vehicle_id?: string | null
+    },
     sharedContext: QuoteMutationContext
   ) {
     const rows = await this.listQuoteVersions(
@@ -707,8 +902,8 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = recordSendSchema.parse(input)
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
-    const preAuth = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
-    this.assertActor_(preAuth, organizationId, "update")
+    const preAuth = await this.authorizeMutation_("send", organizationId, adapter, sharedContext)
+    this.assertActor_(preAuth, organizationId, "send")
     await manager.execute(
       `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [quoteId, organizationId]
@@ -716,28 +911,43 @@ export default class QuoteModuleService extends QuoteBaseService {
     const rows = await this.listQuotes({ id: quoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
     const existing = (rows || []).find((r: any) => !r.deleted_at)
     if (!existing) throw new Error("QUOTE_NOT_FOUND")
-    const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
-    this.assertActor_(actor, organizationId, "update")
-    if (parsed.expected_version !== undefined && Number(existing.active_version || 1) !== parsed.expected_version) {
+    const actor = await this.authorizeMutation_("send", organizationId, adapter, sharedContext)
+    this.assertActor_(actor, organizationId, "send")
+    if (Number(existing.active_version || 1) !== parsed.expected_version) {
       throw new Error("QUOTE_VERSION_CONFLICT")
     }
     if (existing.status !== "approved" && existing.status !== "sent") {
       throw new Error("QUOTE_APPROVAL_REQUIRED")
     }
+    this.assertNotExpired_(existing.valid_until)
     const nextContactId =
       parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id
     if (!existing.vehicle_id && !nextContactId) {
       throw new Error("QUOTE_TARGET_REQUIRED")
     }
+    const sentAt = new Date()
+    // Append-only send history (#779): quote row mirrors the LATEST send.
+    await this.createQuoteSends(
+      {
+        organization_id: organizationId,
+        quote_id: existing.id,
+        version_number: Number(existing.active_version || 1),
+        recipient_name: parsed.recipient_name,
+        recipient_contact_id: nextContactId,
+        recipient_channel: parsed.recipient_channel,
+        sent_at: sentAt,
+        sent_by_person_id: actor.personId,
+      },
+      sharedContext
+    )
     const updated = await this.updateQuotes(
       {
         id: existing.id,
         status: "sent",
         recipient_name: parsed.recipient_name,
-        recipient_contact_id:
-          parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id,
+        recipient_contact_id: nextContactId,
         recipient_channel: parsed.recipient_channel,
-        sent_at: new Date(),
+        sent_at: sentAt,
         sent_by_person_id: actor.personId,
       },
       sharedContext
@@ -746,7 +956,14 @@ export default class QuoteModuleService extends QuoteBaseService {
       organizationId,
       existing.id,
       Number(existing.active_version || 1),
-      { status: "sent", recipient_name: parsed.recipient_name },
+      {
+        status: "sent",
+        recipient_name: parsed.recipient_name,
+        recipient_contact_id: nextContactId,
+        recipient_channel: parsed.recipient_channel,
+        sent_at: sentAt,
+        sent_by_person_id: actor.personId,
+      },
       sharedContext
     )
     await this.emitAudit_(
@@ -773,6 +990,12 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const actor = await this.authorizeMutation_("export", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "export")
+    // #779/Q29: advisory lock serializes renders per quote (bounded concurrency).
+    const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    await manager.execute(
+      `SELECT pg_advisory_xact_lock(hashtext('da_quote_export'), hashtext(?))`,
+      [`${organizationId}:${quoteId}`]
+    )
     const rows = await this.listQuotes({ id: quoteId, organization_id: organizationId }, { take: 2 }, sharedContext)
     const quote = (rows || []).find((r: any) => !r.deleted_at)
     if (!quote) throw new Error("QUOTE_NOT_FOUND")
@@ -797,12 +1020,17 @@ export default class QuoteModuleService extends QuoteBaseService {
       valid_until: versionRow.valid_until ?? quote.valid_until,
       draft_watermark_enabled: versionRow.draft_watermark_enabled ?? quote.draft_watermark_enabled,
       watermark_text: versionRow.watermark_text ?? quote.watermark_text,
-      vehicle_label: options?.vehicleLabel ?? null,
+      vehicle_label: options?.vehicleLabel ?? (versionRow.vehicle_id ? null : null),
       recipient_name: isActive ? quote.recipient_name : (versionRow.recipient_name ?? null),
       notes: versionRow.notes ?? null,
       items: (versionRow.items_json ?? []) as any[],
+      company_legal_name: versionRow.company_legal_name ?? null,
+      company_tax_identifier: versionRow.company_tax_identifier ?? null,
+      company_phone: versionRow.company_phone ?? null,
+      company_address: versionRow.company_address ?? null,
     }
     const buffer = format === "pdf" ? renderQuotePdf(renderInput) : await renderQuoteJpgAsync(renderInput)
+    if (buffer.length > 20 * 1024 * 1024) throw new Error("QUOTE_EXPORT_TOO_LARGE")
     await this.emitAudit_(organizationId, actor, "quote.exported", "quote", quote.id, [`export_${format}_v${targetVersion}`], sharedContext)
     return {
       buffer,
@@ -831,6 +1059,11 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!existing) throw new Error("QUOTE_NOT_FOUND")
     const actor = await this.authorizeMutation_("delete", organizationId, adapter, sharedContext)
     this.assertActor_(actor, organizationId, "delete")
+    // #779 delete policy: only drafts may be deleted; approved/sent
+    // quotes are cancelled instead (history preserved).
+    if (existing.status !== "draft") {
+      throw new Error("QUOTE_DELETE_FORBIDDEN")
+    }
     await this.softDeleteQuotes(existing.id, {}, sharedContext)
     await this.emitAudit_(organizationId, actor, "quote.deleted", "quote", existing.id, ["deleted_at"], sharedContext)
     return existing
