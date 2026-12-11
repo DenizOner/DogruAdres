@@ -24,6 +24,16 @@ import {
   type FoundationAuditInput,
 } from "../foundation-types"
 
+const acceptedInviteEmailPattern = "^[A-Za-z0-9_+%-]+([.][A-Za-z0-9_+%-]+)*@[A-Za-z0-9]+([-][A-Za-z0-9]+)*([.][A-Za-z0-9]+([-][A-Za-z0-9]+)*)*[.][A-Za-z]{2,}$"
+function acceptedInviteSqlLabel(alias: string) {
+  return `case when length(btrim(${alias}.recipient_email))<=254
+    and btrim(${alias}.recipient_email) collate "C" ~ '${acceptedInviteEmailPattern}'
+    then lower(btrim(${alias}.recipient_email) collate "C") else '' end`
+}
+function escapeLikeContains(value: string) {
+  return `%${value.toLowerCase().replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`
+}
+
 export class IdentityCoreOperations {
   constructor(private svc: any) {}
 
@@ -117,6 +127,159 @@ export class IdentityCoreOperations {
       if (!Array.isArray(batch) || batch.length < pageSize) break
     }
     return allMemberships
+  }
+
+  /**
+   * #778 Slice 1: human-readable employee list for the Organization owner.
+   * Same membership.list gate as personalMemberships, but returns canonical
+   * Person display data plus the company-private alias and the historical
+   * accepted-invitation email. Keyset pagination (limit+1 probe) keeps the
+   * query bounded for 101+ employee organizations; search is parameter-safe.
+   * The current native-actor email is resolved by the route layer from the
+   * Foundation-owned actor mapping and is never labelled verified here.
+   */
+  async personalEmployeeList(
+    token: string,
+    org: string,
+    opts: { search: string | null; cursor: string | null; limit: number; includeRevoked: boolean },
+    context: Context = {}
+  ) {
+    const db = securitySql(context.transactionManager)
+    const decision = await new IdentitySessions(db).organizations(token, org)
+    if (
+      !decision ||
+      decision.organizations.length !== 1 ||
+      !organizationActionAllowed(
+        decision.organizations[0].role,
+        "membership.list",
+        decision.organizations[0].role === "owner" &&
+          await isCurrentProtectedOwner(db, decision.person_id, org),
+        false
+      )
+    ) {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+    }
+    const limit = Math.min(100, Math.max(1, Math.floor(opts.limit) || 30))
+    const cursor = opts.cursor ?? ""
+    const searchPattern = opts.search ? escapeLikeContains(opts.search) : null
+    const params: unknown[] = [org, cursor, cursor]
+    // Status scope: active employees by default; revoked history only on request.
+    const statusPredicate = opts.includeRevoked
+      ? `m.deleted_at is null`
+      : `m.status='active' and m.revoked_at is null and m.deleted_at is null`
+    let searchPredicate = ""
+    if (searchPattern !== null) {
+      searchPredicate = ` and (lower(btrim(coalesce(p.display_name,''))) like ? escape '\\'
+        or lower(btrim(coalesce(m.company_alias,''))) like ? escape '\\'
+        or ${acceptedInviteSqlLabel("inv")} like ? escape '\\')`
+      // Three positional placeholders; the same pattern is bound per slot.
+      params.push(searchPattern, searchPattern, searchPattern)
+    }
+    params.push(limit + 1)
+    const rows = await db.execute(`select m.id as membership_id, m.person_id,
+        m.role, m.status, m.protected_owner, m.company_alias,
+        p.display_name as member_name,
+        case when p.mobile_phone ~ '^[+]{0,1}[0-9]{6,20}$' then p.mobile_phone else null end as mobile_phone,
+        ${acceptedInviteSqlLabel("inv")} as invitation_email,
+        am.actor_type, am.actor_id
+      from da_organization_membership m
+      join da_person p on p.id=m.person_id and p.disabled_at is null and p.deleted_at is null
+      left join lateral (
+        select i.recipient_email from da_organization_invitation i
+        where i.organization_id=m.organization_id
+          and i.accepted_by_person_id=m.person_id
+          and i.status='accepted' and i.role='member'
+          and i.deleted_at is null
+        order by i.accepted_at desc nulls last,i.id desc limit 1
+      ) inv on true
+      left join lateral (
+        select a.actor_type, a.actor_id from da_actor_mapping a
+        where a.person_id=m.person_id and a.deleted_at is null
+        order by case a.actor_type when 'user' then 0 when 'member' then 1 when 'customer' then 2 else 3 end, a.id limit 1
+      ) am on true
+      where m.organization_id=? and (${statusPredicate}) and (?='' or m.id>?)${searchPredicate}
+      order by m.id limit ?`, params)
+    if (rows.length > limit + 1 || rows.some((r: any) =>
+      typeof r.membership_id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(r.membership_id) ||
+      typeof r.person_id !== "string" || !/^daprs_[A-Za-z0-9_-]+$/.test(r.person_id) ||
+      typeof r.role !== "string" || !["owner", "admin", "member"].includes(r.role) ||
+      typeof r.status !== "string" || !["active", "revoked"].includes(r.status) ||
+      typeof r.protected_owner !== "boolean")) {
+      throw new IdentityAccessDenied()
+    }
+    const hasMore = rows.length > limit
+    const employees = rows.slice(0, limit).map((r: any) => ({
+      membership_id: r.membership_id as string,
+      person_id: r.person_id as string,
+      role: r.role as string,
+      status: r.status as string,
+      protected_owner: r.protected_owner as boolean,
+      display_name: typeof r.member_name === "string" && r.member_name.trim().length > 0 && r.member_name.trim().length <= 160 ? r.member_name.trim() : null,
+      mobile_phone: typeof r.mobile_phone === "string" ? r.mobile_phone : null,
+      company_alias: typeof r.company_alias === "string" && r.company_alias.trim().length > 0 && r.company_alias.trim().length <= 80 ? r.company_alias.trim() : null,
+      invitation_email: typeof r.invitation_email === "string" && r.invitation_email.length > 0 ? r.invitation_email : null,
+      actor_type: typeof r.actor_type === "string" ? r.actor_type : null,
+      actor_id: typeof r.actor_id === "string" ? r.actor_id : null,
+    }))
+    return {
+      employees,
+      has_more: hasMore,
+      next_cursor: hasMore && employees.length ? employees[employees.length - 1].membership_id : null,
+    }
+  }
+
+  /**
+   * #778 Slice 1: set/clear the company-private alias of one membership.
+   * Owner-gated like role changes, serialized on the owner-change advisory
+   * lock, and written with module-owned audit+outbox in the same transaction.
+   * The alias value is display data only; it grants nothing.
+   */
+  async personalSetMembershipAlias(token: string, org: string, membership: string, alias: string | null, context: Context = {}) {
+    const normalized = alias === null ? null : alias.trim()
+    if (normalized !== null && (normalized.length < 1 || normalized.length > 80 || /[\u0000-\u001f\u007f]/.test(normalized))) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid alias")
+    }
+    const sql = securitySql(context.transactionManager)
+    await sql.execute(`select pg_advisory_xact_lock(hashtext('dogruadres-owner-change'),hashtext(?))`, [org])
+    const sessions = new IdentitySessions(sql)
+    const identity = await sessions.current(token, true)
+    const decision = identity ? await sessions.organizations(token, org) : null
+    if (
+      !identity ||
+      !decision ||
+      decision.organizations.length !== 1 ||
+      !organizationActionAllowed(
+        decision.organizations[0].role,
+        "membership.manage",
+        decision.organizations[0].role === "owner" &&
+          await isCurrentProtectedOwner(sql, identity.person_id, org),
+        false
+      )
+    ) {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+    }
+    const target = await this.svc.getMembershipInOrganization(membership, org, context)
+    if (!target) throw new MedusaError(MedusaError.Types.NOT_FOUND, "Membership not found in the selected Organization")
+    const previousAlias = typeof target.company_alias === "string" ? target.company_alias : null
+    const updated = await this.svc.updateMemberships({ id: target.id, company_alias: normalized }, context)
+    const [audit] = await this.persistAuditEventsWithOutbox([{
+      actor_id: identity.actor_id,
+      actor_type: identity.actor_type,
+      actor_person_id: identity.person_id,
+      role_context: decision.organizations[0].role,
+      organization_id: org,
+      action: "organization.membership_alias_changed",
+      module: DOGRUADRES_AUDIT_MODULE,
+      resource: "membership",
+      target_id: target.id,
+      previous_values: { company_alias: previousAlias },
+      new_values: { company_alias: normalized },
+      occurred_at: new Date(),
+    }], context)
+    const auditManager = context.transactionManager as { flush(): Promise<void> }
+    await auditManager.flush()
+    await sql.execute(`insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,clock_timestamp())`, [`security_${audit.id}`, audit.id])
+    return { id: updated.id, company_alias: normalized }
   }
 
   async personalRevokeMembership(token: string, org: string, membership: string, context: Context = {}) {
