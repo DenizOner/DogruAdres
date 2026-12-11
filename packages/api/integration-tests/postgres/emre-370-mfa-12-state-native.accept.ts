@@ -984,7 +984,11 @@ async function parent(){
         // only — never raw messages, URLs or credentials.
         const pgCode=(captured.match(/\bcode:\s*'?([0-9A-Z]{5})'?/)||captured.match(/\(([0-9A-Z]{5})\)/))?.[1]??"none"
         const errName=(captured.match(/\b([A-Z][A-Za-z]*Error)\b/)||[])[1]??"none"
-        process.stderr.write("EMRE370 FAIL: "+label+" "+code+" "+JSON.stringify(categories)+" pgcode="+pgCode+" err="+errName+" last_stage="+(markers.at(-1)??"NO_MARKER")+"; secret-bearing output withheld.\n")
+        // First error-ish line, sanitized to [A-Za-z0-9 _.:-]{0,60}: PG
+        // relation/column names are not secrets; URLs/credentials never match.
+        const errLine=(captured.split("\n").map(l=>l.trim()).find(l=>/error|does not exist|invalid|column|relation|violates/i.test(l))??"")
+          .slice(0,60).replace(/[^A-Za-z0-9 _.:-]/g,"").trim()||"none"
+        process.stderr.write("EMRE370 FAIL: "+label+" "+code+" "+JSON.stringify(categories)+" pgcode="+pgCode+" err="+errName+" first="+JSON.stringify(errLine)+" last_stage="+(markers.at(-1)??"NO_MARKER")+"; secret-bearing output withheld.\n")
         throw Error("native stage failed")
       }
       const safe=phase==="seed"?"EMRE370_REAL_NATIVE_SEED_OK":"EMRE370_12_CASES_ASSERTED_OK"
