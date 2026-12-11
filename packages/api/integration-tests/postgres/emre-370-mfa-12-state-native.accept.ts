@@ -676,6 +676,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       // production resolveMfaPolicy — still measured, never the expected row.
       const dbPolicyRow = await db.query(
         "select platform_mode from da_mfa_policy where id='current'")
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_POLICY_OK\n`)
       const dbPrefRow = await db.query(
         "select user_enabled from da_person_mfa_preference where person_id=$1",
         [creds.persons[0]])
@@ -713,6 +714,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         "and b.revoked_at is null and b.verified_at is not null",
         [creds.authIdentityIds[0], creds.persons[0]])).rows[0]
       const bindingMatches = Number(bindingRow.n) >= 1
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_BINDING_OK\n`)
       // Atomicity measured via DB audit/outbox pairing. F2 fix: independent
       // of da_session presence; the rejected-write probe runs whenever a
       // session exists, pairing alone suffices when it does not.
@@ -732,6 +734,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       const auditOutboxAtomicityMeasured = auditOutboxPairingMeasured &&
         (!sessionCookie || await auditOutboxUnchangedOnRejectedWrite(
           {da_session: sessionCookie}, sessionCsrf ?? ""))
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_ATOMICITY_OK\n`)
       // Strong session scope measured: enrollment-only sessions must be
       // denied Organization reads; full sessions must pass them.
       let strongSessionScopeMeasured = false
@@ -979,7 +982,7 @@ async function parent(){
           cli:/command not found|unknown command|invalid argument/i.test(captured),
         }
         const markers=String(child.stdout??"").split("\n").filter(
-          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+))$/.test(line))
+          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+|POLICY_OK|BINDING_OK|ATOMICITY_OK))$/.test(line))
         // Safe micro-diagnostic (#761): first PG error code / node error name
         // only — never raw messages, URLs or credentials.
         const pgCode=(captured.match(/\bcode:\s*'?([0-9A-Z]{5})'?/)||captured.match(/\(([0-9A-Z]{5})\)/))?.[1]??"none"
