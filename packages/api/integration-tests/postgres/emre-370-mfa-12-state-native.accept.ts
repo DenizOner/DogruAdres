@@ -870,8 +870,11 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         completion,
       }
       // Safe observation summary (#761 diagnostic): enums/booleans only,
-      // never identities, bodies, cookies or tokens.
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_OBS mode=${String(livePlatformMode)} pref=${String(liveUserEnabled)} native=${liveNativeFactorEnabled} next=${String(liveTarget.next_step)} login=${loginRes.status}/${loginResult} get=${mfaGetRes.status} bind=${bindingMatches} strong=${strongSessionScopeMeasured} atomic=${auditOutboxAtomicityMeasured} xperson=${dbState.crossPersonRowsUnchanged} negReplay=${negatives.replayedOtp.httpStatus} negOwner=${negatives.ownerPlatformWrite.httpStatus}\n`)
+      // never identities, bodies, cookies or tokens. Written to BOTH
+      // streams: parent classification reads stderr too.
+      const obsLine = `EMRE370_STAGE CASE_${entry.id}_OBS mode=${String(livePlatformMode)} pref=${String(liveUserEnabled)} native=${liveNativeFactorEnabled} next=${String(liveTarget.next_step)} login=${loginRes.status}/${loginResult} get=${mfaGetRes.status} bind=${bindingMatches} strong=${strongSessionScopeMeasured} atomic=${auditOutboxAtomicityMeasured} xperson=${dbState.crossPersonRowsUnchanged} negReplay=${negatives.replayedOtp.httpStatus} negOwner=${negatives.ownerPlatformWrite.httpStatus}`
+      process.stdout.write(obsLine + "\n")
+      process.stderr.write(obsLine + "\n")
       const result = assertMfa370Observation(entry, observed)
       results.push(result)
       process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_ASSERTED_OK\n`)
@@ -988,8 +991,8 @@ async function parent(){
           redis:/redis/i.test(captured),
           cli:/command not found|unknown command|invalid argument/i.test(captured),
         }
-        const markers=String(child.stdout??"").split("\n").filter(
-          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+|POLICY_OK|BINDING_OK|ATOMICITY_OK|SCOPE_OK|NEGATIVES_OK|DBSTATE_START|DBSTATE_OK))$/.test(line))
+        const markers=(String(child.stdout??"")+"\n"+String(child.stderr??"")).split("\n").filter(
+          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+|POLICY_OK|BINDING_OK|ATOMICITY_OK|SCOPE_OK|NEGATIVES_OK|DBSTATE_START|DBSTATE_OK)|CASE_(?:0[1-9]|1[0-2])_OBS .*)$/.test(line))
         // Safe micro-diagnostic (#761): first PG error code / node error name
         // only — never raw messages, URLs or credentials.
         const pgCode=(captured.match(/\bcode:\s*'?([0-9A-Z]{5})'?/)||captured.match(/\(([0-9A-Z]{5})\)/))?.[1]??"none"
@@ -998,7 +1001,7 @@ async function parent(){
         // relation/column names are not secrets; URLs/credentials never match.
         const errLine=(captured.split("\n").map(l=>l.trim()).find(l=>/error|does not exist|invalid|column|relation|violates/i.test(l))??"")
           .slice(0,60).replace(/[^A-Za-z0-9 _.:-]/g,"").trim()||"none"
-        process.stderr.write("EMRE370 FAIL: "+label+" "+code+" "+JSON.stringify(categories)+" pgcode="+pgCode+" err="+errName+" first="+JSON.stringify(errLine)+" last_stage="+(markers.at(-1)??"NO_MARKER")+"; secret-bearing output withheld.\n")
+        process.stderr.write("EMRE370 FAIL: "+label+" "+code+" "+JSON.stringify(categories)+" pgcode="+pgCode+" err="+errName+" first="+JSON.stringify(errLine)+" last_stage="+(markers.at(-1)??"NO_MARKER")+" stages="+markers.slice(-4).map(m=>m.slice(0,60)).join(" | ")+"; secret-bearing output withheld.\n")
         throw Error("native stage failed")
       }
       const safe=phase==="seed"?"EMRE370_REAL_NATIVE_SEED_OK":"EMRE370_12_CASES_ASSERTED_OK"
