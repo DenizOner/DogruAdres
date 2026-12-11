@@ -6983,10 +6983,10 @@ export default async function({container}:any){
       await reviewer.click("#product-draft-refresh")
       await reviewer.wait("!document.getElementById('product-draft-panel').hidden && document.getElementById('product-draft-guidance').hidden && !document.getElementById('product-draft-form').hidden && !document.querySelector('#product-draft-form button').disabled && [...document.querySelector('#product-draft-form select[name=seller_id]').options].some(o=>o.value==="+JSON.stringify(ownerStoreId)+")")
       // #761/GAP-FND-686-01: exact Store-set equality across DB, API and DOM.
-      // The DB-derived allowed set mirrors the canonical
-      // platformApprovedSellerIds SQL (active org + audited association +
-      // source outbox), derived independently via q() — never from the
-      // API/DOM under test. Any extra or foreign Store must FAIL.
+      // The Member DOM/API set is NOT the raw approved-association set: it
+      // is the candidate set intersected with the restored Member's verified
+      // products.edit grant (verifiedStoreProductEditGrant SQL). Derive that
+      // intersection independently here; DOM may only show granted Stores.
       const allowedStoreRows = await q(`select o.seller_id
          from da_organization_seller_ownership o
          join da_organization current_owner
@@ -7005,11 +7005,29 @@ export default async function({container}:any){
                  and a.status='created' and a.person_id=e.actor_person_id))
             or (e.action='organization.store_association_approved'
              and e.resource='store-association'))
+         join da_store_product_permission g
+           on g.person_id=$2 and g.organization_id=o.organization_id
+           and g.seller_id=o.seller_id and g.permission='products.edit'
+           and g.revoked_at is null
+           and (g.expires_at is null or g.expires_at>statement_timestamp())
+         join da_audit_event ge
+           on ge.id=g.source_audit_event_id and ge.deleted_at is null
+           and ge.actor_person_id=g.issued_by_person_id
+           and ge.organization_id=g.organization_id and ge.target_id=g.seller_id
+           and ge.module='dogruadres-access'
+           and ge.action='organization.store_product_permission_granted'
+           and ge.resource='store-product-permission'
+           and ge.new_values->>'grant_id'=g.id
+           and ge.new_values->>'person_id'=g.person_id
+           and ge.new_values->>'permission'=g.permission
          where o.organization_id=$1 and o.revoked_at is null
            and exists (select 1 from da_audit_outbox x
              where x.source_audit_event_id=e.id
                and x.source_module='dogruadres-access' and x.deleted_at is null)
-         order by o.seller_id`, [organizations[0].id])
+           and exists (select 1 from da_audit_outbox gx
+             where gx.source_audit_event_id=ge.id
+               and gx.source_module='dogruadres-access' and gx.deleted_at is null)
+         order by o.seller_id`, [organizations[0].id, B.person])
       const allowedStoreIds = allowedStoreRows.map((r: any) => r.seller_id)
       const domStoreIds = await reviewer.eval(
         "[...document.querySelectorAll('#product-draft-form select[name=seller_id] option')].map(o=>o.value)")
