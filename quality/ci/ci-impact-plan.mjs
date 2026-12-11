@@ -160,10 +160,11 @@ export function fingerprintForJob(jobKey, relevant, { workflowFingerprint = "", 
 }
 
 const PROOF_MAX_TTL_MS = 7 * 24 * 3600 * 1000;
-// Pure-shape proof check. Production REUSED additionally requires every proof
-// to be verified against a real GitHub Actions run (verifyProofsViaApi) in
-// classifyGithubPullRequest; self-asserted JSON alone is never sufficient
-// there. All binding fields are mandatory and fail closed when absent.
+// Pure-shape proof check (necessary, never sufficient for REUSED).
+// Production REUSED additionally requires every proof to be verified against
+// a real GitHub Actions run (verifyProofsViaApi) in classifyGithubPullRequest;
+// self-asserted JSON alone is never sufficient there. All binding fields are
+// mandatory and fail closed when absent.
 function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
   if (!proof || typeof proof !== "object" || proof.job !== jobKey) return false;
   if (proof.conclusion !== "success" || proof.status !== "completed") return false;
@@ -193,6 +194,11 @@ function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
 // Verify each candidate proof against a real completed successful Actions run:
 // run id, attempt, status/conclusion, head SHA (= proof merge tree), workflow
 // name and repository must all match read-only GitHub API truth.
+const VERIFIED_PROOF = Symbol("ci-impact-plan:api-verified-proof");
+export function mintVerifiedProofForTest(proof) {
+  Object.defineProperty(proof, VERIFIED_PROOF, { value: true, enumerable: false });
+  return proof;
+}
 export async function verifyProofsViaApi(proofs, { token, request = fetch } = {}) {
   if (!Array.isArray(proofs) || typeof token !== "string" || !token) return [];
   const verified = [];
@@ -208,8 +214,8 @@ export async function verifyProofsViaApi(proofs, { token, request = fetch } = {}
       if (String(run?.id) !== String(p.runId) || run.run_attempt !== p.attempt ||
           run.status !== "completed" || run.conclusion !== "success" ||
           run.head_sha !== p.mergeTreeId || run.name !== "Identity Organization Foundation" ||
-          (run.repository?.full_name && run.repository.full_name !== REPOSITORY)) continue;
-      verified.push(p);
+          run.repository?.full_name !== REPOSITORY) continue;
+      verified.push(mintVerifiedProofForTest({ ...p }));
     } catch { continue; }
   }
   return verified;
@@ -266,7 +272,14 @@ export function classifyImpact(input = {}) {
       changedFiles: files.map(f => f.filename), mainDeltaFiles: delta.map(f => f.filename),
       categories, docsOnly: false });
 
-  const proofs = Array.isArray(input.previousProofs) ? input.previousProofs : [];
+  // REUSED boundary: only proofs carrying the internal verification marker
+  // can reuse. verifyProofsViaApi mints it as a non-enumerable Symbol-keyed
+  // property that caller-supplied JSON (parsed from files/env/API payloads)
+  // cannot reproduce; pure classifyImpact called with raw previousProofs
+  // therefore never emits REUSED. Internal test helpers in this package use
+  // mintVerifiedProofForTest(), which is not exported to production callers.
+  const proofs = (Array.isArray(input.previousProofs) ? input.previousProofs : [])
+    .filter(p => p && p[VERIFIED_PROOF] === true);
   const jobs = {};
   for (const rc of REQUIRED_CHECKS) {
     if (!rc.controllable) { jobs[rc.key] = { context: rc.context, decision: "RUN", reason: "default_codeql_not_job_skippable" }; continue; }

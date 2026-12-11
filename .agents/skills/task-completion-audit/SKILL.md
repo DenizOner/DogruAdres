@@ -9,15 +9,17 @@ Root [AGENTS.md](../../../AGENTS.md) controls policy. This skill owns the task-l
 
 ## 0. Per-PR final GAP (mandatory before every merge)
 
-Before any PR merge, after the normal independent source review (`REVIEW-PROVENANCE-v1`) findings are adjudicated and required CI has settled, a genuinely separate read-only execution performs the final GAP audit on the exact HEAD/base and emits `TASK-GAP-AUDIT-v1` in the canonical PR/Issue record (no separate manifest/archive system). It independently re-derives the original user scope and acceptance criteria, traces changed files plus affected unchanged producers/consumers and callers/callees, backend/frontend/API/data/authorization/error-negative paths, what tests actually prove, prior reviewer finding closure, new debt/security risk and planned-but-unimplemented work. Reading only the diff is insufficient. The auditor is strictly read-only and never acts as a test runner.
+Before any PR merge, after the normal independent source review (`REVIEW-PROVENANCE-v1`) findings are adjudicated and required CI has settled, a genuinely separate read-only execution performs the final GAP audit on the exact HEAD/base and emits `TASK-GAP-AUDIT-v2` bound to the current feedbackVersion and ciEvidenceFingerprint (from `review-gate.mjs snapshot`) in the canonical PR/Issue record (no separate manifest/archive system). It independently re-derives the original user scope and acceptance criteria, traces changed files plus affected unchanged producers/consumers and callers/callees, backend/frontend/API/data/authorization/error-negative paths, what tests actually prove, prior reviewer finding closure, new debt/security risk and planned-but-unimplemented work. Reading only the diff is insufficient. The auditor is strictly read-only and never acts as a test runner.
 
 Exact first-line field format (one field per line, verdict values `GAP PASS | GAP FINDINGS | GAP BLOCKED`):
 
 ```
-TASK-GAP-AUDIT-v1
+TASK-GAP-AUDIT-v2
 target: DenizOner/DogruAdres PR #<number>
 HEAD_SHA: <full SHA>
 base_SHA: <full SHA>
+feedbackVersion: <64-hex from review-gate snapshot, GAP-excluded>
+ciEvidenceFingerprint: <64-hex from review-gate snapshot, settled CI only>
 writers: <actual authoring execution identity or UNVERIFIED>
 reviewer: <actual separate execution identity>
 transport: <access path>
@@ -32,7 +34,7 @@ resolves: none | <comma-separated adverse report versions this PASS reconciles>
 verdict: GAP PASS | GAP FINDINGS | GAP BLOCKED
 ```
 
-`review-gate.mjs check` requires a valid `GAP PASS` (`PR-GAP-01`); `GAP FINDINGS`/`GAP BLOCKED`, stale HEAD/base, unresolved writers/reviewer, non-verified independence or non-read-only reports block merge. Real defects are fixed by the Lead, affected tests rerun, and GAP repeated on the new exact HEAD. Category B optional recommendations alone never block GAP PASS. Any source/test/feedback/base change after the report invalidates it. For multi-PR parent outcomes the integrated parent GAP (§1–5) additionally covers the combined result and does not gratuitously block safe individual PR merges.
+`review-gate.mjs check` requires a valid v2 `GAP PASS` (`PR-GAP-01`) whose `feedbackVersion` and `ciEvidenceFingerprint` are independently recomputed by the gate (never trusted from the report); legacy v1 reports cannot authorize a new merge. `GAP FINDINGS`/`GAP BLOCKED`, stale HEAD/base/feedback/CI bindings, unresolved writers/reviewer, non-verified independence, pending/unsettled CI or non-read-only reports block merge. Posting the GAP report itself does not change its feedbackVersion (GAP reports and the learning slot are excluded); CI progress alone does not change feedbackVersion but does change the CI fingerprint. Real defects are fixed by the Lead, affected tests rerun, and GAP repeated on the new exact HEAD. Category B optional recommendations alone never block GAP PASS. Any source/test/feedback/base or relevant settled-CI evidence change after the report invalidates it. For multi-PR parent outcomes the integrated parent GAP (§1–5) additionally covers the combined result and does not gratuitously block safe individual PR merges.
 
 ## 1. Preserve the parent scope from intake
 
