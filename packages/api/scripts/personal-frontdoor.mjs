@@ -59,6 +59,7 @@ export function allowedPublicRequest(method,path){
     '/organization/contacts/candidates':['GET'],
     '/organization/contacts/merge':['GET','POST'],
     '/organization/contacts/import':['POST'],
+    '/organization/contacts/detail':['GET'],
     '/organization/inventory':['GET','POST'],
     '/organization/buyer-context':['GET','POST'],
     '/organization/buyer-permissions':['GET','POST'],
