@@ -442,6 +442,9 @@ export class OrganizationMembershipOperations {
     const nextStatus = input.status ?? target.status
     const leavesOrdinaryMember=target.role==="member" &&
       (nextStatus!=="active" || nextRole!=="member")
+    // #778 GAP F1: KM retirement keys on entering revoked (any prior role),
+    // never on role promotion; draft cascade below keeps its own predicate.
+    const entersRevoked=nextStatus==="revoked" && target.status!=="revoked"
     const membershipDb=securitySql(sharedContext.transactionManager)
     if(leavesOrdinaryMember){
       // A draft writer locks this membership FOR SHARE before acquiring its
@@ -484,7 +487,7 @@ export class OrganizationMembershipOperations {
       await membershipDb.execute(`insert into da_notification_receipt(id,person_id,audit_event_id)
         values (?,?,?)`,["danot_"+randomUUID(),target.person_id,membershipAudit.id])
     }
-    if(leavesOrdinaryMember){
+    if(entersRevoked){
       // #778 Slice 4: KM group memberships and personal permissions also
       // retire on ordinary-member exit, so a later re-invitation accepting
       // the SAME membership row starts from a clean permission slate
@@ -527,6 +530,8 @@ export class OrganizationMembershipOperations {
             ["danot_"+randomUUID(),target.person_id,kmAudit.id])
         }
       }
+    }
+    if(leavesOrdinaryMember){
       // Revocation/role exit is a terminal authorization event, not a
       // temporary pause: a later invitation accepting the SAME membership ID
       // cannot resurrect an old Store draft permission.

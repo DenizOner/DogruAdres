@@ -7,9 +7,11 @@ export const scriptMemberships: string = `  function clearMemberships(){
     if(el('employees-status'))el('employees-status').textContent='';
     if(el('employee-alias-form'))el('employee-alias-form').hidden=true;
     if(el('employees-panel'))el('employees-panel').hidden=true;
-    employeesState={cursor:null,search:'',hasMore:false,stack:[]};
+    employeesState={currentCursor:null,nextCursor:null,search:'',hasMore:false,stack:[]};
   }
-  let employeesState={cursor:null,search:'',hasMore:false,stack:[]};
+  // currentCursor = cursor used to fetch the visible page (null = first page);
+  // stack holds the fetch cursors of previously visited pages for prev-nav.
+  let employeesState={currentCursor:null,nextCursor:null,search:'',hasMore:false,stack:[]};
   let aliasBusy=false,aliasTarget=null;
   function employeeLabel(e){
     const name=e.display_name||e.contact_display_name||'İsimsiz çalışan';
@@ -29,14 +31,15 @@ export const scriptMemberships: string = `  function clearMemberships(){
     el('employees-status').textContent='Çalışanlar yükleniyor…';
     el('employees-prev').disabled=true;el('employees-next').disabled=true;
     try{
-      const params=new URLSearchParams({organization:org,mode:'employees',limit:'30',emails:'current'});
-      if(opts&&opts.search)params.set('search',opts.search);
-      if(opts&&opts.cursor)params.set('cursor',opts.cursor);
-      const data=await api('/organization/memberships?'+params.toString());
+      const query='/organization/memberships?organization='+encodeURIComponent(org)+'&mode=employees&limit=30&emails=current'
+        +((opts&&opts.search)?'&search='+encodeURIComponent(opts.search):'')
+        +((opts&&opts.cursor)?'&cursor='+encodeURIComponent(opts.cursor):'');
+      const data=await api(query);
       if(request!==organizationRequest||currentOrg!==org)return;
       if(!Array.isArray(data.employees))throw new Error('Invalid employees response');
       employeesState.hasMore=!!data.has_more;
-      employeesState.cursor=data.next_cursor||null;
+      employeesState.currentCursor=(opts&&opts.cursor)||null;
+      employeesState.nextCursor=data.next_cursor||null;
       for(const e of data.employees){
         const row=document.createElement('div');
         row.style.cssText='display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;padding:.5rem 0;border-bottom:1px solid var(--da-line-light)';
@@ -69,25 +72,24 @@ export const scriptMemberships: string = `  function clearMemberships(){
   if(el('employees-search-form'))el('employees-search-form').onsubmit=async e=>{
     e.preventDefault();
     if(!currentOrg)return;
-    employeesState={cursor:null,search:el('employees-search').value.trim(),hasMore:false,stack:[]};
+    employeesState={currentCursor:null,nextCursor:null,search:el('employees-search').value.trim(),hasMore:false,stack:[]};
     await loadEmployees(currentOrg,organizationRequest,{search:employeesState.search||null});
   };
   if(el('employees-search-clear'))el('employees-search-clear').onclick=async()=>{
     if(!currentOrg)return;
     el('employees-search').value='';
-    employeesState={cursor:null,search:'',hasMore:false,stack:[]};
+    employeesState={currentCursor:null,nextCursor:null,search:'',hasMore:false,stack:[]};
     await loadEmployees(currentOrg,organizationRequest,{});
   };
   if(el('employees-next'))el('employees-next').onclick=async()=>{
-    if(!currentOrg||!employeesState.hasMore||!employeesState.cursor)return;
-    employeesState.stack.push(employeesState.cursor);
-    await loadEmployees(currentOrg,organizationRequest,{search:employeesState.search||null,cursor:employeesState.cursor});
+    if(!currentOrg||!employeesState.hasMore||!employeesState.nextCursor)return;
+    employeesState.stack.push(employeesState.currentCursor);
+    await loadEmployees(currentOrg,organizationRequest,{search:employeesState.search||null,cursor:employeesState.nextCursor});
   };
   if(el('employees-prev'))el('employees-prev').onclick=async()=>{
     if(!currentOrg||!employeesState.stack.length)return;
-    const prev=employeesState.stack.pop();
-    employeesState.cursor=prev;
-    await loadEmployees(currentOrg,organizationRequest,{search:employeesState.search||null,cursor:prev===''?null:prev});
+    const target=employeesState.stack.pop();
+    await loadEmployees(currentOrg,organizationRequest,{search:employeesState.search||null,cursor:target});
   };
   if(el('employee-alias-form'))el('employee-alias-form').onsubmit=async e=>{
     e.preventDefault();
@@ -102,7 +104,7 @@ export const scriptMemberships: string = `  function clearMemberships(){
       if(request!==organizationRequest||epoch!==viewEpoch||orgId!==currentOrg)return;
       el('employee-alias-result').textContent='Mahlas kaydedildi.';
       el('employee-alias-form').hidden=true;
-      await loadEmployees(orgId,request,{search:employeesState.search||null});
+      await loadEmployees(orgId,request,{search:employeesState.search||null,cursor:employeesState.currentCursor});
     }catch(err){
       if(request!==organizationRequest||epoch!==viewEpoch||orgId!==currentOrg)return;
       el('employee-alias-result').textContent='Mahlas kaydedilemedi: '+err.message;
@@ -120,7 +122,7 @@ export const scriptMemberships: string = `  function clearMemberships(){
       if(request!==organizationRequest||epoch!==viewEpoch||orgId!==currentOrg)return;
       el('employee-alias-result').textContent='Mahlas kaldırıldı.';
       el('employee-alias-form').hidden=true;
-      await loadEmployees(orgId,request,{search:employeesState.search||null});
+      await loadEmployees(orgId,request,{search:employeesState.search||null,cursor:employeesState.currentCursor});
     }catch(err){
       if(request!==organizationRequest||epoch!==viewEpoch||orgId!==currentOrg)return;
       el('employee-alias-result').textContent='Mahlas kaldırılamadı: '+err.message;
@@ -136,7 +138,7 @@ export const scriptMemberships: string = `  function clearMemberships(){
       if(!Array.isArray(data.memberships))throw new Error('Invalid membership response');
       currentMemberships=data.memberships.map(m=>({id:m.id,person_id:m.person_id,role:m.role,status:m.status,protected_owner:m.protected_owner===true?true:m.protected_owner===false?false:null}));
       const canManageOwners=data.memberships.some(m=>m.person_id===currentPersonId&&m.role==='owner'&&m.protected_owner===true&&m.status==='active');
-      if(canManageOwners){employeesState={cursor:null,search:'',hasMore:false,stack:[]};}
+      if(canManageOwners){employeesState={currentCursor:null,nextCursor:null,search:'',hasMore:false,stack:[]};}
       for(const m of data.memberships){const p=document.createElement('p');
         // #778 Slice 5: human-readable label (name/alias/contact) instead of raw Person ID.
         const parts=[];
