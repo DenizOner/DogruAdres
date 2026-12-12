@@ -557,10 +557,10 @@ jobs:
         env:
           TEST_TYPE: unit
         run: bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-all --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
-      - name: Measured-observation fence regressions (#686/#687/#614/#764 locks, #780 KM-14)
+      - name: Measured-observation fence regressions (#686/#687/#614/#764 locks, #780 KM-14, #761 P-14/P-15 + GAP-03 guards)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: .
-        run: node --test quality/e2e/foundation-687-686-measured-observation.unit.test.mjs quality/e2e/foundation-614-ambiguous-mfa.unit.test.mjs quality/e2e/foundation-764-gap-packet.unit.test.mjs
+        run: node --test quality/e2e/foundation-687-686-measured-observation.unit.test.mjs quality/e2e/foundation-614-ambiguous-mfa.unit.test.mjs quality/e2e/foundation-764-gap-packet.unit.test.mjs quality/e2e/foundation-p14-p15-proof.unit.test.mjs quality/e2e/foundation-p14-backup-guards.unit.test.mjs
       - name: Buyer OrderGroup source isolation regression (#377)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: .
@@ -890,20 +890,24 @@ jobs:
           PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
         run: bun integration-tests/postgres/emre-370-mfa-12-state-native.accept.ts
-      # #761 P-14/P-15: executed operational proofs on the same disposable
-      # PG16 service (ready-PR path). Backup/restore cycle + SMTP real send
-      # against a loopback capture server; synthetic data only.
-      - name: PG backup/restore proof (#761 P-14)
+      # #761 P-14/P-15 + GAP-03/GAP-04: executed operational proofs on the
+      # same disposable PG16 service (ready-PR path). Synthetic-probe
+      # backup/restore smoke (3-row table, NOT a full Foundation restore)
+      # + SMTP loopback-capture send proof (NOT external delivery);
+      # synthetic data only. The backup script is fail-closed: it requires
+      # the sentinel below plus the exact disposable service contract.
+      - name: PG backup/restore smoke proof (#761 P-14/GAP-03)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
         working-directory: packages/api
         env:
+          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
         run: |
           if ! command -v pg_dump >/dev/null; then
             sudo apt-get update -qq && sudo apt-get install -y postgresql-client-16
           fi
           node scripts/foundation-pg-backup-restore-proof.mjs
-      - name: SMTP real-send proof — loopback capture (#761 P-15)
+      - name: SMTP send proof — loopback capture only (#761 P-15/GAP-04, external delivery NOT TESTED)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
         working-directory: packages/api
         run: bun scripts/foundation-smtp-send-proof.mjs
