@@ -61,10 +61,10 @@ describe("customer password-reset notification boundary", () => {
     expect(JSON.stringify(logger.info.mock.calls)).not.toMatch(/recipient|synthetic\.encoded/)
   })
 
-  it("ignores staff actors, missing tokens and missing recipients without dispatch", async () => {
+  it("ignores non-person actors, missing tokens and missing recipients without dispatch (KM-11 #780)", async () => {
     for (const data of [
-      { ...resetPayload, actor_type: "user" },
-      { ...resetPayload, actor_type: "member" },
+      { ...resetPayload, actor_type: "api-key" },
+      { ...resetPayload, actor_type: "seller" },
       { ...resetPayload, token: undefined },
       { ...resetPayload, entity_id: undefined },
       { ...resetPayload, actor_type: undefined },
@@ -72,6 +72,15 @@ describe("customer password-reset notification boundary", () => {
       const { args, notifications } = setupReset()
       await passwordResetSubscriber({ ...args, event: { ...args.event, data } })
       expect(notifications.createNotifications).not.toHaveBeenCalled()
+    }
+  })
+
+  it("dispatches canonical recovery for user/member primaries exactly once (KM-11 #780)", async () => {
+    for (const actor_type of ["user", "member"]) {
+      const { args, notifications } = setupReset()
+      await passwordResetSubscriber({ ...args, event: { ...args.event, data: { ...resetPayload, actor_type } } })
+      expect(notifications.createNotifications).toHaveBeenCalledTimes(1)
+      expect(notifications.createNotifications.mock.calls[0][0]).toMatchObject({ to: resetPayload.entity_id, channel: "email" })
     }
   })
 

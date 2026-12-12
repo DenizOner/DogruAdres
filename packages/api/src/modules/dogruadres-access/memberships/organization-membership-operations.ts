@@ -482,6 +482,18 @@ export class OrganizationMembershipOperations {
     const auditManager=sharedContext.transactionManager as {flush():Promise<void>}
     await auditManager.flush()
     await securitySql(sharedContext.transactionManager).execute(`insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,clock_timestamp())`,['security_'+membershipAudit.id,membershipAudit.id])
+    // KM-15 (#780): entering revoked is a terminal authorization event for
+    // the TARGET Person's live sessions too. Bump the person's security
+    // epoch in this transaction so every existing browser session fails
+    // closed on its next current()/organizations() read instead of
+    // lingering as a live personal session that only org-scoped joins
+    // happen to exclude. Same-transaction + same audit trail; the target
+    // re-authenticates with their canonical credentials afterwards.
+    if(entersRevoked){
+      const epochBumped=await membershipDb.execute(`update da_person_security
+        set epoch=epoch+1 where person_id=? returning epoch`,[target.person_id])
+      if(epochBumped.length!==1)throw new IdentityAccessDenied()
+    }
     // #778 Slice 3: notify the affected member (not the actor) in the same tx.
     if(target.person_id!==input.actor_person_id){
       await insertNotificationReceipt(membershipDb, target.person_id, membershipAudit.id)

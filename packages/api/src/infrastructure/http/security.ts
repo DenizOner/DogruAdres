@@ -164,8 +164,13 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       // anonim GET izni verilir. Tüm gerçek operasyonlar tek girişli Kişisel Çalışma Alanı (/personal),
       // Şirket Çalışma Alanı (/organization) ve Platform Operatörü (/platform) üzerinden yürütülür.
       (anonymous && /^\/(?:dashboard|seller)(?:\/.*)?$/.test(path) && req.method==="GET") ||
-      (anonymous && publicAuth.test(path) && ["GET","POST"].includes(req.method)) ||
-      (anonymous && /^\/auth\/customer\/emailpass\/(register|reset-password)$/.test(path) && req.method==="POST") ||
+       (anonymous && publicAuth.test(path) && ["GET","POST"].includes(req.method)) ||
+       // KM-11 (#780): canonical recovery initiation for every native
+       // primary a Person may hold (customer/user/member). The native
+       // Auth workflow binds the reset token to that identity; the
+       // subscriber emails it only to the identity's own address. Reset
+       // grants no membership/actor authority by itself.
+       (anonymous && /^\/auth\/(customer|user|member)\/emailpass\/reset-password$/.test(path) && req.method==="POST") ||
       (anonymous && /^\/auth\/customer\/providers$/.test(path) && req.method==="GET") ||
       // Confirm accepts an anonymous single-use verification code. Request does NOT.
       (anonymous && path==="/auth/verification/confirm" && req.method==="POST") ||
