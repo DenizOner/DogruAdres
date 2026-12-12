@@ -430,7 +430,7 @@ jobs:
           }
           echo "PASS: ESLint rejects deliberately invalid TypeScript syntax"
           # #159: focused native-price DTO and invalid-value regressions, using existing Bun.
-          bun test src/lib/helpers/get-product-price.test.ts
+          bun test src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-price
           test "$type_status" -eq 0 && test "$lint_status" -eq 0 && test "$build_status" -eq 0
           if [ "$GITHUB_HEAD_REF" = "fix/storefront-image-allowlist-175" ]; then
             bun test next.config.image.test.ts
@@ -440,29 +440,43 @@ jobs:
       - name: Storefront security headers and configuration unit tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/storefront
-        run: bun test next.config.headers.test.ts src/lib/auth/safe-workspace-return.test.ts
+        run: bun test next.config.headers.test.ts src/lib/auth/safe-workspace-return.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-security
+      # DogruAdres app suites that existed but were executed by no CI job;
+      # run them under Bun with coverage so app-layer code enters Codecov.
+      - name: Admin DogruAdres unit coverage (first CI execution)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: apps/admin
+        run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
+      - name: Vendor DogruAdres unit coverage (first CI execution)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: apps/vendor
+        run: bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor
+      - name: Storefront full unit coverage (all DogruAdres suites)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: apps/storefront
+        run: bun test next.config.headers.test.ts next.config.image.test.ts 'src/app/[locale]/(auth)/register/__tests__/password-strength.unit.spec.ts' src/app/api/revalidate/__tests__/revalidate-utils.unit.spec.ts src/components/cells/OrderCancel/__tests__/order-cancel.unit.spec.ts src/components/sections/CartReview/__tests__/stripe-payment-utils.unit.spec.ts src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx src/lib/auth/safe-workspace-return.test.ts src/lib/data/__tests__/cache-tags.unit.spec.ts src/lib/data/__tests__/cart-address-utils.unit.spec.ts src/lib/helpers/__tests__/compare-addresses.unit.spec.ts src/lib/helpers/__tests__/hreflang.unit.spec.ts src/lib/helpers/__tests__/payment-session-utils.unit.spec.ts src/lib/helpers/__tests__/tracking-url.unit.spec.ts src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-all
       - name: Native SMTP HTTPS privacy negative regressions
         id: asvs_smtp_http
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: |
           node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs integration-tests/postgres/b22-marker-lines.test.mjs
-          bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs integration-tests/postgres/b22-marker-lines.test.mjs
+          bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs integration-tests/postgres/b22-marker-lines.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-smtp
       - name: Focused security and authorization unit tests
         id: asvs_authz_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
-        run: bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/actor-email.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/scripts/__tests__/task-mfa-bootstrap.unit.spec.ts src/scripts/__tests__/reviewer-execution-grant.unit.spec.ts src/scripts/__tests__/native-fixture-runtime.unit.spec.ts src/scripts/__tests__/r1-readiness.unit.spec.ts src/scripts/__tests__/r1-readback.unit.spec.ts src/scripts/__tests__/r1-activation.unit.spec.ts src/scripts/__tests__/seed-security.unit.spec.ts src/scripts/__tests__/realapp-seed.guard.unit.spec.ts
+        run: bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/actor-email.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/scripts/__tests__/task-mfa-bootstrap.unit.spec.ts src/scripts/__tests__/reviewer-execution-grant.unit.spec.ts src/scripts/__tests__/native-fixture-runtime.unit.spec.ts src/scripts/__tests__/r1-readiness.unit.spec.ts src/scripts/__tests__/r1-readback.unit.spec.ts src/scripts/__tests__/r1-activation.unit.spec.ts src/scripts/__tests__/seed-security.unit.spec.ts src/scripts/__tests__/realapp-seed.guard.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-security
       - name: Production HTTP secret guard regressions
         id: asvs_secrets_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
-        run: bun test src/infrastructure/config/__tests__/production-secrets.unit.test.ts
+        run: bun test src/infrastructure/config/__tests__/production-secrets.unit.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-secrets
       - name: Inactive session policy and DTO unit contracts
         id: asvs_session_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
-        run: bun test src/modules/dogruadres-access/__tests__/session-policy.unit.spec.ts src/infrastructure/http/__tests__/session-policy-contract.unit.spec.ts
+        run: bun test src/modules/dogruadres-access/__tests__/session-policy.unit.spec.ts src/infrastructure/http/__tests__/session-policy-contract.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-session
       - name: API TypeScript check
         # Runtime/PostgreSQL/browser evidence is collected separately; this is unit-only.
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -522,40 +536,8 @@ jobs:
         env:
           TEST_TYPE: unit
         run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-rehber/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-rehber/__tests__/service.unit.spec.ts src/modules/dogruadres-rehber/__tests__/validation.unit.spec.ts src/api/organization/__tests__/organization-contacts-access.unit.spec.ts src/modules/dogruadres-catalog-merge/__tests__/service.unit.spec.ts src/api/platform/__tests__/platform-catalog-merges.unit.spec.ts src/modules/dogruadres-inventory/__tests__/service.unit.spec.ts src/api/organization/__tests__/organization-inventory-access.unit.spec.ts src/modules/dogruadres-access/__tests__/platform-launcher.unit.spec.ts src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/api/organization/__tests__/organization-membership-access-control.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts src/modules/dogruadres-access/__tests__/permission-policy-km.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-4 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
-      # Coverage: the four Jest unit suites above each write an lcov report to
-      # packages/api/coverage/unit-<n>/ (see their --coverage flags). Upload the
-      # reports that were actually produced; Codecov merges them per commit.
-      # fail_ci_if_error stays true so a missing/invalid CODECOV_TOKEN or a
-      # rejected upload is visible in this job's log instead of a silent pass.
-      - name: Collect unit coverage reports for Codecov
-        id: coverage_reports
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          files=""
-          count=0
-          for dir in unit-1 unit-2 unit-3 unit-4; do
-            report="packages/api/coverage/$dir/lcov.info"
-            if [ -s "$report" ]; then
-              if [ -n "$files" ]; then files="$files,$report"; else files="$report"; fi
-              count=$((count + 1))
-            else
-              echo "WARN: missing coverage report $report"
-            fi
-          done
-          echo "files=$files" >> "$GITHUB_OUTPUT"
-          echo "count=$count" >> "$GITHUB_OUTPUT"
-          echo "Codecov candidate reports: $count"
-      - name: Upload coverage reports to Codecov
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' }}
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
-        with:
-          token: ${{ secrets.CODECOV_TOKEN }}
-          files: ${{ steps.coverage_reports.outputs.files }}
-          flags: unit
-          name: packages-api-unit
-          fail_ci_if_error: true
+      # Coverage collect/upload lives after ALL coverage-producing steps
+      # (see "Collect DogruAdres coverage reports for Codecov" below).
       - name: Closed public front door unit contract
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
@@ -566,6 +548,15 @@ jobs:
         env:
           TEST_TYPE: unit
         run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/permission-policy-km.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts
+      # Full-glob run (TEST_TYPE=unit testMatch) executes every DogruAdres api
+      # unit suite, including suites the curated lists above do not name, so
+      # coverage numerator spans the whole packages/api/src denominator.
+      - name: Full API unit coverage - all DogruAdres suites
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: packages/api
+        env:
+          TEST_TYPE: unit
+        run: bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-all --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
       - name: Measured-observation fence regressions (#686/#687/#614/#764 locks, #780 KM-14)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: .
@@ -582,8 +573,60 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: |
-          bun test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts
+          bun test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-helpers
           node --test ../../quality/ci/acceptance-gate.test.mjs
+      # DogruAdres coverage: Jest reports (api, full src denominator) plus Bun
+      # reports (api + admin/vendor/storefront executed files) are normalized
+      # to repo-root-relative SF paths and uploaded in one Codecov call.
+      # Node --test (.mjs) suites have no lcov reporter in Node 24 (raw V8
+      # coverage only) and are intentionally not uploaded here; zero-coverage
+      # frontend integration/browser suites likewise stay out of this upload.
+      # fail_ci_if_error stays true so a missing/invalid CODECOV_TOKEN or a
+      # rejected upload is visible in this job's log instead of a silent pass.
+      - name: Collect DogruAdres coverage reports for Codecov
+        id: coverage_reports
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=""
+          count=0
+          add_report() {
+            report="$1"; shift
+            if [ ! -s "$report" ]; then
+              echo "WARN: missing coverage report $report"
+              return 0
+            fi
+            for expr in "$@"; do sed -i -e "$expr" "$report"; done
+            if [ -n "$files" ]; then files="$files,$report"; else files="$report"; fi
+            count=$((count + 1))
+          }
+          API_ABS='s|^SF:.*/packages/api/|SF:packages/api/|'
+          API_SRC='s|^SF:src/|SF:packages/api/src/|'
+          API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
+          for dir in unit-1 unit-2 unit-3 unit-4 unit-all; do
+            add_report "packages/api/coverage/$dir/lcov.info" "$API_ABS" "$API_SRC"
+          done
+          for name in bun-api-smtp bun-api-security bun-api-secrets bun-api-session bun-api-helpers; do
+            add_report "coverage/$name/lcov.info" "$API_ABS" "$API_SRC" "$API_INTEG"
+          done
+          for name in bun-storefront-price bun-storefront-security bun-storefront-all; do
+            add_report "coverage/$name/lcov.info" 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
+          done
+          add_report "coverage/bun-admin/lcov.info" 's|^SF:.*/apps/admin/|SF:apps/admin/|' 's|^SF:src/|SF:apps/admin/src/|'
+          add_report "coverage/bun-vendor/lcov.info" 's|^SF:.*/apps/vendor/|SF:apps/vendor/|' 's|^SF:src/|SF:apps/vendor/src/|'
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          echo "DogruAdres coverage candidate reports: $count"
+      - name: Upload coverage reports to Codecov
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' }}
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ steps.coverage_reports.outputs.files }}
+          flags: dogruadres
+          name: dogruadres-full
+          fail_ci_if_error: true
 
       # Reuse executed suites. The summary identifies evidence candidates, NOT full ASVS compliance.
       # An unsuccessful/skipped step remains visible; this step never overrides a failed job.

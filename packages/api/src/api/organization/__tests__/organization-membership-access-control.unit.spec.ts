@@ -24,14 +24,15 @@ describe("organization memberships route — HTTP contract (moved from /personal
     ;(csrf as jest.Mock).mockResolvedValue(true)
     ;(sessionToken as jest.Mock).mockReturnValue(token)
 
+    // GET now uses KM directory paging: personalMembershipsPage returns a
+    // page object and the route re-projects each membership row.
     mockService = {
-      // #780 KM-06: default GET delegates to the paged directory service.
       personalMembershipsPage: jest.fn().mockResolvedValue({
         memberships: [
           { id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true },
           { id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false },
         ],
-        total: 2, limit: 50, offset: 0,
+        total: 2, limit: 50, offset: 0, has_more: false,
       }),
       personalMemberships: jest.fn(),
       personalEmployeeList: jest.fn(),
@@ -60,11 +61,17 @@ describe("organization memberships route — HTTP contract (moved from /personal
       req.query = { organization: orgId }
       await GET(req, res)
       expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
-      expect(mockService.personalMembershipsPage).toHaveBeenCalledWith(token, orgId, expect.objectContaining({ limit: 50, offset: 0, status: "active" }))
-      const body = (res.json as jest.Mock).mock.calls[0][0]
-      expect(body.memberships).toHaveLength(2)
-      expect(body.memberships[0]).toMatchObject({ id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true })
-      expect(body.memberships[1]).toMatchObject({ id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false })
+      expect(mockService.personalMembershipsPage).toHaveBeenCalledWith(token, orgId, {
+        limit: 50, offset: 0, q: undefined, status: "active", role: undefined,
+      })
+      const projected = { display_name: null, mobile_phone: null, invitation_email: null, current_verified_email: null, contact_display_name: null, contact_business_email: null, contact_business_phone: null, contact_status: null }
+      expect(res.json).toHaveBeenCalledWith({
+        memberships: [
+          { id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true, ...projected },
+          { id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false, ...projected },
+        ],
+        total: 2, limit: 50, offset: 0, has_more: false,
+      })
     })
 
     it("strips implicit ORM relations and private fields from serialized output", async () => {
@@ -73,21 +80,25 @@ describe("organization memberships route — HTTP contract (moved from /personal
         memberships: [{
           id: memberId, person_id: "p", role: "member", status: "active", protected_owner: false,
           person: { id: "p", email: "private@example.invalid" }, secret: "must-not-serialize",
-        }], total: 1, limit: 50, offset: 0,
+        }],
+        total: 1, limit: 50, offset: 0, has_more: false,
       })
       await GET(req, res)
-      const body = (res.json as jest.Mock).mock.calls[0][0]
-      expect(body.memberships).toHaveLength(1)
-      expect(body.memberships[0]).toMatchObject({ id: memberId, person_id: "p", role: "member", status: "active", protected_owner: false })
-      expect(body.memberships[0].person).toBeUndefined()
-      expect(body.memberships[0].secret).toBeUndefined()
+      expect(res.json).toHaveBeenCalledWith({
+        memberships: [{
+          id: memberId, person_id: "p", role: "member", status: "active", protected_owner: false,
+          display_name: null, mobile_phone: null, invitation_email: null, current_verified_email: null,
+          contact_display_name: null, contact_business_email: null, contact_business_phone: null, contact_status: null,
+        }],
+        total: 1, limit: 50, offset: 0, has_more: false,
+      })
     })
 
     it("returns 400 for malformed organization ID prefix", async () => {
       req.query = { organization: "not_daorg_prefix" }
       await GET(req, res)
       expect(res.status).toHaveBeenCalledWith(400)
-      expect(mockService.personalMemberships).not.toHaveBeenCalled()
+      expect(mockService.personalMembershipsPage).not.toHaveBeenCalled()
     })
 
     it("returns 400 when extra query parameters are supplied", async () => {
