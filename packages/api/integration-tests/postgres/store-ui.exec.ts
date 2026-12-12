@@ -41,7 +41,8 @@ import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingN
 import type {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard.mjs" with { "resolution-mode": "import" }
 import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
-import {otp,until,nextSafeTotpWindow} from "./b19-browser"
+import {otp,until} from "./b19-browser"
+import {nextSafeTotpWindow} from "../helpers/timing"
 import {projectFoundationAuditEvent} from "../../src/modules/dogruadres-audit-index/envelope"
 import {platformApprovedSellerIds} from "../../src/modules/dogruadres-access/commerce/stores/ownership/legal-store-ownership"
 import {IdentityAccessDenied} from "../../src/modules/dogruadres-access/sessions/identity-session"
@@ -2695,7 +2696,7 @@ export default async function({container}:any){
       let seed=await reviewer.eval("(document.getElementById('challenge-seed')?.value||document.getElementById('mfa-seed')?.value||'')")
       if(String(seed).startsWith('otpauth:'))seed=new URL(String(seed)).searchParams.get('secret')
       const win=await nextSafeTotpWindow(-1,{minRemainingMs:5000,timeoutMs:35000,desc:'B22 relogin TOTP window'})
-      await reviewer.input("#challenge input[name=code]",otp(String(seed),BigInt(win.counter)))
+      await reviewer.input("#challenge input[name=code]",otp(String(seed)))
       await reviewer.click("#challenge button")
       await reviewer.wait("!document.getElementById('workspace').hidden")
     }
