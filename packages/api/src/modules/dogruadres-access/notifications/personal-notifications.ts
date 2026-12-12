@@ -25,6 +25,9 @@ export class PersonalNotifications {
       select n.id,n.created_at,n.read_at,a.action,a.new_values->>'mode' as permission_mode,
         case when a.action='organization.store_draft_permission_revoked'
           and a.new_values->>'source'='membership_exit'
+          then null
+          when a.action='organization.membership_permissions_retired'
+          or (a.action='organization.membership_changed' and a.new_values->>'status'='revoked')
           then null else o.name end as organization_name
       from da_notification_receipt n
       join da_audit_event a on a.id=n.audit_event_id
@@ -47,6 +50,7 @@ export class PersonalNotifications {
                           'organization.membership_role_changed',
                           'organization.membership_revoked',
                           'organization.membership_changed',
+                          'organization.membership_permissions_retired',
                           'organization.buyer_permission_granted',
                           'organization.buyer_permission_revoked',
                           'organization.store_product_permission_granted',
@@ -139,15 +143,26 @@ export class PersonalNotifications {
           and exists(select 1 from da_audit_outbox x
             where x.source_audit_event_id=a.id))
         or
+        -- #778 GAP F3: exit notices are personal in EVERY workspace (no org
+        -- guard, masked name above): after revocation the org workspace is
+        -- inaccessible (active-only filter) and the personal workspace has
+        -- no selected org, so an org guard would hide them forever.
+        ((a.action='organization.membership_permissions_retired')
+          or (a.action='organization.membership_changed' and a.new_values->>'status'='revoked'))
+          and a.resource='membership'
+          and a.target_id in (select id from da_organization_membership
+            where person_id=n.person_id and organization_id=a.organization_id)
+          and exists(select 1 from da_audit_outbox x
+            where x.source_audit_event_id=a.id)
+        or
         (a.action='organization.membership_changed'
           and a.resource='membership'
           and a.target_id in (select id from da_organization_membership
             where person_id=n.person_id and organization_id=a.organization_id)
           and (?<>'' and a.organization_id=?))
         or
-        -- #778 Slice 4: membership_joined welcome + permission retirement.
-        (a.action in ('organization.membership_joined',
-                      'organization.membership_permissions_retired')
+        -- #778 Slice 4: membership_joined welcome (org-scoped while active).
+        (a.action='organization.membership_joined'
           and a.resource='membership'
           and a.target_id in (select id from da_organization_membership
             where person_id=n.person_id and organization_id=a.organization_id)
@@ -346,8 +361,9 @@ export class PersonalNotifications {
                             'organization.membership_joined',
                             'organization.membership_role_changed',
                             'organization.membership_revoked',
-                            'organization.membership_changed',
-                            'organization.buyer_permission_granted',
+                             'organization.membership_changed',
+                             'organization.membership_permissions_retired',
+                             'organization.buyer_permission_granted',
                             'organization.buyer_permission_revoked',
                             'organization.store_product_permission_granted',
                             'organization.store_product_permission_revoked',
@@ -434,15 +450,23 @@ export class PersonalNotifications {
             and exists(select 1 from da_audit_outbox x
               where x.source_audit_event_id=a.id))
           or
+          -- #778 GAP F3 mirror of list(): exit notices personal everywhere.
+          ((a.action='organization.membership_permissions_retired')
+            or (a.action='organization.membership_changed' and a.new_values->>'status'='revoked'))
+            and a.resource='membership'
+            and a.target_id in (select id from da_organization_membership
+              where person_id=n.person_id and organization_id=a.organization_id)
+            and exists(select 1 from da_audit_outbox x
+              where x.source_audit_event_id=a.id)
+          or
           (a.action='organization.membership_changed'
             and a.resource='membership'
             and a.target_id in (select id from da_organization_membership
               where person_id=n.person_id and organization_id=a.organization_id)
             and (?<>'' and a.organization_id=?))
           or
-          -- #778 Slice 4 mirror of list(): membership_joined + retired.
-          (a.action in ('organization.membership_joined',
-                        'organization.membership_permissions_retired')
+          -- #778 Slice 4 mirror of list(): membership_joined welcome.
+          (a.action='organization.membership_joined'
             and a.resource='membership'
             and a.target_id in (select id from da_organization_membership
               where person_id=n.person_id and organization_id=a.organization_id)
