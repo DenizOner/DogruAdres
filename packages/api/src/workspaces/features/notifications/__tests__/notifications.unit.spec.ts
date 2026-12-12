@@ -88,7 +88,7 @@ describe("notification bell workspace isolation (SQL contract; real PG/browser N
       expect((sql.match(/\?/g) || []).length).toBe(params.length)
       // No Organization = the personal bell. Company groups must be absent
       // instead of merging every company where the Person is also an Owner.
-      expect(companyGuards(sql)).toBe(3)
+      expect(companyGuards(sql)).toBe(6)
       expect(sql).not.toMatch(/^\s*\/\//m)
       // A direct Person-recipient Staff security alert requires a live
       // platform grant, not the selected company's membership.
@@ -98,7 +98,8 @@ describe("notification bell workspace isolation (SQL contract; real PG/browser N
       expect(sql).toContain("select (select count(*) from authorized where read_at is null)")
       expect(sql).toContain("from authorized")
       expect(params).toEqual([
-        person, selected ?? "", selected ?? "", selected ?? "", selected ?? "",
+        person, selected ?? "", selected ?? "", selected ?? "", selected ?? "", selected ?? "",
+        selected ?? "", selected ?? "", selected ?? "", selected ?? "", selected ?? "",
         person, selected ?? "", selected ?? "", person, 0,
       ])
       // Revocation after membership exit is a personal notice in ALL
@@ -121,12 +122,14 @@ describe("notification bell workspace isolation (SQL contract; real PG/browser N
       expect(execute).toHaveBeenCalledTimes(1)
       const [sql, params] = execute.mock.calls[0] as [string, unknown[]]
       expect((sql.match(/\?/g) || []).length).toBe(params.length)
-      expect(companyGuards(sql)).toBe(2)
+      expect(companyGuards(sql)).toBe(5)
       expect(sql).not.toContain("(?='' or")
       expect(sql).toMatch(/source'='membership_exit'\s+and a\.previous_values->>'person_id'/)
       expect(params).toEqual([
         "danot_synthetic_read", person,
         selected ?? "", selected ?? "", selected ?? "", selected ?? "",
+        selected ?? "", selected ?? "", selected ?? "", selected ?? "",
+        selected ?? "", selected ?? "",
       ])
     },
   )

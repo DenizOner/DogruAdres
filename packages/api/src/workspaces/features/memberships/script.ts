@@ -3,7 +3,133 @@ export const scriptMemberships: string = `  function clearMemberships(){
     currentMemberships=[];
     el('memberships').replaceChildren();el('memberships').ariaBusy='false';el('memberships-status').textContent='';
     el('memberships-refresh').hidden=true;el('memberships-refresh').disabled=true;
+    if(el('employees')){el('employees').replaceChildren();el('employees').ariaBusy='false';}
+    if(el('employees-status'))el('employees-status').textContent='';
+    if(el('employee-alias-form'))el('employee-alias-form').hidden=true;
+    if(el('employees-panel'))el('employees-panel').hidden=true;
+    employeesState={currentCursor:null,nextCursor:null,search:'',hasMore:false,stack:[]};
   }
+  // currentCursor = cursor used to fetch the visible page (null = first page);
+  // stack holds the fetch cursors of previously visited pages for prev-nav.
+  let employeesState={currentCursor:null,nextCursor:null,search:'',hasMore:false,stack:[]};
+  let aliasBusy=false,aliasTarget=null;
+  function employeeLabel(e){
+    const name=e.display_name||e.contact_display_name||'İsimsiz çalışan';
+    const parts=[name];
+    if(e.company_alias)parts.push('Mahlas: '+e.company_alias);
+    const contact=e.current_email||e.invitation_email||e.contact_business_email||(e.mobile_phone?'Telefon kayıtlı':'');
+    if(contact)parts.push(contact);
+    parts.push(e.role==='owner'?'Owner':e.role==='admin'?'Eski Admin':'Üye');
+    if(e.status!=='active')parts.push(e.status==='revoked'?'Ayrıldı':'');
+    return parts.filter(Boolean).join(' — ');
+  }
+  async function loadEmployees(org,request,opts){
+    if(request!==organizationRequest||currentOrg!==org)return;
+    const panel=el('employees-panel');if(!panel)return;
+    panel.hidden=false;
+    el('employees').replaceChildren();el('employees').ariaBusy='true';
+    el('employees-status').textContent='Çalışanlar yükleniyor…';
+    el('employees-prev').disabled=true;el('employees-next').disabled=true;
+    try{
+      const query='/organization/memberships?organization='+encodeURIComponent(org)+'&mode=employees&limit=30&emails=current'
+        +((opts&&opts.search)?'&search='+encodeURIComponent(opts.search):'')
+        +((opts&&opts.cursor)?'&cursor='+encodeURIComponent(opts.cursor):'');
+      const data=await api(query);
+      if(request!==organizationRequest||currentOrg!==org)return;
+      if(!Array.isArray(data.employees))throw new Error('Invalid employees response');
+      employeesState.hasMore=!!data.has_more;
+      employeesState.currentCursor=(opts&&opts.cursor)||null;
+      employeesState.nextCursor=data.next_cursor||null;
+      for(const e of data.employees){
+        const row=document.createElement('div');
+        row.style.cssText='display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;padding:.5rem 0;border-bottom:1px solid var(--da-line-light)';
+        const label=document.createElement('span');label.textContent=employeeLabel(e);label.style.flex='1 1 14rem';
+        row.append(label);
+        const aliasBtn=document.createElement('button');aliasBtn.type='button';aliasBtn.textContent=e.company_alias?'Mahlası düzenle':'Mahlas ekle';
+        aliasBtn.onclick=()=>{
+          if(request!==organizationRequest||currentOrg!==org)return;
+          aliasTarget=e.membership_id;
+          el('employee-alias-label').firstChild.textContent='Mahlas ('+employeeLabel(e)+')';
+          el('employee-alias-input').value=e.company_alias||'';
+          el('employee-alias-form').hidden=false;
+          el('employee-alias-result').textContent='';
+          el('employee-alias-input').focus();
+        };
+        row.append(aliasBtn);
+        el('employees').append(row);
+      }
+      el('employees-status').textContent=data.employees.length?'Çalışan listesi güncellendi.':'Gösterilecek çalışan bulunmuyor.';
+      el('employees-prev').disabled=!(employeesState.stack&&employeesState.stack.length);
+      el('employees-next').disabled=!data.has_more;
+    }catch(err){
+      if(request!==organizationRequest||currentOrg!==org)return;
+      el('employees').replaceChildren();
+      el('employees-status').textContent=[401,403,404].includes(err.httpStatus)?'Çalışan listesini görüntüleme izniniz yok.':'Çalışan listesi yüklenemedi. Yeniden deneyin.';
+    }finally{
+      if(request===organizationRequest&&currentOrg===org){el('employees').ariaBusy='false';}
+    }
+  }
+  if(el('employees-search-form'))el('employees-search-form').onsubmit=async e=>{
+    e.preventDefault();
+    if(!currentOrg)return;
+    employeesState={currentCursor:null,nextCursor:null,search:el('employees-search').value.trim(),hasMore:false,stack:[]};
+    await loadEmployees(currentOrg,organizationRequest,{search:employeesState.search||null});
+  };
+  if(el('employees-search-clear'))el('employees-search-clear').onclick=async()=>{
+    if(!currentOrg)return;
+    el('employees-search').value='';
+    employeesState={currentCursor:null,nextCursor:null,search:'',hasMore:false,stack:[]};
+    await loadEmployees(currentOrg,organizationRequest,{});
+  };
+  if(el('employees-next'))el('employees-next').onclick=async()=>{
+    if(!currentOrg||!employeesState.hasMore||!employeesState.nextCursor)return;
+    employeesState.stack.push(employeesState.currentCursor);
+    await loadEmployees(currentOrg,organizationRequest,{search:employeesState.search||null,cursor:employeesState.nextCursor});
+  };
+  if(el('employees-prev'))el('employees-prev').onclick=async()=>{
+    if(!currentOrg||!employeesState.stack.length)return;
+    const target=employeesState.stack.pop();
+    await loadEmployees(currentOrg,organizationRequest,{search:employeesState.search||null,cursor:target});
+  };
+  if(el('employee-alias-form'))el('employee-alias-form').onsubmit=async e=>{
+    e.preventDefault();
+    if(!currentOrg||!aliasTarget||aliasBusy)return;
+    aliasBusy=true;
+    const orgId=currentOrg,request=organizationRequest,epoch=viewEpoch,targetId=aliasTarget;
+    const value=el('employee-alias-input').value.trim();
+    const submitBtn=e.target.querySelector('button[type=submit]');if(submitBtn)submitBtn.disabled=true;
+    el('employee-alias-result').textContent='Mahlas kaydediliyor…';
+    try{
+      await api('/organization/memberships',{method:'POST',body:JSON.stringify({action:'alias',organization_id:orgId,membership_id:targetId,company_alias:value||null})});
+      if(request!==organizationRequest||epoch!==viewEpoch||orgId!==currentOrg)return;
+      el('employee-alias-result').textContent='Mahlas kaydedildi.';
+      el('employee-alias-form').hidden=true;
+      await loadEmployees(orgId,request,{search:employeesState.search||null,cursor:employeesState.currentCursor});
+    }catch(err){
+      if(request!==organizationRequest||epoch!==viewEpoch||orgId!==currentOrg)return;
+      el('employee-alias-result').textContent='Mahlas kaydedilemedi: '+err.message;
+    }finally{
+      aliasBusy=false;const b2=el('employee-alias-form')?.querySelector('button[type=submit]');if(b2)b2.disabled=false;
+    }
+  };
+  if(el('employee-alias-clear'))el('employee-alias-clear').onclick=async()=>{
+    if(!currentOrg||!aliasTarget||aliasBusy)return;
+    aliasBusy=true;
+    const orgId=currentOrg,request=organizationRequest,epoch=viewEpoch,targetId=aliasTarget;
+    el('employee-alias-result').textContent='Mahlas kaldırılıyor…';
+    try{
+      await api('/organization/memberships',{method:'POST',body:JSON.stringify({action:'alias',organization_id:orgId,membership_id:targetId,company_alias:null})});
+      if(request!==organizationRequest||epoch!==viewEpoch||orgId!==currentOrg)return;
+      el('employee-alias-result').textContent='Mahlas kaldırıldı.';
+      el('employee-alias-form').hidden=true;
+      await loadEmployees(orgId,request,{search:employeesState.search||null,cursor:employeesState.currentCursor});
+    }catch(err){
+      if(request!==organizationRequest||epoch!==viewEpoch||orgId!==currentOrg)return;
+      el('employee-alias-result').textContent='Mahlas kaldırılamadı: '+err.message;
+    }finally{aliasBusy=false;}
+  };
+  if(el('employee-alias-cancel'))el('employee-alias-cancel').onclick=()=>{el('employee-alias-form').hidden=true;aliasTarget=null;};
+
   function membershipError(e){return [401,403,404].includes(e.httpStatus)?'Üyelik listesini görüntüleme izniniz yok.':'Üyelik listesi yüklenemedi. Yeniden deneyin.'}
   async function memberships(org,request){
     if(request!==organizationRequest||currentOrg!==org)return;el('memberships').replaceChildren();
@@ -12,7 +138,17 @@ export const scriptMemberships: string = `  function clearMemberships(){
       if(!Array.isArray(data.memberships))throw new Error('Invalid membership response');
       currentMemberships=data.memberships.map(m=>({id:m.id,person_id:m.person_id,role:m.role,status:m.status,protected_owner:m.protected_owner===true?true:m.protected_owner===false?false:null}));
       const canManageOwners=data.memberships.some(m=>m.person_id===currentPersonId&&m.role==='owner'&&m.protected_owner===true&&m.status==='active');
-      for(const m of data.memberships){const p=document.createElement('p');p.textContent=m.person_id+' — '+m.role+' — '+m.status;el('memberships').append(p);
+      if(canManageOwners){employeesState={currentCursor:null,nextCursor:null,search:'',hasMore:false,stack:[]};}
+      for(const m of data.memberships){const p=document.createElement('p');
+        // #778 Slice 5: human-readable label (name/alias/contact) instead of raw Person ID.
+        const parts=[];
+        parts.push(m.display_name||m.contact_display_name||'İsimsiz çalışan');
+        if(m.invitation_email)parts.push(m.invitation_email);
+        else if(m.contact_business_email)parts.push(m.contact_business_email);
+        if(m.mobile_phone)parts.push(m.mobile_phone);
+        parts.push(m.role==='owner'?'Owner':m.role==='admin'?'Eski Admin':'Üye');
+        if(m.status!=='active')parts.push(m.status);
+        p.textContent=parts.filter(Boolean).join(' — ');el('memberships').append(p);
         if(m.status==='active'){
           // Old company Admin records remain intact. Only a current,
           // protected Owner may reduce one to an ordinary Member.
@@ -49,6 +185,7 @@ export const scriptMemberships: string = `  function clearMemberships(){
           }}
       }
       el('memberships-status').textContent=data.memberships.length?'Üyelik listesi güncellendi.':'Gösterilecek üyelik bulunmuyor.';
+      if(canManageOwners)await loadEmployees(org,request,{});
     }catch(e){
       if(request!==organizationRequest||currentOrg!==org)return;
       el('memberships').replaceChildren();

@@ -374,6 +374,26 @@ export class PersonalNotificationPreferences {
   }
 }
 
+/**
+ * #778 ready-CI fix: receipt writes must never break the audited mutation
+ * on ledgers where the notification tables are not installed yet (e.g. the
+ * MFA PG16 migration-ledger exercise). Same to_regclass guard discipline as
+ * the optional draft-permission cascade; present tables behave identically.
+ */
+export async function insertNotificationReceipt(
+  db: SecuritySql, personId: string, auditEventId: string,
+) {
+  const present = await db.execute(
+    `select to_regclass('public.da_notification_receipt') is not null as present`)
+  if (present.length !== 1 || typeof present[0].present !== "boolean") {
+    throw new IdentityAccessDenied()
+  }
+  if (!present[0].present) return false
+  await db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id)
+    values (?,?,?)`, [`danot_${randomUUID()}`, personId, auditEventId])
+  return true
+}
+
 export async function queueDigestIfEligible(
   db: SecuritySql,
   input: {
@@ -387,6 +407,12 @@ export async function queueDigestIfEligible(
 ) {
   const meta = CATEGORY_MAP.get(input.category)
   if (!meta || meta.critical) return
+  const prefPresent = await db.execute(
+    `select to_regclass('public.da_person_notification_preference') is not null as present`)
+  if (prefPresent.length !== 1 || typeof prefPresent[0].present !== "boolean") {
+    throw new IdentityAccessDenied()
+  }
+  if (!prefPresent[0].present) return
   const rows = await db.execute(
     `select preferences from da_person_notification_preference where person_id = ?`,
     [input.person_id]

@@ -270,7 +270,7 @@ describe("personal memberships route", () => {
       const state = { status: "", url: "/personal", pending, el }
       const doc = {
         createElement: (tag: string) => {
-          const element: any = { tag, textContent: "", children: [] as any[], disabled: false }
+          const element: any = { tag, textContent: "", children: [] as any[], disabled: false, style: {}, append(...xs: any[]) { this.children.push(...xs) }, focus() {} }
           if (tag === "select") {
             element.value = ""
             element.append = (...opts: any[]) => {
@@ -317,7 +317,22 @@ describe("personal memberships route", () => {
 
     const settle = () => new Promise<void>(resolve => setImmediate(resolve))
 
-    const ordinary = { id: "mem_ordinary", person_id: "p_ordinary", role: "member", status: "active", protected_owner: false }
+    // #778 Slice 5: protected-Owner memberships() also loads the employees
+    // panel; owner-flow tests must drain that pending call (empty page).
+    const makeDrainEmployees = (h: ReturnType<typeof createUiHarness>) => {
+      const seen = new Set<any>()
+      return async () => {
+        for (;;) {
+          const p = h.state.pending.find(x => x.path.includes("mode=employees") && !seen.has(x))
+          if (!p) return
+          seen.add(p)
+          p.resolve({ employees: [], has_more: false, next_cursor: null })
+          await settle()
+        }
+      }
+    }
+
+    const ordinary = { id: "mem_ordinary", person_id: "p_ordinary", role: "member", status: "active", protected_owner: false, display_name: "Olağan Üye" }
     async function selection(h: ReturnType<typeof createUiHarness>, id = orgId, role = "owner") {
       const done = h.select(id)
       h.state.pending.filter(p => p.path === `organizations?id=${id}`).at(-1)!.resolve({ organizations: [{ id, name: "Test Org", role }] })
@@ -333,6 +348,7 @@ describe("personal memberships route", () => {
         { id: "mem_owner", person_id: "p_owner", role: "owner", status: "active", protected_owner: true },
         ordinary,
       ] })
+      await settle(); await makeDrainEmployees(h)()
       await done
       const controls=h.el("memberships").children
       expect(controls.some((x:any)=>x.textContent==="Owner rolünü Admin yap mem_owner")).toBe(false)
@@ -371,7 +387,9 @@ describe("personal memberships route", () => {
       expect(h.el("memberships-refresh").disabled).toBe(true)
       read.resolve({ memberships: [ordinary] }); await done
       expect(h.el("memberships-status").textContent).toBe("Üyelik listesi güncellendi.")
-      expect(h.el("memberships").children.some((x: any) => x.textContent.includes("p_ordinary"))).toBe(true)
+      // #778 Slice 5: human-readable label; raw Person ID must not leak into UI text.
+      expect(h.el("memberships").children.some((x: any) => x.textContent.includes("Olağan Üye"))).toBe(true)
+      expect(h.el("memberships").children.some((x: any) => x.textContent.includes("p_ordinary"))).toBe(false)
       expect(h.el("memberships").ariaBusy).toBe("false")
       const empty = await selection(h)
       expect(h.el("memberships").children).toHaveLength(0)
@@ -474,6 +492,7 @@ describe("personal memberships route", () => {
         {id:"mem_legacy",person_id:"p_legacy",role:"admin",status:"active",protected_owner:false}
       ]
       h.state.pending.find(p=>p.path===`/organization/memberships?organization=${orgId}`)!.resolve({memberships:members})
+      await settle(); await makeDrainEmployees(h)()
       await select
       await settle()
       const elements=h.el("memberships").children
@@ -493,9 +512,44 @@ describe("personal memberships route", () => {
       await settle()
       const memRefresh=h.state.pending.filter(p=>p.path===`/organization/memberships?organization=${orgId}`).at(-1)!
       memRefresh.resolve({memberships:members.map(m=>m.id==="mem_legacy"?{...m,role:"member"}:m)})
+      await settle(); await makeDrainEmployees(h)()
       await change
       expect(h.state.status).toBe("Eski Admin kaydı Üye olarak güncellendi")
       expect(h.el("memberships").children.some((e:any)=>e.textContent?.includes("Eski şirket Admin kaydını Üye yap"))).toBe(false)
+    })
+
+    it("employees pagination: next fetches page 2 and prev returns to page 1 (#778 GAP F2)", async () => {
+      const h = createUiHarness()
+      runInContext("currentPersonId='p_owner'", h.context)
+      const select = h.select(orgId)
+      h.state.pending[0].resolve({ organizations: [{ id: orgId, name: "Test Org", role: "owner" }] })
+      await settle()
+      const ownerRow = { id: "mem_owner", person_id: "p_owner", role: "owner", status: "active", protected_owner: true }
+      h.state.pending.find(p => p.path === `/organization/memberships?organization=${orgId}`)!.resolve({ memberships: [ownerRow] })
+      await settle()
+      const empCall = () => h.state.pending.filter(p => p.path.includes("mode=employees")).at(-1)!
+      const emp1 = { membership_id: "mem_e1", person_id: "p_e1", role: "member", status: "active", protected_owner: false, display_name: "Birinci Çalışan", mobile_phone: null, company_alias: null, invitation_email: null, actor_type: null, actor_id: null }
+      const emp2 = { ...emp1, membership_id: "mem_e2", display_name: "İkinci Çalışan" }
+      // Page 1 loads automatically for the protected Owner.
+      expect(h.state.pending.map(p => p.path).join("\n")).toContain("mode=employees")
+      expect(empCall().path).not.toContain("cursor=")
+      empCall().resolve({ employees: [emp1], has_more: true, next_cursor: "mem_e1" })
+      await settle()
+      expect(h.el("employees").children).toHaveLength(1)
+      // Next: fetches with page-1 last-row cursor.
+      const nextDone = h.el("employees-next").onclick()
+      await settle()
+      expect(empCall().path).toContain("cursor=mem_e1")
+      empCall().resolve({ employees: [emp2], has_more: false, next_cursor: null })
+      await nextDone
+      await settle()
+      // Prev: must refetch page 1 (no cursor), not re-render page 2.
+      const prevDone = h.el("employees-prev").onclick()
+      await settle()
+      expect(empCall().path).not.toContain("cursor=")
+      empCall().resolve({ employees: [emp1], has_more: true, next_cursor: "mem_e1" })
+      await prevDone
+      await select
     })
   })
 })

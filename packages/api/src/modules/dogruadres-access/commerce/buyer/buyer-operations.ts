@@ -17,6 +17,7 @@ import type { FoundationAuditInput } from "../../foundation-types"
 import { DOGRUADRES_AUDIT_MODULE } from "../../foundation-types"
 
 import { BuyerFollowAndCheckoutOperations } from "./buyer-follow-operations"
+import { insertNotificationReceipt, queueDigestIfEligible } from "../../notifications/notification-preferences"
 
 export class BuyerOperations {
   constructor(
@@ -87,6 +88,13 @@ export class BuyerOperations {
         (id,person_id,organization_id,permission,issued_by_person_id,source_audit_event_id)
         values (?,?,?,'buyer.purchase',?,?)`,
         [grantId,personId,input.organization_id,current.person_id,audit.id])
+      // #778 Slice 3: personal notification receipt + digest (same tx).
+      await insertNotificationReceipt(db, personId, audit.id)
+      await queueDigestIfEligible(db, {
+        person_id: personId, organization_id: input.organization_id,
+        category: "organization_membership", event_action: audit.action,
+        audit_event_id: audit.id, summary_key: "buyer_permission",
+      })
       return {status:"active" as const,grant_id:grantId}
     }
     if(active.length===0)return {status:"revoked" as const,grant_id:null}
@@ -104,6 +112,13 @@ export class BuyerOperations {
       set revoked_at=clock_timestamp()
       where id=? and revoked_at is null returning id`,[grantId])
     if(changed.length!==1||!audit.id)throw new IdentityAccessDenied()
+    // #778 Slice 3: personal notification receipt + digest (same tx).
+    await insertNotificationReceipt(db, personId, audit.id)
+    await queueDigestIfEligible(db, {
+      person_id: personId, organization_id: input.organization_id,
+      category: "organization_membership", event_action: audit.action,
+      audit_event_id: audit.id, summary_key: "buyer_permission",
+    })
     return {status:"revoked" as const,grant_id:grantId}
   }
 

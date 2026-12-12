@@ -12,6 +12,30 @@ export const htmlOrgMemberships: string = `  <form id="invite-member" hidden sty
     <div id="pending-invitations"></div>
     <button id="pending-invitations-refresh" type="button" style="margin-top:.5rem">Davetleri yenile</button>
   </section>
+  <section id="employees-panel" hidden style="margin-top:.875rem;padding:1.125rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+    <h3 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Çalışanlar</h3>
+    <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Çalışan adları, şirket mahlasları ve iletişim bilgileri. Mahlas yalnız bu şirket içinde görünür; yetki vermez.</p>
+    <form id="employees-search-form" style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.75rem">
+      <label style="flex:1 1 12rem">Ara<input id="employees-search" name="q" type="search" maxlength="120" placeholder="Ad, mahlas veya e-posta ile ara" autocomplete="off"></label>
+      <button type="submit">Ara</button>
+      <button type="button" id="employees-search-clear">Temizle</button>
+    </form>
+    <div id="employees" aria-busy="false"></div>
+    <p id="employees-status" role="status" aria-live="polite" style="font-size:.875rem;color:var(--da-ink-muted);min-height:1.25rem;margin-top:.5rem"></p>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem">
+      <button type="button" id="employees-prev">Önceki sayfa</button>
+      <button type="button" id="employees-next">Sonraki sayfa</button>
+    </div>
+    <form id="employee-alias-form" hidden style="margin-top:.75rem">
+      <label id="employee-alias-label">Şirket mahlası<input id="employee-alias-input" name="company_alias" maxlength="80" autocomplete="off"></label>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.5rem">
+        <button type="submit">Mahlası kaydet</button>
+        <button type="button" id="employee-alias-clear">Mahlası kaldır</button>
+        <button type="button" id="employee-alias-cancel">Vazgeç</button>
+      </div>
+      <p id="employee-alias-result" role="status" aria-live="polite" style="font-size:.875rem;min-height:1.25rem;margin-top:.5rem"></p>
+    </form>
+  </section>
 `;
 
 export const htmlPlatformMemberships: string = `  <button id="staff" style="margin-top:.5rem">Platform yetkisini kontrol et</button>

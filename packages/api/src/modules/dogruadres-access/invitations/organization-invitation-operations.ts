@@ -10,6 +10,7 @@ import {
 import { mayAcceptInvitation } from "./invitation-policy"
 import { securitySql, isCurrentProtectedOwner } from "../sessions/identity-session"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
+import { insertNotificationReceipt } from "../notifications/notification-preferences"
 import {
   DOGRUADRES_AUDIT_MODULE,
   type ActorReference,
@@ -318,6 +319,29 @@ export class OrganizationInvitationOperations {
       ],
       sharedContext
     )
+    // #778 Slice 4: personal welcome receipt for the joined member (same tx).
+    {
+      const db = securitySql(sharedContext.transactionManager)
+      const [joinedAudit] = await this.persistAuditEventsWithOutbox_(
+        [
+          {
+            actor_id: input.actor.actor_id,
+            actor_type: input.actor.actor_type,
+            actor_person_id: person.id,
+            role_context: invitation.role,
+            organization_id: invitation.organization_id,
+            action: "organization.membership_joined",
+            module: DOGRUADRES_AUDIT_MODULE,
+            resource: "membership",
+            target_id: membership.id,
+            new_values: { status: "active", membership_id: membership.id },
+            occurred_at: new Date(),
+          },
+        ],
+        sharedContext
+      )
+      await insertNotificationReceipt(db, person.id, joinedAudit.id)
+    }
     return { membership, invitation: accepted }
   }
 }

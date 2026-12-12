@@ -237,6 +237,9 @@ describe("PersonalNotificationPreferences domain invariants & isolation", () => 
 
   it("queues digest via queueDigestIfEligible only when user preferred daily_digest", async () => {
     const execute = jest.fn(async (sql: string) => {
+      if (sql.includes("to_regclass('public.da_person_notification_preference')")) {
+        return [{ present: true }]
+      }
       if (sql.includes("select preferences from da_person_notification_preference")) {
         return [
           {
@@ -256,8 +259,8 @@ describe("PersonalNotificationPreferences domain invariants & isolation", () => 
       audit_event_id: "daud_1",
       summary_key: "draft_perm",
     })
-    expect(execute).toHaveBeenCalledTimes(2)
-    expect(execute.mock.calls[1][0]).toContain("insert into da_notification_digest_queue")
+    expect(execute).toHaveBeenCalledTimes(3)
+    expect(execute.mock.calls[2][0]).toContain("insert into da_notification_digest_queue")
   })
 
   it("renderPersonalConsole generates accessible names for all preference controls", async () => {
