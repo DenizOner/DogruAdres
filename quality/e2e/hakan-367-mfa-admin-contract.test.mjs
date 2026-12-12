@@ -150,3 +150,11 @@ test("a failed or uncertain platform save conceals stale policy and its CSRF pro
   assert.match(mutator, /setLocked\(true\)/)
   assert.doesNotMatch(mutator, /retry|setTimeout|setInterval/i)
 })
+
+test("pinned render keys resolve to present tr locale values", () => {
+  const tr = JSON.parse(readFileSync(join(root, "apps/admin/src/i18n/tr.json"), "utf8"))
+  for (const key of ["policyVersion", "runtimeEnforcement"]) {
+    assert.equal(typeof tr.mfa?.[key], "string", `tr.mfa.${key} must exist`)
+    assert.ok(tr.mfa[key].trim().length > 0, `tr.mfa.${key} must be non-empty`)
+  }
+})

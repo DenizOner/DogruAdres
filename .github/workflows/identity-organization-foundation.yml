@@ -462,6 +462,9 @@ jobs:
       - name: Recovered orphan governance/e2e unit contracts (inventory guard)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node --test quality/governance/review-freshness-audit.test.mjs quality/e2e/foundation-614-5-enroll-exit.unit.test.mjs quality/e2e/foundation-614-6-divergence.unit.test.mjs quality/e2e/foundation-int05-generated-crud.unit.test.mjs quality/e2e/foundation-p14-p15-proof.unit.test.mjs quality/e2e/hakan-367-mfa-admin-contract.test.mjs quality/e2e/ismail-368-person-mfa-ui-negative.unit.test.mjs quality/e2e/returns-empty-line-negative.unit.test.mjs
+      - name: Dashboard CSP unit contract (inventory guard direct execution)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node --test packages/api/scripts/dashboard-csp.unit.test.mjs
       - name: Native SMTP HTTPS privacy negative regressions
         id: asvs_smtp_http
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -630,9 +633,9 @@ jobs:
             exit 1
           fi
           for report in $(echo "$files" | tr ',' ' '); do
-            if grep -qE '^SF:(/|src/|integration-tests/|next\.config)' "$report"; then
+            if grep -qE '^SF:(/|(\./)?src/|integration-tests/|next\.config)' "$report"; then
               echo "ERROR: unnormalized SF path remains in $report:"
-              grep -E '^SF:(/|src/|integration-tests/|next\.config)' "$report" | head -n 5
+              grep -E '^SF:(/|(\./)?src/|integration-tests/|next\.config)' "$report" | head -n 5
               exit 1
             fi
           done
