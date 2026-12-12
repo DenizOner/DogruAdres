@@ -817,6 +817,10 @@ jobs:
           # outage must not erase the evidence for this isolated user risk.
           bun integration-tests/postgres/platform-closing-email.pg16.test.ts
           bun integration-tests/postgres/vehicle-lifecycle.pg16.test.ts
+          # KM-22 (#780): permission-group semantics on real PG16 (real
+          # migration DDL + real service SQL; only the session proof seam
+          # is stubbed — see the test header for the exact boundary).
+          bun integration-tests/postgres/permission-groups-km22.pg16.test.ts
       # #761/GAP-FND-687-06: 12-state MFA real acceptance (Chrome/HTTPS/PG16).
       # Task-owned step on the ready-PR path only: the driver requires a real
       # pull_request event, the exact head branch and PR number from the
