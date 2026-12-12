@@ -47,6 +47,9 @@ export async function verifyVehicleAndQuoteE2E(
   await browser.wait("!document.getElementById('company-contacts-panel').hidden")
   await browser.eval(`(() => {
     const f = document.getElementById('company-contact-form');
+    f.elements.card_kind.value = 'person';
+    f.elements.first_name.value = 'Ahmet';
+    f.elements.last_name.value = 'Filo E2E';
     f.elements.display_name.value = 'Ahmet Filo E2E';
     f.elements.contact_type.value = 'customer';
     f.elements.business_email.value = 'ahmet-e2e@example.invalid';
