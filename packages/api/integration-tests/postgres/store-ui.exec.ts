@@ -10718,6 +10718,13 @@ export default async function({container}:any){
         const gap01Revoked=await reviewChrome.eval(
           "(async()=>{const r=await fetch('/platform/organization-applications?action=review_queue');return r.status})()")
         assert.equal(gap01Revoked,403,"Revoked review grant must deny the reviewer queue")
+        // Restore the shared applicant browser to the workspace state the
+        // downstream primary-binding assertions assume (real reload +
+        // server-owned session/links rendering; never DOM shortcuts). This
+        // block drove the drafts editor/submit UI on signupChrome, so the
+        // initial-load bindings render can no longer be assumed.
+        await signupChrome.send("Page.reload",{ignoreCache:true})
+        await signupChrome.wait("document.readyState==='complete' && document.querySelector('#bindings p')?.textContent.includes('Giriş hesabına bağlı müşteri kaydı')")
         process.stdout.write("PASS B22 Chrome/HTTP/PG16: staff UI correction and reject buttons persist audited decisions; anonymous, wrong-task, CSRF-less and revoked-grant attempts denied\n")
         })({signupChrome,reviewChrome,q,onePixelPng,signupPerson,reviewOverflowIds,reviewGrantId,rand})
 
