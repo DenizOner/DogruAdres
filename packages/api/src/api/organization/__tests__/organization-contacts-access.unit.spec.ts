@@ -119,6 +119,13 @@ describe("/organization/contacts routes", () => {
       personalMemberships: jest.fn(async () => [
         { id: "daom_1", person_id: "daprs_other", status: "active" },
       ]),
+      personalAuthorizedRehberDecision: jest.fn(async () => ({
+        person_id: "daprs_owner",
+        organization_id: "daorg_1",
+        actor_type: "user",
+        actor_id: "usr_owner",
+        role: "owner",
+      })),
     })
 
     const res = makeRes()
