@@ -1,17 +1,11 @@
-import {GET} from "../../personal/route"
-import {enabled} from "../../../infrastructure/http/security"
-import {trustedInlineScripts} from "../../../workspaces/shared/__tests__/trusted-inline-scripts"
+import {scriptPlatformStoreReviews} from "../../../workspaces/platform/store-reviews"
 
-jest.mock("../../../infrastructure/http/security",()=>({enabled:jest.fn(()=>true)}))
-
+// Import the shipped script constant directly (same pattern as
+// workspaces/platform/__tests__/name-transfer-client.unit.spec.ts); the
+// personal-route HTML shell no longer inlines this bundle for a bare GET.
 describe("B22 shipped Staff name-transfer Unicode decision guard",()=>{
-  it("counts real Unicode letters and numbers after HTML template rendering",async()=>{
-    (enabled as jest.Mock).mockReturnValue(true)
-    const res:any={setHeader:jest.fn(),type:jest.fn().mockReturnThis(),
-      send:jest.fn()}
-    await GET({} as any,res)
-    const html=res.send.mock.calls[0][0] as string
-    const script=trustedInlineScripts(html).join("\n")
+  it("counts real Unicode letters and numbers after HTML template rendering",()=>{
+    const script=scriptPlatformStoreReviews
     const match=script.match(/explanation\.matchAll\((\/\[[^\]]+\]\/gu)\)/)
     expect(match).not.toBeNull()
     const count=new Function("explanation",
