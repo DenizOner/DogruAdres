@@ -5,7 +5,11 @@
  * the KM tables) and the real production SQL of personalEmployeeList,
  * personalSetMembershipAlias and changeMembership (entersRevoked block),
  * with REAL browser-session rows driving the REAL IdentitySessions
- * current()/organizations()/isCurrentProtectedOwner proof chain.
+ * current()/organizations()/isCurrentProtectedOwner proof chain for the
+ * list/alias paths. The retirement segment calls changeMembership
+ * directly with DB-derived actor authorization (getActiveMembership +
+ * isCurrentProtectedOwner inside the production method); the token ->
+ * personalRevokeMembership wrapper wiring is exercised by B22/B05 suites.
  *
  * Only the MedusaService-generated CRUD seam is doubled (SQL-bound
  * get/update membership rows + the audit creators), exactly like the
@@ -184,6 +188,11 @@ async function main() {
     const identity = (await db.unsafe("select current_database() as name,current_setting('server_version_num') as ver"))[0]
     assert.equal(identity.name, "mfa_ci_ephemeral")
     assert.match(identity.ver, /^16\d{4}$/)
+    // Shared disposable DB with preceding step tests (KM-22 leaves its
+    // schema behind): reset to pristine before the null assertion
+    // (precedent: mfa-migrator-ledger.pg16.test.ts schema reset).
+    await db.unsafe("drop schema if exists public cascade")
+    await db.unsafe("create schema public")
     assert.equal((await db.unsafe("select to_regclass('da_person') as t"))[0].t, null)
 
     const ownerToken = opaqueToken()
