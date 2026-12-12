@@ -1,7 +1,9 @@
 import {
   changedContactFields,
   RehberInputError,
+  validateChannels,
   validateCreateContact,
+  validateRelationships,
   validateUpdateContact,
 } from "../validation"
 
@@ -18,6 +20,11 @@ describe("dogruadres-rehber validation", () => {
     })
     expect(out).toEqual({
       display_name: "Ahmet Yılmaz",
+      card_kind: "unknown",
+      first_name: null,
+      last_name: null,
+      legal_name: null,
+      needs_reconciliation: true,
       contact_type: "supplier",
       person_id: null,
       linked_membership_id: null,
@@ -62,5 +69,72 @@ describe("dogruadres-rehber validation", () => {
     expect(updated.person_id).toBe("daprs_01ABC")
     expect(updated.linked_membership_id).toBe("daomem_01XYZ")
     expect(changedContactFields(existing, updated)).toEqual(["display_name", "status"])
+  })
+
+  it("derives display_name for person and company cards and enforces required names", () => {
+    const person = validateCreateContact({
+      card_kind: "person",
+      first_name: " Mehmet ",
+      last_name: " Demir ",
+    })
+    expect(person.display_name).toBe("Mehmet Demir")
+    expect(person.card_kind).toBe("person")
+    expect(person.needs_reconciliation).toBe(false)
+
+    const company = validateCreateContact({
+      card_kind: "company",
+      legal_name: "  Demir Otomotiv A.Ş. ",
+    })
+    expect(company.display_name).toBe("Demir Otomotiv A.Ş.")
+    expect(company.needs_reconciliation).toBe(false)
+
+    expect(() =>
+      validateCreateContact({ card_kind: "person", first_name: "Mehmet", last_name: "" })
+    ).toThrow(RehberInputError)
+    expect(() => validateCreateContact({ card_kind: "company", legal_name: "  " })).toThrow(
+      RehberInputError
+    )
+  })
+
+  it("validates relationships and representative target requirement", () => {
+    const rels = validateRelationships([
+      { relationship_type: "customer" },
+      {
+        relationship_type: "representative",
+        related_contact_id: "dacnt_01ABC",
+        role_label: "Satış Temsilcisi",
+      },
+    ])
+    expect(rels).toHaveLength(2)
+    expect(rels[1].related_contact_id).toBe("dacnt_01ABC")
+
+    expect(() =>
+      validateRelationships([{ relationship_type: "representative" }])
+    ).toThrow(RehberInputError)
+    expect(() =>
+      validateRelationships([
+        { relationship_type: "customer", starts_at: "2026-01-01", ends_at: "2025-01-01" },
+      ])
+    ).toThrow(RehberInputError)
+  })
+
+  it("validates channels, purposes and single default per kind+purpose", () => {
+    const channels = validateChannels([
+      { channel_kind: "phone", purpose: "general", value: "+90 555 111 22 33", is_default: true },
+      { channel_kind: "address", purpose: "billing", value: "Merkez Mah. No:1" },
+    ])
+    expect(channels).toHaveLength(2)
+    expect(channels[0].is_default).toBe(true)
+
+    expect(() =>
+      validateChannels([
+        { channel_kind: "phone", purpose: "general", value: "111", is_default: true },
+        { channel_kind: "phone", purpose: "general", value: "222", is_default: true },
+      ])
+    ).toThrow(RehberInputError)
+    expect(() =>
+      validateChannels([{ channel_kind: "email", purpose: "general", value: "not-an-email" }])
+    ).toThrow(RehberInputError)
+    expect(() => validateChannels("not-an-array")).toThrow(RehberInputError)
   })
 })
