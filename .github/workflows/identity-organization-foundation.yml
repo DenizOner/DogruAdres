@@ -847,6 +847,23 @@ jobs:
           PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
         run: bun integration-tests/postgres/emre-370-mfa-12-state-native.accept.ts
+      # #761 P-14/P-15: executed operational proofs on the same disposable
+      # PG16 service (ready-PR path). Backup/restore cycle + SMTP real send
+      # against a loopback capture server; synthetic data only.
+      - name: PG backup/restore proof (#761 P-14)
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        working-directory: packages/api
+        env:
+          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
+        run: |
+          if ! command -v pg_dump >/dev/null; then
+            sudo apt-get update -qq && sudo apt-get install -y postgresql-client-16
+          fi
+          node scripts/foundation-pg-backup-restore-proof.mjs
+      - name: SMTP real-send proof — loopback capture (#761 P-15)
+        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        working-directory: packages/api
+        run: bun scripts/foundation-smtp-send-proof.mjs
       - name: Foundation native Medusa module / ORM transaction on disposable PG16
         if: github.event_name != 'workflow_dispatch'
         working-directory: packages/api
