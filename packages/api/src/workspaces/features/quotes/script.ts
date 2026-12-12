@@ -282,6 +282,54 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       }
       meta.append(verLine);
     }
+    // #779 Slice 2: version detail viewer (items/totals per version from
+    // the already-loaded payload; no extra fetch) + send-history toggle
+    // (append-only history via ?sends=1 read surface).
+    const detailBox=document.createElement('div');detailBox.className='da-muted-note';detailBox.hidden=true;
+    const detailToggle=document.createElement('button');detailToggle.type='button';detailToggle.className='da-btn da-btn-sm';
+    detailToggle.textContent='Sürüm Detayı';
+    if(typeof detailToggle.setAttribute==='function')detailToggle.setAttribute('aria-label',q.quote_number+' sürüm detaylarını göster');
+    detailToggle.onclick=()=>{
+      if(!detailBox.hidden){detailBox.hidden=true;detailToggle.textContent='Sürüm Detayı';return;}
+      detailBox.replaceChildren();
+      const vers=Array.isArray(q.versions)?q.versions:[];
+      if(!vers.length){detailBox.textContent='Sürüm kaydı yok.';}
+      for(const v of vers){
+        const head=document.createElement('div');
+        head.textContent='v'+v.version_number+' — '+(QUOTE_STATUS_LABELS[v.status]||v.status)+' — '+formatTryKurus(v.total_kurus)+' — Geçerlilik: '+String(v.valid_until||'').slice(0,10);
+        detailBox.append(head);
+        const items=Array.isArray(v.items_json)?v.items_json:[];
+        for(const it of items){
+          const line=document.createElement('div');
+          line.textContent='• '+(it.part_code?('['+it.part_code+'] '):'')+it.description+' — '+it.quantity+' x '+formatTryKurus(it.unit_price_kurus)+' = '+formatTryKurus(it.line_total_kurus);
+          detailBox.append(line);
+        }
+      }
+      detailBox.hidden=false;detailToggle.textContent='Detayı Gizle';
+    };
+    const sendHistToggle=document.createElement('button');sendHistToggle.type='button';sendHistToggle.className='da-btn da-btn-sm';
+    sendHistToggle.textContent='Gönderim Geçmişi';
+    if(typeof sendHistToggle.setAttribute==='function')sendHistToggle.setAttribute('aria-label',q.quote_number+' gönderim geçmişini göster');
+    sendHistToggle.onclick=async()=>{
+      if(!detailBox.hidden&&detailBox.dataset&&detailBox.dataset.kind==='sends'){detailBox.hidden=true;sendHistToggle.textContent='Gönderim Geçmişi';return;}
+      const org=currentOrg;if(!org)return;
+      detailBox.dataset.kind='sends';
+      detailBox.textContent='Gönderimler yükleniyor…';detailBox.hidden=false;sendHistToggle.textContent='Geçmişi Gizle';
+      try{
+        const data=await api('/organization/quotes?organization='+encodeURIComponent(org)+'&quote_id='+encodeURIComponent(q.id)+'&sends=1');
+        if(org!==currentOrg)return;
+        const sends=(data&&data.quote_sends&&data.quote_sends[q.id])||[];
+        detailBox.replaceChildren();
+        if(!sends.length){detailBox.textContent='Gönderim kaydı yok.';return;}
+        const chLabels={email:'E-posta',phone:'Telefon',whatsapp:'WhatsApp',manual:'Manuel Kayıt'};
+        for(const s of sends){
+          const line=document.createElement('div');
+          line.textContent='v'+s.version_number+' — '+String(s.sent_at||'').slice(0,16).replace('T',' ')+' — '+(s.recipient_name||'—')+' ('+(chLabels[s.recipient_channel]||s.recipient_channel)+') — Gönderen: '+(s.sent_by_display_name||'Yetkili Gönderici');
+          detailBox.append(line);
+        }
+      }catch(err){detailBox.textContent=err.message||'Gönderim geçmişi yüklenemedi.';}
+    };
+    meta.append(detailToggle,sendHistToggle,detailBox);
     const acts=document.createElement('div');acts.className='da-action-row';
     const pdfBtn=document.createElement('a');pdfBtn.className='da-btn da-btn-sm';pdfBtn.textContent='PDF İndir';
     pdfBtn.href='/organization/quotes/export?organization='+encodeURIComponent(currentOrg)+'&quote_id='+encodeURIComponent(q.id)+'&format=pdf';
