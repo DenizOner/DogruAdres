@@ -64,13 +64,46 @@ export const AUTHENTICATE = false
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader('Cache-Control', 'no-store')
   if (!enabled()) return res.status(503).json({ message: 'Unavailable' })
-  const id = org.safeParse(req.query.organization)
-  if (!id.success || Object.keys(req.query).length !== 1) return res.status(400).json({ message: 'Invalid input' })
+  const parsed = z.object({
+    organization: org,
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+    offset: z.coerce.number().int().min(0).max(100000).optional(),
+    q: z.string().trim().min(1).max(120).optional(),
+    status: z.enum(['active', 'revoked']).optional(),
+    role: z.enum(['owner', 'admin', 'member']).optional(),
+  }).strict().safeParse(req.query)
+  if (!parsed.success) return res.status(400).json({ message: 'Invalid input' })
   try {
-    const memberships = await access(req).personalMemberships(sessionToken(req), id.data)
-    // ORM serialization may include implicit relations despite a select list.
-    return res.json({ memberships: memberships.map(({ id, person_id, role, status, protected_owner }) =>
-      ({ id, person_id, role, status, protected_owner })) })
+    const result = await access(req).personalMembershipsPage(sessionToken(req), parsed.data.organization, {
+      limit: parsed.data.limit ?? 50,
+      offset: parsed.data.offset ?? 0,
+      q: parsed.data.q,
+      // F5 (#780): default stays active-only (pre-KM-06 contract);
+      // ?status=revoked is the only way to list revoked rows.
+      status: parsed.data.status ?? "active",
+      role: parsed.data.role,
+    })
+    if (!result) return res.status(403).json({ message: 'Access denied' })
+    // Defense in depth: project ONLY the approved directory fields,
+    // even if the service shape grows later (never ORM relations).
+    return res.json({
+      ...result,
+      memberships: result.memberships.map((m: any) => ({
+        id: m.id,
+        person_id: m.person_id,
+        role: m.role,
+        status: m.status,
+        protected_owner: m.protected_owner === true,
+        display_name: typeof m.display_name === "string" ? m.display_name : null,
+        mobile_phone: typeof m.mobile_phone === "string" ? m.mobile_phone : null,
+        invitation_email: typeof m.invitation_email === "string" ? m.invitation_email : null,
+        current_verified_email: null,
+        contact_display_name: typeof m.contact_display_name === "string" ? m.contact_display_name : null,
+        contact_business_email: typeof m.contact_business_email === "string" ? m.contact_business_email : null,
+        contact_business_phone: typeof m.contact_business_phone === "string" ? m.contact_business_phone : null,
+        contact_status: typeof m.contact_status === "string" ? m.contact_status : null,
+      })),
+    })
   } catch (error) {
     const { status, message } = statusForError(error)
     return res.status(status).json({ message })
