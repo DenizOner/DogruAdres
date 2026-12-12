@@ -9,7 +9,7 @@ import {
   type ContactValues,
 } from "./validation"
 import { projectRehberAudit, REHBER_SOURCE } from "./audit-envelope"
-import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
+import { retryDelaySeconds, type OutboxClaim, type DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
 
 export type VerifiedContactMutation = {
   organizationId: string
@@ -40,6 +40,7 @@ const RehberBaseService = MedusaService({
 }
 
 export default class RehberModuleService extends RehberBaseService {
+  // INT-05 boundary: Medusa generated CRUD is an internal persistence primitive of adapter-guarded custom mutations only; routes must never call generated mutations directly (foundation-int05 lock). Internal calls always force organization scope.
   private async authorizeMutation_(
     operation: ContactOperation,
     organizationId: string,
@@ -434,10 +435,10 @@ export default class RehberModuleService extends RehberBaseService {
     const manager = this.auditDeliveryManager_(context)
     const rows = await manager.execute(
       `UPDATE "da_org_contact_audit_outbox"
-       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + interval '30 seconds', "last_error_code" = ?, "updated_at" = now()
+       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + (? * interval '1 second'), "last_error_code" = ?, "updated_at" = now()
        WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
        RETURNING "id"`,
-      [code, claim.id, claim.leaseToken]
+      [retryDelaySeconds(claim.attempt), code, claim.id, claim.leaseToken]
     )
     return Boolean(rows?.length)
   }

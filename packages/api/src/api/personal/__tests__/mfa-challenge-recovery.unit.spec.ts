@@ -118,7 +118,9 @@ describe("M0 native MFA challenge and single-use recovery method",()=>{
   it("does not mint a cookie if local challenge was already consumed concurrently",async()=>{
     service.completePersonalChallenge.mockRejectedValue(Error("already used"))
     const r=await call({method:"recovery_code",code:"ABCD-EFGH"})
-    expect(r.status).toHaveBeenCalledWith(401)
+    // #761/#614-6: native verify succeeded, Foundation completion failed —
+    // indeterminate 503, still no cookie minted.
+    expect(r.status).toHaveBeenCalledWith(503)
     expect(r.cookie).not.toHaveBeenCalled()
   })
   it("retires the previous browser session before issuing a fresh cookie",async()=>{

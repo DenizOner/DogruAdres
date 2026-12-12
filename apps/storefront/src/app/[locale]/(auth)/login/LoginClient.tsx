@@ -101,7 +101,23 @@ export function LoginClient() {
         body: JSON.stringify({ method: mfaMethod, code: mfaCode.trim() }),
       })
 
+      // #761/GAP-FND-614-2: never treat a bare 200 as completion. The
+      // challenge success body carries a fresh csrf_token; anything else
+      // (truncated/empty/malformed) is uncertain — re-login reconciles.
+      let challengeBody: { csrf_token?: unknown } | null = null
+      try {
+        challengeBody = (await response.json()) as { csrf_token?: unknown }
+      } catch {
+        challengeBody = null
+      }
       if (response.status === 200) {
+        if (typeof challengeBody?.csrf_token !== "string" || challengeBody.csrf_token.length !== 43) {
+          setErrorMessage(
+            "Doğrulama sonucu doğrulanamadı. Lütfen yeniden giriş yaparak durumu kontrol edin; kodu tekrar göndermeyin."
+          )
+          setStatusMessage("")
+          return
+        }
         setStatusMessage("Doğrulama tamamlandı. /personal çalışma alanına yönlendiriliyorsunuz…")
         window.location.assign("/personal")
         return
@@ -114,7 +130,9 @@ export function LoginClient() {
       }
       setStatusMessage("")
     } catch {
-      setErrorMessage("Bağlantı kurulamadı. Lütfen tekrar deneyin.")
+      setErrorMessage(
+        "Bağlantı kurulamadı; doğrulama sonucu belirsiz. Kodu tekrar göndermeyin, yeniden giriş yaparak durumu kontrol edin."
+      )
       setStatusMessage("")
     } finally {
       setSubmitting(false)
@@ -161,18 +179,35 @@ export function LoginClient() {
       }
 
       if (enrollAction === "reset_pending") {
+        if (payload?.reset !== true) {
+          setErrorMessage(
+            "Sıfırlama sonucu doğrulanamadı. Lütfen yeniden giriş yaparak durumu kontrol edin."
+          )
+          setStatusMessage("")
+          return
+        }
         setEnrollSeed("")
         setEnrollVerifyReady(false)
         setStatusMessage("Bekleyen TOTP kurulumu sıfırlandı. Şimdi Yeni TOTP kurulumu başlatabilirsiniz.")
         return
       }
 
+      // #761/GAP-FND-614-2: a 200 without secret/otpauth (or resumed flag)
+      // is NOT ready. Show uncertainty and require re-login reconciliation.
       const seedValue =
         typeof payload?.secret === "string"
           ? payload.secret
           : typeof payload?.otpauth_url === "string"
             ? payload.otpauth_url
             : ""
+      if (!seedValue && payload?.setup_required !== true && payload?.resumed !== true) {
+        setErrorMessage(
+          "Kurulum sonucu doğrulanamadı. Lütfen yeniden giriş yaparak durumu kontrol edin."
+        )
+        setStatusMessage("")
+        setEnrollVerifyReady(false)
+        return
+      }
       setEnrollSeed(seedValue)
       setEnrollVerifyReady(true)
       setStatusMessage(
@@ -206,7 +241,23 @@ export function LoginClient() {
         body: JSON.stringify({ action: "verify", code: enrollCode.trim() }),
       })
 
+      // #761/GAP-FND-614-2/6: verify success requires {verified:true,
+      // csrf_token}; 5xx is uncertain (not "wrong code"); 4xx stays
+      // definitive wrong-code. Network loss never invites blind retry.
+      let verifyBody: { verified?: unknown; csrf_token?: unknown } | null = null
+      try {
+        verifyBody = (await response.json()) as { verified?: unknown; csrf_token?: unknown }
+      } catch {
+        verifyBody = null
+      }
       if (response.ok) {
+        if (verifyBody?.verified !== true || typeof verifyBody?.csrf_token !== "string") {
+          setErrorMessage(
+            "Kurulum doğrulama sonucu doğrulanamadı. Kodu tekrar göndermeyin; yeniden giriş yaparak durumu kontrol edin."
+          )
+          setStatusMessage("")
+          return
+        }
         setEnrollSeed("")
         setEnrollVerifyReady(false)
         setStatusMessage("MFA kurulumu tamamlandı. /personal çalışma alanına yönlendiriliyorsunuz…")
@@ -214,10 +265,18 @@ export function LoginClient() {
         return
       }
 
-      setErrorMessage("Doğrulama kodu geçersiz. Lütfen 6 haneli kodu kontrol edin.")
+      if (response.status >= 500) {
+        setErrorMessage(
+          "Kurulum doğrulanamadı; sonuç belirsiz. Kodu tekrar göndermeyin, yeniden giriş yaparak durumu kontrol edin."
+        )
+      } else {
+        setErrorMessage("Doğrulama kodu geçersiz. Lütfen 6 haneli kodu kontrol edin.")
+      }
       setStatusMessage("")
     } catch {
-      setErrorMessage("Bağlantı kurulamadı. Lütfen tekrar deneyin.")
+      setErrorMessage(
+        "Bağlantı kurulamadı; doğrulama sonucu belirsiz. Kodu tekrar göndermeyin, yeniden giriş yaparak durumu kontrol edin."
+      )
       setStatusMessage("")
     } finally {
       setSubmitting(false)
@@ -561,6 +620,42 @@ export function LoginClient() {
                   </button>
                 </form>
               )}
+              {/* #761/#614-5: safe exit from enrollment — clear secret state,
+                  end the enrollment session, return to credentials. */}
+              <div className="pt-4 border-t border-slate-200">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={async () => {
+                    setEnrollSeed("")
+                    setShowEnrollSeed(false)
+                    setEnrollVerifyReady(false)
+                    setEnrollCode("")
+                    setEnrollPassword("")
+                    setErrorMessage("")
+                    setStatusMessage("Kurulumdan çıkılıyor…")
+                    try {
+                      await fetch("/personal/session", {
+                        method: "DELETE",
+                        credentials: "same-origin",
+                        headers: { "x-csrf-token": csrfToken },
+                      })
+                    } catch {
+                      // Server session may still be closing; re-login reconciles.
+                    }
+                    setStage("credentials")
+                    setStatusMessage("Kurulumdan çıkıldı. Devam etmek için yeniden giriş yapın.")
+                  }}
+                  className="w-full h-12 rounded-lg border border-slate-300 text-slate-700 font-semibold text-sm transition-colors hover:bg-slate-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2]"
+                >
+                  Kurulumdan Çık ve Yeniden Giriş Yap
+                </button>
+                <p className="text-sm text-slate-600 mt-2">
+                  Kurulum anahtarı bu ekrandan temizlenir ve kurulum oturumu
+                  kapatılır. Yarım kalan kurulum, yeniden giriş yapılarak
+                  sürdürülebilir veya sıfırlanabilir.
+                </p>
+              </div>
             </div>
           )}
 

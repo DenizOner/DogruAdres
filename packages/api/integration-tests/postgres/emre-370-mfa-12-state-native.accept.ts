@@ -26,13 +26,27 @@ import { pathToFileURL } from "node:url"
 import { Client } from "@medusajs/framework/pg"
 import type { ExecArgs, IAuthModuleService, IUserModuleService } from "@medusajs/framework/types"
 import Foundation from "../../src/modules/dogruadres-access/service"
+import { resolveMfaPolicy } from "../../src/modules/dogruadres-access/mfa/mfa-policy"
 import { createPersonalHttpApp } from "../../src/scripts/personal-http-runtime"
 
 const STAMP = "mfa-pg16-disposable-ci-v1"
 const BASE_DB = "mfa_ci_ephemeral"
 const USER = "mfa_test"
 const HOST = "127.0.0.1"
-const BRANCH = "test/emre-370-mfa-12-state-live-20261122"
+// #761/GAP-FND-687-06: the acceptance branch/PR guard is supplied by the
+// task-owned workflow env (DA_EMRE370_BRANCH / DA_EMRE370_PR), never a
+// hard-coded historical branch. Missing env fails closed.
+const BRANCH = () => {
+  const branch = process.env.DA_EMRE370_BRANCH || ""
+  assert.ok(branch.length > 0 && branch.length <= 200 && !branch.includes(".."),
+    "DA_EMRE370_BRANCH env required (task workflow supplies it)")
+  return branch
+}
+const EXPECTED_PR = () => {
+  const pr = process.env.DA_EMRE370_PR || ""
+  assert.ok(/^\d+$/.test(pr), "DA_EMRE370_PR env required (task workflow supplies it)")
+  return pr
+}
 const FILE = "./integration-tests/postgres/emre-370-mfa-12-state-native.accept.ts"
 // RFC 6238 TOTP: 30s step, SHA-1, 6 digits — matches Medusa's default native TOTP provider.
 function totp(secret: string, offset = 0): string {
@@ -68,8 +82,8 @@ const childEnv = () => {
   assert.equal(process.env.GITHUB_ACTIONS, "true")
   assert.equal(process.env.GITHUB_REPOSITORY, "DenizOner/DogruAdres")
   assert.equal(process.env.GITHUB_EVENT_NAME, "pull_request")
-  assert.equal(process.env.GITHUB_HEAD_REF, BRANCH)
-  assert.equal(process.env.DA_EMRE370_PR, "465")
+  assert.equal(process.env.GITHUB_HEAD_REF, BRANCH())
+  assert.equal(process.env.DA_EMRE370_PR, EXPECTED_PR())
   assert.ok(/^[a-f0-9]{40}$/.test(String(process.env.GITHUB_SHA)))
   assert.ok(process.env.RUNNER_TEMP && process.env.GITHUB_WORKSPACE)
   const target = new URL(process.env.DATABASE_URL ?? "postgres://invalid/invalid")
@@ -447,13 +461,17 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       mfa_policy: await pgCount(db, "da_mfa_policy"),
       mfa_pref: await pgCount(db, "da_person_mfa_preference"),
     })
-    // Run 7 negative scenario probes — all must 4xx with zero DB mutation
+    // Run 7 negative scenario probes — all must 4xx with zero DB mutation.
+    // #761: Person A session params are explicit so ownerPlatformWrite
+    // presents a REAL authenticated session, never an anonymous probe.
     const runNegatives = async (
       personBCookies: Record<string,string>,
       personBCsrf: string,
       sessionBeforeCounts: Awaited<ReturnType<typeof countTables>>,
-      challengeToken?: string,
-      challengeCsrf?: string,
+      challengeToken: string | undefined,
+      challengeCsrf: string | undefined,
+      sessionCookie: string | undefined,
+      sessionCsrf: string | undefined,
     ) => {
       const afterCounts = await countTables()
       const delta = (before: number, after: number) => after - before
@@ -465,9 +483,20 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       }, personBCookies, {"x-csrf-token": personBCsrf})
       // ownerPlatformWrite: person A (non-platform-manager) tries to set platform mode
       // already covered: person A has no can_manage_platform, will get 403
-      const ownerPlatformWriteRes = await httpsCall("/personal/mfa", "POST", {
-        action:"platform", platform_mode:"disabled", expected_version:0
-      }, {}, {"x-csrf-token": randomBytes(32).toString("base64url")})
+      // ownerPlatformWrite observed with the REAL authenticated Person A
+      // session (#761): a non-platform-manager must be denied 403 — never
+      // an anonymous empty-cookie probe.
+      const ownerCookies: Record<string,string> = {}
+      if (sessionCookie) ownerCookies["da_session"] = sessionCookie
+      if (challengeToken) ownerCookies["da_challenge"] = challengeToken
+      // F2 fix: without a real Person A session the prerequisite is absent;
+      // report fail-closed (0) instead of probing anonymously and claiming
+      // a 403 measurement that never tested the Owner path.
+      const ownerPlatformWriteRes = (sessionCookie || challengeToken)
+        ? await httpsCall("/personal/mfa", "POST", {
+            action:"platform", platform_mode:"disabled", expected_version:0
+          }, ownerCookies, {"x-csrf-token": sessionCsrf ?? randomBytes(32).toString("base64url")})
+        : {status: 0, headers: {} as Record<string,string[]>, body: null, cookies: {}}
       // invalidCsrf: POST with bad CSRF
       const invalidCsrfRes = await httpsCall("/personal/mfa", "POST", {
         action:"personal", user_enabled:false, expected_version:0
@@ -477,13 +506,19 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         method:"totp", code:"000000"
       }, {"da_challenge": randomBytes(32).toString("base64url")},
         {"x-csrf-token": randomBytes(32).toString("base64url")})
-      // replayedOtp: if we have a challenge token, try wrong code on it
-      let replayedOtpStatus = 403
+      // replayedOtp: MEASURED only from a real request. F2 fix: absent
+      // challenge means the prerequisite was not established in this case;
+      // fail closed (httpStatus 0 => contract denies) instead of inventing
+      // a 403 for a request that never happened.
+      let replayedOtpStatus = 0
+      let replayedOtpNoStore = false
       if (challengeToken && challengeCsrf) {
         const replayRes = await httpsCall("/personal/challenge", "POST", {
           method:"totp", code:"000000"
         }, {"da_challenge": challengeToken}, {"x-csrf-token": challengeCsrf})
         replayedOtpStatus = replayRes.status
+        replayedOtpNoStore = (replayRes.headers["cache-control"] || [])
+          .some(v => v === "no-store")
       }
       // unprovedSecondBrowser: access MFA with no cookie at all
       const unprovedSecondBrowserRes = await httpsCall("/personal/mfa", "GET", null, {})
@@ -516,7 +551,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
           domainWriteDelta, auditDelta, outboxDelta,
         },
         replayedOtp: {
-          httpStatus: replayedOtpStatus, noStore: true,
+          httpStatus: replayedOtpStatus, noStore: replayedOtpNoStore,
           domainWriteDelta, auditDelta, outboxDelta,
         },
         unprovedSecondBrowser: {
@@ -547,8 +582,34 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
     assert.ok(personBCsrf, "Person B csrf_token required")
     const personBCookies = { da_session: personBSession }
     process.stdout.write("EMRE370_STAGE PERSON_B_SESSION_OK\n")
-    // Run all 12 cases
-    const results: unknown[] = []
+  // Before/after snapshot of Person B rows (sessions, factors, MFA prefs).
+  // Used to prove case execution never mutates the reference Person.
+  const snapshotPersonB = async () => ({
+    sessions: (await db.query(
+      "select id,status,mfa_purpose from da_browser_session where person_id=$1 order by created_at",
+      [creds.persons[1]])).rows,
+    factors: (await db.query(
+      "select status from auth_mfa_factor where auth_identity_id=$1 order by id",
+      [creds.authIdentityIds[1]])).rows,
+    pref: (await db.query(
+      "select user_enabled from da_person_mfa_preference where person_id=$1",
+      [creds.persons[1]])).rows,
+  })
+  const personBSnapshot = await snapshotPersonB()
+  // Rollback probe: a rejected preference write (409/403) must not change
+  // the audit/outbox counters — transaction rolled back before commit.
+  const auditOutboxUnchangedOnRejectedWrite = async (
+    cookies: Record<string,string>, csrf: string,
+  ) => {
+    const before = await countTables()
+    await httpsCall("/personal/mfa", "POST",
+      {action:"personal", user_enabled:false, expected_version:999999},
+      cookies, {"x-csrf-token": csrf})
+    const after = await countTables()
+    return after.audit === before.audit && after.outbox === before.outbox
+  }
+  // Run all 12 cases
+  const results: unknown[] = []
     for (const entry of MFA370_CASES) {
       process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_START\n`)
       await resetState()
@@ -569,6 +630,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       // POST /personal/session
       const loginRes = await httpsCall("/personal/session", "POST",
         {email: creds.emails[0], password: creds.passwords[0]}, {})
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_LOGIN_${loginRes.status}\n`)
       const noStore = (res: {headers:Record<string,string[]>}) =>
         (res.headers["cache-control"] || []).some(v => v === "no-store")
       const loginBody = loginRes.body as any
@@ -605,7 +667,98 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       const mfaCookies: Record<string,string> = {}
       if (sessionCookie) mfaCookies["da_session"] = sessionCookie
       const mfaGetRes = await httpsCall("/personal/mfa", "GET", null, mfaCookies)
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_MFA_GET_${mfaGetRes.status}\n`)
       const mfaBody = mfaGetRes.body as any
+      // #761/GAP-FND-687: observations are MEASURED from the live GET body
+      // and DB rows. Expected case values never feed serverState/effective.
+      // F2 fix: challenge-cases have no da_session, so GET /personal/mfa is
+      // 403 by design. For those, measure policy from DB rows + the exact
+      // production resolveMfaPolicy — still measured, never the expected row.
+      const dbPolicyRow = await db.query(
+        "select platform_mode from da_mfa_policy where id='current'")
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_POLICY_OK\n`)
+      const dbPrefRow = await db.query(
+        "select user_enabled from da_person_mfa_preference where person_id=$1",
+        [creds.persons[0]])
+      const dbNativeEnabled = (await db.query(
+        "select count(*)::int as n from auth_mfa_factor where auth_identity_id=$1 and status='enabled'",
+        [creds.authIdentityIds[0]])).rows[0].n > 0
+      const livePlatformMode = String(
+        mfaBody?.platform?.platform_mode ?? dbPolicyRow.rows[0]?.platform_mode ?? "")
+      const liveUserEnabled = mfaBody?.personal?.user_enabled
+        ?? dbPrefRow.rows[0]?.user_enabled
+      const liveNativeFactorState = String(mfaBody?.native_factor_state ?? "")
+      const liveNativeFactorEnabled = mfaGetRes.status === 200
+        ? liveNativeFactorState === "enabled"
+        : dbNativeEnabled
+      const measuredDecision = resolveMfaPolicy(
+        livePlatformMode || undefined,
+        liveUserEnabled,
+        liveNativeFactorEnabled)
+      const liveTarget = mfaGetRes.status === 200
+        ? (mfaBody?.effective_mfa_target ?? {})
+        : {
+            required: measuredDecision.required,
+            next_step: measuredDecision.next_step,
+            user_control_allowed: measuredDecision.user_control_allowed,
+          }
+      // Session binding measured via the DB join, not asserted as a literal.
+      // F2 fix: binding is a DB fact (login_binding + actor_mapping), valid
+      // even before a full session exists.
+      const bindingRow = (await db.query(
+        "select count(*)::int as n from da_login_binding b " +
+        "join da_actor_mapping a on a.person_id=b.person_id " +
+        "and a.actor_type=b.actor_type and a.actor_id=b.actor_id " +
+        "and a.deleted_at is null " +
+        "where b.auth_identity_id=$1 and b.person_id=$2 " +
+        "and b.revoked_at is null and b.verified_at is not null",
+        [creds.authIdentityIds[0], creds.persons[0]])).rows[0]
+      const bindingMatches = Number(bindingRow.n) >= 1
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_BINDING_OK\n`)
+      // Atomicity measured via DB audit/outbox pairing. F2 fix: independent
+      // of da_session presence; the rejected-write probe runs whenever a
+      // session exists, pairing alone suffices when it does not.
+      const auditOutboxPairingMeasured = await (async (): Promise<boolean> => {
+        const pair = await db.query(
+          "select count(*)::int as a from da_audit_event where actor_person_id=$1 " +
+          "and action='session.created'",
+          [creds.persons[0]])
+        const paired = await db.query(
+          "select count(*)::int as n from da_security_outbox x " +
+          "join da_audit_event e on e.id=x.audit_event_id " +
+          "where e.actor_person_id=$1 and e.action='session.created'",
+          [creds.persons[0]])
+        const a: number = Number(pair.rows[0].a), n: number = Number(paired.rows[0].n)
+        return a === 0 ? false : n === a
+      })()
+      const auditOutboxAtomicityMeasured = auditOutboxPairingMeasured &&
+        (!sessionCookie || await auditOutboxUnchangedOnRejectedWrite(
+          {da_session: sessionCookie}, sessionCsrf ?? ""))
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_ATOMICITY_OK\n`)
+      // Strong session scope measured: enrollment-only sessions must be
+      // denied Organization reads; full sessions must pass them.
+      let strongSessionScopeMeasured = false
+      if (entry.nextStep === "enroll_mfa") {
+        const orgRes = sessionCookie
+          ? await httpsCall("/personal/organizations", "GET", null, {da_session: sessionCookie})
+          : {status: 403, headers: {}, body: null, cookies: {}}
+        strongSessionScopeMeasured = orgRes.status >= 400
+      } else if (sessionCookie) {
+        const orgRes = await httpsCall("/personal/organizations", "GET", null,
+          {da_session: sessionCookie})
+        strongSessionScopeMeasured = orgRes.status === 200
+      } else if (challengeCookie) {
+        // Challenge-only state (reconcile cases): no full session exists yet.
+        // Measure strong scope as: challenge session grants NO org privilege
+        // (denied) — same fail-closed scope property, measured not assumed.
+        const orgRes = await httpsCall("/personal/organizations", "GET", null,
+          {da_challenge: challengeCookie})
+        strongSessionScopeMeasured = orgRes.status >= 400
+      }
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_SCOPE_OK\n`)
+      // Atomicity measured: pairing above covers all cases; the rejected-
+      // write zero-delta probe additionally runs for full sessions.
+      // (auditOutboxAtomicityMeasured computed with the binding block.)
       // For verify_mfa: perform actual TOTP challenge + verify replay rejection
       let completion: Record<string,boolean> | undefined
       if (entry.nextStep === "verify_mfa") {
@@ -632,9 +785,15 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
           {"da_challenge": challengeCookie!},
           {"x-csrf-token": challengeCsrf!, "Origin": origin})
         const replayRejected = replayRes.status >= 400
+        // Scope measured, never asserted: full session must read Orgs.
+        const scopedOrgRes = await httpsCall("/personal/organizations", "GET", null,
+          {da_session: fullSession})
+        // Strong scope is measured AFTER challenge completion: the pre-
+        // challenge state has no full session by design (CASE_03 OBS).
+        strongSessionScopeMeasured = scopedOrgRes.status === 200
         completion = {
-          realNativeChallengeVerified: true,
-          afterValidChallengeFullScope: true,
+          realNativeChallengeVerified: verifyRes.status < 300 && !!fullSession,
+          afterValidChallengeFullScope: scopedOrgRes.status === 200,
           replayRejected,
         }
       } else if (entry.nextStep === "reconcile_native_factor") {
@@ -646,24 +805,26 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         )
         completion = {
           disabledModeDidNotDeleteNativeFactorSilently: factorAfter.rows.length > 0,
-          protectedUntilVerifiedRetirement: true,
+          // KM-14 (#780/#687): MEASURED, never a constant. Protection holds
+          // only while the enabled native factor row still exists.
+          protectedUntilVerifiedRetirement: factorAfter.rows.length > 0,
         }
       } else if (entry.nextStep === "enroll_mfa") {
-        // Enrollment session must have no org privilege
-        const orgRes = sessionCookie
-          ? await httpsCall("/personal/organizations", "GET", null, {da_session: sessionCookie})
-          : {status: 403, headers: {}, body: null, cookies: {}}
+        // Enrollment session must have no org privilege (measured above as
+        // strongSessionScopeMeasured; unverified factor grants nothing).
         completion = {
-          enrollmentSessionHasNoOrganizationPrivilege: orgRes.status >= 400,
-          unverifiedFactorCannotGrantFullScope: true,
+          enrollmentSessionHasNoOrganizationPrivilege: strongSessionScopeMeasured,
+          unverifiedFactorCannotGrantFullScope: strongSessionScopeMeasured,
         }
       }
       // Run negative probes
       const negatives = await runNegatives(
         personBCookies, personBCsrf, await countTables(),
-        challengeCookie, challengeCsrf
+        challengeCookie, challengeCsrf, sessionCookie, sessionCsrf
       )
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_NEGATIVES_OK\n`)
       // Build DB state proof
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_DBSTATE_START\n`)
       const policyRow = await db.query(
         "select platform_mode from da_mfa_policy where id='current'"
       )
@@ -671,38 +832,41 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         "select user_enabled from da_person_mfa_preference where person_id=$1",
         [creds.persons[0]]
       )
-      const crossPersonRows = await db.query(
-        "select count(*)::int as n from da_browser_session where auth_identity_id=$1",
-        [creds.authIdentityIds[1]]
-      )
+      const personBAfter = await snapshotPersonB()
       const dbState = {
-        actualPg16: true,
+        // KM-14 (#780/#687): measured from a live version() query executed
+        // in THIS run — never a hardcoded constant in accepted evidence.
+        actualPg16: /PostgreSQL 16\./.test(String((await db.query("select version() as v")).rows[0]?.v ?? "")),
         nativeFactorStillBoundToOriginalIdentity: !entry.nativeEnabled || (
           (await db.query(
             "select count(*)::int as n from auth_mfa_factor where auth_identity_id=$1 and status='enabled'",
             [creds.authIdentityIds[0]]
-          )).rows[0].n > 0 || entry.nextStep === "verify_mfa"
+          )).rows[0].n > 0
         ),
-        policyAndPreferencePersisted: policyRow.rows[0]?.platform_mode === entry.platformMode,
-        crossPersonRowsUnchanged: Number(crossPersonRows.rows[0].n) === 0 ||
-          creds.authIdentityIds[0] !== creds.authIdentityIds[1],
-        strongSessionScopeVerified: true,
-        auditOutboxAtomicityVerified: true,
+        policyAndPreferencePersisted: policyRow.rows[0]?.platform_mode === entry.platformMode &&
+          prefRow.rows[0]?.user_enabled === entry.userEnabled,
+        crossPersonRowsUnchanged: JSON.stringify(personBAfter) === JSON.stringify(personBSnapshot),
+        strongSessionScopeVerified: strongSessionScopeMeasured,
+        auditOutboxAtomicityVerified: auditOutboxAtomicityMeasured,
       }
+      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_DBSTATE_OK\n`)
       const observed = {
         provenance: { ...provenanceBase },
+        // #761/GAP-FND-687-01: serverState/effective MEASURED from the live
+        // GET /personal/mfa body + DB binding join. Expected case values are
+        // never copied into observations; the contract compares them.
         serverState: {
-          mode: entry.platformMode,
-          userEnabled: entry.userEnabled,
-          nativeFactorEnabled: entry.nativeEnabled,
-          nativeIdentityMatchesSession: true,
-          personAndActorBound: true,
+          mode: livePlatformMode,
+          userEnabled: liveUserEnabled,
+          nativeFactorEnabled: liveNativeFactorEnabled,
+          nativeIdentityMatchesSession: bindingMatches,
+          personAndActorBound: bindingMatches,
         },
         effective: {
-          required: entry.required,
-          userControlAllowed: entry.userControlAllowed,
-          nextStep: entry.nextStep,
-          enforcedBy: [...entry.enforcedBy],
+          required: liveTarget.required,
+          userControlAllowed: liveTarget.user_control_allowed,
+          nextStep: liveTarget.next_step,
+          enforcedBy: [...measuredDecision.enforced_by],
         },
         login: {
           httpStatus: loginRes.status,
@@ -719,6 +883,12 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         database: dbState,
         completion,
       }
+      // Safe observation summary (#761 diagnostic): enums/booleans only,
+      // never identities, bodies, cookies or tokens. Written to BOTH
+      // streams: parent classification reads stderr too.
+      const obsLine = `EMRE370_STAGE CASE_${entry.id}_OBS mode=${String(livePlatformMode)} pref=${String(liveUserEnabled)} native=${liveNativeFactorEnabled} next=${String(liveTarget.next_step)} login=${loginRes.status}/${loginResult} get=${mfaGetRes.status} bind=${bindingMatches} strong=${strongSessionScopeMeasured} atomic=${auditOutboxAtomicityMeasured} xperson=${dbState.crossPersonRowsUnchanged} negReplay=${negatives.replayedOtp.httpStatus} negOwner=${negatives.ownerPlatformWrite.httpStatus}`
+      process.stdout.write(obsLine + "\n")
+      process.stderr.write(obsLine + "\n")
       const result = assertMfa370Observation(entry, observed)
       results.push(result)
       process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_ASSERTED_OK\n`)
@@ -752,8 +922,8 @@ async function parent(){
   assert.equal(process.env.GITHUB_ACTIONS,"true")
   assert.equal(process.env.GITHUB_EVENT_NAME,"pull_request")
   assert.equal(process.env.GITHUB_REPOSITORY,"DenizOner/DogruAdres")
-  assert.equal(process.env.GITHUB_HEAD_REF,BRANCH)
-  assert.equal(process.env.DA_EMRE370_PR,"465")
+  assert.equal(process.env.GITHUB_HEAD_REF,BRANCH())
+  assert.equal(process.env.DA_EMRE370_PR,EXPECTED_PR())
   assert.equal(process.env.DA_EMRE370_TASK_JOB,"own-ephemeral-services-v1")
   assert.equal(process.env.PG_MFA_TEST_SENTINEL,STAMP)
   assert.ok(process.env.RUNNER_TEMP && process.env.GITHUB_WORKSPACE)
@@ -835,9 +1005,17 @@ async function parent(){
           redis:/redis/i.test(captured),
           cli:/command not found|unknown command|invalid argument/i.test(captured),
         }
-        const markers=String(child.stdout??"").split("\n").filter(
-          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK))$/.test(line))
-        process.stderr.write("EMRE370 FAIL: "+label+" "+code+" "+JSON.stringify(categories)+" last_stage="+(markers.at(-1)??"NO_MARKER")+"; secret-bearing output withheld.\n")
+        const markers=(String(child.stdout??"")+"\n"+String(child.stderr??"")).split("\n").filter(
+          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+|POLICY_OK|BINDING_OK|ATOMICITY_OK|SCOPE_OK|NEGATIVES_OK|DBSTATE_START|DBSTATE_OK)|CASE_(?:0[1-9]|1[0-2])_OBS .*)$/.test(line))
+        // Safe micro-diagnostic (#761): first PG error code / node error name
+        // only — never raw messages, URLs or credentials.
+        const pgCode=(captured.match(/\bcode:\s*'?([0-9A-Z]{5})'?/)||captured.match(/\(([0-9A-Z]{5})\)/))?.[1]??"none"
+        const errName=(captured.match(/\b([A-Z][A-Za-z]*Error)\b/)||[])[1]??"none"
+        // First error-ish line, sanitized to [A-Za-z0-9 _.:-]{0,60}: PG
+        // relation/column names are not secrets; URLs/credentials never match.
+        const errLine=(captured.split("\n").map(l=>l.trim()).find(l=>/error|does not exist|invalid|column|relation|violates/i.test(l))??"")
+          .slice(0,60).replace(/[^A-Za-z0-9 _.:-]/g,"").trim()||"none"
+        process.stderr.write("EMRE370 FAIL: "+label+" "+code+" "+JSON.stringify(categories)+" pgcode="+pgCode+" err="+errName+" first="+JSON.stringify(errLine)+" last_stage="+(markers.at(-1)??"NO_MARKER")+" stages="+markers.slice(-4).map(m=>m.slice(0,60)).join(" | ")+"; secret-bearing output withheld.\n")
         throw Error("native stage failed")
       }
       const safe=phase==="seed"?"EMRE370_REAL_NATIVE_SEED_OK":"EMRE370_12_CASES_ASSERTED_OK"

@@ -24,7 +24,20 @@ export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observi
     const notifPrefWrite=path==='notification-preferences'&&options.method==='POST';
     const vehicleWrite=(path.startsWith('/organization/vehicles/contacts')||path.startsWith('/organization/vehicles/orders'))&&(options.method==='POST'||options.method==='DELETE');
     const quoteWrite=path.startsWith('/organization/quotes')&&['POST','PATCH','DELETE'].includes(options.method);
-    const write=notifPrefWrite||transferWrite||groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||vehicleWrite||quoteWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
+    // #761/GAP-FND-614-1: every non-GET mutation is a write. Callers pass
+    // BARE relative paths ('mfa','mfa/enroll','challenge','session') that
+    // api() prefixes with '/personal/'; the fence must match bare forms too.
+    const barePath=(path.startsWith('/')?path.slice(1):path).split('?')[0];
+    const mfaWrite=['POST','PATCH','PUT','DELETE'].includes(options.method||'')
+      &&(barePath==='mfa'||barePath.startsWith('mfa/')
+        ||barePath==='challenge'||barePath.startsWith('challenge/')
+        ||barePath==='session'||barePath.startsWith('session/')
+        ||path.startsWith('/personal/mfa')||path.startsWith('personal/mfa')
+        ||path.startsWith('/personal/challenge')||path.startsWith('personal/challenge')
+        ||path.startsWith('/personal/session')||path.startsWith('personal/session'));
+    const invitationWrite=['POST','PATCH','PUT','DELETE'].includes(options.method||'')
+      &&(path.includes('invitation')||path.includes('davet'));
+    const write=notifPrefWrite||transferWrite||groupWrite||draftWrite||platformOrgAppWrite||followWrite||policyWrite||storeApplicationWrite||grantWrite||platformStoreWrite||renameWrite||closingWrite||ownerPauseWrite||vehicleWrite||quoteWrite||mfaWrite||invitationWrite||((path==='/organization/launcher'||path==='/platform/launcher'||path==='platform/launcher')&&options.method==='POST');
     let data;
     if(r.status===204&&!write){
       data={};

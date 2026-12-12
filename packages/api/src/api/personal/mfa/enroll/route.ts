@@ -5,7 +5,7 @@ import { access,csrfEnrollment,enabled,sessionToken,secureCookies } from "../../
 import { mfaRuntimeEnforced } from "../../../../modules/dogruadres-access/sessions/identity-session"
 import { bindServerActor } from "../../../../infrastructure/http/server-actor"
 import { digest } from "../../../../modules/dogruadres-access/sessions/identity-session"
-import { readNativeMfaSummary, findResumablePendingTotpId } from "../../../../modules/dogruadres-access/mfa/native-mfa-summary"
+import { readNativeMfaSummary, findResumablePendingTotpId, NativeMfaStateUnavailable } from "../../../../modules/dogruadres-access/mfa/native-mfa-summary"
 
 // CLOSED by default. Separate rollout review MUST precede enabling both gates.
 // This is an enrollment-only capability, never a Person/Organization grant.
@@ -31,6 +31,27 @@ function setupCookie(req:MedusaRequest):string {
     .filter(s=>s.startsWith("da_mfa_setup="))
   return matches.length===1?matches[0].slice("da_mfa_setup=".length):""
 }
+
+// #761/#614-5: enroll-purpose status re-read. An enrollment-only session can
+// now ask the server for its own factor state (enabled/pending/not_enrolled)
+// without any factor id, secret or Person identifier ever leaving the server.
+// This replaces blind retry after timeout/unknown outcomes.
+export const GET=async(req:MedusaRequest,res:MedusaResponse)=>{
+  res.setHeader("Cache-Control","no-store")
+  res.setHeader("Referrer-Policy","no-referrer")
+  if(!enrollmentEnabled())return res.status(503).json({message:"MFA enrollment unavailable"})
+  const token=sessionToken(req),service=access(req)
+  let current
+  try{current=await service.personalEnrollmentSession(token)}
+  catch{return res.status(503).json({message:"Service unavailable"})}
+  if(!current)return res.status(403).json({message:"Access denied"})
+  const auth:IAuthModuleService=req.scope.resolve("auth")
+  let summary
+  try{summary=await readNativeMfaSummary(auth,current.auth_identity_id)}
+  catch{return res.status(503).json({message:"Native MFA factor state unavailable"})}
+  return res.json({state:summary.state})
+}
+
 export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
   res.setHeader("Cache-Control","no-store")
   res.setHeader("Referrer-Policy","no-referrer")
@@ -69,7 +90,11 @@ export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
       // belonging to this exact password-verified AuthIdentity can be reset.
       if(process.env.DOGRUADRES_MFA_PENDING_RESET_ENABLED!=="true")
         return res.status(503).json({message:"Pending MFA reset unavailable"})
-      const pendingId=await findResumablePendingTotpId(auth,current.auth_identity_id)
+      // #761/#614-4: multi-pending ambiguity (concurrent starts) must surface
+      // as a shaped 409, never an unhandled throw dead-end.
+      let pendingId: string | null
+      try{pendingId=await findResumablePendingTotpId(auth,current.auth_identity_id)}
+      catch(e){if(e instanceof NativeMfaStateUnavailable)return res.status(409).json({message:"Multiple or unavailable pending MFA enrollments; refresh state"});throw e}
       if(!pendingId)return res.status(409).json({message:"No pending TOTP enrollment"})
       const verified=await auth.retrieveAuthMfa({
         id:pendingId,auth_identity_id:current.auth_identity_id,
@@ -96,7 +121,10 @@ export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
       // Recovery uses the *existing* pending factor with no metadata/secret
       // disclosed. A user who lost the old authenticator secret must instead
       // use a separately authorized pending-reset workflow.
-      const pendingId=await findResumablePendingTotpId(auth,current.auth_identity_id)
+      // #761/#614-4: same shaped-409 mapping for resume.
+      let pendingId: string | null
+      try{pendingId=await findResumablePendingTotpId(auth,current.auth_identity_id)}
+      catch(e){if(e instanceof NativeMfaStateUnavailable)return res.status(409).json({message:"Multiple or unavailable pending MFA enrollments; refresh state"});throw e}
       if(!pendingId)return res.status(409).json({message:"No pending TOTP enrollment to resume"})
       factorId=pendingId
     }else{

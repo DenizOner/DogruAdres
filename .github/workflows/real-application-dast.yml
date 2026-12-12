@@ -1,0 +1,126 @@
+name: Real Application DAST (OWASP ZAP)
+
+# Passive baseline scan of the REAL Medusa application started as a separate
+# process on a runner-local loopback port against a disposable PostgreSQL 16
+# (#751). The legacy synthetic-target ZAP job in security-deep-audit.yml is
+# unchanged and remains the only scheduled ZAP coverage; this workflow is the
+# real-surface acceptance gate and only runs for relevant API/auth/security
+# changes or manual dispatch (no periodic cost).
+
+on:
+  pull_request:
+    paths:
+      - "packages/api/src/**"
+      - "packages/api/medusa-config.ts"
+      - "quality/dast/**"
+      - "quality/security/**"
+      - ".github/actions/real-app-runtime/**"
+      - ".github/workflows/real-application-dast.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-application-dast-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-app-dast:
+    name: Real application passive DAST (ZAP, anon + authenticated)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: da_realapp
+          POSTGRES_PASSWORD: ci-disposable-only-not-a-real-secret
+          POSTGRES_DB: da_realapp_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U da_realapp -d da_realapp_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://da_realapp:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/da_realapp_ci
+      NODE_ENV: test
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start real Medusa runtime (build, migrate, seed, serve)
+        id: runtime
+        uses: ./.github/actions/real-app-runtime
+        with:
+          port: "9000"
+          seed: "true"
+
+      - name: Anonymous passive baseline scan (OWASP ZAP)
+        shell: bash
+        env:
+          BASE_URL: ${{ steps.runtime.outputs.base-url }}
+        run: |
+          set -euo pipefail
+          # Real server, passive baseline only. -I: WARN-only findings do not
+          # fail the job; FAIL-level alerts (exit 1) always fail it. The JSON
+          # report is uploaded as a (synthetic-data-only) artifact.
+          mkdir -p "$RUNNER_TEMP/zap-anon"
+          chmod 777 "$RUNNER_TEMP/zap-anon"
+          docker run --rm --network host \
+            -v "$RUNNER_TEMP/zap-anon:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t "${BASE_URL}/" -r zap-anon.html -w zap-anon.md -J zap-anon.json -I
+          test -s "$RUNNER_TEMP/zap-anon/zap-anon.json"
+
+      - name: Authenticated passive scan (real login via ZAP context)
+        shell: bash
+        env:
+          BASE_URL: ${{ steps.runtime.outputs.base-url }}
+          ZAP_API_KEY: realapp-ci-local
+        run: |
+          set -euo pipefail
+          # Start the ZAP daemon in docker, then drive it with the python
+          # client: httpAuthentication context performs the REAL seller
+          # login, forced user spiders protected vendor endpoints, passive
+          # scan results are exported. Exit 2 (High/Medium alerts) fails.
+          docker run -d --name zaproxy --network host \
+            -v "$RUNNER_TEMP:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap.sh -daemon -host 127.0.0.1 -port 8090 \
+            -config api.key="${ZAP_API_KEY}" -config api.addrs.addr.name=127.0.0.1 -config api.addrs.addr.regex=true
+          if ! REALAPP_BASE_URL="${BASE_URL}" ZAP_AUTH_REPORT="$RUNNER_TEMP/zap-auth-report.json" \
+            python3 quality/dast/zap-authenticated-scan.py; then
+            echo "--- zaproxy container logs (tail) ---"
+            docker logs --tail 60 zaproxy || true
+            exit 1
+          fi
+
+      - name: Upload DAST reports (synthetic test data only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: realapp-dast-reports
+          path: |
+            ${{ runner.temp }}/zap-anon/zap-anon.json
+            ${{ runner.temp }}/zap-anon/zap-anon.md
+            ${{ runner.temp }}/zap-auth-report.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Teardown real Medusa runtime
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [ -f "$RUNNER_TEMP/medusa-server.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/medusa-server.pid")" 2>/dev/null || true
+            sleep 3
+            kill -9 "$(cat "$RUNNER_TEMP/medusa-server.pid")" 2>/dev/null || true
+          fi
+          docker rm -f zaproxy 2>/dev/null || true
+          echo "teardown attempted (runner-local processes only)"

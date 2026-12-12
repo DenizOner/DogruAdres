@@ -261,7 +261,7 @@ export class IdentitySessions {
     // s.actor_type and s.actor_id are included so callers with a verified mutation
     // context (e.g. Vehicle Policy A adapter) can attribute the operation without a
     // second round-trip. The session JOIN already enforces these columns are live.
-    const rows = await this.db.execute(`select o.id,o.slug,o.name,m.id as membership_id,m.role,s.actor_type,s.actor_id from da_organization o
+    const rows = await this.db.execute(`select o.id,o.slug,o.name,m.id as membership_id,m.role,m.protected_owner,s.actor_type,s.actor_id from da_organization o
       join da_organization_membership m on m.organization_id=o.id
       join da_person p on p.id=m.person_id
       join da_browser_session s on s.person_id=p.id and s.id=? and s.status='active'

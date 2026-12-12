@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto"
 import { Vehicle, VehicleAuditEvent, VehicleAuditOutbox, VehicleContactLink, VehicleOrderAssignment } from "./models"
 import { vehicleValues, changedFields, type VehicleValues } from "./validation"
 import { projectVehicleAudit, VEHICLE_SOURCE } from "./audit-envelope"
-import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
+import { retryDelaySeconds, type OutboxClaim, type DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
 
 export type VerifiedMutation = {
   organizationId: string
@@ -24,6 +24,7 @@ const VehicleBaseService = MedusaService({ Vehicle, VehicleAuditEvent, VehicleAu
 }
 
 export default class VehicleModuleService extends VehicleBaseService {
+  // INT-05 boundary: Medusa generated CRUD is an internal persistence primitive of adapter-guarded custom mutations only; routes must never call generated mutations directly (foundation-int05 lock). Internal calls always force organization scope.
   // CLOSED integration boundary: no public mutation entrypoint or caller-supplied
   // attribution is accepted. A reviewed adapter or verified workflow context must
   // resolve verified auth context/current Person/active Organization/membership here
@@ -58,6 +59,11 @@ export default class VehicleModuleService extends VehicleBaseService {
     @MedusaContext() sharedContext: VehicleMutationContext = {}) {
     if (!sharedContext.transactionManager) throw new Error("VEHICLE_TRANSACTION_REQUIRED")
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    // #761/GAP-FND-INT-03: pre-lock authorization (Rehber/Inventory pattern) —
+    // never disclose record existence or validation errors to unauthorized
+    // callers. The L-point check after the lock remains the final decision.
+    const preAuth = await this.authorizeMutation_(operation, organizationId, adapter, sharedContext)
+    this.assertVehicleActor_(preAuth, organizationId, operation)
     let existing: any
     if (operation !== "create") {
       if (!vehicleId) throw new Error("VEHICLE_NOT_FOUND")
@@ -512,10 +518,10 @@ export default class VehicleModuleService extends VehicleBaseService {
     const manager = this.auditDeliveryManager_(context)
     const rows = await manager.execute(
       `UPDATE "da_vehicle_audit_outbox"
-       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + interval '30 seconds', "last_error_code" = ?, "updated_at" = now()
+       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + (? * interval '1 second'), "last_error_code" = ?, "updated_at" = now()
        WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
        RETURNING "id"`,
-      [code, claim.id, claim.leaseToken]
+      [retryDelaySeconds(claim.attempt), code, claim.id, claim.leaseToken]
     )
     return Boolean(rows?.length)
   }

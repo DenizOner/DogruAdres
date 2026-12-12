@@ -13,7 +13,7 @@ import {
   validateTransferToOffer,
 } from "./validation"
 import { INVENTORY_SOURCE, projectInventoryAudit } from "./audit-envelope"
-import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
+import { retryDelaySeconds, type OutboxClaim, type DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
 
 export type VerifiedInventoryMutation = {
   organizationId: string
@@ -45,6 +45,7 @@ const InventoryBaseService = MedusaService({
 }
 
 export default class InventoryModuleService extends InventoryBaseService {
+  // INT-05 boundary: Medusa generated CRUD is an internal persistence primitive of adapter-guarded custom mutations only; routes must never call generated mutations directly (foundation-int05 lock). Internal calls always force organization scope.
   private async authorizeMutation_(
     operation: InventoryOperation,
     organizationId: string,
@@ -411,9 +412,14 @@ export default class InventoryModuleService extends InventoryBaseService {
   async completeOfferTransfer(
     organizationId: string,
     ledgerId: string,
+    actor: VerifiedInventoryMutation,
     @MedusaContext() sharedContext: InventoryMutationContext = {}
   ) {
     if (!sharedContext.transactionManager) throw new Error("INVENTORY_TRANSACTION_REQUIRED")
+    // #761/GAP-FND-INT-04: completion requires an authorized actor; bare
+    // org+ledger is no longer sufficient. Shape is asserted here; freshness
+    // was proven by the reserve adapter in the same request saga.
+    this.assertActorValid(actor, organizationId)
     const manager = sharedContext.transactionManager as {
       execute(sql: string, params: unknown[]): Promise<unknown>
     }
@@ -443,6 +449,7 @@ export default class InventoryModuleService extends InventoryBaseService {
     sellerId: string,
     offerId: string,
     actor: VerifiedInventoryMutation,
+    adapter?: InventoryAuthorizationAdapter,
     @MedusaContext() sharedContext: InventoryMutationContext = {}
   ) {
     if (!sharedContext.transactionManager) throw new Error("INVENTORY_TRANSACTION_REQUIRED")
@@ -472,6 +479,12 @@ export default class InventoryModuleService extends InventoryBaseService {
       return currentRows[0] ?? null
     }
 
+    // #761/GAP-FND-INT-04: fresh L-point AFTER the ledger lock. The captured
+    // reserve actor only pre-validates shape; revocation between reserve and
+    // compensation must be observed by this fresh adapter decision.
+    const freshActor = await this.authorizeMutation_("compensate_transfer", organizationId, adapter, sharedContext)
+    this.assertActorValid(freshActor, organizationId)
+
     await manager.execute(
       `SELECT id FROM da_internal_inventory_item WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [itemId, organizationId]
@@ -495,7 +508,7 @@ export default class InventoryModuleService extends InventoryBaseService {
       {
         id: existing.id,
         quantity_on_hand: nextQty,
-        updated_by_person_id: actor.personId,
+        updated_by_person_id: freshActor.personId,
       },
       sharedContext
     )
@@ -509,14 +522,14 @@ export default class InventoryModuleService extends InventoryBaseService {
         target_seller_id: sellerId,
         target_offer_id: offerId,
         reason: "Teklif stok artışı başarısız olduğu için iç stok geri yüklendi",
-        actor_person_id: actor.personId,
+        actor_person_id: freshActor.personId,
         occurred_at: new Date(),
       },
       sharedContext
     )
     await this.writeAuditAndOutbox_(
       organizationId,
-      actor,
+      freshActor,
       "inventory.transfer_compensated",
       existing.id,
       ["quantity_on_hand"],
@@ -630,10 +643,10 @@ export default class InventoryModuleService extends InventoryBaseService {
     const manager = this.auditDeliveryManager_(context)
     const rows = await manager.execute(
       `UPDATE "da_inventory_audit_outbox"
-       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + interval '30 seconds', "last_error_code" = ?, "updated_at" = now()
+       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + (? * interval '1 second'), "last_error_code" = ?, "updated_at" = now()
        WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
        RETURNING "id"`,
-      [code, claim.id, claim.leaseToken]
+      [retryDelaySeconds(claim.attempt), code, claim.id, claim.leaseToken]
     )
     return Boolean(rows?.length)
   }

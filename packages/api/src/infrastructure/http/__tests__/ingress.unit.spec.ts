@@ -42,6 +42,21 @@ describe("personal ingress (unit contract only)",()=>{
     }
   })
   it.each(["/admin/users/me","/vendor/products","/store/customers/me","/auth/token/refresh","/auth/session","/admin/workflows-executions/a/run"])("rejects unbound native actor credentials: %s",async path=>{const {next,res}=await probe(path,"GET","Bearer native-token");expect(next).not.toHaveBeenCalled();expect(res.status).toHaveBeenCalledWith(401)})
+  // #761/GAP-FND-INT-02: legacy native vehicle routes use a non-coherent,
+  // session-less authorization adapter. They must stay unreachable at the
+  // ingress for EVERY method and credential — any allowlist change that
+  // admits them must fail this lock first.
+  it.each([
+    ["/dogruadres/vehicles","GET"],["/dogruadres/vehicles","POST"],
+    ["/dogruadres/vehicles","PATCH"],["/dogruadres/vehicles","DELETE"],
+    ["/admin/dogruadres/organizations","GET"],["/admin/dogruadres/organizations","POST"],
+  ])("legacy native vehicle surface stays closed at ingress: %s %s",async(path,method)=>{
+    for(const credential of [undefined,"Bearer native-token","Basic invalid"]){
+      const {next,res}=await probe(path,method,credential,true)
+      expect(next).not.toHaveBeenCalled()
+      expect(res.status).toHaveBeenCalledWith(401)
+    }
+  })
   it.each(["/store/regions","/personal","/personal/session"])("preserves allowed locale/auth surface %s",async path=>expect((await probe(path)).next).toHaveBeenCalled())
   it("admits only exact read-only Organization-scoped order-group route, not native customer reads",async()=>{
     expect((await probe("/organization/order-groups","GET")).next).toHaveBeenCalledTimes(1)
