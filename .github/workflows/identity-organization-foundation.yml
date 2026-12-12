@@ -284,7 +284,7 @@ jobs:
           echo 'Document-only: exact SHA/tree/patch checks, trusted Node negative tests, and Markdown diff whitespace passed. No Bun, Medusa, API build, Chrome, Windows or local CodeQL claimed.' >> "$GITHUB_STEP_SUMMARY"
       # Execute PR-authored JavaScript only after the protected-base classification and validation.
       - name: Review and learning record unit contracts
-        run: node --test quality/automation/review-gate.test.mjs
+        run: node --test quality/automation/review-gate.test.mjs quality/automation/documentation-consistency.test.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
         run: node --test quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs
       - name: Live read-only review metadata contract
