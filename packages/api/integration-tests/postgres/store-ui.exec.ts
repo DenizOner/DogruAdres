@@ -2687,6 +2687,18 @@ export default async function({container}:any){
     await reviewer.input("#login input[name=password]",B.password)
     await reviewer.click("#login button")
     await reviewer.wait("!document.getElementById('challenge').hidden||!document.getElementById('workspace').hidden")
+    // MFA-enforced reviewer: password login lands on the TOTP challenge.
+    // Complete it with the fixture's own enrollment seed (same helper the
+    // B06 login flow uses) so the session becomes fully established.
+    if(await reviewer.eval("!document.getElementById('challenge').hidden")){
+      await reviewer.wait("document.getElementById('challenge-seed')?.value?.length>0||document.getElementById('mfa-seed')?.value?.length>0")
+      let seed=await reviewer.eval("(document.getElementById('challenge-seed')?.value||document.getElementById('mfa-seed')?.value||'')")
+      if(String(seed).startsWith('otpauth:'))seed=new URL(String(seed)).searchParams.get('secret')
+      const win=await nextSafeTotpWindow(-1,{minRemainingMs:5000,timeoutMs:35000,desc:'B22 relogin TOTP window'})
+      await reviewer.input("#challenge input[name=code]",otp(String(seed),BigInt(win.counter)))
+      await reviewer.click("#challenge button")
+      await reviewer.wait("!document.getElementById('workspace').hidden")
+    }
     const reloginSession=await reviewer.callFunction(
       "async function(){return (await fetch('/personal/session')).status}")
     assert.equal(reloginSession,200,"Former Member re-logs in with canonical credentials after epoch bump")
