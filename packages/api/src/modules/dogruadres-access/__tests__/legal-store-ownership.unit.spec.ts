@@ -108,7 +108,6 @@ describe("B22 distinct products.edit grant (SQL mock only)",()=>{
     // ordering cannot break the mock.
     const execute=jest.fn(async(sql:string)=>{
       if(sql.includes("da_permission_group_member"))return[]
-      if(sql.includes("da_personal_permission_override"))return[]
       if(sql.includes("da_store_product_permission"))return[{id:"daspg_A"}]
       if(sql.includes("from da_organization_membership"))return[{id:"daomem_A"}]
       return[{seller_id:seller}]

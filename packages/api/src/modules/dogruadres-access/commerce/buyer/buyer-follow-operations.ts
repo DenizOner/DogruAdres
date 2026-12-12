@@ -412,7 +412,7 @@ export class BuyerFollowAndCheckoutOperations {
             and g.permission='buyer.purchase'
             and g.revoked_at is null
             and (g.expires_at is null or g.expires_at>statement_timestamp())
-          )=1
+          )=1)
           -- #778 Slice 2 (review A4/A2), reconciled to #780 KM-01/02/03 canonical
           -- producers: a group grant satisfies L only inside the not-owner
           -- branch, with an audited group-member addition, and an audited
@@ -485,7 +485,8 @@ export class BuyerFollowAndCheckoutOperations {
             join da_audit_outbox po_outbox on po_outbox.source_audit_event_id=po_event.id
               and po_outbox.source_module='dogruadres-access' and po_outbox.deleted_at is null
             where po.action='buyer.purchase' and po.mode='deny' and po.deleted_at is null)
-          ))
+          )
+        )
         and (
           select count(*) from da_verified_actor_binding binding
           join da_actor_mapping actor
