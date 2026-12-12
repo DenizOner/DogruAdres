@@ -639,8 +639,27 @@ export default async function({container}:any){
         return rows[0].n>=1
       },15000,"M0 mobile POST waits on Person BEFORE session/security")
       // NOWAIT would fail if the profile already held the epoch lock.
-      await mobileProbe.query("BEGIN");mobileProbeHeld=true
-      await mobileProbe.query("select epoch from da_person_security where person_id=$1 for update nowait",[A.person])
+      // The barrier above keeps the POST blocked on the Person row for the
+      // whole window below, so the POST cannot reach the security row; a
+      // NOWAIT failure here can only come from a transient unrelated holder
+      // (e.g. a session touch). Retry briefly inside fresh transactions so
+      // only a persistent holder — a real ordering violation — fails the
+      // stage, and report that case explicitly instead of surfacing raw 55P03.
+      let probeAcquired=false
+      const probeDeadline=Date.now()+10000
+      while(!probeAcquired){
+        await mobileProbe.query("BEGIN");mobileProbeHeld=true
+        try{
+          await mobileProbe.query("select epoch from da_person_security where person_id=$1 for update nowait",[A.person])
+          probeAcquired=true
+        }catch(error:any){
+          await mobileProbe.query("ROLLBACK");mobileProbeHeld=false
+          if(error?.code!=="55P03")throw error
+          if(Date.now()>=probeDeadline)throw new Error(
+            "M0 mobile POST already holds the Person security epoch lock while blocked on Person (lock ordering violated)")
+          await new Promise(resolve=>setTimeout(resolve,100))
+        }
+      }
       await mobileProbe.query("ROLLBACK");mobileProbeHeld=false
       // Same Person sign-in uses IdentitySessions.create() with Person→epoch
       // locking; a task-only enrollment session exercises that exact native

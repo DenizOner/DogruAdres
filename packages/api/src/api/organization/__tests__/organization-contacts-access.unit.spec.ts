@@ -38,12 +38,7 @@ describe("/organization/contacts routes", () => {
 
   it("denies cross-organization GET access (403)", async () => {
     ;(access as jest.Mock).mockReturnValue({
-      personalOrganizations: jest.fn(async () => ({
-        person_id: "daprs_1",
-        actor_type: "user",
-        actor_id: "usr_1",
-        organizations: [],
-      })),
+      personalAuthorizedRehberDecision: jest.fn(async () => null),
     })
 
     const res = makeRes()
@@ -57,12 +52,12 @@ describe("/organization/contacts routes", () => {
   it("denies ordinary member or legacy admin without audited grant (403)", async () => {
     for (const role of ["member", "admin"]) {
       ;(access as jest.Mock).mockReturnValue({
-        personalOrganizations: jest.fn(async () => ({
-          person_id: "daprs_1",
-          actor_type: "user",
-          actor_id: "usr_1",
-          organizations: [{ id: "daorg_1", role }],
-        })),
+        personalAuthorizedRehberDecision: jest.fn(async (_t: any, org: string, action: string) => {
+          expect(org).toBe("daorg_1")
+          expect(action).toBe("contacts.read")
+          void role
+          return null
+        }),
       })
 
       const res = makeRes()
@@ -76,11 +71,12 @@ describe("/organization/contacts routes", () => {
 
   it("lists contacts for authorized organization member", async () => {
     ;(access as jest.Mock).mockReturnValue({
-      personalOrganizations: jest.fn(async () => ({
+      personalAuthorizedRehberDecision: jest.fn(async () => ({
         person_id: "daprs_1",
+        organization_id: "daorg_1",
         actor_type: "user",
         actor_id: "usr_1",
-        organizations: [{ id: "daorg_1", role: "owner" }],
+        role: "owner",
       })),
     })
 
@@ -123,6 +119,13 @@ describe("/organization/contacts routes", () => {
       personalMemberships: jest.fn(async () => [
         { id: "daom_1", person_id: "daprs_other", status: "active" },
       ]),
+      personalAuthorizedRehberDecision: jest.fn(async () => ({
+        person_id: "daprs_owner",
+        organization_id: "daorg_1",
+        actor_type: "user",
+        actor_id: "usr_owner",
+        role: "owner",
+      })),
     })
 
     const res = makeRes()
@@ -145,11 +148,12 @@ describe("/organization/contacts routes", () => {
       personalMemberships: jest.fn(async () => [
         { id: "daom_1", person_id: "daprs_emp1", status: "active" },
       ]),
-      personalOrganizations: jest.fn(async () => ({
+      personalAuthorizedRehberDecision: jest.fn(async () => ({
         person_id: "daprs_owner",
+        organization_id: "daorg_1",
         actor_type: "user",
         actor_id: "usr_owner",
-        organizations: [{ id: "daorg_1", role: "owner" }],
+        role: "owner",
       })),
     })
 
@@ -175,11 +179,12 @@ describe("/organization/contacts routes", () => {
 
   it("handles GET_ONE, POST_ONE (depart), and DELETE cleanly", async () => {
     ;(access as jest.Mock).mockReturnValue({
-      personalOrganizations: jest.fn(async () => ({
+      personalAuthorizedRehberDecision: jest.fn(async () => ({
         person_id: "daprs_owner",
+        organization_id: "daorg_1",
         actor_type: "user",
         actor_id: "usr_owner",
-        organizations: [{ id: "daorg_1", role: "owner" }],
+        role: "owner",
       })),
     })
 
@@ -225,5 +230,63 @@ describe("/organization/contacts routes", () => {
     )
     expect(rDel._status).toBe(200)
     expect(rDel._body.deleted).toBe(true)
+  })
+
+  it("rejects linked_membership_id without person_id (400)", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalMemberships: jest.fn(async () => []),
+      personalAuthorizedRehberDecision: jest.fn(async () => ({
+        person_id: "daprs_owner",
+        organization_id: "daorg_1",
+        actor_type: "user",
+        actor_id: "usr_owner",
+        role: "owner",
+      })),
+    })
+
+    const res = makeRes()
+    await POST(
+      {
+        body: {
+          organization_id: "daorg_1",
+          display_name: "Sahte Bağ",
+          linked_membership_id: "daomem_fabricated",
+        },
+        scope: { resolve: jest.fn() },
+      } as any,
+      res
+    )
+    expect(res._status).toBe(400)
+  })
+
+  it("denies create when member lacks the granular contacts.create grant (403)", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalMemberships: jest.fn(async () => []),
+      personalAuthorizedRehberDecision: jest.fn(async (_t: any, _org: string, action: string) =>
+        action === "contacts.update"
+          ? {
+              person_id: "daprs_member",
+              organization_id: "daorg_1",
+              actor_type: "user",
+              actor_id: "usr_member",
+              role: "member",
+            }
+          : null
+      ),
+    })
+    const createContact = jest.fn(async (orgId: string, _payload: any, adapter: any) => {
+      await adapter("create", orgId)
+      return { id: "dacnt_1" }
+    })
+    const res = makeRes()
+    await POST(
+      {
+        body: { organization_id: "daorg_1", display_name: "Granüler Deneme" },
+        headers: {},
+        scope: { resolve: jest.fn(() => ({ createContact })) },
+      } as any,
+      res
+    )
+    expect(res._status).toBe(403)
   })
 })
