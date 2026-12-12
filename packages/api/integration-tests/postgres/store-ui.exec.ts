@@ -2692,11 +2692,10 @@ export default async function({container}:any){
     // Complete it with the fixture's own enrollment seed (same helper the
     // B06 login flow uses) so the session becomes fully established.
     if(await reviewer.eval("!document.getElementById('challenge').hidden")){
-      await reviewer.wait("document.getElementById('challenge-seed')?.value?.length>0||document.getElementById('mfa-seed')?.value?.length>0")
-      let seed=await reviewer.eval("(document.getElementById('challenge-seed')?.value||document.getElementById('mfa-seed')?.value||'')")
-      if(String(seed).startsWith('otpauth:'))seed=new URL(String(seed)).searchParams.get('secret')
-      const win=await nextSafeTotpWindow(-1,{minRemainingMs:5000,timeoutMs:35000,desc:'B22 relogin TOTP window'})
-      await reviewer.input("#challenge input[name=code]",otp(String(seed)))
+      // The enrolled seed lives on the B06Chrome instance (mfaSeed), never
+      // in the challenge DOM. Use the fixture's own proven helper.
+      const code=await reviewer.nextLoginOtp()
+      await reviewer.input("#challenge input[name=code]",code)
       await reviewer.click("#challenge button")
       await reviewer.wait("!document.getElementById('workspace').hidden")
     }
