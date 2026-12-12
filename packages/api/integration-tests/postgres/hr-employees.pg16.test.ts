@@ -35,6 +35,7 @@ import { Migration20261017135550 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261017150237 } from "../../src/modules/dogruadres-access/migrations/Migration20261017150237"
 import { Migration20261018000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261018000000"
 import { Migration20261020230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230000"
+import { Migration20261103200000 } from "../../src/modules/dogruadres-access/migrations/Migration20261103200000"
 import { Migration20261025120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261025120000"
 import { Migration20261028150000 } from "../../src/modules/dogruadres-access/migrations/Migration20261028150000"
 import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
@@ -206,6 +207,7 @@ async function main() {
       await migrate(tx, Migration20261020230000)
       await migrate(tx, Migration20261025120000)
       await migrate(tx, Migration20261028150000)
+      await migrate(tx, Migration20261103200000)
       await migrate(tx, Migration20261209130000)
       await migrate(tx, Migration20261211130000)
       const people: string[] = [OWNER, REVOKED_PERSON, FOREIGN_OWNER]
