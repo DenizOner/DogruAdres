@@ -9,16 +9,25 @@ export type CustomerPasswordResetPayload = {
 }
 
 /**
- * Native Medusa reset tokens are created only by the Auth workflow.
- * Notify customers through the installed Notification/SMTP provider.
- * Never email staff/admin tokens to the customer storefront.
+ * Native Medusa reset tokens are created only by the Auth workflow and
+ * bound to their issuing identity. Notify that identity's own address
+ * through the installed Notification/SMTP provider for every canonical
+ * primary (customer/user/member, KM-11 #780). Never email tokens to any
+ * other recipient; the token grants no membership/actor authority.
  */
 export default async function customerPasswordResetSubscriber({
   event,
   container,
 }: SubscriberArgs<CustomerPasswordResetPayload>) {
   const data = event.data
-  if (!data || data.actor_type !== "customer") return
+  if (!data) return
+  // KM-11 (#780): canonical Person recovery must work across EVERY native
+  // primary binding the Person holds — not only customer. A Person whose
+  // primary is user/member previously received NO reset email and NO
+  // error (silent drop). The reset token itself is bound by the native
+  // Auth workflow to that identity; emailing it to the identity's own
+  // address grants no membership/actor authority by itself.
+  if (!["customer", "user", "member"].includes(data.actor_type ?? "")) return
   if (typeof data.entity_id !== "string" || !data.entity_id ||
       typeof data.token !== "string" || !data.token) return
 
@@ -31,9 +40,9 @@ export default async function customerPasswordResetSubscriber({
       template: "customer-password-reset",
       data: { token: data.token },
     })
-    logger?.info?.("[customer-password-reset] Notification accepted by SMTP transport")
+    logger?.info?.("[password-reset] Notification accepted by SMTP transport")
   } catch {
-    logger?.error?.("[customer-password-reset] Notification dispatch failed")
+    logger?.error?.("[password-reset] Notification dispatch failed")
     throw new Error("Password reset notification dispatch failed")
   }
 }
