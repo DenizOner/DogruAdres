@@ -127,17 +127,18 @@ export function runTextOf(text) {
       blockIndent = null
       // fall through: re-scan the terminating line as a possible run: start
     }
-    const m = line.match(/^(\s*)(?:- )?run:\s*(.*)$/)
+    const m = line.match(/^(\s*)(- )?run:\s*(.*)$/)
     if (!m) continue
-    const rest = m[2]
+    const rest = m[3]
+    // Key column: dash-first steps put following step keys at indent+2.
+    const runIndent = m[1].length + (m[2] ? 2 : 0)
     if (/^[|>][0-9+-]*\s*$/.test(rest)) {
-      blockIndent = m[1].length
+      blockIndent = runIndent
       continue
     }
     if (!rest) continue
     out.push(rest)
     // Plain-scalar multiline run values continue on deeper-indented lines.
-    const runIndent = m[1].length
     while (i + 1 < lines.length) {
       const next = lines[i + 1]
       if (next.trim() === "" || next.match(/^\s*/)[0].length <= runIndent) break

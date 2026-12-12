@@ -96,6 +96,21 @@ describe("workflow token resolution", () => {
     assert.ok(runText.includes("src/plain-multiline.unit.spec.ts"))
     assert.ok(runText.includes("src/block-c.unit.spec.ts"))
   })
+
+  it("measures dash-first run steps by key column, not raw indent", () => {
+    const text = [
+      "      - run: node --test src/dash-a.unit.spec.ts",
+      "        env:",
+      "          NOTE: src/env-not-run.unit.spec.ts",
+      "      - run: |",
+      "          bun test src/dash-b.unit.spec.ts",
+      "      - name: after",
+    ].join("\n")
+    const runText = runTextOf(text)
+    assert.ok(runText.includes("src/dash-a.unit.spec.ts"))
+    assert.ok(runText.includes("src/dash-b.unit.spec.ts"))
+    assert.ok(!runText.includes("env-not-run"))
+  })
 })
 
 describe("findOrphans fail-closed fixtures", () => {
