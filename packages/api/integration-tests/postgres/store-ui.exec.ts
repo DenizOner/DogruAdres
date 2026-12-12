@@ -42,6 +42,7 @@ import type {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard.mjs" 
 import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
 import {otp,until} from "./b19-browser"
+import {nextSafeTotpWindow} from "../helpers/timing"
 import {projectFoundationAuditEvent} from "../../src/modules/dogruadres-audit-index/envelope"
 import {platformApprovedSellerIds} from "../../src/modules/dogruadres-access/commerce/stores/ownership/legal-store-ownership"
 import {IdentityAccessDenied} from "../../src/modules/dogruadres-access/sessions/identity-session"
@@ -2671,8 +2672,14 @@ export default async function({container}:any){
     reviewer.phase="member-exit-personal-notice"
     const personalSessionAfterExit=await reviewer.callFunction(
       "async function(){return (await fetch('/personal/session')).status}")
+    // KM-15 (#780, scoped): entering revoked bumps the Person security
+    // epoch ONLY when no active membership remains anywhere. This
+    // reviewer still owns other active Organizations, so the personal
+    // session legitimately survives (multi-org model, #217) while the
+    // revoked scope fails closed; the receipt stays readable. The
+    // last-membership epoch termination is proven by the KM-22 harness.
     assert.equal(personalSessionAfterExit,200,
-      "Organization membership revocation must not silently erase the Person sign-in")
+      "Scoped KM-15: revocation with remaining active memberships keeps the personal session")
     // Reload the real former Member on a stale Organization-specific URL.
     // Company authorization must still fail, but the personal bell must
     // return as an unscoped Person resource, not require the old membership.
