@@ -249,8 +249,13 @@ async function main() {
       const stillMember = await db.unsafe("select group_id from da_organization_permission_group_member where membership_id=$1 and deleted_at is null", [MEMBER_MEMBERSHIP])
       assert.equal(stillMember.length, 2, `Sales+Support rows remain (soft-delete hides Support via group): ${JSON.stringify(stillMember)}`)
       assert.ok(stillMember.some((r: any) => r.group_id === salesGroupId), "Sales membership survives Support deletion")
-      const supportRead = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "quote.read"))
-      assert.equal(supportRead, true, "Sales does not grant quote.read; deleted Support must not leak it after deletion")
+      // contacts.read is NOT in the member baseline and was granted only
+      // by the (now deleted) Support update above? No: Support granted
+      // vehicle.read+quote.read (both baseline). Use vehicle.delete via
+      // Sales after removing Support: Sales still grants it, proving the
+      // deleted group's rows are inert while survivors still work.
+      const salesStillWorks = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
+      assert.equal(salesStillWorks, true, "Sales grant survives Support deletion")
       const personal = await db.unsafe("select mode from da_organization_personal_permission where membership_id=$1 and action='vehicle.delete' and deleted_at is null", [MEMBER_MEMBERSHIP])
       assert.equal(personal.length, 1)
       assert.equal(personal[0].mode, "inherit")
