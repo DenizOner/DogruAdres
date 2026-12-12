@@ -2679,7 +2679,14 @@ export default async function({container}:any){
       "Membership revocation must terminate the target's live personal session (KM-15 epoch bump)")
     // Re-login with canonical credentials restores the personal session;
     // the exit receipt is then readable as an unscoped Person resource.
-    await reviewer.login(B.email,B.password,B.person)
+    // Navigate to the personal entry so the real login form renders
+    // (the epoch-bumped session shows #login), then submit it.
+    await reviewer.send("Page.navigate",{url:reviewer.origin+"/personal"})
+    await reviewer.wait("document.readyState==='complete' && document.getElementById('login').hidden===false")
+    await reviewer.input("#login input[name=email]",B.email)
+    await reviewer.input("#login input[name=password]",B.password)
+    await reviewer.click("#login button")
+    await reviewer.wait("!document.getElementById('challenge').hidden||!document.getElementById('workspace').hidden")
     const reloginSession=await reviewer.callFunction(
       "async function(){return (await fetch('/personal/session')).status}")
     assert.equal(reloginSession,200,"Former Member re-logs in with canonical credentials after epoch bump")
