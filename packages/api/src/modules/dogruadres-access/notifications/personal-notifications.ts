@@ -22,7 +22,7 @@ export class PersonalNotifications {
     // Membership-exit is personal in EVERY workspace and masks the former
     // company name after access is revoked.
     const rows = await this.db.execute(`with authorized as (
-      select n.id,n.created_at,n.read_at,a.action,
+      select n.id,n.created_at,n.read_at,a.action,a.new_values->>'mode' as permission_mode,
         case when a.action='organization.store_draft_permission_revoked'
           and a.new_values->>'source'='membership_exit'
           then null else o.name end as organization_name
@@ -51,9 +51,7 @@ export class PersonalNotifications {
                           'organization.buyer_permission_revoked',
                           'organization.store_product_permission_granted',
                           'organization.store_product_permission_revoked',
-                          'organization.personal_permission_allowed',
-                          'organization.personal_permission_denied',
-                          'organization.personal_permission_inherited',
+                          'organization.personal_permission_changed',
                           'organization.permission_group_member_added',
                           'organization.permission_group_member_removed')
              and (pref.preferences->'organization_membership'->>'platform')::boolean = false)
@@ -122,16 +120,17 @@ export class PersonalNotifications {
         -- notices. Organization name is masked after membership exit by the
         -- active-membership requirement below; the membership_changed exit
         -- branch further down keeps the post-exit notice personal.
-        (a.action in ('organization.buyer_permission_granted',
+        -- Store-product audits target the Seller; the affected Person is in
+        -- new_values.person_id (receipt owner), so that branch matches there.
+        ((a.action in ('organization.store_product_permission_granted',
+                       'organization.store_product_permission_revoked')
+            and a.new_values->>'person_id'=n.person_id)
+          or (a.action in ('organization.buyer_permission_granted',
                       'organization.buyer_permission_revoked',
-                      'organization.store_product_permission_granted',
-                      'organization.store_product_permission_revoked',
-                      'organization.personal_permission_allowed',
-                      'organization.personal_permission_denied',
-                      'organization.personal_permission_inherited',
+                      'organization.personal_permission_changed',
                       'organization.permission_group_member_added',
                       'organization.permission_group_member_removed')
-          and a.target_id=n.person_id
+            and a.target_id=n.person_id))
           and (?<>'' and a.organization_id=?)
           and o.status='active' and o.deleted_at is null
           and exists(select 1 from da_organization_membership m
@@ -228,7 +227,7 @@ export class PersonalNotifications {
     return {
       notifications: rows[0].items.map((n: {
         id:string;created_at:string;read_at:string|null;
-        action:string;organization_name:string|null
+        action:string;organization_name:string|null;permission_mode?:string|null
       }) => {
         const locked = n.action === 'session.locked'
         const opened = n.action === 'organization.store_application_right_enabled'
@@ -248,9 +247,9 @@ export class PersonalNotifications {
         const buyerRevoked=n.action === 'organization.buyer_permission_revoked'
         const productGranted=n.action === 'organization.store_product_permission_granted'
         const productRevoked=n.action === 'organization.store_product_permission_revoked'
-        const personalAllowed=n.action === 'organization.personal_permission_allowed'
-        const personalDenied=n.action === 'organization.personal_permission_denied'
-        const personalInherited=n.action === 'organization.personal_permission_inherited'
+        const personalAllowed=n.action === 'organization.personal_permission_changed'&&n.permission_mode==='allow'
+        const personalDenied=n.action === 'organization.personal_permission_changed'&&n.permission_mode==='deny'
+        const personalInherited=n.action === 'organization.personal_permission_changed'&&n.permission_mode==='inherit'
         const groupAdded=n.action === 'organization.permission_group_member_added'
         const groupRemoved=n.action === 'organization.permission_group_member_removed'
         const membershipChanged=n.action === 'organization.membership_changed'
@@ -350,9 +349,7 @@ export class PersonalNotifications {
                             'organization.buyer_permission_revoked',
                             'organization.store_product_permission_granted',
                             'organization.store_product_permission_revoked',
-                            'organization.personal_permission_allowed',
-                            'organization.personal_permission_denied',
-                            'organization.personal_permission_inherited',
+                            'organization.personal_permission_changed',
                             'organization.permission_group_member_added',
                             'organization.permission_group_member_removed')
                and (pref.preferences->'organization_membership'->>'platform')::boolean = false)
@@ -418,16 +415,15 @@ export class PersonalNotifications {
               where x.source_audit_event_id=a.id))
           or
           -- #778 Slice 3 mirror of list(): buyer/product + group/override.
-          (a.action in ('organization.buyer_permission_granted',
+          ((a.action in ('organization.store_product_permission_granted',
+                         'organization.store_product_permission_revoked')
+              and a.new_values->>'person_id'=n.person_id)
+            or (a.action in ('organization.buyer_permission_granted',
                         'organization.buyer_permission_revoked',
-                        'organization.store_product_permission_granted',
-                        'organization.store_product_permission_revoked',
-                        'organization.personal_permission_allowed',
-                        'organization.personal_permission_denied',
-                        'organization.personal_permission_inherited',
+                        'organization.personal_permission_changed',
                         'organization.permission_group_member_added',
                         'organization.permission_group_member_removed')
-            and a.target_id=n.person_id
+              and a.target_id=n.person_id))
             and (?<>'' and a.organization_id=?)
             and o.status='active' and o.deleted_at is null
             and exists(select 1 from da_organization_membership m
