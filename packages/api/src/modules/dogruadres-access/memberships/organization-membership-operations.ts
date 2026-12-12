@@ -490,8 +490,13 @@ export class OrganizationMembershipOperations {
     // happen to exclude. Same-transaction + same audit trail; the target
     // re-authenticates with their canonical credentials afterwards.
     if(entersRevoked){
-      const epochBumped=await membershipDb.execute(`update da_person_security
-        set epoch=epoch+1 where person_id=? returning epoch`,[target.person_id])
+      // F1 (#780): the security row is created lazily at first session;
+      // a never-logged-in member has none. Upsert instead of failing the
+      // whole revoke — a person without a security row holds no valid
+      // session anyway, so the bump buys no extra security by denying.
+      const epochBumped=await membershipDb.execute(`insert into da_person_security(person_id,epoch)
+        values (?,1) on conflict (person_id) do update set epoch=da_person_security.epoch+1
+        returning epoch`,[target.person_id])
       if(epochBumped.length!==1)throw new IdentityAccessDenied()
     }
     // #778 Slice 3: notify the affected member (not the actor) in the same tx.

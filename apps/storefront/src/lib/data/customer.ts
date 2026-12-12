@@ -249,33 +249,48 @@ export const updateCustomerAddress = async (formData: FormData): Promise<Custome
 };
 
 export const updateCustomerPassword = async (password: string, token: string): Promise<CustomerActionResult> => {
-  const res = await (sdk.auth.$actorType.$authProvider.update
-    .mutate({
-      $actorType: 'customer',
-      $authProvider: 'emailpass',
-      password,
-      fetchOptions: { headers: { authorization: `Bearer ${token}` } }
-    } as never) as unknown as Promise<unknown>)
-    .then(async () => {
-      // Anonymous password recovery has no session to clear. Setting a blank
-      // session cookie unnecessarily re-renders the entire Next.js route
-      // after the credential was already updated.
-      const authHeaders = await getAuthHeaders();
-      if ('authorization' in authHeaders) {
-        await removeAuthToken();
-      }
-      const customerCacheTag = await getCacheTag('customers');
-      if (customerCacheTag) {
-        revalidateTag(customerCacheTag);
-      }
-      return { success: true, error: null };
-    })
-    .catch(() => {
-      // A reset error must never reveal backend details or bearer values.
-      return { success: false, error: 'Password reset could not be completed. Please request a new link.' };
-    });
-
-  return res;
+  // KM-11 (#780): the reset token is bound by the native Auth workflow to
+  // its issuing identity (customer/user/member primary). The storefront
+  // reset form must therefore try the actor the link was issued for —
+  // but the CLIENT never chooses the actor: each attempt goes to the
+  // native endpoint, which validates the token's purpose+identity
+  // server-side and rejects mismatches. Trying customer first preserves
+  // the historical happy path; user/member follow only on rejection, so
+  // a customer-bound token can never be redeemed as another actor (the
+  // native validateToken consumes the jti atomically on success only).
+  const actorTypes = ["customer", "user", "member"] as const
+  let lastError: unknown = null
+  for (const actorType of actorTypes) {
+    try {
+      await (sdk.auth.$actorType.$authProvider.update
+        .mutate({
+          $actorType: actorType,
+          $authProvider: 'emailpass',
+          password,
+          fetchOptions: { headers: { authorization: `Bearer ${token}` } }
+        } as never) as unknown as Promise<unknown>)
+      lastError = null
+      break
+    } catch (err) {
+      lastError = err
+    }
+  }
+  if (lastError) {
+    // A reset error must never reveal backend details or bearer values.
+    return { success: false, error: 'Password reset could not be completed. Please request a new link.' }
+  }
+  // Anonymous password recovery has no session to clear. Setting a blank
+  // session cookie unnecessarily re-renders the entire Next.js route
+  // after the credential was already updated.
+  const authHeaders = await getAuthHeaders();
+  if ('authorization' in authHeaders) {
+    await removeAuthToken();
+  }
+  const customerCacheTag = await getCacheTag('customers');
+  if (customerCacheTag) {
+    revalidateTag(customerCacheTag);
+  }
+  return { success: true, error: null };
 };
 
 export const sendResetPasswordEmail = async (email: string) => {

@@ -9,9 +9,11 @@ export type CustomerPasswordResetPayload = {
 }
 
 /**
- * Native Medusa reset tokens are created only by the Auth workflow.
- * Notify customers through the installed Notification/SMTP provider.
- * Never email staff/admin tokens to the customer storefront.
+ * Native Medusa reset tokens are created only by the Auth workflow and
+ * bound to their issuing identity. Notify that identity's own address
+ * through the installed Notification/SMTP provider for every canonical
+ * primary (customer/user/member, KM-11 #780). Never email tokens to any
+ * other recipient; the token grants no membership/actor authority.
  */
 export default async function customerPasswordResetSubscriber({
   event,
