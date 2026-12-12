@@ -10,10 +10,10 @@
  * engine or keep a local role shortcut. New actions require a deliberate
  * catalog entry plus consumer wiring; absence from this list fails closed.
  */
-export type OrganizationAction = "buyer.purchase" | "products.edit" | "invitation.manage" | "membership.manage" | "membership.list" | "audit.timeline.read" | "organization.read" | "price.group.manage" | "store.follow" | "store.application.draft.manage" | "contacts.read" | "contacts.manage" | "inventory.read" | "inventory.manage" | "vehicle.read" | "vehicle.create" | "vehicle.update" | "vehicle.delete" | "quote.create" | "quote.read" | "quote.update" | "quote.approve" | "quote.send" | "quote.export" | "quote.delete" | "quote.settings"
+export type OrganizationAction = "buyer.purchase" | "products.edit" | "invitation.manage" | "membership.manage" | "membership.list" | "audit.timeline.read" | "organization.read" | "price.group.manage" | "store.follow" | "store.application.draft.manage" | "contacts.read" | "contacts.manage" | "contacts.create" | "contacts.update" | "contacts.archive" | "contacts.delete" | "contacts.merge" | "contacts.identity.link" | "contacts.sensitive.read" | "contacts.sensitive.manage" | "contacts.import" | "inventory.read" | "inventory.manage" | "vehicle.read" | "vehicle.create" | "vehicle.update" | "vehicle.delete" | "quote.create" | "quote.read" | "quote.update" | "quote.approve" | "quote.send" | "quote.export" | "quote.delete" | "quote.settings"
 
 export const DEFAULT_OWNER_ACTIONS: readonly OrganizationAction[] =
-  Object.freeze(["buyer.purchase","products.edit","invitation.manage","membership.manage","membership.list","audit.timeline.read","organization.read","price.group.manage","store.follow","store.application.draft.manage","contacts.read","contacts.manage","inventory.read","inventory.manage","vehicle.read","vehicle.create","vehicle.update","vehicle.delete","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export","quote.delete","quote.settings"])
+  Object.freeze(["buyer.purchase","products.edit","invitation.manage","membership.manage","membership.list","audit.timeline.read","organization.read","price.group.manage","store.follow","store.application.draft.manage","contacts.read","contacts.manage","contacts.create","contacts.update","contacts.archive","contacts.delete","contacts.merge","contacts.identity.link","contacts.sensitive.read","contacts.sensitive.manage","contacts.import","inventory.read","inventory.manage","vehicle.read","vehicle.create","vehicle.update","vehicle.delete","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export","quote.delete","quote.settings"])
 
 /** KM-04 permission catalog: action -> owning module. This is the single
  * registry every module consults; there is no per-module second catalog. */
@@ -30,6 +30,15 @@ export const PERMISSION_CATALOG: Readonly<Record<OrganizationAction, string>> = 
   "store.application.draft.manage": "dogruadres-access",
   "contacts.read": "dogruadres-rehber",
   "contacts.manage": "dogruadres-rehber",
+  "contacts.create": "dogruadres-rehber",
+  "contacts.update": "dogruadres-rehber",
+  "contacts.archive": "dogruadres-rehber",
+  "contacts.delete": "dogruadres-rehber",
+  "contacts.merge": "dogruadres-rehber",
+  "contacts.identity.link": "dogruadres-rehber",
+  "contacts.sensitive.read": "dogruadres-rehber",
+  "contacts.sensitive.manage": "dogruadres-rehber",
+  "contacts.import": "dogruadres-rehber",
   "inventory.read": "dogruadres-inventory",
   "inventory.manage": "dogruadres-inventory",
   "vehicle.read": "dogruadres-vehicle",
