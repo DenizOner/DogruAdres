@@ -64,6 +64,13 @@ export function normalizeQuoteItems(raw: unknown): {
   }
 }
 
+export const idempotencyKeySchema = z
+  .string()
+  .trim()
+  .min(8)
+  .max(128)
+  .regex(/^[A-Za-z0-9_-]+$/)
+
 export const createQuoteSchema = z
   .object({
     vehicle_id: z
@@ -83,6 +90,7 @@ export const createQuoteSchema = z
       .nullable()
       .optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
+    idempotency_key: idempotencyKeySchema.optional(),
   })
   .strict()
   .refine((v) => Boolean(v.vehicle_id || v.recipient_contact_id), {
@@ -102,21 +110,26 @@ export const updateQuoteSchema = z
       .regex(/^[A-Za-z0-9_-]{4,128}$/)
       .nullable()
       .optional(),
+    vehicle_id: z
+      .string()
+      .regex(/^daveh_[A-Za-z0-9_-]{1,80}$/)
+      .nullable()
+      .optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
-    expected_version: z.number().int().min(1).optional(),
+    expected_version: z.number().int().min(1),
   })
   .strict()
 
 export const approveQuoteSchema = z
   .object({
-    expected_version: z.number().int().min(1).optional(),
+    expected_version: z.number().int().min(1),
   })
   .strict()
 
 export const transitionQuoteSchema = z
   .object({
-    status: z.enum(["draft", "approved", "sent", "accepted", "rejected", "expired", "cancelled"]),
-    expected_version: z.number().int().min(1).optional(),
+    status: z.enum(["accepted", "rejected", "expired", "cancelled"]),
+    expected_version: z.number().int().min(1),
   })
   .strict()
 
@@ -129,7 +142,28 @@ export const recordSendSchema = z
       .nullable()
       .optional(),
     recipient_channel: z.enum(["email", "phone", "whatsapp", "manual"]),
-    expected_version: z.number().int().min(1).optional(),
+    expected_version: z.number().int().min(1),
+  })
+  .strict()
+
+export const cloneQuoteSchema = z
+  .object({
+    source_quote_id: z.string().regex(/^daqt_[A-Za-z0-9_-]{1,80}$/),
+    idempotency_key: idempotencyKeySchema.optional(),
+  })
+  .strict()
+
+export const companySnapshotSchema = z
+  .object({
+    legal_name: z.string().trim().min(1).max(200).nullable().optional(),
+    tax_identifier: z
+      .string()
+      .trim()
+      .max(32)
+      .nullable()
+      .optional(),
+    phone: z.string().trim().max(40).nullable().optional(),
+    address: z.string().trim().max(500).nullable().optional(),
   })
   .strict()
 
