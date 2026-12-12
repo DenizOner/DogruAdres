@@ -1,0 +1,13 @@
+# Codecov project configuration (https://docs.codecov.com/docs/codecov-yaml).
+# Coverage upload runs in the Foundation workflow's required `static` job
+# (Jest --coverage -> codecov/codecov-action). Statuses are informational:
+# they report coverage evidence on PRs without blocking merge; the merge gate
+# remains the repository's own CI + independent review (#208).
+coverage:
+  status:
+    project:
+      default:
+        informational: true
+    patch:
+      default:
+        informational: true
