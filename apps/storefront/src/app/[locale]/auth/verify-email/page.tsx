@@ -177,7 +177,16 @@ export default function VerifyEmailPage() {
         if (!isMounted) return
 
         if (!response.ok || !data.ok) {
-          setState("invalid")
+          // KM-13 (#780): consumed/expired now arrive as ok:false with an
+          // explicit status; map by status BEFORE the generic invalid
+          // fallback so consumed links never render as "invalid".
+          if (data.status === "consumed") {
+            setState("consumed")
+          } else if (data.status === "expired") {
+            setState("expired")
+          } else {
+            setState("invalid")
+          }
           setErrorMessage("")
           return
         }
