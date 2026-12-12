@@ -13,6 +13,7 @@ import { verifiedGroupActionGrant, verifiedPersonalOverride } from "../authoriza
 import { verifiedBuyerPurchaseGrant } from "../commerce/buyer/buyer-permission"
 import { verifiedStoreDraftGrant } from "../commerce/stores/applications/store-application-draft"
 import { DOGRUADRES_AUDIT_MODULE, type FoundationAuditInput } from "../foundation-types"
+import { queueDigestIfEligible } from "../notifications/notification-preferences"
 
 /**
  * #778 Slice 2: protected-Owner-managed permission groups and three-state
@@ -74,6 +75,17 @@ export class PermissionGroupOperations {
       `insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,clock_timestamp())`,
       [`security_${auditId}`, auditId],
     )
+  }
+
+  /** #778 Slice 3: notify the affected member about a permission change. */
+  private async notifyMember_(db: SecuritySql, personId: string, org: string, auditId: string, auditAction: string, context: Context) {
+    await db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id)
+      values (?,?,?)`, [`danot_${randomUUID()}`, personId, auditId])
+    await queueDigestIfEligible(db, {
+      person_id: personId, organization_id: org,
+      category: "organization_membership", event_action: auditAction,
+      audit_event_id: auditId, summary_key: "permission_change",
+    })
   }
 
   async personalListPermissionGroups(token: string, org: string, context: Context = {}) {
@@ -225,6 +237,7 @@ export class PermissionGroupOperations {
       membership_id: membershipId, person_id: target.person_id,
       added_by_person_id: identity.person_id, source_audit_event_id: audit.id,
     }], context)
+    await this.notifyMember_(db, target.person_id, org, audit.id, audit.action, context)
     return { id: memberId, group_id: groupId, membership_id: membershipId }
   }
 
@@ -245,6 +258,7 @@ export class PermissionGroupOperations {
       { group_id: groupId, membership_id: membershipId, status: "removed" }, context)
     await this.securityOutbox_(audit.id, context)
     await db.execute(`update da_permission_group_member set deleted_at=clock_timestamp() where id=? and deleted_at is null`, [rows[0].id])
+    await this.notifyMember_(db, rows[0].person_id, org, audit.id, audit.action, context)
     return { id: rows[0].id, group_id: groupId, membership_id: membershipId, status: "removed" }
   }
 
@@ -303,6 +317,7 @@ export class PermissionGroupOperations {
         { person_id: target.person_id, action, decision: "inherit" }, context)
       await this.securityOutbox_(audit.id, context)
       await db.execute(`update da_personal_permission_override set deleted_at=clock_timestamp() where id=? and deleted_at is null`, [previous.id])
+      await this.notifyMember_(db, target.person_id, org, audit.id, audit.action, context)
       return { membership_id: membershipId, action, decision: "inherit" }
     }
     const auditAction = decision === "allow"
@@ -315,6 +330,7 @@ export class PermissionGroupOperations {
     if (previous) {
       await db.execute(`update da_personal_permission_override set decision=?, issued_by_person_id=?, source_audit_event_id=? where id=?`,
         [decision, identity.person_id, audit.id, previous.id])
+      await this.notifyMember_(db, target.person_id, org, audit.id, audit.action, context)
       return { id: previous.id, membership_id: membershipId, action, decision }
     }
     const overrideId = `dappo_${randomUUID()}`
@@ -323,6 +339,7 @@ export class PermissionGroupOperations {
       membership_id: membershipId, action, decision,
       issued_by_person_id: identity.person_id, source_audit_event_id: audit.id,
     }], context)
+    await this.notifyMember_(db, target.person_id, org, audit.id, audit.action, context)
     return { id: overrideId, membership_id: membershipId, action, decision }
   }
 

@@ -479,6 +479,11 @@ export class OrganizationMembershipOperations {
     const auditManager=sharedContext.transactionManager as {flush():Promise<void>}
     await auditManager.flush()
     await securitySql(sharedContext.transactionManager).execute(`insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,clock_timestamp())`,['security_'+membershipAudit.id,membershipAudit.id])
+    // #778 Slice 3: notify the affected member (not the actor) in the same tx.
+    if(target.person_id!==input.actor_person_id){
+      await membershipDb.execute(`insert into da_notification_receipt(id,person_id,audit_event_id)
+        values (?,?,?)`,["danot_"+randomUUID(),target.person_id,membershipAudit.id])
+    }
     if(leavesOrdinaryMember){
       // Revocation/role exit is a terminal authorization event, not a
       // temporary pause: a later invitation accepting the SAME membership ID

@@ -45,8 +45,22 @@ export class PersonalNotifications {
             (a.action in ('organization.membership_invited',
                           'organization.membership_joined',
                           'organization.membership_role_changed',
-                          'organization.membership_revoked')
+                          'organization.membership_revoked',
+                          'organization.membership_changed',
+                          'organization.buyer_permission_granted',
+                          'organization.buyer_permission_revoked',
+                          'organization.store_product_permission_granted',
+                          'organization.store_product_permission_revoked',
+                          'organization.personal_permission_allowed',
+                          'organization.personal_permission_denied',
+                          'organization.personal_permission_inherited',
+                          'organization.permission_group_member_added',
+                          'organization.permission_group_member_removed')
              and (pref.preferences->'organization_membership'->>'platform')::boolean = false)
+            or
+            (a.action in ('organization.store_product_permission_granted',
+                          'organization.store_product_permission_revoked')
+             and (pref.preferences->'seller_operations'->>'platform')::boolean = false)
           )
       )
       and (
@@ -103,6 +117,34 @@ export class PersonalNotifications {
               and m.revoked_at is null and m.deleted_at is null)
           and exists(select 1 from da_audit_outbox x
             where x.source_audit_event_id=a.id))
+        or
+        -- #778 Slice 3: buyer/product permission + group/override personal
+        -- notices. Organization name is masked after membership exit by the
+        -- active-membership requirement below; the membership_changed exit
+        -- branch further down keeps the post-exit notice personal.
+        (a.action in ('organization.buyer_permission_granted',
+                      'organization.buyer_permission_revoked',
+                      'organization.store_product_permission_granted',
+                      'organization.store_product_permission_revoked',
+                      'organization.personal_permission_allowed',
+                      'organization.personal_permission_denied',
+                      'organization.personal_permission_inherited',
+                      'organization.permission_group_member_added',
+                      'organization.permission_group_member_removed')
+          and a.target_id=n.person_id
+          and (?<>'' and a.organization_id=?)
+          and o.status='active' and o.deleted_at is null
+          and exists(select 1 from da_organization_membership m
+            where m.person_id=n.person_id and m.organization_id=a.organization_id
+              and m.status='active' and m.revoked_at is null and m.deleted_at is null)
+          and exists(select 1 from da_audit_outbox x
+            where x.source_audit_event_id=a.id))
+        or
+        (a.action='organization.membership_changed'
+          and a.resource='membership'
+          and a.target_id in (select id from da_organization_membership
+            where person_id=n.person_id and organization_id=a.organization_id)
+          and (?<>'' and a.organization_id=?))
         or
         (a.action='organization.store_draft_permission_revoked'
           and a.resource='store-draft-permission'
@@ -169,6 +211,8 @@ export class PersonalNotifications {
       [s.person_id, organization ?? '', organization ?? '',
        organization ?? '', organization ?? '',
        s.person_id, organization ?? '', organization ?? '',
+       organization ?? '', organization ?? '',
+       organization ?? '', organization ?? '',
        s.person_id, offset])
     // Exactly one SQL statement determines the list, unread count and page.
     // A stored reason, actor identifier or staff grant never crosses the API.
@@ -191,9 +235,29 @@ export class PersonalNotifications {
         const platformReviewDecision=n.action === 'organization.store_platform_closing_review_decided'
         const adminAlert=n.action === 'organization.store_platform_closing_mail_admin_alert'
         const lateOwner=n.action === 'organization.store_platform_closing_owner_added'
+        const buyerGranted=n.action === 'organization.buyer_permission_granted'
+        const buyerRevoked=n.action === 'organization.buyer_permission_revoked'
+        const productGranted=n.action === 'organization.store_product_permission_granted'
+        const productRevoked=n.action === 'organization.store_product_permission_revoked'
+        const personalAllowed=n.action === 'organization.personal_permission_allowed'
+        const personalDenied=n.action === 'organization.personal_permission_denied'
+        const personalInherited=n.action === 'organization.personal_permission_inherited'
+        const groupAdded=n.action === 'organization.permission_group_member_added'
+        const groupRemoved=n.action === 'organization.permission_group_member_removed'
+        const membershipChanged=n.action === 'organization.membership_changed'
         return {
           id:n.id,created_at:n.created_at,read_at:n.read_at,
-          title:locked?'Oturum kilitlendi':draftGranted?
+          title:locked?'Oturum kilitlendi':buyerGranted?
+            'Satın alma izni verildi':buyerRevoked?
+            'Satın alma izni kaldırıldı':productGranted?
+            'Ürün düzenleme izni verildi':productRevoked?
+            'Ürün düzenleme izni kaldırıldı':personalAllowed?
+            'Kişisel izin verildi':personalDenied?
+            'Kişisel izin kaldırıldı':personalInherited?
+            'İzin grup yetkisine döndü':groupAdded?
+            'Yetki grubuna eklendiniz':groupRemoved?
+            'Yetki grubundan çıkarıldınız':membershipChanged?
+            'Şirket yetkiniz güncellendi':draftGranted?
             'Mağaza taslağı hazırlama izni verildi':draftRevoked?
             'Mağaza taslağı hazırlama izni kaldırıldı':storeRejected?
             'Mağaza başvurusu reddedildi':storeReactivated?
@@ -210,6 +274,16 @@ export class PersonalNotifications {
           context:locked?'Kişisel hesabınız':n.organization_name,
           description:locked?
             'Bir tarayıcı oturumunuz kilitlendi. Yeniden açmak için giriş yapabilirsiniz.':
+            buyerGranted?'Bu şirket adına satın alma yapabilirsiniz. Yetkiniz şirket Owner\'ı tarafından verildi; güncel durumu şirket alanından kontrol edin.':
+            buyerRevoked?'Bu şirket adına satın alma yetkiniz kaldırıldı. Şirket alanındaki etkin izinlerinizi kontrol edin.':
+            productGranted?'Bu şirketin mağaza ürünlerini düzenleyebilirsiniz. Yetkiniz şirket Owner\'ı tarafından verildi.':
+            productRevoked?'Mağaza ürün düzenleme yetkiniz kaldırıldı. Şirket alanındaki etkin izinlerinizi kontrol edin.':
+            personalAllowed?'Size kişisel bir izin verildi. Etkin izinlerinizi şirket alanına bakarak doğrulayabilirsiniz.':
+            personalDenied?'Size ait kişisel izin kaldırıldı. Geçerli gruplarınızdan gelen izinler varsa onlar sürer.':
+            personalInherited?'Kişisel izniniz kaldırıldı; yetkiniz artık yalnız üye olduğunuz gruplardan geliyorsa sürer.':
+            groupAdded?'Bir yetki grubuna eklendiniz. Grubun izinleri etkin izinlerinize yansıyabilir; şirket alanından kontrol edin.':
+            groupRemoved?'Bir yetki grubundan çıkarıldınız. Artık o grubun izinleri geçerli değildir.':
+            membershipChanged?'Şirket üyeliğiniz veya rolünüz güncellendi. Güncel etkin izinlerinizi şirket alanından kontrol edin.':
             draftGranted?'Bu şirkette mağaza başvuru taslağı hazırlayıp düzenleyebilirsiniz; başvuru gönderemezsiniz.':
             draftRevoked?'Bu şirketin mağaza başvuru taslaklarına erişim izniniz kaldırıldı.':
             storeRejected?'Şirketinizin bekleyen mağaza başvurusu platform tarafından reddedildi. Ayrıntıları yalnız yetkili şirket alanından inceleyebilirsiniz.':
@@ -255,8 +329,22 @@ export class PersonalNotifications {
               (a.action in ('organization.membership_invited',
                             'organization.membership_joined',
                             'organization.membership_role_changed',
-                            'organization.membership_revoked')
+                            'organization.membership_revoked',
+                            'organization.membership_changed',
+                            'organization.buyer_permission_granted',
+                            'organization.buyer_permission_revoked',
+                            'organization.store_product_permission_granted',
+                            'organization.store_product_permission_revoked',
+                            'organization.personal_permission_allowed',
+                            'organization.personal_permission_denied',
+                            'organization.personal_permission_inherited',
+                            'organization.permission_group_member_added',
+                            'organization.permission_group_member_removed')
                and (pref.preferences->'organization_membership'->>'platform')::boolean = false)
+              or
+              (a.action in ('organization.store_product_permission_granted',
+                            'organization.store_product_permission_revoked')
+               and (pref.preferences->'seller_operations'->>'platform')::boolean = false)
             )
         )
         and (
@@ -313,6 +401,31 @@ export class PersonalNotifications {
                 and m.revoked_at is null and m.deleted_at is null)
             and exists(select 1 from da_audit_outbox x
               where x.source_audit_event_id=a.id))
+          or
+          -- #778 Slice 3 mirror of list(): buyer/product + group/override.
+          (a.action in ('organization.buyer_permission_granted',
+                        'organization.buyer_permission_revoked',
+                        'organization.store_product_permission_granted',
+                        'organization.store_product_permission_revoked',
+                        'organization.personal_permission_allowed',
+                        'organization.personal_permission_denied',
+                        'organization.personal_permission_inherited',
+                        'organization.permission_group_member_added',
+                        'organization.permission_group_member_removed')
+            and a.target_id=n.person_id
+            and (?<>'' and a.organization_id=?)
+            and o.status='active' and o.deleted_at is null
+            and exists(select 1 from da_organization_membership m
+              where m.person_id=n.person_id and m.organization_id=a.organization_id
+                and m.status='active' and m.revoked_at is null and m.deleted_at is null)
+            and exists(select 1 from da_audit_outbox x
+              where x.source_audit_event_id=a.id))
+          or
+          (a.action='organization.membership_changed'
+            and a.resource='membership'
+            and a.target_id in (select id from da_organization_membership
+              where person_id=n.person_id and organization_id=a.organization_id)
+            and (?<>'' and a.organization_id=?))
         or
         (a.action='organization.store_draft_permission_revoked'
           and a.resource='store-draft-permission'
@@ -329,6 +442,8 @@ export class PersonalNotifications {
               and x.deleted_at is null))
         ) for update of n`,
       [id,s.person_id,organization ?? '',organization ?? '',
+        organization ?? '',organization ?? '',
+        organization ?? '',organization ?? '',
         organization ?? '',organization ?? ''])
     let admin=false
     let late=false
