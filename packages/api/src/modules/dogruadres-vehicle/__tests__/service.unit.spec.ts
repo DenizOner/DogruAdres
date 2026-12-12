@@ -409,8 +409,8 @@ describe("Closed Vehicle mutation foundation", () => {
     f.context.transactionManager.execute.mockResolvedValueOnce([{ id: "davob_1" }])
     await f.service.deferVehicleAudit(claim, "INDEX_UNAVAILABLE", f.context)
     const deferCall = f.context.transactionManager.execute.mock.calls.at(-1) as any[]
-    expect(deferCall[0]).toContain('"next_attempt_at" = now() + interval \'30 seconds\'')
-    expect(deferCall[1]).toEqual(["INDEX_UNAVAILABLE", claim.id, claim.leaseToken])
+    expect(deferCall[0]).toContain('"next_attempt_at" = now() + (? * interval \'1 second\')')
+    expect(deferCall[1]).toEqual([30, "INDEX_UNAVAILABLE", claim.id, claim.leaseToken])
     f.context.transactionManager.execute.mockResolvedValueOnce(undefined as never)
     expect(await f.service.quarantineVehicleAudit(claim, "INDEX_CONFLICT", f.context)).toBe(false)
   })

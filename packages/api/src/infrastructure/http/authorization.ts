@@ -80,6 +80,8 @@ export async function requireOrganizationAccess(
         requestedAction === "vehicle.create" ||
         requestedAction === "vehicle.update"
       ) {
+        // KM-04 (#780): central catalog baseline. Active member/admin may
+        // read/create/update own-org vehicles; delete is Owner-only below.
         if (membership.role === "member" || membership.role === "admin") return true
         if (membership.role === "owner") {
           return membership.protected_owner === true
@@ -87,11 +89,18 @@ export async function requireOrganizationAccess(
         return false
       }
       if (requestedAction === "vehicle.delete") {
-        if (membership.role === "admin") return true
+        // Legacy company "admin" has no inherent privilege (KM-07). A
+        // current protected Owner may delete; a non-Owner needs an
+        // explicit KM-02/KM-03 group/personal grant proven by a fresh
+        // live effective-permission read (F3, #780) — never the label.
         if (membership.role === "owner") {
           return membership.protected_owner === true
         }
-        return false
+        try {
+          return await service.personalEffectivePermission(membership.id, "vehicle.delete")
+        } catch {
+          return false
+        }
       }
       return false
     },

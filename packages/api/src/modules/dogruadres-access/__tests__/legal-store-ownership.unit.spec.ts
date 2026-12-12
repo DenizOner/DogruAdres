@@ -153,15 +153,18 @@ describe("B22 distinct products.edit grant (SQL mock only)",()=>{
 
 describe("B22 shared Owner action policy (pure decision, NOT live policy administration)",()=>{
   it("grants the currently approved Owner defaults only with fresh protected membership proof",()=>{
-    expect(DEFAULT_OWNER_ACTIONS).toEqual(["buyer.purchase","products.edit","invitation.manage","membership.manage","membership.list","audit.timeline.read","organization.read","price.group.manage","store.follow","store.application.draft.manage","contacts.read","contacts.manage","inventory.read","inventory.manage"])
+    expect(DEFAULT_OWNER_ACTIONS).toEqual(["buyer.purchase","products.edit","invitation.manage","membership.manage","membership.list","audit.timeline.read","organization.read","price.group.manage","store.follow","store.application.draft.manage","contacts.read","contacts.manage","inventory.read","inventory.manage","vehicle.read","vehicle.create","vehicle.update","vehicle.delete","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export","quote.delete","quote.settings"])
     expect(Object.isFrozen(DEFAULT_OWNER_ACTIONS)).toBe(true)
     for(const action of DEFAULT_OWNER_ACTIONS){
       expect(ownerRoleAllows(action)).toBe(true)
       expect(organizationActionAllowed("owner",action,true,false)).toBe(true)
       expect(organizationActionAllowed("owner",action,false,true)).toBe(false)
-      expect(organizationActionAllowed("member",action,false,false)).toBe(false)
-      expect(organizationActionAllowed("admin",action,false,false)).toBe(false)
-      expect(organizationActionAllowed("member",action,false,true)).toBe(!["invitation.manage","membership.manage","membership.list","audit.timeline.read","price.group.manage","store.follow"].includes(action))
+      expect(organizationActionAllowed("member",action,false,false)).toBe(["organization.read","vehicle.read","vehicle.create","vehicle.update","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export"].includes(action))
+      expect(organizationActionAllowed("admin",action,false,false)).toBe(["organization.read","vehicle.read","vehicle.create","vehicle.update","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export"].includes(action))
+      expect(organizationActionAllowed("member",action,false,true)).toBe(!["invitation.manage","membership.manage","membership.list","audit.timeline.read","price.group.manage","store.follow","vehicle.delete","quote.delete","quote.settings"].includes(action))
+      // KM-04 (#780) member baseline: own-org scoped reads/writes every
+      // active member already had are preserved (no silent revocation);
+      // vehicle.delete/quote.delete/quote.settings stay grantless-false.
     }
     expect(organizationActionAllowed("admin","store.application.draft.manage",false,true)).toBe(false)
     expect(organizationActionAllowed("member","store.application.draft.manage",false,true)).toBe(true)

@@ -181,8 +181,10 @@ describe("server-only MFA enrollment (default-closed and purpose bound)",()=>{
     auth.listAuthMfa.mockResolvedValue([{
       id:"pending_other",auth_identity_id:"auth_other",provider:"totp",status:"pending",
     }])
-    await expect(call({action:"resume",email:"self@example.invalid",password:"pw"}))
-      .rejects.toThrow("Native MFA factor state unavailable")
+    // #761/#614-4: ambiguity surfaces as a shaped 409 (no unhandled throw,
+    // no enrollment begin).
+    const r=await call({action:"resume",email:"self@example.invalid",password:"pw"})
+    expect(r.status).toHaveBeenCalledWith(409)
     expect(service.personalBeginMfaEnrollment).not.toHaveBeenCalled()
   })
   it("cannot resume without pending factor or use invalid actor/factor selector",async()=>{

@@ -29,6 +29,10 @@ export const scriptMfa: string = `  async function refreshMfa(){
       if(el('mfa-override'))el('mfa-override').textContent=data.platform.platform_mode==='required'?'Platform tarafından zorunlu':data.platform.platform_mode==='disabled'?'Platform tarafından devre dışı; kişisel tercihiniz korunur':'Kişisel tercihinizi değiştirebilirsiniz';
       if(el('mfa-management'))el('mfa-management').hidden=data.native_factor_state!=='enabled';if(el('mfa-disable'))el('mfa-disable').hidden=data.platform.platform_mode==='required';
       if(el('mfa-platform'))el('mfa-platform').elements.platform_mode.value=data.platform.platform_mode;
+      // #761/#614-7: a successful server re-read releases any recovery fence
+      // left by an uncertain earlier attempt (codes may have rotated — the
+      // user must be able to retry from verified state, never dead-fenced).
+      if(el('mfa-recovery'))el('mfa-recovery').disabled=false;
       if(el('mfa-person')){el('mfa-person').elements.user_enabled.disabled=data.platform.platform_mode!=='optional';
       el('mfa-person').querySelector('button').disabled=data.platform.platform_mode!=='optional';}
       const names={required:'Herkes için zorunlu',optional:'Seçime bağlı',disabled:'Devre dışı'};

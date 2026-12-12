@@ -1033,7 +1033,7 @@ export async function verifyB22PlatformClosingAppeal(input:{
       "Real Chrome GET must never consume the native verification code")
     assert.deepEqual(result.confirmed,{http:200,ok:true,state:"confirmed"},
       "Explicit real Chrome POST must consume the native verification code")
-    assert.deepEqual(result.after,{http:200,ok:true,state:"consumed"},
+    assert.deepEqual(result.after,{http:200,ok:false,state:"consumed"},
       "Real Chrome GET must reflect the consumed native email proof")
     assert.ok([400,409].includes(result.replay.http)&&result.replay.ok===false,
       "Native email confirmation token must deny a second POST")

@@ -14,7 +14,7 @@ import {
 import { addBusinessDays, renderQuotePdf, renderQuoteJpgAsync } from "./document-renderer"
 import { projectQuoteAudit } from "./audit-envelope"
 import { QUOTE_SOURCE } from "./constants"
-import type { OutboxClaim, DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
+import { retryDelaySeconds, type OutboxClaim, type DeliveryErrorCode } from "../dogruadres-audit-index/delivery-policy"
 
 export type VerifiedQuoteMutation = {
   organizationId: string
@@ -22,6 +22,10 @@ export type VerifiedQuoteMutation = {
   actorType: "user" | "member" | "customer"
   actorId: string
   role: "owner" | "admin" | "member"
+  /** F3 (#780): set ONLY by the Policy-A route adapter after a fresh
+   * KM-02/KM-03 effective-permission read proved a group/personal grant
+   * for quote.delete/quote.settings. Never client-supplied. */
+  grantedViaPermissionGroups?: boolean
 }
 export type QuoteOperation = "create" | "update" | "delete" | "export" | "settings"
 export type QuoteAuthorizationAdapter = (
@@ -65,7 +69,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       !actor.actorId ||
       !["user", "member", "customer"].includes(actor.actorType) ||
       !["owner", "admin", "member"].includes(actor.role) ||
-      ((operation === "delete" || operation === "settings") && actor.role === "member")
+      ((operation === "delete" || operation === "settings") && actor.role !== "owner" && actor.grantedViaPermissionGroups !== true)
     ) {
       throw new Error("QUOTE_ACCESS_DENIED")
     }
@@ -381,6 +385,10 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = updateQuoteSchema.parse(input)
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    // #761/GAP-FND-INT-03: pre-lock authorization — never disclose existence,
+    // version or validation state to unauthorized callers. L-point below stays.
+    const preAuth = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    this.assertActor_(preAuth, organizationId, "update")
     await manager.execute(
       `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [quoteId, organizationId]
@@ -558,6 +566,8 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = approveQuoteSchema.parse(input ?? {})
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    const preAuth = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    this.assertActor_(preAuth, organizationId, "update")
     await manager.execute(
       `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [quoteId, organizationId]
@@ -607,6 +617,8 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = transitionQuoteSchema.parse(input)
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    const preAuth = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    this.assertActor_(preAuth, organizationId, "update")
     await manager.execute(
       `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [quoteId, organizationId]
@@ -699,6 +711,8 @@ export default class QuoteModuleService extends QuoteBaseService {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = recordSendSchema.parse(input)
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    const preAuth = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
+    this.assertActor_(preAuth, organizationId, "update")
     await manager.execute(
       `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [quoteId, organizationId]
@@ -810,6 +824,8 @@ export default class QuoteModuleService extends QuoteBaseService {
   ) {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+    const preAuth = await this.authorizeMutation_("delete", organizationId, adapter, sharedContext)
+    this.assertActor_(preAuth, organizationId, "delete")
     await manager.execute(
       `SELECT id FROM da_quote WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE`,
       [quoteId, organizationId]
@@ -899,10 +915,10 @@ export default class QuoteModuleService extends QuoteBaseService {
     const manager = this.auditDeliveryManager_(context)
     const rows = await manager.execute(
       `UPDATE "da_quote_audit_outbox"
-       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + interval '30 seconds', "last_error_code" = ?, "updated_at" = now()
+       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + (? * interval '1 second'), "last_error_code" = ?, "updated_at" = now()
        WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
        RETURNING "id"`,
-      [code, claim.id, claim.leaseToken]
+      [retryDelaySeconds(claim.attempt), code, claim.id, claim.leaseToken]
     )
     return Boolean(rows?.length)
   }

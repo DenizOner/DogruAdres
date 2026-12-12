@@ -173,7 +173,9 @@ export async function verifyB22NativeOwnerMailRetry(input:{
       challenge.code)
     assert.deepEqual(result.pending,{http:200,ok:true,status:"pending"})
     assert.deepEqual(result.confirmed,{http:200,ok:true,status:"confirmed"})
-    assert.deepEqual(result.consumed,{http:200,ok:true,status:"consumed"})
+    // KM-13 (#780): consumed links no longer report a success shape;
+    // ok:false is the honest non-success signal (POST remains authoritative).
+    assert.deepEqual(result.consumed,{http:200,ok:false,status:"consumed"})
     assert.equal(result.replay.ok,false)
     assert.ok([400,409].includes(result.replay.http))
     const confirmed=await nativeAuth.listAuthVerifications({
