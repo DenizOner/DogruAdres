@@ -10,6 +10,7 @@ const scoped = /^\/(personal|organization|platform)(?:\/|$)/
 const domains = {
   '/organization/[slug]': '',
   '/organization/contacts/[id]': 'dacnt_',
+  '/organization/contacts/[id]/detail': 'dacnt_',
   '/organization/inventory/[id]/adjust': 'daii_',
   '/organization/inventory/[id]/transfer-to-offer': 'daii_',
   '/platform/catalog-merges/[id]/unmerge': 'dacpm_',

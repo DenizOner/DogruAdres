@@ -22,6 +22,7 @@ export const config = defineRouteConfig({
 })
 
 type ContactType = "customer" | "supplier" | "employee" | "other"
+type CardKind = "person" | "company" | "unknown"
 
 type OrgInfo = {
   id: string
@@ -33,6 +34,11 @@ type ContactItem = {
   id: string
   organization_id: string
   person_id: string | null
+  card_kind: CardKind
+  first_name: string | null
+  last_name: string | null
+  legal_name: string | null
+  needs_reconciliation: boolean
   contact_type: ContactType
   display_name: string
   business_email: string | null
@@ -46,6 +52,10 @@ type ContactItem = {
 
 type FormState = {
   display_name: string
+  card_kind: CardKind
+  first_name: string
+  last_name: string
+  legal_name: string
   contact_type: ContactType
   business_email: string
   business_phone: string
@@ -56,6 +66,10 @@ type FormState = {
 
 const EMPTY_FORM: FormState = {
   display_name: "",
+  card_kind: "person",
+  first_name: "",
+  last_name: "",
+  legal_name: "",
   contact_type: "other",
   business_email: "",
   business_phone: "",
@@ -230,6 +244,10 @@ export default function ContactsPage() {
     setSelectedContact(c)
     setForm({
       display_name: c.display_name,
+      card_kind: c.card_kind,
+      first_name: c.first_name ?? "",
+      last_name: c.last_name ?? "",
+      legal_name: c.legal_name ?? "",
       contact_type: c.contact_type,
       business_email: c.business_email ?? "",
       business_phone: c.business_phone ?? "",
@@ -244,7 +262,16 @@ export default function ContactsPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!activeOrg) return
-    if (!form.display_name.trim()) {
+    const orgSnapshot = activeOrg.id
+    if (form.card_kind === "person" && (!form.first_name.trim() || !form.last_name.trim())) {
+      setErrorMessage("Gerçek kişi kartında ad ve soyad zorunludur.")
+      return
+    }
+    if (form.card_kind === "company" && !form.legal_name.trim()) {
+      setErrorMessage("Şirket kartında ticari unvan zorunludur.")
+      return
+    }
+    if (form.card_kind === "unknown" && !form.display_name.trim()) {
       setErrorMessage("Görünen ad zorunludur.")
       return
     }
@@ -264,22 +291,31 @@ export default function ContactsPage() {
           ...(csrfToken ? { "x-csrf-token": csrfToken } : {}),
         },
         body: JSON.stringify({
-          organization_id: activeOrg.id,
-          display_name: form.display_name,
+          organization_id: orgSnapshot,
+          display_name: form.display_name || undefined,
+          card_kind: form.card_kind,
+          first_name: form.first_name || null,
+          last_name: form.last_name || null,
+          legal_name: form.legal_name || null,
           contact_type: form.contact_type,
           business_email: form.business_email || null,
           business_phone: form.business_phone || null,
           tax_office: form.tax_office || null,
           tax_number: form.tax_number || null,
           notes: form.notes || null,
+          ...(modalMode === "create" ? { client_mutation_id: `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}` } : {}),
         }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.message || "Kayıt işlemi başarısız oldu.")
+      // Org may have changed while the request was in flight; never refetch
+      // or mutate UI state for a stale organization context.
+      if (activeOrgFetchRef.current !== orgSnapshot) return
       setModalMode("none")
-      setStatusMessage(modalMode === "edit" ? "Kişi kartı güncellendi." : "Yeni kişi kartı eklendi.")
-      await fetchContacts(activeOrg.id)
+      setStatusMessage(modalMode === "edit" ? "Kart güncellendi." : "Yeni kart eklendi.")
+      await fetchContacts(orgSnapshot)
     } catch (err: any) {
+      if (activeOrgFetchRef.current !== orgSnapshot) return
       setErrorMessage(err?.message || "İşlem sırasında hata oluştu.")
     } finally {
       setSubmitting(false)
@@ -288,6 +324,8 @@ export default function ContactsPage() {
 
   const handleDepart = async (c: ContactItem) => {
     if (!activeOrg) return
+    const orgSnapshot = activeOrg.id
+    if (!window.confirm(`${c.display_name} için çalışan ayrılışı işaretlensin mi? Kart ve geçmiş kayıtlar korunur.`)) return
     setSubmitting(true)
     setErrorMessage("")
     try {
@@ -298,12 +336,44 @@ export default function ContactsPage() {
           "Content-Type": "application/json",
           ...(csrfToken ? { "x-csrf-token": csrfToken } : {}),
         },
-        body: JSON.stringify({ organization_id: activeOrg.id, action: "depart" }),
+        body: JSON.stringify({ organization_id: orgSnapshot, action: "depart" }),
       })
       if (!res.ok) throw new Error("Ayrılma kaydı işlenemedi.")
+      if (activeOrgFetchRef.current !== orgSnapshot) return
       setStatusMessage("Çalışan ayrılma durumu kaydedildi; iş geçmişi korundu.")
-      await fetchContacts(activeOrg.id)
+      await fetchContacts(orgSnapshot)
     } catch (err: any) {
+      if (activeOrgFetchRef.current !== orgSnapshot) return
+      setErrorMessage(err?.message || "Hata oluştu.")
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleArchiveToggle = async (c: ContactItem) => {
+    if (!activeOrg) return
+    const orgSnapshot = activeOrg.id
+    const action = c.status === "archived" ? "restore" : "archive"
+    const label = action === "archive" ? "arşivlensin" : "yeniden etkinleştirilsin"
+    if (!window.confirm(`${c.display_name} kartı ${label} mi?`)) return
+    setSubmitting(true)
+    setErrorMessage("")
+    try {
+      const res = await fetch(`/organization/contacts/${encodeURIComponent(c.id)}`, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+          ...(csrfToken ? { "x-csrf-token": csrfToken } : {}),
+        },
+        body: JSON.stringify({ organization_id: orgSnapshot, action }),
+      })
+      if (!res.ok) throw new Error("Kart durumu güncellenemedi.")
+      if (activeOrgFetchRef.current !== orgSnapshot) return
+      setStatusMessage(action === "archive" ? "Kart arşivlendi." : "Kart yeniden etkinleştirildi.")
+      await fetchContacts(orgSnapshot)
+    } catch (err: any) {
+      if (activeOrgFetchRef.current !== orgSnapshot) return
       setErrorMessage(err?.message || "Hata oluştu.")
     } finally {
       setSubmitting(false)
@@ -312,21 +382,26 @@ export default function ContactsPage() {
 
   const handleDelete = async (c: ContactItem) => {
     if (!activeOrg) return
+    const orgSnapshot = activeOrg.id
+    if (!window.confirm(`${c.display_name} kartı silinsin mi? İlişkili iş kaydı olan kart silinemez.`)) return
     setSubmitting(true)
     setErrorMessage("")
     try {
       const res = await fetch(
-        `/organization/contacts/${encodeURIComponent(c.id)}?organization_id=${encodeURIComponent(activeOrg.id)}`,
+        `/organization/contacts/${encodeURIComponent(c.id)}?organization_id=${encodeURIComponent(orgSnapshot)}`,
         {
           method: "DELETE",
           credentials: "include",
           headers: { ...(csrfToken ? { "x-csrf-token": csrfToken } : {}) },
         }
       )
-      if (!res.ok) throw new Error("Kayıt silinemedi.")
-      setStatusMessage("Kişi kartı silindi.")
-      await fetchContacts(activeOrg.id)
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.message || "Kayıt silinemedi.")
+      if (activeOrgFetchRef.current !== orgSnapshot) return
+      setStatusMessage("Kart silindi.")
+      await fetchContacts(orgSnapshot)
     } catch (err: any) {
+      if (activeOrgFetchRef.current !== orgSnapshot) return
       setErrorMessage(err?.message || "Silme sırasında hata oluştu.")
     } finally {
       setSubmitting(false)
@@ -418,7 +493,8 @@ export default function ContactsPage() {
           <Table.Header>
             <Table.Row>
               <Table.HeaderCell>Ad / Ünvan</Table.HeaderCell>
-              <Table.HeaderCell>Tür</Table.HeaderCell>
+              <Table.HeaderCell>Kart Türü</Table.HeaderCell>
+              <Table.HeaderCell>İlişki</Table.HeaderCell>
               <Table.HeaderCell>İş E-postası</Table.HeaderCell>
               <Table.HeaderCell>İş Telefonu</Table.HeaderCell>
               <Table.HeaderCell>Durum</Table.HeaderCell>
@@ -428,7 +504,17 @@ export default function ContactsPage() {
           <Table.Body>
             {filteredContacts.map((c) => (
               <Table.Row key={c.id}>
-                <Table.Cell>{c.display_name}</Table.Cell>
+                <Table.Cell>
+                  {c.display_name}
+                  {c.needs_reconciliation && (
+                    <Badge color="orange">Sınıflandırma gerekli</Badge>
+                  )}
+                </Table.Cell>
+                <Table.Cell>
+                  <Badge color={c.card_kind === "company" ? "blue" : c.card_kind === "person" ? "grey" : "orange"}>
+                    {c.card_kind === "company" ? "Şirket" : c.card_kind === "person" ? "Gerçek kişi" : "Bilinmiyor"}
+                  </Badge>
+                </Table.Cell>
                 <Table.Cell>
                   <Badge color="grey">{TYPE_LABELS[c.contact_type]}</Badge>
                 </Table.Cell>
@@ -465,6 +551,14 @@ export default function ContactsPage() {
                     )}
                     <Button
                       size="small"
+                      variant="secondary"
+                      disabled={submitting}
+                      onClick={() => handleArchiveToggle(c)}
+                    >
+                      {c.status === "archived" ? "Geri Aç" : "Arşivle"}
+                    </Button>
+                    <Button
+                      size="small"
                       variant="danger"
                       disabled={submitting}
                       onClick={() => handleDelete(c)}
@@ -495,11 +589,61 @@ export default function ContactsPage() {
             </Heading>
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
               <div>
-                <Label htmlFor="contact-display-name">Görünen Ad / Ünvan *</Label>
+                <Label htmlFor="contact-card-kind">Kart Türü</Label>
+                <Select
+                  value={form.card_kind}
+                  onValueChange={(val) => setForm({ ...form, card_kind: val as CardKind })}
+                >
+                  <Select.Trigger id="contact-card-kind">
+                    <Select.Value />
+                  </Select.Trigger>
+                  <Select.Content>
+                    <Select.Item value="person">Gerçek kişi</Select.Item>
+                    <Select.Item value="company">Şirket / İşletme</Select.Item>
+                    <Select.Item value="unknown">Sınıflandırılmamış</Select.Item>
+                  </Select.Content>
+                </Select>
+              </div>
+              {form.card_kind === "person" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label htmlFor="contact-first-name">Ad *</Label>
+                    <Input
+                      ref={firstInputRef}
+                      id="contact-first-name"
+                      required
+                      value={form.first_name}
+                      onChange={(e) => setForm({ ...form, first_name: e.target.value })}
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="contact-last-name">Soyad *</Label>
+                    <Input
+                      id="contact-last-name"
+                      required
+                      value={form.last_name}
+                      onChange={(e) => setForm({ ...form, last_name: e.target.value })}
+                    />
+                  </div>
+                </div>
+              )}
+              {form.card_kind === "company" && (
+                <div>
+                  <Label htmlFor="contact-legal-name">Ticari Unvan *</Label>
+                  <Input
+                    ref={firstInputRef}
+                    id="contact-legal-name"
+                    required
+                    value={form.legal_name}
+                    onChange={(e) => setForm({ ...form, legal_name: e.target.value })}
+                  />
+                </div>
+              )}
+              <div>
+                <Label htmlFor="contact-display-name">Görünen Ad / Ünvan</Label>
                 <Input
-                  ref={firstInputRef}
+                  ref={form.card_kind === "unknown" ? firstInputRef : undefined}
                   id="contact-display-name"
-                  required
                   value={form.display_name}
                   onChange={(e) => setForm({ ...form, display_name: e.target.value })}
                 />
