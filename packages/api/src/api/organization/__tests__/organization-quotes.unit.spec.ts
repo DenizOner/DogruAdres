@@ -563,7 +563,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       tax_kurus: 200,
       total_kurus: 1200,
       validity_business_days: 7,
-      valid_until: new Date(),
+      valid_until: new Date("2026-12-16T20:59:59.999Z"),
       draft_watermark_enabled: true,
       watermark_text: "TASLAK",
       recipient_name: "Ali",
@@ -585,6 +585,10 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(updatedVersionPayload.approved_by_person_id).toBeNull()
     expect(updatedVersionPayload.recipient_channel).toBeNull()
     expect(updatedVersionPayload.active_version).toBe(2)
+    // #779 Slice 3 (R6/C2 discriminating executed proof): editing without
+    // validity_business_days must PRESERVE the stored valid_until exactly
+    // (N4 regression would recompute from today and extend expiry).
+    expect(new Date(updatedVersionPayload.valid_until).toISOString()).toBe("2026-12-16T20:59:59.999Z")
 
     // #779 strict matrix: transition can never set sent/approved/draft;
     // cancelled->accepted and rejected->sent are invalid transitions.
