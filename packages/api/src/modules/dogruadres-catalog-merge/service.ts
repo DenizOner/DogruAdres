@@ -32,6 +32,7 @@ const CatalogMergeBaseService = MedusaService({
 }
 
 export default class CatalogMergeModuleService extends CatalogMergeBaseService {
+  // INT-05 boundary: Medusa generated CRUD is an internal persistence primitive of adapter-guarded custom mutations only; routes must never call generated mutations directly (foundation-int05 lock). Internal calls always force organization scope.
   private async authorizeStaff_(
     operation: "merge" | "unmerge",
     authorizer: PlatformMergeActor | CatalogMergeAuthorizationAdapter,
