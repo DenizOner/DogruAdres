@@ -825,7 +825,7 @@ jobs:
       - name: SMTP real-send proof — loopback capture (#761 P-15)
         if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
         working-directory: packages/api
-        run: node scripts/foundation-smtp-send-proof.mjs
+        run: bun scripts/foundation-smtp-send-proof.mjs
       - name: Foundation native Medusa module / ORM transaction on disposable PG16
         if: github.event_name != 'workflow_dispatch'
         working-directory: packages/api
