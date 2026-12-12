@@ -41,7 +41,7 @@ import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingN
 import type {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard.mjs" with { "resolution-mode": "import" }
 import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
-import {otp,until} from "./b19-browser"
+import {otp,until,nextSafeTotpWindow} from "./b19-browser"
 import {projectFoundationAuditEvent} from "../../src/modules/dogruadres-audit-index/envelope"
 import {platformApprovedSellerIds} from "../../src/modules/dogruadres-access/commerce/stores/ownership/legal-store-ownership"
 import {IdentityAccessDenied} from "../../src/modules/dogruadres-access/sessions/identity-session"
