@@ -24,7 +24,7 @@ function walk(dir) {
   return out;
 }
 
-const GENERATED_MUTATIONS = /\.(createVehicles|updateVehicles|deleteVehicles|createOrgContacts|updateOrgContacts|deleteOrgContacts|createQuotes|updateQuotes|deleteQuotes|createQuoteVersions|updateQuoteVersions|deleteQuoteVersions|createInternalInventoryItems|updateInternalInventoryItems|deleteInternalInventoryItems|createInternalInventoryLedgers|updateInternalInventoryLedgers|deleteInternalInventoryLedgers|createCanonicalProductMappings|updateCanonicalProductMappings|deleteCanonicalProductMappings)\(/;
+const GENERATED_MUTATIONS = /\.(?:create|update|delete|softDelete)(Vehicles|VehicleAuditEvents|VehicleAuditOutboxes|VehicleContactLinks|VehicleOrderAssignments|OrgContacts|OrgContactAuditEvents|OrgContactAuditOutboxes|Quotes|QuoteVersions|QuoteOrgSettings|QuoteAuditEvents|QuoteAuditOutboxes|InternalInventoryItems|InternalInventoryLedgers|InventoryAuditEvents|InventoryAuditOutboxes|CatalogMergeAuditEvents|CatalogMergeAuditOutboxes|CanonicalProductMappings)\(/;
 
 test('INT-05: no route calls a generated mutation directly', () => {
   const apiDir = new URL('../../packages/api/src/api/', import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');
