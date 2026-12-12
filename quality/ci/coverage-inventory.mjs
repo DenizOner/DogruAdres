@@ -19,7 +19,8 @@ const INVENTORY_ROOTS = [
     patterns: [/\.unit\.spec\.[jt]sx?$/, /\.test\.[jt]sx?$/, /\.unit\.test\.mjs$/],
   },
   { root: "apps/storefront", patterns: [/^[^/]+\.test\.ts$/], filesOnly: true },
-  { root: "quality", patterns: [/\.test\.mjs$/] },
+  { root: "packages/api/scripts", patterns: [/\.unit\.test\.mjs$/] },
+  { root: "quality", patterns: [/\.test\.mjs$/, /\.test\.tsx$/] },
 ]
 
 export function toPosix(p) {
@@ -54,11 +55,12 @@ export function collectInventory(repoRoot) {
 }
 
 // Mirrors packages/api/jest.config.js TEST_TYPE=unit testMatch:
-// <rootDir>/src/**/__tests__/**/*.unit.spec.[jt]s
+// <rootDir>/src/**/__tests__/**/*.unit.spec.[jt]s  (note: no x suffix in
+// the config's [jt]s class — a future .unit.spec.tsx must not be credited)
 export function jestGlobExecuted(rel) {
   if (!rel.startsWith("packages/api/src/")) return false
   if (!rel.includes("/__tests__/")) return false
-  return /\.unit\.spec\.[jt]sx?$/.test(rel)
+  return /\.unit\.spec\.[jt]s$/.test(rel)
 }
 
 const TOKEN_RE = /[^\s"'`]+?\.(?:ts|tsx|mjs)\b/g
@@ -106,17 +108,41 @@ function stepChunks(text) {
   return text.split(/\n(?=      - name:)/)
 }
 
+// Only tokens inside `run:` values count as execution evidence; a path
+// mentioned in a comment, env value or name elsewhere in a step must not
+// mask an orphan suite.
+export function runTextOf(text) {
+  text = text.replace(/\r\n/g, "\n")
+  const out = []
+  let blockIndent = null
+  for (const line of text.split("\n")) {
+    if (blockIndent === null) {
+      const m = line.match(/^(\s*)(?:- )?run:\s*(.*)$/)
+      if (m) {
+        if (/^[|>][+-]?\s*$/.test(m[2])) blockIndent = m[1].length
+        else if (m[2]) out.push(m[2])
+      }
+      continue
+    }
+    const indent = line.match(/^\s*/)[0].length
+    if (line.trim() === "" || indent > blockIndent) out.push(line)
+    else blockIndent = null
+  }
+  return out.join("\n")
+}
+
 export function executedPathsFromWorkflow(text, { stepAware }) {
+  text = text.replace(/\r\n/g, "\n")
   const executed = new Set()
   const add = (paths) => paths.forEach((p) => executed.add(p))
   if (!stepAware) {
-    for (const token of text.match(TOKEN_RE) ?? []) add(tokenCandidates(token))
+    for (const token of runTextOf(text).match(TOKEN_RE) ?? []) add(tokenCandidates(token))
     return executed
   }
   for (const chunk of stepChunks(text)) {
     const wd = chunk.match(/working-directory:\s*(\S+)/)?.[1]?.replace(/['"]/g, "") ?? ""
     const cwdPrefix = wd === "." ? "" : wd
-    for (const token of chunk.match(TOKEN_RE) ?? []) add(resolveToken(token, cwdPrefix))
+    for (const token of runTextOf(chunk).match(TOKEN_RE) ?? []) add(resolveToken(token, cwdPrefix))
   }
   return executed
 }

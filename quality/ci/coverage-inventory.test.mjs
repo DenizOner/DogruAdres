@@ -1,11 +1,14 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   jestGlobExecuted,
   resolveToken,
   tokenCandidates,
+  runTextOf,
   findOrphans,
   collectInventory,
 } from "./coverage-inventory.mjs"
@@ -18,9 +21,11 @@ describe("jestGlobExecuted mirrors packages/api jest unit testMatch", () => {
       jestGlobExecuted("packages/api/src/modules/x/__tests__/x.unit.spec.ts"),
       true,
     )
+    // jest.config testMatch class is [jt]s (no x): a .tsx spec is NOT
+    // executed by the glob and must be credited explicitly or allowlisted.
     assert.equal(
       jestGlobExecuted("packages/api/src/api/y/__tests__/y.unit.spec.tsx"),
-      true,
+      false,
     )
   })
 
@@ -56,6 +61,70 @@ describe("workflow token resolution", () => {
     const candidates = tokenCandidates("src/routes/vehicles/__tests__/v.unit.spec.ts")
     assert.ok(candidates.includes("apps/vendor/src/routes/vehicles/__tests__/v.unit.spec.ts"))
     assert.ok(candidates.includes("packages/api/src/routes/vehicles/__tests__/v.unit.spec.ts"))
+  })
+
+  it("runTextOf keeps only run values, not comments or env mentions", () => {
+    const text = [
+      "      - name: example src/should-not-count.unit.spec.ts",
+      "        env:",
+      "          NOTE: src/also-not-count.unit.spec.ts",
+      "        run: |",
+      "          bun test src/real-run.unit.spec.ts",
+      "      - name: next",
+      "        run: node --test quality/ci/x.test.mjs # trailing",
+    ].join("\n")
+    const runText = runTextOf(text)
+    assert.ok(runText.includes("src/real-run.unit.spec.ts"))
+    assert.ok(runText.includes("quality/ci/x.test.mjs"))
+    assert.ok(!runText.includes("should-not-count"))
+    assert.ok(!runText.includes("also-not-count"))
+  })
+})
+
+describe("findOrphans fail-closed fixtures", () => {
+  function fixture() {
+    const root = mkdtempSync(join(tmpdir(), "coverage-inventory-"))
+    mkdirSync(join(root, "packages/api/src/x/__tests__"), { recursive: true })
+    mkdirSync(join(root, ".github/workflows"), { recursive: true })
+    mkdirSync(join(root, "quality/ci"), { recursive: true })
+    writeFileSync(
+      join(root, "packages/api/src/x/__tests__/orphan.unit.spec.ts"),
+      "export {}\n",
+    )
+    writeFileSync(join(root, ".github/workflows/w.yml"), "name: w\njobs: {}\n")
+    writeFileSync(
+      join(root, "quality/ci/coverage-inventory-allowlist.json"),
+      JSON.stringify({ entries: [] }),
+    )
+    return root
+  }
+
+  it("flags an orphan, suppresses with a reasoned allowlist entry, flags stale entries", () => {
+    const root = fixture()
+    try {
+      const orphanPath = "packages/api/src/x/__tests__/orphan.unit.spec.ts"
+      // The api-src glob executes this file, so use a vendor orphan instead:
+      mkdirSync(join(root, "apps/vendor/src/routes/v/__tests__"), { recursive: true })
+      writeFileSync(join(root, "apps/vendor/src/routes/v/__tests__/v.unit.spec.ts"), "export {}\n")
+      let result = findOrphans(root)
+      assert.ok(result.orphans.includes("apps/vendor/src/routes/v/__tests__/v.unit.spec.ts"))
+      assert.ok(!result.orphans.includes(orphanPath))
+
+      writeFileSync(
+        join(root, "quality/ci/coverage-inventory-allowlist.json"),
+        JSON.stringify({
+          entries: [
+            { path: "apps/vendor/src/routes/v/__tests__/v.unit.spec.ts", reason: "fixture reason" },
+            { path: "apps/vendor/src/routes/gone.unit.spec.ts", reason: "stale fixture" },
+          ],
+        }),
+      )
+      result = findOrphans(root)
+      assert.deepEqual(result.orphans, [])
+      assert.deepEqual(result.staleAllowlist, ["apps/vendor/src/routes/gone.unit.spec.ts"])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 
