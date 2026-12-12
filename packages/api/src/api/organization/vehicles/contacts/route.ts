@@ -32,7 +32,7 @@ function buildPolicyAAdapter(
   return async (_operation, orgId) => {
     let decision: Awaited<ReturnType<typeof accessSvc.personalAuthorizedRehberDecision>>
     try {
-      decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.manage")
+      decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.update")
     } catch {
       throw new Error("VEHICLE_ACCESS_DENIED")
     }
@@ -129,7 +129,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
 
   const token = sessionToken(req)
   const svc = access(req)
-  const rehberDecision = await svc.personalAuthorizedRehberDecision(token, organization_id, "contacts.manage")
+  const rehberDecision = await svc.personalAuthorizedRehberDecision(token, organization_id, "contacts.update")
   if (!rehberDecision) {
     return res.status(403).json({ message: "Access denied" })
   }
@@ -246,7 +246,7 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
 
   const token = sessionToken(req)
   const svc = access(req)
-  const rehberDecision = await svc.personalAuthorizedRehberDecision(token, orgParam, "contacts.manage")
+  const rehberDecision = await svc.personalAuthorizedRehberDecision(token, orgParam, "contacts.update")
   if (!rehberDecision) {
     return res.status(403).json({ message: "Access denied" })
   }

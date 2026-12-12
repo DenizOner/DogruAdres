@@ -109,6 +109,24 @@ async function runImport(
       message: "XLSX içe aktarma ilk sürümde desteklenmiyor. Dosyanızı CSV olarak kaydedip tekrar deneyin.",
     })
   }
+  // REH-K11 fail-closed org authorization BEFORE any organization read:
+  // preview duplicate markers must never become a cross-organization
+  // existence oracle, and an all-invalid confirm must not succeed unaudited.
+  const token = sessionToken(req)
+  const svc = access(req)
+  const orgId: string = body.organization_id
+  let importDecision: Awaited<ReturnType<typeof svc.personalAuthorizedRehberDecision>>
+  try {
+    importDecision = await svc.personalAuthorizedRehberDecision(token, orgId, "contacts.import")
+  } catch (error) {
+    if (error instanceof IdentityAccessDenied) {
+      return res.status(403).json({ message: "Access denied" })
+    }
+    throw error
+  }
+  if (!importDecision) {
+    return res.status(403).json({ message: "Access denied" })
+  }
   const { text, byteLength } = decodeContent(body)
   if (byteLength > IMPORT_MAX_BYTES) {
     return res.status(413).json({ message: "Dosya boyutu çok büyük" })
@@ -131,10 +149,7 @@ async function runImport(
     return res.status(400).json({ message: e.message })
   }
 
-  const token = sessionToken(req)
-  const svc = access(req)
   const rehberService = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
-  const orgId: string = body.organization_id
 
   // Duplicate candidates against existing org contacts (same-org only).
   const existing = await rehberService.listLiveContacts(orgId, {})

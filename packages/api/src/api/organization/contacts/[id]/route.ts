@@ -5,6 +5,7 @@ import { IdentityAccessDenied } from "../../../../modules/dogruadres-access/sess
 import { DOGRUADRES_REHBER_MODULE } from "../../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../../modules/dogruadres-rehber/service"
 import type { RehberAuthorizationAdapter } from "../../../../modules/dogruadres-rehber/service"
+import { CONTACT_OPERATION_ACTIONS } from "../../../../modules/dogruadres-rehber/service"
 import { RehberInputError } from "../../../../modules/dogruadres-rehber/validation"
 import { mapContactResponse, mapRelationshipResponse, mapChannelResponse } from "../route"
 
@@ -76,10 +77,11 @@ function buildPolicyAAdapter(
   token: string,
   orgParam: string
 ): RehberAuthorizationAdapter {
-  return async (_operation, orgId) => {
+  return async (operation, orgId) => {
     let decision: Awaited<ReturnType<typeof accessSvc.personalAuthorizedRehberDecision>>
     try {
-      decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.manage")
+      const action = (CONTACT_OPERATION_ACTIONS[operation] ?? "contacts.update") as Parameters<ReturnType<typeof access>[ "personalAuthorizedRehberDecision"]>[2]
+      decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, action)
     } catch {
       throw new Error("REHBER_ACCESS_DENIED")
     }

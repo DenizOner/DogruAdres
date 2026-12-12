@@ -52,10 +52,15 @@ export type ImportRowResult =
   | { line: number; status: "invalid"; errors: string[] }
   | { line: number; status: "unsafe"; errors: string[] }
 
-const UNSAFE_PREFIXES = ["=", "+", "-", "@", "\t=", "\r="]
+const UNSAFE_PREFIXES = ["=", "-", "@", "\t=", "\r="]
 
 function isUnsafeCell(value: string): boolean {
   const trimmed = value.trimStart()
+  // A leading '+' followed by digits is an international phone number, not
+  // a spreadsheet formula; any other '+'-prefixed text stays unsafe.
+  if (trimmed.startsWith("+")) {
+    return !/^\+[0-9][0-9\s().-]*$/.test(trimmed)
+  }
   return UNSAFE_PREFIXES.some((p) => trimmed.startsWith(p))
 }
 

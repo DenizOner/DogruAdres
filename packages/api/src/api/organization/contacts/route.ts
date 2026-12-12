@@ -5,6 +5,7 @@ import { IdentityAccessDenied } from "../../../modules/dogruadres-access/session
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
 import type { RehberAuthorizationAdapter } from "../../../modules/dogruadres-rehber/service"
+import { CONTACT_OPERATION_ACTIONS } from "../../../modules/dogruadres-rehber/service"
 import { RehberInputError } from "../../../modules/dogruadres-rehber/validation"
 
 export const AUTHENTICATE = false
@@ -61,11 +62,12 @@ function buildPolicyAAdapter(
   token: string,
   orgParam: string
 ): RehberAuthorizationAdapter {
-  return async (_operation, orgId) => {
+  return async (operation, orgId) => {
     let decision: Awaited<ReturnType<typeof accessSvc.personalAuthorizedRehberDecision>>
     try {
       // Fresh Policy A decision at call time (pre-lock and L-point in service).
-      decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.manage")
+      const action = (CONTACT_OPERATION_ACTIONS[operation] ?? "contacts.update") as Parameters<ReturnType<typeof access>[ "personalAuthorizedRehberDecision"]>[2]
+      decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, action)
     } catch {
       throw new Error("REHBER_ACCESS_DENIED")
     }
@@ -203,6 +205,20 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(400).json({ message: "linked_membership_id requires person_id" })
   }
   if (contactPayload.person_id) {
+    // REH-K11: binding a verified Person identity additionally requires the
+    // explicit contacts.identity.link grant (Owner included via catalog).
+    let linkDecision: Awaited<ReturnType<typeof svc.personalAuthorizedRehberDecision>>
+    try {
+      linkDecision = await svc.personalAuthorizedRehberDecision(token, orgId, "contacts.identity.link")
+    } catch (error) {
+      if (error instanceof IdentityAccessDenied) {
+        return res.status(403).json({ message: "Access denied" })
+      }
+      throw error
+    }
+    if (!linkDecision) {
+      return res.status(403).json({ message: "Access denied" })
+    }
     try {
       const memberships = await svc.personalMemberships(token, orgId)
       const matching = memberships.find(

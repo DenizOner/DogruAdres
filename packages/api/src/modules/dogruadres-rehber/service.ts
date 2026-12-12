@@ -26,6 +26,23 @@ export type VerifiedContactMutation = {
 
 export type ContactOperation = "create" | "update" | "depart" | "delete" | "relationship" | "channel" | "archive" | "restore" | "merge" | "unmerge"
 
+/** REH-K11 (#772 Denetçi bulgusu): each Rehber operation maps to exactly its
+ * granular contacts.* permission. Legacy `contacts.manage` is never used by
+ * routes anymore; adapters must pass the mapped action so an update-only
+ * grant cannot create/delete/archive/merge. */
+export const CONTACT_OPERATION_ACTIONS: Record<ContactOperation, string> = {
+  create: "contacts.create",
+  update: "contacts.update",
+  depart: "contacts.update",
+  delete: "contacts.delete",
+  relationship: "contacts.update",
+  channel: "contacts.update",
+  archive: "contacts.archive",
+  restore: "contacts.archive",
+  merge: "contacts.merge",
+  unmerge: "contacts.merge",
+}
+
 export type RehberAuthorizationAdapter = (
   operation: ContactOperation,
   organizationId: string,
@@ -488,13 +505,18 @@ export default class RehberModuleService extends RehberBaseService {
         "SELECT id FROM da_org_contact WHERE id IN (?, ?) AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
         [canonicalContactId, sourceContactId, organizationId]
       )
-      const rows = await this.listOrgContacts(
-        { organization_id: organizationId },
-        { take: 500 },
+      const canonicalRows = await this.listOrgContacts(
+        { id: canonicalContactId, organization_id: organizationId },
+        { take: 1 },
         sharedContext
       )
-      const canonical = rows.find((r: any) => r.id === canonicalContactId)
-      const source = rows.find((r: any) => r.id === sourceContactId)
+      const sourceRows = await this.listOrgContacts(
+        { id: sourceContactId, organization_id: organizationId },
+        { take: 1 },
+        sharedContext
+      )
+      const canonical = canonicalRows[0]
+      const source = sourceRows[0]
       if (!canonical || !source) throw new Error("REHBER_CONTACT_NOT_FOUND")
 
       const actor = await this.authorizeMutation_(op, organizationId, adapter, sharedContext)
@@ -1014,14 +1036,9 @@ export default class RehberModuleService extends RehberBaseService {
       `select 1 from "da_org_contact_relationship" where organization_id = ? and related_contact_id = ? and deleted_at is null limit 1`,
     ]
     for (const sql of checks) {
-      try {
-        const rows = (await manager.execute(sql, [organizationId, contactId])) as any[]
-        if (Array.isArray(rows) && rows.length > 0) return true
-      } catch {
-        // Tables may not exist in isolated unit contexts; treat as no ref
-        // only when the query itself is unavailable (CI integration proves).
-        continue
-      }
+      // Fail closed: a failed reference check must never allow the delete.
+      const rows = (await manager.execute(sql, [organizationId, contactId])) as any[]
+      if (Array.isArray(rows) && rows.length > 0) return true
     }
     return false
   }

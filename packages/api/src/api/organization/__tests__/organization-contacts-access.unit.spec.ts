@@ -251,4 +251,35 @@ describe("/organization/contacts routes", () => {
     )
     expect(res._status).toBe(400)
   })
+
+  it("denies create when member lacks the granular contacts.create grant (403)", async () => {
+    ;(access as jest.Mock).mockReturnValue({
+      personalMemberships: jest.fn(async () => []),
+      personalAuthorizedRehberDecision: jest.fn(async (_t: any, _org: string, action: string) =>
+        action === "contacts.update"
+          ? {
+              person_id: "daprs_member",
+              organization_id: "daorg_1",
+              actor_type: "user",
+              actor_id: "usr_member",
+              role: "member",
+            }
+          : null
+      ),
+    })
+    const createContact = jest.fn(async (orgId: string, _payload: any, adapter: any) => {
+      await adapter("create", orgId)
+      return { id: "dacnt_1" }
+    })
+    const res = makeRes()
+    await POST(
+      {
+        body: { organization_id: "daorg_1", display_name: "Granüler Deneme" },
+        headers: {},
+        scope: { resolve: jest.fn(() => ({ createContact })) },
+      } as any,
+      res
+    )
+    expect(res._status).toBe(403)
+  })
 })
