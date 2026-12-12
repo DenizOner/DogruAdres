@@ -129,7 +129,9 @@ export async function verifyNativeHttp(container: MedusaContainer, message: stri
     // Only this task-owned row's clock is prepared. No global clock or protected fixture changes.
     await owned().update({ requested_at: new Date(Date.now() - 16 * 60 * 1000) })
     const expired = await owned().first()
-    await request("GET", token, 200, "expired")
+    // KM-13 (#780): expired probe is 410 ok:false (never a success shape),
+    // while POST confirm stays the single authoritative semantic result.
+    await request("GET", token, 410, "expired")
     await request("POST", token, 410, "expired")
     await unchanged(expired)
     await owned().update({ requested_at: initial.requested_at })

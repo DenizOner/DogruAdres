@@ -20,7 +20,7 @@ function buildPolicyAAdapter(
   token: string,
   orgParam: string
 ): QuoteAuthorizationAdapter {
-  return async (_operation, orgId) => {
+  return async (operation, orgId) => {
     let orgDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
     try {
       orgDecision = await accessSvc.personalOrganizations(token, orgParam)
@@ -36,6 +36,34 @@ function buildPolicyAAdapter(
     const actorId = orgDecision.actor_id ?? ""
     if (!["user", "member", "customer"].includes(actorType)) throw new Error("QUOTE_ACCESS_DENIED")
     if (!["owner", "admin", "member"].includes(activeOrg.role)) throw new Error("QUOTE_ACCESS_DENIED")
+    // F3 (#780): destructive/settings quote actions are Owner-only by
+    // central catalog unless this membership holds an effective KM-02/
+    // KM-03 group/personal grant, proven by a FRESH live read here (the
+    // service-layer assertActor_ backstop still requires Owner OR this
+    // adapter-proven grant flag on the returned actor).
+    if ((operation === "delete" || operation === "settings") && activeOrg.role !== "owner") {
+      const membershipId = (activeOrg as any).membership_id ?? (activeOrg as any).id
+      let granted = false
+      try {
+        granted = typeof membershipId === "string" &&
+          await accessSvc.personalEffectivePermission(
+            membershipId,
+            operation === "delete" ? "quote.delete" : "quote.settings",
+          )
+      } catch {
+        granted = false
+      }
+      if (!granted) throw new Error("QUOTE_ACCESS_DENIED")
+      return {
+        organizationId: activeOrg.id,
+        personId: orgDecision.person_id,
+        actorType: actorType as "user" | "member" | "customer",
+        actorId,
+        role: activeOrg.role as "owner" | "admin" | "member",
+        // Adapter-proven grant marker consumed by service assertActor_.
+        ...( { grantedViaPermissionGroups: true } as object ),
+      } as any
+    }
     return {
       organizationId: activeOrg.id,
       personId: orgDecision.person_id,
