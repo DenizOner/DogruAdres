@@ -488,4 +488,26 @@ describe("RehberModuleService", () => {
     expect(groups[0]).toHaveLength(2)
     expect(groups[0].every((r: any) => r.organization_id === "daorg_1")).toBe(true)
   })
+
+  it("refuses plain mutationActor contexts without an adapter function (INT-05 seam closure, #761)", async () => {
+    const { svc, txManager, store, audits, outboxes } = makeService()
+    const forged = {
+      organizationId: "daorg_1",
+      personId: "daprs_forged",
+      actorType: "user" as const,
+      actorId: "usr_forged",
+      role: "owner" as const,
+    }
+    await expect(
+      svc.createContact(
+        "daorg_1",
+        { display_name: "Sahte", contact_type: "customer" },
+        undefined,
+        { transactionManager: txManager, mutationActor: forged } as any
+      )
+    ).rejects.toThrow("REHBER_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    expect(store).toHaveLength(0)
+    expect(audits).toHaveLength(0)
+    expect(outboxes).toHaveLength(0)
+  })
 })

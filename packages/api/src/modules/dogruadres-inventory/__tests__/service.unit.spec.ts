@@ -238,4 +238,80 @@ describe("InventoryModuleService (DA-CAT-004 Option A)", () => {
       )
     ).rejects.toThrow(InventoryInputError)
   })
+
+  it("refuses plain mutationActor contexts without an adapter function (INT-05 seam closure, #761)", async () => {
+    const { svc, txManager, items, audits, outboxes } = makeService()
+    const forged = {
+      organizationId: "daorg_1",
+      personId: "daprs_forged",
+      actorType: "user" as const,
+      actorId: "usr_forged",
+      role: "owner" as const,
+    }
+    await expect(
+      svc.createItem(
+        "daorg_1",
+        { sku: "X-1", title: "Sahte", unit: "adet", quantity_on_hand: 1 },
+        undefined,
+        { transactionManager: txManager, mutationActor: forged } as any
+      )
+    ).rejects.toThrow("INVENTORY_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    expect(items).toHaveLength(0)
+    expect(audits).toHaveLength(0)
+    expect(outboxes).toHaveLength(0)
+  })
+
+  it("completeOfferTransfer requires a fresh adapter decision and fails closed on revocation (INT-05, #761)", async () => {
+    const { svc, txManager, ledgers } = makeService()
+    const created = await svc.createItem(
+      "daorg_1",
+      { sku: "TRF-002", title: "Tamamlama testi", unit: "adet", quantity_on_hand: 6 },
+      ownerAdapter,
+      { transactionManager: txManager } as any
+    )
+    const reserved = await svc.reserveInternalForOfferTransfer(
+      "daorg_1",
+      created.id,
+      {
+        seller_id: "sel_1",
+        offer_id: "offer_1",
+        quantity: 2,
+        reason: "Aktarım",
+        idempotency_key: "trf_key_999",
+      },
+      ownerAdapter,
+      { transactionManager: txManager } as any
+    )
+    const revokedAdapter = async () => { throw new Error("INVENTORY_ACCESS_DENIED") }
+    await expect(
+      svc.completeOfferTransfer(
+        "daorg_1",
+        reserved.ledger.id,
+        reserved.actor,
+        revokedAdapter as any,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("INVENTORY_ACCESS_DENIED")
+    expect(ledgers.find((l: any) => l.id === reserved.ledger.id)?.transfer_status).toBe("reserved")
+
+    await expect(
+      svc.completeOfferTransfer(
+        "daorg_1",
+        reserved.ledger.id,
+        reserved.actor,
+        undefined,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("INVENTORY_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    expect(ledgers.find((l: any) => l.id === reserved.ledger.id)?.transfer_status).toBe("reserved")
+
+    const completed: any = await svc.completeOfferTransfer(
+      "daorg_1",
+      reserved.ledger.id,
+      reserved.actor,
+      ownerAdapter,
+      { transactionManager: txManager } as any
+    )
+    expect(completed.transfer_status).toBe("completed")
+  })
 })
