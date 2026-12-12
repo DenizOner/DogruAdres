@@ -22,7 +22,8 @@ console.log(`BACKUP_PROOF seeded_rows=${before}`);
 
 // Dump (custom format) and restore into a fresh database.
 execFileSync('pg_dump', ['-h', parsed.hostname, '-p', parsed.port || '5432', '-U', parsed.username, '-Fc', '-f', 'foundation-backup.dump', '-t', 'foundation_backup_probe', parsed.pathname.slice(1)], { stdio: 'inherit', env });
-psql('postgres', `DROP DATABASE IF EXISTS ${restoreDb}; CREATE DATABASE ${restoreDb};`);
+psql('postgres', `DROP DATABASE IF EXISTS ${restoreDb};`);
+psql('postgres', `CREATE DATABASE ${restoreDb};`);
 execFileSync('pg_restore', ['-h', parsed.hostname, '-p', parsed.port || '5432', '-U', parsed.username, '-d', restoreDb, '--no-owner', 'foundation-backup.dump'], { stdio: 'inherit', env });
 const after = Number(psql(restoreDb, 'SELECT count(*) FROM foundation_backup_probe;').trim());
 const notes = psql(restoreDb, "SELECT string_agg(note, ',' ORDER BY id) FROM foundation_backup_probe;").trim();
