@@ -397,21 +397,23 @@ async function run() {
     await db.unsafe(
       `INSERT INTO "da_quote" (id, organization_id, quote_number, title, status, currency, valid_until, recipient_contact_id, recipient_name, active_version, created_by_person_id, created_at, updated_at)
        VALUES ($1,$2,$3,'Legacy','draft','TRY',$4,$5,$6,1,$7,$8,$8)`,
-      [id, legOrg, `TKL-LEG-${id.slice(-6)}`, legValid, recipientId, recipientName, legCreator, createdAt]
+      // Denetçi A6: full id embeds the a/b/c discriminator; never derive
+      // quote_number from a shared suffix (unique index collision).
+      [id, legOrg, `TKL-LEG-${id}`, legValid, recipientId, recipientName, legCreator, createdAt]
     )
   }
   const seedVersion = async (quoteId: string, recipientId: string | null, recipientName: string | null, createdAt: string) => {
     await db.unsafe(
       `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, recipient_contact_id, recipient_name, created_by_person_id, created_at, updated_at)
        VALUES ($1,$2,$3,1,'Legacy','[]'::jsonb,0,0,0,$4,$5,$6,$7,$8,$8)`,
-      [`daqtv_leg_${quoteId.slice(-6)}`, legOrg, quoteId, legValid, recipientId, recipientName, legCreator, createdAt]
+      [`daqtv_leg_${quoteId}`, legOrg, quoteId, legValid, recipientId, recipientName, legCreator, createdAt]
     )
   }
   const seedSend = async (quoteId: string, recipientId: string, sentAt: string) => {
     await db.unsafe(
       `INSERT INTO "da_quote_send" (id, organization_id, quote_id, version_number, recipient_name, recipient_contact_id, recipient_channel, sent_at, sent_by_person_id, created_at, updated_at)
        VALUES ($1,$2,$3,1,'Veli Legacy',$7,'manual',$4,$5,$4,$4)`,
-      [`daqs_leg_${quoteId.slice(-6)}`, legOrg, quoteId, sentAt, legCreator, sentAt, recipientId]
+      [`daqs_leg_${quoteId}`, legOrg, quoteId, sentAt, legCreator, sentAt, recipientId]
     )
   }
   // A: never sent -> recipient is provably the original target.
@@ -427,6 +429,9 @@ async function run() {
   await seedQuote(`daqt_leg_c_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t1)
   await seedVersion(`daqt_leg_c_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t3)
   await seedSend(`daqt_leg_c_${legSuffix}`, "dact_veli_leg", t2)
+  // NOTE (Denetçi A6): seedQuote/seedVersion/seedSend below derive
+  // quote_number/version id/send id from the FULL quote id (which
+  // embeds the a/b/c discriminator), never from a shared suffix.
 
   await applyMigration(new Migration20261212120000(null as any, null as any))
 
@@ -446,11 +451,17 @@ async function run() {
   assert.equal(legCv1.target_contact_id, null)
 
   // G03 access backfill: only the linked APPROVED application's values.
+  // Denetçi A7: tax_identifier columns come from Migration20261105090000,
+  // but that migration is not re-runnable on this shared disposable DB
+  // (plain ADD COLUMN / CREATE INDEX); apply its idempotent subset.
   await applyMigration(new Migration20261104090000(null as any, null as any))
+  await db.unsafe(`alter table da_organization_application add column if not exists tax_identifier text check(tax_identifier is null or tax_identifier ~ '^[0-9]{10,11}$')`)
+  await db.unsafe(`alter table da_organization_application add column if not exists organization_id text references da_organization(id)`)
+  await db.unsafe(`alter table da_organization add column if not exists tax_identifier text check(tax_identifier is null or tax_identifier ~ '^[0-9]{10,11}$')`)
   await db.unsafe(`CREATE TABLE IF NOT EXISTS "da_organization" ("id" text PRIMARY KEY, "name" text NOT NULL, "slug" text, "status" text, "deleted_at" timestamptz, "created_at" timestamptz NOT NULL DEFAULT now(), "updated_at" timestamptz NOT NULL DEFAULT now())`)
   await db.unsafe(
-    `INSERT INTO "da_organization" (id, name, slug, status) VALUES ($1,'Görünen Ad A.Ş.',$2,'active') ON CONFLICT (id) DO NOTHING`,
-    [legOrg, `leg-${legSuffix}`]
+    `INSERT INTO "da_organization" (id, name) VALUES ($1,'Görünen Ad A.Ş.') ON CONFLICT (id) DO NOTHING`,
+    [legOrg]
   )
   await db.unsafe(
     `INSERT INTO "da_organization_application" (id, organization_id, applicant_person_id, legal_name, tax_identifier, landline_phone, requested_slug, status)

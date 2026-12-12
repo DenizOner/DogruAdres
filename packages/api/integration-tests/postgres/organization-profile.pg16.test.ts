@@ -31,6 +31,7 @@ import { Migration20261211130000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261212000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212000000"
 import { Migration20261104090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261104090000"
 import { Migration20261212130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212130000"
+import { Migration20261105090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261105090000"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
 if (
@@ -161,6 +162,8 @@ async function main() {
       await migrate(tx, Migration20261211130000)
       await migrate(tx, Migration20261212000000)
       await migrate(tx, Migration20261104090000)
+      // Denetçi A7: tax_identifier on da_organization/application.
+      await migrate(tx, Migration20261105090000)
       await migrate(tx, Migration20261212130000)
       await tx.unsafe(
         "insert into da_person(id,display_name) values ($1,'Profil Sahip'),($2,'Profil Üye'),($3,'Profil Yabancı')",
