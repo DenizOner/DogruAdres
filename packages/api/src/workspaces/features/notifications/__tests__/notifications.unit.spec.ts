@@ -98,9 +98,9 @@ describe("notification bell workspace isolation (SQL contract; real PG/browser N
       expect(sql).toContain("select (select count(*) from authorized where read_at is null)")
       expect(sql).toContain("from authorized")
       expect(params).toEqual([
-        person, selected ?? "", selected ?? "", selected ?? "", selected ?? "",
-        person, selected ?? "", selected ?? "", selected ?? "", selected ?? "",
-        selected ?? "", selected ?? "", selected ?? "", selected ?? "", person, 0,
+        person, selected ?? "", selected ?? "", selected ?? "", selected ?? "", selected ?? "",
+        selected ?? "", selected ?? "", selected ?? "", selected ?? "", selected ?? "",
+        person, selected ?? "", selected ?? "", person, 0,
       ])
       // Revocation after membership exit is a personal notice in ALL
       // workspaces, with no former Organization name disclosed.

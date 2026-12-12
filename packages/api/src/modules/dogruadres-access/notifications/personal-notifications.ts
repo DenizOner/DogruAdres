@@ -234,9 +234,10 @@ export class PersonalNotifications {
       ) page),'[]'::json) as items`,
       [s.person_id, organization ?? '', organization ?? '',
        organization ?? '', organization ?? '',
-       s.person_id, organization ?? '', organization ?? '',
        organization ?? '', organization ?? '',
        organization ?? '', organization ?? '',
+       organization ?? '', organization ?? '',
+       s.person_id,
        organization ?? '', organization ?? '',
        s.person_id, offset])
     // Exactly one SQL statement determines the list, unread count and page.
