@@ -19,6 +19,9 @@ import {
   updateSettingsSchema,
   normalizeQuoteItems,
   companySnapshotSchema,
+  quoteVehicleSnapshotSchema,
+  missingQuoteCompanyFields,
+  type QuoteVehicleSnapshotInput,
 } from "./validation"
 import { renderQuotePdf, renderQuoteJpgAsync } from "./document-renderer"
 import { addBusinessDaysIstanbul, isQuoteExpired } from "./business-days"
@@ -87,6 +90,60 @@ export type QuoteCompanySnapshot = {
   tax_identifier: string | null
   phone: string | null
   address: string | null
+}
+
+export type QuoteVehicleSnapshot = QuoteVehicleSnapshotInput
+
+/** #779 G03 gate: throws QUOTE_COMPANY_INCOMPLETE:<fields> when any of
+ * the four official company fields is missing from a version snapshot. */
+export function assertQuoteCompanyComplete_(snapshot: any) {
+  const missing = missingQuoteCompanyFields(
+    snapshot
+      ? {
+          legal_name: snapshot.legal_name ?? snapshot.company_legal_name ?? null,
+          tax_identifier: snapshot.tax_identifier ?? snapshot.company_tax_identifier ?? null,
+          phone: snapshot.phone ?? snapshot.company_phone ?? null,
+          address: snapshot.address ?? snapshot.company_address ?? null,
+        }
+      : null
+  )
+  if (missing.length > 0) {
+    throw new Error(`QUOTE_COMPANY_INCOMPLETE:${missing.join(",")}`)
+  }
+}
+
+export type QuoteCursorKey = { t: string; id: string }
+
+function cursorTimeOf(value: unknown): string {
+  const d = value instanceof Date ? value : new Date(String(value ?? ""))
+  return Number.isFinite(d.getTime()) ? d.toISOString() : String(value ?? "")
+}
+
+/** #779 G04: opaque cursor over (timestamp, id) ordering tuples. */
+export function encodeQuoteCursor(key: QuoteCursorKey): string {
+  return Buffer.from(JSON.stringify(key), "utf8").toString("base64url")
+}
+
+export function decodeQuoteCursor(raw: unknown): QuoteCursorKey | null {
+  if (raw === undefined || raw === null || raw === "") return null
+  try {
+    const decoded = Buffer.from(String(raw), "base64url").toString("utf8")
+    if (Buffer.from(decoded, "utf8").toString("base64url") !== String(raw)) throw new Error("bad cursor")
+    const item = JSON.parse(decoded)
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("bad cursor")
+    const keys = Object.keys(item).sort().join(",")
+    if (keys !== "id,t" || typeof item.t !== "string" || typeof item.id !== "string") throw new Error("bad cursor")
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(item.id) || !Number.isFinite(Date.parse(item.t))) throw new Error("bad cursor")
+    return { t: new Date(item.t).toISOString(), id: item.id }
+  } catch {
+    throw new Error("QUOTE_CURSOR_INVALID")
+  }
+}
+
+function clampPageLimit_(limit: unknown): number {
+  const n = Number(limit ?? 100)
+  if (!Number.isInteger(n) || n < 1) return 100
+  return Math.min(100, n)
 }
 
 export default class QuoteModuleService extends QuoteBaseService {
@@ -256,13 +313,17 @@ export default class QuoteModuleService extends QuoteBaseService {
   async listLiveQuotes(
     organizationId: string,
     vehicleId?: string | null,
-    options?: { limit?: number; offset?: number; recipientContactId?: string | null }
+    options?: { limit?: number; offset?: number; recipientContactId?: string | null; targetContactId?: string | null }
   ) {
     const limit = Math.max(1, Math.min(100, Math.trunc(options?.limit ?? 100)))
     const offset = Math.max(0, Math.trunc(options?.offset ?? 0))
     const filters: Record<string, unknown> = { organization_id: organizationId, deleted_at: null }
     if (vehicleId) filters.vehicle_id = vehicleId
-    if (options?.recipientContactId) filters.recipient_contact_id = options.recipientContactId
+    // #779 G02: the contact filter selects quotes by commercial TARGET.
+    // (Send-recipient history lives in listContactQuoteHistory.) The
+    // recipientContactId option name is kept for wire compatibility.
+    const targetFilter = options?.targetContactId ?? options?.recipientContactId
+    if (targetFilter) filters.target_contact_id = targetFilter
 
     // DB-level pagination: try a Medusa count query first (listQuotes with
     // pagination meta returns [rows, count] in real registrations).
@@ -339,12 +400,173 @@ export default class QuoteModuleService extends QuoteBaseService {
     return byQuote
   }
 
-  async listQuoteSendHistory(organizationId: string, quoteId: string) {
-    const rows = await this.listQuoteSends({ organization_id: organizationId, quote_id: quoteId }, { take: 100 })
-    const list: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
-    return list
-      .filter((r: any) => !r.deleted_at)
-      .sort((a: any, b: any) => String(a.sent_at).localeCompare(String(b.sent_at)))
+  /**
+   * #779 G04: append-only send history with cursor pagination over
+   * (sent_at ASC, id ASC). Batches of 200 are scanned in order and the
+   * page beyond the cursor is collected, so histories larger than one
+   * page are fully reachable without offset drift under concurrent
+   * inserts (new rows land after the cursor in ASC order).
+   */
+  async listQuoteSendHistory(
+    organizationId: string,
+    quoteId: string,
+    options?: { cursor?: string | null; limit?: number }
+  ) {
+    const limit = clampPageLimit_(options?.limit)
+    const cursor = decodeQuoteCursor(options?.cursor)
+    const sends: any[] = []
+    let skip = 0
+    let hasMore = false
+    while (true) {
+      const rows = await this.listQuoteSends(
+        { organization_id: organizationId, quote_id: quoteId },
+        { order: { sent_at: "ASC", id: "ASC" }, take: 200, skip }
+      )
+      const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
+      if (!Array.isArray(batch) || batch.length === 0) break
+      for (const r of batch) {
+        if (r.deleted_at) continue
+        if (cursor) {
+          const t = cursorTimeOf(r.sent_at)
+          if (t < cursor.t || (t === cursor.t && String(r.id) <= cursor.id)) continue
+        }
+        if (sends.length >= limit) { hasMore = true; break }
+        sends.push(r)
+      }
+      if (hasMore) break
+      if (batch.length < 200) break
+      skip += batch.length
+    }
+    const last = sends[sends.length - 1]
+    return {
+      sends,
+      has_more: hasMore,
+      next_cursor: hasMore && last ? encodeQuoteCursor({ t: cursorTimeOf(last.sent_at), id: String(last.id) }) : null,
+    }
+  }
+
+  /**
+   * #779 G02+G04: Rehber contact quote history as ONE card per quote.
+   * A quote appears when the contact is its commercial TARGET and/or
+   * a SEND RECIPIENT; `relation` distinguishes target/recipient/both
+   * and `sends` carries this contact's send rows for the quote.
+   * Cursor pagination over (created_at DESC, id DESC) at quote level.
+   */
+  async listContactQuoteHistory(
+    organizationId: string,
+    contactId: string,
+    options?: { cursor?: string | null; limit?: number }
+  ) {
+    const limit = clampPageLimit_(options?.limit)
+    const cursor = decodeQuoteCursor(options?.cursor)
+    const candidates = new Map<string, { id: string; created_at: string; isTarget: boolean; isRecipient: boolean }>()
+
+    // Stream A: quotes targeting this contact.
+    let skipA = 0
+    while (true) {
+      const rows = await this.listQuotes(
+        { organization_id: organizationId, target_contact_id: contactId },
+        { order: { created_at: "DESC", id: "DESC" }, take: 200, skip: skipA }
+      )
+      const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
+      if (!Array.isArray(batch) || batch.length === 0) break
+      for (const q of batch) {
+        if (q.deleted_at || !q.id) continue
+        candidates.set(String(q.id), { id: String(q.id), created_at: cursorTimeOf(q.created_at), isTarget: true, isRecipient: false })
+      }
+      if (batch.length < 200) break
+      skipA += batch.length
+    }
+
+    // Stream B: distinct quotes with a send to this contact.
+    const recipientQuoteIds = new Set<string>()
+    let skipB = 0
+    while (true) {
+      const rows = await this.listQuoteSends(
+        { organization_id: organizationId, recipient_contact_id: contactId },
+        { order: { sent_at: "DESC", id: "DESC" }, take: 200, skip: skipB }
+      )
+      const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
+      if (!Array.isArray(batch) || batch.length === 0) break
+      for (const s of batch) {
+        if (s.deleted_at || !s.quote_id) continue
+        recipientQuoteIds.add(String(s.quote_id))
+      }
+      if (batch.length < 200) break
+      skipB += batch.length
+    }
+    if (recipientQuoteIds.size > 0) {
+      const ids = [...recipientQuoteIds]
+      for (let i = 0; i < ids.length; i += 200) {
+        const chunk = ids.slice(i, i + 200)
+        // Already-known target quotes need no created_at lookup.
+        const missing = chunk.filter((id) => !candidates.has(id))
+        if (missing.length === 0) continue
+        const rows = await this.listQuotes(
+          { organization_id: organizationId, id: missing },
+          { order: { created_at: "DESC", id: "DESC" }, take: missing.length }
+        )
+        const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
+        for (const q of batch || []) {
+          if (q.deleted_at || !q.id) continue
+          candidates.set(String(q.id), { id: String(q.id), created_at: cursorTimeOf(q.created_at), isTarget: false, isRecipient: true })
+        }
+      }
+      for (const id of recipientQuoteIds) {
+        const entry = candidates.get(id)
+        if (entry) entry.isRecipient = true
+      }
+    }
+
+    const sorted = [...candidates.values()].sort((a, b) => {
+      if (a.created_at !== b.created_at) return a.created_at < b.created_at ? 1 : -1
+      return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
+    })
+    const afterCursor = cursor
+      ? sorted.filter((c) => c.created_at < cursor.t || (c.created_at === cursor.t && c.id < cursor.id))
+      : sorted
+    const page = afterCursor.slice(0, limit)
+    const hasMore = afterCursor.length > limit
+    const last = page[page.length - 1]
+
+    const quotes: any[] = []
+    if (page.length > 0) {
+      const pageIds = page.map((c) => c.id)
+      const quoteRows = await this.listQuotes(
+        { organization_id: organizationId, id: pageIds },
+        { take: pageIds.length }
+      )
+      const quoteList: any[] = Array.isArray((quoteRows as any)?.[0]) ? (quoteRows as any)[0] : (quoteRows as any) || []
+      const byId = new Map<string, any>()
+      for (const q of quoteList || []) if (q && !q.deleted_at) byId.set(String(q.id), q)
+      // This contact's sends for the page quotes (relation evidence).
+      const sendRows = await this.listQuoteSends(
+        { organization_id: organizationId, quote_id: pageIds, recipient_contact_id: contactId },
+        { order: { sent_at: "ASC", id: "ASC" }, take: 1000 }
+      )
+      const sendList: any[] = Array.isArray((sendRows as any)?.[0]) ? (sendRows as any)[0] : (sendRows as any) || []
+      const sendsByQuote = new Map<string, any[]>()
+      for (const s of sendList || []) {
+        if (!s || s.deleted_at) continue
+        const arr = sendsByQuote.get(String(s.quote_id)) ?? []
+        arr.push(s)
+        sendsByQuote.set(String(s.quote_id), arr)
+      }
+      for (const c of page) {
+        const q = byId.get(c.id)
+        if (!q) continue
+        quotes.push({
+          ...q,
+          relation: c.isTarget && c.isRecipient ? "both" : c.isTarget ? "target" : "recipient",
+          sends: sendsByQuote.get(c.id) ?? [],
+        })
+      }
+    }
+    return {
+      quotes,
+      has_more: hasMore,
+      next_cursor: hasMore && last ? encodeQuoteCursor({ t: last.created_at, id: last.id }) : null,
+    }
   }
 
   async getOrgSettings(organizationId: string) {
@@ -422,11 +644,15 @@ export default class QuoteModuleService extends QuoteBaseService {
     input: unknown,
     adapter?: QuoteAuthorizationAdapter,
     @MedusaContext() sharedContext: QuoteMutationContext = {},
-    companySnapshot?: QuoteCompanySnapshot
+    companySnapshot?: QuoteCompanySnapshot,
+    vehicleSnapshot?: QuoteVehicleSnapshot
   ) {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = createQuoteSchema.parse(input)
     const snapshot = companySnapshotSchema.parse(companySnapshot ?? {})
+    const vehicleSnap = quoteVehicleSnapshotSchema.parse(vehicleSnapshot ?? {})
+    const targetContactId = parsed.target_contact_id ?? parsed.recipient_contact_id ?? null
+    const targetName = parsed.recipient_name ?? null
     const totals = normalizeQuoteItems(parsed.items)
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
     const preAuth = await this.authorizeMutation_("create", organizationId, adapter, sharedContext)
@@ -488,8 +714,11 @@ export default class QuoteModuleService extends QuoteBaseService {
         valid_until: validUntil,
         draft_watermark_enabled: draftWatermark,
         watermark_text: watermarkText,
-        recipient_name: parsed.recipient_name ?? null,
-        recipient_contact_id: parsed.recipient_contact_id ?? null,
+        recipient_name: targetName,
+        recipient_contact_id: targetContactId,
+        target_contact_id: targetContactId,
+        target_name: targetName,
+        target_legacy_unknown: false,
         recipient_channel: null,
         approved_by_person_id: null,
         approved_at: null,
@@ -518,9 +747,17 @@ export default class QuoteModuleService extends QuoteBaseService {
         valid_until: validUntil,
         draft_watermark_enabled: draftWatermark,
         watermark_text: watermarkText,
-        recipient_name: parsed.recipient_name ?? null,
-        recipient_contact_id: parsed.recipient_contact_id ?? null,
+        recipient_name: targetName,
+        recipient_contact_id: targetContactId,
+        target_contact_id: targetContactId,
+        target_name: targetName,
         vehicle_id: parsed.vehicle_id ?? null,
+        vehicle_plate: vehicleSnap.plate ?? null,
+        vehicle_vin: vehicleSnap.vin ?? null,
+        vehicle_make: vehicleSnap.make ?? null,
+        vehicle_model: vehicleSnap.model ?? null,
+        vehicle_model_year: vehicleSnap.model_year ?? null,
+        vehicle_label: vehicleSnap.label ?? null,
         approved_by_person_id: null,
         approved_at: null,
         approved_version: null,
@@ -559,11 +796,14 @@ export default class QuoteModuleService extends QuoteBaseService {
     input: unknown,
     adapter?: QuoteAuthorizationAdapter,
     @MedusaContext() sharedContext: QuoteMutationContext = {},
-    companySnapshot?: QuoteCompanySnapshot
+    companySnapshot?: QuoteCompanySnapshot,
+    vehicleSnapshot?: QuoteVehicleSnapshot
   ) {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const parsed = updateQuoteSchema.parse(input)
+    const snapshotProvided = companySnapshot !== undefined
     const snapshot = companySnapshotSchema.parse(companySnapshot ?? {})
+    const vehicleSnap = quoteVehicleSnapshotSchema.parse(vehicleSnapshot ?? {})
     const manager = sharedContext.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
     // #761/GAP-FND-INT-03: pre-lock authorization — never disclose existence,
     // version or validation state to unauthorized callers. L-point below stays.
@@ -612,12 +852,58 @@ export default class QuoteModuleService extends QuoteBaseService {
     const notes = parsed.notes !== undefined ? parsed.notes : existing.notes
 
     const nextContactId =
-      parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id
+      parsed.target_contact_id !== undefined
+        ? parsed.target_contact_id
+        : parsed.recipient_contact_id !== undefined
+          ? parsed.recipient_contact_id
+          : (existing.target_contact_id ?? existing.recipient_contact_id)
+    const nextTargetName =
+      parsed.recipient_name !== undefined
+        ? parsed.recipient_name
+        : (existing.target_name ?? existing.recipient_name ?? null)
     const nextVehicleId =
       parsed.vehicle_id !== undefined ? parsed.vehicle_id : existing.vehicle_id
     if (!nextVehicleId && !nextContactId) {
       throw new Error("QUOTE_TARGET_REQUIRED")
     }
+    // #779 G01: vehicle snapshot for the new version. An explicit
+    // vehicle change takes the freshly resolved snapshot; an unchanged
+    // vehicle carries the previous version's snapshot verbatim (never
+    // re-read from the live vehicle row).
+    const vehicleChanged = parsed.vehicle_id !== undefined && parsed.vehicle_id !== (existing.vehicle_id ?? null)
+    const nextVehicleSnapshot = vehicleChanged
+      ? {
+          vehicle_plate: nextVehicleId ? (vehicleSnap.plate ?? null) : null,
+          vehicle_vin: nextVehicleId ? (vehicleSnap.vin ?? null) : null,
+          vehicle_make: nextVehicleId ? (vehicleSnap.make ?? null) : null,
+          vehicle_model: nextVehicleId ? (vehicleSnap.model ?? null) : null,
+          vehicle_model_year: nextVehicleId ? (vehicleSnap.model_year ?? null) : null,
+          vehicle_label: nextVehicleId ? (vehicleSnap.label ?? null) : null,
+        }
+      : {
+          vehicle_plate: latestVersion.vehicle_plate ?? null,
+          vehicle_vin: latestVersion.vehicle_vin ?? null,
+          vehicle_make: latestVersion.vehicle_make ?? null,
+          vehicle_model: latestVersion.vehicle_model ?? null,
+          vehicle_model_year: latestVersion.vehicle_model_year ?? null,
+          vehicle_label: latestVersion.vehicle_label ?? null,
+        }
+    // #779 G03: a route-provided snapshot is authoritative for the new
+    // version (nulls included); per-field fallback to the previous
+    // version only applies to service-direct calls without a snapshot.
+    const nextCompanySnapshot = snapshotProvided
+      ? {
+          company_legal_name: snapshot.legal_name ?? null,
+          company_tax_identifier: snapshot.tax_identifier ?? null,
+          company_phone: snapshot.phone ?? null,
+          company_address: snapshot.address ?? null,
+        }
+      : {
+          company_legal_name: snapshot.legal_name ?? latestVersion.company_legal_name ?? null,
+          company_tax_identifier: snapshot.tax_identifier ?? latestVersion.company_tax_identifier ?? null,
+          company_phone: snapshot.phone ?? latestVersion.company_phone ?? null,
+          company_address: snapshot.address ?? latestVersion.company_address ?? null,
+        }
     const resetToDraft = existing.status !== "draft"
 
     const updated = await this.updateQuotes(
@@ -643,8 +929,11 @@ export default class QuoteModuleService extends QuoteBaseService {
         valid_until: validUntil,
         draft_watermark_enabled: draftWatermark,
         watermark_text: watermarkText,
-        recipient_name: parsed.recipient_name !== undefined ? parsed.recipient_name : existing.recipient_name,
+        recipient_name: nextTargetName,
         recipient_contact_id: nextContactId,
+        target_contact_id: nextContactId,
+        target_name: nextTargetName,
+        target_legacy_unknown: false,
         notes,
         active_version: nextVersionNumber,
       },
@@ -665,19 +954,19 @@ export default class QuoteModuleService extends QuoteBaseService {
         valid_until: validUntil,
         draft_watermark_enabled: draftWatermark,
         watermark_text: watermarkText,
-        recipient_name: parsed.recipient_name !== undefined ? parsed.recipient_name : existing.recipient_name,
+        recipient_name: nextTargetName,
         recipient_contact_id: nextContactId,
+        target_contact_id: nextContactId,
+        target_name: nextTargetName,
         vehicle_id: nextVehicleId,
+        ...nextVehicleSnapshot,
         approved_by_person_id: null,
         approved_at: null,
         approved_version: null,
         sent_at: null,
         sent_by_person_id: null,
         recipient_channel: null,
-        company_legal_name: snapshot.legal_name ?? latestVersion.company_legal_name ?? null,
-        company_tax_identifier: snapshot.tax_identifier ?? latestVersion.company_tax_identifier ?? null,
-        company_phone: snapshot.phone ?? latestVersion.company_phone ?? null,
-        company_address: snapshot.address ?? latestVersion.company_address ?? null,
+        ...nextCompanySnapshot,
         notes,
         created_by_person_id: actor.personId,
       },
@@ -752,13 +1041,23 @@ export default class QuoteModuleService extends QuoteBaseService {
           unit_price_kurus: it.unit_price_kurus,
           tax_rate_bps: it.tax_rate_bps ?? 2000,
         })),
-        recipient_name: source.recipient_name ?? null,
-        recipient_contact_id: source.recipient_contact_id ?? null,
+        recipient_name: source.target_name ?? source.recipient_name ?? null,
+        recipient_contact_id: source.target_contact_id ?? source.recipient_contact_id ?? null,
         notes: source.notes ?? null,
       },
       adapter,
       sharedContext,
-      options?.companySnapshot
+      options?.companySnapshot,
+      // #779 G01/G02: clone carries the source latest version's vehicle
+      // snapshot and target (never a send recipient, never live vehicle).
+      {
+        plate: latest.vehicle_plate ?? null,
+        vin: latest.vehicle_vin ?? null,
+        make: latest.vehicle_make ?? null,
+        model: latest.vehicle_model ?? null,
+        model_year: latest.vehicle_model_year ?? null,
+        label: latest.vehicle_label ?? null,
+      }
     )
     const updatedClone = await this.updateQuotes(
       { id: cloned.id, cloned_from_quote_id: source.id },
@@ -810,6 +1109,16 @@ export default class QuoteModuleService extends QuoteBaseService {
       throw new Error("QUOTE_SELF_APPROVAL_FORBIDDEN")
     }
     this.assertNotExpired_(existing.valid_until)
+    // #779 G03: official approval requires a complete company snapshot
+    // on the version being approved. Drafts stay editable meanwhile.
+    const activeVersions = await this.listQuoteVersions(
+      { organization_id: organizationId, quote_id: quoteId, version_number: Number(existing.active_version || 1) },
+      { take: 2 },
+      sharedContext
+    )
+    const activeVersionRow = (activeVersions || []).find((v: any) => !v.deleted_at)
+    if (!activeVersionRow) throw new Error("QUOTE_VERSION_NOT_FOUND")
+    assertQuoteCompanyComplete_(activeVersionRow)
     const updated = await this.updateQuotes(
       {
         id: existing.id,
@@ -886,17 +1195,16 @@ export default class QuoteModuleService extends QuoteBaseService {
     organizationId: string,
     quoteId: string,
     versionNumber: number,
+    // #779 G02: version patches may carry lifecycle state only.
+    // Target and vehicle snapshot fields are immutable once written.
     patch: {
       status?: string
-      recipient_name?: string | null
-      recipient_contact_id?: string | null
       recipient_channel?: string | null
       approved_by_person_id?: string | null
       approved_at?: Date | null
       approved_version?: number | null
       sent_at?: Date | null
       sent_by_person_id?: string | null
-      vehicle_id?: string | null
     },
     sharedContext: QuoteMutationContext
   ) {
@@ -940,23 +1248,50 @@ export default class QuoteModuleService extends QuoteBaseService {
       throw new Error("QUOTE_APPROVAL_REQUIRED")
     }
     this.assertNotExpired_(existing.valid_until)
-    const nextContactId =
-      parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : existing.recipient_contact_id
-    if (!existing.vehicle_id && !nextContactId) {
+    // #779 G02: the send recipient is recorded ONLY on the append-only
+    // QuoteSend row. It never rewrites the quote/version target
+    // (target_* or legacy recipient_* mirror columns).
+    const sendRecipientContactId =
+      parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : null
+    const targetContactId = existing.target_contact_id ?? existing.recipient_contact_id ?? null
+    if (!existing.vehicle_id && !targetContactId && !sendRecipientContactId) {
       throw new Error("QUOTE_TARGET_REQUIRED")
     }
+    // #779 G03: an official send requires a complete company snapshot
+    // on the active version.
+    const activeVersions = await this.listQuoteVersions(
+      { organization_id: organizationId, quote_id: quoteId, version_number: Number(existing.active_version || 1) },
+      { take: 2 },
+      sharedContext
+    )
+    const activeVersionRow = (activeVersions || []).find((v: any) => !v.deleted_at)
+    if (!activeVersionRow) throw new Error("QUOTE_VERSION_NOT_FOUND")
+    assertQuoteCompanyComplete_(activeVersionRow)
+    // #779 G02 idempotency: a replay with the same key returns the
+    // current quote without appending a duplicate send row. (The
+    // per-quote row lock above serializes concurrent replays; the
+    // partial unique index is the storage backstop.)
+    if (parsed.idempotency_key) {
+      const priorSends = await this.listQuoteSends(
+        { organization_id: organizationId, quote_id: existing.id, idempotency_key: parsed.idempotency_key },
+        { take: 2 },
+        sharedContext
+      )
+      const prior = (priorSends || []).find((s: any) => !s.deleted_at)
+      if (prior) return existing
+    }
     const sentAt = new Date()
-    // Append-only send history (#779): quote row mirrors the LATEST send.
     await this.createQuoteSends(
       {
         organization_id: organizationId,
         quote_id: existing.id,
         version_number: Number(existing.active_version || 1),
         recipient_name: parsed.recipient_name,
-        recipient_contact_id: nextContactId,
+        recipient_contact_id: sendRecipientContactId,
         recipient_channel: parsed.recipient_channel,
         sent_at: sentAt,
         sent_by_person_id: actor.personId,
+        idempotency_key: parsed.idempotency_key ?? null,
       },
       sharedContext
     )
@@ -964,8 +1299,6 @@ export default class QuoteModuleService extends QuoteBaseService {
       {
         id: existing.id,
         status: "sent",
-        recipient_name: parsed.recipient_name,
-        recipient_contact_id: nextContactId,
         recipient_channel: parsed.recipient_channel,
         sent_at: sentAt,
         sent_by_person_id: actor.personId,
@@ -978,8 +1311,6 @@ export default class QuoteModuleService extends QuoteBaseService {
       Number(existing.active_version || 1),
       {
         status: "sent",
-        recipient_name: parsed.recipient_name,
-        recipient_contact_id: nextContactId,
         recipient_channel: parsed.recipient_channel,
         sent_at: sentAt,
         sent_by_person_id: actor.personId,
@@ -992,7 +1323,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       "quote.sent_recorded",
       "quote",
       existing.id,
-      ["status", "recipient_name", "recipient_channel", "sent_at"],
+      ["status", "recipient_channel", "sent_at", "send_recipient_contact_id"],
       sharedContext
     )
     return updated
@@ -1005,7 +1336,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     format: "pdf" | "jpg",
     adapter?: QuoteAuthorizationAdapter,
     @MedusaContext() sharedContext: QuoteMutationContext = {},
-    options?: { versionNumber?: number; vehicleLabel?: string | null }
+    options?: { versionNumber?: number }
   ): Promise<{ buffer: Buffer; contentType: string; filename: string }> {
     if (!sharedContext.transactionManager) throw new Error("QUOTE_TRANSACTION_REQUIRED")
     const actor = await this.authorizeMutation_("export", organizationId, adapter, sharedContext)
@@ -1028,10 +1359,17 @@ export default class QuoteModuleService extends QuoteBaseService {
     const versionRow = (versions || []).find((v: any) => !v.deleted_at)
     if (!versionRow) throw new Error("QUOTE_NOT_FOUND")
     const isActive = targetVersion === Number(quote.active_version || 1)
+    const renderStatus = isActive ? quote.status : (versionRow.status ?? "draft")
+    // #779 G03: official (non-draft) documents require a complete
+    // company snapshot on THIS version; drafts render with whatever
+    // fields exist (missing fields are skipped, never invented).
+    if (renderStatus !== "draft") {
+      assertQuoteCompanyComplete_(versionRow)
+    }
     const renderInput = {
       quote_number: quote.quote_number,
       title: versionRow.title ?? quote.title,
-      status: isActive ? quote.status : (versionRow.status ?? "draft"),
+      status: renderStatus,
       currency: quote.currency,
       active_version: targetVersion,
       subtotal_kurus: versionRow.subtotal_kurus ?? quote.subtotal_kurus,
@@ -1040,8 +1378,17 @@ export default class QuoteModuleService extends QuoteBaseService {
       valid_until: versionRow.valid_until ?? quote.valid_until,
       draft_watermark_enabled: versionRow.draft_watermark_enabled ?? quote.draft_watermark_enabled,
       watermark_text: versionRow.watermark_text ?? quote.watermark_text,
-      vehicle_label: options?.vehicleLabel ?? (versionRow.vehicle_id ? null : null),
-      recipient_name: isActive ? quote.recipient_name : (versionRow.recipient_name ?? null),
+      // #779 G01: vehicle block comes solely from this version's
+      // snapshot; live vehicle rows are never consulted at export.
+      vehicle_id: versionRow.vehicle_id ?? null,
+      vehicle_plate: versionRow.vehicle_plate ?? null,
+      vehicle_vin: versionRow.vehicle_vin ?? null,
+      vehicle_make: versionRow.vehicle_make ?? null,
+      vehicle_model: versionRow.vehicle_model ?? null,
+      vehicle_model_year: versionRow.vehicle_model_year ?? null,
+      vehicle_label: versionRow.vehicle_label ?? null,
+      // Document addressee is the version's commercial TARGET.
+      recipient_name: versionRow.target_name ?? versionRow.recipient_name ?? null,
       notes: versionRow.notes ?? null,
       items: this.coerceItemsJson_(versionRow.items_json) as any[],
       company_legal_name: versionRow.company_legal_name ?? null,

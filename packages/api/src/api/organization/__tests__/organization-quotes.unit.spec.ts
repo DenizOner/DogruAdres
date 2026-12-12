@@ -453,6 +453,18 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       )
     ).rejects.toThrow("QUOTE_APPROVAL_REQUIRED")
 
+    // #779 G03: approve/send require a complete company snapshot on the
+    // active version; stub a complete version row for this section.
+    ;(svc as any).listQuoteVersions = async () => [{
+      version_number: 1,
+      items_json: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000, tax_rate_bps: 2000 }],
+      company_legal_name: "Deneme Tic. Ltd. Şti.",
+      company_tax_identifier: "1234567890",
+      company_phone: "0216 000 00 00",
+      company_address: "Merkez Mah. No:1",
+      deleted_at: null,
+    }]
+
     const approved = await svc.approveQuote(
       "daorg_01",
       "daqt_send",
@@ -506,14 +518,19 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       )
     ).rejects.toThrow("QUOTE_ACCESS_DENIED")
 
-    // #779 Slice 2: send-history read returns append-only rows sorted by
-    // sent_at and never leaks sender person ids through the service map.
-    ;(svc as any).listQuoteSends = async () => [
-      { version_number: 1, recipient_name: "Ikinci", recipient_channel: "email", sent_at: "2026-12-02T10:00:00Z", sent_by_person_id: "p2", deleted_at: null },
-      { version_number: 1, recipient_name: "Birinci", recipient_channel: "manual", sent_at: "2026-12-01T10:00:00Z", sent_by_person_id: "p1", deleted_at: null },
-    ]
+    // #779 Slice 2/G04: send-history read returns append-only rows in
+    // (sent_at, id) order, cursor-paged instead of silently capped.
+    ;(svc as any).listQuoteSends = async (_f: any, cfg: any) => {
+      const all = [
+        { id: "daqs_1", version_number: 1, recipient_name: "Birinci", recipient_channel: "manual", sent_at: "2026-12-01T10:00:00Z", sent_by_person_id: "p1", deleted_at: null },
+        { id: "daqs_2", version_number: 1, recipient_name: "Ikinci", recipient_channel: "email", sent_at: "2026-12-02T10:00:00Z", sent_by_person_id: "p2", deleted_at: null },
+      ].sort((a, b) => a.sent_at.localeCompare(b.sent_at) || a.id.localeCompare(b.id))
+      const skip = cfg?.skip ?? 0
+      return all.slice(skip, skip + (cfg?.take ?? all.length))
+    }
     const hist = await svc.listQuoteSendHistory("daorg_01", "daqt_send")
-    expect(hist.map((h: any) => h.recipient_name)).toEqual(["Birinci", "Ikinci"])
+    expect(hist.sends.map((h: any) => h.recipient_name)).toEqual(["Birinci", "Ikinci"])
+    expect(hist.has_more).toBe(false)
 
     ;(svc as any).listQuotes = async () => [{ id: "daqt_send", vehicle_id: "daveh_01", status: "approved", active_version: 1, valid_until: new Date(Date.now() + 86400000), recipient_contact_id: "dact_keep_1", deleted_at: null, created_by_person_id: "p_creator" }]
     await svc.recordSend(
@@ -523,7 +540,13 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
       { transactionManager: { execute: async () => [] } } as any
     )
-    expect(updatedSendPayload.recipient_contact_id).toBe("dact_keep_1")
+    // #779 G02 (supersedes the pre-G02 assertion that a send overwrote
+    // the quote recipient): the quote update written by recordSend must
+    // carry NO recipient/target fields at all — the send recipient
+    // lives only on the append-only QuoteSend row.
+    expect(updatedSendPayload.recipient_contact_id).toBeUndefined()
+    expect(updatedSendPayload.recipient_name).toBeUndefined()
+    expect(updatedSendPayload.target_contact_id).toBeUndefined()
     expect(updatedSendPayload.status).toBe("sent")
 
     const sendHistory: any[] = []
@@ -535,7 +558,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
       { transactionManager: { execute: async () => [] } } as any
     )
-    expect(updatedSendPayload.recipient_contact_id).toBeNull()
+    expect(updatedSendPayload.recipient_contact_id).toBeUndefined()
     expect(sendHistory.length).toBe(1)
     expect(sendHistory[0].recipient_contact_id).toBeNull()
 

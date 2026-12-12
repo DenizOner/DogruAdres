@@ -32,6 +32,13 @@ export interface QuoteRenderInput {
   draft_watermark_enabled: boolean
   watermark_text: string
   vehicle_label?: string | null
+  // #779 G01: frozen vehicle identity from the version snapshot.
+  vehicle_id?: string | null
+  vehicle_plate?: string | null
+  vehicle_vin?: string | null
+  vehicle_make?: string | null
+  vehicle_model?: string | null
+  vehicle_model_year?: number | null
   recipient_name?: string | null
   notes?: string | null
   items: QuoteRenderItem[]
@@ -372,6 +379,27 @@ export function shouldRenderDraftWatermark(input: Pick<QuoteRenderInput, "status
   return input.status === "draft" && input.draft_watermark_enabled === true
 }
 
+/**
+ * #779 G01: vehicle block lines from the VERSION snapshot only.
+ * No snapshot fields at all (pre-G01 legacy versions) renders no
+ * vehicle block — live vehicle data is never substituted. When a
+ * snapshot exists, VIN always appears: full value when present,
+ * otherwise "Belirtilmemiş".
+ */
+export function vehicleDocumentLines(input: QuoteRenderInput): string[] {
+  const hasSnapshot = Boolean(
+    input.vehicle_label || input.vehicle_plate || input.vehicle_make ||
+    input.vehicle_model || input.vehicle_model_year != null || input.vehicle_vin
+  )
+  if (!hasSnapshot) return []
+  const lines: string[] = []
+  const descParts = [input.vehicle_make, input.vehicle_model, input.vehicle_model_year != null ? String(input.vehicle_model_year) : null].filter(Boolean)
+  const label = input.vehicle_label || [input.vehicle_plate, descParts.join(" ")].filter(Boolean).join(" — ").trim()
+  if (label) lines.push(`Araç: ${label}`)
+  lines.push(`VIN: ${input.vehicle_vin?.trim() ? input.vehicle_vin.trim() : "Belirtilmemiş"}`)
+  return lines
+}
+
 export function renderQuotePdf(input: QuoteRenderInput): Buffer {
   const pages: string[][] = []
   let currentLines: string[] = []
@@ -422,8 +450,8 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
       }
       currentLines.push("BT /F1 10 Tf 50 " + y + " Td " + pdfHexText(`Geçerlilik Tarihi: ${formatDateIso(input.valid_until)}`, 400) + " Tj ET")
       y -= 14
-      if (input.vehicle_label) {
-        currentLines.push("BT /F1 10 Tf 50 " + y + " Td " + pdfHexText(`Araç: ${input.vehicle_label}`, 400) + " Tj ET")
+      for (const vLine of vehicleDocumentLines(input)) {
+        currentLines.push("BT /F1 10 Tf 50 " + y + " Td " + pdfHexText(vLine, 400) + " Tj ET")
         y -= 14
       }
       if (input.recipient_name) {
@@ -1224,10 +1252,11 @@ function buildQuoteRgbRaster(input: QuoteRenderInput): { rgb: Uint8Array; width:
   ].filter(Boolean) as string[]
   const titleLines = wrapText(`BAŞLIK: ${input.title}`, 48)
   const recipientLines = input.recipient_name ? wrapText(`ALICI: ${input.recipient_name}`, 48) : []
+  const vehicleLines = vehicleDocumentLines(input).flatMap((l) => wrapText(l.toUpperCase(), 48))
   const noteLines = input.notes ? wrapText(`NOT: ${input.notes}`, 48) : []
   const companyBlockRows = companyLines.length + companyAddrLines.length + companyMeta.length
   const totalItemRows = wrappedItems.reduce((acc, it) => acc + it.lines.length + 1, 0)
-  const itemsStartY = 90 + companyBlockRows * 20 + titleLines.length * 20 + recipientLines.length * 20
+  const itemsStartY = 90 + companyBlockRows * 20 + titleLines.length * 20 + recipientLines.length * 20 + vehicleLines.length * 20
   const notesHeight = noteLines.length > 0 ? noteLines.length * 20 + 12 : 0
   const rawHeight = Math.max(480, itemsStartY + totalItemRows * 20 + notesHeight + 96)
   const height = Math.ceil(rawHeight / 8) * 8
@@ -1267,6 +1296,10 @@ function buildQuoteRgbRaster(input: QuoteRenderInput): { rgb: Uint8Array; width:
   cy += 22
   for (const rLine of recipientLines) {
     drawBitmapText(rgb, width, height, 16, cy, rLine, 2, [55, 65, 81])
+    cy += 20
+  }
+  for (const vLine of vehicleLines) {
+    drawBitmapText(rgb, width, height, 16, cy, vLine, 2, [55, 65, 81])
     cy += 20
   }
 

@@ -8,6 +8,21 @@ import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
+import { missingQuoteCompanyFields, type QuoteCompanyField } from "../../../modules/dogruadres-quote/validation"
+
+export const QUOTE_COMPANY_FIELD_LABELS: Record<QuoteCompanyField, string> = {
+  legal_name: "Resmî ticari unvan",
+  tax_identifier: "Vergi numarası",
+  phone: "Şirket telefonu",
+  address: "Resmî şirket adresi",
+}
+
+export function parseQuoteCompanyIncomplete(msg: string): QuoteCompanyField[] | null {
+  const match = msg.match(/^QUOTE_COMPANY_INCOMPLETE:([a-z_,]+)$/)
+  if (!match) return null
+  const fields = match[1].split(",").filter((f): f is QuoteCompanyField => f in QUOTE_COMPANY_FIELD_LABELS)
+  return fields.length ? fields : null
+}
 
 export const AUTHENTICATE = false
 
@@ -134,19 +149,40 @@ async function resolveCompanySnapshot(req: MedusaRequest, orgParam: string) {
     return { legal_name: null, tax_identifier: null, phone: null, address: null }
   }
   try {
+    // #779 G03: the four official fields come from the Organization
+    // master record. Display `name` is never substituted as legal name.
     const res = await pg.raw(
-      "SELECT name, tax_identifier FROM da_organization WHERE id = ? AND deleted_at IS NULL LIMIT 1",
+      "SELECT legal_name, tax_identifier, company_phone, official_address FROM da_organization WHERE id = ? AND deleted_at IS NULL LIMIT 1",
       [orgParam]
     )
     const row = res?.rows?.[0]
     return {
-      legal_name: row?.name ? String(row.name) : null,
+      legal_name: row?.legal_name ? String(row.legal_name) : null,
       tax_identifier: row?.tax_identifier ? String(row.tax_identifier) : null,
-      phone: null,
-      address: null,
+      phone: row?.company_phone ? String(row.company_phone) : null,
+      address: row?.official_address ? String(row.official_address) : null,
     }
   } catch {
     return { legal_name: null, tax_identifier: null, phone: null, address: null }
+  }
+}
+
+/** #779 G01: capture the vehicle snapshot from the live row verified
+ * for this exact edit; the service freezes it onto the new version. */
+async function resolveVehicleSnapshot(req: MedusaRequest, orgParam: string, vehicleId: string | null | undefined) {
+  if (!vehicleId) return { plate: null, vin: null, make: null, model: null, model_year: null, label: null }
+  const vehicleSvc = req.scope.resolve(DOGRUADRES_VEHICLE_MODULE) as VehicleModuleService
+  const rows = await vehicleSvc.listVehicles({ id: vehicleId, organization_id: orgParam }, { take: 1 })
+  const v = (rows || []).find((r: any) => !r.deleted_at)
+  if (!v) return { plate: null, vin: null, make: null, model: null, model_year: null, label: null }
+  const label = [v.plate || v.vin || v.id, v.make, v.model].filter(Boolean).join(" — ")
+  return {
+    plate: v.plate ?? null,
+    vin: v.vin ?? null,
+    make: v.make ?? null,
+    model: v.model ?? null,
+    model_year: typeof v.model_year === "number" ? v.model_year : null,
+    label: label || null,
   }
 }
 
@@ -218,16 +254,25 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     return res.status(400).json({ message: "Geçersiz sayfalama parametresi" })
   }
   let contactId: string | null = null
-  if (req.query?.recipient_contact_id !== undefined && req.query.recipient_contact_id !== "") {
-    const v = String(req.query.recipient_contact_id)
+  // #779 G02: recipient_contact_id query name is kept for compatibility
+  // but now selects by commercial TARGET; target_contact_id is the
+  // explicit alias.
+  const rawContactFilter = req.query?.target_contact_id ?? req.query?.recipient_contact_id
+  if (rawContactFilter !== undefined && rawContactFilter !== "") {
+    const v = String(rawContactFilter)
     if (!/^[A-Za-z0-9_-]{4,128}$/.test(v)) return res.status(400).json({ message: "Geçerli rehber kişi kimliği gerekli" })
     contactId = v
   }
-  const [page, settings, names] = await Promise.all([
-    quoteSvc.listLiveQuotes(activeOrg.id, vehicleId, { limit: limitRaw, offset: offsetRaw, recipientContactId: contactId }),
+  const [page, settings, names, companySnapshot] = await Promise.all([
+    quoteSvc.listLiveQuotes(activeOrg.id, vehicleId, { limit: limitRaw, offset: offsetRaw, targetContactId: contactId }),
     quoteSvc.getOrgSettings(activeOrg.id),
     resolveDisplayNames(req, orgParam),
+    resolveCompanySnapshot(req, orgParam),
   ])
+  const companyProfile = {
+    ...companySnapshot,
+    missing_fields: missingQuoteCompanyFields(companySnapshot),
+  }
   // #779 Slice 2: append-only send history read surface. Requested per
   // quote via ?quote_id=..&sends=1; sender person ids are never exposed
   // (display names only, same redaction as sanitizeQuoteForClient).
@@ -237,25 +282,45 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     const ids = String(req.query.quote_id).split(",").map((s) => s.trim()).filter(Boolean).slice(0, 100)
     for (const id of ids) if (/^daqt_[A-Za-z0-9_-]{1,80}$/.test(id)) wantSends.add(id)
   }
-  await Promise.all(
-    [...wantSends].map(async (id) => {
-      const rows = await quoteSvc.listQuoteSendHistory(activeOrg.id, id)
-      sendsByQuote[id] = (rows || []).map((r: any) => ({
-        version_number: r.version_number,
-        recipient_name: r.recipient_name,
-        recipient_contact_id: r.recipient_contact_id ?? null,
-        recipient_channel: r.recipient_channel,
-        sent_at: r.sent_at,
-        sent_by_display_name: names.get(String(r.sent_by_person_id)) || "Yetkili Gönderici",
-      }))
-    })
-  )
+  // #779 G04: send history is cursor-paged (?sends_limit=, ?sends_cursor=).
+  // quote_sends[id] stays the requested page array for compatibility;
+  // quote_sends_page[id] additionally carries next_cursor/has_more.
+  const sendsPages: Record<string, { sends: unknown[]; next_cursor: string | null; has_more: boolean }> = {}
+  const sendsLimitRaw = req.query?.sends_limit !== undefined ? Number(req.query.sends_limit) : 100
+  const sendsCursor = typeof req.query?.sends_cursor === "string" ? req.query.sends_cursor : null
+  if (!Number.isInteger(sendsLimitRaw) || sendsLimitRaw < 1 || sendsLimitRaw > 100) {
+    return res.status(400).json({ message: "Geçersiz gönderim geçmişi sayfalama parametresi" })
+  }
+  try {
+    await Promise.all(
+      [...wantSends].map(async (id) => {
+        const pageRows = await quoteSvc.listQuoteSendHistory(activeOrg.id, id, { cursor: sendsCursor, limit: sendsLimitRaw })
+        const mapped = (pageRows.sends || []).map((r: any) => ({
+          version_number: r.version_number,
+          recipient_name: r.recipient_name,
+          recipient_contact_id: r.recipient_contact_id ?? null,
+          recipient_channel: r.recipient_channel,
+          sent_at: r.sent_at,
+          sent_by_display_name: names.get(String(r.sent_by_person_id)) || "Yetkili Gönderici",
+        }))
+        sendsByQuote[id] = mapped
+        sendsPages[id] = { sends: mapped, next_cursor: pageRows.next_cursor, has_more: pageRows.has_more }
+      })
+    )
+  } catch (err: any) {
+    if (String(err?.message ?? "") === "QUOTE_CURSOR_INVALID") {
+      return res.status(400).json({ message: "Geçersiz gönderim geçmişi imleci" })
+    }
+    throw err
+  }
   return res.status(200).json({
     organization_id: activeOrg.id,
     role: activeOrg.role,
     settings,
+    company_profile: companyProfile,
     quotes: page.quotes.map((q: any) => ({ ...sanitizeQuoteForClient(q, names), sends: sendsByQuote[String(q.id)] ?? [] })),
     quote_sends: sendsByQuote,
+    quote_sends_page: sendsPages,
     total: page.total,
     limit: page.limit,
     offset: page.offset,
@@ -303,7 +368,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       const srcRows = await quoteSvc.listQuotes({ id: parsedSource.data, organization_id: orgParam }, { take: 1 })
       const src = (srcRows || []).find((r: any) => !r.deleted_at)
       if (!src) return res.status(404).json({ message: "Teklif bulunamadı" })
-      const srcTargetErr = await verifyTargets(req, orgParam, src.vehicle_id, src.recipient_contact_id)
+      const srcTargetErr = await verifyTargets(req, orgParam, src.vehicle_id, src.target_contact_id ?? src.recipient_contact_id)
       if (srcTargetErr) return res.status(srcTargetErr.status).json({ message: srcTargetErr.message })
       const [quote, names] = await Promise.all([
         quoteSvc.cloneQuote(orgParam, parsedSource.data, adapter, {}, {
@@ -315,15 +380,28 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       return res.status(201).json({ quote: sanitizeQuoteForClient(quote, names) })
     }
     const { action: _a, ...rest } = body
+    const createTargetId =
+      typeof rest.target_contact_id === "string"
+        ? rest.target_contact_id
+        : typeof rest.recipient_contact_id === "string"
+          ? rest.recipient_contact_id
+          : null
     const targetErr = await verifyTargets(
       req,
       orgParam,
       typeof rest.vehicle_id === "string" ? rest.vehicle_id : null,
-      typeof rest.recipient_contact_id === "string" ? rest.recipient_contact_id : null
+      createTargetId
     )
     if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
     const [quote, names] = await Promise.all([
-      quoteSvc.createQuote(orgParam, rest, adapter, {}, await resolveCompanySnapshot(req, orgParam)),
+      quoteSvc.createQuote(
+        orgParam,
+        rest,
+        adapter,
+        {},
+        await resolveCompanySnapshot(req, orgParam),
+        await resolveVehicleSnapshot(req, orgParam, typeof rest.vehicle_id === "string" ? rest.vehicle_id : null)
+      ),
       resolveDisplayNames(req, orgParam),
     ])
     return res.status(201).json({ quote: sanitizeQuoteForClient(quote, names) })
@@ -392,8 +470,10 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
       const existingRows = await quoteSvc.listQuotes({ id: quoteId, organization_id: orgParam }, { take: 1 })
       const existing = (existingRows || []).find((r: any) => !r.deleted_at)
       if (!existing) return res.status(404).json({ message: "Teklif bulunamadı" })
-      const nextContactId = rest.recipient_contact_id !== undefined ? (rest.recipient_contact_id as string | null) : existing.recipient_contact_id
-      const targetErr = await verifyTargets(req, orgParam, existing.vehicle_id, nextContactId)
+      // #779 G02: an omitted send recipient stays empty (name-only send);
+      // it never silently defaults to the quote target again.
+      const nextContactId = rest.recipient_contact_id !== undefined ? (rest.recipient_contact_id as string | null) : null
+      const targetErr = await verifyTargets(req, orgParam, null, nextContactId)
       if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
       const [quote, names] = await Promise.all([
         quoteSvc.recordSend(orgParam, quoteId, rest, adapter),
@@ -405,17 +485,39 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
     const existingRows = await quoteSvc.listQuotes({ id: quoteId, organization_id: orgParam }, { take: 1 })
     const existing = (existingRows || []).find((r: any) => !r.deleted_at)
     if (!existing) return res.status(404).json({ message: "Teklif bulunamadı" })
-    const nextContactId = rest.recipient_contact_id !== undefined ? (rest.recipient_contact_id as string | null) : existing.recipient_contact_id
+    const nextContactId =
+      rest.target_contact_id !== undefined
+        ? (rest.target_contact_id as string | null)
+        : rest.recipient_contact_id !== undefined
+          ? (rest.recipient_contact_id as string | null)
+          : (existing.target_contact_id ?? existing.recipient_contact_id)
     const nextVehicleId = rest.vehicle_id !== undefined ? (rest.vehicle_id as string | null) : existing.vehicle_id
     const targetErr = await verifyTargets(req, orgParam, nextVehicleId, nextContactId)
     if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
+    const vehicleChanged = rest.vehicle_id !== undefined && (rest.vehicle_id as string | null) !== (existing.vehicle_id ?? null)
     const [quote, names] = await Promise.all([
-      quoteSvc.updateQuoteVersion(orgParam, quoteId, rest, adapter, {}, await resolveCompanySnapshot(req, orgParam)),
+      quoteSvc.updateQuoteVersion(
+        orgParam,
+        quoteId,
+        rest,
+        adapter,
+        {},
+        await resolveCompanySnapshot(req, orgParam),
+        vehicleChanged ? await resolveVehicleSnapshot(req, orgParam, nextVehicleId) : undefined
+      ),
       resolveDisplayNames(req, orgParam),
     ])
     return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
   } catch (err: any) {
     const msg = String(err?.message ?? "")
+    const companyMissing = parseQuoteCompanyIncomplete(msg)
+    if (companyMissing) {
+      return res.status(409).json({
+        message: `Kurumsal bilgiler eksik (${companyMissing.map((f) => QUOTE_COMPANY_FIELD_LABELS[f]).join(", ")}); şirket profilini tamamlayıp yeni sürüm oluşturun`,
+        missing_fields: companyMissing,
+        code: "QUOTE_COMPANY_INCOMPLETE",
+      })
+    }
     if (msg === "QUOTE_ACCESS_DENIED") return res.status(403).json({ message: "Yetkisiz erişim" })
     if (msg === "QUOTE_NOT_FOUND") return res.status(404).json({ message: "Teklif bulunamadı" })
     if (msg === "QUOTE_VERSION_CONFLICT") {

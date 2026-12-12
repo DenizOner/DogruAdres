@@ -31,7 +31,26 @@ function acceptedInviteSqlLabel(alias: string) {
     then lower(btrim(${alias}.recipient_email) collate "C") else '' end`
 }
 function escapeLikeContains(value: string) {
-  return `%${value.toLowerCase().replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`
+  return `%${value.toLowerCase().replace(/\\/g, "\\%").replace(/_/g, "\\_")}%`
+}
+
+/** #779 G03 shared profile view: missing_fields uses quote-company field keys. */
+function organizationProfileView_(row: any, role: string) {
+  const missing_fields: string[] = []
+  if (!String(row.legal_name ?? "").trim()) missing_fields.push("legal_name")
+  if (!String(row.tax_identifier ?? "").trim()) missing_fields.push("tax_identifier")
+  if (!String(row.company_phone ?? "").trim()) missing_fields.push("phone")
+  if (!String(row.official_address ?? "").trim()) missing_fields.push("address")
+  return {
+    organization_id: String(row.id),
+    name: row.name ?? null,
+    legal_name: row.legal_name ?? null,
+    tax_identifier: row.tax_identifier ?? null,
+    phone: row.company_phone ?? null,
+    address: row.official_address ?? null,
+    missing_fields,
+    role,
+  }
 }
 
 export class IdentityCoreOperations {
@@ -377,6 +396,119 @@ export class IdentityCoreOperations {
     return { id: updated.id, company_alias: normalized }
   }
 
+  /** #779 G03: official company profile read for any active member. */
+  async personalOrganizationProfile(token: string, org: string, context: Context = {}) {
+    const sql = securitySql(context.transactionManager)
+    const sessions = new IdentitySessions(sql)
+    const identity = await sessions.current(token, true)
+    const decision = identity ? await sessions.organizations(token, org) : null
+    if (!identity || !decision || decision.organizations.length !== 1) {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+    }
+    const rows = await sql.execute(
+      `select id,name,legal_name,tax_identifier,company_phone,official_address
+       from da_organization where id=? and deleted_at is null`, [org])
+    if (rows.length !== 1) {
+      throw new MedusaError(MedusaError.Types.NOT_FOUND, "Organization not found")
+    }
+    return organizationProfileView_(rows[0], decision.organizations[0].role)
+  }
+
+  /**
+   * #779 G03: official company profile update — Owner only (the role
+   * that owns protected company master data). Only provided keys are
+   * written; null clears a field. Audit + outbox persist in the same
+   * transaction as the update.
+   */
+  async personalUpdateOrganizationProfile(token: string, org: string, patch: Record<string, string | null>, context: Context = {}) {
+    const columns: Record<string, string> = {
+      legal_name: "legal_name",
+      tax_identifier: "tax_identifier",
+      company_phone: "company_phone",
+      official_address: "official_address",
+    }
+    const provided = Object.keys(patch).filter((key) => key in columns)
+    if (provided.length === 0 || provided.length !== Object.keys(patch).length) {
+      throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid organization profile patch")
+    }
+    for (const key of provided) {
+      const value = patch[key]
+      if (value === null) continue
+      if (typeof value !== "string" || value.trim().length === 0) {
+        throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid organization profile value")
+      }
+      if (key === "legal_name" && (value.trim().length < 2 || value.trim().length > 200 || /[\x00-\x1f\x7f]/.test(value))) {
+        throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid legal_name")
+      }
+      if (key === "tax_identifier" && !/^[0-9]{10,11}$/.test(value.trim())) {
+        throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid tax_identifier")
+      }
+      if (key === "company_phone" && (value.trim().length < 7 || value.trim().length > 40 || !/^[+0-9 ()-]+$/.test(value.trim()) || (value.match(/[0-9]/g) || []).length < 7)) {
+        throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid company_phone")
+      }
+      if (key === "official_address" && value.trim().length > 500) {
+        throw new MedusaError(MedusaError.Types.INVALID_DATA, "Invalid official_address")
+      }
+    }
+
+    const sql = securitySql(context.transactionManager)
+    await sql.execute(`select pg_advisory_xact_lock(hashtext('dogruadres-org-profile'),hashtext(?))`, [org])
+    const sessions = new IdentitySessions(sql)
+    const identity = await sessions.current(token, true)
+    const decision = identity ? await sessions.organizations(token, org) : null
+    if (!identity || !decision || decision.organizations.length !== 1 || decision.organizations[0].role !== "owner") {
+      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+    }
+    const existingRows = await sql.execute(
+      `select id,name,legal_name,tax_identifier,company_phone,official_address
+       from da_organization where id=? and deleted_at is null for update`, [org])
+    if (existingRows.length !== 1) {
+      throw new MedusaError(MedusaError.Types.NOT_FOUND, "Organization not found")
+    }
+    const before = existingRows[0]
+    const previous_values: Record<string, unknown> = {}
+    const new_values: Record<string, unknown> = {}
+    const sets: string[] = []
+    const params: unknown[] = []
+    for (const key of provided) {
+      const column = columns[key]
+      const value = patch[key] === null ? null : (patch[key] as string).trim() || null
+      if (before[column] !== value) {
+        previous_values[key] = before[column] ?? null
+        new_values[key] = value
+      }
+      params.push(value)
+      sets.push(`${column}=?`)
+    }
+    const updated = await sql.execute(
+      `update da_organization set ${sets.join(",")},updated_at=clock_timestamp()
+       where id=? returning id,name,legal_name,tax_identifier,company_phone,official_address`,
+      [...params, org])
+    if (updated.length !== 1) {
+      throw new MedusaError(MedusaError.Types.NOT_FOUND, "Organization not found")
+    }
+    if (Object.keys(new_values).length > 0) {
+      const [audit] = await this.persistAuditEventsWithOutbox([{
+        actor_id: identity.actor_id,
+        actor_type: identity.actor_type,
+        actor_person_id: identity.person_id,
+        role_context: decision.organizations[0].role,
+        organization_id: org,
+        action: "organization.profile_updated",
+        module: DOGRUADRES_AUDIT_MODULE,
+        resource: "organization",
+        target_id: org,
+        previous_values,
+        new_values,
+        occurred_at: new Date(),
+      }], context)
+      const auditManager = context.transactionManager as { flush(): Promise<void> }
+      await auditManager.flush()
+      await sql.execute(`insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,clock_timestamp())`, [`security_${audit.id}`, audit.id])
+    }
+    return organizationProfileView_(updated[0], decision.organizations[0].role)
+  }
+
   async personalRevokeMembership(token: string, org: string, membership: string, context: Context = {}) {
     const sql = securitySql(context.transactionManager)
     await sql.execute(`select pg_advisory_xact_lock(hashtext('dogruadres-owner-change'),hashtext(?))`, [org])
@@ -602,11 +734,13 @@ export class IdentityCoreOperations {
         throw new Error("Foundation transaction manager unavailable")
       }
       await manager.flush()
+      // #779 G03: official company master data starts from the reviewed
+      // application values in the same Foundation transaction.
       const updated = await sql.execute(
         `update da_organization
-        set tax_identifier=?,updated_at=clock_timestamp()
+        set tax_identifier=?,legal_name=?,company_phone=?,updated_at=clock_timestamp()
         where id=? and tax_identifier is null returning id`,
-        [request.taxIdentifier, result.organization.id]
+        [request.taxIdentifier, request.legalName, request.landlinePhone ?? null, result.organization.id]
       )
       if (updated.length !== 1) throw new IdentityAccessDenied()
 
