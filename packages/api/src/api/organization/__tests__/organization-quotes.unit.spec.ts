@@ -7,7 +7,10 @@ import {
   renderQuoteJpgAsync,
   shouldRenderDraftWatermark,
   wrapText,
+  pdfHexText,
+  pdfHexToText,
 } from "../../../modules/dogruadres-quote/document-renderer"
+import { addBusinessDaysIstanbul, isQuoteExpired } from "../../../modules/dogruadres-quote/business-days"
 import {
   projectQuoteAudit,
   validateQuoteEnvelope,
@@ -27,6 +30,75 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const start = new Date("2026-12-07T09:00:00.000Z")
     const end = addBusinessDays(start, 7)
     expect(end.toISOString().slice(0, 10)).toBe("2026-12-16")
+  })
+
+  test("#779 addBusinessDaysIstanbul skips weekends, fixed TR holidays and extra dates in Istanbul time", () => {
+    // 2026-12-24 is Thursday; +2 business days -> 28 Mon (25 Fri is not a fixed holiday),
+    // while 2026-12-29 Tue +2 -> 31 Thu skipping  [no holiday]... use fixed holiday:
+    // 2026-10-29 Thu is Republic Day (fixed holiday).
+    const republicEve = new Date("2026-10-28T09:00:00.000Z") // Wed Istanbul
+    const afterRepublic = addBusinessDaysIstanbul(republicEve, 1)
+    // Next business day after 28 Oct 2026 is 30 Oct Fri (29 is holiday).
+    expect(afterRepublic.toISOString()).toBe("2026-10-30T20:59:59.999Z")
+
+    const friday = new Date("2026-12-25T09:00:00.000Z") // Fri
+    const monday = addBusinessDaysIstanbul(friday, 1)
+    expect(monday.toISOString()).toBe("2026-12-28T20:59:59.999Z")
+
+    const withExtra = addBusinessDaysIstanbul(friday, 1, { extraHolidayDates: ["2026-12-28"] })
+    expect(withExtra.toISOString()).toBe("2026-12-29T20:59:59.999Z")
+
+    expect(isQuoteExpired(new Date("2026-01-01T00:00:00.000Z"), new Date("2026-01-02T00:00:00.000Z"))).toBe(true)
+    expect(isQuoteExpired(new Date("2026-01-03T00:00:00.000Z"), new Date("2026-01-02T00:00:00.000Z"))).toBe(false)
+    expect(isQuoteExpired(null)).toBe(false)
+  })
+
+  test("#779 PDF preserves Turkish characters and company snapshot; JPG pricing distinguishes unit-price collisions", () => {
+    const base = {
+      quote_number: "TKL-2026-0779",
+      title: "Şekerpınar Fren Ğüşıİöç Testi",
+      status: "draft",
+      currency: "TRY",
+      active_version: 2,
+      subtotal_kurus: 2000,
+      tax_kurus: 400,
+      total_kurus: 2400,
+      valid_until: "2026-12-16T09:00:00.000Z",
+      draft_watermark_enabled: true,
+      watermark_text: "TASLAKKİTAPÇI1234567890", // 22 chars incl Turkish
+      items: [{ description: "Ön Fren Balatası ğüşıİöç", part_code: "OEM-TR", quantity: 2, unit_price_kurus: 1000, tax_rate_bps: 2000, line_total_kurus: 2000 }],
+      company_legal_name: "Örnek Otomotiv Ğüşıİöç Tic. Ltd. Şti.",
+      company_tax_identifier: "1234567890",
+      company_phone: "0216 000 00 00",
+      company_address: "Şekerpınar, Çayırova / Kocaeli",
+    }
+    const pdfBuf = renderQuotePdf(base)
+    const pdfText = pdfBuf.toString("utf8")
+    expect(pdfText.slice(0, 8)).toBe("%PDF-1.4")
+    // Denetçi A1: glyphs must be selected via CID hex strings, not raw
+    // UTF-8 literals. Decode the emitted hex back through the font cmap
+    // and require the original Turkish strings to round-trip.
+    const hexes = [...pdfText.matchAll(/<([0-9a-fA-F]{8,})>/g)].map((m) => m[1])
+    expect(hexes.length).toBeGreaterThan(3)
+    const decoded390 = hexes.map((h) => pdfHexToText(h, 400)).join(" ")
+    expect(decoded390).toContain("Şekerpınar")
+    expect(decoded390).toContain("Örnek Otomotiv")
+    expect(decoded390).toContain("Vergi No")
+    expect(decoded390).toContain("DOĞRUADRES - TEKLİF BELGESİ")
+    expect(decoded390).toContain("TASLAKKİTAPÇI1234567890")
+    const decoded700 = hexes.map((h) => pdfHexToText(h, 700)).join(" ")
+    expect(decoded700).toContain("Şekerpınar")
+    expect(pdfHexToText(pdfHexText("ĞüşıİöçABC 123", 400).slice(1, -1), 400)).toBe("ĞüşıİöçABC 123")
+    expect(pdfBuf.length).toBeGreaterThan(50000) // embedded font present
+
+    // JPG: 2 x 1000 vs 1 x 2000 must differ now (unit price rendered).
+    const jpgA = renderQuoteJpg({ ...base, items: [{ description: "Kalem", quantity: 2, unit_price_kurus: 1000, line_total_kurus: 2000 }] })
+    const jpgB = renderQuoteJpg({ ...base, items: [{ description: "Kalem", quantity: 1, unit_price_kurus: 2000, line_total_kurus: 2000 }] })
+    expect(jpgA.equals(jpgB)).toBe(false)
+    // 24-char watermark must not be truncated to 16 in JPG:
+    const jpgWm24 = renderQuoteJpg({ ...base, watermark_text: "123456789012345678901234" })
+    const jpgWm16 = renderQuoteJpg({ ...base, watermark_text: "1234567890123456" })
+    expect(jpgWm24.equals(jpgWm16)).toBe(false)
   })
 
   test("renderQuotePdf paginates >25 items and wraps 200-char item descriptions cleanly", () => {
@@ -58,13 +130,17 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       items,
     }
 
-    const pdf = renderQuotePdf(base).toString("ascii")
+    const pdfBuf2 = renderQuotePdf(base)
+    const pdf = pdfBuf2.toString("ascii")
     expect(pdf.startsWith("%PDF-1.4")).toBe(true)
     expect(pdf.trimEnd().endsWith("%%EOF")).toBe(true)
     expect(pdf).toContain("/Count 2")
-    expect(pdf).toContain("Bakim Kalemi 40")
+    const decoded2 = [...pdf.matchAll(/<([0-9a-fA-F]{8,})>/g)]
+      .map((m) => pdfHexToText(m[1], 400))
+      .join(" ")
+    expect(decoded2).toContain("Bakim Kalemi 40")
+    expect(decoded2).toContain("TASLAK")
     expect(pdf).toContain("0.85 0.08 0.08 rg")
-    expect(pdf).toContain("(TASLAK)")
 
     const disabledWm = renderQuotePdf({ ...base, draft_watermark_enabled: false }).toString("ascii")
     expect(disabledWm).not.toContain("0.85 0.08 0.08 rg")
@@ -226,7 +302,10 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       recipient_name: "Marmara Anadolu Lojistik Dagitim ve Otomotiv Sanayi Ticaret Anonim Sirketi Merkez Sube B",
       items: [{ description: "Fren Balatasi", quantity: 1, unit_price_kurus: 1000, line_total_kurus: 1000 }],
     }).toString("ascii")
-    expect(pdfLongRecipient).toContain("Sube B")
+    const decodedLong = [...pdfLongRecipient.matchAll(/<([0-9a-fA-F]{8,})>/g)]
+      .map((m) => pdfHexToText(m[1], 400))
+      .join(" ")
+    expect(decodedLong).toContain("Sube B")
   })
 
   test("normalizeQuoteItems rejects totals exceeding PG integer range with ZodError (HTTP 400)", () => {
@@ -334,7 +413,8 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
 
     // Pre-send approval gate: draft cannot be sent directly; approveQuote -> approved -> recordSend -> sent; updateQuoteVersion resets to draft
     let updatedSendPayload: any = null
-    ;(svc as any).listQuotes = async () => [{ id: "daqt_send", vehicle_id: "daveh_01", status: "draft", recipient_contact_id: "dact_keep_1", deleted_at: null }]
+    ;(svc as any).createQuoteSends = async (d: any) => d
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_send", vehicle_id: "daveh_01", status: "draft", active_version: 1, valid_until: new Date(Date.now() + 86400000), recipient_contact_id: "dact_keep_1", deleted_at: null, created_by_person_id: "p_creator" }]
     ;(svc as any).updateQuotes = async (d: any) => {
       updatedSendPayload = d
       return d
@@ -344,7 +424,7 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       svc.recordSend(
         "daorg_01",
         "daqt_send",
-        { recipient_name: "Ali", recipient_channel: "manual" },
+        { recipient_name: "Ali", recipient_channel: "manual", expected_version: 1 },
         async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
         { transactionManager: { execute: async () => [] } } as any
       )
@@ -354,30 +434,67 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       "daorg_01",
       "daqt_send",
       async () => ({ organizationId: "daorg_01", personId: "p_approver", actorType: "customer", actorId: "c1", role: "owner" }),
-      { transactionManager: { execute: async () => [] } } as any
+      { transactionManager: { execute: async () => [] } } as any,
+      { expected_version: 1 }
     )
     expect(approved.status).toBe("approved")
     expect(approved.approved_by_person_id).toBe("p_approver")
 
-    ;(svc as any).listQuotes = async () => [{ id: "daqt_send", vehicle_id: "daveh_01", status: "approved", recipient_contact_id: "dact_keep_1", deleted_at: null }]
+    // #779 four-eyes: creator cannot approve own quote; member cannot approve at all
+    await expect(
+      svc.approveQuote(
+        "daorg_01",
+        "daqt_send",
+        async () => ({ organizationId: "daorg_01", personId: "p_creator", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any,
+        { expected_version: 1 }
+      )
+    ).rejects.toThrow("QUOTE_SELF_APPROVAL_FORBIDDEN")
+    await expect(
+      svc.approveQuote(
+        "daorg_01",
+        "daqt_send",
+        async () => ({ organizationId: "daorg_01", personId: "p_member", actorType: "customer", actorId: "c1", role: "member" }),
+        { transactionManager: { execute: async () => [] } } as any,
+        { expected_version: 1 }
+      )
+    ).rejects.toThrow("QUOTE_ACCESS_DENIED")
+
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_send", vehicle_id: "daveh_01", status: "approved", active_version: 1, valid_until: new Date(Date.now() + 86400000), recipient_contact_id: "dact_keep_1", deleted_at: null, created_by_person_id: "p_creator" }]
     await svc.recordSend(
       "daorg_01",
       "daqt_send",
-      { recipient_name: "Ali", recipient_channel: "manual" },
+      { recipient_name: "Ali", recipient_channel: "manual", expected_version: 1 },
       async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
       { transactionManager: { execute: async () => [] } } as any
     )
     expect(updatedSendPayload.recipient_contact_id).toBe("dact_keep_1")
     expect(updatedSendPayload.status).toBe("sent")
 
+    const sendHistory: any[] = []
+    ;(svc as any).createQuoteSends = async (d: any) => { sendHistory.push(d); return d }
     await svc.recordSend(
       "daorg_01",
       "daqt_send",
-      { recipient_name: "Ali", recipient_channel: "manual", recipient_contact_id: null },
+      { recipient_name: "Ali", recipient_channel: "manual", recipient_contact_id: null, expected_version: 1 },
       async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
       { transactionManager: { execute: async () => [] } } as any
     )
     expect(updatedSendPayload.recipient_contact_id).toBeNull()
+    expect(sendHistory.length).toBe(1)
+    expect(sendHistory[0].recipient_contact_id).toBeNull()
+
+    // #779 expired quote cannot be approved or sent
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_exp", vehicle_id: "daveh_01", status: "draft", active_version: 1, valid_until: new Date(Date.now() - 1000), recipient_contact_id: null, deleted_at: null, created_by_person_id: "p_creator" }]
+    await expect(
+      svc.approveQuote(
+        "daorg_01",
+        "daqt_exp",
+        async () => ({ organizationId: "daorg_01", personId: "p_other", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any,
+        { expected_version: 1 }
+      )
+    ).rejects.toThrow("QUOTE_EXPIRED")
 
     // Editing an approved/sent quote creates a new unapproved draft version
     let updatedVersionPayload: any = null
@@ -405,60 +522,81 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     await svc.updateQuoteVersion(
       "daorg_01",
       "daqt_send",
-      { title: "Yeni Surum Baslik" },
+      { title: "Yeni Surum Baslik", expected_version: 1 },
       async () => ({ organizationId: "daorg_01", personId: "p2", actorType: "customer", actorId: "c2", role: "owner" }),
       { transactionManager: { execute: async () => [] } } as any
     )
     expect(updatedVersionPayload.status).toBe("draft")
     expect(updatedVersionPayload.approved_by_person_id).toBeNull()
+    expect(updatedVersionPayload.recipient_channel).toBeNull()
     expect(updatedVersionPayload.active_version).toBe(2)
 
-    // transitionStatus enforces pre-send approval on non-draft states too, and clears approval when resetting to draft
-    ;(svc as any).listQuotes = async () => [{ id: "daqt_rej", vehicle_id: "daveh_01", status: "rejected", deleted_at: null }]
+    // #779 strict matrix: transition can never set sent/approved/draft;
+    // cancelled->accepted and rejected->sent are invalid transitions.
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_rej", vehicle_id: "daveh_01", status: "rejected", active_version: 1, deleted_at: null }]
     await expect(
       svc.transitionStatus(
         "daorg_01",
         "daqt_rej",
-        { status: "sent" },
+        { status: "cancelled", expected_version: 1 },
         async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
         { transactionManager: { execute: async () => [] } } as any
       )
-    ).rejects.toThrow("QUOTE_APPROVAL_REQUIRED")
+    ).rejects.toThrow("QUOTE_INVALID_TRANSITION")
 
-    let draftResetPayload: any = null
-    ;(svc as any).listQuotes = async () => [{ id: "daqt_app", vehicle_id: "daveh_01", status: "approved", deleted_at: null }]
-    ;(svc as any).updateQuotes = async (d: any) => { draftResetPayload = d; return d }
-    await svc.transitionStatus(
-      "daorg_01",
-      "daqt_app",
-      { status: "draft" },
-      async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
-      { transactionManager: { execute: async () => [] } } as any
-    )
-    expect(draftResetPayload.approved_by_person_id).toBeNull()
-    expect(draftResetPayload.approved_version).toBeNull()
-    expect(draftResetPayload.sent_at).toBeNull()
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_cx", vehicle_id: "daveh_01", status: "cancelled", active_version: 1, deleted_at: null }]
+    await expect(
+      svc.transitionStatus(
+        "daorg_01",
+        "daqt_cx",
+        { status: "accepted", expected_version: 1 },
+        async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any
+      )
+    ).rejects.toThrow("QUOTE_INVALID_TRANSITION")
 
-    // draft -> accepted is blocked (pre-send approval gate), and stale expected_version throws QUOTE_VERSION_CONFLICT
-    ;(svc as any).listQuotes = async () => [{ id: "daqt_dr", vehicle_id: "daveh_01", status: "draft", active_version: 2, deleted_at: null }]
+    // sent-status via transition schema is rejected by Zod (no sent enum)
+    await expect(
+      svc.transitionStatus(
+        "daorg_01",
+        "daqt_cx",
+        { status: "sent", expected_version: 1 } as any,
+        async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any
+      )
+    ).rejects.toThrow()
+
+    // draft -> accepted blocked by matrix; stale expected_version conflicts
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_dr", vehicle_id: "daveh_01", status: "draft", active_version: 2, valid_until: new Date(Date.now() + 86400000), deleted_at: null, created_by_person_id: "p_creator" }]
     await expect(
       svc.transitionStatus(
         "daorg_01",
         "daqt_dr",
-        { status: "accepted" },
+        { status: "accepted", expected_version: 2 },
         async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
         { transactionManager: { execute: async () => [] } } as any
       )
-    ).rejects.toThrow("QUOTE_APPROVAL_REQUIRED")
+    ).rejects.toThrow("QUOTE_INVALID_TRANSITION")
     await expect(
       svc.approveQuote(
         "daorg_01",
         "daqt_dr",
-        async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+        async () => ({ organizationId: "daorg_01", personId: "p_other", actorType: "customer", actorId: "c1", role: "owner" }),
         { transactionManager: { execute: async () => [] } } as any,
         { expected_version: 1 }
       )
     ).rejects.toThrow("QUOTE_VERSION_CONFLICT")
+
+    // #779 delete policy: non-draft delete forbidden
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_app", vehicle_id: "daveh_01", status: "approved", deleted_at: null }]
+    await expect(
+      svc.deleteQuote(
+        "daorg_01",
+        "daqt_app",
+        async () => ({ organizationId: "daorg_01", personId: "p1", actorType: "customer", actorId: "c1", role: "owner" }),
+        { transactionManager: { execute: async () => [] } } as any
+      )
+    ).rejects.toThrow("QUOTE_DELETE_FORBIDDEN")
   })
 
   test("POST, PATCH, DELETE /organization/quotes fail closed on invalid CSRF without invoking QuoteModuleService", async () => {
