@@ -338,6 +338,125 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(cloneRows.length, 1, "Cloned quote must persist with cloned_from_quote_id")
   assert.equal(cloneRows[0].status, "draft")
 
+  // #779 Slice 2 additions: JPG v1 fidelity, Turkish PDF, settings save,
+  // draft delete, expiry approve-block, archived-target clone block,
+  // >100 pagination, send-history read surface, positive display names.
+  const s2 = await browser.eval(`(async () => {
+    const s = await (await fetch('/personal/session')).json();
+    const h = { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf_token };
+    const org = ${JSON.stringify(organizationId)};
+    const contactId = ${JSON.stringify(contactId)};
+    const vehicleId = ${JSON.stringify(vehicleId)};
+    const out = {};
+    // JPG v1 vs v2 distinctness
+    const j1 = new Uint8Array(await (await fetch('/organization/quotes/export?organization=' + encodeURIComponent(org) + '&quote_id=' + encodeURIComponent(${JSON.stringify(quoteId)}) + '&format=jpg&version=1')).arrayBuffer());
+    const j2 = new Uint8Array(await (await fetch('/organization/quotes/export?organization=' + org + '&quote_id=' + encodeURIComponent(${JSON.stringify(quoteId)}) + '&format=jpg&version=2')).arrayBuffer());
+    out.jpgV1Soi = j1[0] === 0xff && j1[1] === 0xd8;
+    out.jpgVersionsDiffer = j1.length !== j2.length || j1.some((b, i) => b !== j2[i]);
+    // Settings save via real route (owner-admin only)
+    const setRes = await fetch('/organization/quotes?organization=' + encodeURIComponent(org), { method: 'POST', headers: h, body: JSON.stringify({ action: 'update_settings', default_validity_business_days: 9, default_draft_watermark: true, watermark_text: 'TASLAK-E2E' }) });
+    out.settingsStatus = setRes.status;
+    // Turkish quote create + PDF
+    const trCreate = await fetch('/organization/quotes?organization=' + encodeURIComponent(org), { method: 'POST', headers: h, body: JSON.stringify({ vehicle_id: vehicleId, recipient_contact_id: contactId, title: 'Şekerpınar Ğüşıİöç Teklifi', items: [{ description: 'Ön Fren Balatası ğüşıİöç', quantity: 1, unit_price_kurus: 10000, tax_rate_bps: 2000 }] }) });
+    const trBody = await trCreate.json().catch(() => ({}));
+    out.turkishCreateStatus = trCreate.status;
+    out.turkishQuoteId = trBody?.quote?.id || null;
+    if (out.turkishQuoteId) {
+      const dec = new TextDecoder('latin1');
+      const pdfBuf = new Uint8Array(await (await fetch('/organization/quotes/export?organization=' + org + '&quote_id=' + out.turkishQuoteId + '&format=pdf')).arrayBuffer());
+      out.turkishPdfText = dec.decode(pdfBuf);
+      // Draft delete flow (own draft, then PG soft-delete asserted in Node)
+      const delRes = await fetch('/organization/quotes?organization=' + org + '&quote_id=' + out.turkishQuoteId, { method: 'DELETE', headers: h });
+      out.deleteStatus = delRes.status;
+    }
+    // Send-history read surface for main quote (v1 whatsapp manual send)
+    const histRes = await fetch('/organization/quotes?organization=' + org + '&quote_id=' + encodeURIComponent(${JSON.stringify(quoteId)}) + '&sends=1');
+    const histBody = await histRes.json().catch(() => ({}));
+    const sends = histBody?.quote_sends?.[${JSON.stringify(quoteId)}] || [];
+    out.sendHistoryCount = sends.length;
+    out.sendLeaksPersonId = JSON.stringify(sends).includes('daper_');
+    out.sendChannels = sends.map((x) => x.recipient_channel);
+    return out;
+  })()`)
+  assert.equal(s2.jpgV1Soi, true, "Historical v1 JPG must be a valid JPEG")
+  assert.equal(s2.jpgVersionsDiffer, true, "v1/v2 JPG bytes must differ (version fidelity)")
+  assert.equal(s2.settingsStatus, 200, "Owner settings save must succeed")
+  assert.equal(s2.turkishCreateStatus, 201, "Turkish-title quote create must succeed")
+  assert.ok(s2.turkishQuoteId, "Turkish quote id returned")
+  const turkishDecoded = decodePdfHexText(s2.turkishPdfText)
+  assert.ok(turkishDecoded.includes("Şekerpınar Ğüşıİöç Teklifi"), "Turkish PDF must preserve Turkish title characters")
+  assert.ok(turkishDecoded.includes("Ön Fren Balatası ğüşıİöç"), "Turkish PDF must preserve Turkish item description")
+  assert.equal(s2.deleteStatus, 200, "Draft delete via API must succeed")
+  assert.ok(s2.sendHistoryCount >= 2, "Send history must contain v1+v2 sends, got " + s2.sendHistoryCount)
+  assert.ok(s2.sendChannels.includes("whatsapp"), "v1 whatsapp send retained in history")
+  assert.equal(s2.sendLeaksPersonId, false, "Send history must not leak raw person ids")
+  const [settingsRow] = await q("SELECT default_validity_business_days, watermark_text FROM da_quote_org_settings WHERE organization_id=$1 AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1", [organizationId])
+  assert.equal(Number(settingsRow.default_validity_business_days), 9)
+  assert.equal(settingsRow.watermark_text, "TASLAK-E2E")
+  const [deletedRow] = await q("SELECT deleted_at FROM da_quote WHERE id=$1", [s2.turkishQuoteId])
+  assert.ok(deletedRow.deleted_at, "Deleted draft must be soft-deleted in PG16")
+
+  // Expiry block + archived-clone block + pagination seed (SQL fixture)
+  const [creatorRow] = await q("SELECT created_by_person_id FROM da_quote WHERE id=$1", [quoteId])
+  const expCreate = await browser.eval(`(async () => {
+    const s = await (await fetch('/personal/session')).json();
+    const h = { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf_token };
+    const r = await fetch('/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}), { method: 'POST', headers: h, body: JSON.stringify({ vehicle_id: ${JSON.stringify(vehicleId)}, title: 'Expiry Probe', validity_business_days: 1, items: [{ description: 'Probe', quantity: 1, unit_price_kurus: 100 }] }) });
+    const b = await r.json().catch(() => ({}));
+    return { status: r.status, id: b?.quote?.id || null };
+  })()`)
+  assert.equal(expCreate.status, 201)
+  assert.ok(expCreate.id)
+  await q("UPDATE da_quote SET valid_until = now() - interval '1 day' WHERE id=$1", [expCreate.id])
+  await q("UPDATE da_quote_version SET valid_until = now() - interval '1 day' WHERE quote_id=$1 AND version_number = 1", [expCreate.id])
+  if (!approverBrowser) throw new Error("approverBrowser required for expiry probe")
+  const expiredApprove = await approverBrowser.eval(`(async () => {
+    const s = await (await fetch('/personal/session')).json();
+    const r = await fetch('/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&quote_id=' + encodeURIComponent(${JSON.stringify(expCreate.id)}), { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf_token }, body: JSON.stringify({ action: 'approve', expected_version: 1 }) });
+    return { status: r.status, body: await r.text() };
+  })()`)
+  assert.equal(expiredApprove.status, 409, "Expired quote approve must be blocked: " + String(expiredApprove.body).slice(0, 200))
+
+  // Archived-target clone block: throwaway contact archived after quote create
+  const archProbe = await browser.eval(`(async () => {
+    const s = await (await fetch('/personal/session')).json();
+    const h = { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf_token };
+    const org = ${JSON.stringify(organizationId)};
+    const cRes = await fetch('/organization/contacts', { method: 'POST', headers: h, body: JSON.stringify({ organization_id: org, card_kind: 'person', first_name: 'Arsiv', last_name: 'Probe', display_name: 'Arsiv Probe', contact_type: 'customer', business_email: 'arsiv-probe@example.invalid', client_mutation_id: 'e2e-arch-probe' }) });
+    const cBody = await cRes.json().catch(() => ({}));
+    const cid = cBody?.contact?.id || cBody?.id || null;
+    if (!cid) return { stage: 'contact', status: cRes.status, body: JSON.stringify(cBody).slice(0, 200) };
+    const qRes = await fetch('/organization/quotes?organization=' + org, { method: 'POST', headers: h, body: JSON.stringify({ recipient_contact_id: cid, title: 'Arsiv Klon Probe', items: [{ description: 'Probe', quantity: 1, unit_price_kurus: 100 }] }) });
+    const qBody = await qRes.json().catch(() => ({}));
+    return { stage: 'done', contactId: cid, quoteId: qBody?.quote?.id || null, quoteStatus: qRes.status };
+  })()`)
+  assert.equal(archProbe.stage, "done", "Archived-clone probe setup failed: " + JSON.stringify(archProbe))
+  assert.ok(archProbe.quoteId)
+  await q("UPDATE da_org_contact SET status='archived' WHERE id=$1", [archProbe.contactId])
+  const archClone = await browser.eval(`(async () => {
+    const s = await (await fetch('/personal/session')).json();
+    const r = await fetch('/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}), { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf_token }, body: JSON.stringify({ action: 'clone', source_quote_id: ${JSON.stringify(archProbe.quoteId)} }) });
+    return { status: r.status, body: await r.text() };
+  })()`)
+  assert.equal(archClone.status, 409, "Clone with archived target must be rejected: " + String(archClone.body).slice(0, 200))
+
+  // >100 pagination: seed 105 rows, page 2 via real HTTP list
+  await q(
+    `INSERT INTO da_quote (id, organization_id, vehicle_id, quote_number, title, status, currency, subtotal_kurus, tax_kurus, total_kurus, validity_business_days, valid_until, draft_watermark_enabled, watermark_text, recipient_contact_id, active_version, created_by_person_id, created_at, updated_at)
+     SELECT 'daqt_seed_' || g, $1, $2, 'TKL-2099-' || lpad(g::text, 4, '0'), 'Seed ' || g, 'draft', 'TRY', 0, 0, 0, 7, now() + interval '7 days', true, 'TASLAK', $3, 1, $4, now() + (g || ' seconds')::interval, now()
+     FROM generate_series(1, 105) g`,
+    [organizationId, vehicleId, contactId, creatorRow.created_by_person_id]
+  )
+  const page2 = await browser.eval(`(async () => {
+    const r = await fetch('/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&limit=100&offset=105');
+    const b = await r.json().catch(() => ({}));
+    return { status: r.status, total: b.total, count: Array.isArray(b.quotes) ? b.quotes.length : -1, has_more: b.has_more };
+  })()`)
+  assert.equal(page2.status, 200)
+  assert.ok(page2.total >= 110, "Seeded pagination total must exceed 100, got " + page2.total)
+  assert.ok(page2.count >= 5, "Page beyond 100 must return seeded rows, got " + page2.count)
+  await q("UPDATE da_quote SET deleted_at = now() WHERE id LIKE 'daqt_seed_%' AND organization_id=$1", [organizationId])
+
   // 7. Archive vehicle -> check read-only detail + audit/outbox rows in PG16
   if (await browser.eval("!document.getElementById('company-vehicle-detail-card').hidden")) {
     await browser.click("#company-vehicle-detail-close")

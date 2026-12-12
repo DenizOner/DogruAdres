@@ -209,11 +209,88 @@ export function pdfHexToText(hexInner: string, weight: 400 | 700): string {
   return out
 }
 
+// --- CIDFont widths (/W) + ToUnicode (#779 Slice 2 reviewer B1) ----------
+function parseHmtxWidths1000(font: Buffer): Map<number, number> {
+  const numTables = font.readUInt16BE(4)
+  const offsets = new Map<string, number>()
+  for (let i = 0; i < numTables; i++) {
+    const rec = 12 + i * 16
+    offsets.set(font.toString("ascii", rec, rec + 4), font.readUInt32BE(rec + 8))
+  }
+  const headOff = offsets.get("head")
+  const maxpOff = offsets.get("maxp")
+  const hmtxOff = offsets.get("hmtx")
+  if (headOff === undefined || maxpOff === undefined || hmtxOff === undefined) {
+    throw new Error("QUOTE_FONT_TABLES_MISSING")
+  }
+  const upem = font.readUInt16BE(headOff + 18)
+  const numHMetrics = font.readUInt16BE(maxpOff + 34)
+  const widths = new Map<number, number>()
+  for (let gid = 0; gid < numHMetrics; gid++) {
+    const adv = font.readUInt16BE(hmtxOff + gid * 4)
+    widths.set(gid, Math.round((adv * 1000) / upem))
+  }
+  return widths
+}
+
+function buildWidthsArray(cmap: CmapTable, widths: Map<number, number>): string {
+  const gids = [...new Set(cmap.values())].sort((a, b) => a - b)
+  const parts: string[] = []
+  let run: number[] = []
+  let runStart = -1
+  const flush = () => {
+    if (run.length) parts.push(`${runStart} [${run.join(" ")}]`)
+    run = []
+    runStart = -1
+  }
+  for (const gid of gids) {
+    const w = widths.get(gid) ?? 1000
+    if (runStart === -1) {
+      runStart = gid
+      run = [w]
+    } else if (gid === runStart + run.length) {
+      run.push(w)
+    } else {
+      flush()
+      runStart = gid
+      run = [w]
+    }
+  }
+  flush()
+  return parts.join(" ")
+}
+
+function buildToUnicodeCMap(cmap: CmapTable): string {
+  const rev = new Map<number, number>()
+  for (const [code, gid] of cmap) if (!rev.has(gid)) rev.set(gid, code)
+  const entries = [...rev.entries()].sort((a, b) => a[0] - b[0])
+  const hex4 = (n: number) => n.toString(16).padStart(4, "0")
+  const lines: string[] = [
+    "/CIDInit /ProcSet findresource begin",
+    "12 dict begin",
+    "begincmap",
+    "/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def",
+    "/CMapName /Adobe-Identity-UCS def",
+    "/CMapType 2 def",
+    "1 begincodespacerange",
+    "<0000> <FFFF>",
+    "endcodespacerange",
+  ]
+  for (let i = 0; i < entries.length; i += 100) {
+    const chunk = entries.slice(i, i + 100)
+    lines.push(`${chunk.length} beginbfchar`)
+    for (const [gid, code] of chunk) lines.push(`<${hex4(gid)}> <${hex4(code)}>`)
+    lines.push("endbfchar")
+  }
+  lines.push("endcmap", "CMapName currentdict /CMap defineresource pop", "end", "end")
+  return lines.join("\n")
+}
+
 let cachedFont400: Buffer | null = null
 let cachedFont700: Buffer | null = null
 
 function loadQuoteFont(weight: 400 | 700): Buffer {
-  const key = weight === 700 ? "quote-font-700.woff2" : "quote-font-400.woff2"
+  const key = weight === 700 ? "quote-font-700.ttf" : "quote-font-400.ttf"
   // __dirname resolves to src/modules/dogruadres-quote in ts-jest/dev and
   // to the compiled equivalent in production builds.
   const candidates = [
@@ -430,6 +507,12 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
   const file700Id = desc700Id + 1
   const type0700Id = file700Id + 1
   const cid700Id = type0700Id + 1
+  const toUnicode400Id = cid700Id + 1
+  const toUnicode700Id = toUnicode400Id + 1
+  const widths400 = buildWidthsArray(quoteCmap400(), parseHmtxWidths1000(font400))
+  const widths700 = buildWidthsArray(quoteCmap700(), parseHmtxWidths1000(font700))
+  const toUnicode400 = Buffer.from(buildToUnicodeCMap(quoteCmap400()), "utf8")
+  const toUnicode700 = Buffer.from(buildToUnicodeCMap(quoteCmap700()), "utf8")
 
   objects.push({ body: Buffer.from("<< /Type /Catalog /Pages 2 0 R >>", "utf8") })
   objects.push({
@@ -458,12 +541,14 @@ export function renderQuotePdf(input: QuoteRenderInput): Buffer {
   }
   objects.push({ body: Buffer.from(`<< /Type /FontDescriptor /FontName /DejaVuSans /Flags 4 /FontBBox [0 -200 1000 900] /Ascent 900 /Descent -250 /CapHeight 700 /StemV 80 /FontFile2 ${file400Id} 0 R >>`, "utf8") })
   objects.push({ body: Buffer.concat([Buffer.from(`<< /Length ${font400.length} /Length1 ${font400.length} >>\nstream\n`, "utf8"), font400, Buffer.from(`\nendstream`, "utf8")]) })
-  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /Type0 /BaseFont /DejaVuSans /Encoding /Identity-H /DescendantFonts [${cid400Id} 0 R] >>`, "utf8") })
-  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /DejaVuSans /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${desc400Id} 0 R /DW 1000 /CIDToGIDMap /Identity >>`, "utf8") })
+  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /Type0 /BaseFont /DejaVuSans /Encoding /Identity-H /DescendantFonts [${cid400Id} 0 R] /ToUnicode ${toUnicode400Id} 0 R >>`, "utf8") })
+  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /DejaVuSans /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${desc400Id} 0 R /DW 1000 /W [${widths400}] /CIDToGIDMap /Identity >>`, "utf8") })
   objects.push({ body: Buffer.from(`<< /Type /FontDescriptor /FontName /DejaVuSans-Bold /Flags 4 /FontBBox [0 -200 1000 900] /Ascent 900 /Descent -250 /CapHeight 700 /StemV 120 /FontFile2 ${file700Id} 0 R >>`, "utf8") })
   objects.push({ body: Buffer.concat([Buffer.from(`<< /Length ${font700.length} /Length1 ${font700.length} >>\nstream\n`, "utf8"), font700, Buffer.from(`\nendstream`, "utf8")]) })
-  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /Type0 /BaseFont /DejaVuSans-Bold /Encoding /Identity-H /DescendantFonts [${cid700Id} 0 R] >>`, "utf8") })
-  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /DejaVuSans-Bold /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${desc700Id} 0 R /DW 1000 /CIDToGIDMap /Identity >>`, "utf8") })
+  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /Type0 /BaseFont /DejaVuSans-Bold /Encoding /Identity-H /DescendantFonts [${cid700Id} 0 R] /ToUnicode ${toUnicode700Id} 0 R >>`, "utf8") })
+  objects.push({ body: Buffer.from(`<< /Type /Font /Subtype /CIDFontType2 /BaseFont /DejaVuSans-Bold /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor ${desc700Id} 0 R /DW 1000 /W [${widths700}] /CIDToGIDMap /Identity >>`, "utf8") })
+  objects.push({ body: Buffer.concat([Buffer.from(`<< /Length ${toUnicode400.length} >>\nstream\n`, "utf8"), toUnicode400, Buffer.from(`\nendstream`, "utf8")]) })
+  objects.push({ body: Buffer.concat([Buffer.from(`<< /Length ${toUnicode700.length} >>\nstream\n`, "utf8"), toUnicode700, Buffer.from(`\nendstream`, "utf8")]) })
 
   const chunks: Buffer[] = []
   const offsets: number[] = [0]

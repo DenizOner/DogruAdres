@@ -399,11 +399,24 @@ async function run() {
       /QUOTE_VERSION_CONFLICT/
     )
     await svc.updateQuoteVersion(orgId, quoteId, { title: "Fren Bakim Teklifi v2", expected_version: 1 }, allowOwner, ctx as any)
-    const [qRowV2] = await tx.unsafe(`SELECT status, approved_by_person_id, approved_version, active_version FROM "da_quote" WHERE id = $1`, [quoteId])
+    const [qRowV2] = await tx.unsafe(`SELECT status, approved_by_person_id, approved_version, active_version, recipient_channel, sent_at, sent_by_person_id FROM "da_quote" WHERE id = $1`, [quoteId])
     assert.equal(qRowV2.status, "draft")
     assert.equal(qRowV2.approved_by_person_id, null)
     assert.equal(qRowV2.approved_version, null)
     assert.equal(Number(qRowV2.active_version), 2)
+    // #779 Slice 2 (reviewer B2): new draft must not retain send context.
+    assert.equal(qRowV2.recipient_channel, null, "v2 draft must clear recipient_channel (Q09)")
+    assert.equal(qRowV2.sent_at, null)
+    assert.equal(qRowV2.sent_by_person_id, null)
+    const [v2Row] = await tx.unsafe(`SELECT recipient_channel, sent_at, approved_by_person_id, vehicle_id, recipient_contact_id FROM "da_quote_version" WHERE quote_id = $1 AND version_number = 2`, [quoteId])
+    assert.equal(v2Row.recipient_channel, null)
+    assert.equal(v2Row.sent_at, null)
+    assert.equal(v2Row.approved_by_person_id, null)
+    // Append-only send history: exactly one da_quote_send row from v1 send.
+    const sendRows = await tx.unsafe(`SELECT version_number, recipient_channel, sent_by_person_id FROM "da_quote_send" WHERE quote_id = $1 AND deleted_at IS NULL`, [quoteId])
+    assert.equal(sendRows.length, 1)
+    assert.equal(Number(sendRows[0].version_number), 1)
+    assert.equal(sendRows[0].recipient_channel, "whatsapp")
 
     const claim = await svc.claimQuoteAuditOutbox(ctx as any)
     assert.ok(claim)
