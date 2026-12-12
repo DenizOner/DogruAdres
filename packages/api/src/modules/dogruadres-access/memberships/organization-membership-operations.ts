@@ -494,10 +494,21 @@ export class OrganizationMembershipOperations {
       // a never-logged-in member has none. Upsert instead of failing the
       // whole revoke — a person without a security row holds no valid
       // session anyway, so the bump buys no extra security by denying.
-      const epochBumped=await membershipDb.execute(`insert into da_person_security(person_id,epoch)
-        values (?,1) on conflict (person_id) do update set epoch=da_person_security.epoch+1
-        returning epoch`,[target.person_id])
-      if(epochBumped.length!==1)throw new IdentityAccessDenied()
+      // KM-15 scope refinement (B22 regression): the epoch is PERSON-wide,
+      // so bump only when the person has no remaining active membership
+      // anywhere. With another active Organization, the org-scoped joins
+      // already fail the revoked org closed per-request; killing the
+      // whole personal session would break the legitimate multi-org
+      // access model (tek Person, coklu bagimsiz kurulus uyelikleri, #217).
+      const remaining=await membershipDb.execute(`select count(*)::int as n
+        from da_organization_membership
+        where person_id=? and status='active' and deleted_at is null`,[target.person_id])
+      if(Number((remaining as any[])[0]?.n ?? 1)===0){
+        const epochBumped=await membershipDb.execute(`insert into da_person_security(person_id,epoch)
+          values (?,1) on conflict (person_id) do update set epoch=da_person_security.epoch+1
+          returning epoch`,[target.person_id])
+        if(epochBumped.length!==1)throw new IdentityAccessDenied()
+      }
     }
     // #778 Slice 3: notify the affected member (not the actor) in the same tx.
     if(target.person_id!==input.actor_person_id){
