@@ -54,6 +54,17 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const beforeRamazan = addBusinessDaysIstanbul(new Date("2026-03-19T09:00:00.000Z"), 1)
     expect(beforeRamazan.toISOString()).toBe("2026-03-23T20:59:59.999Z")
 
+    // Denetçi A1 fix: 2027 Ramazan 09-11 Mar (Diyanet), Kurban 16-19 May;
+    // 2028 Ramazan 26-28 Feb, Kurban 05-08 May.
+    // 2027-03-08 Mon (arefe half-day counts as business day) +1 -> skip 9,10,11 -> Fri 2027-03-12
+    expect(addBusinessDaysIstanbul(new Date("2027-03-08T09:00:00.000Z"), 1).toISOString()).toBe("2027-03-12T20:59:59.999Z")
+    // 2027-05-14 Fri +1 -> Sat/Sun skip, Kurban 16-19 + 05-19 fixed overlap -> Thu 2027-05-20
+    expect(addBusinessDaysIstanbul(new Date("2027-05-14T09:00:00.000Z"), 1).toISOString()).toBe("2027-05-20T20:59:59.999Z")
+    // 2028-02-25 Fri (arefe) +1 -> Sat/Sun are holiday+weekend, Mon 28 holiday -> Tue 2028-02-29
+    expect(addBusinessDaysIstanbul(new Date("2028-02-25T09:00:00.000Z"), 1).toISOString()).toBe("2028-02-29T20:59:59.999Z")
+    // 2028-05-04 Thu (arefe) +1 -> Fri 05 Kurban holiday, weekend, Mon 08 holiday -> Tue 2028-05-09
+    expect(addBusinessDaysIstanbul(new Date("2028-05-04T09:00:00.000Z"), 1).toISOString()).toBe("2028-05-09T20:59:59.999Z")
+
     expect(isQuoteExpired(new Date("2026-01-01T00:00:00.000Z"), new Date("2026-01-02T00:00:00.000Z"))).toBe(true)
     expect(isQuoteExpired(new Date("2026-01-03T00:00:00.000Z"), new Date("2026-01-02T00:00:00.000Z"))).toBe(false)
     expect(isQuoteExpired(null)).toBe(false)
