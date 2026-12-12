@@ -1,8 +1,11 @@
+import { renderOrganizationConsole } from "../../../workspaces/shared/composition/console-view"
+import { trustedInlineScripts } from "../../../workspaces/shared/__tests__/trusted-inline-scripts"
 import { scriptOrganizationClosingOwner } from "../../../workspaces/organization/store-closing-owner"
 
-// Import the shipped script constant directly (same pattern as
-// workspaces/platform/__tests__/name-transfer-client.unit.spec.ts); the
-// personal-route HTML shell no longer inlines this bundle for a bare GET.
+// Render the shipped organization console and extract its trusted inline
+// scripts (same harness as memberships.unit.spec.ts), then slice exactly
+// the closing-owner const out of the rendered bundle (asserted verbatim),
+// so a dropped or unembedded bundle fails here instead of passing silently.
 
 type Deferred = {
   promise: Promise<any>
@@ -42,11 +45,11 @@ function closingState(overrides: Record<string, unknown> = {}) {
 
 describe("B22-06 protected Owner appeal: 10+20-day context and stale privacy", () => {
   async function mountOwnerInlineUI() {
-    const inline = scriptOrganizationClosingOwner
+    const inline = trustedInlineScripts(renderOrganizationConsole("${nonce}")).join("\n")
     const start = inline.indexOf("  let platformOwnerRead=0,platformOwnerPending=false,platformOwnerUncertain=false;")
-    const end = inline.length
+    const end = start + scriptOrganizationClosingOwner.length
     expect(start).toBeGreaterThanOrEqual(0)
-    expect(end).toBeGreaterThan(start)
+    expect(inline.slice(start, end)).toBe(scriptOrganizationClosingOwner)
 
     const choice = { value: "sel_alpha" }
     const firstButton = { disabled: true }
