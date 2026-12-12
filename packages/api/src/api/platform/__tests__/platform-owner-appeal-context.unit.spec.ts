@@ -1,8 +1,8 @@
-import { GET } from "../../personal/route"
-import { enabled } from "../../../infrastructure/http/security"
-import { trustedInlineScripts } from "../../../workspaces/shared/__tests__/trusted-inline-scripts"
+import { scriptOrganizationClosingOwner } from "../../../workspaces/organization/store-closing-owner"
 
-jest.mock("../../../infrastructure/http/security", () => ({ enabled: jest.fn(() => true) }))
+// Import the shipped script constant directly (same pattern as
+// workspaces/platform/__tests__/name-transfer-client.unit.spec.ts); the
+// personal-route HTML shell no longer inlines this bundle for a bare GET.
 
 type Deferred = {
   promise: Promise<any>
@@ -42,17 +42,9 @@ function closingState(overrides: Record<string, unknown> = {}) {
 
 describe("B22-06 protected Owner appeal: 10+20-day context and stale privacy", () => {
   async function mountOwnerInlineUI() {
-    const response: any = {
-      setHeader: jest.fn(),
-      type: jest.fn().mockReturnThis(),
-      send: jest.fn(),
-    }
-    ;(enabled as jest.Mock).mockReturnValue(true)
-    await GET({} as any, response)
-    const html = response.send.mock.calls[0][0] as string
-    const inline = trustedInlineScripts(html).join("\n")
+    const inline = scriptOrganizationClosingOwner
     const start = inline.indexOf("  let platformOwnerRead=0,platformOwnerPending=false,platformOwnerUncertain=false;")
-    const end = inline.indexOf("  window.addEventListener('pagehide'", start)
+    const end = inline.length
     expect(start).toBeGreaterThanOrEqual(0)
     expect(end).toBeGreaterThan(start)
 
@@ -94,7 +86,7 @@ describe("B22-06 protected Owner appeal: 10+20-day context and stale privacy", (
     // first-party HTML. Controlled scope variables model a real Org change;
     // they are not permission grants or production test hooks.
     const controller = new Function("el", "api", "document", "URLSearchParams",
-      "let viewEpoch=1,organizationRequest=1,currentOrg='daorg_alpha',selectedStoreOwner=true;\n" +
+      "let viewEpoch=1,organizationRequest=1,currentOrg='daorg_alpha',selectedStoreOwner=true,currentPersonId='daprs_owner';\n" +
       inline.slice(start, end) +
       "\nreturn {refreshPlatformClosingOwner,clearPlatformClosingOwner," +
       "setScope:(org,request)=>{currentOrg=org;organizationRequest=request;}}"
