@@ -63,6 +63,34 @@ export const TR_FIXED_HOLIDAYS: readonly string[] = Object.freeze([
   "10-29", // Republic Day
 ])
 
+/** Religious official holidays (Diyanet calendar), full leave days only
+ * (arafe half-days excluded — they remain business days). Beyond the
+ * covered years the calendar falls back to caller-supplied dates. */
+export const TR_RELIGIOUS_HOLIDAYS: Readonly<Record<number, readonly string[]>> = Object.freeze({
+  2026: Object.freeze([
+    "2026-03-20", "2026-03-21", "2026-03-22", // Ramazan Bayramı
+    "2026-05-27", "2026-05-28", "2026-05-29", "2026-05-30", // Kurban Bayramı
+  ]),
+  2027: Object.freeze([
+    "2027-03-09", "2027-03-10", "2027-03-11",
+    "2027-05-16", "2027-05-17", "2027-05-18", "2027-05-19",
+  ]),
+  2028: Object.freeze([
+    "2028-02-26", "2028-02-27", "2028-02-28",
+    "2028-05-05", "2028-05-06", "2028-05-07", "2028-05-08",
+  ]),
+})
+
+export function turkishHolidaySetForYears(years: Iterable<number>, extra?: Iterable<string>): Set<string> {
+  const out = new Set<string>()
+  for (const y of years) {
+    const rel = TR_RELIGIOUS_HOLIDAYS[y]
+    if (rel) for (const d of rel) out.add(d)
+  }
+  if (extra) for (const d of extra) if (/^\d{4}-\d{2}-\d{2}$/.test(d)) out.add(d)
+  return out
+}
+
 export interface BusinessDayOptions {
   /** Extra ISO dates (YYYY-MM-DD) to skip, e.g. religious holidays for
    * the spanned years. Empty means weekends + fixed holidays only. */
@@ -94,8 +122,13 @@ export function isBusinessDay(
  */
 export function addBusinessDaysIstanbul(start: Date, businessDays: number, options?: BusinessDayOptions): Date {
   const days = Math.max(1, Math.min(365, Math.trunc(businessDays)))
-  const extra = new Set<string>((options?.extraHolidayDates ?? []).filter((v) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)))
-  let cur = istanbulNowParts(options?.at ?? start)
+  const startParts = istanbulNowParts(options?.at ?? start)
+  // Default: built-in religious calendar for spanned years + fixed dates.
+  // Years outside the built-in map rely on caller-supplied extras.
+  const years = new Set<number>()
+  for (let y = startParts.year; y <= startParts.year + 2; y++) years.add(y)
+  const extra = turkishHolidaySetForYears(years, options?.extraHolidayDates)
+  let cur = startParts
   let added = 0
   // Guard against pathological loops.
   let guard = 0

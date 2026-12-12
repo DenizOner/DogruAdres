@@ -48,6 +48,23 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     const withExtra = addBusinessDaysIstanbul(friday, 1, { extraHolidayDates: ["2026-12-28"] })
     expect(withExtra.toISOString()).toBe("2026-12-29T20:59:59.999Z")
 
+    // #779 Slice 2: religious holidays built-in (Ramazan 2026-03-20..22).
+    // 2026-03-19 Thu +1 business day must skip Fri 20th (holiday), Sat/Sun,
+    // landing Mon 2026-03-23.
+    const beforeRamazan = addBusinessDaysIstanbul(new Date("2026-03-19T09:00:00.000Z"), 1)
+    expect(beforeRamazan.toISOString()).toBe("2026-03-23T20:59:59.999Z")
+
+    // Denetçi A1 fix: 2027 Ramazan 09-11 Mar (Diyanet), Kurban 16-19 May;
+    // 2028 Ramazan 26-28 Feb, Kurban 05-08 May.
+    // 2027-03-08 Mon (arefe half-day counts as business day) +1 -> skip 9,10,11 -> Fri 2027-03-12
+    expect(addBusinessDaysIstanbul(new Date("2027-03-08T09:00:00.000Z"), 1).toISOString()).toBe("2027-03-12T20:59:59.999Z")
+    // 2027-05-14 Fri +1 -> Sat/Sun skip, Kurban 16-19 + 05-19 fixed overlap -> Thu 2027-05-20
+    expect(addBusinessDaysIstanbul(new Date("2027-05-14T09:00:00.000Z"), 1).toISOString()).toBe("2027-05-20T20:59:59.999Z")
+    // 2028-02-25 Fri (arefe) +1 -> Sat/Sun are holiday+weekend, Mon 28 holiday -> Tue 2028-02-29
+    expect(addBusinessDaysIstanbul(new Date("2028-02-25T09:00:00.000Z"), 1).toISOString()).toBe("2028-02-29T20:59:59.999Z")
+    // 2028-05-04 Thu (arefe) +1 -> Fri 05 Kurban holiday, weekend, Mon 08 holiday -> Tue 2028-05-09
+    expect(addBusinessDaysIstanbul(new Date("2028-05-04T09:00:00.000Z"), 1).toISOString()).toBe("2028-05-09T20:59:59.999Z")
+
     expect(isQuoteExpired(new Date("2026-01-01T00:00:00.000Z"), new Date("2026-01-02T00:00:00.000Z"))).toBe(true)
     expect(isQuoteExpired(new Date("2026-01-03T00:00:00.000Z"), new Date("2026-01-02T00:00:00.000Z"))).toBe(false)
     expect(isQuoteExpired(null)).toBe(false)
@@ -90,6 +107,12 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(decoded700).toContain("Şekerpınar")
     expect(pdfHexToText(pdfHexText("ĞüşıİöçABC 123", 400).slice(1, -1), 400)).toBe("ĞüşıİöçABC 123")
     expect(pdfBuf.length).toBeGreaterThan(50000) // embedded font present
+    // Slice 2 (B1): real glyph widths + ToUnicode for text extraction.
+    expect(pdfText).toContain("/W [")
+    expect(pdfText).toContain("/ToUnicode")
+    expect(pdfText).toContain("beginbfchar")
+    const gidSekerS = pdfHexText("Ş", 400).slice(1, -1)
+    expect(pdfText).toContain(`<${gidSekerS}> <015e>`)
 
     // JPG: 2 x 1000 vs 1 x 2000 must differ now (unit price rendered).
     const jpgA = renderQuoteJpg({ ...base, items: [{ description: "Kalem", quantity: 2, unit_price_kurus: 1000, line_total_kurus: 2000 }] })
@@ -459,6 +482,38 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         { expected_version: 1 }
       )
     ).rejects.toThrow("QUOTE_ACCESS_DENIED")
+
+    // #779 Slice 2: KM grant path — non-owner WITH adapter-proven grant
+    // flag may approve (still four-eyes: grant holder != creator).
+    ;(svc as any).listQuotes = async () => [{ id: "daqt_send", vehicle_id: "daveh_01", status: "draft", active_version: 1, valid_until: new Date(Date.now() + 86400000), recipient_contact_id: "dact_keep_1", deleted_at: null, created_by_person_id: "p_creator" }]
+    const grantedApprove = await svc.approveQuote(
+      "daorg_01",
+      "daqt_send",
+      async () => ({ organizationId: "daorg_01", personId: "p_grantee", actorType: "customer", actorId: "c9", role: "member", grantedViaPermissionGroups: true }),
+      { transactionManager: { execute: async () => [] } } as any,
+      { expected_version: 1 }
+    )
+    expect(grantedApprove.status).toBe("approved")
+    expect(grantedApprove.approved_by_person_id).toBe("p_grantee")
+    // Legacy admin WITHOUT grant is still denied (A3 regression guard).
+    await expect(
+      svc.approveQuote(
+        "daorg_01",
+        "daqt_send",
+        async () => ({ organizationId: "daorg_01", personId: "p_legacy_admin", actorType: "customer", actorId: "c1", role: "admin" }),
+        { transactionManager: { execute: async () => [] } } as any,
+        { expected_version: 1 }
+      )
+    ).rejects.toThrow("QUOTE_ACCESS_DENIED")
+
+    // #779 Slice 2: send-history read returns append-only rows sorted by
+    // sent_at and never leaks sender person ids through the service map.
+    ;(svc as any).listQuoteSends = async () => [
+      { version_number: 1, recipient_name: "Ikinci", recipient_channel: "email", sent_at: "2026-12-02T10:00:00Z", sent_by_person_id: "p2", deleted_at: null },
+      { version_number: 1, recipient_name: "Birinci", recipient_channel: "manual", sent_at: "2026-12-01T10:00:00Z", sent_by_person_id: "p1", deleted_at: null },
+    ]
+    const hist = await svc.listQuoteSendHistory("daorg_01", "daqt_send")
+    expect(hist.map((h: any) => h.recipient_name)).toEqual(["Birinci", "Ikinci"])
 
     ;(svc as any).listQuotes = async () => [{ id: "daqt_send", vehicle_id: "daveh_01", status: "approved", active_version: 1, valid_until: new Date(Date.now() + 86400000), recipient_contact_id: "dact_keep_1", deleted_at: null, created_by_person_id: "p_creator" }]
     await svc.recordSend(

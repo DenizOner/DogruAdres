@@ -228,11 +228,34 @@ export async function GET(req: MedusaRequest, res: MedusaResponse) {
     quoteSvc.getOrgSettings(activeOrg.id),
     resolveDisplayNames(req, orgParam),
   ])
+  // #779 Slice 2: append-only send history read surface. Requested per
+  // quote via ?quote_id=..&sends=1; sender person ids are never exposed
+  // (display names only, same redaction as sanitizeQuoteForClient).
+  const sendsByQuote: Record<string, unknown[]> = {}
+  const wantSends = new Set<string>()
+  if (req.query?.sends === "1" && req.query?.quote_id) {
+    const ids = String(req.query.quote_id).split(",").map((s) => s.trim()).filter(Boolean).slice(0, 100)
+    for (const id of ids) if (/^daqt_[A-Za-z0-9_-]{1,80}$/.test(id)) wantSends.add(id)
+  }
+  await Promise.all(
+    [...wantSends].map(async (id) => {
+      const rows = await quoteSvc.listQuoteSendHistory(activeOrg.id, id)
+      sendsByQuote[id] = (rows || []).map((r: any) => ({
+        version_number: r.version_number,
+        recipient_name: r.recipient_name,
+        recipient_contact_id: r.recipient_contact_id ?? null,
+        recipient_channel: r.recipient_channel,
+        sent_at: r.sent_at,
+        sent_by_display_name: names.get(String(r.sent_by_person_id)) || "Yetkili Gönderici",
+      }))
+    })
+  )
   return res.status(200).json({
     organization_id: activeOrg.id,
     role: activeOrg.role,
     settings,
-    quotes: page.quotes.map((q: any) => sanitizeQuoteForClient(q, names)),
+    quotes: page.quotes.map((q: any) => ({ ...sanitizeQuoteForClient(q, names), sends: sendsByQuote[String(q.id)] ?? [] })),
+    quote_sends: sendsByQuote,
     total: page.total,
     limit: page.limit,
     offset: page.offset,
