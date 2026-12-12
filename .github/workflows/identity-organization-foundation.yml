@@ -892,6 +892,9 @@ jobs:
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts
+          # #779 G03: Organization official company profile (Owner gate,
+          # audit+outbox atomicity, missing-field reporting) on real PG16.
+          bun integration-tests/postgres/organization-profile.pg16.test.ts
       # #761/GAP-FND-687-06: 12-state MFA real acceptance (Chrome/HTTPS/PG16).
       # Task-owned step on the ready-PR path only: the driver requires a real
       # pull_request event, the exact head branch and PR number from the

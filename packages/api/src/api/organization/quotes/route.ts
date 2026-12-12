@@ -494,7 +494,11 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
     const nextVehicleId = rest.vehicle_id !== undefined ? (rest.vehicle_id as string | null) : existing.vehicle_id
     const targetErr = await verifyTargets(req, orgParam, nextVehicleId, nextContactId)
     if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
-    const vehicleChanged = rest.vehicle_id !== undefined && (rest.vehicle_id as string | null) !== (existing.vehicle_id ?? null)
+    // Always resolve the (already verifyTargets-checked) vehicle's
+    // current snapshot fields; the service decides capture vs carry —
+    // a legacy pre-G01 version with an unchanged vehicle must capture
+    // now, while versions with a snapshot carry it verbatim and ignore
+    // this input (#779 G01 Denetçi A4).
     const [quote, names] = await Promise.all([
       quoteSvc.updateQuoteVersion(
         orgParam,
@@ -503,7 +507,7 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
         adapter,
         {},
         await resolveCompanySnapshot(req, orgParam),
-        vehicleChanged ? await resolveVehicleSnapshot(req, orgParam, nextVehicleId) : undefined
+        nextVehicleId ? await resolveVehicleSnapshot(req, orgParam, nextVehicleId) : undefined
       ),
       resolveDisplayNames(req, orgParam),
     ])

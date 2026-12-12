@@ -820,7 +820,16 @@ export default class QuoteModuleService extends QuoteBaseService {
     // vehicle carries the previous version's snapshot verbatim (never
     // re-read from the live vehicle row).
     const vehicleChanged = parsed.vehicle_id !== undefined && parsed.vehicle_id !== (existing.vehicle_id ?? null)
-    const nextVehicleSnapshot = vehicleChanged
+    // #779 G01 (Denetçi A4): a pre-G01 quote edited for the first time
+    // carries an all-null vehicle snapshot. The new version must capture
+    // the route-verified snapshot even when the vehicle itself is
+    // unchanged — otherwise every later version stays vehicle-less.
+    // (Older versions keep their nulls; render never falls back live.)
+    const previousHasNoVehicleSnapshot = !latestVersion.vehicle_plate && !latestVersion.vehicle_vin
+      && !latestVersion.vehicle_make && !latestVersion.vehicle_model
+      && latestVersion.vehicle_model_year == null && !latestVersion.vehicle_label
+    const captureVehicleSnapshot = vehicleChanged || (Boolean(nextVehicleId) && previousHasNoVehicleSnapshot)
+    const nextVehicleSnapshot = captureVehicleSnapshot
       ? {
           vehicle_plate: nextVehicleId ? (vehicleSnap.plate ?? null) : null,
           vehicle_vin: nextVehicleId ? (vehicleSnap.vin ?? null) : null,

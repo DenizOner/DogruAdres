@@ -12,6 +12,8 @@ import { Migration20261205030000 } from "../../src/modules/dogruadres-quote/migr
 import { Migration20261206000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261206000001"
 import { Migration20261211000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261211000001"
 import { Migration20261212120000 } from "../../src/modules/dogruadres-quote/migrations/Migration20261212120000"
+import { Migration20261104090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261104090000"
+import { Migration20261212130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212130000"
 import { Migration20261205020000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261205020000"
 import QuoteModuleService from "../../src/modules/dogruadres-quote/service"
 
@@ -380,7 +382,89 @@ async function run() {
   await applyMigration(new Migration20261206000001(null as any, null as any))
   await applyMigration(new Migration20261205020000(null as any, null as any))
   await applyMigration(new Migration20261211000001(null as any, null as any))
+
+  // #779 G02/G03 migration backfill proof on SEEDED legacy rows
+  // (Denetçi A5): seed pre-G02-shaped data, then apply the G02/G03
+  // migrations and assert the evidence-bound outcomes.
+  const legSuffix = randomUUID().slice(0, 8)
+  const legOrg = `daorg_leg_${legSuffix}`
+  const legCreator = `daper_leg_${legSuffix}`
+  const legValid = new Date(Date.now() + 7 * 86400000).toISOString()
+  const t1 = "2026-11-01T10:00:00Z"
+  const t2 = "2026-11-02T10:00:00Z"
+  const t3 = "2026-11-03T10:00:00Z"
+  const seedQuote = async (id: string, recipientId: string | null, recipientName: string | null, createdAt: string) => {
+    await db.unsafe(
+      `INSERT INTO "da_quote" (id, organization_id, quote_number, title, status, currency, valid_until, recipient_contact_id, recipient_name, active_version, created_by_person_id, created_at, updated_at)
+       VALUES ($1,$2,$3,'Legacy','draft','TRY',$4,$5,$6,1,$7,$8,$8)`,
+      [id, legOrg, `TKL-LEG-${id.slice(-6)}`, legValid, recipientId, recipientName, legCreator, createdAt]
+    )
+  }
+  const seedVersion = async (quoteId: string, recipientId: string | null, recipientName: string | null, createdAt: string) => {
+    await db.unsafe(
+      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, recipient_contact_id, recipient_name, created_by_person_id, created_at, updated_at)
+       VALUES ($1,$2,$3,1,'Legacy','[]'::jsonb,0,0,0,$4,$5,$6,$7,$8,$8)`,
+      [`daqtv_leg_${quoteId.slice(-6)}`, legOrg, quoteId, legValid, recipientId, recipientName, legCreator, createdAt]
+    )
+  }
+  const seedSend = async (quoteId: string, recipientId: string, sentAt: string) => {
+    await db.unsafe(
+      `INSERT INTO "da_quote_send" (id, organization_id, quote_id, version_number, recipient_name, recipient_contact_id, recipient_channel, sent_at, sent_by_person_id, created_at, updated_at)
+       VALUES ($1,$2,$3,1,'Veli Legacy',$7,'manual',$4,$5,$4,$4)`,
+      [`daqs_leg_${quoteId.slice(-6)}`, legOrg, quoteId, sentAt, legCreator, sentAt, recipientId]
+    )
+  }
+  // A: never sent -> recipient is provably the original target.
+  await seedQuote(`daqt_leg_a_${legSuffix}`, "dact_leg_a1", "Ahmet Legacy", t1)
+  await seedVersion(`daqt_leg_a_${legSuffix}`, "dact_leg_a1", "Ahmet Legacy", t1)
+  // B: sent to Veli (quote recipient overwritten), but v1 predates the
+  // first send and proves Ahmet was the original target.
+  await seedQuote(`daqt_leg_b_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t1)
+  await seedVersion(`daqt_leg_b_${legSuffix}`, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await seedSend(`daqt_leg_b_${legSuffix}`, "dact_veli_leg", t2)
+  // C: sent to Veli and the only version postdates the first send ->
+  // original target is unprovable -> NULL + legacy_unknown, never guessed.
+  await seedQuote(`daqt_leg_c_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t1)
+  await seedVersion(`daqt_leg_c_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t3)
+  await seedSend(`daqt_leg_c_${legSuffix}`, "dact_veli_leg", t2)
+
   await applyMigration(new Migration20261212120000(null as any, null as any))
+
+  const [legA] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_a_${legSuffix}`])
+  assert.equal(legA.target_contact_id, "dact_leg_a1", "never-sent quote target backfills from recipient")
+  assert.equal(legA.target_legacy_unknown, false)
+  const [legB] = await db.unsafe(`SELECT target_contact_id, target_name, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_b_${legSuffix}`])
+  assert.equal(legB.target_contact_id, "dact_ahmet_leg", "pre-first-send version proves original target")
+  assert.equal(legB.target_name, "Ahmet Legacy")
+  assert.equal(legB.target_legacy_unknown, false)
+  const [legC] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_c_${legSuffix}`])
+  assert.equal(legC.target_contact_id, null, "unprovable legacy target stays NULL (never the last send recipient)")
+  assert.equal(legC.target_legacy_unknown, true)
+  const [legBv1] = await db.unsafe(`SELECT target_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=1`, [`daqt_leg_b_${legSuffix}`])
+  assert.equal(legBv1.target_contact_id, "dact_ahmet_leg")
+  const [legCv1] = await db.unsafe(`SELECT target_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=1`, [`daqt_leg_c_${legSuffix}`])
+  assert.equal(legCv1.target_contact_id, null)
+
+  // G03 access backfill: only the linked APPROVED application's values.
+  await applyMigration(new Migration20261104090000(null as any, null as any))
+  await db.unsafe(`CREATE TABLE IF NOT EXISTS "da_organization" ("id" text PRIMARY KEY, "name" text NOT NULL, "slug" text, "status" text, "deleted_at" timestamptz, "created_at" timestamptz NOT NULL DEFAULT now(), "updated_at" timestamptz NOT NULL DEFAULT now())`)
+  await db.unsafe(
+    `INSERT INTO "da_organization" (id, name, slug, status) VALUES ($1,'Görünen Ad A.Ş.',$2,'active') ON CONFLICT (id) DO NOTHING`,
+    [legOrg, `leg-${legSuffix}`]
+  )
+  await db.unsafe(
+    `INSERT INTO "da_organization_application" (id, organization_id, applicant_person_id, legal_name, tax_identifier, landline_phone, requested_slug, status)
+     VALUES ($1,$2,$3,'Resmi Legacy Ltd. Şti.','1098765432','0216 111 11 11',$4,'approved')
+     ON CONFLICT (id) DO NOTHING`,
+    [`daapp_leg_${legSuffix}`, legOrg, legCreator, `leg-app-${legSuffix}`]
+  )
+  await applyMigration(new Migration20261212130000(null as any, null as any))
+  const [legOrgRow] = await db.unsafe(`SELECT name, legal_name, company_phone, official_address FROM "da_organization" WHERE id=$1`, [legOrg])
+  assert.equal(legOrgRow.name, "Görünen Ad A.Ş.", "display name untouched by G03 backfill")
+  assert.equal(legOrgRow.legal_name, "Resmi Legacy Ltd. Şti.", "legal_name backfills only from the approved application")
+  assert.equal(legOrgRow.company_phone, "0216 111 11 11")
+  assert.equal(legOrgRow.official_address, null, "no address source existed; none invented")
+  console.log("PASS #779 G02/G03 seeded legacy migration backfills (evidence-bound, unknown flagged)")
 
   const orgId = `daorg_qt_${randomUUID().slice(0, 8)}`
   const otherOrgId = `daorg_other_${randomUUID().slice(0, 8)}`

@@ -185,6 +185,24 @@ describe("#779 G02 target/recipient separation", () => {
     expect(versionRow.company_legal_name).toBe("ESKİ UNVAN")
     expect(versionRow.target_contact_id).toBe("dact_ahmet1")
 
+    // #779 G01 Denetçi A4: legacy pre-G01 version (all-null snapshot)
+    // edited with the SAME vehicle must capture the verified snapshot
+    // onto the new version instead of carrying nulls forever.
+    svc.listQuoteVersions = async () => [{
+      version_number: 1, items_json: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000, tax_rate_bps: 2000 }],
+      vehicle_plate: null, vehicle_vin: null, vehicle_make: null, vehicle_model: null, vehicle_model_year: null, vehicle_label: null,
+      company_legal_name: "ESKİ UNVAN", company_tax_identifier: "1111111111", company_phone: "0312 000 00 00", company_address: "Eski Adres",
+      deleted_at: null,
+    }]
+    await svc.updateQuoteVersion(ORG, "daqt_g01",
+      { title: "Legacy Edit", vehicle_id: "daveh_01", expected_version: 1 },
+      actor("p_editor"), TX,
+      { legal_name: "ESKİ UNVAN", tax_identifier: "1111111111", phone: "0312 000 00 00", address: "Eski Adres" },
+      { plate: "34LEG001", vin: "LEGACYVIN12345678", make: "Opel", model: "Astra", model_year: 2019, label: "34LEG001 — Opel Astra" })
+    expect(versionRow.vehicle_plate).toBe("34LEG001")
+    expect(versionRow.vehicle_vin).toBe("LEGACYVIN12345678")
+    expect(versionRow.vehicle_label).toBe("34LEG001 — Opel Astra")
+
     // Explicit vehicle change with a fresh snapshot + authoritative
     // company snapshot (route path): both replace, no stale fallback.
     await svc.updateQuoteVersion(ORG, "daqt_g01",
