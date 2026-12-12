@@ -32,6 +32,10 @@ export type VerifiedQuoteMutation = {
   actorType: "user" | "member" | "customer"
   actorId: string
   role: "owner" | "admin" | "member"
+  /** F3 (#780): set ONLY by the Policy-A route adapter after a fresh
+   * KM-02/KM-03 effective-permission read proved a group/personal grant
+   * for quote.delete/quote.settings. Never client-supplied. */
+  grantedViaPermissionGroups?: boolean
 }
 export type QuoteOperation =
   | "create"
@@ -109,8 +113,8 @@ export default class QuoteModuleService extends QuoteBaseService {
       !actor.actorId ||
       !["user", "member", "customer"].includes(actor.actorType) ||
       !["owner", "admin", "member"].includes(actor.role) ||
-      ((operation === "delete" || operation === "settings") && actor.role === "member") ||
-      (operation === "approve" && actor.role !== "owner")
+      ((operation === "delete" || operation === "settings") && actor.role !== "owner" && actor.grantedViaPermissionGroups !== true) ||
+      (operation === "approve" && actor.role !== "owner" && actor.grantedViaPermissionGroups !== true)
     ) {
       throw new Error("QUOTE_ACCESS_DENIED")
     }

@@ -29,10 +29,17 @@ test('AGENTS.md current-only invariant and historical-phrase ban hold', () => {
 
 test('deleted historical documents stay deleted and unreferenced', () => {
   for (const p of ['DESIGN.md', 'docs/ajan-sohbet-baslangic-komutu.md',
-    'docs/ci-token-smoke-evidence-466.md', 'quality/security/osv-evaluation.md'])
+    'docs/ci-token-smoke-evidence-466.md'])
     assert.equal(existsSync(join(root, p)), false, p + ' must not exist')
   const agents = read('AGENTS.md')
   assert.ok(!agents.includes('DESIGN.md](DESIGN.md)'))
+})
+
+test('OSV per-advisory evaluation record for the current lockfile remains present', () => {
+  // GAP-5 finding GAP-R14-RECORD-DELETED: the record describes the current
+  // bun.lock (28 findings) and is required evidence, not historical prose.
+  assert.equal(existsSync(join(root, 'quality/security/osv-evaluation.md')), true,
+    'quality/security/osv-evaluation.md must exist for the current lockfile')
 })
 
 test('GAP skill documents the bound v2 format', () => {

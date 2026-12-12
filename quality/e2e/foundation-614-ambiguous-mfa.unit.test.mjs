@@ -79,8 +79,10 @@ test('catalog envelopes written by the service match the index schema', () => {
   }
 });
 
-test('exactly eight workflows exist and MFA12 workflow is task-scoped', () => {
+test('ten workflows exist and MFA12 workflow is task-scoped', () => {
   const wfDir = new URL('../../.github/workflows/', import.meta.url);
   const files = readdirSync(wfDir).filter(f => f.endsWith('.yml'));
-  assert.equal(files.length, 8, `workflow count drift: ${files.join(',')}`);
+  // #780: real-api-load.yml (#767, merged) raised the inventory 9 -> 10.
+  // The fence guards drift on BOTH sides: a removed workflow also fails.
+  assert.equal(files.length, 10, `workflow count drift: ${files.join(',')}`);
 });

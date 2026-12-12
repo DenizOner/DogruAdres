@@ -244,6 +244,22 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     status('Kuruluma başlamak veya devam etmek için parolanızı yeniden girin.');
   };
   if(el('mfa-seed-toggle'))el('mfa-seed-toggle').onclick=()=>{el('mfa-seed').type=el('mfa-seed').type==='password'?'text':'password'};
+  // #761/#614-5: safe exit from enrollment. Clears secret-bearing DOM state,
+  // ends the enrollment-purpose session server-side, then re-logs in — the
+  // only reconciliation path for an uncertain enrollment outcome.
+  if(el('mfa-enroll-exit'))el('mfa-enroll-exit').onclick=async()=>{
+    const button=el('mfa-enroll-exit');button.disabled=true;
+    el('mfa-enroll-secret').textContent='';el('mfa-seed').value='';el('mfa-seed-region').hidden=true;
+    el('mfa-enroll-verify').hidden=true;
+    for(const form of el('mfa-enrollment').querySelectorAll('form'))form.reset();
+    let failed=false;
+    try{await api('session',{method:'DELETE'})}catch{failed=true}
+    el('mfa-enrollment').hidden=true;el('login').hidden=false;
+    button.disabled=false;
+    status(failed
+      ?'Kurulum oturumu kapatılamadı; durumunuzu yeniden giriş yaparak kontrol edin.'
+      :'Kurulumdan çıkıldı. Devam etmek için yeniden giriş yapın.');
+  };
   el('mfa-enroll-start').onsubmit=async e=>{
     e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;
     try{

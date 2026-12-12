@@ -77,5 +77,9 @@ export const htmlAuth: string = `
       </label>
       <button type="submit" class="da-btn-primary" style="width:100%;font-size:.9375rem">Kurulumu doğrula ve oturumu aç</button>
     </form>
+    <div style="margin-top:1.5rem;padding-top:1rem;border-top:1px solid var(--da-line-light)">
+      <button id="mfa-enroll-exit" type="button" style="width:100%;font-size:.9375rem">Kurulumdan çık ve yeniden giriş yap</button>
+      <p style="font-size:.8125rem;color:var(--da-ink-muted);line-height:1.5;margin-top:.5rem">Kurulumdan çıkmak, bu ekrandaki tek seferlik kurulum anahtarını temizler ve kurulum oturumunu kapatır. Yarım kalan kurulum, yeniden giriş yapılarak sürdürülebilir veya sıfırlanabilir.</p>
+    </div>
   </section>
 `;

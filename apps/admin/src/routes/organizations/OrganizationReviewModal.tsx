@@ -249,34 +249,38 @@ export function OrganizationReviewModal({
               </Button>
             )}
 
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={inFlight || !!confirmAction}
-              onClick={() => onDecision("request_correction")}
-            >
-              {t("organizations.modal.requestCorrectionBtn")}
-            </Button>
+            {(selectedApp.status === "submitted" || selectedApp.status === "in_review") && (
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={inFlight || !!confirmAction}
+                  onClick={() => onDecision("request_correction")}
+                >
+                  {t("organizations.modal.requestCorrectionBtn")}
+                </Button>
 
-            <Button
-              type="button"
-              variant="danger"
-              disabled={inFlight || !!confirmAction}
-              onClick={() => onDecision("reject")}
-            >
-              <XCircle className="w-4 h-4 mr-1.5" />
-              {t("organizations.modal.rejectBtn")}
-            </Button>
+                <Button
+                  type="button"
+                  variant="danger"
+                  disabled={inFlight || !!confirmAction}
+                  onClick={() => onDecision("reject")}
+                >
+                  <XCircle className="w-4 h-4 mr-1.5" />
+                  {t("organizations.modal.rejectBtn")}
+                </Button>
 
-            <Button
-              type="button"
-              variant="primary"
-              disabled={inFlight || !!confirmAction}
-              onClick={() => onDecision("approve")}
-            >
-              <CheckCircle className="w-4 h-4 mr-1.5" />
-              {t("organizations.modal.approveBtn")}
-            </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={inFlight || !!confirmAction}
+                  onClick={() => onDecision("approve")}
+                >
+                  <CheckCircle className="w-4 h-4 mr-1.5" />
+                  {t("organizations.modal.approveBtn")}
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </div>

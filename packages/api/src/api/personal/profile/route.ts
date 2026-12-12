@@ -4,10 +4,13 @@ import { access, csrf, enabled, sessionToken } from "../../../infrastructure/htt
 
 export const AUTHENTICATE = false
 
-// Matches the existing native registration contact syntax. Neither the phone
-// nor its shape is proof of number possession, legal identity or Organization.
+// KM-12 (#780): ONE phone contract everywhere (register + profile +
+// service). Optional leading "+", 6-20 digits, total length <= 21.
+// Neither the phone nor its shape is proof of number possession, legal
+// identity or Organization. The version CAS guards only the PERSON'S OWN
+// phone write — it never gates an Owner permission operation (#253).
 const update = z.object({
-  mobile_phone: z.string().min(6).max(20).regex(/^[+]?[0-9]+$/),
+  mobile_phone: z.string().regex(/^\+?[0-9]{6,20}$/),
   expected_version: z.number().int().min(0).max(2147483646),
 }).strict()
 
