@@ -124,7 +124,7 @@ export class PersonalNotifications {
         -- new_values.person_id (receipt owner), so that branch matches there.
         ((a.action in ('organization.store_product_permission_granted',
                        'organization.store_product_permission_revoked')
-            and a.new_values->>'person_id'=n.person_id)
+            and (a.new_values->>'person_id'=n.person_id or a.previous_values->>'person_id'=n.person_id))
           or (a.action in ('organization.buyer_permission_granted',
                       'organization.buyer_permission_revoked',
                       'organization.personal_permission_changed',
@@ -170,6 +170,7 @@ export class PersonalNotifications {
       union all
       select d.late_notice_id as id,d.created_at,d.late_notice_read_at as read_at,
         'organization.store_platform_closing_owner_added' as action,
+        null as permission_mode,
         o.name as organization_name
       from da_store_platform_closing_email d
       join da_store_platform_closing c on c.seller_id=d.seller_id
@@ -197,6 +198,7 @@ export class PersonalNotifications {
       union all
       select n.id,n.created_at,n.read_at,
         'organization.store_platform_closing_mail_admin_alert' as action,
+        null as permission_mode,
         o.name as organization_name
       from da_store_platform_closing_admin_notice n
       join da_store_platform_closing c on c.seller_id=n.seller_id
@@ -212,7 +214,7 @@ export class PersonalNotifications {
     ) select (select count(*) from authorized where read_at is null) as unread_count,
       (select count(*) from authorized) as total,
       coalesce((select json_agg(page) from (
-        select id,created_at,read_at,action,organization_name from authorized
+        select id,created_at,read_at,action,permission_mode,organization_name from authorized
         order by created_at desc,id desc limit 50 offset ?
       ) page),'[]'::json) as items`,
       [s.person_id, organization ?? '', organization ?? '',
@@ -417,7 +419,7 @@ export class PersonalNotifications {
           -- #778 Slice 3 mirror of list(): buyer/product + group/override.
           ((a.action in ('organization.store_product_permission_granted',
                          'organization.store_product_permission_revoked')
-              and a.new_values->>'person_id'=n.person_id)
+              and (a.new_values->>'person_id'=n.person_id or a.previous_values->>'person_id'=n.person_id))
             or (a.action in ('organization.buyer_permission_granted',
                         'organization.buyer_permission_revoked',
                         'organization.personal_permission_changed',

@@ -474,19 +474,18 @@ export class BuyerFollowAndCheckoutOperations {
           and not exists(select 1 from da_organization_personal_permission po
             join da_organization_membership pom on pom.id=po.membership_id
               and pom.person_id=a.person_id and pom.organization_id=a.organization_id
-            join da_audit_event po_event on po_event.id=po.source_audit_event_id
-              and po_event.deleted_at is null and po_event.module='dogruadres-access'
-              and po_event.organization_id=a.organization_id
+            join da_audit_event po_event on po_event.organization_id=a.organization_id
               and po_event.target_id=a.person_id
+              and po_event.deleted_at is null and po_event.module='dogruadres-access'
               and po_event.action='organization.personal_permission_changed'
               and po_event.resource='personal-permission'
+              and po_event.new_values->>'membership_id'=po.membership_id
               and po_event.new_values->>'permission_action'=po.action
               and po_event.new_values->>'mode'=po.mode
             join da_audit_outbox po_outbox on po_outbox.source_audit_event_id=po_event.id
               and po_outbox.source_module='dogruadres-access' and po_outbox.deleted_at is null
             where po.action='buyer.purchase' and po.mode='deny' and po.deleted_at is null)
-          )
-        )
+          ))
         and (
           select count(*) from da_verified_actor_binding binding
           join da_actor_mapping actor

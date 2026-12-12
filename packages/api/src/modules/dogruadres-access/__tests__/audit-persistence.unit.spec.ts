@@ -15,6 +15,8 @@ function fixture() {
           ? [{id:"member_target"}]
         : sql.includes("to_regclass('public.da_organization_store_draft_permission')")
           ? [{present:false}]
+        : sql.includes("to_regclass('public.da_organization_permission_group_member')")
+          ? [{present:false}]
         : sql.includes("m.protected_owner=true")?[{id:"damem_protected"}]:[]),
     flush: jest.fn(async () => undefined)
   } } as unknown as Context
@@ -100,9 +102,9 @@ describe("Foundation canonical audit and outbox persistence contract", () => {
     await f.service.revokeOrganizationInvitation({ ...input, invitation_id: "invitation_test" }, f.context)
     await f.service.acceptOrganizationInvitation({ token: "unit-token", email: "recipient@example.invalid", email_verified: true, actor }, f.context)
     expect(f.audits.mock.calls.map(call => call[0][0].action)).toEqual([
-      "organization.membership_changed", "organization.invitation_created", "organization.invitation_revoked", "organization.invitation_accepted",
+      "organization.membership_changed", "organization.invitation_created", "organization.invitation_revoked", "organization.invitation_accepted", "organization.membership_joined",
     ])
-    expect(f.outbox).toHaveBeenCalledTimes(4)
+    expect(f.outbox).toHaveBeenCalledTimes(5)
     for (const call of [...f.audits.mock.calls, ...f.outbox.mock.calls]) { expect(call[0]).toHaveLength(1); expect(call[1]).toBe(f.context) }
   })
 
