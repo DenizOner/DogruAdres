@@ -1,5 +1,5 @@
 import type {MedusaRequest,MedusaResponse} from '@medusajs/framework/http'
-import {MedusaError} from '@medusajs/framework/utils'
+import {ContainerRegistrationKeys, MedusaError} from '@medusajs/framework/utils'
 import {z} from '@medusajs/framework/zod'
 import {access,csrf,enabled,sessionToken} from '../../../infrastructure/http/security'
 import {IdentityAccessDenied} from '../../../modules/dogruadres-access/sessions/identity-session'
@@ -34,7 +34,15 @@ const protectedOwnerInput = z.object({
   role: z.enum(['owner', 'admin']),
 }).strict()
 
-const input = z.union([protectedOwnerInput, roleChangeInput, revokeInput])
+// #778 Slice 1: company-private alias (display only, never authority).
+const aliasInput = z.object({
+  action: z.literal('alias'),
+  organization_id: org,
+  membership_id: membershipId,
+  company_alias: z.string().trim().min(1).max(80).nullable(),
+}).strict()
+
+const input = z.union([protectedOwnerInput, aliasInput, roleChangeInput, revokeInput])
 
 // Maps module and service errors to appropriate HTTP status codes.
 // IdentityAccessDenied, FORBIDDEN and UNAUTHORIZED map to 403 Access denied.
@@ -64,6 +72,68 @@ export const AUTHENTICATE = false
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader('Cache-Control', 'no-store')
   if (!enabled()) return res.status(503).json({ message: 'Unavailable' })
+  // #778 Slice 1 employees mode (opt-in): keyset directory with company
+  // alias + optional current registered email. The KM-06 paged directory
+  // below remains the default contract and is unchanged.
+  if (req.query.mode !== undefined) {
+    if (req.query.mode !== 'employees') return res.status(400).json({ message: 'Invalid input' })
+    const empParsed = z.object({
+      organization: org,
+      mode: z.literal('employees'),
+      search: z.string().trim().min(1).max(120).optional(),
+      cursor: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
+      limit: z.coerce.number().int().min(1).max(100).optional(),
+      include_revoked: z.enum(['true', 'false']).optional(),
+      emails: z.enum(['current', 'none']).optional(),
+    }).strict().safeParse(req.query)
+    if (!empParsed.success) return res.status(400).json({ message: 'Invalid input' })
+    try {
+      const result = await access(req).personalEmployeeList(sessionToken(req), empParsed.data.organization, {
+        search: empParsed.data.search ?? null,
+        cursor: empParsed.data.cursor ?? null,
+        limit: empParsed.data.limit ?? 30,
+        includeRevoked: empParsed.data.include_revoked === 'true',
+      })
+      let employees = result.employees as any[]
+      if (empParsed.data.emails === 'current') {
+        // Resolve each returned Person's current registered email from the
+        // Foundation-owned actor mapping (user > member > customer), using
+        // only service-returned actor fields. Unresolvable stays null and
+        // is never labelled verified.
+        const byType = new Map<string, string[]>()
+        for (const e of employees) {
+          if (e.actor_type && e.actor_id && ['user', 'member', 'customer'].includes(e.actor_type)) {
+            const list = byType.get(e.actor_type) ?? []
+            list.push(e.actor_id)
+            byType.set(e.actor_type, list)
+          }
+        }
+        const resolved = new Map<string, string | null>()
+        if (byType.size > 0) {
+          try {
+            const query = req.scope.resolve(ContainerRegistrationKeys.QUERY) as any
+            for (const [entity, ids] of byType) {
+              const { data } = await query.graph({ entity, fields: ['id', 'email'], filters: { id: ids } })
+              for (const row of data ?? []) {
+                if (row && typeof row.id === 'string') {
+                  resolved.set(`${entity}:${row.id}`, typeof row.email === 'string' && row.email.includes('@') ? row.email : null)
+                }
+              }
+            }
+          } catch { /* fail soft: emails stay null */ }
+        }
+        employees = employees.map((e) => ({
+          ...e,
+          current_email: e.actor_type && e.actor_id ? (resolved.get(`${e.actor_type}:${e.actor_id}`) ?? null) : null,
+          current_email_source: e.actor_type && e.actor_id && resolved.get(`${e.actor_type}:${e.actor_id}`) ? 'registered_actor' : null,
+        }))
+      }
+      return res.json({ employees, has_more: result.has_more, next_cursor: result.next_cursor })
+    } catch (error) {
+      const { status, message } = statusForError(error)
+      return res.status(status).json({ message })
+    }
+  }
   const parsed = z.object({
     organization: org,
     limit: z.coerce.number().int().min(1).max(100).optional(),
@@ -124,6 +194,15 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         parsed.data.organization_id,
         parsed.data.membership_id,
         parsed.data.role
+      )
+      return res.json({ membership })
+    }
+    if (parsed.data.action === 'alias') {
+      const membership = await service.personalSetMembershipAlias(
+        token,
+        parsed.data.organization_id,
+        parsed.data.membership_id,
+        parsed.data.company_alias
       )
       return res.json({ membership })
     }

@@ -13,6 +13,7 @@ import {
 import { authorizedLegalSellerIds, platformApprovedSellerIds } from "../stores/ownership/legal-store-ownership"
 import type { FoundationAuditInput } from "../../foundation-types"
 import { DOGRUADRES_AUDIT_MODULE } from "../../foundation-types"
+import { insertNotificationReceipt, queueDigestIfEligible } from "../../notifications/notification-preferences"
 
 export class StoreProductPermissionOperations {
   constructor(
@@ -97,6 +98,13 @@ export class StoreProductPermissionOperations {
         (id,person_id,organization_id,seller_id,permission,issued_by_person_id,source_audit_event_id)
         values (?,?,?,?,'products.edit',?,?)`,
         [id,targetPerson,input.organization_id,input.seller_id,current.person_id,audit.id])
+      // #778 Slice 3: personal notification receipt + digest (same tx).
+      await insertNotificationReceipt(db, targetPerson, audit.id)
+      await queueDigestIfEligible(db, {
+        person_id: targetPerson, organization_id: input.organization_id,
+        category: "seller_operations", event_action: audit.action,
+        audit_event_id: audit.id, summary_key: "store_product_permission",
+      })
       return {status:"active" as const,grant_id:id}
     }
     if(active.length===0)return {status:"revoked" as const,grant_id:null}
@@ -114,6 +122,13 @@ export class StoreProductPermissionOperations {
       set revoked_at=clock_timestamp() where id=? and revoked_at is null
       returning id`,[grantId])
     if(result.length!==1||!event.id)throw new IdentityAccessDenied()
+    // #778 Slice 3: personal notification receipt + digest (same tx).
+    await insertNotificationReceipt(db, targetPerson, event.id)
+    await queueDigestIfEligible(db, {
+      person_id: targetPerson, organization_id: input.organization_id,
+      category: "seller_operations", event_action: event.action,
+      audit_event_id: event.id, summary_key: "store_product_permission",
+    })
     return {status:"revoked" as const,grant_id:grantId}
   }
 

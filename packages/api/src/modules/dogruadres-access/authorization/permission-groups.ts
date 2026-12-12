@@ -16,6 +16,7 @@ import {
   type PersonalPermissionMode,
 } from "../authorization/role-action-policy"
 import { DOGRUADRES_AUDIT_MODULE, type FoundationAuditInput } from "../foundation-types"
+import { insertNotificationReceipt } from "../notifications/notification-preferences"
 
 /** KM-01/KM-02/KM-03 (#780, #253/6669852606 A–F):
  * - Normal company permission groups are created/renamed/edited/deleted
@@ -157,10 +158,8 @@ export class PermissionGroupOperations {
   }
 
   private async notify(db: SecuritySql, personId: string, auditEventId: string) {
-    await db.execute(
-      `insert into da_notification_receipt(id, person_id, audit_event_id) values (?,?,?)`,
-      ["danot_" + randomUUID(), personId, auditEventId],
-    )
+    // #778 ready-CI fix: guarded receipt (truncated-ledger harnesses).
+    await insertNotificationReceipt(db, personId, auditEventId)
   }
 
   /**KM-01: list groups of one Organization (protected Owner only). */
