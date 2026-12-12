@@ -10,6 +10,7 @@ import {
 import { mayAcceptInvitation } from "./invitation-policy"
 import { securitySql, isCurrentProtectedOwner } from "../sessions/identity-session"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
+import { insertNotificationReceipt } from "../notifications/notification-preferences"
 import {
   DOGRUADRES_AUDIT_MODULE,
   type ActorReference,
@@ -339,8 +340,7 @@ export class OrganizationInvitationOperations {
         ],
         sharedContext
       )
-      await db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id)
-        values (?,?,?)`, ["danot_" + randomBytes(16).toString("hex"), person.id, joinedAudit.id])
+      await insertNotificationReceipt(db, person.id, joinedAudit.id)
     }
     return { membership, invitation: accepted }
   }

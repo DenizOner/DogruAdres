@@ -13,7 +13,7 @@ import {
 import { authorizedLegalSellerIds, platformApprovedSellerIds } from "../stores/ownership/legal-store-ownership"
 import type { FoundationAuditInput } from "../../foundation-types"
 import { DOGRUADRES_AUDIT_MODULE } from "../../foundation-types"
-import { queueDigestIfEligible } from "../../notifications/notification-preferences"
+import { insertNotificationReceipt, queueDigestIfEligible } from "../../notifications/notification-preferences"
 
 export class StoreProductPermissionOperations {
   constructor(
@@ -99,8 +99,7 @@ export class StoreProductPermissionOperations {
         values (?,?,?,?,'products.edit',?,?)`,
         [id,targetPerson,input.organization_id,input.seller_id,current.person_id,audit.id])
       // #778 Slice 3: personal notification receipt + digest (same tx).
-      await db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id)
-        values (?,?,?)`,["danot_"+randomUUID(),targetPerson,audit.id])
+      await insertNotificationReceipt(db, targetPerson, audit.id)
       await queueDigestIfEligible(db, {
         person_id: targetPerson, organization_id: input.organization_id,
         category: "seller_operations", event_action: audit.action,
@@ -124,8 +123,7 @@ export class StoreProductPermissionOperations {
       returning id`,[grantId])
     if(result.length!==1||!event.id)throw new IdentityAccessDenied()
     // #778 Slice 3: personal notification receipt + digest (same tx).
-    await db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id)
-      values (?,?,?)`,["danot_"+randomUUID(),targetPerson,event.id])
+    await insertNotificationReceipt(db, targetPerson, event.id)
     await queueDigestIfEligible(db, {
       person_id: targetPerson, organization_id: input.organization_id,
       category: "seller_operations", event_action: event.action,

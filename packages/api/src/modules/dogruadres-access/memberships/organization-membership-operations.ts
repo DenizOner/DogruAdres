@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto"
 import { canManageMembership, isOwnerDemotionAllowed } from "../authorization/security"
 import { IdentitySessions, securitySql, isCurrentProtectedOwner, IdentityAccessDenied, type SecuritySql } from "../sessions/identity-session"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
+import { insertNotificationReceipt } from "../notifications/notification-preferences"
 import { verifiedStoreDraftGrant } from "../commerce/stores/applications/store-application-draft"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "../foundation-types"
 import { OrganizationInvitationOperations } from "../invitations/organization-invitation-operations"
@@ -484,8 +485,7 @@ export class OrganizationMembershipOperations {
     await securitySql(sharedContext.transactionManager).execute(`insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,clock_timestamp())`,['security_'+membershipAudit.id,membershipAudit.id])
     // #778 Slice 3: notify the affected member (not the actor) in the same tx.
     if(target.person_id!==input.actor_person_id){
-      await membershipDb.execute(`insert into da_notification_receipt(id,person_id,audit_event_id)
-        values (?,?,?)`,["danot_"+randomUUID(),target.person_id,membershipAudit.id])
+      await insertNotificationReceipt(membershipDb, target.person_id, membershipAudit.id)
     }
     if(entersRevoked){
       // #778 Slice 4: KM group memberships and personal permissions also
@@ -525,9 +525,7 @@ export class OrganizationMembershipOperations {
             set deleted_at=clock_timestamp() where membership_id=? and deleted_at is null`,[target.id])
           await membershipDb.execute(`update da_organization_personal_permission
             set deleted_at=clock_timestamp() where membership_id=? and deleted_at is null`,[target.id])
-          await membershipDb.execute(`insert into da_notification_receipt
-            (id,person_id,audit_event_id) values (?,?,?)`,
-            ["danot_"+randomUUID(),target.person_id,kmAudit.id])
+          await insertNotificationReceipt(membershipDb, target.person_id, kmAudit.id)
         }
       }
     }
@@ -574,9 +572,7 @@ export class OrganizationMembershipOperations {
           set revoked_at=clock_timestamp() where id=? and revoked_at is null
           returning id`,[grantId])
         if(retired.length!==1)throw new IdentityAccessDenied()
-        await membershipDb.execute(`insert into da_notification_receipt
-          (id,person_id,audit_event_id) values (?,?,?)`,
-          ["danot_"+randomUUID(),target.person_id,grantAudit.id])
+        await insertNotificationReceipt(membershipDb, target.person_id, grantAudit.id)
       }
       }
     }

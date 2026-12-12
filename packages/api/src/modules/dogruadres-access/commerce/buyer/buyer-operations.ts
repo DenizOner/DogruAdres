@@ -17,7 +17,7 @@ import type { FoundationAuditInput } from "../../foundation-types"
 import { DOGRUADRES_AUDIT_MODULE } from "../../foundation-types"
 
 import { BuyerFollowAndCheckoutOperations } from "./buyer-follow-operations"
-import { queueDigestIfEligible } from "../../notifications/notification-preferences"
+import { insertNotificationReceipt, queueDigestIfEligible } from "../../notifications/notification-preferences"
 
 export class BuyerOperations {
   constructor(
@@ -89,8 +89,7 @@ export class BuyerOperations {
         values (?,?,?,'buyer.purchase',?,?)`,
         [grantId,personId,input.organization_id,current.person_id,audit.id])
       // #778 Slice 3: personal notification receipt + digest (same tx).
-      await db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id)
-        values (?,?,?)`,["danot_"+randomUUID(),personId,audit.id])
+      await insertNotificationReceipt(db, personId, audit.id)
       await queueDigestIfEligible(db, {
         person_id: personId, organization_id: input.organization_id,
         category: "organization_membership", event_action: audit.action,
@@ -114,8 +113,7 @@ export class BuyerOperations {
       where id=? and revoked_at is null returning id`,[grantId])
     if(changed.length!==1||!audit.id)throw new IdentityAccessDenied()
     // #778 Slice 3: personal notification receipt + digest (same tx).
-    await db.execute(`insert into da_notification_receipt(id,person_id,audit_event_id)
-      values (?,?,?)`,["danot_"+randomUUID(),personId,audit.id])
+    await insertNotificationReceipt(db, personId, audit.id)
     await queueDigestIfEligible(db, {
       person_id: personId, organization_id: input.organization_id,
       category: "organization_membership", event_action: audit.action,

@@ -17,6 +17,9 @@ function fixture() {
           ? [{present:false}]
         : sql.includes("to_regclass('public.da_organization_permission_group_member')")
           ? [{present:false}]
+        : sql.includes("to_regclass('public.da_notification_receipt')")
+          || sql.includes("to_regclass('public.da_person_notification_preference')")
+          ? [{present:false}]
         : sql.includes("m.protected_owner=true")?[{id:"damem_protected"}]:[]),
     flush: jest.fn(async () => undefined)
   } } as unknown as Context
