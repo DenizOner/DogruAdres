@@ -24,6 +24,7 @@ const VehicleBaseService = MedusaService({ Vehicle, VehicleAuditEvent, VehicleAu
 }
 
 export default class VehicleModuleService extends VehicleBaseService {
+  // INT-05 boundary: Medusa generated CRUD is an internal persistence primitive of adapter-guarded custom mutations only; routes must never call generated mutations directly (foundation-int05 lock). Internal calls always force organization scope.
   // CLOSED integration boundary: no public mutation entrypoint or caller-supplied
   // attribution is accepted. A reviewed adapter or verified workflow context must
   // resolve verified auth context/current Person/active Organization/membership here
