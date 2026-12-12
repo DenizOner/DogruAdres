@@ -442,11 +442,13 @@ export async function verifyVehicleAndQuoteE2E(
 
   // #779 Slice 3 (R3/C2 discriminating executed proof): Rehber-card quote
   // history data path — recipient_contact_id-filtered list over real
-  // HTTP returns this contact's quotes (incl. main quote) and an unknown
-  // contact id returns an empty, org-scoped result (no cross-tenant leak).
+  // HTTP returns this contact's quotes (incl. main quote). NOTE: the
+  // main quote's CURRENT recipient_contact_id is Veli (v2 send mirrored
+  // onto da_quote), so filter by Veli's id; an unknown contact id
+  // returns an empty, org-scoped result (no cross-tenant leak).
   const contactHistory = await browser.eval(`(async () => {
     const org = ${JSON.stringify(organizationId)};
-    const r1 = await fetch('/organization/quotes?organization=' + org + '&recipient_contact_id=' + encodeURIComponent(${JSON.stringify(contactId)}) + '&limit=100');
+    const r1 = await fetch('/organization/quotes?organization=' + org + '&recipient_contact_id=' + encodeURIComponent(${JSON.stringify(newContactRow.id)}) + '&limit=100');
     const b1 = await r1.json().catch(() => ({}));
     const r2 = await fetch('/organization/quotes?organization=' + org + '&recipient_contact_id=dact_unknown_slice3&limit=100');
     const b2 = await r2.json().catch(() => ({}));
