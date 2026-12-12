@@ -126,6 +126,21 @@ export default class QuoteModuleService extends QuoteBaseService {
     }
   }
 
+  /** items_json may arrive as a parsed array (MikroORM) or as raw JSON
+   * text (Bun raw SQL in PG harness). Normalize both to an array. */
+  private coerceItemsJson_(value: unknown): any[] {
+    if (Array.isArray(value)) return value
+    if (typeof value === "string" && value.trim().length > 0) {
+      try {
+        const parsed = JSON.parse(value)
+        if (Array.isArray(parsed)) return parsed
+      } catch {
+        return []
+      }
+    }
+    return []
+  }
+
   private async findIdempotentQuote_(
     organizationId: string,
     actorPersonId: string,
@@ -577,7 +592,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     const totals = parsed.items
       ? normalizeQuoteItems(parsed.items)
       : {
-          items: latestVersion.items_json ?? [],
+          items: this.coerceItemsJson_(latestVersion.items_json),
           subtotal_kurus: latestVersion.subtotal_kurus ?? existing.subtotal_kurus,
           tax_kurus: latestVersion.tax_kurus ?? existing.tax_kurus,
           total_kurus: latestVersion.total_kurus ?? existing.total_kurus,
@@ -720,7 +735,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       sharedContext
     )
     const latest = (versions || []).find((v: any) => !v.deleted_at)
-    if (!latest || !Array.isArray(latest.items_json) || latest.items_json.length === 0) {
+    if (!latest || this.coerceItemsJson_(latest.items_json).length === 0) {
       throw new Error("QUOTE_ITEMS_REQUIRED")
     }
     const baseTitle = String(source.title ?? "").slice(0, 152).trimEnd() || "Teklif"
@@ -729,7 +744,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       {
         vehicle_id: source.vehicle_id ?? null,
         title: `${baseTitle} (Kopya)`,
-        items: (latest.items_json as any[]).map((it: any) => ({
+        items: this.coerceItemsJson_(latest.items_json).map((it: any) => ({
           description: it.description,
           part_code: it.part_code ?? null,
           quantity: it.quantity,
@@ -1027,7 +1042,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       vehicle_label: options?.vehicleLabel ?? (versionRow.vehicle_id ? null : null),
       recipient_name: isActive ? quote.recipient_name : (versionRow.recipient_name ?? null),
       notes: versionRow.notes ?? null,
-      items: (versionRow.items_json ?? []) as any[],
+      items: this.coerceItemsJson_(versionRow.items_json) as any[],
       company_legal_name: versionRow.company_legal_name ?? null,
       company_tax_identifier: versionRow.company_tax_identifier ?? null,
       company_phone: versionRow.company_phone ?? null,
