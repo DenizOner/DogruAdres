@@ -7490,7 +7490,13 @@ export default async function({container}:any){
     await verifyVehicleAndQuoteE2E(browser,{
       origin:browser.origin,q,
       organizationId:organizations[0].id,
+      organizationName:organizations[0].name,
       foreignOrganizationId:organizations[2].id,
+      // #779 four-eyes: B is a real second protected Owner of org[0]
+      // (added at the notification-co-owner step above) with a real
+      // signed-in browser; quote approvals run through B's session.
+      approverBrowser:reviewer,
+      approverPersonId:B.person,
     })
     await browser.select(organizations[1].name,"admin")
     await browser.wait("document.querySelectorAll('#org-stores p').length===1")

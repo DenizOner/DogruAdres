@@ -7,10 +7,32 @@ export async function verifyVehicleAndQuoteE2E(
     origin: string
     q: (sql: string, params?: unknown[]) => Promise<any[]>
     organizationId: string
+    organizationName?: string
     foreignOrganizationId: string
+    approverBrowser?: B06Chrome
+    approverPersonId?: string
   }
 ) {
-  const { q, organizationId, foreignOrganizationId } = ctx
+  const { q, organizationId, foreignOrganizationId, approverBrowser, approverPersonId } = ctx
+  // #779 four-eyes: approval must come from a DIFFERENT real signed-in
+  // protected Owner (B). Approves execute through B's real session+CSRF
+  // over HTTPS; A (creator) reloads the workspace afterwards.
+  async function approveViaSecondOwner(quoteIdArg: string, expectedVersion: number) {
+    assert.ok(approverBrowser, "approverBrowser (second protected Owner session) is required for #779 four-eyes approve")
+    const res = await approverBrowser.eval(`(async () => {
+      const s = await (await fetch('/personal/session')).json();
+      const r = await fetch('/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&quote_id=' + encodeURIComponent(${JSON.stringify(quoteIdArg)}), {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf_token },
+        body: JSON.stringify({ action: 'approve', expected_version: ${expectedVersion} })
+      });
+      return { status: r.status, body: await r.text() };
+    })()`)
+    assert.equal(res.status, 200, "Second-owner approve must succeed over real HTTPS: " + String(res.body).slice(0, 200))
+    if (ctx.organizationName) {
+      await browser.select(ctx.organizationName, "owner")
+    }
+  }
   await browser.wait("!document.getElementById('company-vehicles-panel').hidden")
 
   // 1. Negative client plate validation (VEH-02): Turkish 'ı' must not mutate PG16
@@ -175,16 +197,28 @@ export async function verifyVehicleAndQuoteE2E(
   // Verify raw daper_* IDs are NOT leaked in UI
   assert.equal(await browser.eval("document.getElementById('company-quotes-list').textContent.includes('daper_')"), false, "UI must never render raw daper_* IDs")
 
-  // Approve -> Send -> Edit (creates v2 draft) -> Re-approve -> Export PDF/JPG -> Clone
-  await browser.eval(`(() => {
-    const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem Teklifi'));
-    Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Onayla').click();
+  // #779 four-eyes negative: creator A cannot approve own quote (real HTTP 403)
+  const selfApprove = await browser.eval(`(async () => {
+    const s = await (await fetch('/personal/session')).json();
+    const r = await fetch('/organization/quotes?organization=' + encodeURIComponent(${JSON.stringify(organizationId)}) + '&quote_id=' + encodeURIComponent(${JSON.stringify(quoteId)}), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf_token },
+      body: JSON.stringify({ action: 'approve', expected_version: 1 })
+    });
+    return { status: r.status, body: await r.text() };
   })()`)
+  assert.equal(selfApprove.status, 403, "Creator self-approve must be denied (four-eyes): " + String(selfApprove.body).slice(0, 200))
+
+  // Approve -> Send -> Edit (creates v2 draft) -> Re-approve -> Export PDF/JPG -> Clone
+  await approveViaSecondOwner(quoteId, 1)
   await browser.wait("document.getElementById('company-quotes-list').textContent.includes('[Onaylı]')")
   const [approvedRow] = await q("SELECT status, approved_version, approved_by_person_id FROM da_quote WHERE id=$1", [quoteId])
   assert.equal(approvedRow.status, "approved")
   assert.equal(Number(approvedRow.approved_version), 1)
   assert.ok(approvedRow.approved_by_person_id)
+  if (approverPersonId) {
+    assert.equal(approvedRow.approved_by_person_id, approverPersonId, "Approval must be attributed to the second Owner, not the creator")
+  }
 
   await browser.eval(`(() => {
     const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem Teklifi'));
@@ -220,10 +254,7 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(Number(v2Row.total_kurus), 246060, "Recalculated v2 total_kurus (3*600 + 250.50 + 20% KDV) must persist")
 
   // Re-approve v2 and send using inline NEW Rehber contact creation (F02)
-  await browser.eval(`(() => {
-    const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem v2'));
-    Array.from(row.querySelectorAll('button')).find(b => b.textContent === 'Onayla').click();
-  })()`)
+  await approveViaSecondOwner(quoteId, 2)
   await browser.wait("document.getElementById('company-quotes-list').textContent.includes('E2E Coklu Kalem v2') && document.getElementById('company-quotes-list').textContent.includes('(v2)') && document.getElementById('company-quotes-list').textContent.includes('[Onaylı]')")
   await browser.eval(`(() => {
     const row = Array.from(document.querySelectorAll('#company-quotes-list li')).find(li => li.textContent.includes('E2E Coklu Kalem v2'));
