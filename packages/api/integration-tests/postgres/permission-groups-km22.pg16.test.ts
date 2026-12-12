@@ -1,39 +1,49 @@
 /**
  * KM-22 (#780): company permission groups (KM-01/KM-02/KM-03) exercised
  * against REAL disposable PostgreSQL 16.15 — the real migration DDL
- * (Migration20261212000000) and the real PermissionGroupOperations SQL.
+ * (Migration20261212000000) and the real PermissionGroupOperations SQL,
+ * with REAL browser-session rows driving the REAL IdentitySessions
+ * current()/organizations()/isCurrentProtectedOwner proof chain.
  *
- * What this proves (measured in PG16, not mocked):
+ * Nothing in the authorization path is stubbed or mocked: tokens are
+ * opaque 43-char values hashed exactly as production (digest()), session
+ * rows are seeded into da_browser_session/da_person_security/
+ * da_login_binding/da_actor_mapping, and every group mutation/effective
+ * read runs the production service SQL. Ownership changes of session
+ * actor (owner vs member vs foreign owner) are done by presenting that
+ * person's real token.
+ *
+ * Measured here (all in PG16):
  * - system Owner group backfilled once per Organization; ordinary update/
- *   delete/member-change against it is rejected (no partial writes);
- * - normal group CRUD is Owner-gated in the service SQL path (non-Owner
- *   token -> null, no rows written);
+ *   delete/member-change against it rejected with ZERO audit rows written
+ *   by those rejections (row state + audit count pinned);
+ * - normal group CRUD (create, rename+actions update with version bump,
+ *   delete) is protected-Owner-only; member token writes nothing;
  * - multi-group membership: add/remove/re-add (soft-delete revive under
  *   the FULL unique index) + effective-permission union read live;
  * - three-option personal permission: deny overrides group allow,
  *   allow grants delegable only, inherit rejected with zero groups,
  *   protected Owner never narrowed by a personal row;
- * - audit/outbox + notification receipt rows land atomically with the
- *   mutation (counted in the same transaction observer below);
- * - KM-06 directory projection guards (soft-deleted/disabled persons
- *   excluded) via the real personalMembershipsPage SQL.
+ * - cross-Organization operations rejected (no foreign rows);
+ * - audit/outbox 1:1 + notification receipts land with each mutation;
+ *   group delete preserves other memberships and personal rows.
  *
- * The Owner session proof (IdentitySessions.current/organizations) is the
- * only stubbed seam: it asserts the seeded protected-Owner rows instead
- * of a full browser session — the GROUP semantics under test are all
- * real SQL. Full HTTP/Chrome KM-22 journeys remain tracked in #780.
+ * Full HTTP/Chrome KM-22 journeys remain tracked in #780 and are NOT
+ * claimed by this node.
  */
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import { randomUUID, createHash, randomBytes } from "node:crypto"
 import AccessService from "../../src/modules/dogruadres-access/service"
 import { Migration20261017135550 } from "../../src/modules/dogruadres-access/migrations/Migration20261017135550"
 import { Migration20261017150237 } from "../../src/modules/dogruadres-access/migrations/Migration20261017150237"
 import { Migration20261018000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261018000000"
 import { Migration20261020230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230000"
 import { Migration20261025120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261025120000"
+import { Migration20261028150000 } from "../../src/modules/dogruadres-access/migrations/Migration20261028150000"
+import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
 import { Migration20261212000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212000000"
-import * as identitySessionModule from "../../src/modules/dogruadres-access/sessions/identity-session"
 import { PermissionGroupOperations } from "../../src/modules/dogruadres-access/authorization/permission-groups"
+import { identityCoreOperationsForTest } from "./permission-groups-km22-harness"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
 if (
@@ -63,6 +73,9 @@ const MEMBER2_MEMBERSHIP = "daomem_km22_member2"
 const OTHER_OWNER = "daprs_km22_other_owner"
 const OTHER_MEMBERSHIP = "daomem_km22_other"
 
+const opaqueToken = () => randomBytes(32).toString("base64url")
+const digestOf = (value: string) => createHash("sha256").update(value).digest("hex")
+
 const sql = (tx: Query, text: string, params: unknown[] = []) => {
   let n = 0
   const statement = text.replace(/\?/g, () => "$" + ++n)
@@ -76,49 +89,24 @@ async function migrate(tx: Query, Ctor: new (...args: any[]) => any) {
   for (const s of statements) await tx.unsafe(s)
 }
 
-function serviceFor(tx: Query) {
-  const service = Object.create(AccessService.prototype) as any
-  const manager = {
-    execute: (query: string, params: unknown[] = []) => sql(tx, query, params),
-    flush: async () => undefined,
-  }
-  const context: any = { transactionManager: manager }
-  Object.assign(service, {
-    createAuditEvents: async (events: any[], ctx: any) => {
-      assert.equal(ctx, context)
-      const out: any[] = []
-      for (const event of events) {
-        const id = "daaud_" + randomUUID()
-        const rows = await tx.unsafe(
-          "insert into da_audit_event (id,actor_person_id,actor_type,actor_id,role_context,organization_id,action,module,resource,target_id,previous_values,new_values,occurred_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13) returning *",
-          [id, event.actor_person_id, event.actor_type, event.actor_id, event.role_context ?? null, event.organization_id ?? null, event.action, event.module, event.resource, event.target_id ?? null, JSON.stringify(event.previous_values ?? null), JSON.stringify(event.new_values ?? null), event.occurred_at],
-        )
-        out.push(rows[0])
-      }
-      return out
-    },
-    createAuditOutboxes: async (items: any[], ctx: any) => {
-      assert.equal(ctx, context)
-      const out: any[] = []
-      for (const item of items) {
-        const rows = await tx.unsafe(
-          "insert into da_audit_outbox (id,source_audit_event_id,source_module,envelope_version,envelope,status) values ($1,$2,$3,$4,$5::jsonb,$6) returning *",
-          ["daaob_" + randomUUID(), item.source_audit_event_id, item.source_module, item.envelope_version, JSON.stringify(item.envelope), item.status],
-        )
-        out.push(rows[0])
-      }
-      return out
-    },
-  })
-  return { service, context }
-}
-
-async function seed(tx: Query) {
-  await tx.unsafe("insert into da_person(id,display_name) values ($1,'KM22 Sahip'),($2,'KM22 Üye'),($3,'KM22 İkinci Üye'),($4,'KM22 Yabancı Sahip')", [OWNER, MEMBER, MEMBER2, OTHER_OWNER])
-  await tx.unsafe("insert into da_organization(id,name) values ($1,'KM22 Org'),($2,'KM22 Yabancı Org')", [ORG, FOREIGN_ORG])
+/** Seed one REAL browser session for a person (production proof chain). */
+async function seedSession(tx: Query, person: string, token: string) {
+  const actorType = "user"
+  const actorId = "user_" + person
+  const authIdentityId = "auth_km22_" + person
   await tx.unsafe(
-    "insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner) values ($1,$4,$5,'owner','active',true),($2,$4,$6,'member','active',false),($3,$4,$7,'member','active',false),($8,$9,$10,'owner','active',true)",
-    [OWNER_MEMBERSHIP, MEMBER_MEMBERSHIP, MEMBER2_MEMBERSHIP, ORG, OWNER, MEMBER, MEMBER2, OTHER_MEMBERSHIP, FOREIGN_ORG, OTHER_OWNER],
+    "insert into da_actor_mapping(id,actor_type,actor_id,person_id,created_by_actor_type,created_by_actor_id) values ($1,$2,$3,$4,$2,$3)",
+    ["daact_km22_" + person, actorType, actorId, person],
+  )
+  await tx.unsafe(
+    "insert into da_login_binding(auth_identity_id,person_id,actor_type,actor_id,verified_at) values ($1,$2,$3,$4,now())",
+    [authIdentityId, person, actorType, actorId],
+  )
+  await tx.unsafe("insert into da_person_security(person_id,epoch) values ($1,0)", [person])
+  await tx.unsafe(
+    `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
+     values ($1,$2,$3,$4,$5,0,'km22-csrf-fixture','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+    [digestOf(token), person, authIdentityId, actorType, actorId],
   )
 }
 
@@ -135,151 +123,125 @@ async function main() {
     assert.match(identity.ver, /^16\d{4}$/)
     assert.equal((await db.unsafe("select to_regclass('da_person') as t"))[0].t, null)
 
-    // One committed schema+seed transaction (real migration DDL incl. KM tables).
+    const ownerToken = opaqueToken()
+    const memberToken = opaqueToken()
+    const otherToken = opaqueToken()
+
+    // One committed schema+seed transaction (real migration DDL incl. KM tables,
+    // notification receipts and organization slug).
     await db.begin(async (tx: Query) => {
       await migrate(tx, Migration20261017135550)
       await migrate(tx, Migration20261017150237)
       await migrate(tx, Migration20261018000000)
       await migrate(tx, Migration20261020230000)
       await migrate(tx, Migration20261025120000)
-      await seed(tx)
+      await migrate(tx, Migration20261028150000)
+      await migrate(tx, Migration20261209130000)
+      await tx.unsafe("insert into da_person(id,display_name) values ($1,'KM22 Sahip'),($2,'KM22 Üye'),($3,'KM22 İkinci Üye'),($4,'KM22 Yabancı Sahip')", [OWNER, MEMBER, MEMBER2, OTHER_OWNER])
+      await tx.unsafe("insert into da_organization(id,name) values ($1,'KM22 Org'),($2,'KM22 Yabancı Org')", [ORG, FOREIGN_ORG])
+      await tx.unsafe(
+        "insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner) values ($1,$4,$5,'owner','active',true),($2,$4,$6,'member','active',false),($3,$4,$7,'member','active',false),($8,$9,$10,'owner','active',true)",
+        [OWNER_MEMBERSHIP, MEMBER_MEMBERSHIP, MEMBER2_MEMBERSHIP, ORG, OWNER, MEMBER, MEMBER2, OTHER_MEMBERSHIP, FOREIGN_ORG, OTHER_OWNER],
+      )
+      await seedSession(tx, OWNER, ownerToken)
+      await seedSession(tx, MEMBER, memberToken)
+      await seedSession(tx, OTHER_OWNER, otherToken)
       await migrate(tx, Migration20261212000000)
     })
 
-    // Stub ONLY the session/Owner-proof seam; group SQL stays real.
-    const originalCurrent = identitySessionModule.IdentitySessions.prototype.current
-    const originalOrganizations = identitySessionModule.IdentitySessions.prototype.organizations
-    const originalIsOwner = identitySessionModule.isCurrentProtectedOwner
-    let activePerson = OWNER
-    ;(identitySessionModule.IdentitySessions.prototype as any).current = async function () {
-      return { person_id: activePerson, actor_type: "user", actor_id: "user_" + activePerson }
-    }
-    ;(identitySessionModule.IdentitySessions.prototype as any).organizations = async function (_token: string, org?: string) {
-      const rows = await db.unsafe(
-        "select o.id,o.slug,o.name,m.id as membership_id,m.role,m.protected_owner,'user' as actor_type,('user_'||m.person_id) as actor_id from da_organization o join da_organization_membership m on m.organization_id=o.id where m.person_id=$1" + (org ? " and o.id=$2" : ""),
-        org ? [activePerson, org] : [activePerson],
-      )
-      if (!rows.length) return null
-      return { person_id: activePerson, actor_type: rows[0].actor_type, actor_id: rows[0].actor_id, organizations: rows }
-    }
-    ;(identitySessionModule as any).isCurrentProtectedOwner = async (_db: unknown, personId: string, org: string) => {
-      const rows = await db.unsafe(
-        "select id from da_organization_membership where person_id=$1 and organization_id=$2 and role='owner' and protected_owner=true and status='active' and deleted_at is null",
-        [personId, org],
-      )
-      return rows.length === 1
-    }
-
-    const opsFor = (tx: Query) => {
-      const { service, context } = serviceFor(tx)
-      const svcAny = service as any
-      if (typeof svcAny.persistAuditEventsWithOutbox_ !== "function") {
-        svcAny.persistAuditEventsWithOutbox_ = async (inputs: any[], ctx: any) => {
-          const events = await svcAny.createAuditEvents(inputs, ctx)
-          const envelopes = events.map((e: any) => ({
-            source_module: "dogruadres-access",
-            source_audit_event_id: e.id,
-            envelope_version: 1,
-            envelope: { id: e.id, action: e.action, target_id: e.target_id, organization_id: e.organization_id },
-            status: "pending",
-          }))
-          await svcAny.createAuditOutboxes(envelopes, ctx)
-          // Normalize to the {id} shape the operations expect.
-          return events.map((e: any) => ({ id: e.id }))
-        }
-      }
-      const ops = new PermissionGroupOperations(service, svcAny.persistAuditEventsWithOutbox_.bind(svcAny))
-      return { ops, context }
-    }
-    const inTx = async <T,>(fn: (ops: PermissionGroupOperations, ctx: any) => Promise<T>): Promise<T> =>
+    const inTx = async <T,>(fn: (ops: PermissionGroupOperations, ctx: any, db: any) => Promise<T>): Promise<T> =>
       db.begin(async (tx: Query) => {
-        const { ops, context } = opsFor(tx)
-        return fn(ops, context)
+        const { ops, context, securityDb } = identityCoreOperationsForTest(tx, sql)
+        return fn(ops, context, securityDb)
       })
 
     let systemGroupId = ""
     let salesGroupId = ""
     let supportGroupId = ""
 
-    await check("system Owner group backfilled exactly once and immutable to ordinary edits", async () => {
+    await check("system Owner group backfilled exactly once; ordinary edits rejected with zero audit writes", async () => {
       const rows = await db.unsafe("select id,name,actions,version from da_organization_permission_group where organization_id=$1 and is_system_owner_group=true and deleted_at is null", [ORG])
       assert.equal(rows.length, 1)
       systemGroupId = rows[0].id
       assert.equal(rows[0].name, "Owner")
       assert.ok(Array.isArray(rows[0].actions) && rows[0].actions.includes("vehicle.delete"))
-      await assert.rejects(inTx(async (ops, ctx) => ops.personalUpdatePermissionGroup("t", { organization_id: ORG, group_id: systemGroupId, name: "X", expected_version: 1 }, ctx)))
-      await assert.rejects(inTx(async (ops, ctx) => ops.personalDeletePermissionGroup("t", { organization_id: ORG, group_id: systemGroupId, expected_version: 1 }, ctx)))
-      await assert.rejects(inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership("t", { action: "add", organization_id: ORG, group_id: systemGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx)))
+      const before = (await db.unsafe("select count(*)::int as n from da_audit_event where organization_id=$1", [ORG]))[0].n
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalUpdatePermissionGroup(ownerToken, { organization_id: ORG, group_id: systemGroupId, name: "X", expected_version: 1 }, ctx)))
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalDeletePermissionGroup(ownerToken, { organization_id: ORG, group_id: systemGroupId, expected_version: 1 }, ctx)))
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership(ownerToken, { action: "add", organization_id: ORG, group_id: systemGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx)))
+      const afterRejects = (await db.unsafe("select count(*)::int as n from da_audit_event where organization_id=$1", [ORG]))[0].n
+      assert.equal(afterRejects, before, "system-group rejections must not write audit rows")
       const after = await db.unsafe("select name,version,deleted_at from da_organization_permission_group where id=$1", [systemGroupId])
       assert.equal(after[0].name, "Owner")
       assert.equal(after[0].version, 1)
       assert.equal(after[0].deleted_at, null)
     })
 
-    await check("normal group CRUD is protected-Owner only (member token writes nothing)", async () => {
-      activePerson = MEMBER
-      const denied = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup("t", { organization_id: ORG, name: "Satış", actions: ["vehicle.create"] }, ctx))
+    await check("normal group CRUD is protected-Owner only (member token writes nothing); update bumps version", async () => {
+      const denied = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup(memberToken, { organization_id: ORG, name: "Satış", actions: ["vehicle.create"] }, ctx))
       assert.equal(denied, null)
       const rows = await db.unsafe("select count(*)::int as n from da_organization_permission_group where organization_id=$1 and deleted_at is null", [ORG])
       assert.equal(rows[0].n, 1, "only the system group may exist after a denied create")
-      activePerson = OWNER
-      const sales = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup("t", { organization_id: ORG, name: "Satış", actions: ["vehicle.create", "vehicle.delete", "quote.export"] }, ctx))
+      const sales = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup(ownerToken, { organization_id: ORG, name: "Satış", actions: ["vehicle.create", "vehicle.delete", "quote.export"] }, ctx))
       assert.ok(sales?.id)
       salesGroupId = sales!.id
-      const support = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup("t", { organization_id: ORG, name: "Destek", actions: ["vehicle.read"] }, ctx))
+      const support = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup(ownerToken, { organization_id: ORG, name: "Destek", actions: ["vehicle.read"] }, ctx))
       assert.ok(support?.id)
       supportGroupId = support!.id
+      // Normal-group update path (F4): rename + actions edit with CAS bump.
+      const updated = await inTx(async (ops, ctx) => ops.personalUpdatePermissionGroup(ownerToken, { organization_id: ORG, group_id: supportGroupId, name: "Destek Ekibi", actions: ["vehicle.read", "quote.read"], expected_version: 1 }, ctx))
+      assert.equal(updated?.version, 2)
+      assert.equal(updated?.name, "Destek Ekibi")
+      assert.deepEqual([...(updated?.actions ?? [])].sort(), ["quote.read", "vehicle.read"])
+      // Stale version is rejected (no partial rename).
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalUpdatePermissionGroup(ownerToken, { organization_id: ORG, group_id: supportGroupId, name: "Yanlış", expected_version: 1 }, ctx)))
+      const renamed = await db.unsafe("select name,version from da_organization_permission_group where id=$1", [supportGroupId])
+      assert.equal(renamed[0].name, "Destek Ekibi")
+      assert.equal(renamed[0].version, 2)
     })
 
     await check("multi-group membership: union, remove, re-add revive (no unique violation)", async () => {
-      await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership("t", { action: "add", organization_id: ORG, group_id: salesGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
-      await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership("t", { action: "add", organization_id: ORG, group_id: supportGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
-      // Union: Sales grants vehicle.delete, Support grants vehicle.read.
-      const del = await inTx(async (ops, ctx) => ops.personalEffectivePermission(MEMBER_MEMBERSHIP, "vehicle.delete" as never, ctx))
+      await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership(ownerToken, { action: "add", organization_id: ORG, group_id: salesGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
+      await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership(ownerToken, { action: "add", organization_id: ORG, group_id: supportGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
+      const del = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
       assert.equal(del, true)
-      const read = await inTx(async (ops, ctx) => ops.personalEffectivePermission(MEMBER_MEMBERSHIP, "vehicle.read" as never, ctx))
+      const read = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.read"))
       assert.equal(read, true)
-      const settings = await inTx(async (ops, ctx) => ops.personalEffectivePermission(MEMBER_MEMBERSHIP, "quote.settings" as never, ctx))
+      const settings = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "quote.settings"))
       assert.equal(settings, false)
-      // Remove from Sales, then re-add (F2 revive path).
-      await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership("t", { action: "remove", organization_id: ORG, group_id: salesGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
-      const afterRemove = await inTx(async (ops, ctx) => ops.personalEffectivePermission(MEMBER_MEMBERSHIP, "vehicle.delete" as never, ctx))
+      await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership(ownerToken, { action: "remove", organization_id: ORG, group_id: salesGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
+      const afterRemove = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
       assert.equal(afterRemove, false)
-      await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership("t", { action: "add", organization_id: ORG, group_id: salesGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
-      const afterReadd = await inTx(async (ops, ctx) => ops.personalEffectivePermission(MEMBER_MEMBERSHIP, "vehicle.delete" as never, ctx))
+      await inTx(async (ops, ctx) => ops.personalChangePermissionGroupMembership(ownerToken, { action: "add", organization_id: ORG, group_id: salesGroupId, membership_id: MEMBER_MEMBERSHIP }, ctx))
+      const afterReadd = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
       assert.equal(afterReadd, true)
       const live = await db.unsafe("select count(*)::int as n from da_organization_permission_group_member where group_id=$1 and membership_id=$2 and deleted_at is null", [salesGroupId, MEMBER_MEMBERSHIP])
       assert.equal(live[0].n, 1)
     })
 
     await check("three-option personal permission: deny overrides group, inherit needs a group, Owner unnarrowable", async () => {
-      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission("t", { organization_id: ORG, membership_id: MEMBER_MEMBERSHIP, action: "vehicle.delete" as never, mode: "deny" }, ctx))
-      const denied = await inTx(async (ops, ctx) => ops.personalEffectivePermission(MEMBER_MEMBERSHIP, "vehicle.delete" as never, ctx))
+      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER_MEMBERSHIP, action: "vehicle.delete", mode: "deny" }, ctx))
+      const denied = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
       assert.equal(denied, false, "personal deny must override the Sales group allow")
-      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission("t", { organization_id: ORG, membership_id: MEMBER_MEMBERSHIP, action: "vehicle.delete" as never, mode: "inherit" }, ctx))
-      const inherited = await inTx(async (ops, ctx) => ops.personalEffectivePermission(MEMBER_MEMBERSHIP, "vehicle.delete" as never, ctx))
+      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER_MEMBERSHIP, action: "vehicle.delete", mode: "inherit" }, ctx))
+      const inherited = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "vehicle.delete"))
       assert.equal(inherited, true)
-      // Member2 has zero groups: inherit must be rejected.
-      await assert.rejects(inTx(async (ops, ctx) => ops.personalSetPersonalPermission("t", { organization_id: ORG, membership_id: MEMBER2_MEMBERSHIP, action: "vehicle.create" as never, mode: "inherit" }, ctx)))
-      // Explicit allow works for a delegable action without groups.
-      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission("t", { organization_id: ORG, membership_id: MEMBER2_MEMBERSHIP, action: "quote.export" as never, mode: "allow" }, ctx))
-      const member2Export = await inTx(async (ops, ctx) => ops.personalEffectivePermission(MEMBER2_MEMBERSHIP, "quote.export" as never, ctx))
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER2_MEMBERSHIP, action: "vehicle.create", mode: "inherit" }, ctx)))
+      await inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: MEMBER2_MEMBERSHIP, action: "quote.export", mode: "allow" }, ctx))
+      const member2Export = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER2_MEMBERSHIP, "quote.export"))
       assert.equal(member2Export, true)
-      // Protected Owner can never be narrowed by a personal row.
-      await assert.rejects(inTx(async (ops, ctx) => ops.personalSetPersonalPermission("t", { organization_id: ORG, membership_id: OWNER_MEMBERSHIP, action: "vehicle.create" as never, mode: "deny" }, ctx)))
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalSetPersonalPermission(ownerToken, { organization_id: ORG, membership_id: OWNER_MEMBERSHIP, action: "vehicle.create", mode: "deny" }, ctx)))
     })
 
     await check("cross-Organization group operations are rejected (no foreign rows)", async () => {
-      activePerson = OTHER_OWNER
-      const denied = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup("t", { organization_id: ORG, name: "Yabancı", actions: ["vehicle.create"] }, ctx))
+      const denied = await inTx(async (ops, ctx) => ops.personalCreatePermissionGroup(otherToken, { organization_id: ORG, name: "Yabancı", actions: ["vehicle.create"] }, ctx))
       assert.equal(denied, null)
       const rows = await db.unsafe("select count(*)::int as n from da_organization_permission_group where organization_id=$1 and name='Yabancı'", [ORG])
       assert.equal(rows[0].n, 0)
-      activePerson = OWNER
     })
 
     await check("group delete keeps other memberships and personal rows; audit/outbox/receipts landed", async () => {
-      await inTx(async (ops, ctx) => ops.personalDeletePermissionGroup("t", { organization_id: ORG, group_id: supportGroupId, expected_version: 1 }, ctx))
+      await inTx(async (ops, ctx) => ops.personalDeletePermissionGroup(ownerToken, { organization_id: ORG, group_id: supportGroupId, expected_version: 2 }, ctx))
       const stillMember = await db.unsafe("select count(*)::int as n from da_organization_permission_group_member where membership_id=$1 and deleted_at is null", [MEMBER_MEMBERSHIP])
       assert.equal(stillMember[0].n, 1, "Sales membership survives Support deletion")
       const personal = await db.unsafe("select mode from da_organization_personal_permission where membership_id=$1 and action='vehicle.delete' and deleted_at is null", [MEMBER_MEMBERSHIP])
@@ -305,4 +267,4 @@ async function main() {
     await db.close()
   }
 }
-await main()
+main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
