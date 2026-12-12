@@ -134,7 +134,7 @@ export class PersonalNotifications {
                       'organization.personal_permission_changed',
                       'organization.permission_group_member_added',
                       'organization.permission_group_member_removed')
-            and a.target_id=n.person_id))
+            and a.target_id=n.person_id)
           and (?<>'' and a.organization_id=?)
           and o.status='active' and o.deleted_at is null
           and exists(select 1 from da_organization_membership m
@@ -442,7 +442,7 @@ export class PersonalNotifications {
                         'organization.personal_permission_changed',
                         'organization.permission_group_member_added',
                         'organization.permission_group_member_removed')
-              and a.target_id=n.person_id))
+              and a.target_id=n.person_id)
             and (?<>'' and a.organization_id=?)
             and o.status='active' and o.deleted_at is null
             and exists(select 1 from da_organization_membership m

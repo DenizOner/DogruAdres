@@ -1,6 +1,5 @@
 import type { Context } from "@medusajs/framework/types"
 import { MedusaError } from "@medusajs/framework/utils"
-import { randomUUID } from "node:crypto"
 import { canManageMembership, isOwnerDemotionAllowed } from "../authorization/security"
 import { IdentitySessions, securitySql, isCurrentProtectedOwner, IdentityAccessDenied, type SecuritySql } from "../sessions/identity-session"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
