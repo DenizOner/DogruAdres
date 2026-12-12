@@ -46,9 +46,11 @@ export function identityCoreOperationsForTest(tx: any, sqlBind: (tx: any, text: 
   })
   const core = Object.create(IdentityCoreOperations.prototype) as any
   // The real helper reads service CRUD through its own `svc` field; point
-  // it at our SQL-bound service double (same pattern as siblings).
+  // it at our SQL-bound service double (same pattern as siblings). The
+  // canonical helper name is persistAuditEventsWithOutbox (no underscore)
+  // on IdentityCoreOperations; service.ts exposes it as persistAuditEventsWithOutbox_.
   core.svc = service
-  const persist = core.persistAuditEventsWithOutbox_.bind(core)
+  const persist = core.persistAuditEventsWithOutbox.bind(core)
   const ops = new PermissionGroupOperations(service, persist)
   const securityDb = { execute: (q: string, p: unknown[] = []) => sqlBind(tx, q, p) }
   return { service, ops, context, securityDb }
