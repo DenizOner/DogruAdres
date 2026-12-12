@@ -146,6 +146,14 @@ export class PersonalNotifications {
             where person_id=n.person_id and organization_id=a.organization_id)
           and (?<>'' and a.organization_id=?))
         or
+        -- #778 Slice 4: membership_joined welcome + permission retirement.
+        (a.action in ('organization.membership_joined',
+                      'organization.membership_permissions_retired')
+          and a.resource='membership'
+          and a.target_id in (select id from da_organization_membership
+            where person_id=n.person_id and organization_id=a.organization_id)
+          and (?<>'' and a.organization_id=?))
+        or
         (a.action='organization.store_draft_permission_revoked'
           and a.resource='store-draft-permission'
           and a.role_context='owner' and a.target_id=n.person_id
@@ -213,6 +221,7 @@ export class PersonalNotifications {
        s.person_id, organization ?? '', organization ?? '',
        organization ?? '', organization ?? '',
        organization ?? '', organization ?? '',
+       organization ?? '', organization ?? '',
        s.person_id, offset])
     // Exactly one SQL statement determines the list, unread count and page.
     // A stored reason, actor identifier or staff grant never crosses the API.
@@ -245,9 +254,13 @@ export class PersonalNotifications {
         const groupAdded=n.action === 'organization.permission_group_member_added'
         const groupRemoved=n.action === 'organization.permission_group_member_removed'
         const membershipChanged=n.action === 'organization.membership_changed'
+        const membershipJoined=n.action === 'organization.membership_joined'
+        const permissionsRetired=n.action === 'organization.membership_permissions_retired'
         return {
           id:n.id,created_at:n.created_at,read_at:n.read_at,
-          title:locked?'Oturum kilitlendi':buyerGranted?
+          title:locked?'Oturum kilitlendi':membershipJoined?
+            'Şirkete hoş geldiniz':permissionsRetired?
+            'Yetkileriniz sıfırlandı':buyerGranted?
             'Satın alma izni verildi':buyerRevoked?
             'Satın alma izni kaldırıldı':productGranted?
             'Ürün düzenleme izni verildi':productRevoked?
@@ -274,6 +287,8 @@ export class PersonalNotifications {
           context:locked?'Kişisel hesabınız':n.organization_name,
           description:locked?
             'Bir tarayıcı oturumunuz kilitlendi. Yeniden açmak için giriş yapabilirsiniz.':
+            membershipJoined?'Şirket üyeliğiniz etkinleştirildi. Yetkileriniz Owner tarafından tanımlandıkça burada bilgilendirilirsiniz.':
+            permissionsRetired?'Önceki grup ve kişisel izinleriniz şirketten ayrılışınızla birlikte kaldırıldı. Yeniden katıldığınızda izinler sıfırdan tanımlanır.':
             buyerGranted?'Bu şirket adına satın alma yapabilirsiniz. Yetkiniz şirket Owner\'ı tarafından verildi; güncel durumu şirket alanından kontrol edin.':
             buyerRevoked?'Bu şirket adına satın alma yetkiniz kaldırıldı. Şirket alanındaki etkin izinlerinizi kontrol edin.':
             productGranted?'Bu şirketin mağaza ürünlerini düzenleyebilirsiniz. Yetkiniz şirket Owner\'ı tarafından verildi.':
@@ -426,6 +441,14 @@ export class PersonalNotifications {
             and a.target_id in (select id from da_organization_membership
               where person_id=n.person_id and organization_id=a.organization_id)
             and (?<>'' and a.organization_id=?))
+          or
+          -- #778 Slice 4 mirror of list(): membership_joined + retired.
+          (a.action in ('organization.membership_joined',
+                        'organization.membership_permissions_retired')
+            and a.resource='membership'
+            and a.target_id in (select id from da_organization_membership
+              where person_id=n.person_id and organization_id=a.organization_id)
+            and (?<>'' and a.organization_id=?))
         or
         (a.action='organization.store_draft_permission_revoked'
           and a.resource='store-draft-permission'
@@ -442,6 +465,7 @@ export class PersonalNotifications {
               and x.deleted_at is null))
         ) for update of n`,
       [id,s.person_id,organization ?? '',organization ?? '',
+        organization ?? '',organization ?? '',
         organization ?? '',organization ?? '',
         organization ?? '',organization ?? '',
         organization ?? '',organization ?? ''])
