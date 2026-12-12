@@ -284,7 +284,7 @@ jobs:
           echo 'Document-only: exact SHA/tree/patch checks, trusted Node negative tests, and Markdown diff whitespace passed. No Bun, Medusa, API build, Chrome, Windows or local CodeQL claimed.' >> "$GITHUB_STEP_SUMMARY"
       # Execute PR-authored JavaScript only after the protected-base classification and validation.
       - name: Review and learning record unit contracts
-        run: node --test quality/automation/review-gate.test.mjs
+        run: node --test quality/automation/review-gate.test.mjs quality/automation/documentation-consistency.test.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
         run: node --test quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs
       - name: Live read-only review metadata contract
@@ -526,6 +526,16 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: node --test integration-tests/session-vertical/frontdoor.unit.test.mjs
+      - name: KM permission groups and phone contract regressions (#780, KM-01..04/06/12/13)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: packages/api
+        env:
+          TEST_TYPE: unit
+        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/permission-policy-km.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts
+      - name: Measured-observation fence regressions (#686/#687/#614/#764 locks, #780 KM-14)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: .
+        run: node --test quality/e2e/foundation-687-686-measured-observation.unit.test.mjs quality/e2e/foundation-614-ambiguous-mfa.unit.test.mjs quality/e2e/foundation-764-gap-packet.unit.test.mjs
       - name: Buyer OrderGroup source isolation regression (#377)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: .

@@ -1,80 +1,85 @@
-import type { MedusaRequest, MedusaResponse } from '@medusajs/framework/http'
-import { MedusaError } from '@medusajs/framework/utils'
-import { z } from '@medusajs/framework/zod'
-import { access, csrf, enabled, sessionToken } from '../../../infrastructure/http/security'
-import { IdentityAccessDenied } from '../../../modules/dogruadres-access/sessions/identity-session'
+import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { MedusaError } from "@medusajs/framework/utils"
+import { z } from "@medusajs/framework/zod"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
+import { PERMISSION_CATALOG, type OrganizationAction } from "../../../modules/dogruadres-access/authorization/role-action-policy"
 
-// #778 Slice 2: Foundation permission-group management (Owner-gated in the
-// service). GET ?organization=…&mode=groups lists groups; GET
-// ?organization=…&mode=effective&membership_id=… projects effective
-// permissions for one member. POST actions are discriminated and strict.
-
-const org = z.string().regex(/^daorg_[A-Za-z0-9_-]+$/)
-const groupId = z.string().regex(/^dapgrp_[A-Za-z0-9_-]+$/)
-const membershipId = z.string().min(1).max(255)
-const groupName = z.string().trim().min(2).max(80)
-const delegableAction = z.enum([
-  'buyer.purchase', 'products.edit', 'store.application.draft.manage',
-  'contacts.read', 'contacts.manage', 'inventory.read', 'inventory.manage',
-  'organization.read', 'store.follow',
-])
-
-const createInput = z.object({ action: z.literal('create_group'), organization_id: org, name: groupName }).strict()
-const renameInput = z.object({ action: z.literal('rename_group'), organization_id: org, group_id: groupId, name: groupName }).strict()
-const deleteInput = z.object({ action: z.literal('delete_group'), organization_id: org, group_id: groupId }).strict()
-const assignInput = z.object({ action: z.literal('assign_action'), organization_id: org, group_id: groupId, permission: delegableAction }).strict()
-const unassignInput = z.object({ action: z.literal('unassign_action'), organization_id: org, group_id: groupId, permission: delegableAction }).strict()
-const addMemberInput = z.object({ action: z.literal('add_member'), organization_id: org, group_id: groupId, membership_id: membershipId }).strict()
-const removeMemberInput = z.object({ action: z.literal('remove_member'), organization_id: org, group_id: groupId, membership_id: membershipId }).strict()
-const overrideInput = z.object({
-  action: z.literal('set_override'), organization_id: org, membership_id: membershipId,
-  permission: delegableAction, decision: z.enum(['allow', 'deny', 'inherit']),
-}).strict()
-
-const input = z.union([
-  createInput, renameInput, deleteInput, assignInput, unassignInput,
-  addMemberInput, removeMemberInput, overrideInput,
-])
-
-function statusForError(error: unknown): { status: number; message: string } {
-  if (error instanceof IdentityAccessDenied) return { status: 403, message: 'Access denied' }
-  if (error instanceof MedusaError) {
-    if (error.type === MedusaError.Types.FORBIDDEN || error.type === MedusaError.Types.UNAUTHORIZED) {
-      return { status: 403, message: 'Access denied' }
-    }
-    if (error.type === MedusaError.Types.NOT_FOUND) return { status: 404, message: 'Not found' }
-    if (error.type === MedusaError.Types.INVALID_DATA) return { status: 400, message: 'Invalid input' }
-  }
-  return { status: 503, message: 'Unavailable' }
-}
+// KM-01/KM-02/KM-03 (#780): company permission groups + three-option
+// personal permissions. Only a current protected Owner may call any of
+// these (enforced again in the service). No export endpoint exists.
 
 export const AUTHENTICATE = false
 
-export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
-  res.setHeader('Cache-Control', 'no-store')
-  if (!enabled()) return res.status(503).json({ message: 'Unavailable' })
-  const id = org.safeParse(req.query.organization)
-  const mode = req.query.mode
-  if (!id.success || mode !== 'groups' && mode !== 'effective') {
-    return res.status(400).json({ message: 'Invalid input' })
-  }
-  const allowed = mode === 'groups'
-    ? new Set(['organization', 'mode'])
-    : new Set(['organization', 'mode', 'membership_id'])
-  if (Object.keys(req.query).some((k) => !allowed.has(k)) || Object.keys(req.query).length === 0) {
-    return res.status(400).json({ message: 'Invalid input' })
-  }
-  try {
-    const service = access(req)
-    const token = sessionToken(req)
-    if (mode === 'groups') {
-      const result = await service.personalListPermissionGroups(token, id.data)
-      return res.json(result)
+const org = z.string().regex(/^daorg_[A-Za-z0-9_-]+$/)
+const id = z.string().min(1).max(255)
+const name = z.string().trim().min(1).max(120)
+const actionEnum = z.enum(Object.keys(PERMISSION_CATALOG) as [OrganizationAction, ...OrganizationAction[]])
+const actions = z.array(actionEnum).max(64)
+const version = z.number().int().min(1).max(2147483646)
+
+const createGroup = z.object({
+  action: z.literal("create_group"),
+  organization_id: org,
+  name,
+  actions,
+}).strict()
+
+const updateGroup = z.object({
+  action: z.literal("update_group"),
+  organization_id: org,
+  group_id: id,
+  name: name.optional(),
+  actions: actions.optional(),
+  expected_version: version,
+}).strict()
+
+const deleteGroup = z.object({
+  action: z.literal("delete_group"),
+  organization_id: org,
+  group_id: id,
+  expected_version: version,
+}).strict()
+
+const changeMember = z.object({
+  action: z.literal("change_group_member"),
+  organization_id: org,
+  group_id: id,
+  membership_id: id,
+  change: z.enum(["add", "remove"]),
+}).strict()
+
+const setPersonal = z.object({
+  action: z.literal("set_personal_permission"),
+  organization_id: org,
+  membership_id: id,
+  permission_action: actionEnum,
+  mode: z.enum(["allow", "deny", "inherit"]),
+}).strict()
+
+const input = z.union([createGroup, updateGroup, deleteGroup, changeMember, setPersonal])
+
+function statusForError(error: unknown): { status: number; message: string } {
+  if (error instanceof IdentityAccessDenied) return { status: 403, message: "Access denied" }
+  if (error instanceof MedusaError) {
+    if (error.type === MedusaError.Types.FORBIDDEN || error.type === MedusaError.Types.UNAUTHORIZED) {
+      return { status: 403, message: "Access denied" }
     }
-    const mid = membershipId.safeParse(req.query.membership_id)
-    if (!mid.success) return res.status(400).json({ message: 'Invalid input' })
-    const result = await service.personalEffectivePermissions(token, id.data, mid.data)
-    return res.json(result)
+    if (error.type === MedusaError.Types.NOT_FOUND) return { status: 404, message: "Not found" }
+    if (error.type === MedusaError.Types.INVALID_DATA) return { status: 400, message: "Invalid input" }
+  }
+  return { status: 503, message: "Unavailable" }
+}
+
+export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled()) return res.status(503).json({ message: "Unavailable" })
+  const parsed = org.safeParse(req.query.organization)
+  if (!parsed.success || Object.keys(req.query).length !== 1) return res.status(400).json({ message: "Invalid input" })
+  try {
+    const groups = await access(req).personalListPermissionGroups(sessionToken(req), parsed.data)
+    if (!groups) return res.status(403).json({ message: "Access denied" })
+    return res.json({ groups })
   } catch (error) {
     const { status, message } = statusForError(error)
     return res.status(status).json({ message })
@@ -82,46 +87,60 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
 }
 
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
-  res.setHeader('Cache-Control', 'no-store')
-  if (!enabled() || !await csrf(req)) return res.status(403).json({ message: 'Access denied' })
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled() || !(await csrf(req))) return res.status(403).json({ message: "Access denied" })
   const parsed = input.safeParse(req.body)
-  if (!parsed.success) return res.status(400).json({ message: 'Invalid input' })
+  if (!parsed.success) return res.status(400).json({ message: "Invalid input" })
   const service = access(req)
   const token = sessionToken(req)
-  const data: any = parsed.data
   try {
-    let result: unknown
-    switch (data.action) {
-      case 'create_group':
-        result = await service.personalCreatePermissionGroup(token, data.organization_id, data.name)
-        break
-      case 'rename_group':
-        result = await service.personalRenamePermissionGroup(token, data.organization_id, data.group_id, data.name)
-        break
-      case 'delete_group':
-        result = await service.personalDeletePermissionGroup(token, data.organization_id, data.group_id)
-        break
-      case 'assign_action':
-        result = await service.personalAssignGroupAction(token, data.organization_id, data.group_id, data.permission)
-        break
-      case 'unassign_action':
-        result = await service.personalUnassignGroupAction(token, data.organization_id, data.group_id, data.permission)
-        break
-      case 'add_member':
-        result = await service.personalAddGroupMember(token, data.organization_id, data.group_id, data.membership_id)
-        break
-      case 'remove_member':
-        result = await service.personalRemoveGroupMember(token, data.organization_id, data.group_id, data.membership_id)
-        break
-      case 'set_override':
-        result = await service.personalSetPersonalOverride(
-          token, data.organization_id, data.membership_id, data.permission,
-          data.decision === 'inherit' ? null : data.decision,
-        )
-        break
-      default:
-        return res.status(400).json({ message: 'Invalid input' })
+    const data = parsed.data
+    if (data.action === "create_group") {
+      const group = await service.personalCreatePermissionGroup(token, {
+        organization_id: data.organization_id,
+        name: data.name,
+        actions: data.actions as OrganizationAction[],
+      })
+      if (!group) return res.status(403).json({ message: "Access denied" })
+      return res.status(201).json({ group })
     }
+    if (data.action === "update_group") {
+      const group = await service.personalUpdatePermissionGroup(token, {
+        organization_id: data.organization_id,
+        group_id: data.group_id,
+        name: data.name,
+        actions: data.actions as OrganizationAction[] | undefined,
+        expected_version: data.expected_version,
+      })
+      if (!group) return res.status(403).json({ message: "Access denied" })
+      return res.json({ group })
+    }
+    if (data.action === "delete_group") {
+      const result = await service.personalDeletePermissionGroup(token, {
+        organization_id: data.organization_id,
+        group_id: data.group_id,
+        expected_version: data.expected_version,
+      })
+      if (!result) return res.status(403).json({ message: "Access denied" })
+      return res.json({ deleted: true, group_id: data.group_id })
+    }
+    if (data.action === "change_group_member") {
+      const result = await service.personalChangePermissionGroupMembership(token, {
+        action: data.change,
+        organization_id: data.organization_id,
+        group_id: data.group_id,
+        membership_id: data.membership_id,
+      })
+      if (!result) return res.status(403).json({ message: "Access denied" })
+      return res.json({ result })
+    }
+    const result = await service.personalSetPersonalPermission(token, {
+      organization_id: data.organization_id,
+      membership_id: data.membership_id,
+      action: data.permission_action as OrganizationAction,
+      mode: data.mode,
+    })
+    if (!result) return res.status(403).json({ message: "Access denied" })
     return res.json({ result })
   } catch (error) {
     const { status, message } = statusForError(error)

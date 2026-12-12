@@ -95,6 +95,36 @@ export class IdentityCoreOperations {
   }
 
   async personalMemberships(token: string, org: string, context: Context = {}) {
+    // F5 (#780): restore the pre-existing active-only contract of this
+    // wrapper (it previously listed status:"active" only). Revoked rows
+    // remain queryable ONLY through the paged endpoint's explicit
+    // ?status=revoked filter.
+    const page = await this.personalMembershipsPage(token, org, { limit: 100, offset: 0, status: "active" }, context)
+    if (!page) throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+    // Backward-compatible full list for internal callers: follow cursors.
+    const all: any[] = [...page.memberships]
+    let offset = page.memberships.length
+    while (page.has_more && offset < 10000) {
+      const next = await this.personalMembershipsPage(token, org, { limit: 100, offset, status: "active" }, context)
+      if (!next || !next.memberships.length) break
+      all.push(...next.memberships)
+      offset += next.memberships.length
+      if (!next.has_more) break
+    }
+    return all
+  }
+
+  /** KM-06 (#780): Owner-visible member directory. Projects canonical
+   * Person name/phone + accepted-invitation email (never the current
+   * login email — that requires a proven native binding) so an Owner can
+   * distinguish same-name employees, while every mutation still uses the
+   * immutable membership_id. Paginated/searchable; no export route. */
+  async personalMembershipsPage(
+    token: string,
+    org: string,
+    opts: { limit: number; offset: number; q?: string; status?: "active" | "revoked"; role?: "owner" | "admin" | "member" },
+    context: Context = {}
+  ) {
     const db = securitySql(context.transactionManager)
     const decision = await new IdentitySessions(db).organizations(token, org)
     if (
@@ -108,25 +138,90 @@ export class IdentityCoreOperations {
         false
       )
     ) {
-      throw new MedusaError(MedusaError.Types.FORBIDDEN, "Access denied")
+      return null
     }
-    const allMemberships: any[] = []
-    const pageSize = 100
-    for (let skip = 0; ; skip += pageSize) {
-      const batch = await this.svc.listMemberships(
-        { organization_id: org, status: "active" },
-        {
-          take: pageSize,
-          skip,
-          order: { id: "ASC" },
-          select: ["id", "person_id", "role", "status", "protected_owner"],
-        },
-        context
-      )
-      if (Array.isArray(batch)) allMemberships.push(...batch)
-      if (!Array.isArray(batch) || batch.length < pageSize) break
+    const limit = Math.max(1, Math.min(100, Math.trunc(opts.limit || 50)))
+    const offset = Math.max(0, Math.trunc(opts.offset || 0))
+    const q = typeof opts.q === "string" ? opts.q.trim() : ""
+    // F5 (#780): soft-deleted persons/memberships never leak PII into the
+    // directory; disabled persons are excluded together with their phone.
+    const where: string[] = [
+      `m.organization_id = ?`,
+      `m.deleted_at is null`,
+      `p.deleted_at is null`,
+      `p.disabled_at is null`,
+    ]
+    const params: unknown[] = [org]
+    if (opts.status) { where.push(`m.status = ?`); params.push(opts.status) }
+    if (opts.role) { where.push(`m.role = ?`); params.push(opts.role) }
+    if (q) {
+      where.push(`(p.display_name ilike ? or p.mobile_phone ilike ? or inv.recipient_email ilike ? or c.business_email ilike ? or c.display_name ilike ?)`)
+      const like = `%${q}%`
+      params.push(like, like, like, like, like)
     }
-    return allMemberships
+    const whereSql = where.join(" and ")
+    const countRows = await db.execute(
+      `select count(*)::int as total
+       from da_organization_membership m
+       join da_person p on p.id = m.person_id
+       left join lateral (
+         select recipient_email from da_organization_invitation i
+         where i.accepted_by_person_id = m.person_id and i.organization_id = m.organization_id
+           and i.status = 'accepted' and i.deleted_at is null
+         order by i.accepted_at desc nulls last, i.id desc limit 1
+       ) inv on true
+       left join da_org_contact c on c.person_id = m.person_id and c.organization_id = m.organization_id and c.deleted_at is null
+       where ${whereSql}`,
+      params,
+    )
+    const total = Number(countRows?.[0]?.total ?? 0)
+    const rows = await db.execute(
+      `select m.id, m.person_id, m.role, m.status, m.protected_owner,
+              p.display_name, p.mobile_phone,
+              inv.recipient_email as invitation_email,
+              c.display_name as contact_display_name, c.business_email as contact_business_email,
+              c.business_phone as contact_business_phone, c.status as contact_status
+       from da_organization_membership m
+       join da_person p on p.id = m.person_id
+       left join lateral (
+         select recipient_email from da_organization_invitation i
+         where i.accepted_by_person_id = m.person_id and i.organization_id = m.organization_id
+           and i.status = 'accepted' and i.deleted_at is null
+         order by i.accepted_at desc nulls last, i.id desc limit 1
+       ) inv on true
+       left join da_org_contact c on c.person_id = m.person_id and c.organization_id = m.organization_id and c.deleted_at is null
+       where ${whereSql}
+       order by coalesce(p.display_name, ''), m.id
+       limit ? offset ?`,
+      [...params, limit, offset],
+    )
+    const memberships = rows.map((r: any) => ({
+      id: r.id,
+      person_id: r.person_id,
+      role: r.role,
+      status: r.status,
+      protected_owner: r.protected_owner === true,
+      // KM-05/KM-06 namespacing (approved #253): canonical Person name is
+      // authoritative; OrgContact fields are the company-private card.
+      // invitation_email is the ACCEPTED invitation address — explicitly
+      // NOT the current login email; current_verified_email stays null
+      // until a proven native binding projection exists (never email-match).
+      display_name: typeof r.display_name === "string" ? r.display_name : null,
+      mobile_phone: typeof r.mobile_phone === "string" ? r.mobile_phone : null,
+      invitation_email: typeof r.invitation_email === "string" ? r.invitation_email : null,
+      current_verified_email: null as string | null,
+      contact_display_name: typeof r.contact_display_name === "string" ? r.contact_display_name : null,
+      contact_business_email: typeof r.contact_business_email === "string" ? r.contact_business_email : null,
+      contact_business_phone: typeof r.contact_business_phone === "string" ? r.contact_business_phone : null,
+      contact_status: typeof r.contact_status === "string" ? r.contact_status : null,
+    }))
+    return {
+      memberships,
+      total,
+      limit,
+      offset,
+      has_more: offset + memberships.length < total,
+    }
   }
 
   /**
@@ -652,11 +747,11 @@ export class IdentityCoreOperations {
   }
 
   async personalSaveMobile(token: string, mobile: string, expectedVersion: number, context: Context = {}) {
+    // KM-12 (#780) single phone contract with registration:
+    // optional "+", 6-20 digits, total <= 21 chars.
     if (
       typeof mobile !== "string" ||
-      mobile.length < 6 ||
-      mobile.length > 20 ||
-      !/^[+]?[0-9]+$/.test(mobile) ||
+      !/^\+?[0-9]{6,20}$/.test(mobile) ||
       !Number.isSafeInteger(expectedVersion) ||
       expectedVersion < 0 ||
       expectedVersion > 2147483646

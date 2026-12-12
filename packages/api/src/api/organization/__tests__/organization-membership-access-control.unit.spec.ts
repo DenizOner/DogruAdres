@@ -25,10 +25,17 @@ describe("organization memberships route — HTTP contract (moved from /personal
     ;(sessionToken as jest.Mock).mockReturnValue(token)
 
     mockService = {
-      personalMemberships: jest.fn().mockResolvedValue([
-        { id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true },
-        { id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false },
-      ]),
+      // #780 KM-06: default GET delegates to the paged directory service.
+      personalMembershipsPage: jest.fn().mockResolvedValue({
+        memberships: [
+          { id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true },
+          { id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false },
+        ],
+        total: 2, limit: 50, offset: 0,
+      }),
+      personalMemberships: jest.fn(),
+      personalEmployeeList: jest.fn(),
+      personalSetMembershipAlias: jest.fn(),
       personalRevokeMembership: jest.fn().mockResolvedValue({ id: memberId, status: "revoked" }),
       personalChangeMembershipRole: jest.fn().mockResolvedValue({ id: memberId, role: "member", status: "active" }),
       personalManageProtectedOwner: jest.fn().mockResolvedValue({ id: memberId, role: "owner", status: "active", protected_owner: true }),
@@ -53,25 +60,27 @@ describe("organization memberships route — HTTP contract (moved from /personal
       req.query = { organization: orgId }
       await GET(req, res)
       expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
-      expect(mockService.personalMemberships).toHaveBeenCalledWith(token, orgId)
-      expect(res.json).toHaveBeenCalledWith({
-        memberships: [
-          { id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true },
-          { id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false },
-        ],
-      })
+      expect(mockService.personalMembershipsPage).toHaveBeenCalledWith(token, orgId, expect.objectContaining({ limit: 50, offset: 0, status: "active" }))
+      const body = (res.json as jest.Mock).mock.calls[0][0]
+      expect(body.memberships).toHaveLength(2)
+      expect(body.memberships[0]).toMatchObject({ id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true })
+      expect(body.memberships[1]).toMatchObject({ id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false })
     })
 
     it("strips implicit ORM relations and private fields from serialized output", async () => {
       req.query = { organization: orgId }
-      mockService.personalMemberships.mockResolvedValueOnce([{
-        id: memberId, person_id: "p", role: "member", status: "active", protected_owner: false,
-        person: { id: "p", email: "private@example.invalid" }, secret: "must-not-serialize",
-      }])
-      await GET(req, res)
-      expect(res.json).toHaveBeenCalledWith({
-        memberships: [{ id: memberId, person_id: "p", role: "member", status: "active", protected_owner: false }],
+      mockService.personalMembershipsPage.mockResolvedValueOnce({
+        memberships: [{
+          id: memberId, person_id: "p", role: "member", status: "active", protected_owner: false,
+          person: { id: "p", email: "private@example.invalid" }, secret: "must-not-serialize",
+        }], total: 1, limit: 50, offset: 0,
       })
+      await GET(req, res)
+      const body = (res.json as jest.Mock).mock.calls[0][0]
+      expect(body.memberships).toHaveLength(1)
+      expect(body.memberships[0]).toMatchObject({ id: memberId, person_id: "p", role: "member", status: "active", protected_owner: false })
+      expect(body.memberships[0].person).toBeUndefined()
+      expect(body.memberships[0].secret).toBeUndefined()
     })
 
     it("returns 400 for malformed organization ID prefix", async () => {

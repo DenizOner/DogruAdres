@@ -72,82 +72,108 @@ export const AUTHENTICATE = false
 export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader('Cache-Control', 'no-store')
   if (!enabled()) return res.status(503).json({ message: 'Unavailable' })
-  const id = org.safeParse(req.query.organization)
-  if (!id.success) return res.status(400).json({ message: 'Invalid input' })
-  // New Slice 1 enrichment is opt-in via list-mode params; the legacy
-  // single-param contract (exact keys, exact response shape) is unchanged
-  // for existing consumers.
-  const richKeys = Object.keys(req.query).filter((k) => k !== 'organization')
-  const RICH = new Set(['mode', 'search', 'cursor', 'limit', 'include_revoked', 'emails'])
-  if (richKeys.length > 0 && (richKeys.some((k) => !RICH.has(k)) || req.query.mode !== 'employees')) {
-    return res.status(400).json({ message: 'Invalid input' })
-  }
-  if (richKeys.length === 0) {
-    if (Object.keys(req.query).length !== 1) return res.status(400).json({ message: 'Invalid input' })
+  // #778 Slice 1 employees mode (opt-in): keyset directory with company
+  // alias + optional current registered email. The KM-06 paged directory
+  // below remains the default contract and is unchanged.
+  if (req.query.mode !== undefined) {
+    if (req.query.mode !== 'employees') return res.status(400).json({ message: 'Invalid input' })
+    const empParsed = z.object({
+      organization: org,
+      mode: z.literal('employees'),
+      search: z.string().trim().min(1).max(120).optional(),
+      cursor: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).optional(),
+      limit: z.coerce.number().int().min(1).max(100).optional(),
+      include_revoked: z.enum(['true', 'false']).optional(),
+      emails: z.enum(['current', 'none']).optional(),
+    }).strict().safeParse(req.query)
+    if (!empParsed.success) return res.status(400).json({ message: 'Invalid input' })
     try {
-      const memberships = await access(req).personalMemberships(sessionToken(req), id.data)
-      // ORM serialization may include implicit relations despite a select list.
-      return res.json({ memberships: memberships.map(({ id, person_id, role, status, protected_owner }) =>
-        ({ id, person_id, role, status, protected_owner })) })
+      const result = await access(req).personalEmployeeList(sessionToken(req), empParsed.data.organization, {
+        search: empParsed.data.search ?? null,
+        cursor: empParsed.data.cursor ?? null,
+        limit: empParsed.data.limit ?? 30,
+        includeRevoked: empParsed.data.include_revoked === 'true',
+      })
+      let employees = result.employees as any[]
+      if (empParsed.data.emails === 'current') {
+        // Resolve each returned Person's current registered email from the
+        // Foundation-owned actor mapping (user > member > customer), using
+        // only service-returned actor fields. Unresolvable stays null and
+        // is never labelled verified.
+        const byType = new Map<string, string[]>()
+        for (const e of employees) {
+          if (e.actor_type && e.actor_id && ['user', 'member', 'customer'].includes(e.actor_type)) {
+            const list = byType.get(e.actor_type) ?? []
+            list.push(e.actor_id)
+            byType.set(e.actor_type, list)
+          }
+        }
+        const resolved = new Map<string, string | null>()
+        if (byType.size > 0) {
+          try {
+            const query = req.scope.resolve(ContainerRegistrationKeys.QUERY) as any
+            for (const [entity, ids] of byType) {
+              const { data } = await query.graph({ entity, fields: ['id', 'email'], filters: { id: ids } })
+              for (const row of data ?? []) {
+                if (row && typeof row.id === 'string') {
+                  resolved.set(`${entity}:${row.id}`, typeof row.email === 'string' && row.email.includes('@') ? row.email : null)
+                }
+              }
+            }
+          } catch { /* fail soft: emails stay null */ }
+        }
+        employees = employees.map((e) => ({
+          ...e,
+          current_email: e.actor_type && e.actor_id ? (resolved.get(`${e.actor_type}:${e.actor_id}`) ?? null) : null,
+          current_email_source: e.actor_type && e.actor_id && resolved.get(`${e.actor_type}:${e.actor_id}`) ? 'registered_actor' : null,
+        }))
+      }
+      return res.json({ employees, has_more: result.has_more, next_cursor: result.next_cursor })
     } catch (error) {
       const { status, message } = statusForError(error)
       return res.status(status).json({ message })
     }
   }
-  const search = typeof req.query.search === 'string' && req.query.search.length > 0 && req.query.search.length <= 120 ? req.query.search : null
-  if (req.query.search !== undefined && search === null) return res.status(400).json({ message: 'Invalid input' })
-  const cursor = req.query.cursor === undefined ? null : (typeof req.query.cursor === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(req.query.cursor) ? req.query.cursor : undefined)
-  if (cursor === undefined) return res.status(400).json({ message: 'Invalid input' })
-  const limit = req.query.limit === undefined ? 30 : parseInt(String(req.query.limit), 10)
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) return res.status(400).json({ message: 'Invalid input' })
-  const includeRevoked = req.query.include_revoked === 'true'
-  if (req.query.include_revoked !== undefined && req.query.include_revoked !== 'true' && req.query.include_revoked !== 'false') {
-    return res.status(400).json({ message: 'Invalid input' })
-  }
-  const wantEmails = req.query.emails === 'current'
-  if (req.query.emails !== undefined && req.query.emails !== 'current' && req.query.emails !== 'none') {
-    return res.status(400).json({ message: 'Invalid input' })
-  }
+  const parsed = z.object({
+    organization: org,
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+    offset: z.coerce.number().int().min(0).max(100000).optional(),
+    q: z.string().trim().min(1).max(120).optional(),
+    status: z.enum(['active', 'revoked']).optional(),
+    role: z.enum(['owner', 'admin', 'member']).optional(),
+  }).strict().safeParse(req.query)
+  if (!parsed.success) return res.status(400).json({ message: 'Invalid input' })
   try {
-    const result = await access(req).personalEmployeeList(sessionToken(req), id.data, {
-      search, cursor, limit, includeRevoked,
+    const result = await access(req).personalMembershipsPage(sessionToken(req), parsed.data.organization, {
+      limit: parsed.data.limit ?? 50,
+      offset: parsed.data.offset ?? 0,
+      q: parsed.data.q,
+      // F5 (#780): default stays active-only (pre-KM-06 contract);
+      // ?status=revoked is the only way to list revoked rows.
+      status: parsed.data.status ?? "active",
+      role: parsed.data.role,
     })
-    let employees = result.employees
-    if (wantEmails) {
-      // Resolve each returned Person's current registered email from the
-      // Foundation-owned actor mapping (user > member > customer). The
-      // service-returned actor fields are the only selection source; an
-      // unresolvable or unverified email is reported as null, never faked.
-      const resolved = new Map<string, string | null>()
-      const byType = new Map<string, string[]>()
-      for (const e of employees as any[]) {
-        if (e.actor_type && e.actor_id && ['user', 'member', 'customer'].includes(e.actor_type)) {
-          const list = byType.get(e.actor_type) ?? []
-          list.push(e.actor_id)
-          byType.set(e.actor_type, list)
-        }
-      }
-      if (byType.size > 0) {
-        try {
-          const query = req.scope.resolve(ContainerRegistrationKeys.QUERY) as any
-          for (const [entity, ids] of byType) {
-            const { data } = await query.graph({ entity, fields: ['id', 'email'], filters: { id: ids } })
-            for (const row of data ?? []) {
-              if (row && typeof row.id === 'string') {
-                resolved.set(`${entity}:${row.id}`, typeof row.email === 'string' && row.email.includes('@') ? row.email : null)
-              }
-            }
-          }
-        } catch { /* fail soft: emails stay null */ }
-      }
-      employees = (employees as any[]).map((e) => ({
-        ...e,
-        current_email: e.actor_type && e.actor_id ? (resolved.get(`${e.actor_type}:${e.actor_id}`) ?? null) : null,
-        current_email_source: e.actor_type && e.actor_id && resolved.has(`${e.actor_type}:${e.actor_id}`) && resolved.get(`${e.actor_type}:${e.actor_id}`)
-          ? 'registered_actor' : null,
-      }))
-    }
-    return res.json({ employees, has_more: result.has_more, next_cursor: result.next_cursor })
+    if (!result) return res.status(403).json({ message: 'Access denied' })
+    // Defense in depth: project ONLY the approved directory fields,
+    // even if the service shape grows later (never ORM relations).
+    return res.json({
+      ...result,
+      memberships: result.memberships.map((m: any) => ({
+        id: m.id,
+        person_id: m.person_id,
+        role: m.role,
+        status: m.status,
+        protected_owner: m.protected_owner === true,
+        display_name: typeof m.display_name === "string" ? m.display_name : null,
+        mobile_phone: typeof m.mobile_phone === "string" ? m.mobile_phone : null,
+        invitation_email: typeof m.invitation_email === "string" ? m.invitation_email : null,
+        current_verified_email: null,
+        contact_display_name: typeof m.contact_display_name === "string" ? m.contact_display_name : null,
+        contact_business_email: typeof m.contact_business_email === "string" ? m.contact_business_email : null,
+        contact_business_phone: typeof m.contact_business_phone === "string" ? m.contact_business_phone : null,
+        contact_status: typeof m.contact_status === "string" ? m.contact_status : null,
+      })),
+    })
   } catch (error) {
     const { status, message } = statusForError(error)
     return res.status(status).json({ message })

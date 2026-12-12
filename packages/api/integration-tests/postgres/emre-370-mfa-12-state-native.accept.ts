@@ -805,7 +805,9 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         )
         completion = {
           disabledModeDidNotDeleteNativeFactorSilently: factorAfter.rows.length > 0,
-          protectedUntilVerifiedRetirement: true,
+          // KM-14 (#780/#687): MEASURED, never a constant. Protection holds
+          // only while the enabled native factor row still exists.
+          protectedUntilVerifiedRetirement: factorAfter.rows.length > 0,
         }
       } else if (entry.nextStep === "enroll_mfa") {
         // Enrollment session must have no org privilege (measured above as
@@ -832,7 +834,9 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       )
       const personBAfter = await snapshotPersonB()
       const dbState = {
-        actualPg16: true,
+        // KM-14 (#780/#687): measured from a live version() query executed
+        // in THIS run — never a hardcoded constant in accepted evidence.
+        actualPg16: /PostgreSQL 16\./.test(String((await db.query("select version() as v")).rows[0]?.v ?? "")),
         nativeFactorStillBoundToOriginalIdentity: !entry.nativeEnabled || (
           (await db.query(
             "select count(*)::int as n from auth_mfa_factor where auth_identity_id=$1 and status='enabled'",

@@ -45,6 +45,7 @@ function mockReq(opts: {
       return null
     }),
     currentProtectedOwner: jest.fn(async () => true),
+    personalEffectivePermission: jest.fn(async () => false),
   }
 
   const defaultVehicle = opts.vehicleInDb !== undefined ? opts.vehicleInDb : {
@@ -194,10 +195,14 @@ describe("Vehicle HTTP API Routes and Policy Enforcement", () => {
       expect(res.json).toHaveBeenCalledWith({ deleted: true, id: "daveh_1" })
     })
 
-    it("allows active Admin to delete vehicle", async () => {
+    it("DENIES legacy Admin vehicle delete without an effective KM-03 grant (#780 KM-04/KM-07)", async () => {
+      // Approved 06.11 (#253/6669852606 §B): company "Admin" is not a role;
+      // the label alone never grants vehicle.delete. A KM-02/KM-03 group
+      // or personal grant proven by personalEffectivePermission is the
+      // only non-Owner path (covered by the grant-wiring tests).
       const { req, res } = mockReq({ orgId: "daorg_abc", vehicleId: "daveh_1", role: "admin" })
-      await deleteVehicle(req, res)
-      expect(res.json).toHaveBeenCalledWith({ deleted: true, id: "daveh_1" })
+      await expect(deleteVehicle(req, res)).rejects.toThrow(MedusaError)
+      expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
     })
 
     it("STRICTLY DENIES active Member from deleting vehicle (V-03 / DA-AUTO-006)", async () => {
@@ -259,7 +264,7 @@ describe("Vehicle HTTP API Routes and Policy Enforcement", () => {
     })
 
     it("sets no-store on successful DELETE /vehicles/:id", async () => {
-      const { req, res } = mockReq({ orgId: "daorg_abc", vehicleId: "daveh_1", role: "admin" })
+      const { req, res } = mockReq({ orgId: "daorg_abc", vehicleId: "daveh_1", role: "owner" })
       await deleteVehicle(req, res)
       expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
     })

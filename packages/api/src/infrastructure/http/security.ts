@@ -99,14 +99,14 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/personal/links" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/product-drafts" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization" && req.method==="GET") ||
-      (/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && req.method==="GET") ||
+       (/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores|permission-groups)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && req.method==="GET") ||
       (path==="/organization/vehicles" && ["GET","POST","PATCH","DELETE"].includes(req.method)) ||
       (path==="/organization/vehicles/contacts" && ["GET","POST","DELETE"].includes(req.method)) ||
       (path==="/organization/vehicles/orders" && ["GET","POST","DELETE"].includes(req.method)) ||
       (path==="/organization/quotes" && ["GET","POST","PATCH","DELETE"].includes(req.method)) ||
       (path==="/organization/quotes/export" && req.method==="GET") ||
-      (path==="/organization/memberships" && ["GET","POST"].includes(req.method)) ||
-      (path==="/organization/permission-groups" && ["GET","POST"].includes(req.method)) ||
+       (path==="/organization/memberships" && ["GET","POST"].includes(req.method)) ||
+       (path==="/organization/permission-groups" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/invitations" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/launcher" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/audit-timeline" && req.method==="GET") ||

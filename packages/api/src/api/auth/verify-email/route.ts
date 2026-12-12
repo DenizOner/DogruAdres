@@ -14,7 +14,39 @@ const tokenBodySchema = z.object({
   token: z.string().min(1).max(512),
 }).strict()
 
-const DEFAULT_TTL_MS = 15 * 60 * 1000 // 15 minutes default TTL in Medusa TokenVerificationProvider
+/** KM-13 (#780, Denetci F1): expiry is measured from the provider record
+ * itself using the INSTALLED Medusa 2.22.3 contract (verified in
+ * `TokenVerificationProvider`, @medusajs/auth providers/verification/
+ * token.js): the provider persists ONLY `provider_metadata.token_hash`
+ * plus `requested_at`, and computes expiry as requested_at + ttl where
+ * ttl defaults to 900s (15 min) but is configurable via the module option
+ * `ttl_seconds`. There is no absolute expiry column to read, so the GET
+ * probe mirrors the provider's own confirm() arithmetic with the same
+ * 900s default — while POST confirmAuthVerification remains the single
+ * authoritative semantic result (replay/expiry/provider drift all fail
+ * closed there). If a future provider version persists an absolute
+ * expiry, prefer it; the fallback below stays the provider default. */
+const PROVIDER_DEFAULT_TTL_MS = 15 * 60 * 1000
+
+function providerExpiryMs(row: any): number | null {
+  const meta = row?.provider_metadata ?? {}
+  const candidates = [meta.expires_at, meta.expiry, meta.expiresAt, row?.expires_at]
+  for (const c of candidates) {
+    if (typeof c === "string" && c) {
+      const t = new Date(c).getTime()
+      if (Number.isFinite(t)) return t
+    }
+    if (typeof c === "number" && Number.isFinite(c)) return c
+  }
+  const ttl = meta.ttl_ms ?? meta.ttlMs ?? row?.ttl_ms
+  if (row?.requested_at) {
+    const base = new Date(row.requested_at).getTime()
+    if (!Number.isFinite(base)) return null
+    const effective = typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0 ? ttl : PROVIDER_DEFAULT_TTL_MS
+    return base + effective
+  }
+  return null
+}
 
 /**
  * GET /auth/verify-email?token=<token>
@@ -57,7 +89,7 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     }
 
     const rows = await pgConnection("auth_verification")
-      .select("id", "verified_at", "requested_at")
+      .select("id", "verified_at", "requested_at", "provider_metadata")
       .whereRaw("provider_metadata->>'token_hash' = ?", [tokenHash])
       .whereNull("deleted_at")
       .limit(1)
@@ -71,31 +103,30 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     }
 
     const verification = rows[0]
-    const requestedAtMs = new Date(verification.requested_at).getTime()
-    const expiresAt = new Date(requestedAtMs + DEFAULT_TTL_MS)
 
+    // KM-13 (#780): never report success-shaped `ok:true` for consumed or
+    // expired links — naive clients must not render a false success. The
+    // only success shape is ok:true + status "confirmed" from POST.
     if (verification.verified_at) {
       return res.status(200).json({
-        ok: true,
+        ok: false,
         status: "consumed",
-
         message: "Verification link has already been used",
       })
     }
 
-    if (Date.now() > expiresAt.getTime()) {
-      return res.status(200).json({
-        ok: true,
+    const expiresAtMs = providerExpiryMs(verification)
+    if (expiresAtMs !== null && Date.now() > expiresAtMs) {
+      return res.status(410).json({
+        ok: false,
         status: "expired",
-
         message: "Verification link has expired",
       })
     }
 
     return res.status(200).json({
       ok: true,
-      status: "pending",
-
+      status: expiresAtMs === null ? "pending_unconfirmed_expiry" : "pending",
     })
   } catch (err) {
     // G-01 (OWASP #376): 503 for unhandled internal errors — not a client fault

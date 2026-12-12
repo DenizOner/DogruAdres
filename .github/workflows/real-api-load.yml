@@ -1,0 +1,171 @@
+name: Real API Load (k6)
+
+# Real-API load acceptance (#752): starts the real Medusa server via the
+# shared real-app runtime (build/migrate/seed/login), then runs k6 business
+# scenarios over real HTTP with persisted-state checks. The legacy synthetic
+# k6-smoke job in mutation-and-load-testing.yml is unchanged. Thresholds are
+# derived from measured baseline run 48865651271 @04deaeba (3 VU x 20s,
+# 94 iterations, 659 requests, 1034/1034 checks): http_req_duration
+# med=18.73ms p(95)=41.18ms max=100.25ms -> threshold p(95)<250ms (~6x
+# measured p95, >2x measured max, for CI variance); http_req_failed
+# measured 0 -> rate<0.05. They are not production capacity claims.
+
+on:
+  pull_request:
+    paths:
+      - "packages/api/src/**"
+      - "packages/api/medusa-config.ts"
+      - "quality/performance/**"
+      - ".github/actions/real-app-runtime/**"
+      - ".github/workflows/real-api-load.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-api-load-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  real-api-load:
+    name: Real API load scenarios (k6, measured thresholds)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: da_realapp
+          POSTGRES_PASSWORD: ci-disposable-only-not-a-real-secret
+          POSTGRES_DB: da_realapp_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U da_realapp -d da_realapp_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://da_realapp:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/da_realapp_ci
+      NODE_ENV: test
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start real Medusa runtime (build, migrate, seed, serve)
+        id: runtime
+        uses: ./.github/actions/real-app-runtime
+        with:
+          port: "9000"
+          seed: "true"
+
+      - name: Install pinned k6 OSS with SHA256 verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL "https://github.com/grafana/k6/releases/download/v2.4.0/k6-v2.4.0-linux-amd64.tar.gz" -o "$RUNNER_TEMP/k6.tar.gz"
+          echo "5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87  $RUNNER_TEMP/k6.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/k6.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/bin" "k6-v2.4.0-linux-amd64/k6"
+          chmod +x "$RUNNER_TEMP/bin/k6"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Run real-API k6 scenarios (measured thresholds)
+        shell: bash
+        env:
+          BASE_URL: ${{ steps.runtime.outputs.base-url }}
+        run: |
+          set -euo pipefail
+          K6_NEGATIVE=0 \
+          K6_SEGMENT=main \
+          REALAPP_BASE_URL="${BASE_URL}" \
+          REALAPP_COOKIE_FILE="$RUNNER_TEMP/realapp-session-cookie.txt" \
+          REALAPP_CSRF_FILE="$RUNNER_TEMP/realapp-csrf.txt" \
+            k6 run --summary-export="$RUNNER_TEMP/k6-real-summary.json" quality/performance/real-api.js 2>&1 | tee "$RUNNER_TEMP/k6-main.log"
+          test -s "$RUNNER_TEMP/k6-real-summary.json"
+          # Scenario-presence gate (PR #767 Denetci A1): thresholds alone can
+          # stay green while per-iteration exceptions skip business scenarios.
+          if grep -q "GoError" "$RUNNER_TEMP/k6-main.log"; then
+            echo "FAIL: k6 script exceptions present in main run (uncounted scenario skips)"
+            exit 1
+          fi
+          for name in \
+            "identity introspection 200" \
+            "organization list 200" \
+            "organization discovered" \
+            "vehicle create 2xx" \
+            "vehicle id returned" \
+            "vehicle list 200" \
+            "created vehicle listed" \
+            "quote create 2xx" \
+            "inventory create 2xx" \
+            "inventory list 200" \
+            "vehicle orders list 200"; do
+            if ! grep -qF "✓ $name" "$RUNNER_TEMP/k6-main.log"; then
+              echo "FAIL: expected scenario check never passed: $name"
+              exit 1
+            fi
+            if grep -qF "✗ $name" "$RUNNER_TEMP/k6-main.log"; then
+              echo "FAIL: scenario check failed at least once: $name"
+              exit 1
+            fi
+          done
+          echo "PASS: all business scenario checks executed and passed"
+
+      - name: Negative threshold control (must fail on the named threshold)
+        shell: bash
+        env:
+          BASE_URL: ${{ steps.runtime.outputs.base-url }}
+        run: |
+          set +e
+          K6_NEGATIVE=1 \
+          K6_SEGMENT=neg \
+          REALAPP_BASE_URL="${BASE_URL}" \
+          REALAPP_COOKIE_FILE="$RUNNER_TEMP/realapp-session-cookie.txt" \
+          REALAPP_CSRF_FILE="$RUNNER_TEMP/realapp-csrf.txt" \
+            k6 run --summary-export="$RUNNER_TEMP/k6-real-negative-summary.json" quality/performance/real-api.js > "$RUNNER_TEMP/k6-negative.log" 2>&1
+          neg_rc=$?
+          set -e
+          cat "$RUNNER_TEMP/k6-negative.log"
+          if [ "$neg_rc" -eq 0 ]; then
+            echo "FAIL: negative threshold control unexpectedly passed (exit=0)"
+            exit 1
+          fi
+          # PR #767 Denetci A3: a non-zero exit alone proves nothing (script
+          # errors also exit non-zero). Require the specific named threshold
+          # violation and the absence of script exceptions.
+          if ! grep -qF "✗ 'p(95)<1'" "$RUNNER_TEMP/k6-negative.log"; then
+            echo "FAIL: negative control did not fail on the named p(95)<1 threshold (exit=${neg_rc})"
+            exit 1
+          fi
+          if grep -q "GoError" "$RUNNER_TEMP/k6-negative.log"; then
+            echo "FAIL: negative control log contains script exceptions (uncontrolled failure)"
+            exit 1
+          fi
+          echo "PASS: negative control failed on the named p(95)<1 threshold with no script exceptions (exit=${neg_rc})"
+
+      - name: Upload k6 summaries (no secrets; synthetic data only)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: realapi-k6-summaries
+          path: |
+            ${{ runner.temp }}/k6-real-summary.json
+            ${{ runner.temp }}/k6-real-negative-summary.json
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Teardown real Medusa runtime
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [ -f "$RUNNER_TEMP/medusa-server.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/medusa-server.pid")" 2>/dev/null || true
+            sleep 3
+            kill -9 "$(cat "$RUNNER_TEMP/medusa-server.pid")" 2>/dev/null || true
+          fi
+          echo "teardown attempted (runner-local processes only)"

@@ -1,6 +1,5 @@
 import { IdentityAccessDenied, IdentitySessions, isCurrentProtectedOwner, type SecuritySql } from "../../sessions/identity-session"
-import { organizationActionAllowed, effectiveOrganizationActionAllowed } from "../../authorization/role-action-policy"
-import { verifiedGroupActionGrant, verifiedPersonalOverride } from "../../authorization/permission-groups"
+import { organizationActionAllowed } from "../../authorization/role-action-policy"
 
 /** Explicit non-Owner Organization buyer permission with its
  * canonical audit/outbox. Protected Owner follows shared role policy.
@@ -47,20 +46,7 @@ export async function authorizedBuyerOrganizationDecision(
   // A protected Owner must still pass the default role action policy;
   // narrowing it cannot fall through to a personal Member grant.
   const grant=row.role==="owner"?false:row.has_buyer_grant===true
-  // #778 Slice 2: group + three-state override composition for ordinary
-  // members. Legacy has_buyer_grant remains one audited contribution.
-  if(owner||row.role==="owner"){
-    if(!organizationActionAllowed(row.role,"buyer.purchase",owner,grant))return null
-  }else{
-    const [personalDecision,groupGrant]=await Promise.all([
-      verifiedPersonalOverride(db,row.person_id,organizationId,"buyer.purchase"),
-      verifiedGroupActionGrant(db,row.person_id,organizationId,"buyer.purchase"),
-    ])
-    if(!effectiveOrganizationActionAllowed({
-      role:row.role,action:"buyer.purchase",protectedOwner:false,
-      personalDecision,groupAllowed:groupGrant,auditedMemberGrant:grant,
-    }))return null
-  }
+  if(!organizationActionAllowed(row.role,"buyer.purchase",owner,grant))return null
   return {
     person_id:row.person_id,
     organization_id:organizationId,
@@ -85,17 +71,6 @@ export async function authorizedBuyerOrganization(
   // narrowing it cannot fall through to a personal Member grant.
   const grant=role==="owner"?false:
     await verifiedBuyerPurchaseGrant(db,membership.person_id,organizationId)
-  // #778 Slice 2: ordinary members also benefit from audited group grants
-  // and personal overrides; protected Owners never fall through.
-  if(role!=="owner"){
-    const [personalDecision,groupGrant]=await Promise.all([
-      verifiedPersonalOverride(db,membership.person_id,organizationId,"buyer.purchase"),
-      verifiedGroupActionGrant(db,membership.person_id,organizationId,"buyer.purchase"),
-    ])
-    if(!effectiveOrganizationActionAllowed({
-      role,action:"buyer.purchase",protectedOwner:false,
-      personalDecision,groupAllowed:groupGrant,auditedMemberGrant:grant,
-    }))return null
-  }else if(!organizationActionAllowed(role,"buyer.purchase",owner,grant))return null
+  if(!organizationActionAllowed(role,"buyer.purchase",owner,grant))return null
   return {person_id:membership.person_id,organization_id:organizationId}
 }
