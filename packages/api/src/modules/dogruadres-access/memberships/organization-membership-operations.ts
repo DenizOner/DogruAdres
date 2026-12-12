@@ -1,9 +1,9 @@
 import type { Context } from "@medusajs/framework/types"
 import { MedusaError } from "@medusajs/framework/utils"
-import { randomUUID } from "node:crypto"
 import { canManageMembership, isOwnerDemotionAllowed } from "../authorization/security"
 import { IdentitySessions, securitySql, isCurrentProtectedOwner, IdentityAccessDenied, type SecuritySql } from "../sessions/identity-session"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
+import { insertNotificationReceipt } from "../notifications/notification-preferences"
 import { verifiedStoreDraftGrant } from "../commerce/stores/applications/store-application-draft"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "../foundation-types"
 import { OrganizationInvitationOperations } from "../invitations/organization-invitation-operations"
@@ -442,6 +442,9 @@ export class OrganizationMembershipOperations {
     const nextStatus = input.status ?? target.status
     const leavesOrdinaryMember=target.role==="member" &&
       (nextStatus!=="active" || nextRole!=="member")
+    // #778 GAP F1: KM retirement keys on entering revoked (any prior role),
+    // never on role promotion; draft cascade below keeps its own predicate.
+    const entersRevoked=nextStatus==="revoked" && target.status!=="revoked"
     const membershipDb=securitySql(sharedContext.transactionManager)
     if(leavesOrdinaryMember){
       // A draft writer locks this membership FOR SHARE before acquiring its
@@ -479,6 +482,52 @@ export class OrganizationMembershipOperations {
     const auditManager=sharedContext.transactionManager as {flush():Promise<void>}
     await auditManager.flush()
     await securitySql(sharedContext.transactionManager).execute(`insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,clock_timestamp())`,['security_'+membershipAudit.id,membershipAudit.id])
+    // #778 Slice 3: notify the affected member (not the actor) in the same tx.
+    if(target.person_id!==input.actor_person_id){
+      await insertNotificationReceipt(membershipDb, target.person_id, membershipAudit.id)
+    }
+    if(entersRevoked){
+      // #778 Slice 4: KM group memberships and personal permissions also
+      // retire on ordinary-member exit, so a later re-invitation accepting
+      // the SAME membership row starts from a clean permission slate
+      // (old allows must never silently resurrect). Table-guarded like the
+      // draft-grant cascade below; audited in this transaction.
+      const kmInstalled=await membershipDb.execute(`select
+        to_regclass('public.da_organization_permission_group_member') is not null
+        as present`)
+      if(kmInstalled.length!==1||typeof kmInstalled[0].present!=="boolean")
+        throw new IdentityAccessDenied()
+      if(kmInstalled[0].present){
+        const kmRows=await membershipDb.execute(`select
+          (select count(*)::int from da_organization_permission_group_member
+            where membership_id=? and deleted_at is null) as group_count,
+          (select count(*)::int from da_organization_personal_permission
+            where membership_id=? and deleted_at is null) as override_count`,
+          [target.id,target.id])
+        const groupCount=Number((kmRows as any[])[0]?.group_count ?? 0)
+        const overrideCount=Number((kmRows as any[])[0]?.override_count ?? 0)
+        if(groupCount>0||overrideCount>0){
+          const [kmAudit]=await this.persistAuditEventsWithOutbox_([{
+            actor_id:input.actor_id,actor_type:input.actor_type,
+            actor_person_id:input.actor_person_id,role_context:actorMembership.role,
+            organization_id:input.organization_id,
+            action:"organization.membership_permissions_retired",
+            module:DOGRUADRES_AUDIT_MODULE,resource:"membership",
+            target_id:target.id,
+            previous_values:{group_memberships:groupCount,personal_permissions:overrideCount},
+            new_values:{group_memberships:0,personal_permissions:0,source:"membership_exit"},
+            occurred_at:new Date()
+          }],sharedContext)
+          if(!kmAudit?.id)throw new IdentityAccessDenied()
+          await auditManager.flush()
+          await membershipDb.execute(`update da_organization_permission_group_member
+            set deleted_at=clock_timestamp() where membership_id=? and deleted_at is null`,[target.id])
+          await membershipDb.execute(`update da_organization_personal_permission
+            set deleted_at=clock_timestamp() where membership_id=? and deleted_at is null`,[target.id])
+          await insertNotificationReceipt(membershipDb, target.person_id, kmAudit.id)
+        }
+      }
+    }
     if(leavesOrdinaryMember){
       // Revocation/role exit is a terminal authorization event, not a
       // temporary pause: a later invitation accepting the SAME membership ID
@@ -522,9 +571,7 @@ export class OrganizationMembershipOperations {
           set revoked_at=clock_timestamp() where id=? and revoked_at is null
           returning id`,[grantId])
         if(retired.length!==1)throw new IdentityAccessDenied()
-        await membershipDb.execute(`insert into da_notification_receipt
-          (id,person_id,audit_event_id) values (?,?,?)`,
-          ["danot_"+randomUUID(),target.person_id,grantAudit.id])
+        await insertNotificationReceipt(membershipDb, target.person_id, grantAudit.id)
       }
       }
     }

@@ -10,6 +10,10 @@ export const Membership = model
     role: model.enum(["owner", "admin", "member"]),
     status: model.enum(["active", "revoked"]).default("active"),
     protected_owner: model.boolean().default(false),
+    // Company-private nickname for this Person within this Organization only.
+    // Display aid for disambiguating same-name employees; never an identity
+    // or authentication key, and never visible outside this Organization.
+    company_alias: model.text().nullable(),
     revoked_at: model.dateTime().nullable(),
   })
   .indexes([{ on: ["person_id", "organization_id"], unique: true }])

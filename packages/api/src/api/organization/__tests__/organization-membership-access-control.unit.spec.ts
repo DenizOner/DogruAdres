@@ -34,6 +34,9 @@ describe("organization memberships route — HTTP contract (moved from /personal
         ],
         total: 2, limit: 50, offset: 0, has_more: false,
       }),
+      personalMemberships: jest.fn(),
+      personalEmployeeList: jest.fn(),
+      personalSetMembershipAlias: jest.fn(),
       personalRevokeMembership: jest.fn().mockResolvedValue({ id: memberId, status: "revoked" }),
       personalChangeMembershipRole: jest.fn().mockResolvedValue({ id: memberId, role: "member", status: "active" }),
       personalManageProtectedOwner: jest.fn().mockResolvedValue({ id: memberId, role: "owner", status: "active", protected_owner: true }),
@@ -209,6 +212,91 @@ describe("organization memberships route — HTTP contract (moved from /personal
       await POST(req, res)
       expect(res.status).toHaveBeenCalledWith(503)
       expect(res.json).toHaveBeenCalledWith({ message: "Unavailable" })
+    })
+
+    it("sets company alias via explicit action='alias' (#778 Slice 1)", async () => {
+      mockService.personalSetMembershipAlias = jest.fn().mockResolvedValue({ id: memberId, company_alias: "Usta Ali" })
+      req.body = { action: "alias", organization_id: orgId, membership_id: memberId, company_alias: "Usta Ali" }
+      await POST(req, res)
+      expect(mockService.personalSetMembershipAlias).toHaveBeenCalledWith(token, orgId, memberId, "Usta Ali")
+      expect(res.json).toHaveBeenCalledWith({ membership: { id: memberId, company_alias: "Usta Ali" } })
+    })
+
+    it("clears company alias with null", async () => {
+      mockService.personalSetMembershipAlias = jest.fn().mockResolvedValue({ id: memberId, company_alias: null })
+      req.body = { action: "alias", organization_id: orgId, membership_id: memberId, company_alias: null }
+      await POST(req, res)
+      expect(mockService.personalSetMembershipAlias).toHaveBeenCalledWith(token, orgId, memberId, null)
+    })
+
+    it("rejects alias action with injected authority fields", async () => {
+      mockService.personalSetMembershipAlias = jest.fn()
+      req.body = { action: "alias", organization_id: orgId, membership_id: memberId, company_alias: "X", role: "owner" }
+      await POST(req, res)
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(mockService.personalSetMembershipAlias).not.toHaveBeenCalled()
+    })
+  })
+
+  describe("GET employees mode (#778 Slice 1)", () => {
+    const emp = {
+      membership_id: memberId, person_id: "daprs_member", role: "member", status: "active",
+      protected_owner: false, display_name: "Ali Yilmaz", mobile_phone: "+905551112233",
+      company_alias: "Usta Ali", invitation_email: "ali@invite.example", actor_type: "user", actor_id: "usr_1",
+    }
+
+    beforeEach(() => {
+      mockService.personalEmployeeList = jest.fn().mockResolvedValue({ employees: [emp], has_more: false, next_cursor: null })
+      req.scope = { resolve: jest.fn(() => ({ graph: jest.fn().mockResolvedValue({ data: [{ id: "usr_1", email: "ali@current.example" }] }) })) }
+    })
+
+    it("returns enriched employees with pagination envelope", async () => {
+      req.query = { organization: orgId, mode: "employees", limit: "30" }
+      await GET(req, res)
+      expect(mockService.personalEmployeeList).toHaveBeenCalledWith(token, orgId, { search: null, cursor: null, limit: 30, includeRevoked: false })
+      expect(res.json).toHaveBeenCalledWith({ employees: [emp], has_more: false, next_cursor: null })
+    })
+
+    it("passes search/cursor/include_revoked through", async () => {
+      req.query = { organization: orgId, mode: "employees", search: "usta", cursor: memberId, include_revoked: "true", limit: "10" }
+      await GET(req, res)
+      expect(mockService.personalEmployeeList).toHaveBeenCalledWith(token, orgId, { search: "usta", cursor: memberId, limit: 10, includeRevoked: true })
+    })
+
+    it("resolves current emails only on explicit emails=current", async () => {
+      req.query = { organization: orgId, mode: "employees", emails: "current" }
+      await GET(req, res)
+      const body = (res.json as jest.Mock).mock.calls[0][0]
+      expect(body.employees[0].current_email).toBe("ali@current.example")
+      expect(body.employees[0].current_email_source).toBe("registered_actor")
+      expect(body.employees[0].invitation_email).toBe("ali@invite.example")
+    })
+
+    it("keeps current_email null when actor cannot be resolved", async () => {
+      req.scope = { resolve: jest.fn(() => ({ graph: jest.fn().mockResolvedValue({ data: [] }) })) }
+      req.query = { organization: orgId, mode: "employees", emails: "current" }
+      await GET(req, res)
+      const body = (res.json as jest.Mock).mock.calls[0][0]
+      expect(body.employees[0].current_email).toBeNull()
+      expect(body.employees[0].current_email_source).toBeNull()
+    })
+
+    it.each([
+      [{ organization: orgId, mode: "employees", limit: "0" }],
+      [{ organization: orgId, mode: "employees", limit: "101" }],
+      [{ organization: orgId, mode: "employees", limit: "abc" }],
+      [{ organization: orgId, mode: "employees", cursor: "bad cursor!" }],
+      [{ organization: orgId, mode: "employees", search: "x".repeat(121) }],
+      [{ organization: orgId, mode: "employees", include_revoked: "yes" }],
+      [{ organization: orgId, mode: "employees", emails: "verified" }],
+      [{ organization: orgId, mode: "employees", unknown: "1" }],
+      [{ organization: orgId, mode: "other" }],
+      [{ organization: orgId, search: "ali" }],
+    ])("rejects invalid employees query %j with 400", async (query) => {
+      req.query = query
+      await GET(req, res)
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(mockService.personalEmployeeList).not.toHaveBeenCalled()
     })
   })
 })
