@@ -6,7 +6,7 @@
  * No protected writes, credentials or real documents are stored in evidence.
  */
 import assert from "node:assert/strict"
-import {randomBytes,createHash} from "node:crypto"
+import {randomBytes,createHash,randomInt} from "node:crypto"
 import {createServer as tlsServer,request as tlsRequest} from "node:https"
 import {createServer as plainServer} from "node:http"
 import {dirname} from "node:path"
@@ -10598,8 +10598,12 @@ export default async function({container}:any){
         // disposable applications (earlier coverage of those decisions was
         // fetch-level only), and staff-authority negatives run on the same
         // real routes. Fresh application through the real applicant flow.
+        // IIFE scope below keeps the enclosing B22 function within TypeScript
+        // control-flow analysis limits (TS2563); destructured deps shadow the
+        // outer harness variables unchanged.
+        await (async ({signupChrome,reviewChrome,q,onePixelPng,signupPerson,reviewOverflowIds,reviewGrantId,rand})=>{
         const gap01ApproveId="daorgapp_"+randomBytes(16).toString("hex")
-        const gap01TaxId=String(1000000000+(randomBytes(4).readUInt32BE(0)%900000000))
+        const gap01TaxId=String(randomInt(1000000000,1900000000))
         const gap01Create=await signupChrome.callFunction(
           `async function(id,tax){
             const s=await (await fetch('/personal/session')).json();
@@ -10715,6 +10719,7 @@ export default async function({container}:any){
           "(async()=>{const r=await fetch('/platform/organization-applications?action=review_queue');return r.status})()")
         assert.equal(gap01Revoked,403,"Revoked review grant must deny the reviewer queue")
         process.stdout.write("PASS B22 Chrome/HTTP/PG16: staff UI correction and reject buttons persist audited decisions; anonymous, wrong-task, CSRF-less and revoked-grant attempts denied\n")
+        })({signupChrome,reviewChrome,q,onePixelPng,signupPerson,reviewOverflowIds,reviewGrantId,rand})
 
         await reviewChrome.eval("window.dispatchEvent(new Event('pagehide'))")
         assert.equal(await reviewChrome.eval(
