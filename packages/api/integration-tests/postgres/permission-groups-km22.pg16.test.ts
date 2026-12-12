@@ -243,7 +243,7 @@ async function main() {
     await check("group delete keeps other memberships and personal rows; audit/outbox/receipts landed", async () => {
       await inTx(async (ops, ctx) => ops.personalDeletePermissionGroup(ownerToken, { organization_id: ORG, group_id: supportGroupId, expected_version: 2 }, ctx))
       const stillMember = await db.unsafe("select group_id from da_organization_permission_group_member where membership_id=$1 and deleted_at is null", [MEMBER_MEMBERSHIP])
-      assert.equal(stillMember.length, 1, "Sales membership survives Support deletion")
+      assert.equal(stillMember.length, 1, `Sales membership survives Support deletion (got ${JSON.stringify(stillMember)})`)
       assert.equal(stillMember[0].group_id, salesGroupId)
       const personal = await db.unsafe("select mode from da_organization_personal_permission where membership_id=$1 and action='vehicle.delete' and deleted_at is null", [MEMBER_MEMBERSHIP])
       assert.equal(personal.length, 1)
