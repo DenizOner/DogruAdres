@@ -455,6 +455,13 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/storefront
         run: bun test next.config.headers.test.ts next.config.image.test.ts 'src/app/[locale]/(auth)/register/__tests__/password-strength.unit.spec.ts' src/app/api/revalidate/__tests__/revalidate-utils.unit.spec.ts src/components/cells/OrderCancel/__tests__/order-cancel.unit.spec.ts src/components/sections/CartReview/__tests__/stripe-payment-utils.unit.spec.ts src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx src/lib/auth/safe-workspace-return.test.ts src/lib/data/__tests__/cache-tags.unit.spec.ts src/lib/data/__tests__/cart-address-utils.unit.spec.ts src/lib/helpers/__tests__/compare-addresses.unit.spec.ts src/lib/helpers/__tests__/hreflang.unit.spec.ts src/lib/helpers/__tests__/payment-session-utils.unit.spec.ts src/lib/helpers/__tests__/tracking-url.unit.spec.ts src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-all
+      - name: Storefront LoginForm navigation unit test (node)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: apps/storefront
+        run: node --test src/components/molecules/LoginForm/LoginForm.navigation.unit.test.mjs
+      - name: Recovered orphan governance/e2e unit contracts (inventory guard)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node --test quality/governance/review-freshness-audit.test.mjs quality/e2e/foundation-614-5-enroll-exit.unit.test.mjs quality/e2e/foundation-614-6-divergence.unit.test.mjs quality/e2e/foundation-int05-generated-crud.unit.test.mjs quality/e2e/foundation-p14-p15-proof.unit.test.mjs quality/e2e/hakan-367-mfa-admin-contract.test.mjs quality/e2e/ismail-368-person-mfa-ui-negative.unit.test.mjs quality/e2e/returns-empty-line-negative.unit.test.mjs
       - name: Native SMTP HTTPS privacy negative regressions
         id: asvs_smtp_http
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -573,8 +580,11 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: |
-          bun test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-helpers
+          bun test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts integration-tests/helpers/__tests__/b19-wait-regression.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-helpers
           node --test ../../quality/ci/acceptance-gate.test.mjs
+      - name: Coverage inventory guard - no orphan DogruAdres unit suites
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node --test quality/ci/coverage-inventory.test.mjs
       # DogruAdres coverage: Jest reports (api, full src denominator) plus Bun
       # reports (api + admin/vendor/storefront executed files) are normalized
       # to repo-root-relative SF paths and uploaded in one Codecov call.
@@ -615,11 +625,22 @@ jobs:
           done
           add_report "coverage/bun-admin/lcov.info" 's|^SF:.*/apps/admin/|SF:apps/admin/|' 's|^SF:src/|SF:apps/admin/src/|'
           add_report "coverage/bun-vendor/lcov.info" 's|^SF:.*/apps/vendor/|SF:apps/vendor/|' 's|^SF:src/|SF:apps/vendor/src/|'
+          if [ "$count" -eq 0 ]; then
+            echo "ERROR: no DogruAdres coverage reports were produced; refusing a silent green job"
+            exit 1
+          fi
+          for report in $(echo "$files" | tr ',' ' '); do
+            if grep -qE '^SF:(/|src/|integration-tests/|next\.config)' "$report"; then
+              echo "ERROR: unnormalized SF path remains in $report:"
+              grep -E '^SF:(/|src/|integration-tests/|next\.config)' "$report" | head -n 5
+              exit 1
+            fi
+          done
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "DogruAdres coverage candidate reports: $count"
       - name: Upload coverage reports to Codecov
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -627,6 +648,7 @@ jobs:
           flags: dogruadres
           name: dogruadres-full
           fail_ci_if_error: true
+          version: v11.3.2
 
       # Reuse executed suites. The summary identifies evidence candidates, NOT full ASVS compliance.
       # An unsuccessful/skipped step remains visible; this step never overrides a failed job.
