@@ -24,10 +24,11 @@ export const scriptContacts: string = `  let contactsRequest = 0;
         const row=document.createElement('div');
         row.className='da-card da-card-compact';
         const title=document.createElement('strong');
-        title.textContent=c.display_name+' ('+c.contact_type+')';
+        const kindLabel=c.card_kind==='company'?'Şirket':c.card_kind==='person'?'Gerçek kişi':'Bilinmiyor';
+        title.textContent=c.display_name+' ('+kindLabel+' · '+c.contact_type+')'+(c.needs_reconciliation?' [sınıflandırma gerekli]':'');
         const meta=document.createElement('span');
         meta.className='da-muted-note';
-        meta.textContent=[c.business_email,c.business_phone,c.departed_at?'Ayrıldı':''].filter(Boolean).join(' · ');
+        meta.textContent=[c.business_email,c.business_phone,c.departed_at?'Ayrıldı':c.status==='archived'?'Arşivli':''].filter(Boolean).join(' · ');
         const actions=document.createElement('div');
         actions.className='da-action-row';
         if(!c.departed_at&&typeof startQuoteForContact==='function'){
@@ -72,6 +73,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
           departBtn.type='button';departBtn.className='da-btn da-btn-sm';
           departBtn.textContent='Ayrıldı İşaretle';
           departBtn.onclick=async()=>{
+            if(!confirm(c.display_name+' için çalışan ayrılışı işaretlensin mi?'))return;
             try{
               await api('/organization/contacts/'+encodeURIComponent(c.id),{method:'POST',body:JSON.stringify({organization_id:orgId,action:'depart'})});
               if(orgReq===organizationRequest&&currentOrg===orgId){
@@ -82,10 +84,26 @@ export const scriptContacts: string = `  let contactsRequest = 0;
           };
           actions.append(departBtn);
         }
+        const archiveBtn=document.createElement('button');
+        archiveBtn.type='button';archiveBtn.className='da-btn da-btn-sm';
+        archiveBtn.textContent=c.status==='archived'?'Geri Aç':'Arşivle';
+        archiveBtn.onclick=async()=>{
+          const act=c.status==='archived'?'restore':'archive';
+          if(!confirm(c.display_name+' kartı '+(act==='archive'?'arşivlensin':'yeniden etkinleştirilsin')+' mi?'))return;
+          try{
+            await api('/organization/contacts/'+encodeURIComponent(c.id),{method:'POST',body:JSON.stringify({organization_id:orgId,action:act})});
+            if(orgReq===organizationRequest&&currentOrg===orgId){
+              void loadContacts(orgId,orgReq);
+              if(typeof refreshQuoteTargets==='function')void refreshQuoteTargets(orgId,orgReq);
+            }
+          }catch(err){if(orgReq===organizationRequest&&currentOrg===orgId)el('company-contacts-status').textContent=err.message||'Kart durumu güncellenemedi.';}
+        };
+        actions.append(archiveBtn);
         const delBtn=document.createElement('button');
         delBtn.type='button';delBtn.className='da-btn da-btn-danger da-btn-sm';
         delBtn.textContent='Sil';
         delBtn.onclick=async()=>{
+          if(!confirm(c.display_name+' kartı silinsin mi?'))return;
           try{
             await api('/organization/contacts/'+encodeURIComponent(c.id)+'?organization_id='+encodeURIComponent(orgId),{method:'DELETE'});
             if(orgReq===organizationRequest&&currentOrg===orgId){
@@ -109,21 +127,40 @@ export const scriptContacts: string = `  let contactsRequest = 0;
     const orgId=currentOrg,orgReq=organizationRequest;
     if(!orgId)return;
     const fd=new FormData(event.target);
+    const cardKind=String(fd.get('card_kind')||'person');
+    const firstName=String(fd.get('first_name')||'').trim();
+    const lastName=String(fd.get('last_name')||'').trim();
+    const legalName=String(fd.get('legal_name')||'').trim();
+    if(cardKind==='person'&&(!firstName||!lastName)){el('company-contacts-status').textContent='Gerçek kişi kartında ad ve soyad zorunludur.';return;}
+    if(cardKind==='company'&&!legalName){el('company-contacts-status').textContent='Şirket kartında ticari unvan zorunludur.';return;}
     try{
       await api('/organization/contacts',{method:'POST',body:JSON.stringify({
         organization_id:orgId,
-        display_name:String(fd.get('display_name')||''),
+        card_kind:cardKind,
+        first_name:firstName||null,
+        last_name:lastName||null,
+        legal_name:legalName||null,
+        display_name:String(fd.get('display_name')||'')||undefined,
         contact_type:String(fd.get('contact_type')||'other'),
         business_email:String(fd.get('business_email')||'')||null,
-        business_phone:String(fd.get('business_phone')||'')||null
+        business_phone:String(fd.get('business_phone')||'')||null,
+        client_mutation_id:'console-'+Date.now()+'-'+Math.random().toString(36).slice(2,10)
       })});
-      event.target.reset();
       if(orgReq===organizationRequest&&currentOrg===orgId){
+        event.target.reset();
         void loadContacts(orgId,orgReq);
         if(typeof refreshQuoteTargets==='function')void refreshQuoteTargets(orgId,orgReq);
       }
     }catch(err){
       if(orgReq===organizationRequest&&currentOrg===orgId)el('company-contacts-status').textContent=err?.message||'Kayıt eklenemedi.';
     }
+  };
+  const kindSelect=el('company-contact-kind');
+  if(kindSelect)kindSelect.onchange=()=>{
+    const kind=kindSelect.value;
+    const fn=el('company-contact-first-name-label'),ln=el('company-contact-last-name-label'),lg=el('company-contact-legal-name-label');
+    if(fn)fn.hidden=(kind!=='person');
+    if(ln)ln.hidden=(kind!=='person');
+    if(lg)lg.hidden=(kind!=='company');
   };
 `;

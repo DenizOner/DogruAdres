@@ -327,7 +327,17 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
     <p class="da-muted-note">Bu kuruluşa özel müşteri, tedarikçi ve çalışan kartlarıdır; diğer kuruluşlara veya genel kullanıcı profillerine otomatik bağlanmaz.</p>
     <p id="company-contacts-status" role="status" aria-live="polite" class="da-status-text"></p>
     <form id="company-contact-form" class="da-form da-form-inline" style="margin-bottom:.75rem">
-      <label class="da-label">Görünen Ad<input class="da-input" name="display_name" maxlength="160" required></label>
+      <label class="da-label">Kart Türü
+        <select class="da-input" name="card_kind" id="company-contact-kind">
+          <option value="person">Gerçek kişi</option>
+          <option value="company">Şirket / İşletme</option>
+          <option value="unknown">Sınıflandırılmamış</option>
+        </select>
+      </label>
+      <label class="da-label" id="company-contact-first-name-label">Ad<input class="da-input" name="first_name" maxlength="80"></label>
+      <label class="da-label" id="company-contact-last-name-label">Soyad<input class="da-input" name="last_name" maxlength="80"></label>
+      <label class="da-label" id="company-contact-legal-name-label" hidden>Ticari Unvan<input class="da-input" name="legal_name" maxlength="160"></label>
+      <label class="da-label">Görünen Ad<input class="da-input" name="display_name" maxlength="160"></label>
       <label class="da-label">Tür
         <select class="da-input" name="contact_type">
           <option value="customer">Müşteri</option>
