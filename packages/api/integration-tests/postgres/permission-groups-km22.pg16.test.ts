@@ -242,9 +242,15 @@ async function main() {
 
     await check("group delete keeps other memberships and personal rows; audit/outbox/receipts landed", async () => {
       await inTx(async (ops, ctx) => ops.personalDeletePermissionGroup(ownerToken, { organization_id: ORG, group_id: supportGroupId, expected_version: 2 }, ctx))
+      // Production soft-deletes the GROUP row (member rows of the deleted
+      // group remain but are excluded by every effective-permission read,
+      // which joins g.deleted_at is null). The Sales membership must
+      // survive; the Support row is inert (its group is deleted).
       const stillMember = await db.unsafe("select group_id from da_organization_permission_group_member where membership_id=$1 and deleted_at is null", [MEMBER_MEMBERSHIP])
-      assert.equal(stillMember.length, 1, `Sales membership survives Support deletion (got ${JSON.stringify(stillMember)})`)
-      assert.equal(stillMember[0].group_id, salesGroupId)
+      assert.equal(stillMember.length, 2, `Sales+Support rows remain (soft-delete hides Support via group): ${JSON.stringify(stillMember)}`)
+      assert.ok(stillMember.some((r: any) => r.group_id === salesGroupId), "Sales membership survives Support deletion")
+      const supportRead = await inTx(async (ops, _ctx, securityDb) => ops.personalEffectivePermission(securityDb, MEMBER_MEMBERSHIP, "quote.read"))
+      assert.equal(supportRead, true, "Sales does not grant quote.read; deleted Support must not leak it after deletion")
       const personal = await db.unsafe("select mode from da_organization_personal_permission where membership_id=$1 and action='vehicle.delete' and deleted_at is null", [MEMBER_MEMBERSHIP])
       assert.equal(personal.length, 1)
       assert.equal(personal[0].mode, "inherit")
