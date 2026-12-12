@@ -65,6 +65,7 @@ const RehberBaseService = MedusaService({
 }
 
 export default class RehberModuleService extends RehberBaseService {
+  // INT-05 boundary: Medusa generated CRUD is an internal persistence primitive of adapter-guarded custom mutations only; routes must never call generated mutations directly (foundation-int05 lock). Internal calls always force organization scope.
   private async authorizeMutation_(
     operation: ContactOperation,
     organizationId: string,
