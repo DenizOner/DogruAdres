@@ -10593,6 +10593,129 @@ export default async function({container}:any){
         assert.equal(Number((await q('select count(*)::int n from da_organization_application_document where application_id=$1',[documentedReviewId]))[0].n),1)
         process.stdout.write("PASS B22 Chrome/HTTP/PG16: staff starts in_review, applicant sees stage and withdraws; forged and replayed decisions denied, audit preserved\n")
 
+        // GAP-01 (#761): genuine platform reviewer/writer UI journey. The
+        // approve / correction / reject buttons themselves are clicked on
+        // disposable applications (earlier coverage of those decisions was
+        // fetch-level only), and staff-authority negatives run on the same
+        // real routes. Fresh application through the real applicant flow.
+        const gap01ApproveId="daorgapp_"+randomBytes(16).toString("hex")
+        const gap01TaxId=String(1000000000+(randomBytes(4).readUInt32BE(0)%900000000))
+        const gap01Create=await signupChrome.callFunction(
+          `async function(id,tax){
+            const s=await (await fetch('/personal/session')).json();
+            const r=await fetch('/personal/organization-applications',{
+              method:'POST',
+              headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+              body:JSON.stringify({application_id:id,expected_version:0,
+                business_kind:'legal_company',legal_name:'B22 Gap01 Reviewer Fixture',
+                landline_phone:'+90 212 555 00 00',tax_identifier:tax,
+                declared_activities:['service_repair'],primary_activity:'service_repair'})
+            });
+            return {status:r.status,body:await r.json()};
+          }`,gap01ApproveId,gap01TaxId)
+        assert.equal(gap01Create.status,201)
+        assert.equal(gap01Create.body.version,1)
+        const gap01Upload=await signupChrome.callFunction(
+          `async function(id,png){
+            const s=await (await fetch('/personal/session')).json();
+            const r=await fetch('/personal/organization-applications',{
+              method:'POST',
+              headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+              body:JSON.stringify({action:'upload_document',application_id:id,
+                expected_version:1,filename:'gap01-certificate.png',file_base64:png})
+            });
+            return {status:r.status,body:await r.json()};
+          }`,gap01ApproveId,onePixelPng)
+        assert.equal(gap01Upload.status,200)
+        assert.equal(gap01Upload.body.version,2)
+        await signupChrome.click('#organization-draft-refresh')
+        await signupChrome.wait("Array.from(document.querySelectorAll('#organization-draft-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'))")
+        await signupChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-draft-list p')).find(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Taslağı düzenle');if(!button)throw Error('Gap01 draft edit missing');button.click();return true})()")
+        await signupChrome.click('#organization-application-submit')
+        await signupChrome.wait("document.getElementById('organization-draft-status').textContent.includes('Başvuru platform incelemesine başarıyla gönderildi')")
+        assert.deepEqual(await q('select status,version from da_organization_application where id=$1',[gap01ApproveId]),
+          [{status:'submitted',version:3}])
+        const gap01OrgsBefore=Number((await q("select count(*)::int n from da_organization"))[0].n)
+        await reviewChrome.send("Page.bringToFront")
+        await reviewChrome.eval("document.getElementById('organization-review-refresh').onclick()")
+        await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'))")
+        await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Belgeyi Güvenli Önizle');if(!button)throw Error('Missing gap01 safe preview');button.click();return true})()")
+        await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture')&&p.querySelector('img')?.naturalWidth>0)")
+        await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'));const box=row?.querySelector('[role=region]');if(!box)throw Error('Missing gap01 preview scroll');box.scrollTop=box.scrollHeight;return true})()")
+        await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture')&&Array.from(p.querySelectorAll('button')).some(b=>b.textContent==='İşletmeyi Onayla'&&!b.hidden&&!b.disabled))")
+        const gap01ApproveIndex=await reviewChrome.eval(
+          "Array.from(document.querySelectorAll('#organization-review-list p')).findIndex(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'))")
+        assert.ok(gap01ApproveIndex>=0)
+        await reviewChrome.input('#organization-review-list p:nth-child('+(gap01ApproveIndex+1)+') input','GAP01 UI approve note')
+        await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='İşletmeyi Onayla');if(!button)throw Error('Missing gap01 approve');button.click();return true})()")
+        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'))")
+        const gap01Approved=(await q("select status,version,organization_id from da_organization_application where id=$1",[gap01ApproveId]))[0]
+        assert.equal(gap01Approved.status,"approved")
+        assert.ok(gap01Approved.organization_id,"UI approval must provision the organization")
+        assert.equal(Number((await q("select count(*)::int n from da_organization"))[0].n),gap01OrgsBefore+1,
+          "UI approval creates exactly one organization")
+        const gap01Memb=(await q("select person_id,role,protected_owner from da_organization_membership where organization_id=$1",[gap01Approved.organization_id]))[0]
+        assert.equal(gap01Memb.person_id,signupPerson)
+        assert.equal(gap01Memb.role,"owner")
+        assert.equal(gap01Memb.protected_owner,true)
+        assert.equal(Number((await q("select count(*)::int n from da_audit_event where action='organization.application_approved' and target_id=$1",[gap01ApproveId]))[0].n),1,
+          "UI approval audit exactly once")
+        assert.equal(Number((await q("select count(*)::int n from da_security_outbox x join da_audit_event a on a.id=x.audit_event_id where a.target_id=$1 and a.action='organization.application_approved'",[gap01ApproveId]))[0].n),1,
+          "UI approval outbox exactly once")
+        process.stdout.write("PASS B22 Chrome/HTTP/PG16: staff UI approve button provisions organization with audit/outbox and protected Owner\n")
+
+        // Correction via the real staff button, then successful reject via
+        // the real staff button, on disposable submitted fixture rows.
+        const gap01CorrectionId=reviewOverflowIds[2]
+        const gap01CorrectionIndex=await reviewChrome.eval(
+          "Array.from(document.querySelectorAll('#organization-review-list p')).findIndex(p=>p.textContent.startsWith('B22 Pagination Fixture 2 ('))")
+        assert.ok(gap01CorrectionIndex>=0,"Fixture 2 must be in the active reviewer queue")
+        await reviewChrome.input('#organization-review-list p:nth-child('+(gap01CorrectionIndex+1)+') input','GAP01 correction note')
+        await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.startsWith('B22 Pagination Fixture 2 ('));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Düzeltme İste');if(!button)throw Error('Missing staff correction');button.click();return true})()")
+        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 2 ('))")
+        assert.equal((await q("select status from da_organization_application where id=$1",[gap01CorrectionId]))[0].status,"correction_requested")
+        assert.equal(Number((await q("select count(*)::int n from da_audit_event where action='organization.application_correction_requested' and target_id=$1",[gap01CorrectionId]))[0].n),1,
+          "UI correction audit exactly once")
+
+        const gap01RejectId=reviewOverflowIds[3]
+        const gap01OrgsBeforeReject=Number((await q("select count(*)::int n from da_organization"))[0].n)
+        const gap01RejectIndex=await reviewChrome.eval(
+          "Array.from(document.querySelectorAll('#organization-review-list p')).findIndex(p=>p.textContent.startsWith('B22 Pagination Fixture 3 ('))")
+        assert.ok(gap01RejectIndex>=0,"Fixture 3 must be in the active reviewer queue")
+        await reviewChrome.input('#organization-review-list p:nth-child('+(gap01RejectIndex+1)+') input','GAP01 reject note')
+        await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.startsWith('B22 Pagination Fixture 3 ('));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Reddet');if(!button)throw Error('Missing staff reject');button.click();return true})()")
+        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 3 ('))")
+        assert.equal((await q("select status from da_organization_application where id=$1",[gap01RejectId]))[0].status,"rejected")
+        assert.equal(Number((await q("select count(*)::int n from da_audit_event where action='organization.application_rejected' and target_id=$1",[gap01RejectId]))[0].n),1,
+          "UI reject audit exactly once")
+        assert.equal(Number((await q("select count(*)::int n from da_organization"))[0].n),gap01OrgsBeforeReject,
+          "Rejecting an application must not create an organization")
+
+        // Authority negatives on the same real platform routes: anonymous,
+        // CSRF-less decision, wrong-task grant, then revoked review grant.
+        const gap01AnonQueue=await reviewChrome.eval(
+          "(async()=>{const r=await fetch('/platform/organization-applications?action=review_queue',{credentials:'omit'});return r.status})()")
+        assert.equal(gap01AnonQueue,403,"Anonymous reviewer queue access must be denied")
+        const gap01CsrfLess=await reviewChrome.eval(
+          "(async()=>{const r=await fetch('/platform/organization-applications',{method:'POST',"+
+          "headers:{'content-type':'application/json'},"+
+          "body:JSON.stringify({action:'review_decision',application_id:"+JSON.stringify(gap01CorrectionId)+
+          ",expected_version:2,decision:'reject',notes:'csrf yok'})});return r.status})()")
+        assert.equal(gap01CsrfLess,403,"CSRF-less review decision must be denied")
+        const gap01WrongTaskGrantId="da_staff_gap01wrong_"+rand
+        await q(`insert into da_platform_staff_grant(id,person_id,task,resource,granted_by_person_id,reason)
+          values($1,$2,'store.approve','platform',$2,'B22 GAP01 wrong-task negative fixture')`,
+          [gap01WrongTaskGrantId,signupPerson])
+        const gap01WrongTask=await signupChrome.eval(
+          "(async()=>{const r=await fetch('/platform/organization-applications?action=review_queue');return r.status})()")
+        assert.equal(gap01WrongTask,403,"Wrong-task grant must not confer organization.review authority")
+        await q("update da_platform_staff_grant set revoked_at=clock_timestamp() where id=$1",[gap01WrongTaskGrantId])
+        await q("update da_platform_staff_grant set revoked_at=clock_timestamp() where id=$1",[reviewGrantId])
+        const gap01Revoked=await reviewChrome.eval(
+          "(async()=>{const r=await fetch('/platform/organization-applications?action=review_queue');return r.status})()")
+        assert.equal(gap01Revoked,403,"Revoked review grant must deny the reviewer queue")
+        process.stdout.write("PASS B22 Chrome/HTTP/PG16: staff UI correction and reject buttons persist audited decisions; anonymous, wrong-task, CSRF-less and revoked-grant attempts denied\n")
+
         await reviewChrome.eval("window.dispatchEvent(new Event('pagehide'))")
         assert.equal(await reviewChrome.eval(
           "document.getElementById('organization-review-list').textContent"),"",
@@ -10880,7 +11003,7 @@ export default async function({container}:any){
       else process.env.DOGRUADRES_PUBLIC_ORIGIN=originalPublicOrigin
     }
 
-    process.stdout.write("NOT TESTED B22 Chrome: actual platform document reviewer/writer, buyer checkout, independent acceptance and atomic cross-module revocation\n")
+    process.stdout.write("NOT TESTED B22 Chrome: buyer checkout, independent acceptance and atomic cross-module revocation\n")
 
   }catch(error){
     // Preserve the first failed browser/HTTP assertion, rather than replacing
