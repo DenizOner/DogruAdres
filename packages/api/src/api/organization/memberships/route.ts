@@ -78,11 +78,32 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       limit: parsed.data.limit ?? 50,
       offset: parsed.data.offset ?? 0,
       q: parsed.data.q,
-      status: parsed.data.status,
+      // F5 (#780): default stays active-only (pre-KM-06 contract);
+      // ?status=revoked is the only way to list revoked rows.
+      status: parsed.data.status ?? "active",
       role: parsed.data.role,
     })
     if (!result) return res.status(403).json({ message: 'Access denied' })
-    return res.json(result)
+    // Defense in depth: project ONLY the approved directory fields,
+    // even if the service shape grows later (never ORM relations).
+    return res.json({
+      ...result,
+      memberships: result.memberships.map((m: any) => ({
+        id: m.id,
+        person_id: m.person_id,
+        role: m.role,
+        status: m.status,
+        protected_owner: m.protected_owner === true,
+        display_name: typeof m.display_name === "string" ? m.display_name : null,
+        mobile_phone: typeof m.mobile_phone === "string" ? m.mobile_phone : null,
+        invitation_email: typeof m.invitation_email === "string" ? m.invitation_email : null,
+        current_verified_email: null,
+        contact_display_name: typeof m.contact_display_name === "string" ? m.contact_display_name : null,
+        contact_business_email: typeof m.contact_business_email === "string" ? m.contact_business_email : null,
+        contact_business_phone: typeof m.contact_business_phone === "string" ? m.contact_business_phone : null,
+        contact_status: typeof m.contact_status === "string" ? m.contact_status : null,
+      })),
+    })
   } catch (error) {
     const { status, message } = statusForError(error)
     return res.status(status).json({ message })
