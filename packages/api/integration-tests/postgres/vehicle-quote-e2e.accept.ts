@@ -440,6 +440,27 @@ export async function verifyVehicleAndQuoteE2E(
   })()`)
   assert.equal(archClone.status, 409, "Clone with archived target must be rejected: " + String(archClone.body).slice(0, 200))
 
+  // #779 Slice 3 (R3/C2 discriminating executed proof): Rehber-card quote
+  // history data path — recipient_contact_id-filtered list over real
+  // HTTP returns this contact's quotes (incl. main quote) and an unknown
+  // contact id returns an empty, org-scoped result (no cross-tenant leak).
+  const contactHistory = await browser.eval(`(async () => {
+    const org = ${JSON.stringify(organizationId)};
+    const r1 = await fetch('/organization/quotes?organization=' + org + '&recipient_contact_id=' + encodeURIComponent(${JSON.stringify(contactId)}) + '&limit=100');
+    const b1 = await r1.json().catch(() => ({}));
+    const r2 = await fetch('/organization/quotes?organization=' + org + '&recipient_contact_id=dact_unknown_slice3&limit=100');
+    const b2 = await r2.json().catch(() => ({}));
+    return {
+      status: r1.status,
+      ids: Array.isArray(b1.quotes) ? b1.quotes.map((q) => q.id) : [],
+      unknownStatus: r2.status,
+      unknownTotal: b2.total,
+    };
+  })()`)
+  assert.equal(contactHistory.status, 200)
+  assert.ok(contactHistory.ids.includes(quoteId), "Contact-filtered quote history must include the main quote")
+  assert.equal(contactHistory.unknownTotal, 0, "Unknown contact filter must return empty org-scoped history")
+
   // >100 pagination: seed 105 rows, page 2 via real HTTP list
   await q(
     `INSERT INTO da_quote (id, organization_id, vehicle_id, quote_number, title, status, currency, subtotal_kurus, tax_kurus, total_kurus, validity_business_days, valid_until, draft_watermark_enabled, watermark_text, recipient_contact_id, active_version, created_by_person_id, created_at, updated_at)
