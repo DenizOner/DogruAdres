@@ -57,9 +57,11 @@ function assertActions(actions: unknown): OrganizationAction[] {
 
 export class PermissionGroupOperations {
   constructor(
-    private svc: any,
+    // Retained for constructor symmetry with sibling operation classes;
+    // all persistence here goes through raw SQL + the audit helper.
+    _svc: any,
     private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<any[]>,
-  ) {}
+  ) { void _svc }
 
   private async requireProtectedOwner(db: SecuritySql, token: string, org: string, action: OrganizationAction) {
     const sessions = new IdentitySessions(db)
