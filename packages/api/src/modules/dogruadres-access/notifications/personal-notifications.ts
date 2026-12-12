@@ -126,7 +126,10 @@ export class PersonalNotifications {
         -- branch further down keeps the post-exit notice personal.
         -- Store-product audits target the Seller; the affected Person is in
         -- new_values.person_id (receipt owner), so that branch matches there.
-        ((a.action in ('organization.store_product_permission_granted',
+        -- #778 GAP precedence fix: guards bind to the whole (product OR
+        -- buyer/group) group; without the grouping paren AND-over-OR would
+        -- leave store-product notices outside org/active/outbox isolation.
+        (((a.action in ('organization.store_product_permission_granted',
                        'organization.store_product_permission_revoked')
             and (a.new_values->>'person_id'=n.person_id or a.previous_values->>'person_id'=n.person_id))
           or (a.action in ('organization.buyer_permission_granted',
@@ -134,7 +137,7 @@ export class PersonalNotifications {
                       'organization.personal_permission_changed',
                       'organization.permission_group_member_added',
                       'organization.permission_group_member_removed')
-            and a.target_id=n.person_id)
+            and a.target_id=n.person_id))
           and (?<>'' and a.organization_id=?)
           and o.status='active' and o.deleted_at is null
           and exists(select 1 from da_organization_membership m
@@ -434,7 +437,8 @@ export class PersonalNotifications {
               where x.source_audit_event_id=a.id))
           or
           -- #778 Slice 3 mirror of list(): buyer/product + group/override.
-          ((a.action in ('organization.store_product_permission_granted',
+          -- GAP precedence fix mirrored: guards bind to (product OR buyer).
+          (((a.action in ('organization.store_product_permission_granted',
                          'organization.store_product_permission_revoked')
               and (a.new_values->>'person_id'=n.person_id or a.previous_values->>'person_id'=n.person_id))
             or (a.action in ('organization.buyer_permission_granted',
@@ -442,7 +446,7 @@ export class PersonalNotifications {
                         'organization.personal_permission_changed',
                         'organization.permission_group_member_added',
                         'organization.permission_group_member_removed')
-              and a.target_id=n.person_id)
+              and a.target_id=n.person_id))
             and (?<>'' and a.organization_id=?)
             and o.status='active' and o.deleted_at is null
             and exists(select 1 from da_organization_membership m
