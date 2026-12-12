@@ -38,7 +38,7 @@ runInNewContext(compiled.outputText, {
   module,
   exports: module.exports,
   require(id) {
-    if (id === "react" || id === "react/jsx-runtime" || id === "@medusajs/ui") return {}
+    if (id === "react" || id === "react/jsx-runtime" || id === "@medusajs/ui" || id === "react-i18next") return {}
     throw Error("Unexpected source dependency: " + id)
   },
 })
@@ -113,7 +113,8 @@ test("accessible radio controls disclose each option and native-factor limitatio
   assert.match(source, /role="status"/)
   assert.match(source, /role="alert"/)
   assert.match(source, /native faktör/i)
-  assert.match(source, /politika sürümü/i)
+  assert.match(source, /t\("mfa\.policyVersion"\)/)
+  assert.match(source, /t\("mfa\.runtimeEnforcement"\)/)
 })
 
 
@@ -148,4 +149,12 @@ test("a failed or uncertain platform save conceals stale policy and its CSRF pro
   ]) assert.match(mutator, failureCase)
   assert.match(mutator, /setLocked\(true\)/)
   assert.doesNotMatch(mutator, /retry|setTimeout|setInterval/i)
+})
+
+test("pinned render keys resolve to present tr locale values", () => {
+  const tr = JSON.parse(readFileSync(join(root, "apps/admin/src/i18n/tr.json"), "utf8"))
+  for (const key of ["policyVersion", "runtimeEnforcement"]) {
+    assert.equal(typeof tr.mfa?.[key], "string", `tr.mfa.${key} must exist`)
+    assert.ok(tr.mfa[key].trim().length > 0, `tr.mfa.${key} must be non-empty`)
+  }
 })
