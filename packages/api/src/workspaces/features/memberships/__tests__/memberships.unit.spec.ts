@@ -317,7 +317,7 @@ describe("personal memberships route", () => {
 
     const settle = () => new Promise<void>(resolve => setImmediate(resolve))
 
-    const ordinary = { id: "mem_ordinary", person_id: "p_ordinary", role: "member", status: "active", protected_owner: false }
+    const ordinary = { id: "mem_ordinary", person_id: "p_ordinary", role: "member", status: "active", protected_owner: false, display_name: "Olağan Üye" }
     async function selection(h: ReturnType<typeof createUiHarness>, id = orgId, role = "owner") {
       const done = h.select(id)
       h.state.pending.filter(p => p.path === `organizations?id=${id}`).at(-1)!.resolve({ organizations: [{ id, name: "Test Org", role }] })
@@ -371,7 +371,9 @@ describe("personal memberships route", () => {
       expect(h.el("memberships-refresh").disabled).toBe(true)
       read.resolve({ memberships: [ordinary] }); await done
       expect(h.el("memberships-status").textContent).toBe("Üyelik listesi güncellendi.")
-      expect(h.el("memberships").children.some((x: any) => x.textContent.includes("p_ordinary"))).toBe(true)
+      // #778 Slice 5: human-readable label; raw Person ID must not leak into UI text.
+      expect(h.el("memberships").children.some((x: any) => x.textContent.includes("Olağan Üye"))).toBe(true)
+      expect(h.el("memberships").children.some((x: any) => x.textContent.includes("p_ordinary"))).toBe(false)
       expect(h.el("memberships").ariaBusy).toBe("false")
       const empty = await selection(h)
       expect(h.el("memberships").children).toHaveLength(0)
