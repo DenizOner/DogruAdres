@@ -1,5 +1,14 @@
 import assert from "node:assert/strict"
 import type { B06Chrome } from "./b06-ui-browser"
+import { pdfHexToText } from "../../src/modules/dogruadres-quote/document-renderer"
+
+/** #779: PDFs now embed CID hex strings (Type0 Identity-H). Decode every
+ * hex Tj payload through the embedded font cmap before asserting text. */
+function decodePdfHexText(latin1Pdf: string): string {
+  return [...latin1Pdf.matchAll(/<([0-9a-fA-F]{8,})>/g)]
+    .map((m) => pdfHexToText(m[1], 400))
+    .join("\n")
+}
 
 export async function verifyVehicleAndQuoteE2E(
   browser: B06Chrome,
@@ -305,13 +314,15 @@ export async function verifyVehicleAndQuoteE2E(
   })()`)
   assert.equal(exportsOk.pdfStatus, 200)
   assert.equal(exportsOk.pdfMagic, "%PDF-")
-  assert.ok(exportsOk.pdfText.includes("E2E Coklu Kalem v2"), "v2 PDF must render v2 title")
-  assert.ok(exportsOk.pdfText.includes("Veli Yeni Rehber"), "v2 PDF must render v2 recipient")
+  const pdfDecoded = decodePdfHexText(exportsOk.pdfText)
+  assert.ok(pdfDecoded.includes("E2E Coklu Kalem v2"), "v2 PDF must render v2 title")
+  assert.ok(pdfDecoded.includes("Veli Yeni Rehber"), "v2 PDF must render v2 recipient")
   assert.equal(exportsOk.jpgStatus, 200)
   assert.equal(exportsOk.jpgSoi, true)
   assert.equal(exportsOk.v1PdfStatus, 200)
-  assert.ok(exportsOk.v1PdfText.includes("E2E Coklu Kalem Teklifi"), "Historical v1 PDF must preserve v1 title")
-  assert.ok(exportsOk.v1PdfText.includes("Ahmet Filo E2E"), "Historical v1 PDF must preserve v1 recipient")
+  const v1PdfDecoded = decodePdfHexText(exportsOk.v1PdfText)
+  assert.ok(v1PdfDecoded.includes("E2E Coklu Kalem Teklifi"), "Historical v1 PDF must preserve v1 title")
+  assert.ok(v1PdfDecoded.includes("Ahmet Filo E2E"), "Historical v1 PDF must preserve v1 recipient")
   assert.equal(exportsOk.nosniff, "nosniff")
 
   // Quote cloning -> creates draft clone with org defaults & cloned_from_quote_id
