@@ -65,7 +65,7 @@ describe("SMTP provider controlled transport", () => {
     expect(messages[1]).toContain("second@example.invalid")
     expect(attempts).toBe(2)
   })
-  it("delivers the customer reset via the actual loopback SMTP transport and never dispatches staff reset", async () => {
+  it("delivers the customer reset via the actual loopback SMTP transport and canonical user/member recovery (KM-11 #780)", async () => {
     const instance = provider()
     const createNotifications = jest.fn(async (notification: any) => instance.send(notification))
     const logger = { info: jest.fn(), error: jest.fn() }
@@ -88,13 +88,15 @@ describe("SMTP provider controlled transport", () => {
     expect(attempts).toBe(1)
     expect(JSON.stringify(logger.info.mock.calls)).not.toContain(token)
 
+    // KM-11 (#780): user/member primaries are canonical Person recovery
+    // surfaces too — they dispatch exactly once like customer.
     await resetSubscriber({ ...args, event: { ...args.event, data: { ...args.event.data, actor_type: "user" } } })
-    expect(createNotifications).toHaveBeenCalledTimes(1)
-    expect(messages).toHaveLength(1)
+    expect(createNotifications).toHaveBeenCalledTimes(2)
+    expect(messages).toHaveLength(2)
 
     mode = "auth"
     await expect(resetSubscriber(args)).rejects.toEqual(new Error("Password reset notification dispatch failed"))
-    expect(messages).toHaveLength(1)
+    expect(messages).toHaveLength(2)
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain(token)
     expect(JSON.stringify(logger.error.mock.calls)).not.toContain(input.to)
   })
