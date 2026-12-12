@@ -174,9 +174,9 @@ test('MFA settings has exact GET/POST relay only',()=>{
   for(const path of ['/personal/mfa/','/personal/mfa/admin','/dogruadres/mfa','/admin/mfa'])
     assert.equal(allowedPublicRequest('POST',path),false)
 })
-test('MFA enrollment is POST-only and never a native MFA wildcard',()=>{
-  assert.equal(allowedPublicRequest('POST','/personal/mfa/enroll'),true)
-  for(const method of ['GET','HEAD','OPTIONS','PUT','DELETE'])
+test('MFA enrollment is GET/POST and never a native MFA wildcard',()=>{
+  for(const method of ['GET','POST'])assert.equal(allowedPublicRequest(method,'/personal/mfa/enroll'),true)
+  for(const method of ['HEAD','OPTIONS','PUT','PATCH','DELETE'])
     assert.equal(allowedPublicRequest(method,'/personal/mfa/enroll'),false)
   for(const path of ['/personal/mfa/enroll/extra','/auth/mfa/start','/auth/mfa/disable'])
     assert.equal(allowedPublicRequest('POST',path),false)

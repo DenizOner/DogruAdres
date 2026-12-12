@@ -32,6 +32,14 @@ describe("personal memberships route", () => {
         { id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true },
         { id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false },
       ]),
+      // KM-06 (#780): GET now delegates to the paged projection.
+      personalMembershipsPage: jest.fn().mockResolvedValue({
+        memberships: [
+          { id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true, display_name: "Sahip", mobile_phone: null, invitation_email: null, current_verified_email: null, contact_display_name: null, contact_business_email: null, contact_business_phone: null, contact_status: null },
+          { id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false, display_name: "Üye", mobile_phone: null, invitation_email: null, current_verified_email: null, contact_display_name: null, contact_business_email: null, contact_business_phone: null, contact_status: null },
+        ],
+        total: 2, limit: 50, offset: 0, has_more: false,
+      }),
       personalRevokeMembership: jest.fn().mockResolvedValue({ id: memberId, status: "revoked" }),
       personalChangeMembershipRole: jest.fn().mockResolvedValue({ id: memberId, role: "admin", status: "active" }),
       personalManageProtectedOwner: jest.fn().mockResolvedValue({ id: memberId, role: "owner", status: "active", protected_owner: true }),
@@ -67,20 +75,24 @@ describe("personal memberships route", () => {
       req.query = { organization: orgId }
       await GET(req, res)
       expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
-      expect(mockService.personalMemberships).toHaveBeenCalledWith(token, orgId)
-      expect(res.json).toHaveBeenCalledWith({
-        memberships: [
-          { id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true },
-          { id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false },
-        ],
-      })
+      expect(mockService.personalMembershipsPage).toHaveBeenCalledWith(token, orgId, expect.objectContaining({ limit: 50, offset: 0, status: "active" }))
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+        total: 2,
+        memberships: expect.arrayContaining([
+          expect.objectContaining({ id: "daomem_owner", person_id: "daprs_owner", role: "owner", status: "active", protected_owner: true }),
+          expect.objectContaining({ id: memberId, person_id: "daprs_member", role: "member", status: "active", protected_owner: false }),
+        ]),
+      }))
     })
 
     it("does not serialize implicit ORM relations or unrelated fields", async () => {
       req.query = { organization: orgId }
-      mockService.personalMemberships.mockResolvedValueOnce([{ id: memberId, person_id: 'p', role: 'member', status: 'active', protected_owner: false, person: { id: 'p', email: 'private@example.invalid' }, secret: 'must-not-serialize' }])
+      mockService.personalMembershipsPage.mockResolvedValueOnce({ memberships: [{ id: memberId, person_id: 'p', role: 'member', status: 'active', protected_owner: false, person: { id: 'p', email: 'private@example.invalid' }, secret: 'must-not-serialize' }], total: 1, limit: 50, offset: 0, has_more: false })
       await GET(req, res)
-      expect(res.json).toHaveBeenCalledWith({ memberships: [{ id: memberId, person_id: 'p', role: 'member', status: 'active', protected_owner: false }] })
+      const body = (res.json as jest.Mock).mock.calls.at(-1)[0]
+      expect(body.memberships).toEqual([{ id: memberId, person_id: 'p', role: 'member', status: 'active', protected_owner: false, display_name: null, mobile_phone: null, invitation_email: null, current_verified_email: null, contact_display_name: null, contact_business_email: null, contact_business_phone: null, contact_status: null }])
+      expect(JSON.stringify(body)).not.toContain("private@example.invalid")
+      expect(JSON.stringify(body)).not.toContain("must-not-serialize")
     })
 
     it("rejects invalid or malformed organization ID", async () => {

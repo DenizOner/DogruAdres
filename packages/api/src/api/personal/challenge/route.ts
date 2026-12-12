@@ -42,7 +42,7 @@ export const POST=async(req:MedusaRequest,res:MedusaResponse)=>{
     return res.status(401).json({message:"Access denied"})
   let session
   try{session=await access(req).completePersonalChallenge(token,new Date(challenge.completed_at))}
-  catch{return res.status(401).json({message:"Access denied"})}
+  catch{return res.status(503).json({message:"INDETERMINATE: native verification succeeded but session completion failed; do not retry the code, sign in again"})} // #761/#614-6: native verify ok, Foundation failed — indeterminate, not wrong-code
   try{
     if(!await bindServerActor(req,session.token))throw new Error("Session unavailable")
   }catch{

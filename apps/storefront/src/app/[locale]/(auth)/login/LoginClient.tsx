@@ -620,6 +620,42 @@ export function LoginClient() {
                   </button>
                 </form>
               )}
+              {/* #761/#614-5: safe exit from enrollment — clear secret state,
+                  end the enrollment session, return to credentials. */}
+              <div className="pt-4 border-t border-slate-200">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={async () => {
+                    setEnrollSeed("")
+                    setShowEnrollSeed(false)
+                    setEnrollVerifyReady(false)
+                    setEnrollCode("")
+                    setEnrollPassword("")
+                    setErrorMessage("")
+                    setStatusMessage("Kurulumdan çıkılıyor…")
+                    try {
+                      await fetch("/personal/session", {
+                        method: "DELETE",
+                        credentials: "same-origin",
+                        headers: { "x-csrf-token": csrfToken },
+                      })
+                    } catch {
+                      // Server session may still be closing; re-login reconciles.
+                    }
+                    setStage("credentials")
+                    setStatusMessage("Kurulumdan çıkıldı. Devam etmek için yeniden giriş yapın.")
+                  }}
+                  className="w-full h-12 rounded-lg border border-slate-300 text-slate-700 font-semibold text-sm transition-colors hover:bg-slate-50 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2]"
+                >
+                  Kurulumdan Çık ve Yeniden Giriş Yap
+                </button>
+                <p className="text-sm text-slate-600 mt-2">
+                  Kurulum anahtarı bu ekrandan temizlenir ve kurulum oturumu
+                  kapatılır. Yarım kalan kurulum, yeniden giriş yapılarak
+                  sürdürülebilir veya sıfırlanabilir.
+                </p>
+              </div>
             </div>
           )}
 
