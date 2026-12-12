@@ -1,11 +1,12 @@
-import {scriptPlatformStoreReviews} from "../../../workspaces/platform/store-reviews"
+import {renderPlatformConsole} from "../../../workspaces/shared/composition/console-view"
+import {trustedInlineScripts} from "../../../workspaces/shared/__tests__/trusted-inline-scripts"
 
-// Import the shipped script constant directly (same pattern as
-// workspaces/platform/__tests__/name-transfer-client.unit.spec.ts); the
-// personal-route HTML shell no longer inlines this bundle for a bare GET.
+// Render the shipped platform console and extract its trusted inline
+// scripts (same harness as memberships.unit.spec.ts), so a dropped or
+// unembedded store-reviews bundle fails here instead of passing silently.
 describe("B22 shipped Staff name-transfer Unicode decision guard",()=>{
   it("counts real Unicode letters and numbers after HTML template rendering",()=>{
-    const script=scriptPlatformStoreReviews
+    const script=trustedInlineScripts(renderPlatformConsole("${nonce}")).join("\n")
     const match=script.match(/explanation\.matchAll\((\/\[[^\]]+\]\/gu)\)/)
     expect(match).not.toBeNull()
     const count=new Function("explanation",

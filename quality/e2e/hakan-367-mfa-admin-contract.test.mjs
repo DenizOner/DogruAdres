@@ -38,7 +38,7 @@ runInNewContext(compiled.outputText, {
   module,
   exports: module.exports,
   require(id) {
-    if (id === "react" || id === "react/jsx-runtime" || id === "@medusajs/ui") return {}
+    if (id === "react" || id === "react/jsx-runtime" || id === "@medusajs/ui" || id === "react-i18next") return {}
     throw Error("Unexpected source dependency: " + id)
   },
 })
@@ -113,7 +113,8 @@ test("accessible radio controls disclose each option and native-factor limitatio
   assert.match(source, /role="status"/)
   assert.match(source, /role="alert"/)
   assert.match(source, /native faktör/i)
-  assert.match(source, /politika sürümü/i)
+  assert.match(source, /t\("mfa\.policyVersion"\)/)
+  assert.match(source, /t\("mfa\.runtimeEnforcement"\)/)
 })
 
 
