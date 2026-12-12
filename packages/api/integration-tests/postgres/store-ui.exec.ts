@@ -2671,8 +2671,18 @@ export default async function({container}:any){
     reviewer.phase="member-exit-personal-notice"
     const personalSessionAfterExit=await reviewer.callFunction(
       "async function(){return (await fetch('/personal/session')).status}")
-    assert.equal(personalSessionAfterExit,200,
-      "Organization membership revocation must not silently erase the Person sign-in")
+    // KM-15 (#780): entering revoked bumps the target Person security
+    // epoch, so the pre-exit browser session fails closed (401) instead
+    // of lingering as a live personal session. The receipt persists and
+    // becomes readable again only after canonical re-login below.
+    assert.equal(personalSessionAfterExit,401,
+      "Membership revocation must terminate the target's live personal session (KM-15 epoch bump)")
+    // Re-login with canonical credentials restores the personal session;
+    // the exit receipt is then readable as an unscoped Person resource.
+    await reviewer.login(B.email,B.password,B.person)
+    const reloginSession=await reviewer.callFunction(
+      "async function(){return (await fetch('/personal/session')).status}")
+    assert.equal(reloginSession,200,"Former Member re-logs in with canonical credentials after epoch bump")
     // Reload the real former Member on a stale Organization-specific URL.
     // Company authorization must still fail, but the personal bell must
     // return as an unscoped Person resource, not require the old membership.
