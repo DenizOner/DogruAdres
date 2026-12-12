@@ -134,7 +134,7 @@ export class PermissionGroupOperations {
          (id, organization_id, name, is_system_owner_group, actions, version, created_by_person_id, updated_by_person_id)
        values (?, ?, 'Owner', true, ?, 1, ?, ?)
        on conflict do nothing`,
-      [id, org, JSON.stringify([...DEFAULT_OWNER_ACTIONS]), createIfMissingBy, createIfMissingBy],
+      [id, org, [...DEFAULT_OWNER_ACTIONS], createIfMissingBy, createIfMissingBy],
     )
     const again = await db.execute(
       `select id, actions, version from da_organization_permission_group
@@ -230,7 +230,7 @@ export class PermissionGroupOperations {
       `insert into da_organization_permission_group
          (id, organization_id, name, is_system_owner_group, actions, version, created_by_person_id, updated_by_person_id)
        values (?, ?, ?, false, ?, 1, ?, ?)`,
-      [id, input.organization_id, name, JSON.stringify(actions), owner.current.person_id, owner.current.person_id],
+      [id, input.organization_id, name, actions, owner.current.person_id, owner.current.person_id],
     )
     void audit
     return { id, name, is_system_owner_group: false, actions, version: 1 }
@@ -280,7 +280,7 @@ export class PermissionGroupOperations {
       `update da_organization_permission_group
        set name = ?, actions = ?, version = version + 1, updated_by_person_id = ?, updated_at = clock_timestamp()
        where id = ? and deleted_at is null`,
-      [nextName, JSON.stringify(nextActions), owner.current.person_id, input.group_id],
+      [nextName, nextActions, owner.current.person_id, input.group_id],
     )
     void audit
     return { id: input.group_id, name: nextName, is_system_owner_group: false, actions: nextActions, version: Number(group.version) + 1 }
