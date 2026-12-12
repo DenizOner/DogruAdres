@@ -42,6 +42,7 @@ const QuoteBaseService = MedusaService({
 }
 
 export default class QuoteModuleService extends QuoteBaseService {
+  // INT-05 boundary: Medusa generated CRUD is an internal persistence primitive of adapter-guarded custom mutations only; routes must never call generated mutations directly (foundation-int05 lock). Internal calls always force organization scope.
   private async authorizeMutation_(
     operation: QuoteOperation,
     organizationId: string,
