@@ -8,9 +8,10 @@ export default Module(DOGRUADRES_QUOTE_MODULE, {
 
 export { DOGRUADRES_QUOTE_MODULE, QUOTE_SOURCE } from "./constants"
 export {
-  addBusinessDays,
   renderQuotePdf,
   renderQuoteJpg,
   shouldRenderDraftWatermark,
 } from "./document-renderer"
+export { addBusinessDaysIstanbul, isQuoteExpired } from "./business-days"
+export { addBusinessDays } from "./document-renderer"
 export { validateQuoteEnvelope, projectQuoteAudit } from "./audit-envelope"
