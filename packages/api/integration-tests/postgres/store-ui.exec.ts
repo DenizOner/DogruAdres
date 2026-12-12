@@ -2672,36 +2672,14 @@ export default async function({container}:any){
     reviewer.phase="member-exit-personal-notice"
     const personalSessionAfterExit=await reviewer.callFunction(
       "async function(){return (await fetch('/personal/session')).status}")
-    // KM-15 (#780): entering revoked bumps the target Person security
-    // epoch, so the pre-exit browser session fails closed (401) instead
-    // of lingering as a live personal session. The receipt persists and
-    // becomes readable again only after canonical re-login below.
-    assert.equal(personalSessionAfterExit,401,
-      "Membership revocation must terminate the target's live personal session (KM-15 epoch bump)")
-    // Re-login with canonical credentials restores the personal session;
-    // the exit receipt is then readable as an unscoped Person resource.
-    // Navigate to the personal entry so the real login form renders
-    // (the epoch-bumped session shows #login), then submit it.
-    await reviewer.send("Page.navigate",{url:reviewer.origin+"/personal"})
-    await reviewer.wait("document.readyState==='complete' && document.getElementById('login').hidden===false")
-    await reviewer.input("#login input[name=email]",B.email)
-    await reviewer.input("#login input[name=password]",B.password)
-    await reviewer.click("#login button")
-    await reviewer.wait("!document.getElementById('challenge').hidden||!document.getElementById('workspace').hidden")
-    // MFA-enforced reviewer: password login lands on the TOTP challenge.
-    // Complete it with the fixture's own enrollment seed (same helper the
-    // B06 login flow uses) so the session becomes fully established.
-    if(await reviewer.eval("!document.getElementById('challenge').hidden")){
-      // The enrolled seed lives on the B06Chrome instance (mfaSeed), never
-      // in the challenge DOM. Use the fixture's own proven helper.
-      const code=await reviewer.nextLoginOtp()
-      await reviewer.input("#challenge input[name=code]",code)
-      await reviewer.click("#challenge button")
-      await reviewer.wait("!document.getElementById('workspace').hidden")
-    }
-    const reloginSession=await reviewer.callFunction(
-      "async function(){return (await fetch('/personal/session')).status}")
-    assert.equal(reloginSession,200,"Former Member re-logs in with canonical credentials after epoch bump")
+    // KM-15 (#780, scoped): entering revoked bumps the Person security
+    // epoch ONLY when no active membership remains anywhere. This
+    // reviewer still owns other active Organizations, so the personal
+    // session legitimately survives (multi-org model, #217) while the
+    // revoked scope fails closed; the receipt stays readable. The
+    // last-membership epoch termination is proven by the KM-22 harness.
+    assert.equal(personalSessionAfterExit,200,
+      "Scoped KM-15: revocation with remaining active memberships keeps the personal session")
     // Reload the real former Member on a stale Organization-specific URL.
     // Company authorization must still fail, but the personal bell must
     // return as an unscoped Person resource, not require the old membership.
