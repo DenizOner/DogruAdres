@@ -94,57 +94,6 @@ export type QuoteCompanySnapshot = {
 
 export type QuoteVehicleSnapshot = QuoteVehicleSnapshotInput
 
-/** #779 G03 gate: throws QUOTE_COMPANY_INCOMPLETE:<fields> when any of
- * the four official company fields is missing from a version snapshot. */
-export function assertQuoteCompanyComplete_(snapshot: any) {
-  const missing = missingQuoteCompanyFields(
-    snapshot
-      ? {
-          legal_name: snapshot.legal_name ?? snapshot.company_legal_name ?? null,
-          tax_identifier: snapshot.tax_identifier ?? snapshot.company_tax_identifier ?? null,
-          phone: snapshot.phone ?? snapshot.company_phone ?? null,
-          address: snapshot.address ?? snapshot.company_address ?? null,
-        }
-      : null
-  )
-  if (missing.length > 0) {
-    throw new Error(`QUOTE_COMPANY_INCOMPLETE:${missing.join(",")}`)
-  }
-}
-
-export type QuoteCursorKey = { t: string; id: string }
-
-function cursorTimeOf(value: unknown): string {
-  const d = value instanceof Date ? value : new Date(String(value ?? ""))
-  return Number.isFinite(d.getTime()) ? d.toISOString() : String(value ?? "")
-}
-
-/** #779 G04: opaque cursor over (timestamp, id) ordering tuples. */
-export function encodeQuoteCursor(key: QuoteCursorKey): string {
-  return Buffer.from(JSON.stringify(key), "utf8").toString("base64url")
-}
-
-export function decodeQuoteCursor(raw: unknown): QuoteCursorKey | null {
-  if (raw === undefined || raw === null || raw === "") return null
-  try {
-    const decoded = Buffer.from(String(raw), "base64url").toString("utf8")
-    if (Buffer.from(decoded, "utf8").toString("base64url") !== String(raw)) throw new Error("bad cursor")
-    const item = JSON.parse(decoded)
-    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("bad cursor")
-    const keys = Object.keys(item).sort().join(",")
-    if (keys !== "id,t" || typeof item.t !== "string" || typeof item.id !== "string") throw new Error("bad cursor")
-    if (!/^[A-Za-z0-9_-]{1,128}$/.test(item.id) || !Number.isFinite(Date.parse(item.t))) throw new Error("bad cursor")
-    return { t: new Date(item.t).toISOString(), id: item.id }
-  } catch {
-    throw new Error("QUOTE_CURSOR_INVALID")
-  }
-}
-
-function clampPageLimit_(limit: unknown): number {
-  const n = Number(limit ?? 100)
-  if (!Number.isInteger(n) || n < 1) return 100
-  return Math.min(100, n)
-}
 
 export default class QuoteModuleService extends QuoteBaseService {
   // INT-05 boundary: Medusa generated CRUD is an internal persistence primitive of adapter-guarded custom mutations only; routes must never call generated mutations directly (foundation-int05 lock). Internal calls always force organization scope.
@@ -1531,4 +1480,58 @@ export default class QuoteModuleService extends QuoteBaseService {
     )
     return Boolean(rows?.length)
   }
+}
+
+// #779 G03/G04 helpers live at module end (function declarations hoist);
+// see assertQuoteCompanyComplete_/cursor pagination call sites above.
+/** #779 G03 gate: throws QUOTE_COMPANY_INCOMPLETE:<fields> when any of
+ * the four official company fields is missing from a version snapshot. */
+export function assertQuoteCompanyComplete_(snapshot: any) {
+  const missing = missingQuoteCompanyFields(
+    snapshot
+      ? {
+          legal_name: snapshot.legal_name ?? snapshot.company_legal_name ?? null,
+          tax_identifier: snapshot.tax_identifier ?? snapshot.company_tax_identifier ?? null,
+          phone: snapshot.phone ?? snapshot.company_phone ?? null,
+          address: snapshot.address ?? snapshot.company_address ?? null,
+        }
+      : null
+  )
+  if (missing.length > 0) {
+    throw new Error(`QUOTE_COMPANY_INCOMPLETE:${missing.join(",")}`)
+  }
+}
+
+export type QuoteCursorKey = { t: string; id: string }
+
+function cursorTimeOf(value: unknown): string {
+  const d = value instanceof Date ? value : new Date(String(value ?? ""))
+  return Number.isFinite(d.getTime()) ? d.toISOString() : String(value ?? "")
+}
+
+/** #779 G04: opaque cursor over (timestamp, id) ordering tuples. */
+export function encodeQuoteCursor(key: QuoteCursorKey): string {
+  return Buffer.from(JSON.stringify(key), "utf8").toString("base64url")
+}
+
+export function decodeQuoteCursor(raw: unknown): QuoteCursorKey | null {
+  if (raw === undefined || raw === null || raw === "") return null
+  try {
+    const decoded = Buffer.from(String(raw), "base64url").toString("utf8")
+    if (Buffer.from(decoded, "utf8").toString("base64url") !== String(raw)) throw new Error("bad cursor")
+    const item = JSON.parse(decoded)
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("bad cursor")
+    const keys = Object.keys(item).sort().join(",")
+    if (keys !== "id,t" || typeof item.t !== "string" || typeof item.id !== "string") throw new Error("bad cursor")
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(item.id) || !Number.isFinite(Date.parse(item.t))) throw new Error("bad cursor")
+    return { t: new Date(item.t).toISOString(), id: item.id }
+  } catch {
+    throw new Error("QUOTE_CURSOR_INVALID")
+  }
+}
+
+function clampPageLimit_(limit: unknown): number {
+  const n = Number(limit ?? 100)
+  if (!Number.isInteger(n) || n < 1) return 100
+  return Math.min(100, n)
 }

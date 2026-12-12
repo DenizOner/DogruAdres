@@ -31,7 +31,8 @@ function acceptedInviteSqlLabel(alias: string) {
     then lower(btrim(${alias}.recipient_email) collate "C") else '' end`
 }
 function escapeLikeContains(value: string) {
-  return `%${value.toLowerCase().replace(/\\/g, "\\%").replace(/_/g, "\\_")}%`
+  // Backslash first (literal backslash), then LIKE wildcards % and _.
+  return `%${value.toLowerCase().replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`
 }
 
 /** #779 G03 shared profile view: missing_fields uses quote-company field keys. */
