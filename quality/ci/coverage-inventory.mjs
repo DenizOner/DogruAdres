@@ -114,19 +114,36 @@ function stepChunks(text) {
 export function runTextOf(text) {
   text = text.replace(/\r\n/g, "\n")
   const out = []
+  const lines = text.split("\n")
   let blockIndent = null
-  for (const line of text.split("\n")) {
-    if (blockIndent === null) {
-      const m = line.match(/^(\s*)(?:- )?run:\s*(.*)$/)
-      if (m) {
-        if (/^[|>][+-]?\s*$/.test(m[2])) blockIndent = m[1].length
-        else if (m[2]) out.push(m[2])
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (blockIndent !== null) {
+      const indent = line.match(/^\s*/)[0].length
+      if (line.trim() === "" || indent > blockIndent) {
+        out.push(line)
+        continue
       }
+      blockIndent = null
+      // fall through: re-scan the terminating line as a possible run: start
+    }
+    const m = line.match(/^(\s*)(?:- )?run:\s*(.*)$/)
+    if (!m) continue
+    const rest = m[2]
+    if (/^[|>][0-9+-]*\s*$/.test(rest)) {
+      blockIndent = m[1].length
       continue
     }
-    const indent = line.match(/^\s*/)[0].length
-    if (line.trim() === "" || indent > blockIndent) out.push(line)
-    else blockIndent = null
+    if (!rest) continue
+    out.push(rest)
+    // Plain-scalar multiline run values continue on deeper-indented lines.
+    const runIndent = m[1].length
+    while (i + 1 < lines.length) {
+      const next = lines[i + 1]
+      if (next.trim() === "" || next.match(/^\s*/)[0].length <= runIndent) break
+      out.push(next)
+      i++
+    }
   }
   return out.join("\n")
 }

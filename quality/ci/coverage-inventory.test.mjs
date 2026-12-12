@@ -79,6 +79,23 @@ describe("workflow token resolution", () => {
     assert.ok(!runText.includes("should-not-count"))
     assert.ok(!runText.includes("also-not-count"))
   })
+
+  it("re-scans the block-terminating line and captures plain multiline runs", () => {
+    const text = [
+      "        run: |",
+      "          bun test src/block-a.unit.spec.ts",
+      "        run: node --test src/inline-b.unit.spec.ts",
+      "          src/plain-multiline.unit.spec.ts",
+      "        run: >2",
+      "          bun test src/block-c.unit.spec.ts",
+      "      - name: after",
+    ].join("\n")
+    const runText = runTextOf(text)
+    assert.ok(runText.includes("src/block-a.unit.spec.ts"))
+    assert.ok(runText.includes("src/inline-b.unit.spec.ts"))
+    assert.ok(runText.includes("src/plain-multiline.unit.spec.ts"))
+    assert.ok(runText.includes("src/block-c.unit.spec.ts"))
+  })
 })
 
 describe("findOrphans fail-closed fixtures", () => {
