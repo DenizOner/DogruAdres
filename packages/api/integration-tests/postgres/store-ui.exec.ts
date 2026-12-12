@@ -7506,10 +7506,29 @@ export default async function({container}:any){
     await browser.wait("document.querySelectorAll('#org-stores p').length===2")
     assert.deepEqual((await get(selected(organizations[0].id))).body.stores.map((x:any)=>x.id).sort(),
       stores.slice(0,2).map(x=>x.id).sort())
+    // #779 four-eyes fixture: B's org[0] membership is a plain Member by
+    // now (owner authority removed in the reversible co-owner step), so
+    // grant the delegable quote.approve personal permission (KM-03)
+    // that the quote Policy-A adapter reads live. Task-only CI row.
+    const [bAlphaMembership]=await q(`select id from da_organization_membership
+      where person_id=$1 and organization_id=$2 and deleted_at is null and revoked_at is null
+      order by created_at desc limit 1`,[B.person,organizations[0].id])
+    assert.ok(bAlphaMembership?.id,"B org[0] membership fixture must exist for quote approve grant")
+    await q(`insert into da_organization_personal_permission
+      (id,membership_id,action,mode,issued_by_person_id,version)
+      values($1,$2,'quote.approve','allow',$3,1)
+      on conflict (membership_id,action) do update set mode='allow',deleted_at=null,updated_at=clock_timestamp()`,
+      ["dappm_"+rand,bAlphaMembership.id,A.person])
     await verifyVehicleAndQuoteE2E(browser,{
       origin:browser.origin,q,
       organizationId:organizations[0].id,
+      organizationName:organizations[0].name,
       foreignOrganizationId:organizations[2].id,
+      // #779 four-eyes: B is a real second protected Owner of org[0]
+      // (added at the notification-co-owner step above) with a real
+      // signed-in browser; quote approvals run through B's session.
+      approverBrowser:reviewer,
+      approverPersonId:B.person,
     })
     await browser.select(organizations[1].name,"admin")
     await browser.wait("document.querySelectorAll('#org-stores p').length===1")
