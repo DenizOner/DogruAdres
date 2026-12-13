@@ -1,4 +1,5 @@
-// #761 INT-05 backstop (strengthened 2026-12-12, DA-FOUNDATION-COMPLETE-01).
+// #761 INT-05 backstop (strengthened 2026-12-12, DA-FOUNDATION-COMPLETE-01;
+// entity surface auto-derived from MedusaService registrations 2026-12-13).
 //
 // Design decision (preserved): Medusa generated CRUD is the internal
 // persistence primitive of every custom mutation (createVehicles etc. are
@@ -21,20 +22,73 @@ import test from 'node:test';
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const toDir = (rel) => new URL(rel, import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');
 
-// Complete generated-mutation entity surface of the five INT-05 modules
-// (MedusaService registrations). Keep in sync with each service.ts base.
-const GENERATED_ENTITIES = [
-  // dogruadres-vehicle
-  'Vehicles', 'VehicleAuditEvents', 'VehicleAuditOutboxes', 'VehicleContactLinks', 'VehicleOrderAssignments',
-  // dogruadres-rehber
-  'OrgContacts', 'OrgContactAuditEvents', 'OrgContactAuditOutboxes', 'OrgContactRelationships', 'OrgContactChannels', 'OrgContactMerges',
-  // dogruadres-quote
-  'Quotes', 'QuoteVersions', 'QuoteOrgSettings', 'QuoteAuditEvents', 'QuoteAuditOutboxes', 'QuoteSends', 'QuoteIdempotencies',
-  // dogruadres-inventory
-  'InternalInventoryItems', 'InternalInventoryLedgers', 'InventoryAuditEvents', 'InventoryAuditOutboxes',
-  // dogruadres-catalog-merge
-  'CanonicalProductMappings', 'CatalogMergeAuditEvents', 'CatalogMergeAuditOutboxes',
+// Generated-mutation entity surface DERIVED at test runtime from the five
+// INT-05 modules' MedusaService registrations (Category-B improvement from
+// parent GAP round-2, 2026-12-13): parse each service.ts registration keys,
+// pluralize the final PascalCase segment, and cross-check that every
+// generated suffix actually called inside the owning services is covered
+// (loud fail on parser/pluralizer drift). The five-module list below stays
+// the explicit review checkpoint; entities within them are never hand-synced.
+const INT05_MODULES = [
+  'dogruadres-vehicle',
+  'dogruadres-rehber',
+  'dogruadres-quote',
+  'dogruadres-inventory',
+  'dogruadres-catalog-merge',
 ];
+
+function registrationKeys(serviceSource) {
+  const start = serviceSource.indexOf('MedusaService({');
+  assert.ok(start >= 0, 'MedusaService registration not found');
+  let depth = 0;
+  let end = -1;
+  for (let i = start + 'MedusaService('.length; i < serviceSource.length; i++) {
+    const ch = serviceSource[i];
+    if (ch === '{') depth++;
+    else if (ch === '}') { depth--; if (depth === 0) { end = i; break; } }
+  }
+  assert.ok(end > start, 'MedusaService registration block unterminated');
+  const inner = serviceSource.slice(start + 'MedusaService({'.length, end);
+  return inner.split(',').map((s) => s.trim()).filter(Boolean)
+    .map((token) => token.split(':')[0].trim())
+    .filter((k) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k));
+}
+
+function pluralizeEntity(key) {
+  const words = key.match(/[A-Z][a-z0-9]*/g) || [key];
+  const last = words[words.length - 1];
+  let plural;
+  if (/(?:x|z|ch|sh)$/i.test(last)) plural = last + 'es';
+  else if (/s$/i.test(last)) plural = last;
+  else if (/[^aeiou]y$/i.test(last)) plural = last.slice(0, -1) + 'ies';
+  else plural = last + 's';
+  return [...words.slice(0, -1), plural].join('');
+}
+
+const GENERATED_ENTITIES = (() => {
+  const derived = new Set();
+  const called = new Set();
+  for (const mod of INT05_MODULES) {
+    const src = read(`../../packages/api/src/modules/${mod}/service.ts`);
+    for (const key of registrationKeys(src)) derived.add(pluralizeEntity(key));
+    // Generated calls enter through this.* ; custom methods declared in the
+    // same class (e.g. this.createQuote) are not generated surface.
+    const declared = new Set(
+      [...src.matchAll(/^\s+(?:public\s+|private\s+|protected\s+)?(?:async\s+|\*\s*)?([A-Za-z_$][\w$]*)\s*\(/gm)].map((m) => m[1])
+    );
+    for (const m of src.matchAll(/this\.((?:create|update|delete|softDelete)[A-Z][A-Za-z0-9]*)\(/g)) {
+      if (!declared.has(m[1])) called.add(m[1].replace(/^(?:create|update|delete|softDelete)/, ''));
+    }
+  }
+  assert.ok(derived.size >= 20, `derived entity surface suspiciously small: ${derived.size}`);
+  for (const primary of ['Vehicles', 'OrgContacts', 'Quotes', 'InternalInventoryItems', 'CanonicalProductMappings']) {
+    assert.ok(derived.has(primary), `derived entity surface missing primary ${primary}`);
+  }
+  for (const suffix of called) {
+    assert.ok(derived.has(suffix), `derived entity surface missing called generated suffix ${suffix}`);
+  }
+  return [...derived].sort();
+})();
 const GENERATED_MUTATIONS =
   new RegExp(`\\.(?:create|update|delete|softDelete)(?:${GENERATED_ENTITIES.join('|')})\\(`);
 
