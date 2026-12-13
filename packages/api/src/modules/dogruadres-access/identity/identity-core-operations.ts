@@ -149,10 +149,10 @@ export class IdentityCoreOperations {
     const rows = await db.execute(
       `select p.id, p.display_name, p.mobile_phone
        from da_person p
-       where p.id = any(?::text[]) and p.deleted_at is null
+       where p.id = any(?::text[]) and p.deleted_at is null and p.disabled_at is null
          and exists (select 1 from da_organization_membership m
                       where m.person_id = p.id and m.organization_id = ?
-                        and m.deleted_at is null)`,
+                        and m.deleted_at is null and m.status = 'active')`,
       [personIds, org],
     )
     return rows.map((r: any) => ({

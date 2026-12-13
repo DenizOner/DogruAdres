@@ -9,9 +9,10 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
  * in the central policy, so this loses no legitimate authority and
  * gains none), revoke pending legacy-admin invitations (they were
  * already un-acceptable dead state with no cleanup path), and write ONE
- * module-owned audit event + outbox per converted row in the same
- * migration transaction. Protected Owners are never touched (their
- * role is owner, not admin, by construction).
+ * module-owned source audit event per converted row in the same
+ * migration transaction (no outbox rows — see Denetci note below).
+ * Protected Owners are never touched (their role is owner, not admin,
+ * by construction).
  *
  * The `admin` enum value is intentionally RETAINED in the models for
  * rollback compatibility with this migration's own down() guard; a
@@ -20,6 +21,13 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
  * Rollback is refused: re-creating admin rows would reintroduce a role
  * the product decision abolished; a lossless reversible path needs a
  * separately approved migration.
+ *
+ * Denetci finding (#808): da_audit_outbox envelopes written by a
+ * migration can never satisfy canonicalEventForOutbox deep-equality
+ * (actor envelope + event occurred_at milliseconds), and the index
+ * foundationSchema rejects system actors — so outbox rows here would
+ * be guaranteed-quarantined. Source-audit rows only (established
+ * pattern for migration-time provenance); no delivery is claimed.
  */
 export class Migration20261214000000 extends Migration {
   override async up(): Promise<void> {
@@ -33,20 +41,6 @@ export class Migration20261214000000 extends Migration {
              clock_timestamp()
       from da_organization_membership m
       where m.role = 'admin' and m.deleted_at is null;`)
-    this.addSql(`insert into da_audit_outbox
-      (id, source_audit_event_id, source_module, envelope_version, envelope, status)
-      select 'daaob_km07_' || m.id, 'daaud_km07_' || m.id, 'dogruadres-access', 1,
-             jsonb_build_object(
-               'version', 1,
-               'source_module', 'dogruadres-access',
-               'source_audit_event_id', 'daaud_km07_' || m.id,
-               'organization_id', m.organization_id,
-               'action', 'organization.membership_role_migrated',
-               'target_id', m.id,
-               'occurred_at', to_char(clock_timestamp() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
-             ), 'pending'
-      from da_organization_membership m
-      where m.role = 'admin' and m.deleted_at is null;`)
     this.addSql(`update da_organization_membership
        set role = 'member', updated_at = clock_timestamp()
        where role = 'admin' and deleted_at is null;`)
@@ -55,7 +49,7 @@ export class Migration20261214000000 extends Migration {
     // accept path rejects non-member roles) and had no cleanup path.
     // Terminally revoke them (status check allows pending/accepted/
     // revoked only; expiry is time-based elsewhere) with the same
-    // audit+outbox pattern.
+    // source-audit pattern (no outbox rows, see header).
     this.addSql(`insert into da_audit_event
       (id, actor_person_id, actor_type, actor_id, role_context, organization_id,
        action, module, resource, target_id, previous_values, new_values, occurred_at)
@@ -65,20 +59,6 @@ export class Migration20261214000000 extends Migration {
              jsonb_build_object('status', i.status, 'role', i.role),
              '{"status":"revoked","reason":"KM-07 legacy admin invitation reconciliation (#780)"}'::jsonb,
              clock_timestamp()
-      from da_organization_invitation i
-      where i.role = 'admin' and i.status = 'pending' and i.deleted_at is null;`)
-    this.addSql(`insert into da_audit_outbox
-      (id, source_audit_event_id, source_module, envelope_version, envelope, status)
-      select 'daaob_km07inv_' || i.id, 'daaud_km07inv_' || i.id, 'dogruadres-access', 1,
-             jsonb_build_object(
-               'version', 1,
-               'source_module', 'dogruadres-access',
-               'source_audit_event_id', 'daaud_km07inv_' || i.id,
-               'organization_id', i.organization_id,
-               'action', 'organization.invitation_revoked',
-               'target_id', i.id,
-               'occurred_at', to_char(clock_timestamp() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
-             ), 'pending'
       from da_organization_invitation i
       where i.role = 'admin' and i.status = 'pending' and i.deleted_at is null;`)
     this.addSql(`update da_organization_invitation
