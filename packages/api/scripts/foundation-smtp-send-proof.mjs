@@ -1,5 +1,9 @@
-// #761 P-15: executed SMTP real-send proof using the REAL DoğruAdres SMTP
-// client (sendSmtpEmail) against a loopback capture server. NODE_ENV=test
+// #761 P-15 / GAP-04: executed SMTP send proof using the REAL DoğruAdres
+// SMTP client (sendSmtpEmail) against a loopback capture server.
+// Scope, honestly named: (1) the real application SMTP client ran and
+// completed the protocol exchange; (2) the loopback capture server accepted
+// and captured the message. NOT proven here: delivery to any external
+// provider, any real mailbox, or any non-loopback host. NODE_ENV=test
 // + 127.0.0.1 is the client's isolated-loopback allowance; no external or
 // real user address is involved — synthetic recipient only.
 process.env.NODE_ENV = 'test';
@@ -62,6 +66,7 @@ if (!captured.includes('foundation-proof@dogruadres.invalid') || !captured.inclu
   throw new Error('captured payload missing envelope addresses');
 }
 console.log(`SENT messageId=${String(result.messageId).slice(0, 40)} accepted=${result.accepted.join(',')}`);
+console.log('SMTP_SCOPE loopback-capture-only external-provider-delivery=NOT_TESTED mailbox-delivery=NOT_TESTED');
 console.log('SMTP_SEND_PROOF PASS');
 server.close();
 process.exit(0);

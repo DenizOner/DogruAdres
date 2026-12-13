@@ -114,7 +114,7 @@ describe("Closed Vehicle mutation foundation", () => {
     expect(await f.service.quarantineVehicleAudit(claim, "INDEX_CONFLICT", f.context)).toBe(true)
   })
 
-  // --- Real authorizeMutation_ seam (not doubled): adapter + mutationActor paths ---
+  // --- Real authorizeMutation_ seam (not doubled): function adapter only ---
   it("authorizeMutation_ delegates to the supplied adapter with operation, organization and context", async () => {
     const f = fixture()
     const adapter = jest.fn(async () => f.actor)
@@ -123,15 +123,11 @@ describe("Closed Vehicle mutation foundation", () => {
     expect(f.createVehicles).toHaveBeenCalledTimes(1)
   })
 
-  it("authorizeMutation_ accepts a matching internal mutationActor and rejects org mismatch or missing context", async () => {
+  it("authorizeMutation_ refuses plain mutationActor contexts and missing adapters (INT-05 seam closure, #761)", async () => {
     const f = fixture()
-    const withActor = { ...f.context, mutationActor: f.actor }
-    await f.service.mutateVehicle_("create", "org_one", { plate: "34 XYZ" }, undefined, undefined, withActor)
-    expect(f.createVehicles).toHaveBeenCalledTimes(1)
-    const f2 = fixture()
-    const wrongOrg = { ...f2.context, mutationActor: { ...f2.actor, organizationId: "org_other" } }
-    await expect(f2.service.mutateVehicle_("create", "org_one", { plate: "34 XYZ" }, undefined, undefined, wrongOrg)).rejects.toThrow("VEHICLE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
-    expect(f2.createVehicles).not.toHaveBeenCalled()
+    const withActor = { ...f.context, mutationActor: f.actor } as any
+    await expect(f.service.mutateVehicle_("create", "org_one", { plate: "34 XYZ" }, undefined, undefined, withActor)).rejects.toThrow("VEHICLE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    expect(f.createVehicles).not.toHaveBeenCalled()
     const f3 = fixture()
     await expect(f3.service.authorizeMutation_("create", "org_one", undefined, undefined)).rejects.toThrow("VEHICLE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
   })

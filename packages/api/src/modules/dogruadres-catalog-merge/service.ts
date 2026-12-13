@@ -35,13 +35,16 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
   // INT-05 boundary: Medusa generated CRUD is an internal persistence primitive of adapter-guarded custom mutations only; routes must never call generated mutations directly (foundation-int05 lock). Internal calls always force organization scope.
   private async authorizeStaff_(
     operation: "merge" | "unmerge",
-    authorizer: PlatformMergeActor | CatalogMergeAuthorizationAdapter,
+    authorizer: CatalogMergeAuthorizationAdapter,
     sharedContext: Context
   ): Promise<PlatformMergeActor> {
-    const actor =
-      typeof authorizer === "function"
-        ? await authorizer(operation, sharedContext)
-        : authorizer
+    // INT-05 seam closure (#761): staff authority must come from a fresh
+    // adapter function evaluated at call time; plain caller-supplied actor
+    // objects are never accepted as authority.
+    if (typeof authorizer !== "function") {
+      throw new Error("CATALOG_MERGE_ACCESS_DENIED")
+    }
+    const actor = await authorizer(operation, sharedContext)
     if (!actor?.personId || !actor?.actorId || !["user", "member", "customer"].includes(actor.actorType)) {
       throw new Error("CATALOG_MERGE_ACCESS_DENIED")
     }
@@ -51,7 +54,7 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
   @InjectTransactionManager()
   async mergeProducts(
     input: unknown,
-    authorizer: PlatformMergeActor | CatalogMergeAuthorizationAdapter,
+    authorizer: CatalogMergeAuthorizationAdapter,
     @MedusaContext() sharedContext: Context = {}
   ) {
     if (!sharedContext.transactionManager) {
@@ -172,7 +175,7 @@ export default class CatalogMergeModuleService extends CatalogMergeBaseService {
   async unmergeMapping(
     mappingId: string,
     reasonInput: string,
-    authorizer: PlatformMergeActor | CatalogMergeAuthorizationAdapter,
+    authorizer: CatalogMergeAuthorizationAdapter,
     @MedusaContext() sharedContext: Context = {}
   ) {
     if (!sharedContext.transactionManager) {

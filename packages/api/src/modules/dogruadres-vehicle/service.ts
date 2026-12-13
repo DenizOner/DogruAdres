@@ -15,9 +15,11 @@ export type VerifiedMutation = {
 }
 export type Operation = "create" | "update" | "delete"
 export type VehicleAuthorizationAdapter = (operation: Operation, organizationId: string, context?: Context) => Promise<VerifiedMutation>
-// VehicleMutationContext extends the Medusa Context with the optional pre-verified
-// mutationActor (injected by internal workflows only; external API callers use adapter).
-export type VehicleMutationContext = Context & { mutationActor?: VerifiedMutation }
+// VehicleMutationContext is the plain Medusa Context. Every mutation requires a
+// function adapter that freshly resolves the verified actor/Person/Organization/
+// membership at call time (Policy A L-point); plain caller-supplied actor
+// objects are never accepted (INT-05 seam closure, #761).
+export type VehicleMutationContext = Context
 
 const VehicleBaseService = MedusaService({ Vehicle, VehicleAuditEvent, VehicleAuditOutbox, VehicleContactLink, VehicleOrderAssignment }) as unknown as {
   new (...args: any[]): any
@@ -41,14 +43,10 @@ export default class VehicleModuleService extends VehicleBaseService {
   }
 
   private async authorizeMutation_(operation: Operation, organizationId: string, adapter?: VehicleAuthorizationAdapter, context?: VehicleMutationContext): Promise<VerifiedMutation> {
-    if (adapter) {
-      return adapter(operation, organizationId, context)
+    if (typeof adapter !== "function") {
+      throw new Error("VEHICLE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
     }
-    const actor = context?.mutationActor
-    if (actor && actor.organizationId === organizationId) {
-      return actor
-    }
-    throw new Error("VEHICLE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    return adapter(operation, organizationId, context)
   }
 
   // Generated CRUD is internal persistence infrastructure, NOT an authorized API.

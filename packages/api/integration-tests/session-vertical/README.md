@@ -1,5 +1,24 @@
 # M0 personal identity vertical slice — review candidate
 
+> **Status note (added 2026-12-12, #761 DA-FOUNDATION-COMPLETE-01 GAP-05) — additive only.**
+> Everything below this note is a historical October-2026 checkpoint record
+> (2026-10-20/21 sessions, PR #227 era). It is preserved verbatim, including
+> historical failures and `NOT TESTED` entries; nothing below was rewritten,
+> upgraded to a pass, or deleted. Do not read the historical `NOT TESTED`
+> lines as current state, and do not read any historical pass as current
+> acceptance either. Later, narrower acceptances and their current evidence
+> live in their own canonical records: #217 (session vertical, continued
+> after this checkpoint), #252 (Organization↔Store binding clarification),
+> #361–#365 (MFA/session follow-ups), #761 (Foundation end-to-end
+> completion), the current suites in this directory
+> (`http-security.test.mjs`, `contexts-http.test.mjs`, `linking-http.test.mjs`,
+> `frontdoor*.test.mjs`), and the PG16/Chrome CI jobs in
+> `.github/workflows/identity-organization-foundation.yml` bound to their
+> exact HEADs. Where a later record supersedes a checkpoint claim, the later
+> record wins; where it does not, the item below remains open exactly as
+> written. This note changes no behavior and converts no `NOT TESTED` into
+> `PASS`.
+
 Authority: Issue #217 comment 6299717461; acceptance contract 6299347217.
 Base: d1ac132f41a15d2894d3bebae982f2eb2fc15ca3. No production rollout or M0 completion.
 
