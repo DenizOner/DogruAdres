@@ -1,5 +1,5 @@
 import type { OutboxClaim, DeliveryErrorCode } from "../../modules/dogruadres-audit-index/delivery-policy"
-import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, projectQuoteAuditEvent, projectCatalogMergeAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
+import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, projectQuoteAuditEvent, projectCatalogMergeAuditEvent, projectHrAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
 
 // Narrow module ports intentionally have NO Context/EntityManager parameter.
 export interface FoundationAuditRelaySource {
@@ -37,6 +37,18 @@ export interface RehberAuditRelaySource {
 export interface RehberAuditRelayIndex {
   inspectRehberAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
   indexRehberAuditEvent(event: unknown): Promise<unknown>
+}
+
+export interface HrAuditRelaySource {
+  claimHrAuditOutbox(): Promise<OutboxClaim | null>
+  readClaimedHrAudit(claim: OutboxClaim): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }>
+  acknowledgeHrAudit(claim: OutboxClaim): Promise<boolean>
+  deferHrAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+  quarantineHrAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+}
+export interface HrAuditRelayIndex {
+  inspectHrAuditEvent(event: unknown): Promise<"missing" | "matching" | "conflict">
+  indexHrAuditEvent(event: unknown): Promise<unknown>
 }
 
 export interface InventoryAuditRelaySource {
@@ -187,6 +199,23 @@ export async function relayOneRehberAudit(source: RehberAuditRelaySource, index:
       indexFoundationAuditEvent: (event) => index.indexRehberAuditEvent(event),
     },
     projectRehberAuditEvent
+  )
+}
+
+export async function relayOneHrAudit(source: HrAuditRelaySource, index: HrAuditRelayIndex): Promise<RelayOutcome> {
+  return relayOneAudit(
+    {
+      claim: () => source.claimHrAuditOutbox(),
+      readClaimed: (c) => source.readClaimedHrAudit(c),
+      acknowledge: (c) => source.acknowledgeHrAudit(c),
+      defer: (c, code) => source.deferHrAudit(c, code),
+      quarantine: (c, code) => source.quarantineHrAudit(c, code),
+    },
+    {
+      inspectFoundationAuditEvent: (event) => index.inspectHrAuditEvent(event),
+      indexFoundationAuditEvent: (event) => index.indexHrAuditEvent(event),
+    },
+    projectHrAuditEvent
   )
 }
 

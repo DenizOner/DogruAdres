@@ -1,0 +1,251 @@
+import HrModuleService, { HR_OPERATION_ACTIONS, type HrOperation } from "../service"
+import { computeLeaveBalanceMinutes, leaveQuantity, parseDateOnly, rangesOverlap } from "../validation"
+
+/** In-memory doubles for the MedusaService-generated CRUD seam only; every
+ * authorization, validation, balance and audit decision is production code. */
+
+function makeCollection(prefix: string) {
+  const rows: any[] = []
+  let seq = 0
+  return {
+    rows,
+    list: async (filter: any = {}) =>
+      rows.filter(r => Object.entries(filter).every(([k, v]) => v === undefined || String(r[k]) === String(v))),
+    create: async (data: any) => {
+      const row = { id: `${prefix}_${++seq}`, deleted_at: null, ...data }
+      rows.push(row)
+      return row
+    },
+    update: async (data: any) => {
+      const row = rows.find(r => r.id === data.id)
+      if (!row) throw new Error("not found")
+      Object.assign(row, data)
+      return row
+    },
+  }
+}
+
+function makeService() {
+  const svc: any = Object.create(HrModuleService.prototype)
+  const cols = {
+    employees: makeCollection("dahem"), periods: makeCollection("dahep"),
+    departments: makeCollection("dahed"), titles: makeCollection("dahet"),
+    compensations: makeCollection("dahcp"), leaveTypes: makeCollection("dahlt"),
+    leaveRequests: makeCollection("dahlr"), balanceEntries: makeCollection("dahlb"),
+    documents: makeCollection("dahdc"), docVersions: makeCollection("dahdv"),
+    audits: makeCollection("dahae"), outboxes: makeCollection("dahao"),
+  }
+  const auditCalls: any[] = []
+  const bind = (name: string, col: ReturnType<typeof makeCollection>, kind: "list" | "create" | "update") => {
+    svc[name] = async (...args: any[]) => {
+      const data = args[0]
+      if (kind === "list") return col.list(data)
+      if (kind === "create") {
+        if (name === "createHrAuditEvents") auditCalls.push(data)
+        return col.create(data)
+      }
+      return col.update(data)
+    }
+  }
+  bind("listHrEmployees", cols.employees, "list"); bind("createHrEmployees", cols.employees, "create"); bind("updateHrEmployees", cols.employees, "update")
+  bind("listHrEmploymentPeriods", cols.periods, "list"); bind("createHrEmploymentPeriods", cols.periods, "create"); bind("updateHrEmploymentPeriods", cols.periods, "update")
+  bind("listHrDepartments", cols.departments, "list"); bind("createHrDepartments", cols.departments, "create"); bind("updateHrDepartments", cols.departments, "update")
+  bind("listHrTitles", cols.titles, "list"); bind("createHrTitles", cols.titles, "create"); bind("updateHrTitles", cols.titles, "update")
+  bind("listHrCompensations", cols.compensations, "list"); bind("createHrCompensations", cols.compensations, "create"); bind("updateHrCompensations", cols.compensations, "update")
+  bind("listHrLeaveTypes", cols.leaveTypes, "list"); bind("createHrLeaveTypes", cols.leaveTypes, "create"); bind("updateHrLeaveTypes", cols.leaveTypes, "update")
+  bind("listHrLeaveRequests", cols.leaveRequests, "list"); bind("createHrLeaveRequests", cols.leaveRequests, "create"); bind("updateHrLeaveRequests", cols.leaveRequests, "update")
+  bind("listHrLeaveBalanceEntries", cols.balanceEntries, "list"); bind("createHrLeaveBalanceEntries", cols.balanceEntries, "create"); bind("updateHrLeaveBalanceEntries", cols.balanceEntries, "update")
+  bind("listHrDocuments", cols.documents, "list"); bind("createHrDocuments", cols.documents, "create"); bind("updateHrDocuments", cols.documents, "update")
+  bind("listHrDocumentVersions", cols.docVersions, "list"); bind("createHrDocumentVersions", cols.docVersions, "create"); bind("updateHrDocumentVersions", cols.docVersions, "update")
+  bind("createHrAuditEvents", cols.audits, "create"); bind("createHrAuditOutboxes", cols.outboxes, "create")
+  const ctx: any = { transactionManager: { execute: async () => [], flush: async () => undefined } }
+  const ownerAdapter = async (operation: HrOperation, organizationId: string) => ({
+    organizationId, personId: "daprs_owner", actorType: "user" as const,
+    actorId: "user_owner", role: "owner" as const, _op: operation,
+  })
+  const denyAllAdapter = async () => { throw new Error("denied") }
+  return { svc: svc as InstanceType<typeof HrModuleService>, cols, ctx, ownerAdapter, denyAllAdapter, auditCalls }
+}
+
+const ORG = "daorg_hrtest00000000000001"
+const resolver = async (_org: string, contactId: string) => contactId === "dacnt_known"
+
+describe("HR validation helpers", () => {
+  it("rejects calendar rollovers and detects overlaps", () => {
+    expect(() => parseDateOnly("2026-02-30")).toThrow()
+    expect(parseDateOnly("2024-02-29").getUTCFullYear()).toBe(2024)
+    const a = parseDateOnly("2026-01-01"), b = parseDateOnly("2026-06-01")
+    expect(rangesOverlap(a, null, b, null)).toBe(true)
+    expect(rangesOverlap(a, parseDateOnly("2026-05-31"), b, null)).toBe(false)
+  })
+  it("computes leave duration without accrual", () => {
+    const q = leaveQuantity({ startsAt: parseDateOnly("2026-03-02"), endsAt: parseDateOnly("2026-03-04"), unit: "day" })
+    expect(q.minutes).toBe(3 * 480)
+    expect(leaveQuantity({ startsAt: parseDateOnly("2026-03-02"), endsAt: parseDateOnly("2026-03-02"), unit: "day", halfDay: "first" }).minutes).toBe(240)
+    expect(computeLeaveBalanceMinutes([{ amount_minutes: 960 }, { amount_minutes: -480 }])).toBe(480)
+  })
+  it("maps every operation to a catalog action", () => {
+    for (const a of Object.values(HR_OPERATION_ACTIONS)) expect(a.startsWith("hr.")).toBe(true)
+  })
+})
+
+describe("HR service (doubled CRUD seam)", () => {
+  it("creates an accountless employee linked only to a Rehber contact", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG,
+      { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    expect(emp.linked_person_id ?? null).toBeNull()
+    expect(emp.status).toBe("active")
+    await expect(svc.createEmployee(ORG,
+      { org_contact_id: "dacnt_known", employee_number: "E-2" }, ownerAdapter, ctx, resolver))
+      .rejects.toThrow(/DUPLICATE_EMPLOYEE_FOR_CONTACT/)
+    await expect(svc.createEmployee(ORG,
+      { org_contact_id: "dacnt_missing", employee_number: "E-3" }, ownerAdapter, ctx, resolver))
+      .rejects.toThrow(/CONTACT_NOT_FOUND/)
+  })
+
+  it("is idempotent on client_mutation_id", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const input = { org_contact_id: "dacnt_known", employee_number: "E-1", client_mutation_id: "mut-1" }
+    const a: any = await svc.createEmployee(ORG, input, ownerAdapter, ctx, resolver)
+    const b: any = await svc.createEmployee(ORG, input, ownerAdapter, ctx, resolver)
+    expect(b.id).toBe(a.id)
+    expect(cols.employees.rows.length).toBe(1)
+  })
+
+  it("denies mutations without an authorized adapter decision", async () => {
+    const { svc, ctx, denyAllAdapter } = makeService()
+    await expect(svc.createEmployee(ORG,
+      { org_contact_id: "dacnt_known", employee_number: "E-1" }, denyAllAdapter, ctx, resolver))
+      .rejects.toThrow(/HR_ACCESS_DENIED/)
+    await expect(svc.createEmployee(ORG,
+      { org_contact_id: "dacnt_known", employee_number: "E-1" }, undefined, ctx, resolver))
+      .rejects.toThrow(/ADAPTER_NOT_IMPLEMENTED/)
+  })
+
+  it("manages employment periods: overlap rejected, close sets left, rehire preserves history", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    const p1: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
+    await expect(svc.openPeriod(ORG, emp.id, { start_date: "2026-06-01" }, ownerAdapter, ctx))
+      .rejects.toThrow(/PERIOD_OVERLAP/)
+    await svc.closePeriod(ORG, p1.id, { end_date: "2026-12-31", end_reason: "left" }, ownerAdapter, ctx)
+    expect(cols.employees.rows[0].status).toBe("left")
+    const p2: any = await svc.openPeriod(ORG, emp.id, { start_date: "2027-02-01" }, ownerAdapter, ctx)
+    expect(p2.id).not.toBe(p1.id)
+    expect(cols.periods.rows.length).toBe(2)
+    expect(cols.employees.rows[0].status).toBe("active")
+  })
+
+  it("rejects foreign-organization employee access", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await expect(svc.openPeriod("daorg_other000000000000002", emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx))
+      .rejects.toThrow(/EMPLOYEE_NOT_FOUND/)
+  })
+
+  it("keeps compensation amounts out of audit records and rejects overlap", async () => {
+    const { svc, auditCalls, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.createCompensation(ORG, emp.id,
+      { kind: "gross", amount_minor: 8500000, currency: "try", effective_from: "2026-01-01" }, ownerAdapter, ctx)
+    const compAudit = auditCalls.find(a => a.action === "compensation.created")
+    expect(JSON.stringify(compAudit)).not.toContain("8500000")
+    // A later record supersedes the open prior (closed the day before);
+    // a back-dated overlapping record is rejected.
+    const second: any = await svc.createCompensation(ORG, emp.id,
+      { kind: "gross", amount_minor: 9000000, currency: "TRY", effective_from: "2026-06-01" }, ownerAdapter, ctx)
+    expect(second.id).toBeTruthy()
+    await expect(svc.createCompensation(ORG, emp.id,
+      { kind: "gross", amount_minor: 7000000, currency: "TRY", effective_from: "2026-03-01" }, ownerAdapter, ctx))
+      .rejects.toThrow(/COMPENSATION_OVERLAP/)
+  })
+
+  it("runs the leave lifecycle with balance safety and reversal on cancel", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik" }, ownerAdapter, ctx)
+    const req1: any = await svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03" }, ownerAdapter, ctx)
+    expect(req1.quantity_minutes).toBe(960)
+    await expect(svc.decideLeave(ORG, req1.id, "approve", null, ownerAdapter, ctx))
+      .rejects.toThrow(/INSUFFICIENT_BALANCE/)
+    await svc.adjustLeaveBalance(ORG, emp.id,
+      { leave_type_id: type.id, kind: "grant", amount_minutes: 1440, reason: "annual grant" }, ownerAdapter, ctx)
+    await svc.decideLeave(ORG, req1.id, "approve", null, ownerAdapter, ctx)
+    let overview: any = await svc.getLeaveOverview(ORG, emp.id, ownerAdapter, ctx)
+    expect(overview.balances[0].balance_minutes).toBe(480)
+    await svc.cancelLeave(ORG, req1.id, ownerAdapter, ctx)
+    overview = await svc.getLeaveOverview(ORG, emp.id, ownerAdapter, ctx)
+    expect(overview.balances[0].balance_minutes).toBe(1440)
+    expect(cols.balanceEntries.rows.filter((r: any) => r.kind === "reversal").length).toBe(1)
+  })
+
+  it("links a person only when the verified actor is that person", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await expect(svc.linkEmployeePerson(ORG, emp.id, "daprs_someoneelse", ownerAdapter as any, ctx))
+      .rejects.toThrow(/HR_ACCESS_DENIED/)
+    const selfAdapter = async (_op: HrOperation, organizationId: string) => ({
+      organizationId, personId: "daprs_someoneelse", actorType: "user" as const,
+      actorId: "user_x", role: "member" as const,
+    })
+    const linked: any = await svc.linkEmployeePerson(ORG, emp.id, "daprs_someoneelse", selfAdapter as any, ctx)
+    expect(linked.linked_person_id).toBe("daprs_someoneelse")
+    const selfActor = { organizationId: ORG, personId: "daprs_someoneelse", actorType: "user" as const, actorId: "user_x", role: "member" as const }
+    const self = await svc.getSelfService(ORG, selfActor, ctx)
+    expect((self as any).employee.employee_number).toBe("E-1")
+    expect((self as any).compensation).toBeUndefined()
+    await expect(svc.getSelfService(ORG, { ...selfActor, personId: "daprs_foreignperson" }, ctx)).rejects.toThrow(/EMPLOYEE_NOT_FOUND/)
+    await expect(svc.getSelfService(ORG, undefined, ctx)).rejects.toThrow(/HR_ACCESS_DENIED/)
+  })
+
+  it("requires the Rehber contact resolver (fail closed without it)", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    await expect(svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-9" }, ownerAdapter, ctx))
+      .rejects.toThrow(/CONTACT_RESOLVER_NOT_IMPLEMENTED/)
+  })
+
+  it("omits sensitive sections when their permission is denied (detail)", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.createCompensation(ORG, emp.id,
+      { kind: "gross", amount_minor: 1000, currency: "TRY", effective_from: "2026-01-01" }, ownerAdapter, ctx)
+    const readOnlyAdapter = async (op: HrOperation, organizationId: string) => {
+      if (op !== "employees.read") throw new Error("denied")
+      return ownerAdapter(op, organizationId)
+    }
+    const detail: any = await svc.getEmployeeDetail(ORG, emp.id, readOnlyAdapter as any, ctx)
+    expect(detail.compensation).toBeNull()
+    expect(detail.documents).toBeNull()
+    expect(detail.employee_number).toBe("E-1")
+  })
+
+  it("rejects overlapping leave requests and self-approval", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik" }, ownerAdapter, ctx)
+    await svc.adjustLeaveBalance(ORG, emp.id,
+      { leave_type_id: type.id, kind: "grant", amount_minutes: 2880, reason: "annual" }, ownerAdapter, ctx)
+    const r1: any = await svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03" }, ownerAdapter, ctx)
+    await expect(svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: type.id, starts_at: "2026-03-03", ends_at: "2026-03-04" }, ownerAdapter, ctx))
+      .rejects.toThrow(/LEAVE_OVERLAP/)
+    // Link the owner actor to the card, then self-approval must be denied.
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx)
+    await expect(svc.decideLeave(ORG, r1.id, "approve", null, ownerAdapter, ctx))
+      .rejects.toThrow(/HR_ACCESS_DENIED/)
+  })
+
+  it("versions documents append-only", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    const doc: any = await svc.createDocument(ORG, emp.id,
+      { title: "Contract", category: "contract", sha256: "a".repeat(64) }, ownerAdapter, ctx)
+    expect(doc.current_version_number).toBe(1)
+    const v2: any = await svc.addDocumentVersion(ORG, doc.id, { content_type: "application/pdf" }, ownerAdapter, ctx)
+    expect(v2.version_number).toBe(2)
+    expect(cols.docVersions.rows.length).toBe(2)
+  })
+})
