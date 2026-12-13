@@ -10725,7 +10725,10 @@ export default async function({container}:any){
         }
         let gap01Notifs=await gap01FetchNotifs()
         assert.equal(gap01Notifs.status,200)
-        const gap01ExpectedActions=['organization.application_in_review','organization.application_correction_requested','organization.application_rejected','organization.application_approved']
+        // The staged in_review decision's applicant is the foreign Person
+        // (harness flips applicant_person_id above), so its receipt belongs
+        // to that person; signupPerson receives correction/reject/approve.
+        const gap01ExpectedActions=['organization.application_correction_requested','organization.application_rejected','organization.application_approved']
         if(!gap01ExpectedActions.every(a=>gap01Notifs.items.some(n=>n.action===a))){
           // Earlier B22 sections may legitimately leave store_operations
           // platform notices off; reset preferences to defaults (all
@@ -10745,6 +10748,20 @@ export default async function({container}:any){
           assert.ok(gap01Notifs.items.some(n=>n.action===expectedAction),
             'Applicant must receive proactive '+expectedAction+' notification')
         }
+        const gap01ForeignNotifs=await foreignDraftChrome.callFunction(
+          `async function(){
+            const items=[];let offset=0;
+            for(let page=0;page<12;page++){
+              const r=await fetch('/organization/notifications?offset='+offset);
+              const b=await r.json();
+              for(const n of (b.notifications||[]))items.push(n.action);
+              if(b.next_offset==null)break;
+              offset=b.next_offset;
+            }
+            return items;
+          }`)
+        assert.ok(gap01ForeignNotifs.includes('organization.application_in_review'),
+          'Foreign applicant must receive proactive organization.application_in_review notification')
         const gap01RejectedNotice=gap01Notifs.items.find(n=>n.action==='organization.application_rejected')
         const gap01MarkRead=await signupChrome.callFunction(
           `async function(id){
