@@ -13,11 +13,12 @@ const HR_ACTIONS = [
  * owners grant HR actions explicitly through permission-group management. */
 export class Migration20261213110000 extends Migration {
   override async up(): Promise<void> {
+    const list = `[${HR_ACTIONS.map(a => `"${a}"`).join(",")}]`
     this.addSql(`update da_organization_permission_group g
-      set actions = coalesce(g.actions, '[]'::jsonb) || '[${HR_ACTIONS.join(",")}]'::jsonb,
+      set actions = coalesce(g.actions, '[]'::jsonb) || '${list}'::jsonb,
           version = version + 1, updated_at = clock_timestamp()
       where g.is_system_owner_group = true and g.deleted_at is null
-        and not (g.actions @> '[${HR_ACTIONS.join(",")}]'::jsonb);`)
+        and not (g.actions @> '${list}'::jsonb);`)
   }
 
   override async down(): Promise<void> {
