@@ -49,6 +49,22 @@ test('GAP skill documents the bound v2 format', () => {
   assert.ok(skill.includes('ciEvidenceFingerprint'))
 })
 
+test('GAP skill separates PR GAP from parent GAP and mandates the decision ledger', () => {
+  const skill = read('.agents/skills/task-completion-audit/SKILL.md')
+  assert.ok(skill.includes('Five non-substitutable verification layers'))
+  assert.ok(skill.includes('never substitute'))
+  assert.ok(skill.includes('Decision and Source Ledger'))
+  assert.ok(skill.includes('scope.decisionLedger'))
+  assert.ok(skill.includes('Unresolved decision conflict'))
+  assert.ok(skill.includes('kind":"parent-task"') || skill.includes('kind: "parent-task"'))
+  assert.ok(skill.includes('Parent Task Completion Receipt'))
+  assert.ok(skill.includes('browser-executed'))
+  assert.ok(skill.includes('postgres-executed'))
+  assert.ok(skill.includes('proofKinds'))
+  assert.ok(skill.includes('semanticGuarantee'))
+  assert.ok(skill.includes('scenarioRows'))
+})
+
 test('technical debt standard keeps separated axes and bounded acceptance', () => {
   const debt = read('docs/engineering/technical-debt-and-risk-management.md')
   assert.ok(debt.includes('ZERO UNMANAGED DEBT'))

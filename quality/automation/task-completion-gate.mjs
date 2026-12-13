@@ -31,7 +31,7 @@ function checkedFile(r, read) {
   return bytes
 }
 const sourceKinds = ['assignment','amendment','issue','discussion','decision','adr','acceptance']
-const proofKinds = ['source','executed','independent-executed']
+const proofKinds = ['source','executed','independent-executed','postgres-executed','browser-executed']
 const authorizationKinds = ['assignment','amendment','decision','adr']
 
 // Local git is read-only; the live ref is checked without fetching or switching worktrees.
@@ -157,6 +157,15 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
           applicable++
           need((c.disposition == null || c.disposition === 'required') && proofKinds.includes(c.proof) && !c.exclusion,
             'Invalid acceptance criterion: ' + c.id)
+          // Evidence-type matching (controlled migration): a criterion may
+          // restrict acceptable proof types (e.g. browser-executed for real
+          // user journeys). The declared canonical proof must be a member.
+          if (c.proofKinds !== undefined) {
+            need(Array.isArray(c.proofKinds) && c.proofKinds.length > 0 &&
+              new Set(c.proofKinds).size === c.proofKinds.length &&
+              c.proofKinds.every(k => proofKinds.includes(k)) && c.proofKinds.includes(c.proof),
+              'Invalid criterion proofKinds allow-list: ' + c.id)
+          }
         }
       }
       need(applicable > 0, 'No applicable acceptance criterion: ' + r.id)
@@ -165,6 +174,49 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
     }
   }
   need(required > 0, 'No required outcome')
+  // Decision and Source Ledger (mandatory for parent completion): every
+  // governing product decision is recorded with authority and provenance.
+  // An unresolved same-level conflict blocks snapshot/check; the agent must
+  // not silently choose between two equally authoritative decisions.
+  const ledger = index(scope.decisionLedger,'decision ledger entry')
+  need(ledger.size > 0, 'Missing Decision and Source Ledger')
+  const ledgerStatuses = ['APPROVED','REJECTED','PENDING','SUPERSEDED']
+  for (const e of ledger.values()) {
+    need(text(e.decision) && sources.has(e.sourceId) && text(e.date) && ledgerStatuses.includes(e.status),
+      'Invalid decision ledger entry: ' + e.id)
+    if (e.supersedes !== undefined)
+      need(Array.isArray(e.supersedes) && e.supersedes.every(id => ledger.has(id) && id !== e.id),
+        'Invalid supersedes reference: ' + e.id)
+    if (e.conflictsWith !== undefined)
+      need(Array.isArray(e.conflictsWith) && e.conflictsWith.every(id => ledger.has(id) && id !== e.id),
+        'Invalid conflict reference: ' + e.id)
+    if (e.affectedRequirements !== undefined)
+      need(Array.isArray(e.affectedRequirements) && e.affectedRequirements.every(id => requirements.has(id)),
+        'Ledger entry references unknown requirement: ' + e.id)
+    if (e.governing === true)
+      need(e.status === 'APPROVED' && authorizationKinds.includes(sources.get(e.sourceId)?.kind),
+        'Governing decision lacks authorization-kind source: ' + e.id)
+  }
+  for (const e of ledger.values()) {
+    for (const otherId of (e.conflictsWith ?? [])) {
+      const other = ledger.get(otherId)
+      if (other.status === 'APPROVED' && e.status === 'APPROVED' && e.governing !== true && other.governing !== true)
+        need(false, 'Unresolved decision conflict: ' + e.id + ' vs ' + otherId)
+    }
+  }
+  // Scenario individuation: when the task declares named end-to-end
+  // scenarios, each one is a distinct obligation (never a grouped summary).
+  if (scope.scenarios !== undefined) {
+    need(Array.isArray(scope.scenarios), 'Invalid scenarios inventory')
+    const scenarios = index(scope.scenarios,'scenario')
+    for (const s of scenarios.values()) {
+      need(requirements.has(s.requirementId) && requirements.get(s.requirementId).disposition === 'required',
+        'Scenario references unknown or excluded requirement: ' + s.id)
+      if (s.criterionId !== undefined)
+        need(requirements.get(s.requirementId).criteria.some(c => c.id === s.criterionId),
+          'Scenario references unknown criterion: ' + s.id)
+    }
+  }
   const deliveries = index(scope.deliveries,'delivery')
   for (const d of deliveries.values()) need(text(d.description), 'Invalid delivery obligation')
   const artifacts = index(scope.artifacts,'artifact')
@@ -203,6 +255,10 @@ export function checkTask(scope, report, closure, options = {}) {
   const current = taskSnapshot(scope,options)
   const identity = x => x?.task === current.task && x.scopeVersion === current.scopeVersion && x.historyVersion === current.historyVersion && equal(x.target,current.target)
   need(report?.schema === FORMAT && text(report.reportId) && identity(report), 'Stale or wrong task audit')
+  // A per-PR GAP report (TASK-GAP-AUDIT-v2) is evidence for that PR only; it
+  // can never authorize parent-task completion. The parent receipt must
+  // explicitly declare its kind.
+  need(report.kind === 'parent-task', 'Parent Task Completion Receipt required; PR GAP reports cannot substitute')
   need(report.verdict === 'PASS' && Array.isArray(report.findings) && report.findings.length === 0, 'Unresolved GAP findings or non-PASS audit')
   const rec = r => text(r?.decision) && text(r?.evidence) && text(r?.optionalBenefit) && text(r?.scenario) && text(r?.whyCurrentAcceptable) && text(r?.alternative) && Array.isArray(r?.tradeOffs) && r.tradeOffs.every(text) && (r.status === undefined || ['VERIFIED', 'UNVERIFIED'].includes(r.status))
   need(report.engineeringRecommendations === undefined || (Array.isArray(report.engineeringRecommendations) && report.engineeringRecommendations.every(rec)), 'Invalid engineering recommendations')
@@ -234,6 +290,9 @@ export function checkTask(scope, report, closure, options = {}) {
       } else {
         need(proof.status === 'VERIFIED' && proof.proof === c.proof && evidence(proof.evidence),
           'Missing required proof: ' + r.id + '/' + c.id)
+        if (c.proofKinds !== undefined)
+          need(c.proofKinds.includes(proof.proof),
+            'Evidence type does not match required proof: ' + r.id + '/' + c.id)
       }
     }
   }
@@ -253,10 +312,20 @@ export function checkTask(scope, report, closure, options = {}) {
     const proof = delivered.get(d.id)
     need(proof.status === 'VERIFIED' && evidence(proof.evidence), 'Unverified delivery obligation: ' + d.id)
   }
+  if (Array.isArray(scope.scenarios) && scope.scenarios.length > 0) {
+    const scenarioRows = index(report.scenarioRows,'scenario evidence')
+    need(setEqual([...scenarioRows.keys()],scope.scenarios.map(s => s.id)),
+      'Incomplete or unexpected scenario coverage')
+    for (const s of scope.scenarios) {
+      const row = scenarioRows.get(s.id)
+      need(row.status === 'VERIFIED' && evidence(row.evidence), 'Unverified scenario: ' + s.id)
+    }
+  }
   need(equal(current,taskSnapshot(scope,options)), 'Task evidence changed during check')
   const requiredRows = [...requirements.values()].filter(r => r.disposition === 'required')
   const criteria = requiredRows.flatMap(r => r.criteria)
   return { ...current, reportId:report.reportId, reportVersion:version(report), closureVersion:version(closure), result:'TASK COMPLETION METADATA VERIFIED',
+    receiptKind:'parent-task', metadataOnly:true, semanticGuarantee:false,
     required:requiredRows.length, verified:requiredRows.length, excluded:requirements.size-requiredRows.length,
     requiredCriteria:criteria.filter(c => c.disposition !== 'excluded').length,
     verifiedCriteria:criteria.filter(c => c.disposition !== 'excluded').length,
@@ -284,7 +353,7 @@ function main() {
   need(equal(scope,load(scopeFile)) && equal(report,load(reportFile)) && equal(closure,load(closureFile)),
     'Task records changed during check')
   console.log(JSON.stringify(result))
-  console.log('Metadata only; independently verify semantic completeness, live source records, actual reviewer separation, independent history anchor custody and all applicable acceptance gates.')
+  console.log('Metadata only (metadataOnly:true, semanticGuarantee:false): this verifies receipt structure, identity binding and evidence references. It does NOT prove product behavior, UI quality, reviewer correctness or authorization truth; independently verify semantic completeness, live source records, actual reviewer separation, independent history anchor custody and all applicable acceptance gates.')
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try { main() } catch (error) { console.error('BLOCKED: ' + error.message); process.exitCode = 1 }
