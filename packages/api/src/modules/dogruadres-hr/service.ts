@@ -162,15 +162,17 @@ export default class HrModuleService extends HrBaseService {
   }
 
   /** Pages a generated list until exhausted (no silent 500-row truncation
-   * in overlap/balance computations). Bounded at 10000 rows fail-closed. */
+   * in overlap/balance computations), ordered deterministically by
+   * (created_at, id) per inventory/rehber precedent. Bounded at 10000 rows
+   * fail-closed; exactly 10000 rows succeeds via the final empty probe. */
   private async fetchAll_(list: (f: any, o: any, c: any) => Promise<any[]>, filter: any, ctx: SharedCtx): Promise<any[]> {
     const out: any[] = []
-    for (let skip = 0; skip < 10000; skip += 500) {
-      const batch = await list(filter, { take: 500, skip }, ctx)
+    for (let skip = 0; ; skip += 500) {
+      const batch = await list(filter, { take: 500, skip, order: { created_at: "ASC", id: "ASC" } }, ctx)
       out.push(...batch)
       if (batch.length < 500) return out
+      if (skip >= 10000) throw new Error("HR_LIST_TOO_LARGE")
     }
-    throw new Error("HR_LIST_TOO_LARGE")
   }
 
   // ---------- Employees ----------

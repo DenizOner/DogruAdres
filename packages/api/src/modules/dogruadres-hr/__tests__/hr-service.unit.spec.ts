@@ -265,6 +265,22 @@ describe("HR service (doubled CRUD seam)", () => {
     expect(comp.id).toBeTruthy()
   })
 
+  it("allows leave corrections after exit (recorded semantics, pinned)", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    const p: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
+    await svc.closePeriod(ORG, p.id, { end_date: "2026-06-30" }, ownerAdapter, ctx)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik" }, ownerAdapter, ctx)
+    await svc.adjustLeaveBalance(ORG, emp.id,
+      { leave_type_id: type.id, kind: "grant", amount_minutes: 960, reason: "correction" }, ownerAdapter, ctx)
+    const req: any = await svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: type.id, starts_at: "2026-05-04", ends_at: "2026-05-05" }, ownerAdapter, ctx)
+    expect(req.status).toBe("pending")
+    await svc.decideLeave(ORG, req.id, "approve", null, ownerAdapter, ctx)
+    const overview: any = await svc.getLeaveOverview(ORG, emp.id, ownerAdapter, ctx)
+    expect(overview.balances[0].balance_minutes).toBe(0)
+  })
+
   it("archives and restores documents idempotently", async () => {
     const { svc, cols, ctx, ownerAdapter } = makeService()
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
