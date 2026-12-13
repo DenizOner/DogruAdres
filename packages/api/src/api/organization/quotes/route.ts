@@ -162,8 +162,13 @@ async function resolveCompanySnapshot(req: MedusaRequest, orgParam: string) {
       phone: row?.company_phone ? String(row.company_phone) : null,
       address: row?.official_address ? String(row.official_address) : null,
     }
-  } catch {
-    return { legal_name: null, tax_identifier: null, phone: null, address: null }
+  } catch (err) {
+    // Category B4 closure: with a real pg handle present, a snapshot
+    // read failure is an outage, not an incomplete profile — fail
+    // closed (propagate) instead of freezing all-null fields onto a
+    // new draft version. The pg-absent path above keeps test-stub
+    // environments on the all-nulls convenience.
+    throw err
   }
 }
 

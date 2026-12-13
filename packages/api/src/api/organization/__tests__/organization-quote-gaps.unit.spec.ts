@@ -115,7 +115,7 @@ describe("#779 G02 target/recipient separation", () => {
     svc.listQuoteVersions = async () => [{ version_number: 1, ...COMPLETE_COMPANY, deleted_at: null }]
     svc.listQuoteSends = async (filter: any) =>
       filter.idempotency_key ? [{
-        id: "daqs_prev", quote_id: "daqt_g02c", idempotency_key: filter.idempotency_key,
+        id: "daqs_prev", quote_id: "daqt_g02c", version_number: 1, idempotency_key: filter.idempotency_key,
         recipient_name: "Veli", recipient_contact_id: "dact_veli01", recipient_channel: "manual", deleted_at: null,
       }] : []
     svc.createQuoteSends = async (d: any) => { creates++; return d }
@@ -139,7 +139,7 @@ describe("#779 G02 target/recipient separation", () => {
     svc.listQuoteVersions = async () => [{ version_number: 1, ...COMPLETE_COMPANY, deleted_at: null }]
     svc.listQuoteSends = async (filter: any) =>
       filter.idempotency_key ? [{
-        id: "daqs_prev", quote_id: "daqt_b2", idempotency_key: filter.idempotency_key,
+        id: "daqs_prev", quote_id: "daqt_b2", version_number: 1, idempotency_key: filter.idempotency_key,
         recipient_name: "Veli", recipient_contact_id: "dact_veli01", recipient_channel: "email", deleted_at: null,
       }] : []
     svc.createQuoteSends = async (d: any) => { creates++; return d }
