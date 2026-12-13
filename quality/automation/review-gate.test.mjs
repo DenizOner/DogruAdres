@@ -1008,6 +1008,14 @@ test('PH1-12 allow-list PASS receipt is retainable as prior report (A3 regressio
   second.closure.reportVersion=reportVersion(second.report)
   taskPass(f,second)
 })
+test('PH1-13 invalid ledger calendar dates fail closed with gate message',()=>{
+  for(const bad of ['2026-02-30','2026-13-01','2026-02-29','2026/01/01']){
+    const f=taskFixture(); f.scope.decisionLedger[0].date=bad; f.history.scopes=[]; f.history.reports=[]; f.anchorScope()
+    assert.throws(()=>taskSnapshot(f.scope,f.options),/Invalid decision ledger entry/)
+  }
+  const ok=taskFixture(); ok.scope.decisionLedger[0].date='2024-02-29'; ok.history.scopes=[]; ok.history.reports=[]; ok.anchorScope()
+  taskPass(ok)
+})
 test('PH1-11 proofKinds allow-list governs acceptable evidence types',()=>{
   const f=taskFixture()
   f.scope.requirements[0].criteria[1]={id:'C2',description:'Independent journey',proof:'executed',proofKinds:['executed','browser-executed']}

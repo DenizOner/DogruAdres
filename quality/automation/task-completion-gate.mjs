@@ -97,7 +97,8 @@ function readHistory(scope, history, read) {
       const currentById = new Map((scope.decisionLedger ?? []).map(x => [x.id, x]))
       for (const e of old.decisionLedger) {
         need(currentById.has(e.id), 'Historical decision ledger entry omitted: ' + e.id)
-        need(currentById.get(e.id).decision === e.decision && currentById.get(e.id).sourceId === e.sourceId,
+        need(currentById.get(e.id).decision === e.decision && currentById.get(e.id).sourceId === e.sourceId &&
+          currentById.get(e.id).date === e.date,
           'Historical decision ledger entry redefined: ' + e.id)
       }
     }
@@ -106,7 +107,8 @@ function readHistory(scope, history, read) {
       const currentById = new Map((scope.scenarios ?? []).map(x => [x.id, x]))
       for (const s of old.scenarios) {
         need(currentById.has(s.id), 'Historical scenario omitted: ' + s.id)
-        need(currentById.get(s.id).requirementId === s.requirementId,
+        need(currentById.get(s.id).requirementId === s.requirementId &&
+          currentById.get(s.id).criterionId === s.criterionId,
           'Historical scenario reassigned: ' + s.id)
       }
     }
@@ -207,8 +209,12 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
   need(ledger.size > 0, 'Missing Decision and Source Ledger')
   const ledgerStatuses = ['APPROVED','REJECTED','PENDING','SUPERSEDED']
   for (const e of ledger.values()) {
+    const dateParts = typeof e.date === 'string' ? e.date.split('-').map(Number) : []
+    const dateObj = dateParts.length === 3 ? new Date(Date.UTC(dateParts[0], dateParts[1] - 1, dateParts[2])) : null
     need(text(e.decision) && sources.has(e.sourceId) && text(e.date) && /^\d{4}-\d{2}-\d{2}$/.test(e.date) &&
-      new Date(e.date + 'T00:00:00Z').toISOString().slice(0, 10) === e.date && ledgerStatuses.includes(e.status),
+      dateObj !== null && dateObj.getUTCFullYear() === dateParts[0] &&
+      dateObj.getUTCMonth() === dateParts[1] - 1 && dateObj.getUTCDate() === dateParts[2] &&
+      ledgerStatuses.includes(e.status),
       'Invalid decision ledger entry: ' + e.id)
     if (e.supersedes !== undefined)
       need(Array.isArray(e.supersedes) && e.supersedes.every(id => ledger.has(id) && id !== e.id),
