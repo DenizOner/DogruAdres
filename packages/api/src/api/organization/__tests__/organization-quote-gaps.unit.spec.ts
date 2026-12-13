@@ -1,0 +1,614 @@
+/**
+ * #779 G01-G04 acceptance unit pack:
+ * - G02 target/send-recipient separation + send idempotency
+ * - G03 company completeness gates (approve/send/official export) and
+ *   draft tolerance + missing-field reporting
+ * - G01 vehicle snapshot capture/carry + export from snapshot only,
+ *   full VIN rendering
+ * - G04 cursor pagination completeness (>100) and contact-history
+ *   union/relation semantics; detail-route error masking fix
+ */
+import QuoteModuleService, { decodeQuoteCursor, encodeQuoteCursor } from "../../../modules/dogruadres-quote/service"
+import { vehicleDocumentLines, renderQuotePdf, renderQuoteJpg, pdfHexToText } from "../../../modules/dogruadres-quote/document-renderer"
+import { missingQuoteCompanyFields } from "../../../modules/dogruadres-quote/validation"
+import { DOGRUADRES_QUOTE_MODULE } from "../../../modules/dogruadres-quote"
+import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
+import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
+import { GET as contactDetailGet } from "../contacts/[id]/detail/route"
+import { GET as profileGet, PATCH as profilePatch } from "../profile/route"
+import { GET as exportGet } from "../quotes/export/route"
+import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
+
+const ORG = "daorg_01"
+const COMPLETE_COMPANY = {
+  company_legal_name: "Deneme Tic. Ltd. Şti.",
+  company_tax_identifier: "1234567890",
+  company_phone: "0216 000 00 00",
+  company_address: "Merkez Mah. No:1",
+}
+const TX = { transactionManager: { execute: async () => [] } } as any
+const actor = (personId: string, role: "owner" | "admin" | "member" = "owner") =>
+  async () => ({ organizationId: ORG, personId, actorType: "customer" as const, actorId: `c_${personId}`, role })
+
+function makeSvc() {
+  const svc = new QuoteModuleService({} as any) as any
+  svc.emitAudit_ = async () => {}
+  svc.updateQuoteVersions = async (d: any) => d
+  return svc
+}
+
+function pdfTextOf(buf: Buffer): string {
+  const text = buf.toString("utf8")
+  const hexes = [...text.matchAll(/<([0-9a-fA-F]{8,})>/g)].map((m) => m[1])
+  return [...hexes.map((h) => pdfHexToText(h, 400)), ...hexes.map((h) => pdfHexToText(h, 700))].join(" ")
+}
+
+describe("#779 G02 target/recipient separation", () => {
+  test("recordSend to Veli never rewrites Ahmet target on quote or version; send row carries Veli", async () => {
+    const svc = makeSvc()
+    const sentRows: any[] = []
+    let quoteUpdate: any = null
+    let versionPatch: any = null
+    svc.listQuotes = async () => [{
+      id: "daqt_g02", organization_id: ORG, vehicle_id: null, status: "approved", active_version: 1,
+      valid_until: new Date(Date.now() + 86400000),
+      target_contact_id: "dact_ahmet1", target_name: "Ahmet", recipient_contact_id: "dact_ahmet1", recipient_name: "Ahmet",
+      created_by_person_id: "p_creator", deleted_at: null,
+    }]
+    svc.listQuoteVersions = async () => [{ id: "daqtv_1", version_number: 1, ...COMPLETE_COMPANY, deleted_at: null }]
+    svc.listQuoteSends = async () => []
+    svc.createQuoteSends = async (d: any) => { sentRows.push(d); return d }
+    svc.updateQuotes = async (d: any) => { quoteUpdate = d; return d }
+    svc.updateQuoteVersions = async (d: any) => { versionPatch = d; return d }
+
+    await svc.recordSend(ORG, "daqt_g02",
+      { recipient_name: "Veli", recipient_contact_id: "dact_veli01", recipient_channel: "email", expected_version: 1 },
+      actor("p_sender"), TX)
+
+    expect(sentRows).toHaveLength(1)
+    expect(sentRows[0].recipient_contact_id).toBe("dact_veli01")
+    expect(sentRows[0].recipient_name).toBe("Veli")
+    // Target fields are ABSENT from both writes (not merely unchanged values).
+    expect(quoteUpdate.recipient_contact_id).toBeUndefined()
+    expect(quoteUpdate.recipient_name).toBeUndefined()
+    expect(quoteUpdate.target_contact_id).toBeUndefined()
+    expect(quoteUpdate.target_name).toBeUndefined()
+    expect(quoteUpdate.status).toBe("sent")
+    expect(versionPatch.recipient_contact_id).toBeUndefined()
+    expect(versionPatch.recipient_name).toBeUndefined()
+    expect(versionPatch.status).toBe("sent")
+  })
+
+  test("same version can be sent to two recipients as two append-only rows", async () => {
+    const svc = makeSvc()
+    const sentRows: any[] = []
+    svc.listQuotes = async () => [{
+      id: "daqt_g02b", organization_id: ORG, vehicle_id: "daveh_01", status: "approved", active_version: 1,
+      valid_until: new Date(Date.now() + 86400000),
+      target_contact_id: "dact_ahmet1", target_name: "Ahmet", recipient_contact_id: "dact_ahmet1",
+      created_by_person_id: "p_creator", deleted_at: null,
+    }]
+    svc.listQuoteVersions = async () => [{ version_number: 1, ...COMPLETE_COMPANY, deleted_at: null }]
+    svc.listQuoteSends = async () => []
+    svc.createQuoteSends = async (d: any) => { sentRows.push(d); return d }
+    svc.updateQuotes = async (d: any) => d
+
+    await svc.recordSend(ORG, "daqt_g02b",
+      { recipient_name: "Veli", recipient_contact_id: "dact_veli01", recipient_channel: "manual", expected_version: 1 },
+      actor("p_sender"), TX)
+    await svc.recordSend(ORG, "daqt_g02b",
+      { recipient_name: "Mehmet", recipient_contact_id: "dact_mehmet1", recipient_channel: "phone", expected_version: 1 },
+      actor("p_sender"), TX)
+
+    expect(sentRows.map((s: any) => s.recipient_contact_id)).toEqual(["dact_veli01", "dact_mehmet1"])
+    expect(sentRows.every((s: any) => s.version_number === 1)).toBe(true)
+  })
+
+  test("idempotent send replay appends no duplicate row", async () => {
+    const svc = makeSvc()
+    let creates = 0
+    svc.listQuotes = async () => [{
+      id: "daqt_g02c", organization_id: ORG, vehicle_id: "daveh_01", status: "sent", active_version: 1,
+      valid_until: new Date(Date.now() + 86400000),
+      target_contact_id: "dact_ahmet1", created_by_person_id: "p_creator", deleted_at: null,
+    }]
+    svc.listQuoteVersions = async () => [{ version_number: 1, ...COMPLETE_COMPANY, deleted_at: null }]
+    svc.listQuoteSends = async (filter: any) =>
+      filter.idempotency_key ? [{ id: "daqs_prev", quote_id: "daqt_g02c", idempotency_key: filter.idempotency_key, deleted_at: null }] : []
+    svc.createQuoteSends = async (d: any) => { creates++; return d }
+    svc.updateQuotes = async (d: any) => d
+
+    const result = await svc.recordSend(ORG, "daqt_g02c",
+      { recipient_name: "Veli", recipient_contact_id: "dact_veli01", recipient_channel: "manual", expected_version: 1, idempotency_key: "send-key-0001" },
+      actor("p_sender"), TX)
+    expect(creates).toBe(0)
+    expect(result.id).toBe("daqt_g02c")
+  })
+
+  test("target named input writes target_* and stores vehicle snapshot on create", async () => {
+    const svc = makeSvc()
+    let quoteRow: any = null
+    let versionRow: any = null
+    svc.listQuoteOrgSettings = async () => []
+    svc.createQuoteOrgSettings = async (d: any) => ({ id: "daqos_1", ...d })
+    svc.updateQuoteOrgSettings = async (d: any) => d
+    svc.createQuotes = async (d: any) => { quoteRow = d; return { id: "daqt_new1", ...d } }
+    svc.createQuoteVersions = async (d: any) => { versionRow = d; return { id: "daqtv_new1", ...d } }
+    svc.createQuoteIdempotencies = async (d: any) => d
+
+    await svc.createQuote(ORG,
+      {
+        vehicle_id: "daveh_01", title: "Bakım Teklifi",
+        recipient_contact_id: "dact_ahmet1", recipient_name: "Ahmet",
+        items: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000 }],
+      },
+      actor("p_creator"), TX,
+      { legal_name: "Deneme Tic. Ltd. Şti.", tax_identifier: "1234567890", phone: "0216 000 00 00", address: "Merkez Mah. No:1" },
+      { plate: "34ABC123", vin: "WP0ZZZ99ZTS392124", make: "Volkswagen", model: "Golf", model_year: 2020, label: "34ABC123 — Volkswagen Golf" })
+
+    expect(quoteRow.target_contact_id).toBe("dact_ahmet1")
+    expect(quoteRow.target_name).toBe("Ahmet")
+    expect(versionRow.target_contact_id).toBe("dact_ahmet1")
+    expect(versionRow.vehicle_plate).toBe("34ABC123")
+    expect(versionRow.vehicle_vin).toBe("WP0ZZZ99ZTS392124")
+    expect(versionRow.vehicle_make).toBe("Volkswagen")
+    expect(versionRow.vehicle_model).toBe("Golf")
+    expect(versionRow.vehicle_model_year).toBe(2020)
+    expect(versionRow.vehicle_label).toBe("34ABC123 — Volkswagen Golf")
+  })
+
+  test("update without vehicle change carries previous vehicle+company snapshot; change takes fresh snapshot", async () => {
+    const svc = makeSvc()
+    let versionRow: any = null
+    svc.listQuotes = async () => [{
+      id: "daqt_g01", organization_id: ORG, vehicle_id: "daveh_01", status: "approved", active_version: 1,
+      title: "Eski", subtotal_kurus: 1000, tax_kurus: 200, total_kurus: 1200, validity_business_days: 7,
+      valid_until: new Date("2026-12-16T20:59:59.999Z"), draft_watermark_enabled: true, watermark_text: "TASLAK",
+      target_contact_id: "dact_ahmet1", target_name: "Ahmet", recipient_contact_id: "dact_ahmet1", recipient_name: "Ahmet",
+      notes: null, deleted_at: null,
+    }]
+    svc.listQuoteVersions = async () => [{
+      version_number: 1, items_json: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000, tax_rate_bps: 2000 }],
+      vehicle_plate: "34OLD001", vehicle_vin: "OLDVIN12345678901", vehicle_make: "Opel", vehicle_model: "Astra",
+      vehicle_model_year: 2018, vehicle_label: "34OLD001 — Opel Astra",
+      company_legal_name: "ESKİ UNVAN", company_tax_identifier: "1111111111", company_phone: "0312 000 00 00", company_address: "Eski Adres",
+      deleted_at: null,
+    }]
+    svc.updateQuotes = async (d: any) => d
+    svc.createQuoteVersions = async (d: any) => { versionRow = d; return d }
+
+    // No vehicle change, no company snapshot argument (service-direct):
+    // previous snapshot values carry over verbatim.
+    await svc.updateQuoteVersion(ORG, "daqt_g01", { title: "Yeni", expected_version: 1 }, actor("p_editor"), TX)
+    expect(versionRow.vehicle_plate).toBe("34OLD001")
+    expect(versionRow.vehicle_vin).toBe("OLDVIN12345678901")
+    expect(versionRow.company_legal_name).toBe("ESKİ UNVAN")
+    expect(versionRow.target_contact_id).toBe("dact_ahmet1")
+
+    // #779 G01 Denetçi A4: legacy pre-G01 version (all-null snapshot)
+    // edited with the SAME vehicle must capture the verified snapshot
+    // onto the new version instead of carrying nulls forever.
+    svc.listQuoteVersions = async () => [{
+      version_number: 1, items_json: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000, tax_rate_bps: 2000 }],
+      vehicle_plate: null, vehicle_vin: null, vehicle_make: null, vehicle_model: null, vehicle_model_year: null, vehicle_label: null,
+      company_legal_name: "ESKİ UNVAN", company_tax_identifier: "1111111111", company_phone: "0312 000 00 00", company_address: "Eski Adres",
+      deleted_at: null,
+    }]
+    await svc.updateQuoteVersion(ORG, "daqt_g01",
+      { title: "Legacy Edit", vehicle_id: "daveh_01", expected_version: 1 },
+      actor("p_editor"), TX,
+      { legal_name: "ESKİ UNVAN", tax_identifier: "1111111111", phone: "0312 000 00 00", address: "Eski Adres" },
+      { plate: "34LEG001", vin: "LEGACYVIN12345678", make: "Opel", model: "Astra", model_year: 2019, label: "34LEG001 — Opel Astra" })
+    expect(versionRow.vehicle_plate).toBe("34LEG001")
+    expect(versionRow.vehicle_vin).toBe("LEGACYVIN12345678")
+    expect(versionRow.vehicle_label).toBe("34LEG001 — Opel Astra")
+
+    // Explicit vehicle change with a fresh snapshot + authoritative
+    // company snapshot (route path): both replace, no stale fallback.
+    await svc.updateQuoteVersion(ORG, "daqt_g01",
+      { title: "Yeni 2", vehicle_id: "daveh_02", expected_version: 1 },
+      actor("p_editor"), TX,
+      { legal_name: "YENİ UNVAN", tax_identifier: null, phone: null, address: null },
+      { plate: "34NEW002", vin: null, make: "Ford", model: "Focus", model_year: 2022, label: "34NEW002 — Ford Focus" })
+    expect(versionRow.vehicle_plate).toBe("34NEW002")
+    expect(versionRow.vehicle_vin).toBeNull()
+    expect(versionRow.company_legal_name).toBe("YENİ UNVAN")
+    expect(versionRow.company_phone).toBeNull()
+  })
+})
+
+describe("#779 G03 company completeness gates", () => {
+  test("missingQuoteCompanyFields reports field-level gaps", () => {
+    expect(missingQuoteCompanyFields({})).toEqual(["legal_name", "tax_identifier", "phone", "address"])
+    expect(missingQuoteCompanyFields({ legal_name: "X", tax_identifier: "1", phone: " ", address: "Y" })).toEqual(["phone"])
+    expect(missingQuoteCompanyFields({
+      legal_name: COMPLETE_COMPANY.company_legal_name,
+      tax_identifier: COMPLETE_COMPANY.company_tax_identifier,
+      phone: COMPLETE_COMPANY.company_phone,
+      address: COMPLETE_COMPANY.company_address,
+    })).toEqual([])
+  })
+
+  test("approve is blocked with field-level error when snapshot is incomplete", async () => {
+    const svc = makeSvc()
+    svc.listQuotes = async () => [{
+      id: "daqt_g03", organization_id: ORG, vehicle_id: "daveh_01", status: "draft", active_version: 1,
+      valid_until: new Date(Date.now() + 86400000), created_by_person_id: "p_creator", deleted_at: null,
+    }]
+    svc.listQuoteVersions = async () => [{
+      version_number: 1, company_legal_name: "Deneme", company_tax_identifier: "1234567890",
+      company_phone: null, company_address: null, deleted_at: null,
+    }]
+    svc.updateQuotes = async (d: any) => d
+    await expect(
+      svc.approveQuote(ORG, "daqt_g03", actor("p_approver"), TX, { expected_version: 1 })
+    ).rejects.toThrow("QUOTE_COMPANY_INCOMPLETE:phone,address")
+  })
+
+  test("recordSend is blocked when active version snapshot is incomplete", async () => {
+    const svc = makeSvc()
+    let creates = 0
+    svc.listQuotes = async () => [{
+      id: "daqt_g03s", organization_id: ORG, vehicle_id: "daveh_01", status: "approved", active_version: 1,
+      valid_until: new Date(Date.now() + 86400000), target_contact_id: "dact_ahmet1",
+      created_by_person_id: "p_creator", deleted_at: null,
+    }]
+    svc.listQuoteVersions = async () => [{
+      version_number: 1, company_legal_name: "Deneme", company_tax_identifier: null,
+      company_phone: "0216 000 00 00", company_address: "Adres", deleted_at: null,
+    }]
+    svc.createQuoteSends = async (d: any) => { creates++; return d }
+    await expect(
+      svc.recordSend(ORG, "daqt_g03s",
+        { recipient_name: "Veli", recipient_channel: "manual", expected_version: 1 }, actor("p_sender"), TX)
+    ).rejects.toThrow("QUOTE_COMPANY_INCOMPLETE:tax_identifier")
+    expect(creates).toBe(0)
+  })
+
+  test("official export blocked on incomplete snapshot; draft export still renders with watermark", async () => {
+    const svc = makeSvc()
+    const versionRow = {
+      version_number: 1, title: "Teklif", status: "approved",
+      items_json: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000, tax_rate_bps: 2000, line_total_kurus: 1000 }],
+      subtotal_kurus: 1000, tax_kurus: 200, total_kurus: 1200,
+      valid_until: new Date(Date.now() + 86400000), draft_watermark_enabled: true, watermark_text: "TASLAK",
+      target_name: "Ahmet", recipient_name: "Ahmet", notes: null,
+      company_legal_name: "Deneme", company_tax_identifier: "1234567890", company_phone: null, company_address: "Adres",
+      vehicle_plate: "34ABC123", vehicle_vin: "WP0ZZZ99ZTS392124", vehicle_make: "Volkswagen", vehicle_model: "Golf",
+      vehicle_model_year: 2020, vehicle_label: "34ABC123 — Volkswagen Golf",
+      deleted_at: null,
+    }
+    svc.listQuotes = async () => [{
+      id: "daqt_g03e", organization_id: ORG, quote_number: "TKL-2026-0001", title: "Teklif", status: "approved",
+      currency: "TRY", active_version: 1, subtotal_kurus: 1000, tax_kurus: 200, total_kurus: 1200,
+      valid_until: new Date(Date.now() + 86400000), draft_watermark_enabled: true, watermark_text: "TASLAK",
+      vehicle_id: "daveh_01", deleted_at: null,
+    }]
+    svc.listQuoteVersions = async () => [versionRow]
+    await expect(svc.exportQuoteDocument(ORG, "daqt_g03e", "pdf", actor("p_owner"), TX))
+      .rejects.toThrow("QUOTE_COMPANY_INCOMPLETE:phone")
+
+    // Draft twin: incomplete company data tolerated, watermark kept,
+    // missing fields skipped (no invented phone text).
+    svc.listQuotes = async () => [{
+      id: "daqt_g03e", organization_id: ORG, quote_number: "TKL-2026-0001", title: "Teklif", status: "draft",
+      currency: "TRY", active_version: 1, subtotal_kurus: 1000, tax_kurus: 200, total_kurus: 1200,
+      valid_until: new Date(Date.now() + 86400000), draft_watermark_enabled: true, watermark_text: "TASLAK",
+      vehicle_id: "daveh_01", deleted_at: null,
+    }]
+    const draft = await svc.exportQuoteDocument(ORG, "daqt_g03e", "pdf", actor("p_owner"), TX)
+    const text = pdfTextOf(draft.buffer)
+    expect(text).toContain("TASLAK")
+    expect(text).not.toContain("Telefon:")
+    expect(text).toContain("34ABC123")
+    expect(text).toContain("WP0ZZZ99ZTS392124")
+  })
+
+  test("legacy version without vehicle snapshot renders no vehicle/VIN block (no live substitution)", async () => {
+    const svc = makeSvc()
+    svc.listQuotes = async () => [{
+      id: "daqt_legacy", organization_id: ORG, quote_number: "TKL-2026-0002", title: "Eski", status: "approved",
+      currency: "TRY", active_version: 1, subtotal_kurus: 1000, tax_kurus: 200, total_kurus: 1200,
+      valid_until: new Date(Date.now() + 86400000), draft_watermark_enabled: true, watermark_text: "TASLAK",
+      vehicle_id: "daveh_deleted_or_changed", deleted_at: null,
+    }]
+    svc.listQuoteVersions = async () => [{
+      version_number: 1, title: "Eski", status: "approved",
+      items_json: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000, tax_rate_bps: 2000, line_total_kurus: 1000 }],
+      subtotal_kurus: 1000, tax_kurus: 200, total_kurus: 1200,
+      valid_until: new Date(Date.now() + 86400000), draft_watermark_enabled: true, watermark_text: "TASLAK",
+      target_name: "Ahmet", notes: null, ...COMPLETE_COMPANY,
+      vehicle_plate: null, vehicle_vin: null, vehicle_make: null, vehicle_model: null, vehicle_model_year: null, vehicle_label: null,
+      deleted_at: null,
+    }]
+    const doc = await svc.exportQuoteDocument(ORG, "daqt_legacy", "pdf", actor("p_owner"), TX)
+    const text = pdfTextOf(doc.buffer)
+    expect(text).not.toContain("VIN:")
+    expect(text).not.toContain("Belirtilmemiş")
+  })
+})
+
+describe("#779 G01 renderer vehicle lines", () => {
+  const baseRender: any = {
+    quote_number: "TKL-2026-0100", title: "T", status: "draft", currency: "TRY", active_version: 1,
+    subtotal_kurus: 100, tax_kurus: 20, total_kurus: 120, valid_until: "2026-12-20T00:00:00.000Z",
+    draft_watermark_enabled: true, watermark_text: "TASLAK",
+    items: [{ description: "K", quantity: 1, unit_price_kurus: 100, line_total_kurus: 100 }],
+  }
+  test("full VIN rendered; missing VIN shows Belirtilmemiş; no snapshot shows nothing", () => {
+    expect(vehicleDocumentLines({ ...baseRender, vehicle_plate: "34ABC123", vehicle_vin: "WP0ZZZ99ZTS392124" }))
+      .toEqual(["Araç: 34ABC123", "VIN: WP0ZZZ99ZTS392124"])
+    expect(vehicleDocumentLines({ ...baseRender, vehicle_plate: "34ABC123", vehicle_vin: null }))
+      .toEqual(["Araç: 34ABC123", "VIN: Belirtilmemiş"])
+    expect(vehicleDocumentLines({ ...baseRender, vehicle_id: "daveh_x" })).toEqual([])
+    expect(vehicleDocumentLines(baseRender)).toEqual([])
+  })
+
+  test("PDF and JPG both carry snapshot vehicle block", () => {
+    const input = { ...baseRender, vehicle_label: "34ABC123 — Volkswagen Golf", vehicle_vin: "WP0ZZZ99ZTS392124", vehicle_make: "Volkswagen", vehicle_model: "Golf" }
+    const pdf = pdfTextOf(renderQuotePdf(input))
+    expect(pdf).toContain("WP0ZZZ99ZTS392124")
+    const jpg = renderQuoteJpg(input)
+    expect(jpg[0]).toBe(0xff); expect(jpg[1]).toBe(0xd8)
+    const jpgLegacy = renderQuoteJpg({ ...baseRender, vehicle_id: "daveh_x" })
+    expect(jpg.equals(jpgLegacy)).toBe(false)
+  })
+})
+
+describe("#779 G04 cursor pagination", () => {
+  test("send history paginates >100 with no loss or duplication, stable on equal timestamps", async () => {
+    const svc = makeSvc()
+    const base = Date.parse("2026-12-01T00:00:00.000Z")
+    const all = Array.from({ length: 250 }, (_, i) => ({
+      id: `daqs_${String(i).padStart(4, "0")}`,
+      quote_id: "daqt_page", organization_id: ORG,
+      // First 10 share one timestamp to exercise the id tie-breaker.
+      sent_at: new Date(i < 10 ? base : base + i * 60000).toISOString(),
+      recipient_name: `Alici ${i}`, deleted_at: null,
+    }))
+    svc.listQuoteSends = async (_f: any, cfg: any) => {
+      const skip = cfg?.skip ?? 0
+      return all.slice(skip, skip + (cfg?.take ?? all.length))
+    }
+    const seen: string[] = []
+    let cursor: string | null = null
+    let pages = 0
+    while (true) {
+      const page = await svc.listQuoteSendHistory(ORG, "daqt_page", { cursor, limit: 100 })
+      seen.push(...page.sends.map((s: any) => s.id))
+      pages++
+      if (!page.has_more) break
+      cursor = page.next_cursor
+      expect(cursor).toBeTruthy()
+      if (pages > 5) throw new Error("pagination runaway")
+    }
+    expect(pages).toBe(3)
+    expect(seen).toHaveLength(250)
+    expect(new Set(seen).size).toBe(250)
+    expect(seen[0]).toBe("daqs_0000")
+    expect(seen[249]).toBe("daqs_0249")
+    expect(() => decodeQuoteCursor("not-a-cursor!!")).toThrow("QUOTE_CURSOR_INVALID")
+    expect(decodeQuoteCursor(encodeQuoteCursor({ t: "2026-12-01T00:00:00.000Z", id: "daqs_0001" })))
+      .toEqual({ t: "2026-12-01T00:00:00.000Z", id: "daqs_0001" })
+  })
+
+  test("contact history unions target+recipient into one card per quote with relation labels", async () => {
+    const svc = makeSvc()
+    const CONTACT = "dacnt_target1"
+    const base = Date.parse("2026-11-01T00:00:00.000Z")
+    const targetQuotes = Array.from({ length: 120 }, (_, i) => ({
+      id: `daqt_t${String(i).padStart(3, "0")}`, organization_id: ORG, quote_number: `TKL-T-${i}`,
+      title: `Hedef ${i}`, status: "draft", total_kurus: 100, currency: "TRY",
+      target_contact_id: CONTACT, target_name: "Hedef Kişi",
+      created_at: new Date(base + i * 60000).toISOString(), deleted_at: null,
+    }))
+    const bothQuote = {
+      id: "daqt_both1", organization_id: ORG, quote_number: "TKL-BOTH", title: "İkili", status: "sent",
+      total_kurus: 200, currency: "TRY", target_contact_id: CONTACT, target_name: "Hedef Kişi",
+      created_at: new Date(base + 200 * 60000).toISOString(), deleted_at: null,
+    }
+    const recipientQuotes = [
+      { id: "daqt_r0001", organization_id: ORG, quote_number: "TKL-R1", title: "Alıcı 1", status: "sent", total_kurus: 300, currency: "TRY", target_contact_id: "dacnt_other1", created_at: new Date(base + 201 * 60000).toISOString(), deleted_at: null },
+      { id: "daqt_r0002", organization_id: ORG, quote_number: "TKL-R2", title: "Alıcı 2", status: "sent", total_kurus: 400, currency: "TRY", target_contact_id: "dacnt_other1", created_at: new Date(base + 199 * 60000).toISOString(), deleted_at: null },
+    ]
+    const allQuotes = [...targetQuotes, bothQuote, ...recipientQuotes]
+    const contactSends = [
+      { id: "daqs_b1", quote_id: "daqt_both1", organization_id: ORG, recipient_contact_id: CONTACT, recipient_name: "Hedef Kişi", recipient_channel: "manual", version_number: 1, sent_at: new Date(base + 300 * 60000).toISOString(), sent_by_person_id: "p_sender", deleted_at: null },
+      { id: "daqs_b2", quote_id: "daqt_both1", organization_id: ORG, recipient_contact_id: CONTACT, recipient_name: "Hedef Kişi", recipient_channel: "email", version_number: 1, sent_at: new Date(base + 301 * 60000).toISOString(), sent_by_person_id: "p_sender", deleted_at: null },
+      { id: "daqs_r1", quote_id: "daqt_r0001", organization_id: ORG, recipient_contact_id: CONTACT, recipient_name: "Veli", recipient_channel: "manual", version_number: 1, sent_at: new Date(base + 302 * 60000).toISOString(), sent_by_person_id: "p_sender", deleted_at: null },
+      { id: "daqs_r2", quote_id: "daqt_r0002", organization_id: ORG, recipient_contact_id: CONTACT, recipient_name: "Veli", recipient_channel: "manual", version_number: 1, sent_at: new Date(base + 303 * 60000).toISOString(), sent_by_person_id: "p_sender", deleted_at: null },
+    ]
+    const paged = (rows: any[], cfg: any) => {
+      const skip = cfg?.skip ?? 0
+      return rows.slice(skip, skip + (cfg?.take ?? rows.length))
+    }
+    svc.listQuotes = async (filter: any, cfg: any) => {
+      if (filter.target_contact_id) {
+        return paged(targetQuotes.filter((q) => q.target_contact_id === filter.target_contact_id).concat(bothQuote.target_contact_id === filter.target_contact_id ? [bothQuote] : []).sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))), cfg)
+      }
+      if (Array.isArray(filter.id)) return paged(allQuotes.filter((q) => filter.id.includes(q.id)), cfg)
+      return paged(allQuotes, cfg)
+    }
+    svc.listQuoteSends = async (filter: any, cfg: any) => {
+      let rows = contactSends
+      if (filter.recipient_contact_id) rows = rows.filter((s) => s.recipient_contact_id === filter.recipient_contact_id)
+      if (filter.quote_id) {
+        const ids = Array.isArray(filter.quote_id) ? filter.quote_id : [filter.quote_id]
+        rows = rows.filter((s) => ids.includes(s.quote_id))
+      }
+      return paged(rows, cfg)
+    }
+
+    const seen = new Map<string, any>()
+    let cursor: string | null = null
+    let guard = 0
+    while (true) {
+      const page = await svc.listContactQuoteHistory(ORG, CONTACT, { cursor, limit: 100 })
+      for (const q of page.quotes) {
+        expect(seen.has(q.id)).toBe(false) // no duplicate cards across pages
+        seen.set(q.id, q)
+      }
+      if (!page.has_more) break
+      cursor = page.next_cursor
+      if (++guard > 5) throw new Error("pagination runaway")
+    }
+    expect(seen.size).toBe(123) // 120 target-only + both + 2 recipient-only
+    expect(seen.get("daqt_both1").relation).toBe("both")
+    expect(seen.get("daqt_both1").sends).toHaveLength(2)
+    expect(seen.get("daqt_r0001").relation).toBe("recipient")
+    expect(seen.get("daqt_t000").relation).toBe("target")
+    expect(seen.has("daqt_r0002")).toBe(true)
+
+    const emptySvc = makeSvc()
+    emptySvc.listQuotes = async () => []
+    emptySvc.listQuoteSends = async () => []
+    const empty = await emptySvc.listContactQuoteHistory(ORG, "dacnt_nobody1", {})
+    expect(empty.quotes).toEqual([])
+    expect(empty.has_more).toBe(false)
+  })
+})
+
+describe("#779 G03/G04 route surfaces", () => {
+  const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+  const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+  beforeAll(() => {
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "http://127.0.0.1:9000"
+  })
+  afterAll(() => {
+    if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+    else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+    else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+  })
+
+  const makeRes = () => {
+    const res: any = { statusCode: 0, body: null }
+    res.setHeader = () => res
+    res.status = (c: number) => { res.statusCode = c; return res }
+    res.json = (b: any) => { if (!res.statusCode) res.statusCode = 200; res.body = b; return res }
+    res.send = (b: any) => { res.body = b; return res }
+    res.type = () => res
+    return res
+  }
+
+  test("contact detail: quote history failure surfaces 502 instead of empty history; success maps relations without person ids", async () => {
+    const detailReq = (quoteSvc: any) => ({
+      params: { id: "dacnt_01" },
+      query: { organization: ORG },
+      headers: { cookie: "da_session=tok_valid" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === "dogruadresAccess") return {
+            personalAuthorizedRehberDecision: async () => ({ organization_id: ORG, person_id: "p1" }),
+          }
+          if (name === DOGRUADRES_REHBER_MODULE) return {
+            getLiveContact: async () => ({ id: "dacnt_01", organization_id: ORG, display_name: "Ahmet", contact_type: "customer", status: "active" }),
+          }
+          if (name === DOGRUADRES_VEHICLE_MODULE) return { listVehicleContactLinks: async () => [] }
+          if (name === DOGRUADRES_QUOTE_MODULE) return quoteSvc
+          if (name === "__pg_connection__") return { raw: async () => ({ rows: [{ person_id: "p_sender", display_name: "Gönderen Adı" }] }) }
+          return {}
+        },
+      },
+    })
+
+    const failingRes = makeRes()
+    await contactDetailGet(detailReq({
+      listContactQuoteHistory: async () => { throw new Error("store unavailable") },
+    }) as any, failingRes)
+    expect(failingRes.statusCode).toBe(502)
+    expect(failingRes.body.code).toBe("QUOTE_HISTORY_UNAVAILABLE")
+    expect(failingRes.body.quote_history).toBeUndefined()
+
+    const okRes = makeRes()
+    await contactDetailGet(detailReq({
+      listContactQuoteHistory: async () => ({
+        quotes: [{
+          id: "daqt_both1", quote_number: "TKL-BOTH", title: "İkili", status: "sent", total_kurus: 200, currency: "TRY",
+          target_contact_id: "dacnt_01", target_name: "Ahmet", relation: "both",
+          sends: [{ version_number: 1, recipient_name: "Ahmet", recipient_channel: "manual", sent_at: "2026-12-01T10:00:00Z", sent_by_person_id: "p_sender" }],
+          created_at: "2026-12-01T09:00:00Z", sent_at: "2026-12-01T10:00:00Z",
+        }],
+        next_cursor: null, has_more: false,
+      }),
+    }) as any, okRes)
+    expect(okRes.statusCode).toBe(200)
+    expect(okRes.body.quote_history[0].relation).toBe("both")
+    expect(okRes.body.quote_history[0].sends[0].recipient_name).toBe("Ahmet")
+    expect(okRes.body.quote_history[0].sends[0].sent_by_display_name).toBe("Gönderen Adı")
+    expect(JSON.stringify(okRes.body)).not.toContain("p_sender")
+  })
+
+  test("profile route: owner PATCH succeeds, invalid tax rejected before service, access denied maps to 403", async () => {
+    const csrfToken = "a".repeat(43)
+    const makeReq = (accessStub: any, body: any) => ({
+      query: { organization: ORG },
+      body,
+      headers: { cookie: "da_session=tok_valid", "x-csrf-token": csrfToken, origin: "http://127.0.0.1:9000" },
+      scope: { resolve: () => accessStub },
+    })
+    const baseAccess = {
+      personalSession: async () => ({ csrf_hash: digest(csrfToken) }),
+      personalUpdateOrganizationProfile: async () => ({
+        organization_id: ORG, legal_name: "Deneme Tic. Ltd. Şti.", tax_identifier: "1234567890",
+        phone: "0216 000 00 00", address: "Merkez Mah. No:1", missing_fields: [], role: "owner",
+      }),
+      personalOrganizationProfile: async () => ({
+        organization_id: ORG, legal_name: null, tax_identifier: null, phone: null, address: null,
+        missing_fields: ["legal_name", "tax_identifier", "phone", "address"], role: "admin",
+      }),
+    }
+
+    const okRes = makeRes()
+    await profilePatch(makeReq(baseAccess, { legal_name: "Deneme Tic. Ltd. Şti.", tax_identifier: "1234567890" }) as any, okRes)
+    expect(okRes.statusCode).toBe(200)
+    expect(okRes.body.profile.missing_fields).toEqual([])
+
+    const badRes = makeRes()
+    await profilePatch(makeReq(baseAccess, { tax_identifier: "123" }) as any, badRes)
+    expect(badRes.statusCode).toBe(400)
+
+    const deniedRes = makeRes()
+    await profilePatch(makeReq({
+      ...baseAccess,
+      personalUpdateOrganizationProfile: async () => { throw new Error("Access denied") },
+    }, { company_phone: "0216 000 00 00" }) as any, deniedRes)
+    expect(deniedRes.statusCode).toBe(403)
+
+    const getRes = makeRes()
+    await profileGet(makeReq(baseAccess, {}) as any, getRes)
+    expect(getRes.statusCode).toBe(200)
+    expect(getRes.body.profile.missing_fields).toContain("address")
+  })
+
+  test("export route: company-incomplete official render maps to 409 with missing fields and passes no vehicle label", async () => {
+    let capturedOptions: any = null
+    const req: any = {
+      query: { organization: ORG, quote_id: "daqt_g03e", format: "pdf" },
+      headers: { cookie: "da_session=tok_valid" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === "dogruadresAccess") return {
+            personalOrganizations: async () => ({
+              organizations: [{ id: ORG, role: "owner" }], actor_type: "customer", actor_id: "c1", person_id: "p1",
+            }),
+          }
+          if (name === DOGRUADRES_QUOTE_MODULE) return {
+            exportQuoteDocument: async (_o: string, _q: string, _f: string, _a: any, _c: any, options: any) => {
+              capturedOptions = options
+              throw new Error("QUOTE_COMPANY_INCOMPLETE:phone,address")
+            },
+          }
+          return {}
+        },
+      },
+    }
+    const res = makeRes()
+    await exportGet(req, res)
+    expect(res.statusCode).toBe(409)
+    expect(res.body.missing_fields).toEqual(["phone", "address"])
+    expect(res.body.code).toBe("QUOTE_COMPANY_INCOMPLETE")
+    expect(capturedOptions.vehicleLabel).toBeUndefined()
+  })
+})

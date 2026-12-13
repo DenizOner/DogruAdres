@@ -190,6 +190,7 @@ export type ApprovedApplicationProvisioner = (request:Readonly<{
   legalName:string
   requestedSlug?:string|null
   taxIdentifier:string
+  landlinePhone?:string|null
   reviewerPersonId:string
   reviewerActorType:string
   reviewerActorId:string
@@ -372,6 +373,7 @@ export async function reviewOrganizationApplication(
       legalName:app.legal_name,
       requestedSlug:app.requested_slug??null,
       taxIdentifier:app.tax_identifier,
+      landlinePhone:app.landline_phone??null,
       reviewerPersonId:staffSession.person_id,
       reviewerActorType:staffSession.actor_type,
       reviewerActorId:staffSession.actor_id,

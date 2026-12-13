@@ -51,49 +51,90 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   const contact = await rehberService.getLiveContact(orgId, contactId)
   if (!contact) return res.status(404).json({ message: "Not found" })
 
+  // #779 G04: dependency failures surface as 502 degradations and are
+  // never masked as empty lists. Empty means genuinely no data.
   let vehicleLinks: any[] = []
   try {
     const vehicleSvc = req.scope.resolve<VehicleModuleService>(DOGRUADRES_VEHICLE_MODULE)
     if (vehicleSvc && typeof vehicleSvc.listVehicleContactLinks === "function") {
       // Vehicle module lists links by vehicle; fetch org links and filter.
-      const all = await (vehicleSvc as any).listVehicleContactLinks(orgId, undefined, false).catch(() => [])
+      const all = await (vehicleSvc as any).listVehicleContactLinks(orgId, undefined, false)
       vehicleLinks = Array.isArray(all)
         ? all.filter((l: any) => l && l.contact_id === contactId)
         : []
     }
   } catch {
-    vehicleLinks = []
+    return res.status(502).json({ message: "Araç bağlantıları yüklenemedi", code: "VEHICLE_LINKS_UNAVAILABLE" })
+  }
+
+  const limitRaw = req.query.limit !== undefined ? Number(req.query.limit) : 100
+  if (!Number.isInteger(limitRaw) || limitRaw < 1 || limitRaw > 100) {
+    return res.status(400).json({ message: "Geçersiz sayfalama parametresi" })
+  }
+  const cursor = typeof req.query.cursor === "string" ? req.query.cursor : null
+
+  // Sender display names (person ids never leave the server), mirroring
+  // the quotes route redaction practice.
+  const senderNames = new Map<string, string>()
+  try {
+    const pg = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
+    if (pg && typeof pg.raw === "function") {
+      const res2 = await pg.raw(
+        "SELECT m.person_id, p.display_name FROM da_organization_membership m JOIN da_person p ON p.id = m.person_id WHERE m.organization_id = ? AND m.deleted_at IS NULL AND m.revoked_at IS NULL AND m.status = 'active'",
+        [orgId]
+      )
+      for (const row of res2?.rows ?? []) {
+        if (row?.person_id && row?.display_name) senderNames.set(String(row.person_id), String(row.display_name))
+      }
+    }
+  } catch {
+    return res.status(502).json({ message: "Teklif geçmişi yüklenemedi", code: "QUOTE_HISTORY_UNAVAILABLE" })
   }
 
   let quoteHistory: any[] = []
+  let quoteHistoryPage: { next_cursor: string | null; has_more: boolean } = { next_cursor: null, has_more: false }
   try {
     const quoteSvc = req.scope.resolve<QuoteModuleService>(DOGRUADRES_QUOTE_MODULE)
-    if (quoteSvc && typeof (quoteSvc as any).listQuotes === "function") {
-      const quotes = await (quoteSvc as any).listQuotes(
-        { organization_id: orgId, recipient_contact_id: contactId },
-        { take: 100, order: { created_at: "DESC" } }
-      )
-      quoteHistory = Array.isArray(quotes)
-        ? quotes.map((q: any) => ({
-            id: q.id,
-            quote_number: q.quote_number,
-            title: q.title,
-            status: q.status,
-            total_kurus: q.total_kurus,
-            currency: q.currency,
-            recipient_name: q.recipient_name ?? null,
-            created_at: q.created_at,
-            sent_at: q.sent_at ?? null,
-          }))
-        : []
+    if (!quoteSvc || typeof (quoteSvc as any).listContactQuoteHistory !== "function") {
+      throw new Error("QUOTE_HISTORY_UNAVAILABLE")
     }
-  } catch {
-    quoteHistory = []
+    // #779 G02+G04: one entry per quote for target and/or send-recipient
+    // relations, cursor-paged beyond the former silent 100-row cap.
+    const page = await (quoteSvc as any).listContactQuoteHistory(orgId, contactId, { cursor, limit: limitRaw })
+    quoteHistoryPage = { next_cursor: page.next_cursor ?? null, has_more: Boolean(page.has_more) }
+    quoteHistory = (page.quotes ?? []).map((q: any) => ({
+      id: q.id,
+      quote_number: q.quote_number,
+      title: q.title,
+      status: q.status,
+      total_kurus: q.total_kurus,
+      currency: q.currency,
+      target_contact_id: q.target_contact_id ?? null,
+      target_name: q.target_name ?? null,
+      relation: q.relation,
+      sends: (q.sends ?? []).map((s: any) => ({
+        version_number: s.version_number,
+        recipient_name: s.recipient_name,
+        recipient_channel: s.recipient_channel,
+        sent_at: s.sent_at,
+        sent_by_display_name: s.sent_by_person_id
+          ? senderNames.get(String(s.sent_by_person_id)) ?? "Yetkili Gönderici"
+          : null,
+      })),
+      created_at: q.created_at,
+      sent_at: q.sent_at ?? null,
+    }))
+  } catch (error: any) {
+    if (String(error?.message ?? "") === "QUOTE_CURSOR_INVALID") {
+      return res.status(400).json({ message: "Geçersiz geçmiş imleci" })
+    }
+    return res.status(502).json({ message: "Teklif geçmişi yüklenemedi", code: "QUOTE_HISTORY_UNAVAILABLE" })
   }
 
   return res.json({
     contact: mapContactResponse(contact),
     vehicle_links: vehicleLinks,
     quote_history: quoteHistory,
+    quote_history_page: quoteHistoryPage,
   })
 }

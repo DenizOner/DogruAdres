@@ -254,13 +254,13 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
             <label class="da-label">Teklif Başlığı
               <input name="title" type="text" maxlength="160" required placeholder="Periyodik Bakım Teklifi" class="da-input">
             </label>
-            <label class="da-label">Rehber Kişisi (İsteğe Bağlı)
+            <label class="da-label">Teklif Hedefi (Rehber Kişisi, İsteğe Bağlı)
               <select id="company-vehicle-quote-contact-select" name="recipient_contact_id" class="da-input">
                 <option value="">Rehber kişisi seçilmedi</option>
               </select>
             </label>
-            <label class="da-label">Alıcı (İsteğe Bağlı)
-              <input name="recipient_name" type="text" maxlength="120" placeholder="Alıcı adı" class="da-input">
+            <label class="da-label">Hedef Adı (İsteğe Bağlı)
+              <input name="recipient_name" type="text" maxlength="120" placeholder="Hedef adı" class="da-input">
             </label>
             <label class="da-label">Geçerlilik (İş Günü)
               <input name="validity_business_days" type="number" min="1" max="365" value="7" class="da-input" style="width:6.5rem">
@@ -399,15 +399,32 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
       </label>
       <button type="submit" class="da-btn da-btn-sm da-btn-primary">Ayarları Kaydet</button>
     </form>
+    <h3 style="margin:.5rem 0 .25rem;font-size:.95rem">Kurumsal Bilgiler (Belgelerde Basılan Şirket Kimliği)</h3>
+    <p id="company-quote-company-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <form id="company-quote-company-form" class="da-form da-form-inline" hidden style="margin-bottom:.75rem">
+      <label class="da-label">Resmî Ticari Unvan
+        <input class="da-input" name="legal_name" type="text" maxlength="200" style="width:14rem">
+      </label>
+      <label class="da-label">Vergi Numarası
+        <input class="da-input" name="tax_identifier" type="text" maxlength="11" inputmode="numeric" style="width:8rem">
+      </label>
+      <label class="da-label">Şirket Telefonu
+        <input class="da-input" name="company_phone" type="text" maxlength="40" style="width:10rem">
+      </label>
+      <label class="da-label" style="flex:1">Resmî Şirket Adresi
+        <input class="da-input" name="official_address" type="text" maxlength="500">
+      </label>
+      <button type="submit" class="da-btn da-btn-sm da-btn-primary">Kurumsal Bilgileri Kaydet</button>
+    </form>
     <p id="company-quote-form-error" role="alert" aria-live="assertive" class="da-status-text da-error-text"></p>
     <form id="company-quote-create-form" class="da-form" novalidate hidden style="margin-bottom:.75rem">
       <div class="da-form da-form-inline">
-        <label class="da-label">Rehber Kişisi
+        <label class="da-label">Teklif Hedefi (Rehber Kişisi)
           <select id="company-quote-contact-select" name="recipient_contact_id" class="da-input">
             <option value="">Rehber kişisi seçin</option>
           </select>
         </label>
-        <label class="da-label">Alıcı Adı (İsteğe Bağlı)
+        <label class="da-label">Hedef Adı (İsteğe Bağlı)
           <input name="recipient_name" type="text" maxlength="120" placeholder="Örn. ABC Lojistik" class="da-input">
         </label>
         <label class="da-label">Araç (İsteğe Bağlı)
@@ -467,13 +484,13 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
         <label class="da-label">Başlık
           <input name="title" type="text" maxlength="160" required class="da-input">
         </label>
-        <label class="da-label">Rehber Kişisi
+        <label class="da-label">Teklif Hedefi (Rehber Kişisi)
           <select id="company-quote-edit-contact-select" name="recipient_contact_id" class="da-input"></select>
         </label>
         <label class="da-label">Araç
           <select id="company-quote-edit-vehicle-select" name="vehicle_id" class="da-input"></select>
         </label>
-        <label class="da-label">Alıcı Adı
+        <label class="da-label">Hedef Adı
           <input name="recipient_name" type="text" maxlength="120" class="da-input">
         </label>
         <label class="da-label">Geçerlilik (İş Günü)
@@ -500,11 +517,11 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
     <form id="company-quote-send-form" class="da-card da-card-inset da-form" novalidate hidden style="margin-bottom:.75rem">
       <div class="da-form da-form-inline">
         <strong id="company-quote-send-label">Teklif Gönderim Kaydı</strong>
-        <label class="da-label">Rehber Kişisi (İsteğe Bağlı)
+        <label class="da-label">Gönderim Alıcısı (İsteğe Bağlı)
           <select id="company-quote-send-contact-select" name="recipient_contact_id" class="da-input"></select>
         </label>
         <button type="button" id="company-quote-send-new-contact-toggle" class="da-btn da-btn-sm">+ Yeni Rehber Kişisi</button>
-        <label class="da-label">Alıcı Adı
+        <label class="da-label">Gönderim Alıcısı Adı
           <input name="recipient_name" type="text" maxlength="120" required placeholder="Alıcı adı girin" class="da-input">
         </label>
         <label class="da-label">Kanal

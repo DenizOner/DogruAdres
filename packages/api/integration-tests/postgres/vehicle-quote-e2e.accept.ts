@@ -23,6 +23,18 @@ export async function verifyVehicleAndQuoteE2E(
   }
 ) {
   const { q, organizationId, foreignOrganizationId, approverBrowser, approverPersonId } = ctx
+  // #779 G03: complete the test organization's official company profile
+  // BEFORE any quote version is created, so version snapshots carry all
+  // four fields and approve/official-export gates can pass. (Draft
+  // tolerance with incomplete data is covered in unit + PG16 suites.)
+  await q(
+    // Tax id must NOT collide with store-ui.exec.ts stage-9 fixture
+    // b22TaxId='1234567890': setting it on this active org would make
+    // the later duplicate-VKN check flag that journey's first
+    // application (observed ready-CI failure at store-ui.exec.ts:9611).
+    "UPDATE da_organization SET legal_name='E2E Test Otomotiv Tic. Ltd. Şti.', tax_identifier='9876543210', company_phone='0216 000 00 00', official_address='E2E Merkez Mah. No:1' WHERE id=$1",
+    [organizationId]
+  )
   // #779 four-eyes: approval must come from a DIFFERENT real signed-in
   // protected Owner (B). Approves execute through B's real session+CSRF
   // over HTTPS; A (creator) reloads the workspace afterwards.
@@ -289,14 +301,26 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(preSendV2.status, "approved", "Creating Rehber contact during send must not auto-mark quote sent")
   assert.equal(Number(preSendV2.approved_version), 2)
   await browser.click("#company-quote-send-form button[type='submit']")
-  await browser.wait("document.getElementById('company-quotes-list').textContent.includes('Veli Yeni Rehber') && document.getElementById('company-quotes-list').textContent.includes('[Gönderildi]')")
+  await browser.wait("document.getElementById('company-quotes-list').textContent.includes('[Gönderildi]')")
   const [newContactRow] = await q("SELECT id FROM da_org_contact WHERE organization_id=$1 AND display_name='Veli Yeni Rehber' AND deleted_at IS NULL", [organizationId])
   assert.ok(newContactRow?.id, "New Rehber contact created during send must persist in PG16")
-  const [sentV2] = await q("SELECT status, recipient_contact_id, recipient_name, approved_version FROM da_quote WHERE id=$1", [quoteId])
+  const [sentV2] = await q("SELECT status, recipient_contact_id, recipient_name, target_contact_id, target_name, approved_version FROM da_quote WHERE id=$1", [quoteId])
   assert.equal(sentV2.status, "sent")
-  assert.equal(sentV2.recipient_contact_id, newContactRow.id)
-  assert.equal(sentV2.recipient_name, "Veli Yeni Rehber")
+  // #779 G02: sending to Veli must NOT move the commercial target; the
+  // send recipient lives only on the append-only da_quote_send row.
+  assert.equal(sentV2.target_contact_id, contactId, "Quote target must remain Ahmet after send to Veli")
+  assert.equal(sentV2.recipient_contact_id, contactId, "Legacy recipient mirror must remain the target, not the send recipient")
+  assert.notEqual(sentV2.recipient_name, "Veli Yeni Rehber")
   assert.equal(Number(sentV2.approved_version), 2)
+  const v2SendRows = await q("SELECT recipient_contact_id, recipient_name FROM da_quote_send WHERE quote_id=$1 AND version_number=2 AND deleted_at IS NULL", [quoteId])
+  assert.equal(v2SendRows.length, 1, "Exactly one v2 send row must exist")
+  assert.equal(v2SendRows[0].recipient_contact_id, newContactRow.id, "v2 send recipient must be Veli on the send row")
+  assert.equal(v2SendRows[0].recipient_name, "Veli Yeni Rehber")
+  // #779 G01: v2 vehicle snapshot froze the vehicle identity at v2 creation.
+  const [liveVehicle] = await q("SELECT plate, vin FROM da_vehicle WHERE id=$1", [vehicleId])
+  const [v2VehicleSnap] = await q("SELECT vehicle_plate, vehicle_vin FROM da_quote_version WHERE quote_id=$1 AND version_number=2", [quoteId])
+  assert.equal(v2VehicleSnap.vehicle_vin, liveVehicle.vin, "v2 snapshot VIN must equal captured vehicle VIN")
+  assert.equal(v2VehicleSnap.vehicle_plate, liveVehicle.plate, "v2 snapshot plate must equal captured vehicle plate")
 
   // Real PDF & JPG export via authenticated session + historical v1 vs v2 content fidelity
   const exportsOk = await browser.eval(`(async () => {
@@ -319,7 +343,10 @@ export async function verifyVehicleAndQuoteE2E(
   assert.equal(exportsOk.pdfMagic, "%PDF-")
   const pdfDecoded = decodePdfHexText(exportsOk.pdfText)
   assert.ok(pdfDecoded.includes("E2E Coklu Kalem v2"), "v2 PDF must render v2 title")
-  assert.ok(pdfDecoded.includes("Veli Yeni Rehber"), "v2 PDF must render v2 recipient")
+  // #779 G02: the document addressee is the version TARGET (Ahmet), not
+  // the v2 send recipient (Veli); G01: full VIN from the snapshot.
+  assert.ok(pdfDecoded.includes("Ahmet Filo E2E"), "v2 PDF must render the target (Ahmet), not the send recipient")
+  assert.ok(pdfDecoded.includes("WBA2026E2E0001"), "v2 PDF must render the full snapshot VIN")
   assert.equal(exportsOk.jpgStatus, 200)
   assert.equal(exportsOk.jpgSoi, true)
   assert.equal(exportsOk.v1PdfStatus, 200)
@@ -440,28 +467,30 @@ export async function verifyVehicleAndQuoteE2E(
   })()`)
   assert.equal(archClone.status, 409, "Clone with archived target must be rejected: " + String(archClone.body).slice(0, 200))
 
-  // #779 Slice 3 (R3/C2 discriminating executed proof): Rehber-card quote
-  // history data path — recipient_contact_id-filtered list over real
-  // HTTP returns this contact's quotes (incl. main quote). NOTE: the
-  // main quote's CURRENT recipient_contact_id is Veli (v2 send mirrored
-  // onto da_quote), so filter by Veli's id; an unknown contact id
-  // returns an empty, org-scoped result (no cross-tenant leak).
+  // #779 G02+G04 (supersedes the Slice 3 recipient-filter proof): the
+  // Rehber detail history unions TARGET and SEND-RECIPIENT relations
+  // into one card per quote. Ahmet (target, also v1 send recipient)
+  // sees the main quote as target/both; Veli (v2 send recipient only)
+  // sees it as recipient; an unknown contact id is an org-scoped 404.
   const contactHistory = await browser.eval(`(async () => {
     const org = ${JSON.stringify(organizationId)};
-    const r1 = await fetch('/organization/quotes?organization=' + org + '&recipient_contact_id=' + encodeURIComponent(${JSON.stringify(newContactRow.id)}) + '&limit=100');
-    const b1 = await r1.json().catch(() => ({}));
-    const r2 = await fetch('/organization/quotes?organization=' + org + '&recipient_contact_id=dact_unknown_slice3&limit=100');
-    const b2 = await r2.json().catch(() => ({}));
+    const dAhmet = await (await fetch('/organization/contacts/' + encodeURIComponent(${JSON.stringify(contactId)}) + '/detail?organization=' + encodeURIComponent(org) + '&limit=100')).json().catch(() => ({}));
+    const dVeli = await (await fetch('/organization/contacts/' + encodeURIComponent(${JSON.stringify(newContactRow.id)}) + '/detail?organization=' + encodeURIComponent(org) + '&limit=100')).json().catch(() => ({}));
+    const rUnknown = await fetch('/organization/contacts/dacnt_unknown_slice3/detail?organization=' + encodeURIComponent(org));
+    const findMain = (d) => (Array.isArray(d?.quote_history) ? d.quote_history.find((x) => x.id === ${JSON.stringify(quoteId)}) : null);
+    const ahmetMain = findMain(dAhmet);
+    const veliMain = findMain(dVeli);
     return {
-      status: r1.status,
-      ids: Array.isArray(b1.quotes) ? b1.quotes.map((q) => q.id) : [],
-      unknownStatus: r2.status,
-      unknownTotal: b2.total,
+      ahmetRelation: ahmetMain?.relation || null,
+      ahmetSendCount: ahmetMain ? (ahmetMain.sends || []).length : -1,
+      veliRelation: veliMain?.relation || null,
+      unknownStatus: rUnknown.status,
     };
   })()`)
-  assert.equal(contactHistory.status, 200)
-  assert.ok(contactHistory.ids.includes(quoteId), "Contact-filtered quote history must include the main quote")
-  assert.equal(contactHistory.unknownTotal, 0, "Unknown contact filter must return empty org-scoped history")
+  assert.ok(contactHistory.ahmetRelation === "target" || contactHistory.ahmetRelation === "both", "Ahmet detail history must show the main quote as target/both, got " + contactHistory.ahmetRelation)
+  assert.ok(contactHistory.ahmetSendCount >= 1, "Ahmet was the v1 send recipient; sends must be listed under his card")
+  assert.equal(contactHistory.veliRelation, "recipient", "Veli detail history must show the main quote as send-recipient relation")
+  assert.equal(contactHistory.unknownStatus, 404, "Unknown contact detail must be an org-scoped 404 (no cross-tenant leak)")
 
   // >100 pagination: seed 105 rows, page 2 via real HTTP list
   await q(

@@ -10,4 +10,8 @@ export const QuoteSend = model.define("da_quote_send", {
   recipient_channel: model.enum(["email", "phone", "whatsapp", "manual"]),
   sent_at: model.dateTime(),
   sent_by_person_id: model.text(),
+  // #779 G02: optional client idempotency key; unique per
+  // (organization, quote) when present so a retried send request
+  // cannot create a duplicate append-only history row.
+  idempotency_key: model.text().nullable(),
 })
