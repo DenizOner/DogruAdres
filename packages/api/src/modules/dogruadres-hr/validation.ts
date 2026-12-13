@@ -64,9 +64,10 @@ export function assertRange(start: Date, end: Date | null, code = "HR_INVALID_RA
 
 export function reqInt(v: unknown, code: string, opts: { min?: number; max?: number } = {}): number {
   if (typeof v !== "number" || !Number.isInteger(v)) invalid(code)
-  if (opts.min !== undefined && v < opts.min) invalid(code)
-  if (opts.max !== undefined && v > opts.max) invalid(code)
-  return v
+  const n = v as number
+  if (opts.min !== undefined && n < opts.min) invalid(code)
+  if (opts.max !== undefined && n > opts.max) invalid(code)
+  return n
 }
 
 export function reqEnum<T extends string>(v: unknown, allowed: readonly T[], code: string): T {
@@ -93,7 +94,7 @@ export function leaveQuantity(input: {
       invalid("HR_INVALID_LEAVE_MINUTES")
     }
     if (input.endsAt < input.startsAt) invalid("HR_INVALID_RANGE")
-    return { unit: "hour", minutes }
+    return { unit: "hour", minutes: minutes as number }
   }
   const startDay = toDateValue(input.startsAt)
   const endDay = toDateValue(input.endsAt)
@@ -109,12 +110,13 @@ export function leaveQuantity(input: {
 
 export function validateCompensationInput(v: unknown) {
   if (!isRecord(v)) invalid("HR_INVALID_COMPENSATION")
-  const amount = reqInt(v.amount_minor, "HR_INVALID_AMOUNT_MINOR", { min: 1, max: 2147483647 })
-  const currency = reqText(v.currency, "HR_INVALID_CURRENCY", 3).toUpperCase()
+  const rec = v as Record<string, unknown>
+  const amount = reqInt(rec.amount_minor, "HR_INVALID_AMOUNT_MINOR", { min: 1, max: 2147483647 })
+  const currency = reqText(rec.currency, "HR_INVALID_CURRENCY", 3).toUpperCase()
   if (!/^[A-Z]{3}$/.test(currency)) invalid("HR_INVALID_CURRENCY")
-  const kind = reqEnum(v.kind, ["gross", "net"] as const, "HR_INVALID_COMPENSATION_KIND")
-  const fromRaw = v.effective_from ?? v.effectiveFrom
-  const toRaw = v.effective_to ?? v.effectiveTo ?? null
+  const kind = reqEnum(rec.kind, ["gross", "net"] as const, "HR_INVALID_COMPENSATION_KIND")
+  const fromRaw = rec.effective_from ?? rec.effectiveFrom
+  const toRaw = rec.effective_to ?? rec.effectiveTo ?? null
   const effectiveFrom = parseDateOnly(fromRaw, "HR_INVALID_EFFECTIVE_FROM")
   const effectiveTo = toRaw === null ? null : parseDateOnly(toRaw, "HR_INVALID_EFFECTIVE_TO")
   assertRange(effectiveFrom, effectiveTo, "HR_INVALID_EFFECTIVE_RANGE")
@@ -124,7 +126,7 @@ export function validateCompensationInput(v: unknown) {
 export function validateSha256(v: unknown): string | null {
   if (v === undefined || v === null) return null
   if (typeof v !== "string" || !/^[a-f0-9]{64}$/.test(v)) invalid("HR_INVALID_SHA256")
-  return v
+  return v as string
 }
 
 export function validateSizeBytes(v: unknown): number | null {

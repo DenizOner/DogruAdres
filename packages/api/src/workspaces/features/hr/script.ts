@@ -106,10 +106,11 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
   }
   function initHr(){
     const org=hrOrg();
-    if(el('hr-panel')&&org&&hrLoadedFor!==org){ hrLoadedFor=org; loadHr(org); loadHrGroups(org); }
-    if(el('hr-self-panel')&&org&&org!==initHr._selfFor){ initHr._selfFor=org; loadHrSelf(org); }
+    if(!org)return;
+    if(document.getElementById('hr-panel')&&hrLoadedFor!==org){ hrLoadedFor=org; loadHr(org); loadHrGroups(org); }
+    if(document.getElementById('hr-self-panel')&&org!==initHr._selfFor){ initHr._selfFor=org; loadHrSelf(org); }
   }
-  document.addEventListener('DOMContentLoaded',()=>{
+  if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('DOMContentLoaded',()=>{
     const create=el('hr-create-form');
     if(create)create.addEventListener('submit',async(ev)=>{
       ev.preventDefault(); const org=hrOrg(); if(!org)return;
