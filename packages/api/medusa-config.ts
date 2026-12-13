@@ -209,6 +209,9 @@ module.exports = withMercur({
     {
       resolve: './src/modules/dogruadres-quote',
     },
+    {
+      resolve: './src/modules/dogruadres-hr',
+    },
   ],
 })
 

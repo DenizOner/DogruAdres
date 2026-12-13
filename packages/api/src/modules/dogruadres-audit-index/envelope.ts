@@ -8,6 +8,7 @@ export const REHBER_AUDIT_SOURCE = "dogruadres-rehber" as const
 export const INVENTORY_AUDIT_SOURCE = "dogruadres-inventory" as const
 export const QUOTE_AUDIT_SOURCE = "dogruadres-quote" as const
 export const CATALOG_MERGE_AUDIT_SOURCE = "dogruadres-catalog-merge" as const
+export const HR_AUDIT_SOURCE = "dogruadres-hr" as const
 const reference = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,127}$/)
 const timestamp = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/).refine(value => {
   const date = new Date(value)
@@ -251,7 +252,34 @@ const catalogMergeSchema = z.object({
   occurred_at: timestamp,
 }).strict()
 
-const schema = z.union([foundationSchema, vehicleSchema, rehberSchema, inventorySchema, quoteSchema, catalogMergeSchema])
+const hrSchema = z.object({
+  version: z.literal(1),
+  source_module: z.literal(HR_AUDIT_SOURCE),
+  source_event_id: reference,
+  organization_id: reference,
+  actor: z.object({
+    person_id: reference,
+    type: z.enum(["user", "member", "customer"]),
+    id: reference,
+    role_context: z.enum(["owner", "admin", "member"]),
+  }).strict(),
+  action: z.enum([
+    "employee.created", "employee.updated", "employee.person_linked",
+    "employment_period.opened", "employment_period.closed",
+    "department.created", "department.updated", "department.archived",
+    "title.created", "title.updated", "title.archived",
+    "compensation.created", "compensation.closed",
+    "leave_type.created", "leave_type.updated",
+    "leave.requested", "leave.approved", "leave.rejected", "leave.cancelled",
+    "leave.balance_adjusted",
+    "document.created", "document.version_added", "document.archived",
+  ]),
+  resource: z.enum(["hr_employee", "hr_employment_period", "hr_department", "hr_title", "hr_compensation", "hr_leave_type", "hr_leave_request", "hr_leave_balance_entry", "hr_document"]),
+  target_id: reference,
+  occurred_at: timestamp,
+}).strict()
+
+const schema = z.union([foundationSchema, vehicleSchema, rehberSchema, inventorySchema, quoteSchema, catalogMergeSchema, hrSchema])
 
 export type AuditIndexEnvelopeV1 = z.infer<typeof schema>
 export function validateAuditIndexEnvelope(value: unknown): AuditIndexEnvelopeV1 {
@@ -310,6 +338,25 @@ export function projectRehberAuditEvent(value: unknown): AuditIndexEnvelopeV1 {
   return validateAuditIndexEnvelope({
     version: 1,
     source_module: REHBER_AUDIT_SOURCE,
+    source_event_id: source.id,
+    organization_id: source.organization_id,
+    actor: { person_id: source.actor_person_id, type: source.actor_type, id: source.actor_id, role_context: source.role_context },
+    action: source.action,
+    resource: source.resource,
+    target_id: source.target_id,
+    occurred_at: occurredAt instanceof Date ? occurredAt.toISOString() : occurredAt,
+  })
+}
+
+export function projectHrAuditEvent(value: unknown): AuditIndexEnvelopeV1 {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("INVALID_HR_AUDIT_SOURCE")
+  const source = value as Record<string, unknown>
+  if (source.module !== HR_AUDIT_SOURCE || source.deleted_at != null) throw new Error("INVALID_HR_AUDIT_SOURCE")
+  const occurredAt = source.occurred_at
+  if (occurredAt instanceof Date && !Number.isFinite(occurredAt.getTime())) throw new Error("INVALID_HR_AUDIT_SOURCE")
+  return validateAuditIndexEnvelope({
+    version: 1,
+    source_module: HR_AUDIT_SOURCE,
     source_event_id: source.id,
     organization_id: source.organization_id,
     actor: { person_id: source.actor_person_id, type: source.actor_type, id: source.actor_id, role_context: source.role_context },

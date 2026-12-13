@@ -4,6 +4,7 @@ import { scriptNotifications } from "../../features/notifications/script";
 import { scriptOrganizationsDrafts } from "../../personal/organizations/drafts";
 import { scriptOrganizationsSelect } from "../../organization/selection";
 import { scriptMemberships } from "../../features/memberships/script";
+import { scriptHr } from "../../features/hr/script";
 import { scriptAudit } from "../../features/audit/script";
 import { scriptStores } from "../../features/stores/script";
 import { scriptBuyer } from "../../features/buyer/script";
@@ -26,6 +27,7 @@ import { scriptInitialization } from "../runtime/initialization";
 export const personalConsoleScripts: string = [
   scriptApiClient,
   scriptNotifications,
+  scriptHr,
   scriptOrganizationsDrafts,
   scriptInvitations,
   scriptLaunchers,
@@ -42,6 +44,7 @@ export const organizationConsoleScripts: string = [
   scriptLaunchers,
   scriptOrganizationsSelect,
   scriptMemberships,
+  scriptHr,
   scriptAudit,
   scriptStores,
   scriptOrganizationClosingOwner,
@@ -75,6 +78,7 @@ export const consoleScripts: string = [
   scriptOrganizationsDrafts,
   scriptOrganizationsSelect,
   scriptMemberships,
+  scriptHr,
   scriptAudit,
   scriptStores,
   scriptOrganizationClosingOwner,
@@ -102,6 +106,7 @@ export {
   scriptOrganizationsDrafts,
   scriptOrganizationsSelect,
   scriptMemberships,
+  scriptHr,
   scriptAudit,
   scriptStores,
   scriptOrganizationClosingOwner,
