@@ -6,7 +6,7 @@
  * No protected writes, credentials or real documents are stored in evidence.
  */
 import assert from "node:assert/strict"
-import {randomBytes,createHash} from "node:crypto"
+import {randomBytes,createHash,randomInt} from "node:crypto"
 import {createServer as tlsServer,request as tlsRequest} from "node:https"
 import {createServer as plainServer} from "node:http"
 import {dirname} from "node:path"
@@ -10599,6 +10599,299 @@ export default async function({container}:any){
         assert.equal(Number((await q('select count(*)::int n from da_organization_application_document where application_id=$1',[documentedReviewId]))[0].n),1)
         process.stdout.write("PASS B22 Chrome/HTTP/PG16: staff starts in_review, applicant sees stage and withdraws; forged and replayed decisions denied, audit preserved\n")
 
+        // GAP-01 (#761): genuine platform reviewer/writer UI journey. The
+        // approve / correction / reject buttons themselves are clicked on
+        // disposable applications (earlier coverage of those decisions was
+        // fetch-level only), and staff-authority negatives run on the same
+        // real routes. Fresh application through the real applicant flow.
+        // IIFE scope below keeps the enclosing B22 function within TypeScript
+        // control-flow analysis limits (TS2563); destructured deps shadow the
+        // outer harness variables unchanged.
+        await (async ({signupChrome,reviewChrome,q,onePixelPng,signupPerson,reviewOverflowIds,reviewGrantId,rand})=>{
+        const gap01ApproveId="daorgapp_"+randomBytes(16).toString("hex")
+        const gap01TaxId=String(randomInt(1000000000,1900000000))
+        const gap01Create=await signupChrome.callFunction(
+          `async function(id,tax){
+            const s=await (await fetch('/personal/session')).json();
+            const r=await fetch('/personal/organization-applications',{
+              method:'POST',
+              headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+              body:JSON.stringify({application_id:id,expected_version:0,
+                business_kind:'legal_company',legal_name:'B22 Gap01 Reviewer Fixture',
+                landline_phone:'+90 212 555 00 00',tax_identifier:tax,
+                declared_activities:['service_repair'],primary_activity:'service_repair'})
+            });
+            return {status:r.status,body:await r.json()};
+          }`,gap01ApproveId,gap01TaxId)
+        assert.equal(gap01Create.status,201)
+        assert.equal(gap01Create.body.version,1)
+        const gap01Upload=await signupChrome.callFunction(
+          `async function(id,png){
+            const s=await (await fetch('/personal/session')).json();
+            const r=await fetch('/personal/organization-applications',{
+              method:'POST',
+              headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+              body:JSON.stringify({action:'upload_document',application_id:id,
+                expected_version:1,filename:'gap01-certificate.png',file_base64:png})
+            });
+            return {status:r.status,body:await r.json()};
+          }`,gap01ApproveId,onePixelPng)
+        assert.equal(gap01Upload.status,200)
+        assert.equal(gap01Upload.body.version,2)
+        await signupChrome.click('#organization-draft-refresh')
+        await signupChrome.wait("Array.from(document.querySelectorAll('#organization-draft-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'))")
+        await signupChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-draft-list p')).find(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Taslağı düzenle');if(!button)throw Error('Gap01 draft edit missing');button.click();return true})()")
+        await signupChrome.click('#organization-application-submit')
+        await signupChrome.wait("document.getElementById('organization-draft-status').textContent.includes('Başvuru platform incelemesine başarıyla gönderildi')")
+        assert.deepEqual(await q('select status,version from da_organization_application where id=$1',[gap01ApproveId]),
+          [{status:'submitted',version:3}])
+        const gap01OrgsBefore=Number((await q("select count(*)::int n from da_organization"))[0].n)
+        await reviewChrome.send("Page.bringToFront")
+        await reviewChrome.eval("document.getElementById('organization-review-refresh').onclick()")
+        await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'))")
+        await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Belgeyi Güvenli Önizle');if(!button)throw Error('Missing gap01 safe preview');button.click();return true})()")
+        await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture')&&p.querySelector('img')?.naturalWidth>0)")
+        await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'));const box=row?.querySelector('[role=region]');if(!box)throw Error('Missing gap01 preview scroll');box.scrollTop=box.scrollHeight;return true})()")
+        await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture')&&Array.from(p.querySelectorAll('button')).some(b=>b.textContent==='İşletmeyi Onayla'&&!b.hidden&&!b.disabled))")
+        const gap01ApproveIndex=await reviewChrome.eval(
+          "Array.from(document.querySelectorAll('#organization-review-list p')).findIndex(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'))")
+        assert.ok(gap01ApproveIndex>=0)
+        await reviewChrome.input('#organization-review-list p:nth-child('+(gap01ApproveIndex+1)+') input','GAP01 UI approve note')
+        await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='İşletmeyi Onayla');if(!button)throw Error('Missing gap01 approve');button.click();return true})()")
+        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'))")
+        const gap01Approved=(await q("select status,version,organization_id from da_organization_application where id=$1",[gap01ApproveId]))[0]
+        assert.equal(gap01Approved.status,"approved")
+        assert.ok(gap01Approved.organization_id,"UI approval must provision the organization")
+        assert.equal(Number((await q("select count(*)::int n from da_organization"))[0].n),gap01OrgsBefore+1,
+          "UI approval creates exactly one organization")
+        const gap01Memb=(await q("select person_id,role,protected_owner from da_organization_membership where organization_id=$1",[gap01Approved.organization_id]))[0]
+        assert.equal(gap01Memb.person_id,signupPerson)
+        assert.equal(gap01Memb.role,"owner")
+        assert.equal(gap01Memb.protected_owner,true)
+        assert.equal(Number((await q("select count(*)::int n from da_audit_event where action='organization.application_approved' and target_id=$1",[gap01ApproveId]))[0].n),1,
+          "UI approval audit exactly once")
+        assert.equal(Number((await q("select count(*)::int n from da_security_outbox x join da_audit_event a on a.id=x.audit_event_id where a.target_id=$1 and a.action='organization.application_approved'",[gap01ApproveId]))[0].n),1,
+          "UI approval outbox exactly once")
+        process.stdout.write("PASS B22 Chrome/HTTP/PG16: staff UI approve button provisions organization with audit/outbox and protected Owner\n")
+
+        // Correction via the real staff button, then successful reject via
+        // the real staff button, on disposable submitted fixture rows.
+        const gap01CorrectionId=reviewOverflowIds[2]
+        const gap01CorrectionIndex=await reviewChrome.eval(
+          "Array.from(document.querySelectorAll('#organization-review-list p')).findIndex(p=>p.textContent.startsWith('B22 Pagination Fixture 2 ('))")
+        assert.ok(gap01CorrectionIndex>=0,"Fixture 2 must be in the active reviewer queue")
+        await reviewChrome.input('#organization-review-list p:nth-child('+(gap01CorrectionIndex+1)+') input','GAP01 correction note')
+        await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.startsWith('B22 Pagination Fixture 2 ('));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Düzeltme İste');if(!button)throw Error('Missing staff correction');button.click();return true})()")
+        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 2 ('))")
+        assert.equal((await q("select status from da_organization_application where id=$1",[gap01CorrectionId]))[0].status,"correction_requested")
+        assert.equal(Number((await q("select count(*)::int n from da_audit_event where action='organization.application_correction_requested' and target_id=$1",[gap01CorrectionId]))[0].n),1,
+          "UI correction audit exactly once")
+
+        const gap01RejectId=reviewOverflowIds[3]
+        const gap01OrgsBeforeReject=Number((await q("select count(*)::int n from da_organization"))[0].n)
+        const gap01RejectIndex=await reviewChrome.eval(
+          "Array.from(document.querySelectorAll('#organization-review-list p')).findIndex(p=>p.textContent.startsWith('B22 Pagination Fixture 3 ('))")
+        assert.ok(gap01RejectIndex>=0,"Fixture 3 must be in the active reviewer queue")
+        await reviewChrome.input('#organization-review-list p:nth-child('+(gap01RejectIndex+1)+') input','GAP01 reject note')
+        await reviewChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-review-list p')).find(p=>p.textContent.startsWith('B22 Pagination Fixture 3 ('));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Reddet');if(!button)throw Error('Missing staff reject');button.click();return true})()")
+        await reviewChrome.wait("!Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 3 ('))")
+        assert.equal((await q("select status from da_organization_application where id=$1",[gap01RejectId]))[0].status,"rejected")
+        assert.equal(Number((await q("select count(*)::int n from da_audit_event where action='organization.application_rejected' and target_id=$1",[gap01RejectId]))[0].n),1,
+          "UI reject audit exactly once")
+        assert.equal(Number((await q("select count(*)::int n from da_organization"))[0].n),gap01OrgsBeforeReject,
+          "Rejecting an application must not create an organization")
+
+        // #800: processed-history tab lists decided applications; the
+        // applicant receives proactive decision notifications (receipts
+        // written in each decision transaction) with persistent read state.
+        await reviewChrome.click('#organization-review-tab-processed')
+        await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 3 (')&&p.textContent.includes('Reddedildi'))")
+        await reviewChrome.click('#organization-review-tab-active')
+        await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 4 ('))")
+        // Receipt-existence proof separated from visibility below: each
+        // decision transaction must have inserted the applicant receipt.
+        for(const receiptAction of ['organization.application_correction_requested','organization.application_rejected','organization.application_approved']){
+          const receiptCount=Number((await q("select count(*)::int n from da_notification_receipt n join da_audit_event a on a.id=n.audit_event_id where n.person_id=$1 and a.action=$2",[signupPerson,receiptAction]))[0].n)
+          assert.ok(receiptCount>=1,'At least one '+receiptAction+' receipt must exist for the applicant, got '+receiptCount)
+        }
+        assert.ok(Number((await q("select count(*)::int n from da_notification_receipt n join da_audit_event a on a.id=n.audit_event_id where n.person_id=$1 and a.action='organization.application_in_review'",[foreignPersonId]))[0].n)>=1,
+          'At least one in_review receipt must exist for the foreign applicant')
+        const gap01FetchNotifs=async()=>{
+          return signupChrome.callFunction(
+            `async function(){
+              const items=[];let offset=0,firstStatus=0;
+              for(let page=0;page<12;page++){
+                const r=await fetch('/organization/notifications?offset='+offset);
+                const b=await r.json();
+                if(page===0)firstStatus=r.status;
+                for(const n of (b.notifications||[]))items.push({id:n.id,title:n.title,read_at:n.read_at});
+                if(b.next_offset==null)break;
+                offset=b.next_offset;
+              }
+              return {status:firstStatus,items};
+            }`)
+        }
+        let gap01Notifs=await gap01FetchNotifs()
+        assert.equal(gap01Notifs.status,200)
+        // The staged in_review decision's applicant is the foreign Person
+        // (harness flips applicant_person_id above), so its receipt belongs
+        // to that person; signupPerson receives correction/reject/approve.
+        // API items expose server titles (no action field); PG asserts
+        // above anchor the underlying audit actions.
+        const gap01ExpectedTitles=['Başvurunuzda düzeltme istendi','Başvurunuz reddedildi','Başvurunuz onaylandı']
+        if(!gap01ExpectedTitles.every(t=>gap01Notifs.items.some(n=>n.title===t))){
+          // Earlier B22 sections may legitimately leave store_operations
+          // platform notices off; reset preferences to defaults (all
+          // platform channels on) through the real endpoint, then re-read.
+          const gap01ResetStatus=await signupChrome.callFunction(
+            `async function(){
+              const s=await (await fetch('/personal/session')).json();
+              const g=await (await fetch('/personal/notification-preferences')).json();
+              const r=await fetch('/personal/notification-preferences',{method:'POST',
+                headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+                body:JSON.stringify({action:'reset_defaults',expected_version:g.version??0})});
+              return r.status;
+            }`)
+          assert.ok(gap01ResetStatus===200,"Preference reset to defaults must succeed, got "+gap01ResetStatus)
+          const gap01PrefsAfter=await signupChrome.callFunction(
+            `async function(){const g=await (await fetch('/personal/notification-preferences')).json();return g.preferences?.store_operations?.platform}`)
+          assert.equal(gap01PrefsAfter,true,"store_operations platform preference must be enabled after reset")
+          gap01Notifs=await gap01FetchNotifs()
+        }
+        for(const expectedTitle of gap01ExpectedTitles){
+          assert.ok(gap01Notifs.items.some(n=>n.title===expectedTitle),
+            'Applicant must receive proactive decision notification titled '+expectedTitle)
+        }
+        const gap01ForeignNotifs=await foreignDraftChrome.callFunction(
+          `async function(){
+            const items=[];let offset=0;
+            for(let page=0;page<12;page++){
+              const r=await fetch('/organization/notifications?offset='+offset);
+              const b=await r.json();
+              for(const n of (b.notifications||[]))items.push(n.title);
+              if(b.next_offset==null)break;
+              offset=b.next_offset;
+            }
+            return items;
+          }`)
+        assert.ok(gap01ForeignNotifs.includes('Başvurunuz incelemeye alındı'),
+          'Foreign applicant must receive proactive in-review decision notification')
+        const gap01RejectedNotice=gap01Notifs.items.find(n=>n.title==='Başvurunuz reddedildi')
+        const gap01MarkRead=await signupChrome.callFunction(
+          `async function(id){
+            const s=await (await fetch('/personal/session')).json();
+            const r=await fetch('/organization/notifications',{method:'POST',
+              headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+              body:JSON.stringify({id})});
+            return r.status;
+          }`,gap01RejectedNotice.id)
+        assert.ok(gap01MarkRead===200||gap01MarkRead===204,"Marking the decision notification read must succeed, got "+gap01MarkRead)
+        const gap01NotifsAfter=await signupChrome.callFunction(
+          `async function(){
+            const r=await fetch('/organization/notifications');
+            const b=await r.json();
+            return {status:r.status,items:(b.notifications||[]).map(n=>({id:n.id,title:n.title,read_at:n.read_at}))};
+          }`)
+        assert.ok(gap01NotifsAfter.items.find(n=>n.id===gap01RejectedNotice.id)?.read_at,
+          "Decision notification read state must persist")
+
+        // F3: a staff reviewer must never preview or decide their OWN
+        // application on the real routes; the attempt changes nothing.
+        const gap01SelfId="daorgapp_"+randomBytes(16).toString("hex")
+        const gap01SelfTax=String(randomInt(1000000000,1900000000))
+        const gap01SelfCreate=await reviewChrome.callFunction(
+          `async function(id,tax){
+            const s=await (await fetch('/personal/session')).json();
+            const r=await fetch('/personal/organization-applications',{
+              method:'POST',
+              headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+              body:JSON.stringify({application_id:id,expected_version:0,
+                business_kind:'legal_company',legal_name:'B22 Gap01 Self Review Fixture',
+                landline_phone:'+90 212 555 00 00',tax_identifier:tax,
+                declared_activities:['service_repair'],primary_activity:'service_repair'})
+            });
+            return {status:r.status,body:await r.json()};
+          }`,gap01SelfId,gap01SelfTax)
+        assert.equal(gap01SelfCreate.status,201)
+        const gap01SelfUpload=await reviewChrome.callFunction(
+          `async function(id,png){
+            const s=await (await fetch('/personal/session')).json();
+            const r=await fetch('/personal/organization-applications',{
+              method:'POST',
+              headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+              body:JSON.stringify({action:'upload_document',application_id:id,
+                expected_version:1,filename:'gap01-self-certificate.png',file_base64:png})
+            });
+            return {status:r.status,body:await r.json()};
+          }`,gap01SelfId,onePixelPng)
+        assert.equal(gap01SelfUpload.status,200)
+        const gap01SelfSubmit=await reviewChrome.callFunction(
+          `async function(id){
+            const s=await (await fetch('/personal/session')).json();
+            const r=await fetch('/personal/organization-applications',{
+              method:'POST',
+              headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+              body:JSON.stringify({action:'submit',application_id:id,expected_version:2})
+            });
+            return {status:r.status,body:await r.json()};
+          }`,gap01SelfId)
+        assert.equal(gap01SelfSubmit.status,200)
+        assert.equal(gap01SelfSubmit.body.status,"submitted")
+        const gap01SelfPreview=await reviewChrome.callFunction(
+          `async function(id){
+            const r=await fetch('/platform/organization-applications?action=review_preview&application_id='+encodeURIComponent(id));
+            return r.status;
+          }`,gap01SelfId)
+        assert.equal(gap01SelfPreview,403,"Reviewer must never preview their own application")
+        const gap01SelfDecision=await reviewChrome.callFunction(
+          `async function(id){
+            const s=await (await fetch('/personal/session')).json();
+            const r=await fetch('/platform/organization-applications',{method:'POST',
+              headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+              body:JSON.stringify({action:'review_decision',application_id:id,
+                expected_version:3,decision:'start_review'})});
+            return r.status;
+          }`,gap01SelfId)
+        assert.equal(gap01SelfDecision,403,"Reviewer must never decide their own application")
+        assert.deepEqual(await q('select status,version from da_organization_application where id=$1',[gap01SelfId]),
+          [{status:'submitted',version:3}])
+        assert.equal(Number((await q("select count(*)::int n from da_audit_event where action='organization.application_in_review' and target_id=$1",[gap01SelfId]))[0].n),0,
+          "Self-review attempt must not write a decision audit")
+        process.stdout.write("PASS B22 Chrome/HTTP/PG16: staff self-review denied on real routes (preview and decision), applicant decision notifications visible with read persistence, processed tab lists decided applications\n")
+
+        // Authority negatives on the same real platform routes: anonymous,
+        // CSRF-less decision, wrong-task grant, then revoked review grant.
+        const gap01AnonQueue=await reviewChrome.eval(
+          "(async()=>{const r=await fetch('/platform/organization-applications?action=review_queue',{credentials:'omit'});return r.status})()")
+        assert.equal(gap01AnonQueue,403,"Anonymous reviewer queue access must be denied")
+        const gap01CsrfLess=await reviewChrome.eval(
+          "(async()=>{const r=await fetch('/platform/organization-applications',{method:'POST',"+
+          "headers:{'content-type':'application/json'},"+
+          "body:JSON.stringify({action:'review_decision',application_id:"+JSON.stringify(gap01CorrectionId)+
+          ",expected_version:2,decision:'reject',notes:'csrf yok'})});return r.status})()")
+        assert.equal(gap01CsrfLess,403,"CSRF-less review decision must be denied")
+        const gap01WrongTaskGrantId="da_staff_gap01wrong_"+rand
+        await q(`insert into da_platform_staff_grant(id,person_id,task,resource,granted_by_person_id,reason)
+          values($1,$2,'store.approve','platform',$2,'B22 GAP01 wrong-task negative fixture')`,
+          [gap01WrongTaskGrantId,signupPerson])
+        const gap01WrongTask=await signupChrome.eval(
+          "(async()=>{const r=await fetch('/platform/organization-applications?action=review_queue');return r.status})()")
+        assert.equal(gap01WrongTask,403,"Wrong-task grant must not confer organization.review authority")
+        await q("update da_platform_staff_grant set revoked_at=clock_timestamp() where id=$1",[gap01WrongTaskGrantId])
+        await q("update da_platform_staff_grant set revoked_at=clock_timestamp() where id=$1",[reviewGrantId])
+        const gap01Revoked=await reviewChrome.eval(
+          "(async()=>{const r=await fetch('/platform/organization-applications?action=review_queue');return r.status})()")
+        assert.equal(gap01Revoked,403,"Revoked review grant must deny the reviewer queue")
+        // Restore the shared applicant browser to the workspace state the
+        // downstream primary-binding assertions assume (real reload +
+        // server-owned session/links rendering; never DOM shortcuts). This
+        // block drove the drafts editor/submit UI on signupChrome, so the
+        // initial-load bindings render can no longer be assumed.
+        await signupChrome.send("Page.reload",{ignoreCache:true})
+        await signupChrome.wait("document.readyState==='complete' && document.querySelector('#bindings p')?.textContent.includes('Giriş hesabına bağlı müşteri kaydı')")
+        process.stdout.write("PASS B22 Chrome/HTTP/PG16: staff UI correction and reject buttons persist audited decisions; anonymous, wrong-task, CSRF-less and revoked-grant attempts denied\n")
+        })({signupChrome,reviewChrome,q,onePixelPng,signupPerson,reviewOverflowIds,reviewGrantId,rand})
+
         await reviewChrome.eval("window.dispatchEvent(new Event('pagehide'))")
         assert.equal(await reviewChrome.eval(
           "document.getElementById('organization-review-list').textContent"),"",
@@ -10886,7 +11179,7 @@ export default async function({container}:any){
       else process.env.DOGRUADRES_PUBLIC_ORIGIN=originalPublicOrigin
     }
 
-    process.stdout.write("NOT TESTED B22 Chrome: actual platform document reviewer/writer, buyer checkout, independent acceptance and atomic cross-module revocation\n")
+    process.stdout.write("NOT TESTED B22 Chrome: buyer checkout, independent acceptance and atomic cross-module revocation\n")
 
   }catch(error){
     // Preserve the first failed browser/HTTP assertion, rather than replacing

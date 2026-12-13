@@ -225,7 +225,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   try {
-    await invService.completeOfferTransfer(orgId, reserved.ledger.id, reserved.actor)
+    await invService.completeOfferTransfer(orgId, reserved.ledger.id, reserved.actor, adapter)
   } catch {
     // Medusa offer inventory was already incremented; never blindly restore internal stock.
     // Attempt to revert the offer increment first; only compensate internal stock if revert succeeds.

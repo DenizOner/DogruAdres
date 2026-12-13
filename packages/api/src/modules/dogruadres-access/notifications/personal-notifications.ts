@@ -42,7 +42,11 @@ export class PersonalNotifications {
                           'organization.store_application_rejected',
                           'organization.store_reactivated',
                           'organization.store_draft_permission_granted',
-                          'organization.store_draft_permission_revoked')
+                          'organization.store_draft_permission_revoked',
+                          'organization.application_in_review',
+                          'organization.application_correction_requested',
+                          'organization.application_rejected',
+                          'organization.application_approved')
              and (pref.preferences->'store_operations'->>'platform')::boolean = false)
             or
             (a.action in ('organization.membership_invited',
@@ -68,6 +72,14 @@ export class PersonalNotifications {
       and (
         (a.action='session.locked' and a.actor_person_id=n.person_id
           and a.resource='identity-session' and a.organization_id is null
+          and exists(select 1 from da_security_outbox x where x.audit_event_id=a.id))
+        or
+        -- #800: organization-application review decisions are personal
+        -- notices for the applicant (receipt owner), incl. pre-approval
+        -- decisions with no organization yet; never staff payloads.
+        (a.action in ('organization.application_in_review','organization.application_correction_requested','organization.application_rejected','organization.application_approved')
+          and a.resource='organization-application'
+          and a.target_id ~ '^daorgapp_[A-Za-z0-9_-]+$'
           and exists(select 1 from da_security_outbox x where x.audit_event_id=a.id))
         or
         (a.action in ('organization.store_application_right_enabled',
@@ -262,6 +274,10 @@ export class PersonalNotifications {
         const platformAppeal=n.action === 'organization.store_platform_closing_appealed'
         const platformFinalReview=n.action === 'organization.store_platform_closing_final_review_requested'
         const platformReviewDecision=n.action === 'organization.store_platform_closing_review_decided'
+        const appInReview=n.action==='organization.application_in_review'
+        const appCorrection=n.action==='organization.application_correction_requested'
+        const appRejected=n.action==='organization.application_rejected'
+        const appApproved=n.action==='organization.application_approved'
         const adminAlert=n.action === 'organization.store_platform_closing_mail_admin_alert'
         const lateOwner=n.action === 'organization.store_platform_closing_owner_added'
         const buyerGranted=n.action === 'organization.buyer_permission_granted'
@@ -302,9 +318,13 @@ export class PersonalNotifications {
             'Üst inceleme başvurusu kaydedildi':platformReviewDecision?
             'Mağaza itirazı hakkında gerekçeli karar verildi':lateOwner?
             'Sorumluluğunuza yeni geçen mağazada kapatma süreci var':adminAlert?
-            'Kapatma e-postaları teslim edilemedi — yönetici uyarısı':opened?
+            'Kapatma e-postaları teslim edilemedi — yönetici uyarısı':appInReview?
+            'Başvurunuz incelemeye alındı':appCorrection?
+            'Başvurunuzda düzeltme istendi':appRejected?
+            'Başvurunuz reddedildi':appApproved?
+            'Başvurunuz onaylandı':opened?
             'Yeni mağaza başvuru hakkı açıldı':'Yeni mağaza başvuru hakkı durduruldu',
-          context:locked?'Kişisel hesabınız':n.organization_name,
+          context:(locked||((appInReview||appCorrection||appRejected||appApproved)&&!n.organization_name))?'Kişisel hesabınız':n.organization_name,
           description:locked?
             'Bir tarayıcı oturumunuz kilitlendi. Yeniden açmak için giriş yapabilirsiniz.':
             membershipJoined?'Şirket üyeliğiniz etkinleştirildi. Yetkileriniz Owner tarafından tanımlandıkça burada bilgilendirilirsiniz.':
@@ -331,7 +351,11 @@ export class PersonalNotifications {
             platformReviewDecision?'Şirketinizin mağazası hakkındaki itiraz için gerekçeli karar verildi. Sonucu ve özel gerekçesini güvenli şirket alanından görün. Satışlar otomatik açılmaz.':lateOwner?
             'Artık Owner olduğunuz mağazada daha önce başlatılmış platform kapatma süreci sürüyor. Yeni satışlar durduruldu; ayrıntı ve itiraz durumunu güvenli şirket alanınızdan kontrol edin.':adminAlert?
             'Kapatma güvenlik e-postasının dört denemede de teslimi doğrulanamadı. İtiraz süresi otomatik başlatıldı; teslimat sorununu yetkili platform kapatma ekranından inceleyin.':
-            opened?
+            appInReview?
+            'Başvurunuz platform incelemesine alındı. Sonucu bu bildirimlerden ve başvuru taslaklarınızdan takip edebilirsiniz.':appCorrection?
+            'Başvurunuzda düzeltme istendi. Gerekli düzeltmeyi başvuru taslağınızdan yapıp yeniden gönderebilirsiniz.':appRejected?
+            'Başvurunuz platform incelemesi sonucunda reddedildi. Ayrıntıları başvuru taslaklarınızdan inceleyebilirsiniz.':appApproved?
+            'Başvurunuz onaylandı ve şirketiniz oluşturuldu. Şirket alanından devam edebilirsiniz.':opened?
             'Şirketiniz yeniden yeni mağaza başvurusu gönderebilir. Bekleyen başvurular otomatik onaylanmaz.':
             'Şirketinizin yeni mağaza başvuruları durduruldu. Mevcut faal mağazalar etkilenmez.'
         }
@@ -358,7 +382,11 @@ export class PersonalNotifications {
                             'organization.store_application_rejected',
                             'organization.store_reactivated',
                             'organization.store_draft_permission_granted',
-                            'organization.store_draft_permission_revoked')
+                            'organization.store_draft_permission_revoked',
+                            'organization.application_in_review',
+                            'organization.application_correction_requested',
+                            'organization.application_rejected',
+                            'organization.application_approved')
                and (pref.preferences->'store_operations'->>'platform')::boolean = false)
               or
               (a.action in ('organization.membership_invited',
@@ -384,6 +412,12 @@ export class PersonalNotifications {
         and (
           (a.action='session.locked' and a.actor_person_id=n.person_id
             and a.resource='identity-session' and a.organization_id is null
+            and exists(select 1 from da_security_outbox x where x.audit_event_id=a.id))
+          or
+          -- #800 mirror of list(): applicant application-decision notices.
+          (a.action in ('organization.application_in_review','organization.application_correction_requested','organization.application_rejected','organization.application_approved')
+            and a.resource='organization-application'
+            and a.target_id ~ '^daorgapp_[A-Za-z0-9_-]+$'
             and exists(select 1 from da_security_outbox x where x.audit_event_id=a.id))
           or
           (a.action in ('organization.store_application_right_enabled',

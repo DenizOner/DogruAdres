@@ -63,7 +63,7 @@ describe("CatalogMergeModuleService & validation", () => {
         canonical_product_id: "prod_X",
         reason: "Aynı fiziksel Bosch fren balatası",
       },
-      adminActor,
+      async () => adminActor,
       { transactionManager: txManager } as any
     )
 
@@ -86,7 +86,7 @@ describe("CatalogMergeModuleService & validation", () => {
     const unmerged = await svc.unmergeMapping(
       mapping.id,
       "Yanlış eşleme düzeltildi",
-      adminActor,
+      async () => adminActor,
       { transactionManager: txManager } as any
     )
     expect(unmerged.status).toBe("unmerged")
@@ -107,14 +107,14 @@ describe("CatalogMergeModuleService & validation", () => {
     await expect(
       svc.mergeProducts(
         { source_product_id: "prod_X", canonical_product_id: "prod_X", reason: "Geçersiz" },
-        adminActor,
+        async () => adminActor,
         { transactionManager: txManager } as any
       )
     ).rejects.toThrow(CatalogMergeInputError)
 
     await svc.mergeProducts(
       { source_product_id: "prod_Y", canonical_product_id: "prod_X", reason: "Aynı ürün" },
-      adminActor,
+      async () => adminActor,
       { transactionManager: txManager } as any
     )
 
@@ -122,7 +122,7 @@ describe("CatalogMergeModuleService & validation", () => {
     await expect(
       svc.mergeProducts(
         { source_product_id: "prod_Y", canonical_product_id: "prod_Z", reason: "Tekrar" },
-        adminActor,
+        async () => adminActor,
         { transactionManager: txManager } as any
       )
     ).rejects.toThrow("CATALOG_SOURCE_ALREADY_MERGED")
@@ -131,7 +131,7 @@ describe("CatalogMergeModuleService & validation", () => {
     await expect(
       svc.mergeProducts(
         { source_product_id: "prod_Z", canonical_product_id: "prod_Y", reason: "Zincir" },
-        adminActor,
+        async () => adminActor,
         { transactionManager: txManager } as any
       )
     ).rejects.toThrow("CATALOG_TARGET_IS_MERGED_ALIAS")
@@ -140,7 +140,7 @@ describe("CatalogMergeModuleService & validation", () => {
     await expect(
       svc.mergeProducts(
         { source_product_id: "prod_X", canonical_product_id: "prod_W", reason: "Zincir" },
-        adminActor,
+        async () => adminActor,
         { transactionManager: txManager } as any
       )
     ).rejects.toThrow("CATALOG_SOURCE_HAS_CHILDREN")
@@ -196,5 +196,23 @@ describe("CatalogMergeModuleService & validation", () => {
     expect(calls.some((s) => s.includes("pg_advisory_xact_lock"))).toBe(true)
     expect(calls.some((s) => s.includes("FOR UPDATE"))).toBe(true)
     expect(store).toHaveLength(0)
+  })
+
+  it("refuses plain-object authorizers without a fresh staff adapter function (INT-05 seam closure, #761)", async () => {
+    const { svc, txManager, store, audits, outboxes } = makeService()
+    await expect(
+      svc.mergeProducts(
+        {
+          source_product_id: "prod_Y",
+          canonical_product_id: "prod_X",
+          reason: "Sahte aktor",
+        },
+        adminActor as any,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("CATALOG_MERGE_ACCESS_DENIED")
+    expect(store).toHaveLength(0)
+    expect(audits).toHaveLength(0)
+    expect(outboxes).toHaveLength(0)
   })
 })

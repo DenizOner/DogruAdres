@@ -436,6 +436,9 @@ async function run(){
               x==="PASS B22 Chrome/HTTP/PG16: full two-page PDF preview, approval disabled until final page scrolled" ||
               x==="PASS B22 Chrome/HTTP/PG16: staff starts in_review, applicant sees stage and withdraws; forged and replayed decisions denied, audit preserved" ||
               x==="PASS B22 Chrome/HTTP/PG16: changed signature triggers genuine re-scan; unchanged reuse; damaged PNG regenerated" ||
+              x==="PASS B22 Chrome/HTTP/PG16: staff UI approve button provisions organization with audit/outbox and protected Owner" ||
+              x==="PASS B22 Chrome/HTTP/PG16: staff UI correction and reject buttons persist audited decisions; anonymous, wrong-task, CSRF-less and revoked-grant attempts denied" ||
+              x==="PASS B22 Chrome/HTTP/PG16: staff self-review denied on real routes (preview and decision), applicant decision notifications visible with read persistence, processed tab lists decided applications" ||
               x==="PASS B22 PG16: duplicate activity direct SQL 23514; original private draft unchanged" ||
               x==="PASS B22 PG16/Chrome: legacy-shaped empty activity draft []/NULL, private GET and visible edit persist same id/person to v2; no Organization/Owner" ||
               storeDraftNegativeMarkers.includes(x as (typeof storeDraftNegativeMarkers)[number]) ||
@@ -644,6 +647,15 @@ async function run(){
         assert.ok(result.split("\n").includes(
           "PASS B22 Chrome/HTTP/PG16: individual business PNG two retained versions, independent staff approval, one Person two protected Owner Organizations, foreign denied"),
           "Missing real Chrome/HTTP/PG16 individual business two retained private document versions and independent protected Owner acceptance")
+        assert.ok(result.split("\n").includes(
+          "PASS B22 Chrome/HTTP/PG16: staff UI approve button provisions organization with audit/outbox and protected Owner"),
+          "Missing real Chrome staff UI approve-button journey (GAP-01 reviewer/writer)")
+        assert.ok(result.split("\n").includes(
+          "PASS B22 Chrome/HTTP/PG16: staff UI correction and reject buttons persist audited decisions; anonymous, wrong-task, CSRF-less and revoked-grant attempts denied"),
+          "Missing real Chrome staff UI correction/reject decisions and authority negatives (GAP-01)")
+        assert.ok(result.split("\n").includes(
+          "PASS B22 Chrome/HTTP/PG16: staff self-review denied on real routes (preview and decision), applicant decision notifications visible with read persistence, processed tab lists decided applications"),
+          "Missing real Chrome staff self-review denial, decision-notification and processed-tab journey (parent GAP F2/F3)")
         assert.ok(result.split("\n").some(line=>line.startsWith(
           "PASS B22 Chrome: first Person signup HTTPS/PG16, mandatory mobile400, native Customer to one Person")),
           "Missing real Chrome/PG16 successful first Person signup evidence")

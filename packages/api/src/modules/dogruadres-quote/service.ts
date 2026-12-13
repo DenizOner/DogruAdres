@@ -54,7 +54,7 @@ export type QuoteAuthorizationAdapter = (
   organizationId: string,
   context?: Context
 ) => Promise<VerifiedQuoteMutation>
-export type QuoteMutationContext = Context & { mutationActor?: VerifiedQuoteMutation }
+export type QuoteMutationContext = Context
 
 const QuoteBaseService = MedusaService({
   Quote,
@@ -103,14 +103,10 @@ export default class QuoteModuleService extends QuoteBaseService {
     adapter?: QuoteAuthorizationAdapter,
     context?: QuoteMutationContext
   ): Promise<VerifiedQuoteMutation> {
-    if (adapter) {
-      return adapter(operation, organizationId, context)
+    if (typeof adapter !== "function") {
+      throw new Error("QUOTE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
     }
-    const actor = context?.mutationActor
-    if (actor && actor.organizationId === organizationId) {
-      return actor
-    }
-    throw new Error("QUOTE_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    return adapter(operation, organizationId, context)
   }
 
   private assertActor_(actor: VerifiedQuoteMutation, organizationId: string, operation: QuoteOperation) {

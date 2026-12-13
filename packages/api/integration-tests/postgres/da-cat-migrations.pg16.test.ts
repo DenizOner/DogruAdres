@@ -6,6 +6,7 @@ import { Migration20261203010000 } from "../../src/modules/dogruadres-audit-inde
 import { Migration20261202000000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261202000000"
 import { Migration20261202010000 } from "../../src/modules/dogruadres-catalog-merge/migrations/Migration20261202010000"
 import { Migration20261203020000 } from "../../src/modules/dogruadres-inventory/migrations/Migration20261203020000"
+import { Migration20261213010000 } from "../../src/modules/dogruadres-inventory/migrations/Migration20261213010000"
 
 type QueryClient = {
   unsafe(sql: string, params?: readonly unknown[]): Promise<any[]>
@@ -73,6 +74,8 @@ async function main() {
       if (!invReg[0]?.tbl) {
         await apply(tx, Migration20261203020000)
       }
+      // #798: extend audit action CHECK (idempotent within rolled-back tx).
+      await apply(tx, Migration20261213010000)
     })
 
     // 1. Verify da_audit_index_entry_source_module_check allows new modules
@@ -150,6 +153,21 @@ async function main() {
         )
       )
       await tx.unsafe("ROLLBACK TO SAVEPOINT sp_dup_idem")
+
+      // 4. #798: transfer-completion audit action accepted by the extended
+      // CHECK (Migration20261213010000); unknown actions still rejected.
+      await tx.unsafe(
+        `INSERT INTO da_inventory_audit_event (id, organization_id, actor_person_id, actor_type, actor_id, role_context, action, target_id, occurred_at, changed_fields)
+         VALUES ('daiae_pg1', 'daorg_pg1', 'daprs_owner', 'user', 'usr_1', 'owner', 'inventory.transfer_completed', 'daii_pg1', now(), '{"fields":["transfer_status"]}'::jsonb)`
+      )
+      await tx.unsafe("SAVEPOINT sp_bad_action")
+      await assert.rejects(
+        tx.unsafe(
+          `INSERT INTO da_inventory_audit_event (id, organization_id, actor_person_id, actor_type, actor_id, role_context, action, target_id, occurred_at, changed_fields)
+           VALUES ('daiae_pg2', 'daorg_pg1', 'daprs_owner', 'user', 'usr_1', 'owner', 'inventory.bogus_action', 'daii_pg1', now(), '{}'::jsonb)`
+        )
+      )
+      await tx.unsafe("ROLLBACK TO SAVEPOINT sp_bad_action")
       throw new Error("ROLLBACK_TEST_TX")
     }).catch((err: any) => {
       if (err?.message !== "ROLLBACK_TEST_TX") throw err

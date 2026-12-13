@@ -31,9 +31,7 @@ export type InventoryAuthorizationAdapter = (
   context?: Context
 ) => Promise<VerifiedInventoryMutation>
 
-export type InventoryMutationContext = Context & {
-  mutationActor?: VerifiedInventoryMutation
-}
+export type InventoryMutationContext = Context
 
 const InventoryBaseService = MedusaService({
   InternalInventoryItem,
@@ -52,14 +50,10 @@ export default class InventoryModuleService extends InventoryBaseService {
     adapter?: InventoryAuthorizationAdapter,
     context?: InventoryMutationContext
   ): Promise<VerifiedInventoryMutation> {
-    if (adapter) {
-      return adapter(operation, organizationId, context)
+    if (typeof adapter !== "function") {
+      throw new Error("INVENTORY_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
     }
-    const actor = context?.mutationActor
-    if (actor && actor.organizationId === organizationId) {
-      return actor
-    }
-    throw new Error("INVENTORY_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    return adapter(operation, organizationId, context)
   }
 
   private assertActorValid(actor: VerifiedInventoryMutation, organizationId: string) {
@@ -81,7 +75,8 @@ export default class InventoryModuleService extends InventoryBaseService {
       | "inventory.created"
       | "inventory.adjusted"
       | "inventory.transferred_to_offer"
-      | "inventory.transfer_compensated",
+      | "inventory.transfer_compensated"
+      | "inventory.transfer_completed",
     targetId: string,
     changedFields: string[],
     sharedContext: Context
@@ -413,12 +408,15 @@ export default class InventoryModuleService extends InventoryBaseService {
     organizationId: string,
     ledgerId: string,
     actor: VerifiedInventoryMutation,
+    adapter?: InventoryAuthorizationAdapter,
     @MedusaContext() sharedContext: InventoryMutationContext = {}
   ) {
     if (!sharedContext.transactionManager) throw new Error("INVENTORY_TRANSACTION_REQUIRED")
-    // #761/GAP-FND-INT-04: completion requires an authorized actor; bare
-    // org+ledger is no longer sufficient. Shape is asserted here; freshness
-    // was proven by the reserve adapter in the same request saga.
+    // #761/INT-05: the captured reserve actor only pre-validates shape. The
+    // completion transition requires a FRESH adapter decision after the
+    // ledger lock (mirrors compensateOfferTransfer), so a revocation between
+    // reserve and completion fails closed. Plain actor objects are never
+    // sufficient authority on their own.
     this.assertActorValid(actor, organizationId)
     const manager = sharedContext.transactionManager as {
       execute(sql: string, params: unknown[]): Promise<unknown>
@@ -434,10 +432,23 @@ export default class InventoryModuleService extends InventoryBaseService {
     )
     if (rows.length !== 1) throw new Error("INVENTORY_LEDGER_NOT_FOUND")
     if (rows[0].transfer_status !== "reserved") return rows[0]
-    return this.updateInternalInventoryLedgers(
+    const freshActor = await this.authorizeMutation_("transfer_to_offer", organizationId, adapter, sharedContext)
+    this.assertActorValid(freshActor, organizationId)
+    // #798: the completion flip is a canonical mutation — same-transaction
+    // audit+outbox (replay returns above without a second audit).
+    const completed = await this.updateInternalInventoryLedgers(
       { id: ledgerId, transfer_status: "completed" },
       sharedContext
     )
+    await this.writeAuditAndOutbox_(
+      organizationId,
+      freshActor,
+      "inventory.transfer_completed",
+      rows[0].internal_item_id,
+      ["transfer_status"],
+      sharedContext
+    )
+    return completed
   }
 
   @InjectTransactionManager()

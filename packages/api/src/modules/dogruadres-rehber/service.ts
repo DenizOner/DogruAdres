@@ -49,9 +49,7 @@ export type RehberAuthorizationAdapter = (
   context?: Context
 ) => Promise<VerifiedContactMutation>
 
-export type RehberMutationContext = Context & {
-  mutationActor?: VerifiedContactMutation
-}
+export type RehberMutationContext = Context
 
 const RehberBaseService = MedusaService({
   OrgContact,
@@ -72,14 +70,10 @@ export default class RehberModuleService extends RehberBaseService {
     adapter?: RehberAuthorizationAdapter,
     context?: RehberMutationContext
   ): Promise<VerifiedContactMutation> {
-    if (adapter) {
-      return adapter(operation, organizationId, context)
+    if (typeof adapter !== "function") {
+      throw new Error("REHBER_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
     }
-    const actor = context?.mutationActor
-    if (actor && actor.organizationId === organizationId) {
-      return actor
-    }
-    throw new Error("REHBER_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    return adapter(operation, organizationId, context)
   }
 
   @InjectTransactionManager()
