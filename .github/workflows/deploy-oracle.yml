@@ -115,8 +115,10 @@ jobs:
           # a follow-up after code catches up) because an aborted
           # mid-run deploy leaves the old code serving the new schema.
           # Rollback: redeploy the previous SHA (sound for additive
-          # migrations), or restore the dump on the server:
-          #   psql "$DATABASE_URL" < "$HOME/backups/pre-migrate-<ts>.sql"
+          # migrations), or restore the dump on the server (first
+          # re-extract the URL exactly like the block below does):
+          #   DB_URL=$(grep -hE '^DATABASE_URL=' ~/DogruAdres/packages/api/.env ~/DogruAdres/.env | head -n1 | cut -d= -f2-)
+          #   psql "$DB_URL" < "$HOME/backups/pre-migrate-<ts>.sql"
           cd "$HOME/DogruAdres/packages/api"
           MIGRATE_DB_URL=$(grep -hE '^DATABASE_URL=' .env ../../.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"\r' || true)
           if [ -z "$MIGRATE_DB_URL" ]; then
