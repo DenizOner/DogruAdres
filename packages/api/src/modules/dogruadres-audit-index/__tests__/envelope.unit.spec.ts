@@ -304,6 +304,9 @@ describe("Audit Index version 1 validation and redaction", () => {
     expect(() => projectHrAuditEvent({ ...hrSource, module: "dogruadres-rehber" })).toThrow("INVALID_HR_AUDIT_SOURCE")
     expect(() => projectHrAuditEvent({ ...hrSource, resource: "org_contact" })).toThrow()
     expect(() => projectHrAuditEvent({ ...hrSource, action: "payroll.exported" })).toThrow()
+    const restored = projectHrAuditEvent({ ...hrSource, action: "document.restored", resource: "hr_document", target_id: "dahdc_example" })
+    expect(restored.action).toBe("document.restored")
+    expect(validateAuditIndexEnvelope(restored)).toEqual(restored)
   })
 
 })
