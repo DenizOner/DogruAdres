@@ -68,8 +68,7 @@ const IRREGULAR_PLURALS = new Map([
 function pluralizeWord(w) {
   const irregular = IRREGULAR_PLURALS.get(w.toLowerCase());
   if (irregular) return w[0] === w[0].toUpperCase() ? irregular[0].toUpperCase() + irregular.slice(1) : irregular;
-  if (/(?:ss|x|ch|sh)$/i.test(w)) return w + 'es';
-  if (/z$/i.test(w)) return /(?:zz)$/i.test(w) ? w + 'es' : w + 'zes';
+  if (/(?:ss|x|z|ch|sh)$/i.test(w)) return w + 'es';
   if (/s$/i.test(w)) return w;
   if (/[^aeiou]y$/i.test(w)) return w.slice(0, -1) + 'ies';
   return w + 's';
@@ -189,6 +188,7 @@ test('INT-05 derivation: pluralizer irregulars and edge cases stay loud', () => 
     Category: 'Categories',
     Box: 'Boxes',
     Buzz: 'Buzzes',
+    Waltz: 'Waltzes',
     Church: 'Churches',
     Day: 'Days',
     OrgContact: 'OrgContacts',
