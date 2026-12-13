@@ -132,6 +132,7 @@ jobs:
           fi
           mkdir -p "$HOME/backups"
           BACKUP_FILE="$HOME/backups/pre-migrate-$(date +%Y%m%d%H%M%S).sql"
+          touch "$BACKUP_FILE" && chmod 600 "$BACKUP_FILE"
           "$PG_DUMP_BIN" "$MIGRATE_DB_URL" > "$BACKUP_FILE"
           test -s "$BACKUP_FILE"
           chmod 600 "$BACKUP_FILE"
