@@ -85,12 +85,20 @@ function buildPolicyAAdapter(
   }
 }
 
-export function mapContactResponse(c: any) {
+export function mapContactResponse(c: any, person?: { display_name?: string | null; mobile_phone?: string | null } | null) {
   return {
     id: c.id,
     organization_id: c.organization_id,
     person_id: c.person_id ?? null,
     linked_membership_id: c.linked_membership_id ?? null,
+    // KM-05 (#780): canonical Person projection for linked cards. The
+    // card's own display_name/business_* remain the company-private
+    // fields; canonical_name/canonical_mobile_phone are read live from
+    // da_person (never copied into the card, slow-drifting or linkable
+    // by email/phone equality). Owners may VIEW canonical fields
+    // read-only; writes stay on the company card only (#253).
+    canonical_display_name: person?.display_name ?? null,
+    canonical_mobile_phone: person?.mobile_phone ?? null,
     card_kind: c.card_kind ?? "unknown",
     first_name: c.first_name ?? null,
     last_name: c.last_name ?? null,
@@ -179,7 +187,16 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     contact_type: typeParam,
     status: statusParam,
   })
-  return res.json({ contacts: contacts.map(mapContactResponse) })
+  // KM-05 (#780): resolve canonical Person display fields for linked
+  // cards in ONE org-scoped query (never per-row probing, never email
+  // equality). Unlinked cards project nulls honestly.
+  const personIds = [...new Set(contacts.map((c: any) => c.person_id).filter(Boolean))]
+  const personsById = new Map<string, { display_name: string | null; mobile_phone: string | null }>()
+  if (personIds.length) {
+    const rows = await access(req).personalPersonDisplayFields(rehberDecision.organization_id, personIds)
+    for (const r of rows) personsById.set(r.id, { display_name: r.display_name, mobile_phone: r.mobile_phone })
+  }
+  return res.json({ contacts: contacts.map((c: any) => mapContactResponse(c, c.person_id ? personsById.get(c.person_id) ?? null : null)) })
 }
 
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
