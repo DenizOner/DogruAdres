@@ -363,7 +363,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     // (sent_at, id) tuple — one bounded query per page (limit+1 to
     // detect has_more), stable under concurrent appends because new
     // ASC rows always land after the cursor.
-    const filters: Record<string, unknown> = { organization_id: organizationId, quote_id: quoteId }
+    const filters: Record<string, unknown> = { organization_id: organizationId, quote_id: quoteId, deleted_at: null }
     if (cursor) {
       filters.$or = [
         { sent_at: { $gt: new Date(cursor.t) } },
@@ -1245,7 +1245,10 @@ export default class QuoteModuleService extends QuoteBaseService {
         const samePayload =
           (prior.recipient_contact_id ?? null) === (sendRecipientContactId ?? null) &&
           (prior.recipient_channel ?? null) === (parsed.recipient_channel ?? null) &&
-          (prior.recipient_name ?? null) === (parsed.recipient_name ?? null)
+          (prior.recipient_name ?? null) === (parsed.recipient_name ?? null) &&
+          // Replay after the quote moved to a new version is also a
+          // conflict: the stored send pins its own version_number.
+          Number(prior.version_number ?? 0) === Number(existing.active_version || 1)
         if (!samePayload) throw new Error("QUOTE_SEND_IDEMPOTENCY_CONFLICT")
         return existing
       }

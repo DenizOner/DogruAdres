@@ -46,7 +46,7 @@ A route file alone is NOT reachable. For every new route (path + methods), updat
 
 1. `packages/api/src/infrastructure/http/security.ts` — native ingress exact clause `(path==="<path>" && [<methods>].includes(req.method))`, and add the segment to the `/organization/{slug}` GET negative-lookahead exclusion (and any sibling regex) so the generic rule cannot shadow or widen it.
 2. `packages/api/scripts/personal-frontdoor.mjs` — exact-match relay map entry `'<path>':[<methods>]` in the correct scope object, plus the slug-regex exclusion symmetry when the frontdoor has an equivalent generic rule.
-3. Route contracts auto-discover from route files (`publicRouteContracts` in `packages/api/integration-tests/session-vertical/frontdoor.unit.test.mjs`); a contract failure `METHOD /path` means one layer above is missing — never edit the contract expectation to match a broken route.
+3. Route contracts auto-discover from route files (`publicRouteContracts`, defined in `packages/api/integration-tests/session-vertical/public-route-contract.js` and consumed by `frontdoor.unit.test.mjs` plus `ingress.unit.spec.ts`); a contract failure `METHOD /path` means one layer above is missing — never edit the contract expectation to match a broken route.
 4. Run before pushing: `ingress.unit.spec.ts`, `frontdoor.unit.test.mjs`, and the workspace/console composition test that renders the calling UI.
 
 Escape evidence (PR #801): `/organization/profile` was initially admitted in neither layer; both contracts failed in CI. Checklist adopted under Product Owner approval recorded on PR #801's follow-up.
