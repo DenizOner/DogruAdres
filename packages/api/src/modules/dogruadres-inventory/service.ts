@@ -75,7 +75,8 @@ export default class InventoryModuleService extends InventoryBaseService {
       | "inventory.created"
       | "inventory.adjusted"
       | "inventory.transferred_to_offer"
-      | "inventory.transfer_compensated",
+      | "inventory.transfer_compensated"
+      | "inventory.transfer_completed",
     targetId: string,
     changedFields: string[],
     sharedContext: Context
@@ -433,12 +434,21 @@ export default class InventoryModuleService extends InventoryBaseService {
     if (rows[0].transfer_status !== "reserved") return rows[0]
     const freshActor = await this.authorizeMutation_("transfer_to_offer", organizationId, adapter, sharedContext)
     this.assertActorValid(freshActor, organizationId)
-    // Canonical audit/outbox for this transition is tracked in #798
-    // (action-enum + migration chain); fresh authorization is enforced here.
-    return this.updateInternalInventoryLedgers(
+    // #798: the completion flip is a canonical mutation — same-transaction
+    // audit+outbox (replay returns above without a second audit).
+    const completed = await this.updateInternalInventoryLedgers(
       { id: ledgerId, transfer_status: "completed" },
       sharedContext
     )
+    await this.writeAuditAndOutbox_(
+      organizationId,
+      freshActor,
+      "inventory.transfer_completed",
+      rows[0].internal_item_id,
+      ["transfer_status"],
+      sharedContext
+    )
+    return completed
   }
 
   @InjectTransactionManager()

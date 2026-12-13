@@ -13,6 +13,7 @@ export const InventoryAuditEvent = model.define("da_inventory_audit_event", {
     "inventory.adjusted",
     "inventory.transferred_to_offer",
     "inventory.transfer_compensated",
+    "inventory.transfer_completed",
   ]),
   resource: model.enum(["internal_inventory_item"]).default("internal_inventory_item"),
   target_id: model.text(),

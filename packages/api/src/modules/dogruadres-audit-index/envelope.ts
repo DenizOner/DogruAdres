@@ -196,7 +196,7 @@ const inventorySchema = z.object({
     id: reference,
     role_context: z.enum(["owner", "admin", "member"]),
   }).strict(),
-  action: z.enum(["inventory.created", "inventory.adjusted", "inventory.transferred_to_offer", "inventory.transfer_compensated"]),
+  action: z.enum(["inventory.created", "inventory.adjusted", "inventory.transferred_to_offer", "inventory.transfer_compensated", "inventory.transfer_completed"]),
   resource: z.literal("internal_inventory_item"),
   target_id: reference,
   occurred_at: timestamp,
