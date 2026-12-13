@@ -509,6 +509,44 @@ export async function verifyVehicleAndQuoteE2E(
   assert.ok(page2.count >= 5, "Page beyond 100 must return seeded rows, got " + page2.count)
   await q("UPDATE da_quote SET deleted_at = now() WHERE id LIKE 'daqt_seed_%' AND organization_id=$1", [organizationId])
 
+  // #805 GAP residual R1 closure: >100-send keyset pagination over REAL
+  // HTTP — append 105 sends through the real record_send API, then walk
+  // sends pages via sends_cursor asserting completeness/no-duplication
+  // through the generated-list $or passthrough (not just stubs).
+  const keysetWalk = await browser.eval(`(async () => {
+    const s = await (await fetch('/personal/session')).json();
+    const h = { 'Content-Type': 'application/json', 'X-CSRF-Token': s.csrf_token };
+    const org = ${JSON.stringify(organizationId)};
+    const qid = ${JSON.stringify(quoteId)};
+    let created = 0;
+    for (let i = 0; i < 105; i++) {
+      const r = await fetch('/organization/quotes?organization=' + encodeURIComponent(org) + '&quote_id=' + encodeURIComponent(qid), { method: 'PATCH', headers: h, body: JSON.stringify({ action: 'record_send', recipient_name: 'Olcek-' + i, recipient_contact_id: ${JSON.stringify(newContactRow.id)}, recipient_channel: 'manual', expected_version: 2, idempotency_key: 'b22-keyset-' + i }) });
+      if (r.status !== 200) return { stage: 'send', i, status: r.status };
+      created++;
+    }
+    const seen = [];
+    let cursor = null;
+    let pages = 0;
+    while (true) {
+      const url = '/organization/quotes?organization=' + encodeURIComponent(org) + '&quote_id=' + encodeURIComponent(qid) + '&sends=1&sends_limit=100' + (cursor ? '&sends_cursor=' + encodeURIComponent(cursor) : '');
+      const b = await (await fetch(url)).json().catch(() => ({}));
+      const pg = b?.quote_sends_page?.[qid];
+      if (!pg) return { stage: 'page', pages };
+      for (const s of pg.sends) seen.push(s.recipient_name);
+      pages++;
+      if (!pg.has_more) break;
+      cursor = pg.next_cursor;
+      if (pages > 5) return { stage: 'runaway', pages };
+    }
+    return { stage: 'done', created, pages, total: seen.length, unique: new Set(seen).size, hasOlcek99: seen.includes('Olcek-99'), hasOlcek0: seen.includes('Olcek-0') };
+  })()`)
+  assert.equal(keysetWalk.stage, "done", "Keyset walk failed: " + JSON.stringify(keysetWalk))
+  assert.equal(keysetWalk.created, 105)
+  assert.equal(keysetWalk.pages, 2, "107 sends at limit=100 must span exactly 2 keyset pages")
+  assert.ok(keysetWalk.total >= 107, "Keyset walk must see prior sends + 105 new, got " + keysetWalk.total)
+  assert.equal(keysetWalk.unique, keysetWalk.total, "Keyset pages must not duplicate rows")
+  assert.ok(keysetWalk.hasOlcek99 && keysetWalk.hasOlcek0, "Keyset walk must span first..last scale sends")
+
   // 7. Archive vehicle -> check read-only detail + audit/outbox rows in PG16
   if (await browser.eval("!document.getElementById('company-vehicle-detail-card').hidden")) {
     await browser.click("#company-vehicle-detail-close")

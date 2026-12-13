@@ -40,6 +40,17 @@ In the **Lead Agent + Subagents** architecture, direct local execution on `d:\Do
    - The single accountable writer runs `node quality/automation/review-gate.mjs record <PR> <interim|final|observation> <JSON-file>`: interim when findings are adjudicated during development, final after completed external and independent review and settled applicable CI, observation after merge if material evidence or disposition changes. If snapshot identity changed, repeat analysis rather than relabeling an old input. No concurrent PR-body writers across machines. The helper uses an exclusive local lock, replaces one slot and rejects inconsistent read-back; GitHub PATCH is not atomic compare-and-swap across writers. If interrupted, verify the original writer has stopped before clearing only its stale temp lock; retry from live reads.
    - Use the stage-specific feedback preflight below, including `pre-ci` before discretionary CI and `check` after applicable CI and final learning immediately before merge. Confirm no still-blocking feedback is unresolved. Codex is optional advisory feedback only and is never requested or awaited as a gate; if Codex comments already exist, adjudicate any real findings as ordinary PR feedback. For non-PR tasks keep one concise current disposition in the canonical task record. Report the actual outcome to the owner; missing analysis is BLOCKED, not no-proposal.
 
+## New-route admission checklist (mandatory for every new API route)
+
+A route file alone is NOT reachable. For every new route (path + methods), update and verify ALL admission layers in the same change, then run the named contracts locally:
+
+1. `packages/api/src/infrastructure/http/security.ts` — native ingress exact clause `(path==="<path>" && [<methods>].includes(req.method))`, and add the segment to the `/organization/{slug}` GET negative-lookahead exclusion (and any sibling regex) so the generic rule cannot shadow or widen it.
+2. `packages/api/scripts/personal-frontdoor.mjs` — exact-match relay map entry `'<path>':[<methods>]` in the correct scope object, plus the slug-regex exclusion symmetry when the frontdoor has an equivalent generic rule.
+3. Route contracts auto-discover from route files (`publicRouteContracts`, defined in `packages/api/integration-tests/session-vertical/public-route-contract.js` and consumed by `frontdoor.unit.test.mjs` plus `ingress.unit.spec.ts`); a contract failure `METHOD /path` means one layer above is missing — never edit the contract expectation to match a broken route.
+4. Run before pushing: `ingress.unit.spec.ts`, `frontdoor.unit.test.mjs`, and the workspace/console composition test that renders the calling UI.
+
+Escape evidence (PR #801): `/organization/profile` was initially admitted in neither layer; both contracts failed in CI. Checklist adopted under Product Owner approval recorded on PR #801's follow-up.
+
 ## Proactive PR feedback preflight
 
 The accountable Lead runs these read-only checks from the authorized current source; use the existing helper, not a separate checklist or reviewer. On task start/resumption, and immediately before each delivery transition, run:

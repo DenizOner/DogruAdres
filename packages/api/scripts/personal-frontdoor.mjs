@@ -74,6 +74,7 @@ export function allowedPublicRequest(method,path){
     '/platform':['GET','POST'],
     '/platform/session-policy':['GET','POST'],
     '/platform/smtp':['GET','POST'],
+    '/platform/staff-grants':['GET','POST'],
     '/platform/launcher':['GET','POST'],
     '/platform/stores':['GET','POST'],
     '/platform/store-renames':['GET','POST'],

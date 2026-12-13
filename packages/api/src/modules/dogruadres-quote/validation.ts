@@ -104,6 +104,12 @@ export const createQuoteSchema = z
   .refine((v) => Boolean(v.vehicle_id || v.recipient_contact_id || v.target_contact_id), {
     message: "En az bir araç veya rehber kişi seçilmelidir",
   })
+  // Category B3 closure: conflicting alias values are a client error,
+  // never silently precedence-resolved.
+  .refine(
+    (v) => !(v.target_contact_id && v.recipient_contact_id && v.target_contact_id !== v.recipient_contact_id),
+    { message: "Hedef kişi için yalnızca bir alan kullanın (target_contact_id ve recipient_contact_id çelişiyor)" }
+  )
 
 export const updateQuoteSchema = z
   .object({
@@ -132,6 +138,11 @@ export const updateQuoteSchema = z
     expected_version: z.number().int().min(1),
   })
   .strict()
+  // Category B3 closure: conflicting alias values are a client error.
+  .refine(
+    (v) => !(v.target_contact_id && v.recipient_contact_id && v.target_contact_id !== v.recipient_contact_id),
+    { message: "Hedef kişi için yalnızca bir alan kullanın (target_contact_id ve recipient_contact_id çelişiyor)" }
+  )
 
 export const approveQuoteSchema = z
   .object({
