@@ -32,6 +32,6 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   const rehberService = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
   const groups = await rehberService.listDuplicateCandidates(decision.organization_id)
   return res.json({
-    candidates: groups.map((group: any[]) => ({ contacts: group.map(mapContactResponse) })),
+    candidates: groups.map((group: any[]) => ({ contacts: group.map((c: any) => mapContactResponse(c)) })),
   })
 }
