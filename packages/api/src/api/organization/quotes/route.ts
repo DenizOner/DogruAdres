@@ -169,11 +169,21 @@ async function resolveCompanySnapshot(req: MedusaRequest, orgParam: string) {
 
 /** #779 G01: capture the vehicle snapshot from the live row verified
  * for this exact edit; the service freezes it onto the new version. */
-async function resolveVehicleSnapshot(req: MedusaRequest, orgParam: string, vehicleId: string | null | undefined) {
+async function resolveVehicleSnapshot(
+  req: MedusaRequest,
+  orgParam: string,
+  vehicleId: string | null | undefined,
+  // Category B5 closure: when verifyTargets already loaded the live
+  // row for this exact request, reuse it instead of a second read.
+  verifiedVehicle?: any
+) {
   if (!vehicleId) return { plate: null, vin: null, make: null, model: null, model_year: null, label: null }
-  const vehicleSvc = req.scope.resolve(DOGRUADRES_VEHICLE_MODULE) as VehicleModuleService
-  const rows = await vehicleSvc.listVehicles({ id: vehicleId, organization_id: orgParam }, { take: 1 })
-  const v = (rows || []).find((r: any) => !r.deleted_at)
+  let v = verifiedVehicle ?? null
+  if (!v) {
+    const vehicleSvc = req.scope.resolve(DOGRUADRES_VEHICLE_MODULE) as VehicleModuleService
+    const rows = await vehicleSvc.listVehicles({ id: vehicleId, organization_id: orgParam }, { take: 1 })
+    v = (rows || []).find((r: any) => !r.deleted_at)
+  }
   if (!v) return { plate: null, vin: null, make: null, model: null, model_year: null, label: null }
   const label = [v.plate || v.vin || v.id, v.make, v.model].filter(Boolean).join(" — ")
   return {
@@ -191,14 +201,16 @@ async function verifyTargets(
   orgParam: string,
   vehicleId: string | null | undefined,
   contactId: string | null | undefined
-): Promise<{ status: number; message: string } | null> {
+): Promise<{ error: { status: number; message: string } | null; vehicle: any | null }> {
+  let vehicle: any | null = null
   if (typeof vehicleId === "string" && vehicleId.length > 0) {
     const parsedVeh = vehicleIdSchema.safeParse(vehicleId)
-    if (!parsedVeh.success) return { status: 400, message: "Geçerli araç kimliği gerekli" }
+    if (!parsedVeh.success) return { error: { status: 400, message: "Geçerli araç kimliği gerekli" }, vehicle: null }
     const vehicleSvc = req.scope.resolve(DOGRUADRES_VEHICLE_MODULE) as VehicleModuleService
     const vehicles = await vehicleSvc.listVehicles({ id: parsedVeh.data, organization_id: orgParam }, { take: 2 })
-    if (!(vehicles || []).some((v: any) => !v.deleted_at)) {
-      return { status: 404, message: "Araç bu kuruluşta bulunamadı" }
+    vehicle = (vehicles || []).find((v: any) => !v.deleted_at) ?? null
+    if (!vehicle) {
+      return { error: { status: 404, message: "Araç bu kuruluşta bulunamadı" }, vehicle: null }
     }
   }
   if (typeof contactId === "string" && contactId.length > 0) {
@@ -209,13 +221,13 @@ async function verifyTargets(
       deleted_at: null,
     })
     if (!contacts || contacts.length !== 1) {
-      return { status: 404, message: "Rehber kişisi bu kuruluşta bulunamadı" }
+      return { error: { status: 404, message: "Rehber kişisi bu kuruluşta bulunamadı" }, vehicle }
     }
     if (contacts[0].status !== "active") {
-      return { status: 409, message: "Arşivlenen rehber kişisi teklife bağlanamaz" }
+      return { error: { status: 409, message: "Arşivlenen rehber kişisi teklife bağlanamaz" }, vehicle }
     }
   }
-  return null
+  return { error: null, vehicle }
 }
 
 export async function GET(req: MedusaRequest, res: MedusaResponse) {
@@ -368,8 +380,8 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       const srcRows = await quoteSvc.listQuotes({ id: parsedSource.data, organization_id: orgParam }, { take: 1 })
       const src = (srcRows || []).find((r: any) => !r.deleted_at)
       if (!src) return res.status(404).json({ message: "Teklif bulunamadı" })
-      const srcTargetErr = await verifyTargets(req, orgParam, src.vehicle_id, src.target_contact_id ?? src.recipient_contact_id)
-      if (srcTargetErr) return res.status(srcTargetErr.status).json({ message: srcTargetErr.message })
+      const srcTarget = await verifyTargets(req, orgParam, src.vehicle_id, src.target_contact_id ?? src.recipient_contact_id)
+      if (srcTarget.error) return res.status(srcTarget.error.status).json({ message: srcTarget.error.message })
       const [quote, names] = await Promise.all([
         quoteSvc.cloneQuote(orgParam, parsedSource.data, adapter, {}, {
           idempotencyKey: typeof body.idempotency_key === "string" ? body.idempotency_key : undefined,
@@ -386,13 +398,13 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
         : typeof rest.recipient_contact_id === "string"
           ? rest.recipient_contact_id
           : null
-    const targetErr = await verifyTargets(
+    const targetCheck = await verifyTargets(
       req,
       orgParam,
       typeof rest.vehicle_id === "string" ? rest.vehicle_id : null,
       createTargetId
     )
-    if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
+    if (targetCheck.error) return res.status(targetCheck.error.status).json({ message: targetCheck.error.message })
     const [quote, names] = await Promise.all([
       quoteSvc.createQuote(
         orgParam,
@@ -400,7 +412,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
         adapter,
         {},
         await resolveCompanySnapshot(req, orgParam),
-        await resolveVehicleSnapshot(req, orgParam, typeof rest.vehicle_id === "string" ? rest.vehicle_id : null)
+        await resolveVehicleSnapshot(req, orgParam, typeof rest.vehicle_id === "string" ? rest.vehicle_id : null, targetCheck.vehicle ?? undefined)
       ),
       resolveDisplayNames(req, orgParam),
     ])
@@ -473,8 +485,8 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
       // #779 G02: an omitted send recipient stays empty (name-only send);
       // it never silently defaults to the quote target again.
       const nextContactId = rest.recipient_contact_id !== undefined ? (rest.recipient_contact_id as string | null) : null
-      const targetErr = await verifyTargets(req, orgParam, null, nextContactId)
-      if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
+      const targetCheck = await verifyTargets(req, orgParam, null, nextContactId)
+      if (targetCheck.error) return res.status(targetCheck.error.status).json({ message: targetCheck.error.message })
       const [quote, names] = await Promise.all([
         quoteSvc.recordSend(orgParam, quoteId, rest, adapter),
         resolveDisplayNames(req, orgParam),
@@ -492,8 +504,8 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
           ? (rest.recipient_contact_id as string | null)
           : (existing.target_contact_id ?? existing.recipient_contact_id)
     const nextVehicleId = rest.vehicle_id !== undefined ? (rest.vehicle_id as string | null) : existing.vehicle_id
-    const targetErr = await verifyTargets(req, orgParam, nextVehicleId, nextContactId)
-    if (targetErr) return res.status(targetErr.status).json({ message: targetErr.message })
+    const targetCheck = await verifyTargets(req, orgParam, nextVehicleId, nextContactId)
+    if (targetCheck.error) return res.status(targetCheck.error.status).json({ message: targetCheck.error.message })
     // Always resolve the (already verifyTargets-checked) vehicle's
     // current snapshot fields; the service decides capture vs carry —
     // a legacy pre-G01 version with an unchanged vehicle must capture
@@ -507,13 +519,19 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
         adapter,
         {},
         await resolveCompanySnapshot(req, orgParam),
-        nextVehicleId ? await resolveVehicleSnapshot(req, orgParam, nextVehicleId) : undefined
+        nextVehicleId ? await resolveVehicleSnapshot(req, orgParam, nextVehicleId, targetCheck.vehicle ?? undefined) : undefined
       ),
       resolveDisplayNames(req, orgParam),
     ])
     return res.status(200).json({ quote: sanitizeQuoteForClient(quote, names) })
   } catch (err: any) {
     const msg = String(err?.message ?? "")
+    if (msg === "QUOTE_SEND_IDEMPOTENCY_CONFLICT") {
+      return res.status(409).json({
+        message: "Bu gönderim anahtarı farklı bir gönderimle kullanıldı; yeni gönderim için yeni anahtar kullanın",
+        code: "QUOTE_SEND_IDEMPOTENCY_CONFLICT",
+      })
+    }
     const companyMissing = parseQuoteCompanyIncomplete(msg)
     if (companyMissing) {
       return res.status(409).json({

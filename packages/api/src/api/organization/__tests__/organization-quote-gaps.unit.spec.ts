@@ -10,7 +10,7 @@
  */
 import QuoteModuleService, { decodeQuoteCursor, encodeQuoteCursor } from "../../../modules/dogruadres-quote/service"
 import { vehicleDocumentLines, renderQuotePdf, renderQuoteJpg, pdfHexToText } from "../../../modules/dogruadres-quote/document-renderer"
-import { missingQuoteCompanyFields } from "../../../modules/dogruadres-quote/validation"
+import { missingQuoteCompanyFields, createQuoteSchema, updateQuoteSchema } from "../../../modules/dogruadres-quote/validation"
 import { DOGRUADRES_QUOTE_MODULE } from "../../../modules/dogruadres-quote"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
@@ -114,7 +114,10 @@ describe("#779 G02 target/recipient separation", () => {
     }]
     svc.listQuoteVersions = async () => [{ version_number: 1, ...COMPLETE_COMPANY, deleted_at: null }]
     svc.listQuoteSends = async (filter: any) =>
-      filter.idempotency_key ? [{ id: "daqs_prev", quote_id: "daqt_g02c", idempotency_key: filter.idempotency_key, deleted_at: null }] : []
+      filter.idempotency_key ? [{
+        id: "daqs_prev", quote_id: "daqt_g02c", idempotency_key: filter.idempotency_key,
+        recipient_name: "Veli", recipient_contact_id: "dact_veli01", recipient_channel: "manual", deleted_at: null,
+      }] : []
     svc.createQuoteSends = async (d: any) => { creates++; return d }
     svc.updateQuotes = async (d: any) => d
 
@@ -123,6 +126,51 @@ describe("#779 G02 target/recipient separation", () => {
       actor("p_sender"), TX)
     expect(creates).toBe(0)
     expect(result.id).toBe("daqt_g02c")
+  })
+
+  test("B2: idempotent replay with a DIFFERENT payload conflicts instead of silently succeeding", async () => {
+    const svc = makeSvc()
+    let creates = 0
+    svc.listQuotes = async () => [{
+      id: "daqt_b2", organization_id: ORG, vehicle_id: "daveh_01", status: "sent", active_version: 1,
+      valid_until: new Date(Date.now() + 86400000),
+      target_contact_id: "dact_ahmet1", created_by_person_id: "p_creator", deleted_at: null,
+    }]
+    svc.listQuoteVersions = async () => [{ version_number: 1, ...COMPLETE_COMPANY, deleted_at: null }]
+    svc.listQuoteSends = async (filter: any) =>
+      filter.idempotency_key ? [{
+        id: "daqs_prev", quote_id: "daqt_b2", idempotency_key: filter.idempotency_key,
+        recipient_name: "Veli", recipient_contact_id: "dact_veli01", recipient_channel: "email", deleted_at: null,
+      }] : []
+    svc.createQuoteSends = async (d: any) => { creates++; return d }
+    svc.updateQuotes = async (d: any) => d
+
+    // Same payload replay: silent no-op (existing behavior preserved).
+    await svc.recordSend(ORG, "daqt_b2",
+      { recipient_name: "Veli", recipient_contact_id: "dact_veli01", recipient_channel: "email", expected_version: 1, idempotency_key: "send-key-b2" },
+      actor("p_sender"), TX)
+    expect(creates).toBe(0)
+    // Different recipient under the same key: conflict, no new row.
+    await expect(svc.recordSend(ORG, "daqt_b2",
+      { recipient_name: "Mehmet", recipient_contact_id: "dact_mehmet1", recipient_channel: "email", expected_version: 1, idempotency_key: "send-key-b2" },
+      actor("p_sender"), TX)).rejects.toThrow("QUOTE_SEND_IDEMPOTENCY_CONFLICT")
+    expect(creates).toBe(0)
+  })
+
+  test("B3: conflicting target/recipient aliases rejected; identical aliases accepted", () => {
+    const base = { vehicle_id: null, title: "Test Teklif", items: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000 }] }
+    expect(() =>
+      createQuoteSchema.parse({ ...base, target_contact_id: "dact_aaa11", recipient_contact_id: "dact_bbb22" })
+    ).toThrow()
+    expect(() =>
+      createQuoteSchema.parse({ ...base, target_contact_id: "dact_aaa11", recipient_contact_id: "dact_aaa11" })
+    ).not.toThrow()
+    expect(() =>
+      updateQuoteSchema.parse({ target_contact_id: "dact_aaa11", recipient_contact_id: "dact_bbb22", expected_version: 1 })
+    ).toThrow()
+    expect(() =>
+      updateQuoteSchema.parse({ target_contact_id: "dact_aaa11", expected_version: 1 })
+    ).not.toThrow()
   })
 
   test("target named input writes target_* and stores vehicle snapshot on create", async () => {
@@ -366,9 +414,20 @@ describe("#779 G04 cursor pagination", () => {
       sent_at: new Date(i < 10 ? base : base + i * 60000).toISOString(),
       recipient_name: `Alici ${i}`, deleted_at: null,
     }))
-    svc.listQuoteSends = async (_f: any, cfg: any) => {
+    svc.listQuoteSends = async (filter: any, cfg: any) => {
+      // Category B1: emulate the DB keyset predicate (sent_at,id) > cursor.
+      let rows = all
+      if (Array.isArray(filter?.$or)) {
+        const gt = filter.$or[0].sent_at.$gt
+        const eq = filter.$or[1].sent_at
+        const idGt = filter.$or[1].id.$gt
+        rows = all.filter((r) => {
+          const t = new Date(r.sent_at).getTime()
+          return t > new Date(gt).getTime() || (t === new Date(eq).getTime() && r.id > idGt)
+        })
+      }
       const skip = cfg?.skip ?? 0
-      return all.slice(skip, skip + (cfg?.take ?? all.length))
+      return rows.slice(skip, skip + (cfg?.take ?? rows.length))
     }
     const seen: string[] = []
     let cursor: string | null = null

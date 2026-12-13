@@ -17,7 +17,13 @@ const lifecycle = read('../../packages/api/src/workspaces/shared/runtime/lifecyc
 const invitations = read('../../packages/api/src/workspaces/features/invitations/script.ts');
 
 function fnBody(src, name) {
-  const i = src.indexOf(name);
+  // Anchor on the method DEFINITION, not the first textual mention:
+  // imports/comments mentioning the name (e.g. approveQuoteSchema)
+  // must not shift the window, and unrelated insertions between the
+  // import and the definition must not push authorizeMutation_ out
+  // of the 3500-char fence window (PR #801 escape, closed here).
+  const def = src.indexOf(`async ${name}(`);
+  const i = def >= 0 ? def : src.indexOf(name);
   assert.ok(i >= 0, `missing ${name}`);
   return src.slice(i, i + 3500);
 }
