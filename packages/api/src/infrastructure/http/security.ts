@@ -141,7 +141,8 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/organization/return-requests" && req.method==="GET") ||
       (path==="/platform" && ["GET","POST"].includes(req.method)) ||
       (path==="/platform/session-policy" && ["GET","POST"].includes(req.method)) ||
-      (path==="/platform/smtp" && ["GET","POST"].includes(req.method)) ||
+       (path==="/platform/smtp" && ["GET","POST"].includes(req.method)) ||
+       (path==="/platform/staff-grants" && ["GET","POST"].includes(req.method)) ||
       (path==="/platform/launcher" && ["GET","POST"].includes(req.method)) ||
       (path==="/platform/stores" && ["GET","POST"].includes(req.method)) ||
       (path==="/platform/store-renames" && ["GET","POST"].includes(req.method)) ||
