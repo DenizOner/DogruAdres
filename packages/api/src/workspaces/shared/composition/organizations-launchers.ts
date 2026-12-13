@@ -100,6 +100,8 @@ export const htmlPlatformPanels: string = `  <section id="platform-launcher-pane
     <div id="organization-review-list" class="da-list-container"></div>
     <div class="da-action-row" style="margin-top:.75rem">
       <button id="organization-review-more" type="button" class="da-btn da-btn-sm" hidden>Daha eski başvuruları göster</button>
+      <button id="organization-review-tab-active" type="button" class="da-btn da-btn-sm" aria-pressed="true">İnceleme Bekleyenler</button>
+      <button id="organization-review-tab-processed" type="button" class="da-btn da-btn-sm" aria-pressed="false">İşlem Görmüş Başvurular</button>
       <button id="organization-review-refresh" type="button" class="da-btn da-btn-sm">Başvuru kuyruğunu yenile</button>
     </div>
   </section>
