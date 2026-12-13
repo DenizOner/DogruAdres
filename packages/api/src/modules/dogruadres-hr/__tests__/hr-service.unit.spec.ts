@@ -42,7 +42,7 @@ function makeService() {
   const bind = (name: string, col: ReturnType<typeof makeCollection>, kind: "list" | "create" | "update") => {
     svc[name] = async (...args: any[]) => {
       const data = args[0]
-      if (kind === "list") return col.list(data)
+      if (kind === "list") return col.list(data, args[1])
       if (kind === "create") {
         if (name === "createHrAuditEvents") auditCalls.push(data)
         return col.create(data)
