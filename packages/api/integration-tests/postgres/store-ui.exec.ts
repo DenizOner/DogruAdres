@@ -10837,15 +10837,21 @@ export default async function({container}:any){
           }`,gap01SelfId)
         assert.equal(gap01SelfSubmit.status,200)
         assert.equal(gap01SelfSubmit.body.status,"submitted")
-        const gap01SelfPreview=await reviewChrome.eval(
-          "(async()=>{const r=await fetch('/platform/organization-applications?action=review_preview&application_id="+JSON.stringify(gap01SelfId)+");return r.status})()")
+        const gap01SelfPreview=await reviewChrome.callFunction(
+          `async function(id){
+            const r=await fetch('/platform/organization-applications?action=review_preview&application_id='+encodeURIComponent(id));
+            return r.status;
+          }`,gap01SelfId)
         assert.equal(gap01SelfPreview,403,"Reviewer must never preview their own application")
-        const gap01SelfDecision=await reviewChrome.eval(
-          "(async()=>{const s=await (await fetch('/personal/session')).json();"+
-          "const r=await fetch('/platform/organization-applications',{method:'POST',"+
-          "headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},"+
-          "body:JSON.stringify({action:'review_decision',application_id:"+JSON.stringify(gap01SelfId)+
-          ",expected_version:3,decision:'start_review'})});return r.status})()")
+        const gap01SelfDecision=await reviewChrome.callFunction(
+          `async function(id){
+            const s=await (await fetch('/personal/session')).json();
+            const r=await fetch('/platform/organization-applications',{method:'POST',
+              headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+              body:JSON.stringify({action:'review_decision',application_id:id,
+                expected_version:3,decision:'start_review'})});
+            return r.status;
+          }`,gap01SelfId)
         assert.equal(gap01SelfDecision,403,"Reviewer must never decide their own application")
         assert.deepEqual(await q('select status,version from da_organization_application where id=$1',[gap01SelfId]),
           [{status:'submitted',version:3}])
