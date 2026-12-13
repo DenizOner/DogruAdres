@@ -55,6 +55,7 @@ import {
 } from "./organizations/applications/organization-application"
 
 import { OrganizationMembershipOperations } from "./memberships/organization-membership-operations"
+import { PlatformStaffOperations } from "./platform/staff-grants"
 import { PermissionGroupOperations } from "./authorization/permission-groups"
 import { IdentityCoreOperations } from "./identity/identity-core-operations"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "./foundation-types"
@@ -163,6 +164,11 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   observePersonalOrganizations(token: string, organizationId?: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().observePersonalOrganizations(token, organizationId, context) }
   @InjectTransactionManager()
   personalStaff(token: string, task: string, resource: string, @MedusaContext() context: Context = {}) { return this.orgMembership_().personalStaff(token, task, resource, context) }
+  private staffGrants_() { return new PlatformStaffOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
+  @InjectTransactionManager() async personalAssignStaffGrant(token:string,input:{person_id:string;task:import("./platform/staff-grants").PlatformStaffTask;expires_at?:string|null;reason:string}, @MedusaContext() context:Context={}) { return this.staffGrants_().personalAssignStaffGrant(token, input, context) }
+  @InjectTransactionManager() async personalRevokeStaffGrant(token:string,input:{grant_id:string;reason?:string}, @MedusaContext() context:Context={}) { return this.staffGrants_().personalRevokeStaffGrant(token, input, context) }
+  @InjectTransactionManager() async personalListStaffGrants(token:string, @MedusaContext() context:Context={}) { return this.staffGrants_().personalListStaffGrants(token, context) }
+  @InjectTransactionManager() async personalListPersons(token:string,opts:{limit:number;offset:number;q?:string}, @MedusaContext() context:Context={}) { return this.staffGrants_().personalListPersons(token, opts, context) }
   @InjectTransactionManager()
   provisionPersonalOrganization(token: string, input: Omit<ProvisionOrganizationInput, "provisioned_by">, @MedusaContext() context: Context = {}) { return this.orgMembership_().provisionPersonalOrganization(token, input, context) }
   verifyProvisionOwnerActors_(...args: Parameters<OrganizationMembershipOperations["verifyProvisionOwnerActors_"]>) { return this.orgMembership_().verifyProvisionOwnerActors_(...args) }
