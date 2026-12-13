@@ -117,7 +117,7 @@ jobs:
           # Rollback: redeploy the previous SHA (sound for additive
           # migrations), or restore the dump on the server (first
           # re-extract the URL exactly like the block below does):
-          #   DB_URL=$(grep -hE '^DATABASE_URL=' ~/DogruAdres/packages/api/.env ~/DogruAdres/.env | head -n1 | cut -d= -f2-)
+          #   DB_URL=$(grep -hE '^DATABASE_URL=' ~/DogruAdres/packages/api/.env ~/DogruAdres/.env | head -n1 | cut -d= -f2- | tr -d '"\r')
           #   psql "$DB_URL" < "$HOME/backups/pre-migrate-<ts>.sql"
           cd "$HOME/DogruAdres/packages/api"
           MIGRATE_DB_URL=$(grep -hE '^DATABASE_URL=' .env ../../.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"\r' || true)
