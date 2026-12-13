@@ -966,4 +966,39 @@ test('PH1-7 receipt explicitly declares metadata-only scope',()=>{
   assert.equal(receipt.metadataOnly,true)
   assert.equal(receipt.semanticGuarantee,false)
 })
+test('PH1-8 historical scope without ledger anchors to current ledger scope (migration)',()=>{
+  const f=taskFixture()
+  const ledger=f.scope.decisionLedger
+  delete f.scope.decisionLedger; f.anchorScope()
+  f.scope.decisionLedger=ledger; f.anchorScope()
+  taskPass(f)
+})
+test('PH1-9 circular supersedes chain blocks snapshot',()=>{
+  const f=taskFixture()
+  f.scope.decisionLedger.push({id:'DL2',decision:'Older text',sourceId:'S3',date:'2026-11-01',status:'APPROVED',supersedes:['DL1'],affectedRequirements:['R1']})
+  f.scope.decisionLedger[0].supersedes=['DL2']
+  f.anchorScope()
+  assert.throws(()=>taskSnapshot(f.scope,f.options),/Circular decision supersedes/)
+})
+test('PH1-10 dropping anchored ledger entry or scenario blocks snapshot',()=>{
+  const f=taskFixture()
+  f.scope.decisionLedger.push({id:'DL2',decision:'Later superseded text',sourceId:'S3',date:'2026-11-15',status:'SUPERSEDED',affectedRequirements:['R1']})
+  f.scope.scenarios=[{id:'E2E-01',requirementId:'R1',criterionId:'C1'}]
+  f.anchorScope()
+  f.scope.decisionLedger=f.scope.decisionLedger.filter(e=>e.id!=='DL2')
+  f.anchorScope()
+  assert.throws(()=>taskSnapshot(f.scope,f.options),/Historical decision ledger entry omitted/)
+  const g=taskFixture()
+  g.scope.scenarios=[{id:'E2E-01',requirementId:'R1',criterionId:'C1'}]
+  g.anchorScope()
+  delete g.scope.scenarios; g.anchorScope()
+  assert.throws(()=>taskSnapshot(g.scope,g.options),/Historical scenario omitted/)
+})
+test('PH1-11 proofKinds allow-list governs acceptable evidence types',()=>{
+  const f=taskFixture()
+  f.scope.requirements[0].criteria[1]={id:'C2',description:'Independent journey',proof:'executed',proofKinds:['executed','browser-executed']}
+  f.history.scopes=[]; f.history.reports=[]; f.anchorScope()
+  const browser=f.make(); browser.report.rows[0].criteria[1].proof='browser-executed'; browser.closure.reportVersion=reportVersion(browser.report); taskPass(f,browser)
+  const sourceOnly=f.make(); sourceOnly.report.rows[0].criteria[1].proof='source'; sourceOnly.closure.reportVersion=reportVersion(sourceOnly.report); taskBlock(f,sourceOnly,/Missing required proof/)
+})
 

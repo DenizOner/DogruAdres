@@ -89,6 +89,19 @@ function readHistory(scope, history, read) {
     need(evidence(old.writers) && old.writers.every(w => scope.writers.includes(w)), 'Historical writer omitted')
     for (const d of index(old.deliveries,'historical delivery').values())
       need(currentDeliveries.get(d.id)?.description === d.description, 'Historical delivery omitted or redefined: ' + d.id)
+    // Ledger/scenario continuity: ids declared in any anchored revision must
+    // survive (status may become SUPERSEDED). Skipped when the historical
+    // revision predates these fields (controlled migration compatibility).
+    if (Array.isArray(old.decisionLedger)) {
+      const currentIds = new Set((scope.decisionLedger ?? []).map(x => x.id))
+      for (const e of old.decisionLedger)
+        need(currentIds.has(e.id), 'Historical decision ledger entry omitted: ' + e.id)
+    }
+    if (Array.isArray(old.scenarios)) {
+      const currentIds = new Set((scope.scenarios ?? []).map(x => x.id))
+      for (const s of old.scenarios)
+        need(currentIds.has(s.id), 'Historical scenario omitted: ' + s.id)
+    }
     for (const p of index(old.priorReports,'historical prior report').values())
       need(prior.get(p.id)?.sha256 === p.sha256, 'Historical prior report omitted or rewritten: ' + p.id)
     for (const r of index(old.requirements,'historical requirement').values()) {
@@ -182,7 +195,8 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
   need(ledger.size > 0, 'Missing Decision and Source Ledger')
   const ledgerStatuses = ['APPROVED','REJECTED','PENDING','SUPERSEDED']
   for (const e of ledger.values()) {
-    need(text(e.decision) && sources.has(e.sourceId) && text(e.date) && ledgerStatuses.includes(e.status),
+    need(text(e.decision) && sources.has(e.sourceId) && text(e.date) && /^\d{4}-\d{2}-\d{2}$/.test(e.date) &&
+      !Number.isNaN(Date.parse(e.date + 'T00:00:00Z')) && ledgerStatuses.includes(e.status),
       'Invalid decision ledger entry: ' + e.id)
     if (e.supersedes !== undefined)
       need(Array.isArray(e.supersedes) && e.supersedes.every(id => ledger.has(id) && id !== e.id),
@@ -197,11 +211,29 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
       need(e.status === 'APPROVED' && authorizationKinds.includes(sources.get(e.sourceId)?.kind),
         'Governing decision lacks authorization-kind source: ' + e.id)
   }
+  // A circular supersedes graph has no precedence order: reject cycles.
+  const visitState = new Map()
+  const visit = id => {
+    need(visitState.get(id) !== 1, 'Circular decision supersedes chain: ' + id)
+    if (visitState.get(id) === 2) return
+    visitState.set(id, 1)
+    for (const next of (ledger.get(id).supersedes ?? [])) visit(next)
+    visitState.set(id, 2)
+  }
+  for (const id of ledger.keys()) visit(id)
   for (const e of ledger.values()) {
     for (const otherId of (e.conflictsWith ?? [])) {
       const other = ledger.get(otherId)
       if (other.status === 'APPROVED' && e.status === 'APPROVED' && e.governing !== true && other.governing !== true)
         need(false, 'Unresolved decision conflict: ' + e.id + ' vs ' + otherId)
+      // A governing entry older than its APPROVED conflict must explicitly
+      // supersede it; date order alone cannot silently resurrect old text.
+      if (e.governing === true && other.status === 'APPROVED' && e.date < other.date &&
+        !(e.supersedes ?? []).includes(otherId))
+        need(false, 'Governing decision predates conflict without superseding it: ' + e.id + ' vs ' + otherId)
+      if (other.governing === true && e.status === 'APPROVED' && other.date < e.date &&
+        !(other.supersedes ?? []).includes(e.id))
+        need(false, 'Governing decision predates conflict without superseding it: ' + otherId + ' vs ' + e.id)
     }
   }
   // Scenario individuation: when the task declares named end-to-end
@@ -288,11 +320,12 @@ export function checkTask(scope, report, closure, options = {}) {
         need(proof.status === 'AUTHORIZED EXCLUSION' && proof.authorizationSource === c.exclusion.source &&
           text(proof.rationale), 'Unverified criterion exclusion: ' + r.id + '/' + c.id)
       } else {
-        need(proof.status === 'VERIFIED' && proof.proof === c.proof && evidence(proof.evidence),
+        // When a proofKinds allow-list is declared it governs acceptable
+        // evidence types (the canonical c.proof is one member); otherwise
+        // the report proof must equal the declared criterion proof exactly.
+        const proofOk = c.proofKinds !== undefined ? c.proofKinds.includes(proof.proof) : proof.proof === c.proof
+        need(proof.status === 'VERIFIED' && proofOk && evidence(proof.evidence),
           'Missing required proof: ' + r.id + '/' + c.id)
-        if (c.proofKinds !== undefined)
-          need(c.proofKinds.includes(proof.proof),
-            'Evidence type does not match required proof: ' + r.id + '/' + c.id)
       }
     }
   }
