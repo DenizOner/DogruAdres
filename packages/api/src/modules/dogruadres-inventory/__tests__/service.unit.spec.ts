@@ -262,7 +262,7 @@ describe("InventoryModuleService (DA-CAT-004 Option A)", () => {
   })
 
   it("completeOfferTransfer requires a fresh adapter decision and fails closed on revocation (INT-05, #761)", async () => {
-    const { svc, txManager, ledgers } = makeService()
+    const { svc, txManager, ledgers, audits, outboxes } = makeService()
     const created = await svc.createItem(
       "daorg_1",
       { sku: "TRF-002", title: "Tamamlama testi", unit: "adet", quantity_on_hand: 6 },
@@ -313,5 +313,20 @@ describe("InventoryModuleService (DA-CAT-004 Option A)", () => {
       { transactionManager: txManager } as any
     )
     expect(completed.transfer_status).toBe("completed")
+
+    // #798: completion writes exactly one canonical audit + outbox in the
+    // same flow; idempotent replay produces no second audit.
+    expect(audits.filter((a: any) => a.action === "inventory.transfer_completed")).toHaveLength(1)
+    expect(outboxes.filter((o: any) => o.envelope?.action === "inventory.transfer_completed")).toHaveLength(1)
+    const replayed: any = await svc.completeOfferTransfer(
+      "daorg_1",
+      reserved.ledger.id,
+      reserved.actor,
+      ownerAdapter,
+      { transactionManager: txManager } as any
+    )
+    expect(replayed.transfer_status).toBe("completed")
+    expect(audits.filter((a: any) => a.action === "inventory.transfer_completed")).toHaveLength(1)
+    expect(outboxes.filter((o: any) => o.envelope?.action === "inventory.transfer_completed")).toHaveLength(1)
   })
 })

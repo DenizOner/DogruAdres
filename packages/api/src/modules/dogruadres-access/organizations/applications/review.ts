@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto"
 import { z } from "@medusajs/framework/zod"
 import { IdentityAccessDenied, IdentitySessions, type SecuritySql } from "../../sessions/identity-session"
+import { insertNotificationReceipt, queueDigestIfEligible } from "../../notifications/notification-preferences"
 
 import { readPrivateTaxCertificate } from "../documents/private-tax-certificate-store"
 import { prepareScannedTaxCertificatePreview, rescanTaxCertificateAndPreview, TAX_CERTIFICATE_PREVIEW_MAX_BYTES, TAX_CERTIFICATE_PREVIEW_RENDERER_REVISION } from "../documents/tax-certificate-safe-preview"
@@ -267,6 +268,9 @@ export async function reviewOrganizationApplication(
       `insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,now())`,
       [randomUUID(),auditId]
     )
+    // #800: proactive applicant notification in the decision transaction.
+    await insertNotificationReceipt(db, app.applicant_person_id, auditId)
+    await queueDigestIfEligible(db, {person_id: app.applicant_person_id, organization_id: null, category: "store_operations", event_action: "organization.application_in_review", audit_event_id: auditId, summary_key: "organization.application_in_review"})
     return {conflict:false as const,application_id:input.application_id,
       status:"in_review" as const,version:Number(updated[0].version)}
   }
@@ -294,6 +298,9 @@ export async function reviewOrganizationApplication(
       `insert into da_security_outbox(id, audit_event_id, created_at) values(?,?,now())`,
       [randomUUID(), auditId]
     )
+    // #800: proactive applicant notification in the decision transaction.
+    await insertNotificationReceipt(db, app.applicant_person_id, auditId)
+    await queueDigestIfEligible(db, {person_id: app.applicant_person_id, organization_id: null, category: "store_operations", event_action: "organization.application_correction_requested", audit_event_id: auditId, summary_key: "organization.application_correction_requested"})
     return {
       conflict: false as const,
       application_id: input.application_id,
@@ -325,6 +332,9 @@ export async function reviewOrganizationApplication(
       `insert into da_security_outbox(id, audit_event_id, created_at) values(?,?,now())`,
       [randomUUID(), auditId]
     )
+    // #800: proactive applicant notification in the decision transaction.
+    await insertNotificationReceipt(db, app.applicant_person_id, auditId)
+    await queueDigestIfEligible(db, {person_id: app.applicant_person_id, organization_id: null, category: "store_operations", event_action: "organization.application_rejected", audit_event_id: auditId, summary_key: "organization.application_rejected"})
     return {
       conflict: false as const,
       application_id: input.application_id,
@@ -398,6 +408,9 @@ export async function reviewOrganizationApplication(
       `insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,now())`,
       [randomUUID(),auditIdApprove]
     )
+    // #800: proactive applicant notification in the decision transaction.
+    await insertNotificationReceipt(db, app.applicant_person_id, auditIdApprove)
+    await queueDigestIfEligible(db, {person_id: app.applicant_person_id, organization_id: orgId, category: "store_operations", event_action: "organization.application_approved", audit_event_id: auditIdApprove, summary_key: "organization.application_approved"})
     return {conflict:false as const,application_id:input.application_id,
       status:"approved" as const,version:Number(updated[0].version),
       organization_id:orgId}

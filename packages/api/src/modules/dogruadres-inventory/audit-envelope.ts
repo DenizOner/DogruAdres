@@ -27,6 +27,7 @@ const schema = z
       "inventory.adjusted",
       "inventory.transferred_to_offer",
       "inventory.transfer_compensated",
+      "inventory.transfer_completed",
     ]),
     resource: z.literal("internal_inventory_item"),
     target_id: reference,

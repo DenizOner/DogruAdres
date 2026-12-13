@@ -1,5 +1,5 @@
 // Platform-only review controls; moved intact from mixed shell script.
-export const scriptPlatformOrganizationReviews: string = `  let organizationReviewRequest=0,organizationReviewCursor=null;
+export const scriptPlatformOrganizationReviews: string = `  let organizationReviewRequest=0,organizationReviewCursor=null,organizationReviewTab='active';
   function clearOrganizationReviews(){
     organizationReviewRequest++;
     organizationReviewCursor=null;
@@ -28,7 +28,7 @@ export const scriptPlatformOrganizationReviews: string = `  let organizationRevi
       epoch===viewEpoch&&currentPersonId===person&&
       !document.hidden&&!el('workspace').hidden;
     try{
-      const data=await api('/platform/organization-applications?action=review_queue'+
+      const data=await api('/platform/organization-applications?action=review_queue&tab='+encodeURIComponent(organizationReviewTab)+
         (cursor?'&cursor='+encodeURIComponent(cursor):''));
       if(!stillAuthorizedView())return;
       if(!Array.isArray(data.applications)||
@@ -44,7 +44,7 @@ export const scriptPlatformOrganizationReviews: string = `  let organizationRevi
           !el('workspace').hidden&&row.isConnected;
         const dupText=item.duplicate_review_required?' [Mükerrerlik İncelemesi Gerekli]':'';
         row.textContent=item.legal_name+' ('+item.business_kind+', VKN/TCKN: '+item.tax_identifier+')'+(item.requested_slug?' — Kısa ad: '+item.requested_slug:'')+dupText+
-          ' — Durum: '+(item.status==='in_review'?'İncelemede':'İnceleme bekliyor');
+          ' — Durum: '+(item.status==='in_review'?'İncelemede':item.status==='approved'?'Onaylandı':item.status==='rejected'?'Reddedildi':item.status==='correction_requested'?'Düzeltme istendi':item.status==='withdrawn'?'Geri çekildi':'İnceleme bekliyor');
         if(item.has_document){
           const message=document.createElement('span');
           message.textContent=' — Vergi levhası: bu oturumda virüs taraması henüz doğrulanmadı; yalnız güvenli önizleme ile kontrol edilebilir. Ham belge indirmesi kapalı.';
@@ -122,7 +122,7 @@ export const scriptPlatformOrganizationReviews: string = `  let organizationRevi
         };
         correctBtn.onclick=()=>void submitReviewDecision('request_correction',correctBtn);
         rejectBtn.onclick=()=>void submitReviewDecision('reject',rejectBtn);
-        row.append(correctBtn,rejectBtn,reviewOutcome);
+        if(item.status==='submitted'||item.status==='in_review')row.append(correctBtn,rejectBtn,reviewOutcome);
         // Raw PDFs and images never enter the staff browser. The backend
         // allows approval only after a fresh local malware scan and isolated
         // rasterization; this button is NOT a client-side authority grant.
@@ -131,7 +131,7 @@ export const scriptPlatformOrganizationReviews: string = `  let organizationRevi
         previewNote.setAttribute('aria-live','polite');
         previewNote.textContent=' — Güncel virüs taraması doğrulanıyor; güvenli önizleme açılmadan onay kapalı.';
         row.append(previewNote);
-        if(item.has_document){
+        if(item.has_document&&(item.status==='submitted'||item.status==='in_review')){
           const previewBtn=document.createElement('button');
           previewBtn.type='button';previewBtn.textContent='Belgeyi Güvenli Önizle';
           const safeImage=document.createElement('img');
@@ -221,7 +221,7 @@ export const scriptPlatformOrganizationReviews: string = `  let organizationRevi
       organizationReviewCursor=data.next_cursor;
       more.hidden=!organizationReviewCursor;
       el('organization-review-status').textContent=list.children.length?
-        list.children.length+' başvuru listelendi.':'İnceleme bekleyen başvuru yok.';
+        list.children.length+' başvuru listelendi.':(organizationReviewTab==='processed'?'İşlem görmüş başvuru yok.':'İnceleme bekleyen başvuru yok.');
     }catch{
       if(stillAuthorizedView()){
         // Fail closed if authorization, connectivity or cursor validity is uncertain.
@@ -231,6 +231,14 @@ export const scriptPlatformOrganizationReviews: string = `  let organizationRevi
       if(stillAuthorizedView())more.disabled=false;
     }
   }
+  const setOrganizationReviewTab=(tab)=>{
+    organizationReviewTab=tab;
+    const activeBtn=el('organization-review-tab-active'),processedBtn=el('organization-review-tab-processed');
+    if(activeBtn)activeBtn.setAttribute('aria-pressed',tab==='active'?'true':'false');
+    if(processedBtn)processedBtn.setAttribute('aria-pressed',tab==='processed'?'true':'false');
+  };
+  if(el('organization-review-tab-active'))el('organization-review-tab-active').onclick=()=>{setOrganizationReviewTab('active');void refreshOrganizationReviews();};
+  if(el('organization-review-tab-processed'))el('organization-review-tab-processed').onclick=()=>{setOrganizationReviewTab('processed');void refreshOrganizationReviews();};
   if(el('organization-review-refresh'))el('organization-review-refresh').onclick=()=>void refreshOrganizationReviews();
   if(el('organization-review-more'))el('organization-review-more').onclick=()=>void refreshOrganizationReviews(true);
 `;
