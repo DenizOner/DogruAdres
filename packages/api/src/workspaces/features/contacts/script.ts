@@ -51,20 +51,62 @@ export const scriptContacts: string = `  let contactsRequest = 0;
           box.textContent='Teklifler yükleniyor…';
           row.append(box);
           histBtn.textContent='Geçmişi Gizle';
-          try{
-            const qd=await api('/organization/quotes?organization='+encodeURIComponent(orgId)+'&recipient_contact_id='+encodeURIComponent(c.id)+'&limit=100');
+          // #779 G02+G04: card-centric detail history — target and/or
+          // send-recipient relations on ONE card per quote, cursor
+          // paged, with distinct empty vs error states and retry.
+          const labels={draft:'Taslak',approved:'Onaylı',sent:'Gönderildi',accepted:'Kabul Edildi',rejected:'Reddedildi',expired:'Süresi Doldu',cancelled:'İptal Edildi'};
+          const relationLabels={target:'Hedef',recipient:'Gönderim Alıcısı',both:'Hedef + Gönderim Alıcısı'};
+          let histCursor=null;
+          const loadHistPage=async(cursor)=>{
+            const qd=await api('/organization/contacts/'+encodeURIComponent(c.id)+'/detail?organization='+encodeURIComponent(orgId)+'&limit=100'+(cursor?'&cursor='+encodeURIComponent(cursor):''));
             if(seq!==contactsRequest||orgReq!==organizationRequest||currentOrg!==orgId)return;
-            const qs=Array.isArray(qd?.quotes)?qd.quotes:[];
-            if(!qs.length){box.textContent='Bu kişi için teklif yok.';return;}
-            const labels={draft:'Taslak',approved:'Onaylı',sent:'Gönderildi',accepted:'Kabul Edildi',rejected:'Reddedildi',expired:'Süresi Doldu',cancelled:'İptal Edildi'};
-            box.replaceChildren();
+            const qs=Array.isArray(qd?.quote_history)?qd.quote_history:[];
+            const pg=qd?.quote_history_page||{next_cursor:null,has_more:false};
+            histCursor=pg.next_cursor;
+            if(!cursor){
+              box.replaceChildren();
+              if(!qs.length){box.textContent='Bu kişi için teklif yok.';return;}
+            }
             for(const q of qs){
               const line=document.createElement('div');
-              line.textContent=q.quote_number+' — '+q.title+' ['+(labels[q.status]||q.status)+']';
+              const sends=Array.isArray(q.sends)?q.sends:[];
+              const lastSend=sends.length?String(sends[sends.length-1].sent_at||'').slice(0,16).replace('T',' '):'';
+              line.textContent=q.quote_number+' — '+q.title+' ['+(labels[q.status]||q.status)+'] • İlişki: '+(relationLabels[q.relation]||q.relation)+(sends.length?' • Gönderimler: '+sends.length+(lastSend?' (son: '+lastSend+' → '+((sends[sends.length-1].recipient_name)||'—')+')':''):'');
               box.append(line);
+              for(const s of sends){
+                const sLine=document.createElement('div');
+                sLine.textContent='  ↳ v'+s.version_number+' gönderimi — '+String(s.sent_at||'').slice(0,16).replace('T',' ')+' — '+(s.recipient_name||'—')+(s.sent_by_display_name?' — Gönderen: '+s.sent_by_display_name:'');
+                box.append(sLine);
+              }
             }
+            const oldMore=box.querySelector('.da-contact-quote-more');
+            if(oldMore)oldMore.remove();
+            if(pg.has_more&&pg.next_cursor){
+              const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='da-btn da-btn-sm da-contact-quote-more';
+              moreBtn.textContent='Devamını Yükle';
+              moreBtn.onclick=async()=>{
+                moreBtn.textContent='Yükleniyor…';
+                try{await loadHistPage(histCursor);}
+                catch(err2){moreBtn.textContent='Devamını Yükle';}
+              };
+              box.append(moreBtn);
+            }
+          };
+          const showHistError=(err)=>{
+            box.replaceChildren();
+            const msg=document.createElement('div');
+            msg.textContent=err?.message||'Teklif geçmişi yüklenemedi.';
+            const retryBtn=document.createElement('button');retryBtn.type='button';retryBtn.className='da-btn da-btn-sm';retryBtn.textContent='Tekrar Dene';
+            retryBtn.onclick=async()=>{
+              box.textContent='Teklifler yükleniyor…';
+              try{await loadHistPage(null);}catch(e2){if(seq===contactsRequest&&currentOrg===orgId)showHistError(e2);}
+            };
+            box.append(msg,retryBtn);
+          };
+          try{
+            await loadHistPage(null);
           }catch(err){
-            if(seq===contactsRequest&&currentOrg===orgId)box.textContent=err?.message||'Teklif geçmişi yüklenemedi.';
+            if(seq===contactsRequest&&orgReq===organizationRequest&&currentOrg===orgId)showHistError(err);
           }
         };
         actions.append(histBtn);
