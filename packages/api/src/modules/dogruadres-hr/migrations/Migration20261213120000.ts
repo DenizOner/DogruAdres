@@ -55,7 +55,7 @@ export class Migration20261213120000 extends Migration {
     this.addSql(`alter table "da_hr_employment_period" drop constraint if exists "EXC_da_hr_period_no_overlap";`)
     this.addSql(`alter table "da_hr_employment_period" add constraint "EXC_da_hr_period_no_overlap"
       exclude using gist ("employee_id" with =,
-        daterange("start_date"::date, coalesce("end_date"::date, 'infinity'::date), '[]') with &&)
+        tstzrange("start_date", coalesce("end_date", 'infinity'::timestamptz), '[]') with &&)
       where ("deleted_at" is null);`)
 
     this.addSql(`create table if not exists "da_hr_department" (
@@ -94,7 +94,7 @@ export class Migration20261213120000 extends Migration {
     this.addSql(`alter table "da_hr_compensation" drop constraint if exists "EXC_da_hr_compensation_no_overlap";`)
     this.addSql(`alter table "da_hr_compensation" add constraint "EXC_da_hr_compensation_no_overlap"
       exclude using gist ("employee_id" with =, "kind" with =,
-        daterange("effective_from"::date, coalesce("effective_to"::date, 'infinity'::date), '[]') with &&)
+        tstzrange("effective_from", coalesce("effective_to", 'infinity'::timestamptz), '[]') with &&)
       where ("deleted_at" is null);`)
 
     this.addSql(`create table if not exists "da_hr_leave_type" (

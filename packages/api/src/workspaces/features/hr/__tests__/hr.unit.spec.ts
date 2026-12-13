@@ -9,7 +9,7 @@ describe("HR workspace UI composition", () => {
       'id="hr-panel"', 'id="hr-create-form"', 'id="hr-employees"',
       'id="hr-detail"', 'id="hr-leave-form"', 'id="hr-permission-groups"',
       'id="hr-group-create-form"', 'id="hr-group-member-form"', 'id="hr-personal-form"',
-      "Giriş hesabı oluşturulmaz",
+      "giriş hesabı oluşturulmaz",
     ]) {
       expect(html).toContain(marker)
     }

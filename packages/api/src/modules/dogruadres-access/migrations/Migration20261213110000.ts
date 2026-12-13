@@ -14,12 +14,8 @@ const HR_ACTIONS = [
 export class Migration20261213110000 extends Migration {
   override async up(): Promise<void> {
     this.addSql(`update da_organization_permission_group g
-      set actions = (
-        select jsonb_agg(distinct value)
-        from jsonb_array_elements_text(
-          coalesce(g.actions, '[]'::jsonb) || '[${HR_ACTIONS.join(",")}]'::jsonb
-        ) as value
-      ), version = version + 1, updated_at = clock_timestamp()
+      set actions = coalesce(g.actions, '[]'::jsonb) || '[${HR_ACTIONS.join(",")}]'::jsonb,
+          version = version + 1, updated_at = clock_timestamp()
       where g.is_system_owner_group = true and g.deleted_at is null
         and not (g.actions @> '[${HR_ACTIONS.join(",")}]'::jsonb);`)
   }

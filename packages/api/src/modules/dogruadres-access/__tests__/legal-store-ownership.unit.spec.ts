@@ -169,7 +169,7 @@ describe("B22 shared Owner action policy (pure decision, NOT live policy adminis
       expect(organizationActionAllowed("owner",action,false,true)).toBe(false)
       expect(organizationActionAllowed("member",action,false,false)).toBe(["organization.read","vehicle.read","vehicle.create","vehicle.update","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export"].includes(action))
       expect(organizationActionAllowed("admin",action,false,false)).toBe(["organization.read","vehicle.read","vehicle.create","vehicle.update","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export"].includes(action))
-      expect(organizationActionAllowed("member",action,false,true)).toBe(!["invitation.manage","membership.manage","membership.list","audit.timeline.read","price.group.manage","store.follow","vehicle.delete","quote.delete","quote.settings"].includes(action))
+      expect(organizationActionAllowed("member",action,false,true)).toBe(!["invitation.manage","membership.manage","membership.list","audit.timeline.read","price.group.manage","store.follow","vehicle.delete","quote.delete","quote.settings","hr.compensation.read","hr.compensation.manage","hr.documents.read","hr.documents.manage"].includes(action))
       // KM-04 (#780) member baseline: own-org scoped reads/writes every
       // active member already had are preserved (no silent revocation);
       // vehicle.delete/quote.delete/quote.settings stay grantless-false.
