@@ -28,7 +28,11 @@ export async function verifyVehicleAndQuoteE2E(
   // four fields and approve/official-export gates can pass. (Draft
   // tolerance with incomplete data is covered in unit + PG16 suites.)
   await q(
-    "UPDATE da_organization SET legal_name='E2E Test Otomotiv Tic. Ltd. Şti.', tax_identifier='1234567890', company_phone='0216 000 00 00', official_address='E2E Merkez Mah. No:1' WHERE id=$1",
+    // Tax id must NOT collide with store-ui.exec.ts stage-9 fixture
+    // b22TaxId='1234567890': setting it on this active org would make
+    // the later duplicate-VKN check flag that journey's first
+    // application (observed ready-CI failure at store-ui.exec.ts:9611).
+    "UPDATE da_organization SET legal_name='E2E Test Otomotiv Tic. Ltd. Şti.', tax_identifier='9876543210', company_phone='0216 000 00 00', official_address='E2E Merkez Mah. No:1' WHERE id=$1",
     [organizationId]
   )
   // #779 four-eyes: approval must come from a DIFFERENT real signed-in
