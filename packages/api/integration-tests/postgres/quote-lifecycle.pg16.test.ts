@@ -451,23 +451,37 @@ async function run() {
   assert.equal(legCv1.target_contact_id, null)
 
   // G03 access backfill: only the linked APPROVED application's values.
-  // Denetçi A7: tax_identifier columns come from Migration20261105090000,
-  // but that migration is not re-runnable on this shared disposable DB
-  // (plain ADD COLUMN / CREATE INDEX); apply its idempotent subset.
-  await applyMigration(new Migration20261104090000(null as any, null as any))
+  // Denetçi A7/A7-residual: schema setup must be fresh-safe AND
+  // shared-DB-safe — stub tables BEFORE their ALTERs, create the
+  // application table only when absent (its migration has no
+  // IF NOT EXISTS), apply the tax migration's idempotent subset, widen
+  // the status check idempotently, and seed a DDL-conforming row
+  // (daorgapp_ + 32-hex id, business_kind, existing applicant person).
+  await db.unsafe(`CREATE TABLE IF NOT EXISTS "da_organization" ("id" text PRIMARY KEY, "name" text NOT NULL, "slug" text, "status" text, "deleted_at" timestamptz, "created_at" timestamptz NOT NULL DEFAULT now(), "updated_at" timestamptz NOT NULL DEFAULT now())`)
+  await db.unsafe(`CREATE TABLE IF NOT EXISTS "da_person" ("id" text PRIMARY KEY, "display_name" text, "deleted_at" timestamptz)`)
+  const appTable = (await db.unsafe(`SELECT to_regclass('public.da_organization_application') AS t`))[0].t
+  if (!appTable) {
+    await applyMigration(new Migration20261104090000(null as any, null as any))
+  }
   await db.unsafe(`alter table da_organization_application add column if not exists tax_identifier text check(tax_identifier is null or tax_identifier ~ '^[0-9]{10,11}$')`)
   await db.unsafe(`alter table da_organization_application add column if not exists organization_id text references da_organization(id)`)
+  await db.unsafe(`alter table da_organization_application add column if not exists requested_slug text`)
   await db.unsafe(`alter table da_organization add column if not exists tax_identifier text check(tax_identifier is null or tax_identifier ~ '^[0-9]{10,11}$')`)
-  await db.unsafe(`CREATE TABLE IF NOT EXISTS "da_organization" ("id" text PRIMARY KEY, "name" text NOT NULL, "slug" text, "status" text, "deleted_at" timestamptz, "created_at" timestamptz NOT NULL DEFAULT now(), "updated_at" timestamptz NOT NULL DEFAULT now())`)
+  await db.unsafe(`alter table da_organization_application drop constraint if exists da_organization_application_status_check`)
+  await db.unsafe(`alter table da_organization_application add constraint da_organization_application_status_check check (status in ('draft','withdrawn','submitted','correction_requested','rejected','approved'))`)
   await db.unsafe(
     `INSERT INTO "da_organization" (id, name) VALUES ($1,'Görünen Ad A.Ş.') ON CONFLICT (id) DO NOTHING`,
     [legOrg]
   )
   await db.unsafe(
-    `INSERT INTO "da_organization_application" (id, organization_id, applicant_person_id, legal_name, tax_identifier, landline_phone, requested_slug, status)
-     VALUES ($1,$2,$3,'Resmi Legacy Ltd. Şti.','1098765432','0216 111 11 11',$4,'approved')
+    `INSERT INTO "da_person" (id, display_name) VALUES ($1,'Legacy Applicant') ON CONFLICT (id) DO NOTHING`,
+    [legCreator]
+  )
+  await db.unsafe(
+    `INSERT INTO "da_organization_application" (id, organization_id, applicant_person_id, business_kind, legal_name, tax_identifier, landline_phone, requested_slug, status)
+     VALUES ($1,$2,$3,'legal_company','Resmi Legacy Ltd. Şti.','1098765432','0216 111 11 11',$4,'approved')
      ON CONFLICT (id) DO NOTHING`,
-    [`daapp_leg_${legSuffix}`, legOrg, legCreator, `leg-app-${legSuffix}`]
+    [`daorgapp_${randomUUID().replace(/-/g, "")}`, legOrg, legCreator, `leg-app-${legSuffix}`]
   )
   await applyMigration(new Migration20261212130000(null as any, null as any))
   const [legOrgRow] = await db.unsafe(`SELECT name, legal_name, company_phone, official_address FROM "da_organization" WHERE id=$1`, [legOrg])
