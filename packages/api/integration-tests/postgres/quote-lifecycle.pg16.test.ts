@@ -412,8 +412,11 @@ async function run() {
   const seedSend = async (quoteId: string, recipientId: string, sentAt: string) => {
     await db.unsafe(
       `INSERT INTO "da_quote_send" (id, organization_id, quote_id, version_number, recipient_name, recipient_contact_id, recipient_channel, sent_at, sent_by_person_id, created_at, updated_at)
-       VALUES ($1,$2,$3,1,'Veli Legacy',$7,'manual',$4,$5,$4,$4)`,
-      [`daqs_leg_${quoteId}`, legOrg, quoteId, sentAt, legCreator, sentAt, recipientId]
+       VALUES ($1,$2,$3,1,'Veli Legacy',$6,'manual',$4,$5,$4,$4)`,
+      // Exactly the referenced parameters ($1..$6): an unreferenced
+      // trailing parameter fails PG16 with "could not determine data
+      // type of parameter $N" (42P18) — observed in ready CI run.
+      [`daqs_leg_${quoteId}`, legOrg, quoteId, sentAt, legCreator, recipientId]
     )
   }
   // A: never sent -> recipient is provably the original target.
