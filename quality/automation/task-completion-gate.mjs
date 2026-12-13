@@ -92,15 +92,23 @@ function readHistory(scope, history, read) {
     // Ledger/scenario continuity: ids declared in any anchored revision must
     // survive (status may become SUPERSEDED). Skipped when the historical
     // revision predates these fields (controlled migration compatibility).
-    if (Array.isArray(old.decisionLedger)) {
-      const currentIds = new Set((scope.decisionLedger ?? []).map(x => x.id))
-      for (const e of old.decisionLedger)
-        need(currentIds.has(e.id), 'Historical decision ledger entry omitted: ' + e.id)
+    if (old.decisionLedger !== undefined) {
+      need(Array.isArray(old.decisionLedger), 'Invalid historical decision ledger')
+      const currentById = new Map((scope.decisionLedger ?? []).map(x => [x.id, x]))
+      for (const e of old.decisionLedger) {
+        need(currentById.has(e.id), 'Historical decision ledger entry omitted: ' + e.id)
+        need(currentById.get(e.id).decision === e.decision && currentById.get(e.id).sourceId === e.sourceId,
+          'Historical decision ledger entry redefined: ' + e.id)
+      }
     }
-    if (Array.isArray(old.scenarios)) {
-      const currentIds = new Set((scope.scenarios ?? []).map(x => x.id))
-      for (const s of old.scenarios)
-        need(currentIds.has(s.id), 'Historical scenario omitted: ' + s.id)
+    if (old.scenarios !== undefined) {
+      need(Array.isArray(old.scenarios), 'Invalid historical scenarios')
+      const currentById = new Map((scope.scenarios ?? []).map(x => [x.id, x]))
+      for (const s of old.scenarios) {
+        need(currentById.has(s.id), 'Historical scenario omitted: ' + s.id)
+        need(currentById.get(s.id).requirementId === s.requirementId,
+          'Historical scenario reassigned: ' + s.id)
+      }
     }
     for (const p of index(old.priorReports,'historical prior report').values())
       need(prior.get(p.id)?.sha256 === p.sha256, 'Historical prior report omitted or rewritten: ' + p.id)
@@ -122,8 +130,12 @@ function readHistory(scope, history, read) {
           need(authorityAdded(now.exclusion,r,cur), 'Criterion exclusion lacks additional authority: ' + r.id + '/' + c.id)
         else if (c.disposition === 'excluded' && now.disposition !== 'excluded')
           need(newAuthority(r,cur), 'Criterion reactivation lacks additional authority: ' + r.id + '/' + c.id)
-        else if (c.disposition !== 'excluded')
+        else if (c.disposition !== 'excluded') {
           need(now.proof === c.proof, 'Historical criterion proof changed: ' + r.id + '/' + c.id)
+          if (c.proofKinds !== undefined)
+            need(setEqual(now.proofKinds ?? [], c.proofKinds),
+              'Historical criterion proofKinds changed: ' + r.id + '/' + c.id)
+        }
       }
     }
   }
@@ -196,7 +208,7 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
   const ledgerStatuses = ['APPROVED','REJECTED','PENDING','SUPERSEDED']
   for (const e of ledger.values()) {
     need(text(e.decision) && sources.has(e.sourceId) && text(e.date) && /^\d{4}-\d{2}-\d{2}$/.test(e.date) &&
-      !Number.isNaN(Date.parse(e.date + 'T00:00:00Z')) && ledgerStatuses.includes(e.status),
+      new Date(e.date + 'T00:00:00Z').toISOString().slice(0, 10) === e.date && ledgerStatuses.includes(e.status),
       'Invalid decision ledger entry: ' + e.id)
     if (e.supersedes !== undefined)
       need(Array.isArray(e.supersedes) && e.supersedes.every(id => ledger.has(id) && id !== e.id),
@@ -270,7 +282,8 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
             const now = current.criteria.find(x => x.id === c.id)
             need(now, 'Prior criterion omitted: ' + row.id + '/' + c.id)
             if (c.status === 'VERIFIED' && proofKinds.includes(c.proof) && now.disposition !== 'excluded')
-              need(now.proof === c.proof, 'Prior verified proof changed: ' + row.id + '/' + c.id)
+              need(now.proof === c.proof || (now.proofKinds ?? []).includes(c.proof),
+                'Prior verified proof changed: ' + row.id + '/' + c.id)
           }
         }
       }

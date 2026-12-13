@@ -994,6 +994,20 @@ test('PH1-10 dropping anchored ledger entry or scenario blocks snapshot',()=>{
   delete g.scope.scenarios; g.anchorScope()
   assert.throws(()=>taskSnapshot(g.scope,g.options),/Historical scenario omitted/)
 })
+test('PH1-12 allow-list PASS receipt is retainable as prior report (A3 regression)',()=>{
+  const f=taskFixture()
+  f.scope.requirements[0].criteria[0]={id:'C1',description:'Real execution',proof:'executed',proofKinds:['executed','browser-executed']}
+  f.history.scopes=[]; f.history.reports=[]; f.anchorScope()
+  const first=f.make()
+  first.report.rows[0].criteria[0].proof='browser-executed'
+  first.closure.reportVersion=reportVersion(first.report)
+  taskPass(f,first)
+  f.savePrior(first.report)
+  const second=f.make(); second.report.reportId='audit-2'
+  second.report.rows[0].criteria[0].proof='browser-executed'
+  second.closure.reportVersion=reportVersion(second.report)
+  taskPass(f,second)
+})
 test('PH1-11 proofKinds allow-list governs acceptable evidence types',()=>{
   const f=taskFixture()
   f.scope.requirements[0].criteria[1]={id:'C2',description:'Independent journey',proof:'executed',proofKinds:['executed','browser-executed']}
