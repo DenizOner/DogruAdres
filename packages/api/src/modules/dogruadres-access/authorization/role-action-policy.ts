@@ -10,10 +10,10 @@
  * engine or keep a local role shortcut. New actions require a deliberate
  * catalog entry plus consumer wiring; absence from this list fails closed.
  */
-export type OrganizationAction = "buyer.purchase" | "products.edit" | "invitation.manage" | "membership.manage" | "membership.list" | "audit.timeline.read" | "organization.read" | "price.group.manage" | "store.follow" | "store.application.draft.manage" | "contacts.read" | "contacts.manage" | "contacts.create" | "contacts.update" | "contacts.archive" | "contacts.delete" | "contacts.merge" | "contacts.identity.link" | "contacts.sensitive.read" | "contacts.sensitive.manage" | "contacts.import" | "inventory.read" | "inventory.manage" | "vehicle.read" | "vehicle.create" | "vehicle.update" | "vehicle.delete" | "quote.create" | "quote.read" | "quote.update" | "quote.approve" | "quote.send" | "quote.export" | "quote.delete" | "quote.settings"
+export type OrganizationAction = "buyer.purchase" | "products.edit" | "invitation.manage" | "membership.manage" | "membership.list" | "audit.timeline.read" | "organization.read" | "price.group.manage" | "store.follow" | "store.application.draft.manage" | "contacts.read" | "contacts.manage" | "contacts.create" | "contacts.update" | "contacts.archive" | "contacts.delete" | "contacts.merge" | "contacts.identity.link" | "contacts.sensitive.read" | "contacts.sensitive.manage" | "contacts.import" | "inventory.read" | "inventory.manage" | "vehicle.read" | "vehicle.create" | "vehicle.update" | "vehicle.delete" | "quote.create" | "quote.read" | "quote.update" | "quote.approve" | "quote.send" | "quote.export" | "quote.delete" | "quote.settings" | "hr.employees.read" | "hr.employees.create" | "hr.employees.update" | "hr.periods.manage" | "hr.departments.manage" | "hr.titles.manage" | "hr.compensation.read" | "hr.compensation.manage" | "hr.leave.read" | "hr.leave.create" | "hr.leave.decide" | "hr.leave.balance" | "hr.documents.read" | "hr.documents.manage" | "hr.config.manage" | "hr.audit.read"
 
 export const DEFAULT_OWNER_ACTIONS: readonly OrganizationAction[] =
-  Object.freeze(["buyer.purchase","products.edit","invitation.manage","membership.manage","membership.list","audit.timeline.read","organization.read","price.group.manage","store.follow","store.application.draft.manage","contacts.read","contacts.manage","contacts.create","contacts.update","contacts.archive","contacts.delete","contacts.merge","contacts.identity.link","contacts.sensitive.read","contacts.sensitive.manage","contacts.import","inventory.read","inventory.manage","vehicle.read","vehicle.create","vehicle.update","vehicle.delete","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export","quote.delete","quote.settings"])
+  Object.freeze(["buyer.purchase","products.edit","invitation.manage","membership.manage","membership.list","audit.timeline.read","organization.read","price.group.manage","store.follow","store.application.draft.manage","contacts.read","contacts.manage","contacts.create","contacts.update","contacts.archive","contacts.delete","contacts.merge","contacts.identity.link","contacts.sensitive.read","contacts.sensitive.manage","contacts.import","inventory.read","inventory.manage","vehicle.read","vehicle.create","vehicle.update","vehicle.delete","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export","quote.delete","quote.settings","hr.employees.read","hr.employees.create","hr.employees.update","hr.periods.manage","hr.departments.manage","hr.titles.manage","hr.compensation.read","hr.compensation.manage","hr.leave.read","hr.leave.create","hr.leave.decide","hr.leave.balance","hr.documents.read","hr.documents.manage","hr.config.manage","hr.audit.read"])
 
 /** KM-04 permission catalog: action -> owning module. This is the single
  * registry every module consults; there is no per-module second catalog. */
@@ -53,6 +53,22 @@ export const PERMISSION_CATALOG: Readonly<Record<OrganizationAction, string>> = 
   "quote.export": "dogruadres-quote",
   "quote.delete": "dogruadres-quote",
   "quote.settings": "dogruadres-quote",
+  "hr.employees.read": "dogruadres-hr",
+  "hr.employees.create": "dogruadres-hr",
+  "hr.employees.update": "dogruadres-hr",
+  "hr.periods.manage": "dogruadres-hr",
+  "hr.departments.manage": "dogruadres-hr",
+  "hr.titles.manage": "dogruadres-hr",
+  "hr.compensation.read": "dogruadres-hr",
+  "hr.compensation.manage": "dogruadres-hr",
+  "hr.leave.read": "dogruadres-hr",
+  "hr.leave.create": "dogruadres-hr",
+  "hr.leave.decide": "dogruadres-hr",
+  "hr.leave.balance": "dogruadres-hr",
+  "hr.documents.read": "dogruadres-hr",
+  "hr.documents.manage": "dogruadres-hr",
+  "hr.config.manage": "dogruadres-hr",
+  "hr.audit.read": "dogruadres-hr",
 } as const)
 
 /** Actions a plain active Member may perform on the strength of an active
@@ -78,6 +94,10 @@ const MEMBER_BASELINE_ACTIONS: ReadonlySet<OrganizationAction> = new Set([
  * with a generic audited grant flag; they need the specific group/personal
  * permission evaluated by `effectiveGroupOrPersonalAllowed`. */
 const NON_DELEGABLE_ACTIONS: ReadonlySet<OrganizationAction> = new Set([
+  "hr.compensation.read",
+  "hr.compensation.manage",
+  "hr.documents.read",
+  "hr.documents.manage",
   "invitation.manage",
   "membership.manage",
   "membership.list",

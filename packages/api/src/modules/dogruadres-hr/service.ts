@@ -1,0 +1,817 @@
+import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
+import type { Context } from "@medusajs/framework/types"
+import {
+  HrAuditEvent, HrAuditOutbox, HrCompensation, HrDepartment, HrDocument,
+  HrDocumentVersion, HrEmployee, HrEmploymentPeriod, HrLeaveBalanceEntry,
+  HrLeaveRequest, HrLeaveType, HrTitle,
+} from "./models"
+import { HR_SOURCE } from "./constants"
+import { projectHrAudit, type HrAction } from "./audit-envelope"
+import {
+  HrInputError, assertRange, computeLeaveBalanceMinutes, isRecord, leaveQuantity,
+  optText, parseDateOnly, parseDateTime, rangesOverlap, reqEnum, reqInt, reqText,
+  toDateValue, validateCompensationInput, validateSha256, validateSizeBytes,
+} from "./validation"
+
+/**
+ * HR module service (product-owner approved scope, 2026-12-13).
+ * Boundaries: employee cards link to the shared Rehber OrgContact and never
+ * create Person/login/membership rows; User Management keeps membership and
+ * permission-group ownership (offboarding only emits the HR audit/outbox
+ * intent — the membership lifecycle itself runs through UM operations).
+ * Every mutation is adapter-authorized, org-scoped, and writes its audit
+ * event + outbox in the same transaction (ADR-0006 pattern).
+ */
+
+export type VerifiedHrActor = {
+  organizationId: string
+  personId: string
+  actorType: "user" | "member" | "customer"
+  actorId: string
+  role: "owner" | "admin" | "member"
+}
+
+export type HrOperation =
+  | "employees.read" | "employees.create" | "employees.update" | "employees.link"
+  | "periods.manage" | "departments.manage" | "titles.manage"
+  | "compensation.read" | "compensation.manage"
+  | "leave.read" | "leave.create" | "leave.create.self" | "leave.decide"
+  | "leave.balance" | "leave.config" | "documents.read" | "documents.manage"
+  | "audit.read"
+
+export const HR_OPERATION_ACTIONS: Record<HrOperation, string> = {
+  "employees.read": "hr.employees.read",
+  "employees.create": "hr.employees.create",
+  "employees.update": "hr.employees.update",
+  "employees.link": "hr.employees.update",
+  "periods.manage": "hr.periods.manage",
+  "departments.manage": "hr.departments.manage",
+  "titles.manage": "hr.titles.manage",
+  "compensation.read": "hr.compensation.read",
+  "compensation.manage": "hr.compensation.manage",
+  "leave.read": "hr.leave.read",
+  "leave.create": "hr.leave.create",
+  "leave.create.self": "hr.leave.create",
+  "leave.decide": "hr.leave.decide",
+  "leave.balance": "hr.leave.balance",
+  "leave.config": "hr.config.manage",
+  "documents.read": "hr.documents.read",
+  "documents.manage": "hr.documents.manage",
+  "audit.read": "hr.audit.read",
+}
+
+export type HrAuthorizationAdapter = (
+  operation: HrOperation,
+  organizationId: string,
+  context?: Context,
+) => Promise<VerifiedHrActor>
+
+export type HrContactResolver = (
+  organizationId: string,
+  contactId: string,
+  context?: Context,
+) => Promise<boolean>
+
+type SharedCtx = Context & { transactionManager?: any }
+
+const HrBaseService = MedusaService({
+  HrEmployee, HrEmploymentPeriod, HrDepartment, HrTitle, HrCompensation,
+  HrLeaveType, HrLeaveRequest, HrLeaveBalanceEntry, HrDocument,
+  HrDocumentVersion, HrAuditEvent, HrAuditOutbox,
+}) as unknown as { new (...args: any[]): any }
+
+const ORG_RE = /^daorg_[A-Za-z0-9_-]{1,80}$/
+
+export default class HrModuleService extends HrBaseService {
+  // INT-05 boundary: generated CRUD is an internal persistence primitive of
+  // adapter-guarded custom mutations only; routes never call it directly.
+
+  private manager_(ctx: SharedCtx) {
+    if (!ctx?.transactionManager) throw new Error("HR_TRANSACTION_REQUIRED")
+    return ctx.transactionManager as { execute(sql: string, params: unknown[]): Promise<unknown> }
+  }
+
+  private async authorize_(
+    operation: HrOperation, organizationId: string,
+    adapter: HrAuthorizationAdapter | undefined, ctx: SharedCtx,
+  ): Promise<VerifiedHrActor> {
+    if (typeof adapter !== "function") throw new Error("HR_AUTHORIZATION_ADAPTER_NOT_IMPLEMENTED")
+    if (!ORG_RE.test(organizationId)) throw new Error("HR_ACCESS_DENIED")
+    let actor: VerifiedHrActor
+    try {
+      actor = await adapter(operation, organizationId, ctx)
+    } catch {
+      throw new Error("HR_ACCESS_DENIED")
+    }
+    if (!actor || actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
+      !["user", "member", "customer"].includes(actor.actorType) ||
+      !["owner", "admin", "member"].includes(actor.role)) {
+      throw new Error("HR_ACCESS_DENIED")
+    }
+    return actor
+  }
+
+  private async audit_(
+    actor: VerifiedHrActor, action: HrAction, resource: string, targetId: string,
+    changedFields: Record<string, unknown>, ctx: SharedCtx,
+  ): Promise<void> {
+    const audit = await this.createHrAuditEvents({
+      module: HR_SOURCE,
+      organization_id: actor.organizationId,
+      actor_person_id: actor.personId,
+      actor_type: actor.actorType,
+      actor_id: actor.actorId,
+      role_context: actor.role,
+      action,
+      resource,
+      target_id: targetId,
+      occurred_at: new Date(),
+      changed_fields: changedFields,
+    }, ctx)
+    if (!audit?.id || audit.target_id !== targetId || audit.organization_id !== actor.organizationId) {
+      throw new Error("HR_AUDIT_CARDINALITY")
+    }
+    const outbox = await this.createHrAuditOutboxes({
+      source_audit_event_id: audit.id,
+      source_module: HR_SOURCE,
+      envelope_version: 1,
+      envelope: projectHrAudit(audit),
+      status: "pending",
+    }, ctx)
+    if (!outbox?.id || outbox.source_audit_event_id !== audit.id) {
+      throw new Error("HR_OUTBOX_CARDINALITY")
+    }
+  }
+
+  private async lockEmployee_(organizationId: string, employeeId: string, ctx: SharedCtx): Promise<any> {
+    const manager = this.manager_(ctx)
+    await manager.execute(
+      "SELECT id FROM da_hr_employee WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [employeeId, organizationId],
+    )
+    const rows = await this.listHrEmployees({ id: employeeId, organization_id: organizationId }, { take: 2 }, ctx)
+    if (rows.length !== 1 || rows[0].deleted_at) throw new HrInputError("HR_EMPLOYEE_NOT_FOUND")
+    return rows[0]
+  }
+
+  private async findOne_(list: (f: any, o: any, c: any) => Promise<any[]>, filter: any, ctx: SharedCtx): Promise<any | null> {
+    const rows = await list(filter, { take: 2 }, ctx)
+    return rows.length === 1 && !rows[0].deleted_at ? rows[0] : null
+  }
+
+  // ---------- Employees ----------
+
+  @InjectTransactionManager()
+  async createEmployee(
+    organizationId: string, input: unknown,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+    contactResolver?: HrContactResolver,
+  ) {
+    const actor = await this.authorize_("employees.create", organizationId, adapter, sharedContext)
+    if (!isRecord(input)) throw new HrInputError("HR_INVALID_EMPLOYEE")
+    const orgContactId = reqText(input.org_contact_id, "HR_INVALID_ORG_CONTACT_ID", 128)
+    const employeeNumber = reqText(input.employee_number, "HR_INVALID_EMPLOYEE_NUMBER", 64)
+    const notes = optText(input.notes, "HR_INVALID_NOTES", 1000)
+    const clientMutationId = optText(input.client_mutation_id, "HR_INVALID_CLIENT_MUTATION_ID", 128)
+
+    if (clientMutationId) {
+      const prior = await this.findOne_(this.listHrEmployees.bind(this),
+        { organization_id: organizationId, client_mutation_id: clientMutationId }, sharedContext)
+      if (prior) return prior // idempotent replay: no duplicate card, no second audit
+    }
+    const dupNumber = await this.findOne_(this.listHrEmployees.bind(this),
+      { organization_id: organizationId, employee_number: employeeNumber }, sharedContext)
+    if (dupNumber) throw new HrInputError("HR_DUPLICATE_EMPLOYEE_NUMBER")
+    const dupContact = await this.findOne_(this.listHrEmployees.bind(this),
+      { organization_id: organizationId, org_contact_id: orgContactId }, sharedContext)
+    if (dupContact) throw new HrInputError("HR_DUPLICATE_EMPLOYEE_FOR_CONTACT")
+    if (contactResolver) {
+      const ok = await contactResolver(organizationId, orgContactId, sharedContext)
+      if (!ok) throw new HrInputError("HR_CONTACT_NOT_FOUND")
+    }
+    // Deliberately NO Person/login/membership creation: accountless employees
+    // are first-class (product-owner decision). Linking happens only via
+    // linkEmployeePerson with a verified actor proof.
+    const employee = await this.createHrEmployees({
+      organization_id: organizationId,
+      org_contact_id: orgContactId,
+      employee_number: employeeNumber,
+      status: "active",
+      notes,
+      client_mutation_id: clientMutationId,
+      created_by_person_id: actor.personId,
+      updated_by_person_id: actor.personId,
+    }, sharedContext)
+    await this.audit_(actor, "employee.created", "hr_employee", employee.id,
+      { fields: ["org_contact_id", "employee_number"] }, sharedContext)
+    return employee
+  }
+
+  @InjectTransactionManager()
+  async linkEmployeePerson(
+    organizationId: string, employeeId: string, personId: string,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("employees.link", organizationId, adapter, sharedContext)
+    // The route adapter proves the SESSION actor is the target person; the
+    // service re-checks so an adapter bug cannot link someone else's account.
+    if (actor.personId !== personId) throw new Error("HR_ACCESS_DENIED")
+    const employee = await this.lockEmployee_(organizationId, employeeId, sharedContext)
+    if (employee.linked_person_id && employee.linked_person_id !== personId) {
+      throw new HrInputError("HR_EMPLOYEE_ALREADY_LINKED")
+    }
+    const updated = await this.updateHrEmployees(
+      { id: employee.id, linked_person_id: personId, updated_by_person_id: actor.personId }, sharedContext)
+    await this.audit_(actor, "employee.person_linked", "hr_employee", employee.id,
+      { fields: ["linked_person_id"] }, sharedContext)
+    return updated
+  }
+
+  @InjectTransactionManager()
+  async listEmployees(
+    organizationId: string,
+    opts: { search?: string | null; cursor?: string | null; limit?: number } = {},
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    await this.authorize_("employees.read", organizationId, adapter, sharedContext)
+    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 100)
+    const rows: any[] = await this.listHrEmployees(
+      { organization_id: organizationId }, { take: 500, skip: 0 }, sharedContext)
+    let filtered = rows.filter(r => !r.deleted_at)
+    if (opts.search) {
+      const q = opts.search.toLowerCase()
+      filtered = filtered.filter(r =>
+        String(r.employee_number).toLowerCase().includes(q) ||
+        String(r.org_contact_id).toLowerCase().includes(q))
+    }
+    filtered.sort((a, b) => String(a.employee_number).localeCompare(String(b.employee_number)) || String(a.id).localeCompare(String(b.id)))
+    if (opts.cursor) {
+      const idx = filtered.findIndex(r => r.id === opts.cursor)
+      if (idx >= 0) filtered = filtered.slice(idx + 1)
+    }
+    const page = filtered.slice(0, limit)
+    return {
+      employees: page.map(e => ({
+        id: e.id, org_contact_id: e.org_contact_id, linked_person_id: e.linked_person_id ?? null,
+        employee_number: e.employee_number, status: e.status,
+        has_account_link: e.linked_person_id != null,
+      })),
+      has_more: filtered.length > limit,
+      next_cursor: filtered.length > limit ? page[page.length - 1]?.id ?? null : null,
+    }
+  }
+
+  private async periodsWithNames_(organizationId: string, employeeId: string, ctx: SharedCtx) {
+    const periods: any[] = await this.listHrEmploymentPeriods({ organization_id: organizationId, employee_id: employeeId }, { take: 200 }, ctx)
+    const live = periods.filter(p => !p.deleted_at)
+    const names = new Map<string, string>()
+    const deptIds = [...new Set(live.map(p => p.department_id).filter(Boolean))]
+    const titleIds = [...new Set(live.map(p => p.title_id).filter(Boolean))]
+    for (const id of deptIds) {
+      const d = await this.findOne_(this.listHrDepartments.bind(this), { id, organization_id: organizationId }, ctx)
+      if (d) names.set(id, d.name)
+    }
+    for (const id of titleIds) {
+      const t = await this.findOne_(this.listHrTitles.bind(this), { id, organization_id: organizationId }, ctx)
+      if (t) names.set(id, t.name)
+    }
+    return live.map(p => ({
+      id: p.id, employee_id: p.employee_id,
+      department_id: p.department_id ?? null, department_name: p.department_id ? names.get(p.department_id) ?? null : null,
+      title_id: p.title_id ?? null, title_name: p.title_id ? names.get(p.title_id) ?? null : null,
+      start_date: p.start_date, end_date: p.end_date ?? null, end_reason: p.end_reason ?? null,
+      is_open: p.end_date == null,
+    }))
+  }
+
+  @InjectTransactionManager()
+  async getEmployeeDetail(
+    organizationId: string, employeeId: string,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    await this.authorize_("employees.read", organizationId, adapter, sharedContext)
+    const employee = await this.lockEmployee_(organizationId, employeeId, sharedContext)
+    const periods = await this.periodsWithNames_(organizationId, employeeId, sharedContext)
+    const detail: any = {
+      id: employee.id, org_contact_id: employee.org_contact_id,
+      linked_person_id: employee.linked_person_id ?? null,
+      employee_number: employee.employee_number, status: employee.status,
+      notes: employee.notes ?? null, periods,
+      compensation: null, documents: null,
+    }
+    // Sensitive sections only with their own explicit permission; a denied
+    // sensitive read omits the section instead of failing the whole detail.
+    try {
+      await this.authorize_("compensation.read", organizationId, adapter, sharedContext)
+      const comp: any[] = await this.listHrCompensations({ organization_id: organizationId, employee_id: employeeId }, { take: 200 }, sharedContext)
+      detail.compensation = comp.filter(c => !c.deleted_at).map(c => ({
+        id: c.id, kind: c.kind, amount_minor: c.amount_minor, currency: c.currency,
+        effective_from: c.effective_from, effective_to: c.effective_to ?? null,
+      }))
+    } catch { detail.compensation = null }
+    try {
+      await this.authorize_("documents.read", organizationId, adapter, sharedContext)
+      const docs: any[] = await this.listHrDocuments({ organization_id: organizationId, employee_id: employeeId }, { take: 200 }, sharedContext)
+      detail.documents = docs.filter(d => !d.deleted_at).map(d => ({
+        id: d.id, category: d.category, title: d.title, status: d.status,
+        current_version_number: d.current_version_number, employment_period_id: d.employment_period_id ?? null,
+      }))
+    } catch { detail.documents = null }
+    return detail
+  }
+
+  // ---------- Employment periods ----------
+
+  @InjectTransactionManager()
+  async openPeriod(
+    organizationId: string, employeeId: string, input: unknown,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("periods.manage", organizationId, adapter, sharedContext)
+    const employee = await this.lockEmployee_(organizationId, employeeId, sharedContext)
+    if (!isRecord(input)) throw new HrInputError("HR_INVALID_PERIOD")
+    const start = parseDateOnly(input.start_date, "HR_INVALID_START_DATE")
+    const endRaw = input.end_date ?? null
+    const end = endRaw === null ? null : parseDateOnly(endRaw, "HR_INVALID_END_DATE")
+    assertRange(start, end)
+    const departmentId = optText(input.department_id, "HR_INVALID_DEPARTMENT_ID", 128)
+    const titleId = optText(input.title_id, "HR_INVALID_TITLE_ID", 128)
+    if (departmentId) {
+      const d = await this.findOne_(this.listHrDepartments.bind(this), { id: departmentId, organization_id: organizationId }, sharedContext)
+      if (!d || d.status !== "active") throw new HrInputError("HR_DEPARTMENT_NOT_FOUND")
+    }
+    if (titleId) {
+      const t = await this.findOne_(this.listHrTitles.bind(this), { id: titleId, organization_id: organizationId }, sharedContext)
+      if (!t || t.status !== "active") throw new HrInputError("HR_TITLE_NOT_FOUND")
+    }
+    const existing: any[] = await this.listHrEmploymentPeriods({ organization_id: organizationId, employee_id: employeeId }, { take: 200 }, sharedContext)
+    for (const p of existing.filter(x => !x.deleted_at)) {
+      if (rangesOverlap(start, end, toDateValue(new Date(p.start_date)), p.end_date ? toDateValue(new Date(p.end_date)) : null)) {
+        throw new HrInputError("HR_PERIOD_OVERLAP")
+      }
+    }
+    const period = await this.createHrEmploymentPeriods({
+      organization_id: organizationId, employee_id: employeeId,
+      department_id: departmentId, title_id: titleId,
+      start_date: start, end_date: end, end_reason: null,
+      created_by_person_id: actor.personId, updated_by_person_id: actor.personId,
+    }, sharedContext)
+    if (employee.status !== "active") {
+      await this.updateHrEmployees({ id: employee.id, status: "active", updated_by_person_id: actor.personId }, sharedContext)
+    }
+    await this.audit_(actor, "employment_period.opened", "hr_employment_period", period.id,
+      { fields: ["start_date", "end_date", "department_id", "title_id"], employee_id: employeeId }, sharedContext)
+    return period
+  }
+
+  @InjectTransactionManager()
+  async closePeriod(
+    organizationId: string, periodId: string, input: unknown,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("periods.manage", organizationId, adapter, sharedContext)
+    const manager = this.manager_(sharedContext)
+    await manager.execute(
+      "SELECT id FROM da_hr_employment_period WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [periodId, organizationId])
+    const period = await this.findOne_(this.listHrEmploymentPeriods.bind(this), { id: periodId, organization_id: organizationId }, sharedContext)
+    if (!period) throw new HrInputError("HR_PERIOD_NOT_FOUND")
+    if (period.end_date != null) throw new HrInputError("HR_PERIOD_ALREADY_CLOSED")
+    if (!isRecord(input)) throw new HrInputError("HR_INVALID_CLOSE")
+    const end = parseDateOnly(input.end_date, "HR_INVALID_END_DATE")
+    const reason = optText(input.end_reason, "HR_INVALID_END_REASON", 500)
+    assertRange(toDateValue(new Date(period.start_date)), end)
+    const updated = await this.updateHrEmploymentPeriods(
+      { id: period.id, end_date: end, end_reason: reason, updated_by_person_id: actor.personId }, sharedContext)
+    const employee = await this.lockEmployee_(organizationId, period.employee_id, sharedContext)
+    const remaining: any[] = await this.listHrEmploymentPeriods({ organization_id: organizationId, employee_id: employee.id }, { take: 200 }, sharedContext)
+    const hasOpen = remaining.some(p => !p.deleted_at && p.end_date == null)
+    if (!hasOpen && employee.status !== "left") {
+      await this.updateHrEmployees({ id: employee.id, status: "left", updated_by_person_id: actor.personId }, sharedContext)
+    }
+    await this.audit_(actor, "employment_period.closed", "hr_employment_period", period.id,
+      { fields: ["end_date", "end_reason"], employee_id: employee.id, offboarding_requested: !hasOpen }, sharedContext)
+    return updated
+  }
+
+  // ---------- Departments & titles (flat lists) ----------
+
+  private async upsertNamedList_(
+    kind: "department" | "title", organizationId: string, input: unknown,
+    adapter: HrAuthorizationAdapter | undefined, ctx: SharedCtx,
+  ) {
+    const actor = await this.authorize_(kind === "department" ? "departments.manage" : "titles.manage", organizationId, adapter, ctx)
+    if (!isRecord(input)) throw new HrInputError(kind === "department" ? "HR_INVALID_DEPARTMENT" : "HR_INVALID_TITLE")
+    const name = reqText(input.name, kind === "department" ? "HR_INVALID_DEPARTMENT_NAME" : "HR_INVALID_TITLE_NAME", 120)
+    const list = kind === "department" ? this.listHrDepartments.bind(this) : this.listHrTitles.bind(this)
+    const create = kind === "department" ? this.createHrDepartments.bind(this) : this.createHrTitles.bind(this)
+    const dup = await this.findOne_(list, { organization_id: organizationId, name }, ctx)
+    if (dup) throw new HrInputError(kind === "department" ? "HR_DUPLICATE_DEPARTMENT" : "HR_DUPLICATE_TITLE")
+    const row = await create({
+      organization_id: organizationId, name, status: "active",
+      created_by_person_id: actor.personId, updated_by_person_id: actor.personId,
+    }, ctx)
+    await this.audit_(actor, (kind === "department" ? "department.created" : "title.created") as HrAction,
+      kind === "department" ? "hr_department" : "hr_title", row.id, { fields: ["name"] }, ctx)
+    return row
+  }
+
+  private async archiveNamedList_(
+    kind: "department" | "title", organizationId: string, idValue: string,
+    adapter: HrAuthorizationAdapter | undefined, ctx: SharedCtx,
+  ) {
+    const actor = await this.authorize_(kind === "department" ? "departments.manage" : "titles.manage", organizationId, adapter, ctx)
+    const list = kind === "department" ? this.listHrDepartments.bind(this) : this.listHrTitles.bind(this)
+    const update = kind === "department" ? this.updateHrDepartments.bind(this) : this.updateHrTitles.bind(this)
+    const row = await this.findOne_(list, { id: idValue, organization_id: organizationId }, ctx)
+    if (!row) throw new HrInputError(kind === "department" ? "HR_DEPARTMENT_NOT_FOUND" : "HR_TITLE_NOT_FOUND")
+    const updated = await update({ id: row.id, status: "archived", updated_by_person_id: actor.personId }, ctx)
+    await this.audit_(actor, (kind === "department" ? "department.archived" : "title.archived") as HrAction,
+      kind === "department" ? "hr_department" : "hr_title", row.id, { fields: ["status"] }, ctx)
+    return updated
+  }
+
+  @InjectTransactionManager()
+  async createDepartment(organizationId: string, input: unknown, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
+    return this.upsertNamedList_("department", organizationId, input, adapter, ctx)
+  }
+  @InjectTransactionManager()
+  async archiveDepartment(organizationId: string, idValue: string, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
+    return this.archiveNamedList_("department", organizationId, idValue, adapter, ctx)
+  }
+  @InjectTransactionManager()
+  async createTitle(organizationId: string, input: unknown, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
+    return this.upsertNamedList_("title", organizationId, input, adapter, ctx)
+  }
+  @InjectTransactionManager()
+  async archiveTitle(organizationId: string, idValue: string, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
+    return this.archiveNamedList_("title", organizationId, idValue, adapter, ctx)
+  }
+
+  @InjectTransactionManager()
+  async listDepartmentsAndTitles(organizationId: string, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
+    await this.authorize_("employees.read", organizationId, adapter, ctx)
+    const departments: any[] = await this.listHrDepartments({ organization_id: organizationId }, { take: 500 }, ctx)
+    const titles: any[] = await this.listHrTitles({ organization_id: organizationId }, { take: 500 }, ctx)
+    return {
+      departments: departments.filter(d => !d.deleted_at).map(d => ({ id: d.id, name: d.name, status: d.status })),
+      titles: titles.filter(t => !t.deleted_at).map(t => ({ id: t.id, name: t.name, status: t.status })),
+    }
+  }
+
+  // ---------- Compensation (sensitive; history only, never payroll) ----------
+
+  @InjectTransactionManager()
+  async createCompensation(
+    organizationId: string, employeeId: string, input: unknown,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("compensation.manage", organizationId, adapter, sharedContext)
+    await this.lockEmployee_(organizationId, employeeId, sharedContext)
+    const v = validateCompensationInput(input)
+    const existing: any[] = await this.listHrCompensations({ organization_id: organizationId, employee_id: employeeId }, { take: 500 }, sharedContext)
+    const live = existing.filter(c => !c.deleted_at && c.kind === v.kind)
+    // Supersede open prior records of the same kind that start before the
+    // new record: close them the day before the new effective_from (history
+    // preserved, never overwritten). Only then check remaining overlaps —
+    // a future-dated or back-dated record still conflicts and is rejected.
+    for (const c of live.filter(x => x.effective_to == null && new Date(x.effective_from) < v.effective_from)) {
+      const priorEnd = new Date(v.effective_from.getTime() - 86400000)
+      await this.updateHrCompensations({ id: c.id, effective_to: priorEnd, updated_by_person_id: actor.personId }, sharedContext)
+      c.effective_to = priorEnd
+    }
+    for (const c of live) {
+      if (rangesOverlap(v.effective_from, v.effective_to, toDateValue(new Date(c.effective_from)), c.effective_to ? toDateValue(new Date(c.effective_to)) : null)) {
+        throw new HrInputError("HR_COMPENSATION_OVERLAP")
+      }
+    }
+    const row = await this.createHrCompensations({
+      organization_id: organizationId, employee_id: employeeId, kind: v.kind,
+      amount_minor: v.amount_minor, currency: v.currency,
+      effective_from: v.effective_from, effective_to: v.effective_to,
+      created_by_person_id: actor.personId, updated_by_person_id: actor.personId,
+    }, sharedContext)
+    // Audit carries NO amount: existence + kind + currency range only.
+    await this.audit_(actor, "compensation.created", "hr_compensation", row.id,
+      { fields: ["kind", "currency", "effective_range"], kind: v.kind }, sharedContext)
+    return row
+  }
+
+  // ---------- Leave ----------
+
+  @InjectTransactionManager()
+  async createLeaveType(organizationId: string, input: unknown, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
+    const actor = await this.authorize_("leave.config", organizationId, adapter, ctx)
+    if (!isRecord(input)) throw new HrInputError("HR_INVALID_LEAVE_TYPE")
+    const name = reqText(input.name, "HR_INVALID_LEAVE_TYPE_NAME", 120)
+    const unit = input.unit === undefined ? "days" : reqEnum(input.unit, ["days", "hours"] as const, "HR_INVALID_LEAVE_UNIT")
+    const paid = input.paid === undefined ? true : input.paid === true
+    if (input.paid !== undefined && typeof input.paid !== "boolean") throw new HrInputError("HR_INVALID_LEAVE_PAID")
+    const dup = await this.findOne_(this.listHrLeaveTypes.bind(this), { organization_id: organizationId, name }, ctx)
+    if (dup) throw new HrInputError("HR_DUPLICATE_LEAVE_TYPE")
+    const row = await this.createHrLeaveTypes({
+      organization_id: organizationId, name, unit, paid, active: true,
+      created_by_person_id: actor.personId, updated_by_person_id: actor.personId,
+    }, ctx)
+    await this.audit_(actor, "leave_type.created", "hr_leave_type", row.id, { fields: ["name", "unit", "paid"] }, ctx)
+    return row
+  }
+
+  @InjectTransactionManager()
+  async listLeaveTypes(organizationId: string, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
+    await this.authorize_("leave.read", organizationId, adapter, ctx)
+    const rows: any[] = await this.listHrLeaveTypes({ organization_id: organizationId }, { take: 200 }, ctx)
+    return rows.filter(r => !r.deleted_at).map(r => ({ id: r.id, name: r.name, unit: r.unit, paid: r.paid, active: r.active }))
+  }
+
+  /** Creates a pending request. `selfPersonId` mode (self-service) requires
+   * the actor to be the employee's verified linked person. */
+  @InjectTransactionManager()
+  async createLeaveRequest(
+    organizationId: string, employeeId: string, input: unknown,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+    selfPersonId?: string,
+  ) {
+    const actor = await this.authorize_(selfPersonId ? "leave.create.self" : "leave.create", organizationId, adapter, sharedContext)
+    const employee = await this.lockEmployee_(organizationId, employeeId, sharedContext)
+    if (selfPersonId && (actor.personId !== selfPersonId || employee.linked_person_id !== selfPersonId)) {
+      throw new Error("HR_ACCESS_DENIED")
+    }
+    if (!isRecord(input)) throw new HrInputError("HR_INVALID_LEAVE_REQUEST")
+    const leaveTypeId = reqText(input.leave_type_id, "HR_INVALID_LEAVE_TYPE_ID", 128)
+    const type = await this.findOne_(this.listHrLeaveTypes.bind(this), { id: leaveTypeId, organization_id: organizationId }, sharedContext)
+    if (!type || type.active !== true) throw new HrInputError("HR_LEAVE_TYPE_NOT_FOUND")
+    const startsAt = parseDateTime(input.starts_at, "HR_INVALID_STARTS_AT")
+    const endsAt = parseDateTime(input.ends_at, "HR_INVALID_ENDS_AT")
+    const unit = input.unit === undefined ? "day" : reqEnum(input.unit, ["day", "hour"] as const, "HR_INVALID_LEAVE_UNIT")
+    const halfDay = input.half_day === undefined || input.half_day === null ? null
+      : reqEnum(input.half_day, ["first", "second"] as const, "HR_INVALID_HALF_DAY")
+    const quantity = leaveQuantity({ startsAt, endsAt, unit, halfDay, minutes: typeof input.minutes === "number" ? input.minutes : undefined })
+    const row = await this.createHrLeaveRequests({
+      organization_id: organizationId, employee_id: employeeId, leave_type_id: leaveTypeId,
+      starts_at: startsAt, ends_at: endsAt, unit: quantity.unit, quantity_minutes: quantity.minutes,
+      reason: optText(input.reason, "HR_INVALID_LEAVE_REASON", 1000),
+      status: "pending", created_by_person_id: actor.personId,
+    }, sharedContext)
+    await this.audit_(actor, "leave.requested", "hr_leave_request", row.id,
+      { fields: ["leave_type_id", "starts_at", "ends_at", "quantity_minutes"], employee_id: employeeId }, sharedContext)
+    return row
+  }
+
+  private async balanceMinutes_(organizationId: string, employeeId: string, leaveTypeId: string, ctx: SharedCtx): Promise<number> {
+    const rows: any[] = await this.listHrLeaveBalanceEntries(
+      { organization_id: organizationId, employee_id: employeeId, leave_type_id: leaveTypeId }, { take: 1000 }, ctx)
+    return computeLeaveBalanceMinutes(rows.filter(r => !r.deleted_at))
+  }
+
+  @InjectTransactionManager()
+  async decideLeave(
+    organizationId: string, requestId: string, decision: "approve" | "reject", reason: string | null,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("leave.decide", organizationId, adapter, sharedContext)
+    const manager = this.manager_(sharedContext)
+    await manager.execute(
+      "SELECT id FROM da_hr_leave_request WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [requestId, organizationId])
+    const request = await this.findOne_(this.listHrLeaveRequests.bind(this), { id: requestId, organization_id: organizationId }, sharedContext)
+    if (!request) throw new HrInputError("HR_LEAVE_REQUEST_NOT_FOUND")
+    if (request.status !== "pending") throw new HrInputError("HR_LEAVE_ALREADY_DECIDED")
+    if (decision === "approve") {
+      const balance = await this.balanceMinutes_(organizationId, request.employee_id, request.leave_type_id, sharedContext)
+      if (balance - Number(request.quantity_minutes) < 0) throw new HrInputError("HR_LEAVE_INSUFFICIENT_BALANCE")
+      await this.createHrLeaveBalanceEntries({
+        organization_id: organizationId, employee_id: request.employee_id, leave_type_id: request.leave_type_id,
+        kind: "use", amount_minutes: -Number(request.quantity_minutes),
+        source_request_id: request.id, reason: null, created_by_person_id: actor.personId,
+      }, sharedContext)
+    }
+    const updated = await this.updateHrLeaveRequests({
+      id: request.id, status: decision === "approve" ? "approved" : "rejected",
+      decided_by_person_id: actor.personId, decided_at: new Date(),
+      decision_reason: reason ? reason.slice(0, 1000) : null,
+    }, sharedContext)
+    await this.audit_(actor, decision === "approve" ? "leave.approved" : "leave.rejected",
+      "hr_leave_request", request.id, { fields: ["status"], employee_id: request.employee_id }, sharedContext)
+    return updated
+  }
+
+  @InjectTransactionManager()
+  async cancelLeave(
+    organizationId: string, requestId: string,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("leave.decide", organizationId, adapter, sharedContext)
+    const manager = this.manager_(sharedContext)
+    await manager.execute(
+      "SELECT id FROM da_hr_leave_request WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [requestId, organizationId])
+    const request = await this.findOne_(this.listHrLeaveRequests.bind(this), { id: requestId, organization_id: organizationId }, sharedContext)
+    if (!request) throw new HrInputError("HR_LEAVE_REQUEST_NOT_FOUND")
+    if (request.status === "cancelled" || request.status === "rejected") throw new HrInputError("HR_LEAVE_NOT_CANCELLABLE")
+    if (request.status === "approved") {
+      const existingUse: any[] = await this.listHrLeaveBalanceEntries(
+        { organization_id: organizationId, source_request_id: request.id, kind: "use" }, { take: 2 }, sharedContext)
+      if (existingUse.some(r => !r.deleted_at)) {
+        const existingReversal: any[] = await this.listHrLeaveBalanceEntries(
+          { organization_id: organizationId, source_request_id: request.id, kind: "reversal" }, { take: 2 }, sharedContext)
+        if (!existingReversal.some(r => !r.deleted_at)) {
+          await this.createHrLeaveBalanceEntries({
+            organization_id: organizationId, employee_id: request.employee_id, leave_type_id: request.leave_type_id,
+            kind: "reversal", amount_minutes: Number(request.quantity_minutes),
+            source_request_id: request.id, reason: "cancelled approved leave", created_by_person_id: actor.personId,
+          }, sharedContext)
+        }
+      }
+    }
+    const updated = await this.updateHrLeaveRequests({ id: request.id, status: "cancelled" }, sharedContext)
+    await this.audit_(actor, "leave.cancelled", "hr_leave_request", request.id,
+      { fields: ["status"], employee_id: request.employee_id }, sharedContext)
+    return updated
+  }
+
+  @InjectTransactionManager()
+  async adjustLeaveBalance(
+    organizationId: string, employeeId: string, input: unknown,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("leave.balance", organizationId, adapter, sharedContext)
+    await this.lockEmployee_(organizationId, employeeId, sharedContext)
+    if (!isRecord(input)) throw new HrInputError("HR_INVALID_BALANCE_ADJUSTMENT")
+    const leaveTypeId = reqText(input.leave_type_id, "HR_INVALID_LEAVE_TYPE_ID", 128)
+    const kind = reqEnum(input.kind, ["grant", "adjustment"] as const, "HR_INVALID_BALANCE_KIND")
+    const amount = reqInt(input.amount_minutes, "HR_INVALID_BALANCE_AMOUNT", { min: -999999, max: 999999 })
+    if (amount === 0) throw new HrInputError("HR_INVALID_BALANCE_AMOUNT")
+    if (kind === "grant" && amount < 0) throw new HrInputError("HR_INVALID_BALANCE_AMOUNT")
+    const reason = reqText(input.reason, "HR_INVALID_BALANCE_REASON", 1000)
+    const type = await this.findOne_(this.listHrLeaveTypes.bind(this), { id: leaveTypeId, organization_id: organizationId }, sharedContext)
+    if (!type) throw new HrInputError("HR_LEAVE_TYPE_NOT_FOUND")
+    const row = await this.createHrLeaveBalanceEntries({
+      organization_id: organizationId, employee_id: employeeId, leave_type_id: leaveTypeId,
+      kind, amount_minutes: amount, source_request_id: null, reason,
+      created_by_person_id: actor.personId,
+    }, sharedContext)
+    await this.audit_(actor, "leave.balance_adjusted", "hr_leave_balance_entry", row.id,
+      { fields: ["kind", "amount_minutes"], employee_id: employeeId }, sharedContext)
+    return row
+  }
+
+  @InjectTransactionManager()
+  async getLeaveOverview(
+    organizationId: string, employeeId: string,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    await this.authorize_("leave.read", organizationId, adapter, sharedContext)
+    await this.lockEmployee_(organizationId, employeeId, sharedContext)
+    const types: any[] = await this.listHrLeaveTypes({ organization_id: organizationId }, { take: 200 }, sharedContext)
+    const requests: any[] = await this.listHrLeaveRequests({ organization_id: organizationId, employee_id: employeeId }, { take: 500 }, sharedContext)
+    const balances: any[] = []
+    for (const t of types.filter(x => !x.deleted_at)) {
+      balances.push({ leave_type_id: t.id, leave_type_name: t.name, balance_minutes: await this.balanceMinutes_(organizationId, employeeId, t.id, sharedContext) })
+    }
+    return {
+      balances,
+      requests: requests.filter(r => !r.deleted_at).map(r => ({
+        id: r.id, leave_type_id: r.leave_type_id, starts_at: r.starts_at, ends_at: r.ends_at,
+        unit: r.unit, quantity_minutes: r.quantity_minutes, status: r.status,
+        decided_by_person_id: r.decided_by_person_id ?? null, decided_at: r.decided_at ?? null,
+      })),
+    }
+  }
+
+  // ---------- Documents (metadata + versions; no bulk export anywhere) ----------
+
+  private validateFileMeta(input: Record<string, unknown>) {
+    return {
+      storage_key: optText(input.storage_key, "HR_INVALID_STORAGE_KEY", 500),
+      content_type: optText(input.content_type, "HR_INVALID_CONTENT_TYPE", 120),
+      size_bytes: validateSizeBytes(input.size_bytes),
+      sha256: validateSha256(input.sha256),
+    }
+  }
+
+  @InjectTransactionManager()
+  async createDocument(
+    organizationId: string, employeeId: string, input: unknown,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("documents.manage", organizationId, adapter, sharedContext)
+    await this.lockEmployee_(organizationId, employeeId, sharedContext)
+    if (!isRecord(input)) throw new HrInputError("HR_INVALID_DOCUMENT")
+    const title = reqText(input.title, "HR_INVALID_DOCUMENT_TITLE", 200)
+    const category = input.category === undefined ? "other"
+      : reqEnum(input.category, ["contract", "certificate", "policy_ack", "other"] as const, "HR_INVALID_DOCUMENT_CATEGORY")
+    const periodId = optText(input.employment_period_id, "HR_INVALID_PERIOD_ID", 128)
+    if (periodId) {
+      const p = await this.findOne_(this.listHrEmploymentPeriods.bind(this), { id: periodId, organization_id: organizationId, employee_id: employeeId }, sharedContext)
+      if (!p) throw new HrInputError("HR_PERIOD_NOT_FOUND")
+    }
+    const meta = this.validateFileMeta(input)
+    const doc = await this.createHrDocuments({
+      organization_id: organizationId, employee_id: employeeId, employment_period_id: periodId,
+      category, title, status: "active", current_version_number: 1,
+      created_by_person_id: actor.personId, updated_by_person_id: actor.personId,
+    }, sharedContext)
+    await this.createHrDocumentVersions({
+      organization_id: organizationId, document_id: doc.id, version_number: 1,
+      storage_key: meta.storage_key, content_type: meta.content_type,
+      size_bytes: meta.size_bytes, sha256: meta.sha256, uploaded_by_person_id: actor.personId,
+    }, sharedContext)
+    await this.audit_(actor, "document.created", "hr_document", doc.id,
+      { fields: ["category", "title", "version_number"], employee_id: employeeId }, sharedContext)
+    return doc
+  }
+
+  @InjectTransactionManager()
+  async addDocumentVersion(
+    organizationId: string, documentId: string, input: unknown,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("documents.manage", organizationId, adapter, sharedContext)
+    const manager = this.manager_(sharedContext)
+    await manager.execute(
+      "SELECT id FROM da_hr_document WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [documentId, organizationId])
+    const doc = await this.findOne_(this.listHrDocuments.bind(this), { id: documentId, organization_id: organizationId }, sharedContext)
+    if (!doc || doc.status !== "active") throw new HrInputError("HR_DOCUMENT_NOT_FOUND")
+    if (!isRecord(input)) throw new HrInputError("HR_INVALID_DOCUMENT_VERSION")
+    const meta = this.validateFileMeta(input)
+    const next = Number(doc.current_version_number ?? 0) + 1
+    const version = await this.createHrDocumentVersions({
+      organization_id: organizationId, document_id: doc.id, version_number: next,
+      storage_key: meta.storage_key, content_type: meta.content_type,
+      size_bytes: meta.size_bytes, sha256: meta.sha256, uploaded_by_person_id: actor.personId,
+    }, sharedContext)
+    await this.updateHrDocuments({ id: doc.id, current_version_number: next, updated_by_person_id: actor.personId }, sharedContext)
+    await this.audit_(actor, "document.version_added", "hr_document", doc.id,
+      { fields: ["version_number"], employee_id: doc.employee_id }, sharedContext)
+    return version
+  }
+
+  @InjectTransactionManager()
+  async archiveDocument(
+    organizationId: string, documentId: string,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("documents.manage", organizationId, adapter, sharedContext)
+    const doc = await this.findOne_(this.listHrDocuments.bind(this), { id: documentId, organization_id: organizationId }, sharedContext)
+    if (!doc) throw new HrInputError("HR_DOCUMENT_NOT_FOUND")
+    const updated = await this.updateHrDocuments(
+      { id: doc.id, status: "archived", updated_by_person_id: actor.personId }, sharedContext)
+    await this.audit_(actor, "document.archived", "hr_document", doc.id,
+      { fields: ["status"], employee_id: doc.employee_id }, sharedContext)
+    return updated
+  }
+
+  // ---------- Self-service (verified linked person only) ----------
+
+  @InjectTransactionManager()
+  async getSelfService(
+    organizationId: string, personId: string,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    if (!ORG_RE.test(organizationId) || !/^daprs_[A-Za-z0-9_-]+$/.test(personId)) {
+      throw new Error("HR_ACCESS_DENIED")
+    }
+    const employee = await this.findOne_(this.listHrEmployees.bind(this),
+      { organization_id: organizationId, linked_person_id: personId }, sharedContext)
+    if (!employee) throw new HrInputError("HR_EMPLOYEE_NOT_FOUND")
+    const periods = await this.periodsWithNames_(organizationId, employee.id, sharedContext)
+    const types: any[] = await this.listHrLeaveTypes({ organization_id: organizationId }, { take: 200 }, sharedContext)
+    const requests: any[] = await this.listHrLeaveRequests({ organization_id: organizationId, employee_id: employee.id }, { take: 500 }, sharedContext)
+    const balances: any[] = []
+    for (const t of types.filter(x => !x.deleted_at)) {
+      balances.push({ leave_type_id: t.id, leave_type_name: t.name, balance_minutes: await this.balanceMinutes_(organizationId, employee.id, t.id, sharedContext) })
+    }
+    return {
+      employee: {
+        id: employee.id, employee_number: employee.employee_number, status: employee.status,
+        periods,
+      },
+      // No compensation and no documents in self-service: sensitive reads
+      // require their own explicit HR permissions (least privilege).
+      leave: {
+        balances,
+        requests: requests.filter(r => !r.deleted_at).map(r => ({
+          id: r.id, leave_type_id: r.leave_type_id, starts_at: r.starts_at, ends_at: r.ends_at,
+          unit: r.unit, quantity_minutes: r.quantity_minutes, status: r.status,
+        })),
+      },
+    }
+  }
+}

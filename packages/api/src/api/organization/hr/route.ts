@@ -1,0 +1,324 @@
+import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { z } from "@medusajs/framework/zod"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
+import type { HrPermission } from "../../../modules/dogruadres-access/commerce/hr/hr-permission"
+import { DOGRUADRES_HR_MODULE } from "../../../modules/dogruadres-hr"
+import type HrModuleService from "../../../modules/dogruadres-hr/service"
+import { HR_OPERATION_ACTIONS, type HrAuthorizationAdapter, type HrContactResolver } from "../../../modules/dogruadres-hr/service"
+import { HrInputError } from "../../../modules/dogruadres-hr/validation"
+import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
+import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
+
+// HR workspace API (product-owner approved scope). Every operation goes
+// through a fresh Policy-A style HR decision in the access module and the
+// adapter-guarded HR service; no bulk export endpoint exists by design.
+
+export const AUTHENTICATE = false
+
+const org = z.string().regex(/^daorg_[A-Za-z0-9_-]{1,80}$/)
+const id128 = z.string().trim().min(1).max(128)
+const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const dateTime = z.string().min(1).max(64)
+const sha256 = z.string().regex(/^[a-f0-9]{64}$/).nullable().optional()
+
+const createEmployee = z.object({
+  action: z.literal("create_employee"), organization_id: org,
+  org_contact_id: id128, employee_number: z.string().trim().min(1).max(64),
+  notes: z.string().trim().max(1000).nullable().optional(),
+  client_mutation_id: z.string().trim().max(128).optional(),
+}).strict()
+const linkPerson = z.object({
+  action: z.literal("link_person"), organization_id: org,
+  employee_id: id128, person_id: z.string().regex(/^daprs_[A-Za-z0-9_-]{1,80}$/),
+}).strict()
+const openPeriod = z.object({
+  action: z.literal("open_period"), organization_id: org, employee_id: id128,
+  start_date: dateOnly, end_date: dateOnly.nullable().optional(),
+  department_id: id128.nullable().optional(), title_id: id128.nullable().optional(),
+}).strict()
+const closePeriod = z.object({
+  action: z.literal("close_period"), organization_id: org, period_id: id128,
+  end_date: dateOnly, end_reason: z.string().trim().max(500).nullable().optional(),
+}).strict()
+const createDepartment = z.object({
+  action: z.literal("create_department"), organization_id: org, name: z.string().trim().min(1).max(120),
+}).strict()
+const archiveDepartment = z.object({
+  action: z.literal("archive_department"), organization_id: org, department_id: id128,
+}).strict()
+const createTitle = z.object({
+  action: z.literal("create_title"), organization_id: org, name: z.string().trim().min(1).max(120),
+}).strict()
+const archiveTitle = z.object({
+  action: z.literal("archive_title"), organization_id: org, title_id: id128,
+}).strict()
+const createCompensation = z.object({
+  action: z.literal("create_compensation"), organization_id: org, employee_id: id128,
+  kind: z.enum(["gross", "net"]), amount_minor: z.number().int().min(1).max(999999999999),
+  currency: z.string().trim().min(3).max(3), effective_from: dateOnly,
+  effective_to: dateOnly.nullable().optional(),
+}).strict()
+const createLeaveType = z.object({
+  action: z.literal("create_leave_type"), organization_id: org,
+  name: z.string().trim().min(1).max(120),
+  unit: z.enum(["days", "hours"]).optional(), paid: z.boolean().optional(),
+}).strict()
+const leaveFields = {
+  leave_type_id: id128, starts_at: dateTime, ends_at: dateTime,
+  unit: z.enum(["day", "hour"]).optional(),
+  half_day: z.enum(["first", "second"]).nullable().optional(),
+  minutes: z.number().int().min(1).max(1440).optional(),
+  reason: z.string().trim().max(1000).nullable().optional(),
+}
+const createLeaveRequest = z.object({
+  action: z.literal("create_leave_request"), organization_id: org, employee_id: id128, ...leaveFields,
+}).strict()
+const createLeaveRequestSelf = z.object({
+  action: z.literal("create_leave_request_self"), organization_id: org, ...leaveFields,
+}).strict()
+const decideLeave = z.object({
+  action: z.literal("decide_leave"), organization_id: org, request_id: id128,
+  decision: z.enum(["approve", "reject"]), reason: z.string().trim().max(1000).nullable().optional(),
+}).strict()
+const cancelLeave = z.object({
+  action: z.literal("cancel_leave"), organization_id: org, request_id: id128,
+}).strict()
+const adjustBalance = z.object({
+  action: z.literal("adjust_balance"), organization_id: org, employee_id: id128, leave_type_id: id128,
+  kind: z.enum(["grant", "adjustment"]), amount_minutes: z.number().int().min(-999999).max(999999),
+  reason: z.string().trim().min(1).max(1000),
+}).strict()
+const fileMeta = {
+  storage_key: z.string().trim().max(500).nullable().optional(),
+  content_type: z.string().trim().max(120).nullable().optional(),
+  size_bytes: z.number().int().min(0).max(1073741824).nullable().optional(),
+  sha256,
+}
+const createDocument = z.object({
+  action: z.literal("create_document"), organization_id: org, employee_id: id128,
+  title: z.string().trim().min(1).max(200),
+  category: z.enum(["contract", "certificate", "policy_ack", "other"]).optional(),
+  employment_period_id: id128.nullable().optional(), ...fileMeta,
+}).strict()
+const addDocumentVersion = z.object({
+  action: z.literal("add_document_version"), organization_id: org, document_id: id128, ...fileMeta,
+}).strict()
+const archiveDocument = z.object({
+  action: z.literal("archive_document"), organization_id: org, document_id: id128,
+}).strict()
+
+const input = z.union([
+  createEmployee, linkPerson, openPeriod, closePeriod, createDepartment,
+  archiveDepartment, createTitle, archiveTitle, createCompensation,
+  createLeaveType, createLeaveRequest, createLeaveRequestSelf, decideLeave,
+  cancelLeave, adjustBalance, createDocument, addDocumentVersion, archiveDocument,
+])
+
+function statusForError(error: unknown): { status: number; message: string } {
+  if (error instanceof IdentityAccessDenied) return { status: 403, message: "Access denied" }
+  if (typeof (error as any)?.message === "string" && String((error as any).message).startsWith("HR_ACCESS_DENIED")) {
+    return { status: 403, message: "Access denied" }
+  }
+  if (error instanceof HrInputError) return { status: 400, message: "Invalid input" }
+  return { status: 503, message: "Unavailable" }
+}
+
+function buildHrAdapter(accessSvc: ReturnType<typeof access>, token: string, orgParam: string): HrAuthorizationAdapter {
+  return async (operation, orgId) => {
+    const action = HR_OPERATION_ACTIONS[operation] as HrPermission
+    let decision: Awaited<ReturnType<typeof accessSvc.personalAuthorizedHrDecision>>
+    try {
+      decision = await accessSvc.personalAuthorizedHrDecision(token, orgParam, action)
+    } catch {
+      throw new Error("HR_ACCESS_DENIED")
+    }
+    if (!decision || decision.organization_id !== orgId) throw new Error("HR_ACCESS_DENIED")
+    const actorType = decision.actor_type ?? ""
+    const actorId = decision.actor_id ?? ""
+    if (!["user", "member", "customer"].includes(actorType)) throw new Error("HR_ACCESS_DENIED")
+    return {
+      organizationId: decision.organization_id,
+      personId: decision.person_id,
+      actorType: actorType as "user" | "member" | "customer",
+      actorId,
+      role: (["owner", "admin", "member"].includes(decision.role) ? decision.role : "member") as "owner" | "admin" | "member",
+    }
+  }
+}
+
+function hrService(req: MedusaRequest): HrModuleService {
+  return req.scope.resolve<HrModuleService>(DOGRUADRES_HR_MODULE)
+}
+
+function buildContactResolver(req: MedusaRequest): HrContactResolver {
+  return async (organizationId, contactId) => {
+    const rehber = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
+    const contacts = await rehber.listLiveContacts(organizationId, {})
+    return (contacts as any[]).some((c: any) => c.id === contactId)
+  }
+}
+
+const pick = (row: any, fields: string[]) =>
+  Object.fromEntries(fields.filter(f => row?.[f] !== undefined).map(f => [f, row[f]]))
+
+export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled()) return res.status(503).json({ message: "Unavailable" })
+  const parsed = z.object({
+    organization: org,
+    mode: z.enum(["list", "detail", "lookups", "leave", "self"]).optional(),
+    employee_id: id128.optional(),
+    search: z.string().trim().min(1).max(120).optional(),
+    cursor: z.string().min(1).max(128).optional(),
+    limit: z.coerce.number().int().min(1).max(100).optional(),
+  }).strict().safeParse(req.query)
+  if (!parsed.success) return res.status(400).json({ message: "Invalid input" })
+  const { organization: orgId, mode = "list", employee_id: employeeId } = parsed.data
+  const token = sessionToken(req)
+  const svc = access(req)
+  const adapter = buildHrAdapter(svc, token, orgId)
+  const hr = hrService(req)
+  try {
+    if (mode === "self") {
+      const session: any = await svc.personalSession(token).catch(() => null)
+      const personId = session?.person_id
+      if (!personId || typeof personId !== "string") return res.status(403).json({ message: "Access denied" })
+      const self = await hr.getSelfService(orgId, personId)
+      return res.json(self)
+    }
+    if (mode === "detail") {
+      if (!employeeId) return res.status(400).json({ message: "Invalid input" })
+      return res.json(await hr.getEmployeeDetail(orgId, employeeId, adapter))
+    }
+    if (mode === "leave") {
+      if (!employeeId) return res.status(400).json({ message: "Invalid input" })
+      return res.json(await hr.getLeaveOverview(orgId, employeeId, adapter))
+    }
+    if (mode === "lookups") {
+      const lookups = await hr.listDepartmentsAndTitles(orgId, adapter)
+      let leaveTypes: unknown[] = []
+      try { leaveTypes = await hr.listLeaveTypes(orgId, adapter) } catch { leaveTypes = [] }
+      return res.json({ ...lookups, leaveTypes })
+    }
+    const result = await hr.listEmployees(orgId, {
+      search: parsed.data.search ?? null, cursor: parsed.data.cursor ?? null, limit: parsed.data.limit ?? 50,
+    }, adapter)
+    return res.json(result)
+  } catch (error) {
+    const { status, message } = statusForError(error)
+    return res.status(status).json({ message })
+  }
+}
+
+export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled() || !(await csrf(req))) return res.status(403).json({ message: "Access denied" })
+  const parsed = input.safeParse(req.body)
+  if (!parsed.success) return res.status(400).json({ message: "Invalid input" })
+  const data: any = parsed.data
+  const orgId: string = data.organization_id
+  const token = sessionToken(req)
+  const svc = access(req)
+  const adapter = buildHrAdapter(svc, token, orgId)
+  const hr = hrService(req)
+  try {
+    switch (data.action) {
+      case "create_employee": {
+        const employee = await hr.createEmployee(orgId, data, adapter, {}, buildContactResolver(req))
+        return res.json({ employee: pick(employee, ["id", "org_contact_id", "linked_person_id", "employee_number", "status"]) })
+      }
+      case "link_person": {
+        // Linking additionally requires the session actor to BE the target
+        // person; the service re-checks actor.personId === person_id.
+        let decision: Awaited<ReturnType<typeof svc.personalAuthorizedHrDecision>>
+        try {
+          decision = await svc.personalAuthorizedHrDecision(token, orgId, "hr.employees.update")
+        } catch { return res.status(403).json({ message: "Access denied" }) }
+        if (!decision || decision.person_id !== data.person_id) return res.status(403).json({ message: "Access denied" })
+        const employee = await hr.linkEmployeePerson(orgId, data.employee_id, data.person_id, adapter)
+        return res.json({ employee: pick(employee, ["id", "linked_person_id", "status"]) })
+      }
+      case "open_period": {
+        const period = await hr.openPeriod(orgId, data.employee_id, data, adapter)
+        return res.json({ period: pick(period, ["id", "employee_id", "department_id", "title_id", "start_date", "end_date"]) })
+      }
+      case "close_period": {
+        const period = await hr.closePeriod(orgId, data.period_id, data, adapter)
+        return res.json({ period: pick(period, ["id", "employee_id", "start_date", "end_date", "end_reason"]) })
+      }
+      case "create_department": {
+        const department = await hr.createDepartment(orgId, data, adapter)
+        return res.json({ department: pick(department, ["id", "name", "status"]) })
+      }
+      case "archive_department": {
+        const department = await hr.archiveDepartment(orgId, data.department_id, adapter)
+        return res.json({ department: pick(department, ["id", "name", "status"]) })
+      }
+      case "create_title": {
+        const title = await hr.createTitle(orgId, data, adapter)
+        return res.json({ title: pick(title, ["id", "name", "status"]) })
+      }
+      case "archive_title": {
+        const title = await hr.archiveTitle(orgId, data.title_id, adapter)
+        return res.json({ title: pick(title, ["id", "name", "status"]) })
+      }
+      case "create_compensation": {
+        const compensation = await hr.createCompensation(orgId, data.employee_id, data, adapter)
+        return res.json({ compensation: pick(compensation, ["id", "employee_id", "kind", "currency", "effective_from", "effective_to"]) })
+      }
+      case "create_leave_type": {
+        const leaveType = await hr.createLeaveType(orgId, data, adapter)
+        return res.json({ leaveType: pick(leaveType, ["id", "name", "unit", "paid", "active"]) })
+      }
+      case "create_leave_request": {
+        const request = await hr.createLeaveRequest(orgId, data.employee_id, data, adapter)
+        return res.json({ request: pick(request, ["id", "employee_id", "leave_type_id", "starts_at", "ends_at", "unit", "quantity_minutes", "status"]) })
+      }
+      case "create_leave_request_self": {
+        const session: any = await svc.personalSession(token).catch(() => null)
+        const personId = session?.person_id
+        if (!personId || typeof personId !== "string") return res.status(403).json({ message: "Access denied" })
+        const self: any = await hr.getSelfService(orgId, personId).catch(() => null)
+        if (!self?.employee?.id) return res.status(403).json({ message: "Access denied" })
+        const selfAdapter: HrAuthorizationAdapter = async () => ({
+          organizationId: orgId, personId,
+          actorType: (["user", "member", "customer"].includes(session.actor_type) ? session.actor_type : "user") as "user" | "member" | "customer",
+          actorId: String(session.actor_id ?? personId),
+          role: "member" as const,
+        })
+        const request = await hr.createLeaveRequest(orgId, self.employee.id, data, selfAdapter, {}, personId)
+        return res.json({ request: pick(request, ["id", "employee_id", "leave_type_id", "starts_at", "ends_at", "unit", "quantity_minutes", "status"]) })
+      }
+      case "decide_leave": {
+        const request = await hr.decideLeave(orgId, data.request_id, data.decision, data.reason ?? null, adapter)
+        return res.json({ request: pick(request, ["id", "employee_id", "status", "decided_by_person_id", "decided_at"]) })
+      }
+      case "cancel_leave": {
+        const request = await hr.cancelLeave(orgId, data.request_id, adapter)
+        return res.json({ request: pick(request, ["id", "employee_id", "status"]) })
+      }
+      case "adjust_balance": {
+        const entry = await hr.adjustLeaveBalance(orgId, data.employee_id, data, adapter)
+        return res.json({ entry: pick(entry, ["id", "employee_id", "leave_type_id", "kind", "amount_minutes"]) })
+      }
+      case "create_document": {
+        const document = await hr.createDocument(orgId, data.employee_id, data, adapter)
+        return res.json({ document: pick(document, ["id", "employee_id", "category", "title", "status", "current_version_number"]) })
+      }
+      case "add_document_version": {
+        const version = await hr.addDocumentVersion(orgId, data.document_id, data, adapter)
+        return res.json({ version: pick(version, ["id", "document_id", "version_number", "content_type", "size_bytes"]) })
+      }
+      case "archive_document": {
+        const document = await hr.archiveDocument(orgId, data.document_id, adapter)
+        return res.json({ document: pick(document, ["id", "employee_id", "status"]) })
+      }
+      default:
+        return res.status(400).json({ message: "Invalid input" })
+    }
+  } catch (error) {
+    const { status, message } = statusForError(error)
+    return res.status(status).json({ message })
+  }
+}
