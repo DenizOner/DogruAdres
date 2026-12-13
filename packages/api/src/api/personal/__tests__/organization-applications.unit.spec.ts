@@ -1079,9 +1079,9 @@ describe("B22 private business application DRAFT — never an Organization",()=>
       expect(inserts.filter(sql=>sql.includes("organization.application_in_review"))).toHaveLength(1)
       expect(inserts.filter(sql=>sql.includes("insert into da_security_outbox"))).toHaveLength(1)
       // #800: exactly one applicant notification receipt in the same flow.
-      const receiptCalls=exec.mock.calls.filter(([sql])=>String(sql).includes("insert into da_notification_receipt"))
+      const receiptCalls=(exec.mock.calls as unknown as Array<[string, unknown[]]>).filter(([sql])=>String(sql).includes("insert into da_notification_receipt"))
       expect(receiptCalls).toHaveLength(1)
-      expect(receiptCalls[0][1][1]).toBe("daprs_applicant")
+      expect(receiptCalls[0]?.[1]?.[1]).toBe("daprs_applicant")
       expect(inserts.some(sql=>/insert into da_organization\b|insert into da_organization_membership/.test(sql))).toBe(false)
 
       staffSpy.mockResolvedValueOnce({grant_id:"grant",grant_name:"organization.review"} as any)
@@ -1274,9 +1274,9 @@ describe("B22 private business application DRAFT — never an Organization",()=>
       // Canonical Organization/Owner audit is produced by native service;
       // this module records only the application decision and its outbox.
       expect(exec.mock.calls.some(c => String(c[0]).includes("organization.application_approved"))).toBe(true)
-      const receiptCalls = exec.mock.calls.filter(c => String(c[0]).includes("insert into da_notification_receipt"))
+      const receiptCalls = (exec.mock.calls as unknown as Array<[string, unknown[]]>).filter(c => String(c[0]).includes("insert into da_notification_receipt"))
       expect(receiptCalls).toHaveLength(3)
-      expect(receiptCalls.every(c => c[1][1] === "daprs_applicant")).toBe(true)
+      expect(receiptCalls.every(c => c[1]?.[1] === "daprs_applicant")).toBe(true)
     } finally {
       spyStaff.mockRestore()
       spyCurrent.mockRestore()
