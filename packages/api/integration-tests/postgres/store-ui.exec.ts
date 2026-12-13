@@ -10724,7 +10724,7 @@ export default async function({container}:any){
                 const r=await fetch('/organization/notifications?offset='+offset);
                 const b=await r.json();
                 if(page===0)firstStatus=r.status;
-                for(const n of (b.notifications||[]))items.push({id:n.id,action:n.action,read_at:n.read_at});
+                for(const n of (b.notifications||[]))items.push({id:n.id,title:n.title,read_at:n.read_at});
                 if(b.next_offset==null)break;
                 offset=b.next_offset;
               }
@@ -10736,8 +10736,10 @@ export default async function({container}:any){
         // The staged in_review decision's applicant is the foreign Person
         // (harness flips applicant_person_id above), so its receipt belongs
         // to that person; signupPerson receives correction/reject/approve.
-        const gap01ExpectedActions=['organization.application_correction_requested','organization.application_rejected','organization.application_approved']
-        if(!gap01ExpectedActions.every(a=>gap01Notifs.items.some(n=>n.action===a))){
+        // API items expose server titles (no action field); PG asserts
+        // above anchor the underlying audit actions.
+        const gap01ExpectedTitles=['Başvurunuzda düzeltme istendi','Başvurunuz reddedildi','Başvurunuz onaylandı']
+        if(!gap01ExpectedTitles.every(t=>gap01Notifs.items.some(n=>n.title===t))){
           // Earlier B22 sections may legitimately leave store_operations
           // platform notices off; reset preferences to defaults (all
           // platform channels on) through the real endpoint, then re-read.
@@ -10756,9 +10758,9 @@ export default async function({container}:any){
           assert.equal(gap01PrefsAfter,true,"store_operations platform preference must be enabled after reset")
           gap01Notifs=await gap01FetchNotifs()
         }
-        for(const expectedAction of gap01ExpectedActions){
-          assert.ok(gap01Notifs.items.some(n=>n.action===expectedAction),
-            'Applicant must receive proactive '+expectedAction+' notification')
+        for(const expectedTitle of gap01ExpectedTitles){
+          assert.ok(gap01Notifs.items.some(n=>n.title===expectedTitle),
+            'Applicant must receive proactive decision notification titled '+expectedTitle)
         }
         const gap01ForeignNotifs=await foreignDraftChrome.callFunction(
           `async function(){
@@ -10766,15 +10768,15 @@ export default async function({container}:any){
             for(let page=0;page<12;page++){
               const r=await fetch('/organization/notifications?offset='+offset);
               const b=await r.json();
-              for(const n of (b.notifications||[]))items.push(n.action);
+              for(const n of (b.notifications||[]))items.push(n.title);
               if(b.next_offset==null)break;
               offset=b.next_offset;
             }
             return items;
           }`)
-        assert.ok(gap01ForeignNotifs.includes('organization.application_in_review'),
-          'Foreign applicant must receive proactive organization.application_in_review notification')
-        const gap01RejectedNotice=gap01Notifs.items.find(n=>n.action==='organization.application_rejected')
+        assert.ok(gap01ForeignNotifs.includes('Başvurunuz incelemeye alındı'),
+          'Foreign applicant must receive proactive in-review decision notification')
+        const gap01RejectedNotice=gap01Notifs.items.find(n=>n.title==='Başvurunuz reddedildi')
         const gap01MarkRead=await signupChrome.callFunction(
           `async function(id){
             const s=await (await fetch('/personal/session')).json();
@@ -10788,7 +10790,7 @@ export default async function({container}:any){
           `async function(){
             const r=await fetch('/organization/notifications');
             const b=await r.json();
-            return {status:r.status,items:(b.notifications||[]).map(n=>({id:n.id,action:n.action,read_at:n.read_at}))};
+            return {status:r.status,items:(b.notifications||[]).map(n=>({id:n.id,title:n.title,read_at:n.read_at}))};
           }`)
         assert.ok(gap01NotifsAfter.items.find(n=>n.id===gap01RejectedNotice.id)?.read_at,
           "Decision notification read state must persist")
