@@ -54,15 +54,30 @@ function registrationKeys(serviceSource) {
     .filter((k) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k));
 }
 
+// Irregular plurals whose Medusa generated names a naive suffix rule would
+// miss (Category-B residual from parent GAP round-2, hardened 2026-12-13).
+// Keys are lowercase singular final segments; lookup is case-insensitive on
+// the segment and preserves the segment's initial capitalization.
+const IRREGULAR_PLURALS = new Map([
+  ['quiz', 'quizzes'],
+  ['status', 'statuses'],
+  ['address', 'addresses'],
+  ['business', 'businesses'],
+]);
+
+function pluralizeWord(w) {
+  const irregular = IRREGULAR_PLURALS.get(w.toLowerCase());
+  if (irregular) return w[0] === w[0].toUpperCase() ? irregular[0].toUpperCase() + irregular.slice(1) : irregular;
+  if (/(?:ss|x|ch|sh)$/i.test(w)) return w + 'es';
+  if (/z$/i.test(w)) return /(?:zz)$/i.test(w) ? w + 'es' : w + 'zes';
+  if (/s$/i.test(w)) return w;
+  if (/[^aeiou]y$/i.test(w)) return w.slice(0, -1) + 'ies';
+  return w + 's';
+}
+
 function pluralizeEntity(key) {
   const words = key.match(/[A-Z][a-z0-9]*/g) || [key];
-  const last = words[words.length - 1];
-  let plural;
-  if (/(?:x|z|ch|sh)$/i.test(last)) plural = last + 'es';
-  else if (/s$/i.test(last)) plural = last;
-  else if (/[^aeiou]y$/i.test(last)) plural = last.slice(0, -1) + 'ies';
-  else plural = last + 's';
-  return [...words.slice(0, -1), plural].join('');
+  return [...words.slice(0, -1), pluralizeWord(words[words.length - 1])].join('');
 }
 
 const GENERATED_ENTITIES = (() => {
@@ -162,6 +177,27 @@ test('INT-05: authorization seams accept fresh adapter functions only (no plain 
     'catalog-merge must not accept plain-object staff authorizers');
   assert.match(catalog, /typeof authorizer !== "function"/,
     'catalog-merge must require a function staff adapter');
+});
+
+test('INT-05 derivation: pluralizer irregulars and edge cases stay loud', () => {
+  const cases = {
+    Status: 'Statuses',
+    Address: 'Addresses',
+    Business: 'Businesses',
+    Quiz: 'Quizzes',
+    Settings: 'Settings',
+    Category: 'Categories',
+    Box: 'Boxes',
+    Buzz: 'Buzzes',
+    Church: 'Churches',
+    Day: 'Days',
+    OrgContact: 'OrgContacts',
+    QuoteOrgSettings: 'QuoteOrgSettings',
+    VehicleAuditOutbox: 'VehicleAuditOutboxes',
+  };
+  for (const [singular, expected] of Object.entries(cases)) {
+    assert.equal(pluralizeEntity(singular), expected, `${singular} must pluralize to ${expected}`);
+  }
 });
 
 test('INT-05: internal generated calls carry organization scope (vehicle sample)', () => {
