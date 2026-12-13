@@ -13,6 +13,7 @@ import {
   htmlOrganizationsLaunchers,
 } from "./organizations-launchers";
 import { htmlOrgMemberships, htmlPlatformMemberships, htmlMemberships } from "../../features/memberships/html";
+import { htmlHrOrg, htmlHrSelf } from "../../features/hr/html";
 import { htmlPlatformStores, htmlOrgStores, htmlStores } from "../../features/stores/html";
 import { htmlBuyer } from "../../features/buyer/html";
 import { htmlAudit } from "../../features/audit/html";
@@ -33,6 +34,7 @@ export const personalConsoleHtml: string = [
   htmlClosingEmailRecipient,
   htmlPersonalOrgDrafts,
   htmlOrganizationsList,
+  htmlHrSelf,
   htmlPersonalBindings,
   htmlShellLogoutClose,
 ].join("\n");
@@ -48,6 +50,7 @@ export const organizationConsoleHtml: string = [
   htmlBuyer,
   htmlAudit,
   htmlOrgMemberships,
+  htmlHrOrg,
   htmlOrgActorContext,
   htmlShellLogoutClose,
 ].join("\n");

@@ -553,6 +553,7 @@ function taskFixture() {
         exclusion:{source:'S2',reason:'Owner explicitly excluded this requirement'}}
     ],
     deliveries:[{id:'D1',description:'Slice 1 acceptance'},{id:'D2',description:'Slice 2 and combined acceptance'}],
+    decisionLedger:[{id:'DL1',decision:'Owner-approved integrated outcome',sourceId:'S2',date:'2026-12-01',status:'APPROVED',governing:true,affectedRequirements:['R1']}],
     artifacts:[{id:'A1',file:'/private/artifact',sha256:digestFile('/private/artifact')}],priorReports:[]}
   let integrated = {repository:'DenizOner/DogruAdres',ref:scope.ref,head,tree:base}
   const options = {read:file=>{if(!bytes.has(file))throw Error('Missing file');return Buffer.from(bytes.get(file))},
@@ -571,7 +572,7 @@ function taskFixture() {
   anchorScope()
   const make = () => {
     const identity = taskSnapshot(scope,options)
-    const report = {schema:'TASK-COMPLETION-PROVENANCE-v1',reportId:'audit-1',...identity,
+    const report = {schema:'TASK-COMPLETION-PROVENANCE-v1',kind:'parent-task',reportId:'audit-1',...identity,
       reviewer:'independent-3',writers:[...scope.writers],independence:'VERIFIED',readOnly:true,provenance:'Separate actual execution',
       sources:scope.sources.map(x=>x.id),rows:scope.requirements.map(r=>r.disposition==='excluded'?
         {id:r.id,sources:r.sources,status:'AUTHORIZED EXCLUSION',authorizationSource:r.exclusion.source,rationale:'Explicit owner decision',criteria:[]}:
@@ -885,5 +886,141 @@ test('R12 engineeringRecommendations are shape-validated, version-bound and neve
   taskBlock(f, bad, /Invalid engineering recommendations/)
   const withFinding = f.make(); withFinding.report.engineeringRecommendations = [rec]; withFinding.report.findings = ['Open defect']; withFinding.closure.reportVersion = reportVersion(withFinding.report)
   taskBlock(f, withFinding)
+})
+
+// Parent-receipt hardening (Phase 1): PR/parent separation, decision ledger,
+// scenario individuation, evidence-type matching, explicit non-PASS states.
+test('PH1-1 PR GAP report shape cannot substitute for parent receipt',()=>{
+  const f=taskFixture()
+  const r=f.make(); delete r.report.kind; r.closure.reportVersion=reportVersion(r.report)
+  taskBlock(f,r,/Parent Task Completion Receipt/)
+  const g=f.make(); g.report.kind='pr-gap'; g.report.schema='TASK-GAP-AUDIT-v2'; g.closure.reportVersion=reportVersion(g.report)
+  taskBlock(f,g)
+  const h=f.make(); h.report.kind='parent-task'; h.closure.reportVersion=reportVersion(h.report); taskPass(f,h)
+})
+test('PH1-2 wrong parent identity and missing independent audit block',()=>{
+  const f=taskFixture()
+  const r=f.make(); r.report.task='other-parent'; r.closure.reportVersion=reportVersion(r.report); taskBlock(f,r,/Stale or wrong/)
+  const g=f.make(); g.report.verdict='BLOCKED'; g.closure.reportVersion=reportVersion(g.report); taskBlock(f,g)
+  const h=f.make(); h.report.verdict='CHANGES REQUIRED'; h.closure.reportVersion=reportVersion(h.report); taskBlock(f,h)
+})
+test('PH1-3 UNVERIFIED, BLOCKED and FAILED row or criterion states never PASS',()=>{
+  const f=taskFixture()
+  for(const change of [
+    r=>r.report.rows[0].status='UNVERIFIED',
+    r=>r.report.rows[0].status='BLOCKED',
+    r=>r.report.rows[0].criteria[0].status='FAILED',
+    r=>r.report.rows[0].criteria[0].status='BLOCKED',
+    r=>r.report.rows[0].criteria[0].status='UNVERIFIED',
+    r=>r.report.rows[0].criteria[0].status='MISSING',
+  ]){ const r=f.make(); change(r); r.closure.reportVersion=reportVersion(r.report); taskBlock(f,r) }
+})
+test('PH1-4 Decision and Source Ledger is required and unresolved conflicts block',()=>{
+  const f=taskFixture(); f.scope.decisionLedger=[]
+  assert.throws(()=>taskSnapshot(f.scope,f.options),/Decision and Source Ledger/)
+  const g=taskFixture()
+  g.scope.decisionLedger[0].governing=false
+  g.scope.decisionLedger.push({id:'DL2',decision:'Conflicting older scope',sourceId:'S3',date:'2026-11-01',status:'APPROVED',conflictsWith:['DL1'],affectedRequirements:['R1']})
+  g.scope.decisionLedger[0].conflictsWith=['DL2']
+  g.anchorScope()
+  assert.throws(()=>taskSnapshot(g.scope,g.options),/Unresolved decision conflict/)
+  const h=taskFixture()
+  h.scope.decisionLedger[0].governing=false
+  h.scope.decisionLedger.push({id:'DL2',decision:'Conflicting older scope',sourceId:'S3',date:'2026-11-01',status:'SUPERSEDED',conflictsWith:['DL1'],affectedRequirements:['R1']})
+  h.scope.decisionLedger[0].conflictsWith=['DL2']; h.scope.decisionLedger[0].governing=true
+  h.anchorScope(); taskPass(h)
+  const bad=taskFixture()
+  bad.scope.decisionLedger[0].sourceId='S3'; bad.anchorScope()
+  assert.throws(()=>taskSnapshot(bad.scope,bad.options),/authorization-kind|REJECTED|Governing/)
+})
+test('PH1-5 each declared scenario needs its own VERIFIED row; grouped summary cannot PASS',()=>{
+  const f=taskFixture()
+  f.scope.scenarios=[{id:'E2E-01',requirementId:'R1',criterionId:'C1'},{id:'E2E-02',requirementId:'R1',criterionId:'C2'},{id:'E2E-03',requirementId:'R1'}]
+  f.anchorScope()
+  const missing=f.make(); missing.closure.reportVersion=reportVersion(missing.report); taskBlock(f,missing,/scenario/)
+  const full=f.make(); full.report.scenarioRows=f.scope.scenarios.map(s=>({id:s.id,status:'VERIFIED',evidence:['actual journey evidence']}));
+  full.closure.reportVersion=reportVersion(full.report); taskPass(f,full)
+  const unverified=f.make(); unverified.report.scenarioRows=f.scope.scenarios.map(s=>({id:s.id,status:'UNVERIFIED',evidence:['x']}));
+  unverified.closure.reportVersion=reportVersion(unverified.report); taskBlock(f,unverified,/Unverified scenario/)
+})
+test('PH1-6 browser-required criterion rejects API-only evidence',()=>{
+  const freshBrowserTask=()=>{
+    const f=taskFixture()
+    // Simulate a task whose criterion was browser-typed from intake: reset
+    // the fixture custody so the anchored history starts from this scope.
+    f.scope.requirements[0].criteria[1]={id:'C2',description:'Independent journey',proof:'browser-executed',proofKinds:['browser-executed']}
+    f.history.scopes=[]; f.history.reports=[]; f.anchorScope()
+    return f
+  }
+  const f=freshBrowserTask()
+  const apiOnly=f.make(); apiOnly.report.rows[0].criteria[1].proof='executed'; apiOnly.closure.reportVersion=reportVersion(apiOnly.report); taskBlock(f,apiOnly)
+  const browser=f.make(); browser.report.rows[0].criteria[1].proof='browser-executed'; browser.closure.reportVersion=reportVersion(browser.report); taskPass(f,browser)
+  const badScope=taskFixture()
+  badScope.scope.requirements[0].criteria[1]={id:'C2',description:'Independent journey',proof:'executed',proofKinds:['browser-executed']}
+  badScope.history.scopes=[]; badScope.history.reports=[]; badScope.anchorScope()
+  assert.throws(()=>taskSnapshot(badScope.scope,badScope.options),/proofKinds/)
+})
+test('PH1-7 receipt explicitly declares metadata-only scope',()=>{
+  const f=taskFixture(), receipt=checkTask(f.scope,f.make().report,f.make().closure,f.options)
+  assert.equal(receipt.receiptKind,'parent-task')
+  assert.equal(receipt.metadataOnly,true)
+  assert.equal(receipt.semanticGuarantee,false)
+})
+test('PH1-8 historical scope without ledger anchors to current ledger scope (migration)',()=>{
+  const f=taskFixture()
+  const ledger=f.scope.decisionLedger
+  delete f.scope.decisionLedger; f.anchorScope()
+  f.scope.decisionLedger=ledger; f.anchorScope()
+  taskPass(f)
+})
+test('PH1-9 circular supersedes chain blocks snapshot',()=>{
+  const f=taskFixture()
+  f.scope.decisionLedger.push({id:'DL2',decision:'Older text',sourceId:'S3',date:'2026-11-01',status:'APPROVED',supersedes:['DL1'],affectedRequirements:['R1']})
+  f.scope.decisionLedger[0].supersedes=['DL2']
+  f.anchorScope()
+  assert.throws(()=>taskSnapshot(f.scope,f.options),/Circular decision supersedes/)
+})
+test('PH1-10 dropping anchored ledger entry or scenario blocks snapshot',()=>{
+  const f=taskFixture()
+  f.scope.decisionLedger.push({id:'DL2',decision:'Later superseded text',sourceId:'S3',date:'2026-11-15',status:'SUPERSEDED',affectedRequirements:['R1']})
+  f.scope.scenarios=[{id:'E2E-01',requirementId:'R1',criterionId:'C1'}]
+  f.anchorScope()
+  f.scope.decisionLedger=f.scope.decisionLedger.filter(e=>e.id!=='DL2')
+  f.anchorScope()
+  assert.throws(()=>taskSnapshot(f.scope,f.options),/Historical decision ledger entry omitted/)
+  const g=taskFixture()
+  g.scope.scenarios=[{id:'E2E-01',requirementId:'R1',criterionId:'C1'}]
+  g.anchorScope()
+  delete g.scope.scenarios; g.anchorScope()
+  assert.throws(()=>taskSnapshot(g.scope,g.options),/Historical scenario omitted/)
+})
+test('PH1-12 allow-list PASS receipt is retainable as prior report (A3 regression)',()=>{
+  const f=taskFixture()
+  f.scope.requirements[0].criteria[0]={id:'C1',description:'Real execution',proof:'executed',proofKinds:['executed','browser-executed']}
+  f.history.scopes=[]; f.history.reports=[]; f.anchorScope()
+  const first=f.make()
+  first.report.rows[0].criteria[0].proof='browser-executed'
+  first.closure.reportVersion=reportVersion(first.report)
+  taskPass(f,first)
+  f.savePrior(first.report)
+  const second=f.make(); second.report.reportId='audit-2'
+  second.report.rows[0].criteria[0].proof='browser-executed'
+  second.closure.reportVersion=reportVersion(second.report)
+  taskPass(f,second)
+})
+test('PH1-13 invalid ledger calendar dates fail closed with gate message',()=>{
+  for(const bad of ['2026-02-30','2026-13-01','2026-02-29','2026/01/01']){
+    const f=taskFixture(); f.scope.decisionLedger[0].date=bad; f.history.scopes=[]; f.history.reports=[]; f.anchorScope()
+    assert.throws(()=>taskSnapshot(f.scope,f.options),/Invalid decision ledger entry/)
+  }
+  const ok=taskFixture(); ok.scope.decisionLedger[0].date='2024-02-29'; ok.history.scopes=[]; ok.history.reports=[]; ok.anchorScope()
+  taskPass(ok)
+})
+test('PH1-11 proofKinds allow-list governs acceptable evidence types',()=>{
+  const f=taskFixture()
+  f.scope.requirements[0].criteria[1]={id:'C2',description:'Independent journey',proof:'executed',proofKinds:['executed','browser-executed']}
+  f.history.scopes=[]; f.history.reports=[]; f.anchorScope()
+  const browser=f.make(); browser.report.rows[0].criteria[1].proof='browser-executed'; browser.closure.reportVersion=reportVersion(browser.report); taskPass(f,browser)
+  const sourceOnly=f.make(); sourceOnly.report.rows[0].criteria[1].proof='source'; sourceOnly.closure.reportVersion=reportVersion(sourceOnly.report); taskBlock(f,sourceOnly,/Missing required proof/)
 })
 
