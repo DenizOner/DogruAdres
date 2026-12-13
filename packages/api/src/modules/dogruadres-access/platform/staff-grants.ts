@@ -45,9 +45,11 @@ const GRANT_RE = /^[A-Za-z0-9_-]{1,128}$/
 
 export class PlatformStaffOperations {
   constructor(
-    private svc: any,
+    // Retained for constructor symmetry with sibling operation classes;
+    // all persistence here goes through raw SQL + the audit helper.
+    _svc: any,
     private persistAuditEventsWithOutbox: (input: FoundationAuditInput[], ctx: Context) => Promise<any[]>,
-  ) {}
+  ) { void _svc }
 
   private async requireGrantManager(db: SecuritySql, token: string) {
     const sessions = new IdentitySessions(db)
@@ -110,6 +112,17 @@ export class PlatformStaffOperations {
       [input.person_id, input.task],
     )
     if (active.length) throw new IdentityAccessDenied()
+    // A1 (#780 Denetci): an EXPIRED-unrevoked row still occupies the
+    // unique partial index slot (revoked_at is null). Terminally revoke
+    // expired rows for this scope first so re-assignment after natural
+    // expiry works; the revoke is audited below via the assign audit's
+    // previous_values note only when it actually happened (counted here).
+    const expiredSettled = await db.execute(
+      `update da_platform_staff_grant set revoked_at = clock_timestamp()
+       where person_id = ? and task = ? and resource = 'platform' and revoked_at is null
+         and expires_at is not null and expires_at <= clock_timestamp() returning id`,
+      [input.person_id, input.task],
+    )
     const audit = await this.auditAndFlush(db, ctx, {
       actor_person_id: manager.person_id,
       actor_type: manager.actor_type,
@@ -119,6 +132,7 @@ export class PlatformStaffOperations {
       module: DOGRUADRES_AUDIT_MODULE,
       resource: "staff-grant",
       target_id: input.person_id,
+      previous_values: expiredSettled.length ? { settled_expired_grant_ids: expiredSettled.map((r: any) => r.id) } : undefined,
       new_values: { person_id: input.person_id, task: input.task, resource: "platform", expires_at: expiresAt, reason: input.reason.trim() },
       occurred_at: new Date(),
     })
