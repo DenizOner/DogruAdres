@@ -31,6 +31,7 @@ export function allowedPublicRequest(method,path){
     '/organization/vehicles/orders':['GET','POST','DELETE'],
     '/organization/quotes':['GET','POST','PATCH','DELETE'],
     '/organization/quotes/export':['GET'],
+    '/organization/profile':['GET','PATCH'],
     '/organization/memberships':['GET','POST'],
     '/organization/permission-groups':['GET','POST'],
     '/organization/invitations':['GET','POST'],
@@ -87,7 +88,7 @@ export function allowedPublicRequest(method,path){
   if(/^\/organization\/contacts\/dacnt_[A-Za-z0-9_-]{1,80}$/.test(path) && ['GET','POST','DELETE'].includes(method))return true
 if(/^\/organization\/contacts\/dacnt_[A-Za-z0-9_-]{1,80}\/detail$/.test(path) && method==='GET')return true
   if(/^\/organization\/inventory\/daii_[A-Za-z0-9_-]{1,80}\/(adjust|transfer-to-offer)$/.test(path) && method==='POST')return true
-  if(/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores|permission-groups)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && method==='GET')return true
+  if(/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|profile|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores|permission-groups)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && method==='GET')return true
   if(/^\/platform\/catalog-merges\/dacpm_[A-Za-z0-9_-]{1,80}\/unmerge$/.test(path) && method==='POST')return true
   // #217 closed B4B: no unscoped catalog or seller/offer/search relay.
   // Region bootstrap supports the existing welcome/login locale middleware;

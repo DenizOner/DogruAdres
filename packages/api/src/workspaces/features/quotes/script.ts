@@ -122,8 +122,8 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     const panel=el('company-quotes-panel');if(panel)panel.hidden=true;
     const ncPanel=el('company-quote-send-new-contact-panel');if(ncPanel)ncPanel.hidden=true;
     for(const id of ['company-quotes-list','company-quote-edit-items-container']){const n=el(id);if(n&&typeof n.replaceChildren==='function')n.replaceChildren();}
-    for(const id of ['company-quotes-status','company-quote-settings-status','company-quote-form-error','company-quote-edit-error','company-quote-send-error','company-quote-send-new-contact-status']){const n=el(id);if(n)n.textContent='';}
-    for(const fid of ['company-quote-settings-form','company-quote-create-form','company-quote-edit-form','company-quote-send-form']){
+    for(const id of ['company-quotes-status','company-quote-settings-status','company-quote-company-status','company-quote-form-error','company-quote-edit-error','company-quote-send-error','company-quote-send-new-contact-status']){const n=el(id);if(n)n.textContent='';}
+    for(const fid of ['company-quote-settings-form','company-quote-company-form','company-quote-create-form','company-quote-edit-form','company-quote-send-form']){
       const f=el(fid);if(f&&typeof f.reset==='function')f.reset();
       setQuoteFormState(fid,false);
     }
@@ -201,9 +201,9 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     populateQuoteSelect('company-quote-edit-vehicle-select',cachedQuoteVehicles,'Araç seçilmedi',v=>String(v.plate||v.vin||v.id)+' '+(v.make||'')+' '+(v.model||''));
     if(f.elements.title)f.elements.title.value=q.title||'';
     if(f.elements.recipient_contact_id){
-      const cid=String(q.recipient_contact_id||'');
+      const cid=String(q.target_contact_id||q.recipient_contact_id||'');
       if(cid&&![...f.elements.recipient_contact_id.options].some(o=>o.value===cid)){
-        const opt=document.createElement('option');opt.value=cid;opt.textContent=(q.recipient_name?q.recipient_name+' (Kayıtlı)':'Kayıtlı kişi');
+        const opt=document.createElement('option');opt.value=cid;opt.textContent=((q.target_name||q.recipient_name)?(q.target_name||q.recipient_name)+' (Kayıtlı)':'Kayıtlı kişi');
         f.elements.recipient_contact_id.append(opt);
       }
       f.elements.recipient_contact_id.value=cid;
@@ -216,7 +216,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       }
       f.elements.vehicle_id.value=vid;
     }
-    if(f.elements.recipient_name)f.elements.recipient_name.value=q.recipient_name||'';
+    if(f.elements.recipient_name)f.elements.recipient_name.value=q.target_name||q.recipient_name||'';
     if(f.elements.validity_business_days)f.elements.validity_business_days.value=String(q.validity_business_days||7);
     if(f.elements.watermark_text)f.elements.watermark_text.value=q.watermark_text||'TASLAK';
     if(f.elements.draft_watermark_enabled)f.elements.draft_watermark_enabled.checked=q.draft_watermark_enabled!==false;
@@ -235,6 +235,9 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     if(quoteSubmitting)return;
     ++quoteSubmitSeq;
     sendingQuoteObj=q;
+    // #779 G02: one idempotency key per send-form session; a retry of
+    // the same submission cannot append a duplicate send record.
+    sendingQuoteObj._sendIdempotencyKey=newQuoteIdempotencyKey();
     const f=el('company-quote-send-form');if(!f)return;
     const errEl=el('company-quote-send-error');if(errEl)errEl.textContent='';
     const ncPanel=el('company-quote-send-new-contact-panel');if(ncPanel)ncPanel.hidden=true;
@@ -242,14 +245,16 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     const lbl=el('company-quote-send-label');if(lbl)lbl.textContent=q.quote_number+' (v'+q.active_version+') Gönderim Kaydı';
     populateQuoteSelect('company-quote-send-contact-select',cachedQuoteContacts,'Rehber kişisi seçilmedi',c=>c.display_name);
     if(f.elements.recipient_contact_id){
-      const cid=String(q.recipient_contact_id||'');
+      // Preselecting the target as a suggested send recipient is only a
+      // form convenience; saving records a send, never a target change.
+      const cid=String(q.target_contact_id||q.recipient_contact_id||'');
       if(cid&&![...f.elements.recipient_contact_id.options].some(o=>o.value===cid)){
-        const opt=document.createElement('option');opt.value=cid;opt.textContent=(q.recipient_name?q.recipient_name+' (Kayıtlı)':'Kayıtlı kişi');
+        const opt=document.createElement('option');opt.value=cid;opt.textContent=((q.target_name||q.recipient_name)?(q.target_name||q.recipient_name)+' (Kayıtlı)':'Kayıtlı kişi');
         f.elements.recipient_contact_id.append(opt);
       }
       f.elements.recipient_contact_id.value=cid;
     }
-    if(f.elements.recipient_name)f.elements.recipient_name.value=q.recipient_name||'';
+    if(f.elements.recipient_name)f.elements.recipient_name.value=q.target_name||q.recipient_name||'';
     if(f.elements.recipient_channel)f.elements.recipient_channel.value=q.recipient_channel||'manual';
     setQuoteFormState('company-quote-send-form',true);
     if(f.elements.recipient_name&&typeof f.elements.recipient_name.focus==='function')f.elements.recipient_name.focus();
@@ -263,7 +268,11 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     const attrParts=[];
     if(q.created_by_display_name)attrParts.push('Oluşturan: '+q.created_by_display_name);
     if(q.approved_by_display_name)attrParts.push('Onaylayan: '+q.approved_by_display_name+(q.approved_version?' (v'+q.approved_version+')':''));
-    if(q.sent_at)attrParts.push('Gönderen: '+(q.sent_by_display_name||'Yetkili Gönderici')+' • Alıcı: '+(q.recipient_name||'—')+' ('+(q.recipient_channel||'')+')');
+    // #779 G02: target and latest-send sender are distinct facts.
+    const targetLabel=q.target_name||q.recipient_name||'';
+    if(targetLabel)attrParts.push('Hedef: '+targetLabel);
+    else if(q.target_legacy_unknown)attrParts.push('Hedef: eski kayıtta belirsiz');
+    if(q.sent_at)attrParts.push('Son Gönderen: '+(q.sent_by_display_name||'Yetkili Gönderici')+' ('+(q.recipient_channel||'')+')');
     if(q.valid_until)attrParts.push('Geçerlilik: '+String(q.valid_until).slice(0,10));
     if(q.notes)attrParts.push('Not: '+q.notes);
     badge.textContent='['+stLabel+'] '+formatTryKurus(q.total_kurus)+(q.draft_watermark_enabled&&q.status==='draft'?' • Filigran: '+q.watermark_text:'')+(attrParts.length?' • '+attrParts.join(' • '):'');
@@ -298,6 +307,15 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
         const head=document.createElement('div');
         head.textContent='v'+v.version_number+' — '+(QUOTE_STATUS_LABELS[v.status]||v.status)+' — '+formatTryKurus(v.total_kurus)+' — Geçerlilik: '+String(v.valid_until||'').slice(0,10);
         detailBox.append(head);
+        const vTarget=v.target_name||v.recipient_name||'';
+        if(vTarget){const tl=document.createElement('div');tl.textContent='Hedef: '+vTarget;detailBox.append(tl);}
+        // #779 G01: vehicle snapshot frozen on this version (VIN full).
+        const vVehLabel=v.vehicle_label||[v.vehicle_plate,v.vehicle_make,v.vehicle_model,v.vehicle_model_year].filter(Boolean).join(' ');
+        if(vVehLabel||v.vehicle_vin){
+          const vl=document.createElement('div');
+          vl.textContent='Araç: '+vVehLabel+' — VIN: '+(v.vehicle_vin||'Belirtilmemiş');
+          detailBox.append(vl);
+        }
         const items=Array.isArray(v.items_json)?v.items_json:[];
         for(const it of items){
           const line=document.createElement('div');
@@ -314,20 +332,48 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       if(!detailBox.hidden&&detailBox.dataset&&detailBox.dataset.kind==='sends'){detailBox.hidden=true;sendHistToggle.textContent='Gönderim Geçmişi';return;}
       const org=currentOrg;if(!org)return;
       detailBox.dataset.kind='sends';
+      detailBox.replaceChildren();
       detailBox.textContent='Gönderimler yükleniyor…';detailBox.hidden=false;sendHistToggle.textContent='Geçmişi Gizle';
-      try{
-        const data=await api('/organization/quotes?organization='+encodeURIComponent(org)+'&quote_id='+encodeURIComponent(q.id)+'&sends=1');
+      const chLabels={email:'E-posta',phone:'Telefon',whatsapp:'WhatsApp',manual:'Manuel Kayıt'};
+      // #779 G04: cursor pagination; "Devamını Yükle" fetches the next
+      // page instead of silently capping history at the first page.
+      const loadSendsPage=async(cursor)=>{
+        const data=await api('/organization/quotes?organization='+encodeURIComponent(org)+'&quote_id='+encodeURIComponent(q.id)+'&sends=1&sends_limit=100'+(cursor?'&sends_cursor='+encodeURIComponent(cursor):''));
         if(org!==currentOrg)return;
-        const sends=(data&&data.quote_sends&&data.quote_sends[q.id])||[];
-        detailBox.replaceChildren();
-        if(!sends.length){detailBox.textContent='Gönderim kaydı yok.';return;}
-        const chLabels={email:'E-posta',phone:'Telefon',whatsapp:'WhatsApp',manual:'Manuel Kayıt'};
+        const pageH=(data&&data.quote_sends_page&&data.quote_sends_page[q.id])||{sends:(data&&data.quote_sends&&data.quote_sends[q.id])||[],next_cursor:null,has_more:false};
+        const sends=pageH.sends||[];
+        if(!cursor){
+          detailBox.replaceChildren();
+          if(!sends.length){detailBox.textContent='Gönderim kaydı yok.';return;}
+        }
         for(const s of sends){
           const line=document.createElement('div');
           line.textContent='v'+s.version_number+' — '+String(s.sent_at||'').slice(0,16).replace('T',' ')+' — '+(s.recipient_name||'—')+' ('+(chLabels[s.recipient_channel]||s.recipient_channel)+') — Gönderen: '+(s.sent_by_display_name||'Yetkili Gönderici');
           detailBox.append(line);
         }
-      }catch(err){detailBox.textContent=err.message||'Gönderim geçmişi yüklenemedi.';}
+        const oldMore=detailBox.querySelector('.da-quote-send-more');
+        if(oldMore)oldMore.remove();
+        if(pageH.has_more&&pageH.next_cursor){
+          const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='da-btn da-btn-sm da-quote-send-more';
+          moreBtn.textContent='Devamını Yükle';
+          moreBtn.onclick=async()=>{
+            moreBtn.textContent='Yükleniyor…';
+            try{await loadSendsPage(pageH.next_cursor);}
+            catch(err2){moreBtn.textContent='Devamını Yükle';}
+          };
+          detailBox.append(moreBtn);
+        }
+      };
+      try{await loadSendsPage(null);}
+      catch(err){
+        if(org!==currentOrg)return;
+        detailBox.replaceChildren();
+        const errLine=document.createElement('div');
+        errLine.textContent=err.message||'Gönderim geçmişi yüklenemedi.';
+        const retryBtn=document.createElement('button');retryBtn.type='button';retryBtn.className='da-btn da-btn-sm';retryBtn.textContent='Tekrar Dene';
+        retryBtn.onclick=async()=>{detailBox.textContent='Gönderimler yükleniyor…';try{await loadSendsPage(null);}catch(e2){detailBox.textContent=e2.message||'Gönderim geçmişi yüklenemedi.';}};
+        detailBox.append(errLine,retryBtn);
+      }
     };
     meta.append(detailToggle,sendHistToggle,detailBox);
     const acts=document.createElement('div');acts.className='da-action-row';
@@ -435,6 +481,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     const req=++quoteReq,epoch=quoteEpoch();
     quoteOrgRole=role||'';quotesLoadedOrg='';
     setQuoteFormState('company-quote-settings-form',false);
+    setQuoteFormState('company-quote-company-form',false);
     setQuoteFormState('company-quote-create-form',false);
     setQuoteFormState('company-quote-edit-form',false);
     setQuoteFormState('company-quote-send-form',false);
@@ -461,6 +508,24 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
         if(sf.elements.default_draft_watermark)sf.elements.default_draft_watermark.checked=s.default_draft_watermark!==false;
         if(sf.elements.watermark_text)sf.elements.watermark_text.value=s.watermark_text||'TASLAK';
         setQuoteFormState('company-quote-settings-form',role==='owner'||role==='admin');
+      }
+      // #779 G03: official company profile (source of version snapshots).
+      // Missing fields never block drafts; approval/official documents
+      // require completion — surface exactly what is missing.
+      const cpf=data.company_profile||{};
+      const cst=el('company-quote-company-status');
+      const companyFieldLabels={legal_name:'Resmî ticari unvan',tax_identifier:'Vergi numarası',phone:'Şirket telefonu',address:'Resmî şirket adresi'};
+      const missingComp=(cpf.missing_fields||[]).map(f=>companyFieldLabels[f]||f);
+      if(cst)cst.textContent=missingComp.length?('Kurumsal bilgiler eksik: '+missingComp.join(', ')+'. Taslak oluşturma/indirme devam eder; onay ve resmî belge için tamamlayın.'):'Kurumsal bilgiler tamam.';
+      const cf2=el('company-quote-company-form');
+      if(cf2){
+        if(cf2.elements.legal_name)cf2.elements.legal_name.value=cpf.legal_name||'';
+        if(cf2.elements.tax_identifier)cf2.elements.tax_identifier.value=cpf.tax_identifier||'';
+        if(cf2.elements.company_phone)cf2.elements.company_phone.value=cpf.phone||'';
+        if(cf2.elements.official_address)cf2.elements.official_address.value=cpf.address||'';
+        // Only the Organization Owner may change master company data.
+        setQuoteFormState('company-quote-company-form',role==='owner');
+        if(role!=='owner'&&cst)cst.textContent=(missingComp.length?('Kurumsal bilgiler eksik: '+missingComp.join(', ')+'. '):'Kurumsal bilgiler tamam. ')+'Yalnızca kuruluş sahibi güncelleyebilir.';
       }
       applyQuoteCreateDefaults('company-quote-create-form',s);
       applyQuoteCreateDefaults('company-vehicle-quote-create-form',s);
@@ -494,6 +559,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       if(epoch!==quoteEpoch()||req!==quoteReq||orgReq!==quoteOrgReq()||orgId!==currentOrg)return;
       quotesLoadedOrg='';
       setQuoteFormState('company-quote-settings-form',false);
+      setQuoteFormState('company-quote-company-form',false);
       setQuoteFormState('company-quote-create-form',false);
       if(st)st.textContent=err.message||'Teklifler yüklenemedi.';
     }
@@ -611,6 +677,28 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
         void loadCompanyQuotes(org,quoteOrgReq(),quoteOrgRole,'Teklif ayarları güncellendi.');
       }catch(err){
         if(epoch===quoteEpoch()&&org===currentOrg&&st)st.textContent=err.message||'Ayarlar kaydedilemedi.';
+      }finally{if(seq===quoteSubmitSeq)quoteSubmitting=false;}
+    };
+  }
+  if(el('company-quote-company-form')){
+    el('company-quote-company-form').onsubmit=async e=>{
+      e.preventDefault();
+      if(!currentOrg||quotesLoadedOrg!==currentOrg||quoteSubmitting)return;
+      const f=e.target,org=currentOrg,epoch=quoteEpoch(),seq=++quoteSubmitSeq;quoteSubmitting=true;
+      const st=el('company-quote-company-status');if(st)st.textContent='Kurumsal bilgiler kaydediliyor…';
+      const val=name=>{const v=String(f.elements[name]?.value||'').trim();return v||null;};
+      try{
+        await api('/organization/profile?organization='+encodeURIComponent(org),{method:'PATCH',body:JSON.stringify({
+          legal_name:val('legal_name'),
+          tax_identifier:val('tax_identifier'),
+          company_phone:val('company_phone'),
+          official_address:val('official_address')
+        })});
+        if(epoch!==quoteEpoch()||org!==currentOrg||seq!==quoteSubmitSeq)return;
+        if(st)st.textContent='Kurumsal bilgiler kaydedildi.';
+        void loadCompanyQuotes(org,quoteOrgReq(),quoteOrgRole,'Kurumsal bilgiler güncellendi.');
+      }catch(err){
+        if(epoch===quoteEpoch()&&org===currentOrg&&st)st.textContent=err.message||'Kurumsal bilgiler kaydedilemedi.';
       }finally{if(seq===quoteSubmitSeq)quoteSubmitting=false;}
     };
   }
@@ -735,7 +823,8 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
           recipient_name:recipientName,
           recipient_contact_id:contactId,
           recipient_channel:channel,
-          expected_version:q.active_version
+          expected_version:q.active_version,
+          idempotency_key:q._sendIdempotencyKey
         })});
         if(epoch!==quoteEpoch()||org!==currentOrg||seq!==quoteSubmitSeq)return;
         sendingQuoteObj=null;

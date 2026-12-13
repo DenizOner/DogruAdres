@@ -19,6 +19,15 @@ export const Quote = model.define("da_quote", {
   watermark_text: model.text().default("TASLAK"),
   recipient_name: model.text().nullable(),
   recipient_contact_id: model.text().nullable(),
+  // #779 G02: commercial target of the quote, independent of send
+  // recipients. recipient_* columns above are the legacy mirror of the
+  // target (kept lossless for pre-G02 rows); recordSend never writes
+  // either target_* or (since G02) the legacy mirror. Rows whose
+  // original target cannot be proven after a send are flagged
+  // target_legacy_unknown instead of guessing the last send recipient.
+  target_contact_id: model.text().nullable(),
+  target_name: model.text().nullable(),
+  target_legacy_unknown: model.boolean().default(false),
   recipient_channel: model.enum(["email", "phone", "whatsapp", "manual"]).nullable(),
   approved_by_person_id: model.text().nullable(),
   approved_at: model.dateTime().nullable(),
