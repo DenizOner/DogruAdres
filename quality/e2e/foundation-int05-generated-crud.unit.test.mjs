@@ -117,7 +117,7 @@ const PLURAL_RULES = [
   [/sheep$/i, '$0'],
 ];
 const PLURAL_UNCOUNTABLE_WORDS = new Set(
-  ('adulthood advice agenda aid aircraft alcohol ammo analytics anime athletics audio bison blood bream buffalo butter carp cash chassis chess clothing cod commerce cooperation corps debris diabetes digestion elk energy equipment excretion expertise firmware flounder fun gallows garbage graffiti hardware headquarters health herpes highjinks homework housework information jeans justice kudos labour literature machinery mackerel mail manga mews moose music mud news only personnel pike plankton pliers police pollution premises rain research salmon scissors series sewage shambles shrimp software species staff swine tennis traffic transportation trout tuna wealth welfare whiting wildebeest wildlife you').split(' ')
+  ('adulthood advice agenda aid aircraft alcohol ammo analytics anime athletics audio bison blood bream buffalo butter carp cash chassis chess clothing cod commerce cooperation corps debris diabetes digestion elk energy equipment excretion expertise firmware flounder fun gallows garbage graffiti hardware headquarters health herpes highjinks homework housework info information jeans justice kudos labour literature machinery mackerel mail manga media mews moose music mud news only personnel pike plankton pliers police pollution premises rain research rice salmon scissors series sewage shambles shrimp software species staff swine tennis traffic transportation trout tuna wealth welfare whiting wildebeest wildlife you').split(' ')
 );
 
 function pluralRestoreCase(word, token) {
@@ -285,6 +285,9 @@ test('INT-05 derivation: pluralizer irregulars and edge cases stay loud', () => 
     Staff: 'Staff',
     Species: 'Species',
     Hero: 'Heroes',
+    Media: 'Media',
+    Rice: 'Rice',
+    Info: 'Info',
     Church: 'Churches',
     Day: 'Days',
     OrgContact: 'OrgContacts',
