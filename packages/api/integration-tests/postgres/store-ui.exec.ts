@@ -10708,14 +10708,40 @@ export default async function({container}:any){
         await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 3 (')&&p.textContent.includes('Reddedildi'))")
         await reviewChrome.click('#organization-review-tab-active')
         await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 4 ('))")
-        const gap01Notifs=await signupChrome.callFunction(
-          `async function(){
-            const r=await fetch('/organization/notifications');
-            const b=await r.json();
-            return {status:r.status,items:(b.notifications||[]).map(n=>({id:n.id,action:n.action,read_at:n.read_at}))};
-          }`)
+        const gap01FetchNotifs=async()=>{
+          return signupChrome.callFunction(
+            `async function(){
+              const items=[];let offset=0,firstStatus=0;
+              for(let page=0;page<12;page++){
+                const r=await fetch('/organization/notifications?offset='+offset);
+                const b=await r.json();
+                if(page===0)firstStatus=r.status;
+                for(const n of (b.notifications||[]))items.push({id:n.id,action:n.action,read_at:n.read_at});
+                if(b.next_offset==null)break;
+                offset=b.next_offset;
+              }
+              return {status:firstStatus,items};
+            }`)
+        }
+        let gap01Notifs=await gap01FetchNotifs()
         assert.equal(gap01Notifs.status,200)
-        for(const expectedAction of ['organization.application_in_review','organization.application_correction_requested','organization.application_rejected','organization.application_approved']){
+        const gap01ExpectedActions=['organization.application_in_review','organization.application_correction_requested','organization.application_rejected','organization.application_approved']
+        if(!gap01ExpectedActions.every(a=>gap01Notifs.items.some(n=>n.action===a))){
+          // Earlier B22 sections may legitimately leave store_operations
+          // platform notices off; reset preferences to defaults (all
+          // platform channels on) through the real endpoint, then re-read.
+          await signupChrome.callFunction(
+            `async function(){
+              const s=await (await fetch('/personal/session')).json();
+              const g=await (await fetch('/personal/notification-preferences')).json();
+              const r=await fetch('/personal/notification-preferences',{method:'POST',
+                headers:{'content-type':'application/json','x-csrf-token':s.csrf_token},
+                body:JSON.stringify({action:'reset_defaults',expected_version:g.version??0})});
+              return r.status;
+            }`)
+          gap01Notifs=await gap01FetchNotifs()
+        }
+        for(const expectedAction of gap01ExpectedActions){
           assert.ok(gap01Notifs.items.some(n=>n.action===expectedAction),
             'Applicant must receive proactive '+expectedAction+' notification')
         }
