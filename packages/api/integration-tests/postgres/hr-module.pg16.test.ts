@@ -242,8 +242,9 @@ async function main() {
       const rows = await db.unsafe(
         "select effective_from::date as f, effective_to::date as t from da_hr_compensation where employee_id=$1 and kind='gross' order by effective_from", [employeeId])
       assert.equal(rows.length, 2)
-      assert.equal(String(rows[0].t), "2027-05-31")
-      assert.equal(String(rows[1].f), "2027-06-01")
+      const day = (v: unknown) => new Date(v as any).toISOString().slice(0, 10)
+      assert.equal(day(rows[0].t), "2027-05-31")
+      assert.equal(day(rows[1].f), "2027-06-01")
     })
 
     await check("foreign organization cannot read or mutate the employee", async () => {
