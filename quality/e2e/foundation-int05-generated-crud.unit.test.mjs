@@ -54,29 +54,104 @@ function registrationKeys(serviceSource) {
     .filter((k) => /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k));
 }
 
-// Irregular plurals whose Medusa generated names a naive suffix rule would
-// miss (Category-B residual from parent GAP round-2, hardened 2026-12-13).
-// Keys are lowercase singular final segments; lookup is case-insensitive on
-// the segment and preserves the segment's initial capitalization.
-const IRREGULAR_PLURALS = new Map([
-  ['quiz', 'quizzes'],
-  ['status', 'statuses'],
-  ['address', 'addresses'],
-  ['business', 'businesses'],
-]);
+// Faithful port of the pluralization Medusa actually uses for generated
+// method names (verified against installed framework 2.22.3 sources:
+// @medusajs/utils dist/modules-sdk/medusa-service.js
+// buildMethodNamesFromModel applies common.pluralize (dist/common/
+// plurailze.js) = npm pluralize@8.0.0 default export to the whole
+// registration key). Rules/irregulars/uncountables below are copied from
+// pluralize@8.0.0 (pluralize.js) semantics: irregular whole-word maps first,
+// then rules in reverse registration order, with the same case restoration.
+// Re-port when the framework's pluralize major version changes; the
+// called-suffix cross-check below fails loudly on any drift for entities
+// actually called inside their owning services.
+const PLURAL_IRREGULAR_PAIRS = [
+  ['I', 'we'], ['me', 'us'], ['he', 'they'], ['she', 'they'], ['them', 'them'],
+  ['myself', 'ourselves'], ['yourself', 'yourselves'], ['itself', 'themselves'],
+  ['herself', 'themselves'], ['himself', 'themselves'], ['themself', 'themselves'],
+  ['is', 'are'], ['was', 'were'], ['has', 'have'], ['this', 'these'], ['that', 'those'],
+  ['echo', 'echoes'], ['dingo', 'dingoes'], ['volcano', 'volcanoes'], ['tornado', 'tornadoes'], ['torpedo', 'torpedoes'],
+  ['genus', 'genera'], ['viscus', 'viscera'],
+  ['stigma', 'stigmata'], ['stoma', 'stomata'], ['dogma', 'dogmata'], ['lemma', 'lemmata'], ['schema', 'schemata'], ['anathema', 'anathemata'],
+  ['ox', 'oxen'], ['axe', 'axes'], ['die', 'dice'], ['yes', 'yeses'], ['foot', 'feet'], ['eave', 'eaves'],
+  ['goose', 'geese'], ['tooth', 'teeth'], ['quiz', 'quizzes'], ['human', 'humans'], ['proof', 'proofs'],
+  ['carve', 'carves'], ['valve', 'valves'], ['looey', 'looies'], ['thief', 'thieves'], ['groove', 'grooves'],
+  ['pickaxe', 'pickaxes'], ['passerby', 'passersby'],
+];
+const IRREGULAR_SINGLES = new Map(PLURAL_IRREGULAR_PAIRS.map(([s, p]) => [s.toLowerCase(), p.toLowerCase()]));
+const IRREGULAR_PLURALS_KEEP = new Set(PLURAL_IRREGULAR_PAIRS.map(([, p]) => p.toLowerCase()));
+const PLURAL_RULES = [
+  [/s?$/i, 's'],
+  [/[^\u0000-\u007F]$/i, '$0'],
+  [/([^aeiou]ese)$/i, '$1'],
+  [/(ax|test)is$/i, '$1es'],
+  [/(alias|[^aou]us|t[lm]as|gas|ris)$/i, '$1es'],
+  [/(e[mn]u)s?$/i, '$1s'],
+  [/([^l]ias|[aeiou]las|[ejzr]as|[iu]am)$/i, '$1'],
+  [/(alumn|syllab|vir|radi|nucle|fung|cact|stimul|termin|bacill|foc|uter|loc|strat)(?:us|i)$/i, '$1i'],
+  [/(alumn|alg|vertebr)(?:a|ae)$/i, '$1ae'],
+  [/(seraph|cherub)(?:im)?$/i, '$1im'],
+  [/(her|at|gr)o$/i, '$1oes'],
+  [/(agend|addend|millenni|dat|extrem|bacteri|desiderat|strat|candelabr|errat|ov|symposi|curricul|automat|quor)(?:a|um)$/i, '$1a'],
+  [/(apheli|hyperbat|periheli|asyndet|noumen|phenomen|criteri|organ|prolegomen|hedr|automat)(?:a|on)$/i, '$1a'],
+  [/sis$/i, 'ses'],
+  [/(?:(kni|wi|li)fe|(ar|l|ea|eo|oa|hoo)f)$/i, '$1$2ves'],
+  [/([^aeiouy]|qu)y$/i, '$1ies'],
+  [/([^ch][ieo][ln])ey$/i, '$1ies'],
+  [/(x|ch|ss|sh|zz)$/i, '$1es'],
+  [/(matr|cod|mur|sil|vert|ind|append)(?:ix|ex)$/i, '$1ices'],
+  [/\b((?:tit)?m|l)(?:ice|ouse)$/i, '$1ice'],
+  [/(pe)(?:rson|ople)$/i, '$1ople'],
+  [/(child)(?:ren)?$/i, '$1ren'],
+  [/eaux$/i, '$0'],
+  [/m[ae]n$/i, 'men'],
+  [/^thou$/i, 'you'],
+  // Uncountable regex rules appended after main rules (addUncountableRule).
+  [/pok[eé]mon$/i, '$0'],
+  [/[^aeiou]ese$/i, '$0'],
+  [/deer$/i, '$0'],
+  [/fish$/i, '$0'],
+  [/measles$/i, '$0'],
+  [/o[iu]s$/i, '$0'],
+  [/pox$/i, '$0'],
+  [/sheep$/i, '$0'],
+];
+const PLURAL_UNCOUNTABLE_WORDS = new Set(
+  ('adulthood advice agenda aid aircraft alcohol ammo analytics anime athletics audio bison blood bream buffalo butter carp cash chassis chess clothing cod commerce cooperation corps debris diabetes digestion elk energy equipment excretion expertise firmware flounder fun gallows garbage graffiti hardware headquarters health herpes highjinks homework housework info information jeans justice kudos labour literature machinery mackerel mail manga media mews moose music mud news only personnel pike plankton pliers police pollution premises rain research rice salmon scissors series sewage shambles shrimp software species staff swine tennis traffic transportation trout tuna wealth welfare whiting wildebeest wildlife you').split(' ')
+);
 
-function pluralizeWord(w) {
-  const irregular = IRREGULAR_PLURALS.get(w.toLowerCase());
-  if (irregular) return w[0] === w[0].toUpperCase() ? irregular[0].toUpperCase() + irregular.slice(1) : irregular;
-  if (/(?:ss|x|z|ch|sh)$/i.test(w)) return w + 'es';
-  if (/s$/i.test(w)) return w;
-  if (/[^aeiou]y$/i.test(w)) return w.slice(0, -1) + 'ies';
-  return w + 's';
+function pluralRestoreCase(word, token) {
+  if (!word) return token;
+  if (word === token) return token;
+  if (word === word.toLowerCase()) return token.toLowerCase();
+  if (word === word.toUpperCase()) return token.toUpperCase();
+  if (word[0] === word[0].toUpperCase()) return token.charAt(0).toUpperCase() + token.substr(1).toLowerCase();
+  return token.toLowerCase();
+}
+
+function pluralApplyRule(word, rule) {
+  return word.replace(rule[0], function (match, ...rest) {
+    const args = [match, ...rest];
+    const result = rule[1].replace(/\$(\d{1,2})/g, (_, n) => args[Number(n)] || '');
+    if (match === '') return pluralRestoreCase(word[rest[rest.length - 2] - 1], result);
+    return pluralRestoreCase(match, result);
+  });
+}
+
+function pluralizeWord(word) {
+  const token = word.toLowerCase();
+  if (IRREGULAR_PLURALS_KEEP.has(token)) return pluralRestoreCase(word, token);
+  if (IRREGULAR_SINGLES.has(token)) return pluralRestoreCase(word, IRREGULAR_SINGLES.get(token));
+  if (!token.length || PLURAL_UNCOUNTABLE_WORDS.has(token)) return word;
+  for (let i = PLURAL_RULES.length - 1; i >= 0; i--) {
+    if (PLURAL_RULES[i][0].test(word)) return pluralApplyRule(word, PLURAL_RULES[i]);
+  }
+  return word;
 }
 
 function pluralizeEntity(key) {
-  const words = key.match(/[A-Z][a-z0-9]*/g) || [key];
-  return [...words.slice(0, -1), pluralizeWord(words[words.length - 1])].join('');
+  const plural = pluralizeWord(key);
+  return plural.charAt(0).toUpperCase() + plural.slice(1);
 }
 
 const GENERATED_ENTITIES = (() => {
@@ -188,7 +263,31 @@ test('INT-05 derivation: pluralizer irregulars and edge cases stay loud', () => 
     Category: 'Categories',
     Box: 'Boxes',
     Buzz: 'Buzzes',
-    Waltz: 'Waltzes',
+    // Framework truth (pluralize@8.0.0 via MedusaService): no z-doubling rule.
+    Waltz: 'Waltzs',
+    Topaz: 'Topazs',
+    Person: 'People',
+    Child: 'Children',
+    Index: 'Indices',
+    Matrix: 'Matrices',
+    Datum: 'Data',
+    Virus: 'Viri',
+    Octopus: 'Octopuses',
+    Cactus: 'Cacti',
+    Syllabus: 'Syllabi',
+    Focus: 'Foci',
+    Analysis: 'Analyses',
+    Axe: 'Axes',
+    Foot: 'Feet',
+    Goose: 'Geese',
+    Thief: 'Thieves',
+    AuditThief: 'AuditThiefs',
+    Staff: 'Staff',
+    Species: 'Species',
+    Hero: 'Heroes',
+    Media: 'Media',
+    Rice: 'Rice',
+    Info: 'Info',
     Church: 'Churches',
     Day: 'Days',
     OrgContact: 'OrgContacts',
