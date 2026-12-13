@@ -125,13 +125,14 @@ jobs:
             echo "::error::DATABASE_URL not found in server .env; refusing to migrate without a verified backup target."
             exit 1
           fi
-          if ! command -v pg_dump >/dev/null 2>&1; then
+          PG_DUMP_BIN=$(command -v pg_dump || ls /usr/lib/postgresql/*/bin/pg_dump 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$PG_DUMP_BIN" ]; then
             echo "::error::pg_dump is not installed on the server; refusing to migrate without a backup."
             exit 1
           fi
           mkdir -p "$HOME/backups"
           BACKUP_FILE="$HOME/backups/pre-migrate-$(date +%Y%m%d%H%M%S).sql"
-          pg_dump "$MIGRATE_DB_URL" > "$BACKUP_FILE"
+          "$PG_DUMP_BIN" "$MIGRATE_DB_URL" > "$BACKUP_FILE"
           test -s "$BACKUP_FILE"
           chmod 600 "$BACKUP_FILE"
           echo "Pre-migration backup written: $BACKUP_FILE"
