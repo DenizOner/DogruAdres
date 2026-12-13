@@ -155,6 +155,18 @@ describe("#779 G02 target/recipient separation", () => {
       { recipient_name: "Mehmet", recipient_contact_id: "dact_mehmet1", recipient_channel: "email", expected_version: 1, idempotency_key: "send-key-b2" },
       actor("p_sender"), TX)).rejects.toThrow("QUOTE_SEND_IDEMPOTENCY_CONFLICT")
     expect(creates).toBe(0)
+    // Category B residual closure: same payload but the quote has since
+    // moved to a new version (prior send pins version 1) — also a
+    // conflict, never a silent success against the new version.
+    svc.listQuotes = async () => [{
+      id: "daqt_b2", organization_id: ORG, vehicle_id: "daveh_01", status: "sent", active_version: 2,
+      valid_until: new Date(Date.now() + 86400000),
+      target_contact_id: "dact_ahmet1", created_by_person_id: "p_creator", deleted_at: null,
+    }]
+    await expect(svc.recordSend(ORG, "daqt_b2",
+      { recipient_name: "Veli", recipient_contact_id: "dact_veli01", recipient_channel: "email", expected_version: 2, idempotency_key: "send-key-b2" },
+      actor("p_sender"), TX)).rejects.toThrow("QUOTE_SEND_IDEMPOTENCY_CONFLICT")
+    expect(creates).toBe(0)
   })
 
   test("B3: conflicting target/recipient aliases rejected; identical aliases accepted", () => {
