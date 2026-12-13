@@ -10,6 +10,9 @@ describe("HR workspace UI composition", () => {
       'id="hr-detail"', 'id="hr-leave-form"', 'id="hr-permission-groups"',
       'id="hr-group-create-form"', 'id="hr-group-member-form"', 'id="hr-personal-form"',
       "giriş hesabı oluşturulmaz",
+      'id="hr-link-form"', 'id="hr-close-form"', 'id="hr-comp-form"',
+      'id="hr-balance-form"', 'id="hr-doc-form"', 'id="hr-doc-action-form"',
+      'id="hr-dept-form"', 'id="hr-title-form"', 'id="hr-leave-type-form"', 'id="hr-archive-list-form"',
     ]) {
       expect(html).toContain(marker)
     }

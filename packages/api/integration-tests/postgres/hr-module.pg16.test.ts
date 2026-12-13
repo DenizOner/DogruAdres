@@ -247,6 +247,19 @@ async function main() {
       assert.equal(day(rows[1].f), "2027-06-01")
     })
 
+    await check("document archive/restore lifecycle with single restored audit", async () => {
+      const doc: any = await inTx(async ({ service, context }) =>
+        service.createDocument(ORG, employeeId, { title: "PG Contract", category: "contract" }, ownerAdapter, context))
+      await inTx(async ({ service, context }) => service.archiveDocument(ORG, doc.id, ownerAdapter, context))
+      const restored: any = await inTx(async ({ service, context }) =>
+        service.restoreDocument(ORG, doc.id, ownerAdapter, context))
+      assert.equal(restored.status, "active")
+      await inTx(async ({ service, context }) => service.restoreDocument(ORG, doc.id, ownerAdapter, context))
+      const audits = await db.unsafe(
+        "select count(*)::int as n from da_hr_audit_event where organization_id=$1 and action='document.restored' and target_id=$2", [ORG, doc.id])
+      assert.equal(audits[0].n, 1)
+    })
+
     await check("foreign organization cannot read or mutate the employee", async () => {
       await assert.rejects(inTx(async ({ service, context }) =>
         service.getEmployeeDetail(FOREIGN, employeeId, ownerAdapter, context)))

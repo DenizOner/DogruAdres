@@ -9,8 +9,11 @@ function makeCollection(prefix: string) {
   let seq = 0
   return {
     rows,
-    list: async (filter: any = {}) =>
-      rows.filter(r => Object.entries(filter).every(([k, v]) => v === undefined || String(r[k]) === String(v))),
+    list: async (filter: any = {}, opts: any = {}) => {
+      const all = rows.filter(r => Object.entries(filter).every(([k, v]) => v === undefined || String(r[k]) === String(v)))
+      const skip = Number(opts.skip ?? 0), take = opts.take === undefined ? all.length : Number(opts.take)
+      return all.slice(skip, skip + take)
+    },
     create: async (data: any) => {
       const row = { id: `${prefix}_${++seq}`, deleted_at: null, ...data }
       rows.push(row)
@@ -236,6 +239,41 @@ describe("HR service (doubled CRUD seam)", () => {
     await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx)
     await expect(svc.decideLeave(ORG, r1.id, "approve", null, ownerAdapter, ctx))
       .rejects.toThrow(/HR_ACCESS_DENIED/)
+  })
+
+  it("pages large lists without truncation (fetchAll)", async () => {
+    const { svc, cols, ctx } = makeService()
+    for (let i = 0; i < 1200; i++) cols.departments.rows.push({ id: `dahed_${i}`, organization_id: ORG, name: `D${i}`, status: "active", deleted_at: null })
+    const all = await (svc as any).fetchAll_(svc.listHrDepartments.bind(svc), { organization_id: ORG }, ctx)
+    expect(all.length).toBe(1200)
+  })
+
+  it("treats notes-only replay differences as mutation conflicts", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1", notes: "first", client_mutation_id: "m-9" }, ownerAdapter, ctx, resolver)
+    await expect(svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1", notes: "changed", client_mutation_id: "m-9" }, ownerAdapter, ctx, resolver))
+      .rejects.toThrow(/CLIENT_MUTATION_CONFLICT/)
+  })
+
+  it("allows backdated history corrections after exit (recorded semantics)", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    const p: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
+    await svc.closePeriod(ORG, p.id, { end_date: "2026-06-30" }, ownerAdapter, ctx)
+    const comp: any = await svc.createCompensation(ORG, emp.id,
+      { kind: "gross", amount_minor: 5000000, currency: "TRY", effective_from: "2026-03-01", effective_to: "2026-06-30" }, ownerAdapter, ctx)
+    expect(comp.id).toBeTruthy()
+  })
+
+  it("archives and restores documents idempotently", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    const doc: any = await svc.createDocument(ORG, emp.id, { title: "Contract" }, ownerAdapter, ctx)
+    await svc.archiveDocument(ORG, doc.id, ownerAdapter, ctx)
+    const restored: any = await svc.restoreDocument(ORG, doc.id, ownerAdapter, ctx)
+    expect(restored.status).toBe("active")
+    await svc.restoreDocument(ORG, doc.id, ownerAdapter, ctx)
+    expect(cols.audits.rows.filter((a: any) => a.action === "document.restored").length).toBe(1)
   })
 
   it("versions documents append-only", async () => {

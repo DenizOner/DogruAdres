@@ -161,6 +161,18 @@ export default class HrModuleService extends HrBaseService {
     return rows.length === 1 && !rows[0].deleted_at ? rows[0] : null
   }
 
+  /** Pages a generated list until exhausted (no silent 500-row truncation
+   * in overlap/balance computations). Bounded at 10000 rows fail-closed. */
+  private async fetchAll_(list: (f: any, o: any, c: any) => Promise<any[]>, filter: any, ctx: SharedCtx): Promise<any[]> {
+    const out: any[] = []
+    for (let skip = 0; skip < 10000; skip += 500) {
+      const batch = await list(filter, { take: 500, skip }, ctx)
+      out.push(...batch)
+      if (batch.length < 500) return out
+    }
+    throw new Error("HR_LIST_TOO_LARGE")
+  }
+
   // ---------- Employees ----------
 
   @InjectTransactionManager()
@@ -183,7 +195,8 @@ export default class HrModuleService extends HrBaseService {
       if (prior) {
         // Idempotent replay only for the SAME payload; a reused mutation id
         // with different content is a conflict, never a silent alias.
-        if (prior.org_contact_id !== orgContactId || prior.employee_number !== employeeNumber) {
+        if (prior.org_contact_id !== orgContactId || prior.employee_number !== employeeNumber ||
+          (prior.notes ?? null) !== notes) {
           throw new HrInputError("HR_CLIENT_MUTATION_CONFLICT")
         }
         return prior
@@ -253,8 +266,8 @@ export default class HrModuleService extends HrBaseService {
   ) {
     await this.authorize_("employees.read", organizationId, adapter, sharedContext)
     const limit = Math.min(Math.max(opts.limit ?? 50, 1), 100)
-    const rows: any[] = await this.listHrEmployees(
-      { organization_id: organizationId }, { take: 500, skip: 0 }, sharedContext)
+    const rows: any[] = await this.fetchAll_(this.listHrEmployees.bind(this),
+      { organization_id: organizationId }, sharedContext)
     let filtered = rows.filter(r => !r.deleted_at)
     if (opts.search) {
       const q = opts.search.toLowerCase()
@@ -280,7 +293,7 @@ export default class HrModuleService extends HrBaseService {
   }
 
   private async periodsWithNames_(organizationId: string, employeeId: string, ctx: SharedCtx) {
-    const periods: any[] = await this.listHrEmploymentPeriods({ organization_id: organizationId, employee_id: employeeId }, { take: 200 }, ctx)
+    const periods: any[] = await this.fetchAll_(this.listHrEmploymentPeriods.bind(this), { organization_id: organizationId, employee_id: employeeId }, ctx)
     const live = periods.filter(p => !p.deleted_at)
     const names = new Map<string, string>()
     const deptIds = [...new Set(live.map(p => p.department_id).filter(Boolean))]
@@ -322,7 +335,7 @@ export default class HrModuleService extends HrBaseService {
     // sensitive read omits the section instead of failing the whole detail.
     try {
       await this.authorize_("compensation.read", organizationId, adapter, sharedContext)
-      const comp: any[] = await this.listHrCompensations({ organization_id: organizationId, employee_id: employeeId }, { take: 200 }, sharedContext)
+      const comp: any[] = await this.fetchAll_(this.listHrCompensations.bind(this), { organization_id: organizationId, employee_id: employeeId }, sharedContext)
       detail.compensation = comp.filter(c => !c.deleted_at).map(c => ({
         id: c.id, kind: c.kind, amount_minor: c.amount_minor, currency: c.currency,
         effective_from: c.effective_from, effective_to: c.effective_to ?? null,
@@ -330,7 +343,7 @@ export default class HrModuleService extends HrBaseService {
     } catch { detail.compensation = null }
     try {
       await this.authorize_("documents.read", organizationId, adapter, sharedContext)
-      const docs: any[] = await this.listHrDocuments({ organization_id: organizationId, employee_id: employeeId }, { take: 200 }, sharedContext)
+      const docs: any[] = await this.fetchAll_(this.listHrDocuments.bind(this), { organization_id: organizationId, employee_id: employeeId }, sharedContext)
       detail.documents = docs.filter(d => !d.deleted_at).map(d => ({
         id: d.id, category: d.category, title: d.title, status: d.status,
         current_version_number: d.current_version_number, employment_period_id: d.employment_period_id ?? null,
@@ -364,7 +377,7 @@ export default class HrModuleService extends HrBaseService {
       const t = await this.findOne_(this.listHrTitles.bind(this), { id: titleId, organization_id: organizationId }, sharedContext)
       if (!t || t.status !== "active") throw new HrInputError("HR_TITLE_NOT_FOUND")
     }
-    const existing: any[] = await this.listHrEmploymentPeriods({ organization_id: organizationId, employee_id: employeeId }, { take: 200 }, sharedContext)
+    const existing: any[] = await this.fetchAll_(this.listHrEmploymentPeriods.bind(this), { organization_id: organizationId, employee_id: employeeId }, sharedContext)
     for (const p of existing.filter(x => !x.deleted_at)) {
       if (rangesOverlap(start, end, toDateValue(new Date(p.start_date)), p.end_date ? toDateValue(new Date(p.end_date)) : null)) {
         throw new HrInputError("HR_PERIOD_OVERLAP")
@@ -405,7 +418,7 @@ export default class HrModuleService extends HrBaseService {
     const updated = await this.updateHrEmploymentPeriods(
       { id: period.id, end_date: end, end_reason: reason, updated_by_person_id: actor.personId }, sharedContext)
     const employee = await this.lockEmployee_(organizationId, period.employee_id, sharedContext)
-    const remaining: any[] = await this.listHrEmploymentPeriods({ organization_id: organizationId, employee_id: employee.id }, { take: 200 }, sharedContext)
+    const remaining: any[] = await this.fetchAll_(this.listHrEmploymentPeriods.bind(this), { organization_id: organizationId, employee_id: employee.id }, sharedContext)
     const hasOpen = remaining.some(p => !p.deleted_at && p.end_date == null)
     if (!hasOpen && employee.status !== "left") {
       await this.updateHrEmployees({ id: employee.id, status: "left", updated_by_person_id: actor.personId }, sharedContext)
@@ -472,8 +485,8 @@ export default class HrModuleService extends HrBaseService {
   @InjectTransactionManager()
   async listDepartmentsAndTitles(organizationId: string, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
     await this.authorize_("employees.read", organizationId, adapter, ctx)
-    const departments: any[] = await this.listHrDepartments({ organization_id: organizationId }, { take: 500 }, ctx)
-    const titles: any[] = await this.listHrTitles({ organization_id: organizationId }, { take: 500 }, ctx)
+    const departments: any[] = await this.fetchAll_(this.listHrDepartments.bind(this), { organization_id: organizationId }, ctx)
+    const titles: any[] = await this.fetchAll_(this.listHrTitles.bind(this), { organization_id: organizationId }, ctx)
     return {
       departments: departments.filter(d => !d.deleted_at).map(d => ({ id: d.id, name: d.name, status: d.status })),
       titles: titles.filter(t => !t.deleted_at).map(t => ({ id: t.id, name: t.name, status: t.status })),
@@ -482,6 +495,11 @@ export default class HrModuleService extends HrBaseService {
 
   // ---------- Compensation (sensitive; history only, never payroll) ----------
 
+  // Semantics decision (recorded, tested): compensation/leave corrections
+  // for an employee whose latest period is closed ("left") are intentionally
+  // allowed — HR history corrections after exit are a legitimate retention
+  // operation; no active-period gate is imposed. Forward-looking abuse is
+  // bounded by overlap/exclusion rules and audit, not by status.
   @InjectTransactionManager()
   async createCompensation(
     organizationId: string, employeeId: string, input: unknown,
@@ -491,7 +509,7 @@ export default class HrModuleService extends HrBaseService {
     const actor = await this.authorize_("compensation.manage", organizationId, adapter, sharedContext)
     await this.lockEmployee_(organizationId, employeeId, sharedContext)
     const v = validateCompensationInput(input)
-    const existing: any[] = await this.listHrCompensations({ organization_id: organizationId, employee_id: employeeId }, { take: 500 }, sharedContext)
+    const existing: any[] = await this.fetchAll_(this.listHrCompensations.bind(this), { organization_id: organizationId, employee_id: employeeId }, sharedContext)
     const live = existing.filter(c => !c.deleted_at && c.kind === v.kind)
     // Supersede open prior records of the same kind that start before the
     // new record: close them the day before the new effective_from (history
@@ -542,7 +560,7 @@ export default class HrModuleService extends HrBaseService {
   @InjectTransactionManager()
   async listLeaveTypes(organizationId: string, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
     await this.authorize_("leave.read", organizationId, adapter, ctx)
-    const rows: any[] = await this.listHrLeaveTypes({ organization_id: organizationId }, { take: 200 }, ctx)
+    const rows: any[] = await this.fetchAll_(this.listHrLeaveTypes.bind(this), { organization_id: organizationId }, ctx)
     return rows.filter(r => !r.deleted_at).map(r => ({ id: r.id, name: r.name, unit: r.unit, paid: r.paid, active: r.active }))
   }
 
@@ -570,8 +588,8 @@ export default class HrModuleService extends HrBaseService {
     const halfDay = input.half_day === undefined || input.half_day === null ? null
       : reqEnum(input.half_day, ["first", "second"] as const, "HR_INVALID_HALF_DAY")
     const quantity = leaveQuantity({ startsAt, endsAt, unit, halfDay, minutes: typeof input.minutes === "number" ? input.minutes : undefined })
-    const existingRequests: any[] = await this.listHrLeaveRequests(
-      { organization_id: organizationId, employee_id: employeeId }, { take: 500 }, sharedContext)
+    const existingRequests: any[] = await this.fetchAll_(this.listHrLeaveRequests.bind(this),
+      { organization_id: organizationId, employee_id: employeeId }, sharedContext)
     for (const r of existingRequests.filter(x => !x.deleted_at && (x.status === "pending" || x.status === "approved"))) {
       const rStart = new Date(r.starts_at), rEnd = new Date(r.ends_at)
       if (startsAt <= rEnd && rStart <= endsAt) throw new HrInputError("HR_LEAVE_OVERLAP")
@@ -588,8 +606,8 @@ export default class HrModuleService extends HrBaseService {
   }
 
   private async balanceMinutes_(organizationId: string, employeeId: string, leaveTypeId: string, ctx: SharedCtx): Promise<number> {
-    const rows: any[] = await this.listHrLeaveBalanceEntries(
-      { organization_id: organizationId, employee_id: employeeId, leave_type_id: leaveTypeId }, { take: 1000 }, ctx)
+    const rows: any[] = await this.fetchAll_(this.listHrLeaveBalanceEntries.bind(this),
+      { organization_id: organizationId, employee_id: employeeId, leave_type_id: leaveTypeId }, ctx)
     return computeLeaveBalanceMinutes(rows.filter(r => !r.deleted_at))
   }
 
@@ -707,8 +725,8 @@ export default class HrModuleService extends HrBaseService {
   ) {
     await this.authorize_("leave.read", organizationId, adapter, sharedContext)
     await this.lockEmployee_(organizationId, employeeId, sharedContext)
-    const types: any[] = await this.listHrLeaveTypes({ organization_id: organizationId }, { take: 200 }, sharedContext)
-    const requests: any[] = await this.listHrLeaveRequests({ organization_id: organizationId, employee_id: employeeId }, { take: 500 }, sharedContext)
+    const types: any[] = await this.fetchAll_(this.listHrLeaveTypes.bind(this), { organization_id: organizationId }, sharedContext)
+    const requests: any[] = await this.fetchAll_(this.listHrLeaveRequests.bind(this), { organization_id: organizationId, employee_id: employeeId }, sharedContext)
     const balances: any[] = []
     for (const t of types.filter(x => !x.deleted_at)) {
       balances.push({ leave_type_id: t.id, leave_type_name: t.name, balance_minutes: await this.balanceMinutes_(organizationId, employeeId, t.id, sharedContext) })
@@ -819,6 +837,34 @@ export default class HrModuleService extends HrBaseService {
     return updated
   }
 
+  /**
+   * Retention lifecycle (#589 pending platform engine; durations are a
+   * recorded configuration requirement, never invented here): archived HR
+   * documents can be restored to active. Authorization is decided FRESH on
+   * every call — restore never resurrects a revoked grant, and version
+   * history is append-only across archive/restore cycles.
+   */
+  @InjectTransactionManager()
+  async restoreDocument(
+    organizationId: string, documentId: string,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    const actor = await this.authorize_("documents.manage", organizationId, adapter, sharedContext)
+    const manager = this.manager_(sharedContext)
+    await manager.execute(
+      "SELECT id FROM da_hr_document WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [documentId, organizationId])
+    const doc = await this.findOne_(this.listHrDocuments.bind(this), { id: documentId, organization_id: organizationId }, sharedContext)
+    if (!doc) throw new HrInputError("HR_DOCUMENT_NOT_FOUND")
+    if (doc.status === "active") return doc // idempotent: no duplicate audit
+    const updated = await this.updateHrDocuments(
+      { id: doc.id, status: "active", updated_by_person_id: actor.personId }, sharedContext)
+    await this.audit_(actor, "document.restored", "hr_document", doc.id,
+      { fields: ["status"], employee_id: doc.employee_id }, sharedContext)
+    return updated
+  }
+
   // ---------- Self-service (verified linked person only) ----------
 
   @InjectTransactionManager()
@@ -840,8 +886,8 @@ export default class HrModuleService extends HrBaseService {
       { organization_id: organizationId, linked_person_id: personId }, sharedContext)
     if (!employee) throw new HrInputError("HR_EMPLOYEE_NOT_FOUND")
     const periods = await this.periodsWithNames_(organizationId, employee.id, sharedContext)
-    const types: any[] = await this.listHrLeaveTypes({ organization_id: organizationId }, { take: 200 }, sharedContext)
-    const requests: any[] = await this.listHrLeaveRequests({ organization_id: organizationId, employee_id: employee.id }, { take: 500 }, sharedContext)
+    const types: any[] = await this.fetchAll_(this.listHrLeaveTypes.bind(this), { organization_id: organizationId }, sharedContext)
+    const requests: any[] = await this.fetchAll_(this.listHrLeaveRequests.bind(this), { organization_id: organizationId, employee_id: employee.id }, sharedContext)
     const balances: any[] = []
     for (const t of types.filter(x => !x.deleted_at)) {
       balances.push({ leave_type_id: t.id, leave_type_name: t.name, balance_minutes: await this.balanceMinutes_(organizationId, employee.id, t.id, sharedContext) })

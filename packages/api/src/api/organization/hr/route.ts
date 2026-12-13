@@ -107,12 +107,15 @@ const addDocumentVersion = z.object({
 const archiveDocument = z.object({
   action: z.literal("archive_document"), organization_id: org, document_id: id128,
 }).strict()
+const restoreDocument = z.object({
+  action: z.literal("restore_document"), organization_id: org, document_id: id128,
+}).strict()
 
 const input = z.union([
   createEmployee, linkPerson, openPeriod, closePeriod, createDepartment,
   archiveDepartment, createTitle, archiveTitle, createCompensation,
   createLeaveType, createLeaveRequest, createLeaveRequestSelf, decideLeave,
-  cancelLeave, adjustBalance, createDocument, addDocumentVersion, archiveDocument,
+  cancelLeave, adjustBalance, createDocument, addDocumentVersion, archiveDocument, restoreDocument,
 ])
 
 function statusForError(error: unknown): { status: number; message: string } {
@@ -120,7 +123,14 @@ function statusForError(error: unknown): { status: number; message: string } {
   if (typeof (error as any)?.message === "string" && String((error as any).message).startsWith("HR_ACCESS_DENIED")) {
     return { status: 403, message: "Access denied" }
   }
-  if (error instanceof HrInputError) return { status: 400, message: "Invalid input" }
+  if (error instanceof HrInputError) {
+    // Concurrent unique-key races (service pre-check passed, DB refused) are
+    // conflicts, not server faults.
+    if (/CONFLICT|DUPLICATE|OVERLAP/i.test(error.code)) return { status: 409, message: "Conflict" }
+    return { status: 400, message: "Invalid input" }
+  }
+  const message = typeof (error as any)?.message === "string" ? String((error as any).message) : ""
+  if (/duplicate key|23505|unique constraint/i.test(message)) return { status: 409, message: "Conflict" }
   return { status: 503, message: "Unavailable" }
 }
 
@@ -330,6 +340,10 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       }
       case "archive_document": {
         const document = await hr.archiveDocument(orgId, data.document_id, adapter)
+        return res.json({ document: pick(document, ["id", "employee_id", "status"]) })
+      }
+      case "restore_document": {
+        const document = await hr.restoreDocument(orgId, data.document_id, adapter)
         return res.json({ document: pick(document, ["id", "employee_id", "status"]) })
       }
       default:
