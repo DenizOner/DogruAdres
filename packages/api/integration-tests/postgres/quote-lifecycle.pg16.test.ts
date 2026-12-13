@@ -343,6 +343,19 @@ function bindQuoteServiceToTx(tx: Query) {
       params.push(filter.idempotency_key)
       where.push(`idempotency_key = $${params.length}`)
     }
+    // Category B1 keyset predicate emulation: (sent_at, id) > cursor tuple.
+    if (Array.isArray(filter.$or) && filter.$or.length === 2) {
+      const gt = filter.$or[0].sent_at?.$gt
+      const eq = filter.$or[1].sent_at
+      const idGt = filter.$or[1].id?.$gt
+      if (gt && eq && idGt) {
+        params.push(gt instanceof Date ? gt.toISOString() : gt)
+        params.push(eq instanceof Date ? eq.toISOString() : eq)
+        params.push(idGt)
+        const a = params.length - 2, b = params.length - 1, c = params.length
+        where.push(`(sent_at > $${a} OR (sent_at = $${b} AND id > $${c}))`)
+      }
+    }
     params.push(limit, offset)
     return tx.unsafe(
       `SELECT * FROM "da_quote_send" WHERE ${where.join(" AND ")} ORDER BY sent_at ASC, id ASC LIMIT $${params.length - 1} OFFSET $${params.length}`,
@@ -568,6 +581,16 @@ async function run() {
     assert.equal(sendRowsPre[1].recipient_contact_id, "dact_veli_99")
     const [qRowAfterSends] = await tx.unsafe(`SELECT target_contact_id FROM "da_quote" WHERE id = $1`, [quoteId])
     assert.equal(qRowAfterSends.target_contact_id, "dact_keep_99")
+    // Category B1: keyset send-history paging over the real harness SQL
+    // ($or tuple predicate) — page 1 + page 2 disjoint and complete.
+    const histPage1 = await svc.listQuoteSendHistory(orgId, quoteId, { limit: 1 })
+    assert.equal(histPage1.sends.length, 1)
+    assert.equal(histPage1.has_more, true)
+    const histPage2 = await svc.listQuoteSendHistory(orgId, quoteId, { cursor: histPage1.next_cursor, limit: 1 })
+    assert.equal(histPage2.sends.length, 1)
+    assert.equal(histPage2.has_more, false)
+    assert.notEqual(histPage1.sends[0].id, histPage2.sends[0].id)
+    assert.equal(histPage2.sends[0].recipient_contact_id, "dact_veli_99")
 
     await assert.rejects(
       () => svc.updateQuoteVersion(orgId, quoteId, { title: "Stale", expected_version: 99 }, allowOwner, ctx as any),

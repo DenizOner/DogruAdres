@@ -347,10 +347,10 @@ export default class QuoteModuleService extends QuoteBaseService {
 
   /**
    * #779 G04: append-only send history with cursor pagination over
-   * (sent_at ASC, id ASC). Batches of 200 are scanned in order and the
-   * page beyond the cursor is collected, so histories larger than one
-   * page are fully reachable without offset drift under concurrent
-   * inserts (new rows land after the cursor in ASC order).
+   * (sent_at ASC, id ASC) via a DB-level keyset predicate
+   * (sent_at,id) > cursor tuple, one bounded query per page, so large
+   * histories are fully reachable without offset drift under
+   * concurrent inserts (new rows land after the cursor in ASC order).
    */
   async listQuoteSendHistory(
     organizationId: string,
@@ -359,29 +359,25 @@ export default class QuoteModuleService extends QuoteBaseService {
   ) {
     const limit = clampPageLimit_(options?.limit)
     const cursor = decodeQuoteCursor(options?.cursor)
-    const sends: any[] = []
-    let skip = 0
-    let hasMore = false
-    while (true) {
-      const rows = await this.listQuoteSends(
-        { organization_id: organizationId, quote_id: quoteId },
-        { order: { sent_at: "ASC", id: "ASC" }, take: 200, skip }
-      )
-      const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
-      if (!Array.isArray(batch) || batch.length === 0) break
-      for (const r of batch) {
-        if (r.deleted_at) continue
-        if (cursor) {
-          const t = cursorTimeOf(r.sent_at)
-          if (t < cursor.t || (t === cursor.t && String(r.id) <= cursor.id)) continue
-        }
-        if (sends.length >= limit) { hasMore = true; break }
-        sends.push(r)
-      }
-      if (hasMore) break
-      if (batch.length < 200) break
-      skip += batch.length
+    // Category B1 closure: DB-level keyset predicate over the
+    // (sent_at, id) tuple — one bounded query per page (limit+1 to
+    // detect has_more), stable under concurrent appends because new
+    // ASC rows always land after the cursor.
+    const filters: Record<string, unknown> = { organization_id: organizationId, quote_id: quoteId }
+    if (cursor) {
+      filters.$or = [
+        { sent_at: { $gt: new Date(cursor.t) } },
+        { sent_at: new Date(cursor.t), id: { $gt: cursor.id } },
+      ]
     }
+    const rows = await this.listQuoteSends(
+      filters,
+      { order: { sent_at: "ASC", id: "ASC" }, take: limit + 1 }
+    )
+    const fetched: any[] = (Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || [])
+      .filter((r: any) => r && !r.deleted_at)
+    const sends = fetched.slice(0, limit)
+    const hasMore = fetched.length > limit
     const last = sends[sends.length - 1]
     return {
       sends,
@@ -485,11 +481,21 @@ export default class QuoteModuleService extends QuoteBaseService {
       const byId = new Map<string, any>()
       for (const q of quoteList || []) if (q && !q.deleted_at) byId.set(String(q.id), q)
       // This contact's sends for the page quotes (relation evidence).
-      const sendRows = await this.listQuoteSends(
-        { organization_id: organizationId, quote_id: pageIds, recipient_contact_id: contactId },
-        { order: { sent_at: "ASC", id: "ASC" }, take: 1000 }
-      )
-      const sendList: any[] = Array.isArray((sendRows as any)?.[0]) ? (sendRows as any)[0] : (sendRows as any) || []
+      // Category B1 closure: batched completeness scan — no silent
+      // per-page cap (previously take:1000 truncated a quote's sends).
+      const sendList: any[] = []
+      let sendSkip = 0
+      while (true) {
+        const sendRows = await this.listQuoteSends(
+          { organization_id: organizationId, quote_id: pageIds, recipient_contact_id: contactId },
+          { order: { sent_at: "ASC", id: "ASC" }, take: 500, skip: sendSkip }
+        )
+        const batch: any[] = Array.isArray((sendRows as any)?.[0]) ? (sendRows as any)[0] : (sendRows as any) || []
+        if (!Array.isArray(batch) || batch.length === 0) break
+        sendList.push(...batch)
+        if (batch.length < 500) break
+        sendSkip += batch.length
+      }
       const sendsByQuote = new Map<string, any[]>()
       for (const s of sendList || []) {
         if (!s || s.deleted_at) continue
@@ -1232,7 +1238,17 @@ export default class QuoteModuleService extends QuoteBaseService {
         sharedContext
       )
       const prior = (priorSends || []).find((s: any) => !s.deleted_at)
-      if (prior) return existing
+      if (prior) {
+        // Category B2 closure: same key with a DIFFERENT payload is a
+        // client key-reuse bug, surfaced as conflict instead of silently
+        // returning the prior send's quote state.
+        const samePayload =
+          (prior.recipient_contact_id ?? null) === (sendRecipientContactId ?? null) &&
+          (prior.recipient_channel ?? null) === (parsed.recipient_channel ?? null) &&
+          (prior.recipient_name ?? null) === (parsed.recipient_name ?? null)
+        if (!samePayload) throw new Error("QUOTE_SEND_IDEMPOTENCY_CONFLICT")
+        return existing
+      }
     }
     const sentAt = new Date()
     await this.createQuoteSends(
