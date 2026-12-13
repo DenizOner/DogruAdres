@@ -3,7 +3,7 @@ import { MedusaError } from "@medusajs/framework/utils"
 import { canManageMembership, isOwnerDemotionAllowed } from "../authorization/security"
 import { IdentitySessions, securitySql, isCurrentProtectedOwner, IdentityAccessDenied, type SecuritySql } from "../sessions/identity-session"
 import { organizationActionAllowed } from "../authorization/role-action-policy"
-import { insertNotificationReceipt } from "../notifications/notification-preferences"
+import { insertNotificationReceipt, queueDigestIfEligible } from "../notifications/notification-preferences"
 import { verifiedStoreDraftGrant } from "../commerce/stores/applications/store-application-draft"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "../foundation-types"
 import { OrganizationInvitationOperations } from "../invitations/organization-invitation-operations"
@@ -510,9 +510,18 @@ export class OrganizationMembershipOperations {
         if(epochBumped.length!==1)throw new IdentityAccessDenied()
       }
     }
-    // #778 Slice 3: notify the affected member (not the actor) in the same tx.
+    // #778 Slice 3 + KM-18 (#780): notify the affected member (not the
+    // actor) in the same tx — receipt AND digest queue, same pattern as
+    // buyer/product grant changes. Mandatory security-affecting changes
+    // are never digest-suppressed for critical categories (preferences
+    // layer enforces), so the member always learns of the change.
     if(target.person_id!==input.actor_person_id){
       await insertNotificationReceipt(membershipDb, target.person_id, membershipAudit.id)
+      await queueDigestIfEligible(membershipDb, {
+        person_id: target.person_id, organization_id: input.organization_id,
+        category: "organization_membership", event_action: membershipAudit.action,
+        audit_event_id: membershipAudit.id, summary_key: "membership_changed",
+      })
     }
     if(entersRevoked){
       // #778 Slice 4: KM group memberships and personal permissions also
