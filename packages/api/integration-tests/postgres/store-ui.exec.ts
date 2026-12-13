@@ -10708,6 +10708,14 @@ export default async function({container}:any){
         await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 3 (')&&p.textContent.includes('Reddedildi'))")
         await reviewChrome.click('#organization-review-tab-active')
         await reviewChrome.wait("Array.from(document.querySelectorAll('#organization-review-list p')).some(p=>p.textContent.startsWith('B22 Pagination Fixture 4 ('))")
+        // Receipt-existence proof separated from visibility below: each
+        // decision transaction must have inserted the applicant receipt.
+        for(const receiptAction of ['organization.application_correction_requested','organization.application_rejected','organization.application_approved']){
+          const receiptCount=Number((await q("select count(*)::int n from da_notification_receipt n join da_audit_event a on a.id=n.audit_event_id where n.person_id=$1 and a.action=$2",[signupPerson,receiptAction]))[0].n)
+          assert.ok(receiptCount>=1,'At least one '+receiptAction+' receipt must exist for the applicant, got '+receiptCount)
+        }
+        assert.ok(Number((await q("select count(*)::int n from da_notification_receipt n join da_audit_event a on a.id=n.audit_event_id where n.person_id=$1 and a.action='organization.application_in_review'",[foreignPersonId]))[0].n)>=1,
+          'At least one in_review receipt must exist for the foreign applicant')
         const gap01FetchNotifs=async()=>{
           return signupChrome.callFunction(
             `async function(){
@@ -10733,7 +10741,7 @@ export default async function({container}:any){
           // Earlier B22 sections may legitimately leave store_operations
           // platform notices off; reset preferences to defaults (all
           // platform channels on) through the real endpoint, then re-read.
-          await signupChrome.callFunction(
+          const gap01ResetStatus=await signupChrome.callFunction(
             `async function(){
               const s=await (await fetch('/personal/session')).json();
               const g=await (await fetch('/personal/notification-preferences')).json();
@@ -10742,6 +10750,10 @@ export default async function({container}:any){
                 body:JSON.stringify({action:'reset_defaults',expected_version:g.version??0})});
               return r.status;
             }`)
+          assert.ok(gap01ResetStatus===200,"Preference reset to defaults must succeed, got "+gap01ResetStatus)
+          const gap01PrefsAfter=await signupChrome.callFunction(
+            `async function(){const g=await (await fetch('/personal/notification-preferences')).json();return g.preferences?.store_operations?.platform}`)
+          assert.equal(gap01PrefsAfter,true,"store_operations platform preference must be enabled after reset")
           gap01Notifs=await gap01FetchNotifs()
         }
         for(const expectedAction of gap01ExpectedActions){
