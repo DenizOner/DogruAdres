@@ -1,4 +1,4 @@
-import { envelopeFingerprint, projectFoundationAuditEvent, validateAuditIndexEnvelope } from "../envelope"
+import { envelopeFingerprint, projectFoundationAuditEvent, projectHrAuditEvent, validateAuditIndexEnvelope } from "../envelope"
 
 export const source = () => ({
   id: "daaud_example", module: "dogruadres-access", organization_id: "daorg_example",
@@ -291,6 +291,19 @@ describe("Audit Index version 1 validation and redaction", () => {
   })
   it.each(["root", "platform-staff", "platform_staff ", "superuser"])("still rejects unsupported role %s", role => {
     expect(() => projectFoundationAuditEvent({ ...source(), role_context: role })).toThrow("INVALID_AUDIT_INDEX_ENVELOPE")
+  })
+
+  it("projects HR audit events without copying compensation or document payloads", () => {
+    const hrSource = { ...source(), module: "dogruadres-hr", action: "compensation.created", resource: "hr_compensation", target_id: "dahcp_example" }
+    const e = projectHrAuditEvent({ ...hrSource, changed_fields: { amount_minor: 8500000, secret: "do-not-project" } })
+    expect(e.source_module).toBe("dogruadres-hr")
+    expect(e.action).toBe("compensation.created")
+    expect(validateAuditIndexEnvelope(e)).toEqual(e)
+    expect(JSON.stringify(e)).not.toContain("8500000")
+    expect(JSON.stringify(e)).not.toContain("do-not-project")
+    expect(() => projectHrAuditEvent({ ...hrSource, module: "dogruadres-rehber" })).toThrow("INVALID_HR_AUDIT_SOURCE")
+    expect(() => projectHrAuditEvent({ ...hrSource, resource: "org_contact" })).toThrow()
+    expect(() => projectHrAuditEvent({ ...hrSource, action: "payroll.exported" })).toThrow()
   })
 
 })

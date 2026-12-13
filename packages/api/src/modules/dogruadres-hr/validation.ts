@@ -109,7 +109,7 @@ export function leaveQuantity(input: {
 
 export function validateCompensationInput(v: unknown) {
   if (!isRecord(v)) invalid("HR_INVALID_COMPENSATION")
-  const amount = reqInt(v.amount_minor, "HR_INVALID_AMOUNT_MINOR", { min: 1, max: 999999999999 })
+  const amount = reqInt(v.amount_minor, "HR_INVALID_AMOUNT_MINOR", { min: 1, max: 2147483647 })
   const currency = reqText(v.currency, "HR_INVALID_CURRENCY", 3).toUpperCase()
   if (!/^[A-Z]{3}$/.test(currency)) invalid("HR_INVALID_CURRENCY")
   const kind = reqEnum(v.kind, ["gross", "net"] as const, "HR_INVALID_COMPENSATION_KIND")

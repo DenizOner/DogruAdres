@@ -1,7 +1,7 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 import { AuditIndexEntry } from "./models"
-import { matchesAuditIndexProjection, projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, projectQuoteAuditEvent, projectCatalogMergeAuditEvent, type AuditIndexEnvelopeV1 } from "./envelope"
+import { matchesAuditIndexProjection, projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, projectQuoteAuditEvent, projectCatalogMergeAuditEvent, projectHrAuditEvent, type AuditIndexEnvelopeV1 } from "./envelope"
 
 type LockManager = { execute(query: string, parameters: string[]): Promise<unknown> }
 
@@ -50,6 +50,11 @@ export default class AuditIndexModuleService extends MedusaService({ AuditIndexE
     return this.inspectEnvelope_(projectCatalogMergeAuditEvent(sourceEvent), sharedContext)
   }
 
+  @InjectTransactionManager()
+  async inspectHrAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) {
+    return this.inspectEnvelope_(projectHrAuditEvent(sourceEvent), sharedContext)
+  }
+
   private async inspectEnvelope_(envelope: AuditIndexEnvelopeV1, sharedContext: Context) {
     const transaction = sharedContext.transactionManager as LockManager | undefined
     if (!transaction) throw new Error("AUDIT_INDEX_TRANSACTION_REQUIRED")
@@ -90,6 +95,11 @@ export default class AuditIndexModuleService extends MedusaService({ AuditIndexE
   @InjectTransactionManager()
   async indexCatalogMergeAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) {
     return this.indexEnvelope_(projectCatalogMergeAuditEvent(sourceEvent), sharedContext)
+  }
+
+  @InjectTransactionManager()
+  async indexHrAuditEvent(sourceEvent: unknown, @MedusaContext() sharedContext: Context = {}) {
+    return this.indexEnvelope_(projectHrAuditEvent(sourceEvent), sharedContext)
   }
 
   private async indexEnvelope_(envelope: AuditIndexEnvelopeV1, sharedContext: Context) {

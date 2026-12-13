@@ -47,6 +47,7 @@ export const HrEmployee = model
     {
       name: "IDX_da_hr_employee_org_linked_person_live",
       on: ["organization_id", "linked_person_id"],
+      unique: true,
       where: "deleted_at IS NULL AND linked_person_id IS NOT NULL",
     },
   ])

@@ -38,7 +38,7 @@ export function isHrPermission(value: unknown): value is HrPermission {
 
 type MembershipRow = { id: string; role: string; protected_owner: boolean; status: string }
 
-async function effectiveHrAllowed(db: SecuritySql, membershipId: string, action: HrPermission): Promise<boolean> {
+export async function effectiveHrAllowed(db: SecuritySql, membershipId: string, action: HrPermission): Promise<boolean> {
   const personal = (await db.execute(
     `select mode from da_organization_personal_permission
       where membership_id = ? and action = ? and deleted_at is null`,
@@ -65,16 +65,21 @@ async function effectiveHrAllowed(db: SecuritySql, membershipId: string, action:
   return effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
 }
 
-/** Single fresh decision for an HR route action. Returns the verified actor
- * context or null (fail closed); identity problems throw IdentityAccessDenied. */
-export async function authorizedHrOrganizationDecision(
+export type VerifiedHrMembership = {
+  person_id: string; organization_id: string; actor_type: string; actor_id: string;
+  role: string; membership_id: string; protected_owner: boolean
+}
+
+/** Permission-FREE active-membership proof for self-service: the caller must
+ * be an active member of exactly this Organization (revoked membership,
+ * foreign-org session and suspended org all fail closed). HR permissions
+ * themselves are NOT implied — sensitive sections still need hr.* grants. */
+export async function verifiedActiveHrMembership(
   db: SecuritySql,
   token: string,
   organizationId: string,
-  action: OrganizationAction,
-): Promise<{ person_id: string; organization_id: string; actor_type: string; actor_id: string; role: string; membership_id: string } | null> {
+): Promise<VerifiedHrMembership | null> {
   if (!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId)) throw new IdentityAccessDenied()
-  if (!isHrPermission(action)) throw new IdentityAccessDenied()
   const membership = await new IdentitySessions(db).organizations(token, organizationId, false)
   if (!membership || membership.organizations.length !== 1 ||
       membership.organizations[0].id !== organizationId) return null
@@ -85,21 +90,37 @@ export async function authorizedHrOrganizationDecision(
   )) as MembershipRow[]
   if (rows.length !== 1 || rows[0].status !== "active") return null
   const m = rows[0]
-  const role = m.role
-  const isOwner = role === "owner" && m.protected_owner === true &&
-    (await isCurrentProtectedOwner(db, membership.person_id, organizationId))
-  const allowed = isOwner
-    ? organizationActionAllowed("owner", action, true, false)
-    : role === "owner"
-      ? false
-      : await effectiveHrAllowed(db, m.id, action)
-  if (!allowed) return null
   return {
     person_id: membership.person_id,
     organization_id: organizationId,
     actor_type: membership.actor_type ?? "",
     actor_id: membership.actor_id ?? "",
-    role,
+    role: m.role,
     membership_id: m.id,
+    protected_owner: m.protected_owner === true,
   }
+}
+
+/** Single fresh decision for an HR route action. Returns the verified actor
+ * context or null (fail closed); identity problems throw IdentityAccessDenied. */
+export async function authorizedHrOrganizationDecision(
+  db: SecuritySql,
+  token: string,
+  organizationId: string,
+  action: OrganizationAction,
+): Promise<VerifiedHrMembership | null> {
+  if (!isHrPermission(action)) throw new IdentityAccessDenied()
+  const verified = await verifiedActiveHrMembership(db, token, organizationId)
+  if (!verified) return null
+  const role = verified.role
+  const isOwner = role === "owner" && verified.protected_owner &&
+    (await isCurrentProtectedOwner(db, verified.person_id, organizationId))
+  const allowed = isOwner
+    ? organizationActionAllowed("owner", action, true, false)
+    : role === "owner"
+      ? false
+      : await effectiveHrAllowed(db, verified.membership_id, action as HrPermission)
+  if (!allowed) return null
+  const { protected_owner: _po, ...decision } = verified
+  return decision
 }

@@ -55,7 +55,7 @@ const archiveTitle = z.object({
 }).strict()
 const createCompensation = z.object({
   action: z.literal("create_compensation"), organization_id: org, employee_id: id128,
-  kind: z.enum(["gross", "net"]), amount_minor: z.number().int().min(1).max(999999999999),
+  kind: z.enum(["gross", "net"]), amount_minor: z.number().int().min(1).max(2147483647),
   currency: z.string().trim().min(3).max(3), effective_from: dateOnly,
   effective_to: dateOnly.nullable().optional(),
 }).strict()
@@ -147,6 +147,30 @@ function buildHrAdapter(accessSvc: ReturnType<typeof access>, token: string, org
   }
 }
 
+/** Self-service actor: permission-free ACTIVE membership proof in this org
+ * (revoked members fail closed even with a valid session via another org). */
+async function verifiedSelfActor(
+  svc: ReturnType<typeof access>, token: string, orgId: string,
+): Promise<{ organizationId: string; personId: string; actorType: "user" | "member" | "customer"; actorId: string; role: "owner" | "admin" | "member" } | null> {
+  let verified: Awaited<ReturnType<typeof svc.personalVerifiedHrMembership>>
+  try {
+    verified = await svc.personalVerifiedHrMembership(token, orgId)
+  } catch {
+    return null
+  }
+  if (!verified || verified.organization_id !== orgId) return null
+  const actorType = verified.actor_type ?? ""
+  const actorId = verified.actor_id ?? ""
+  if (!["user", "member", "customer"].includes(actorType) || !actorId) return null
+  return {
+    organizationId: verified.organization_id,
+    personId: verified.person_id,
+    actorType: actorType as "user" | "member" | "customer",
+    actorId,
+    role: (["owner", "admin", "member"].includes(verified.role) ? verified.role : "member") as "owner" | "admin" | "member",
+  }
+}
+
 function hrService(req: MedusaRequest): HrModuleService {
   return req.scope.resolve<HrModuleService>(DOGRUADRES_HR_MODULE)
 }
@@ -181,10 +205,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   const hr = hrService(req)
   try {
     if (mode === "self") {
-      const session: any = await svc.personalSession(token).catch(() => null)
-      const personId = session?.person_id
-      if (!personId || typeof personId !== "string") return res.status(403).json({ message: "Access denied" })
-      const self = await hr.getSelfService(orgId, personId)
+      const verified = await verifiedSelfActor(svc, token, orgId)
+      if (!verified) return res.status(403).json({ message: "Access denied" })
+      const self = await hr.getSelfService(orgId, verified)
       return res.json(self)
     }
     if (mode === "detail") {
@@ -276,17 +299,12 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         return res.json({ request: pick(request, ["id", "employee_id", "leave_type_id", "starts_at", "ends_at", "unit", "quantity_minutes", "status"]) })
       }
       case "create_leave_request_self": {
-        const session: any = await svc.personalSession(token).catch(() => null)
-        const personId = session?.person_id
-        if (!personId || typeof personId !== "string") return res.status(403).json({ message: "Access denied" })
-        const self: any = await hr.getSelfService(orgId, personId).catch(() => null)
+        const verified = await verifiedSelfActor(svc, token, orgId)
+        if (!verified) return res.status(403).json({ message: "Access denied" })
+        const personId = verified.personId
+        const self: any = await hr.getSelfService(orgId, verified).catch(() => null)
         if (!self?.employee?.id) return res.status(403).json({ message: "Access denied" })
-        const selfAdapter: HrAuthorizationAdapter = async () => ({
-          organizationId: orgId, personId,
-          actorType: (["user", "member", "customer"].includes(session.actor_type) ? session.actor_type : "user") as "user" | "member" | "customer",
-          actorId: String(session.actor_id ?? personId),
-          role: "member" as const,
-        })
+        const selfAdapter: HrAuthorizationAdapter = async () => verified
         const request = await hr.createLeaveRequest(orgId, self.employee.id, data, selfAdapter, {}, personId)
         return res.json({ request: pick(request, ["id", "employee_id", "leave_type_id", "starts_at", "ends_at", "unit", "quantity_minutes", "status"]) })
       }

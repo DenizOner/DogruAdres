@@ -224,6 +224,28 @@ async function main() {
       assert.equal(entries[0].n, 0)
     })
 
+    await check("double decide and double cancel are rejected (idempotent ledger)", async () => {
+      await assert.rejects(inTx(async ({ service, context }) =>
+        service.decideLeave(ORG, requestId, "approve", null, ownerAdapter, context)))
+      await assert.rejects(inTx(async ({ service, context }) =>
+        service.cancelLeave(ORG, requestId, ownerAdapter, context)))
+      const useEntries = await db.unsafe(
+        "select count(*)::int as n from da_hr_leave_balance_entry where source_request_id=$1 and kind='use'", [requestId])
+      assert.equal(useEntries[0].n, 1)
+    })
+
+    await check("later compensation supersedes prior open record adjacently", async () => {
+      const newer: any = await inTx(async ({ service, context }) =>
+        service.createCompensation(ORG, employeeId,
+          { kind: "gross", amount_minor: 9100000, currency: "TRY", effective_from: "2027-06-01" }, ownerAdapter, context))
+      assert.ok(newer.id)
+      const rows = await db.unsafe(
+        "select effective_from::date as f, effective_to::date as t from da_hr_compensation where employee_id=$1 and kind='gross' order by effective_from", [employeeId])
+      assert.equal(rows.length, 2)
+      assert.equal(String(rows[0].t), "2027-05-31")
+      assert.equal(String(rows[1].f), "2027-06-01")
+    })
+
     await check("foreign organization cannot read or mutate the employee", async () => {
       await assert.rejects(inTx(async ({ service, context }) =>
         service.getEmployeeDetail(FOREIGN, employeeId, ownerAdapter, context)))

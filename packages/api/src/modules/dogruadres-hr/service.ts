@@ -1,5 +1,7 @@
+import { randomBytes } from "node:crypto"
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
+import { retryDelaySeconds, type DeliveryErrorCode, type OutboxClaim } from "../dogruadres-audit-index/delivery-policy"
 import {
   HrAuditEvent, HrAuditOutbox, HrCompensation, HrDepartment, HrDocument,
   HrDocumentVersion, HrEmployee, HrEmploymentPeriod, HrLeaveBalanceEntry,
@@ -178,7 +180,14 @@ export default class HrModuleService extends HrBaseService {
     if (clientMutationId) {
       const prior = await this.findOne_(this.listHrEmployees.bind(this),
         { organization_id: organizationId, client_mutation_id: clientMutationId }, sharedContext)
-      if (prior) return prior // idempotent replay: no duplicate card, no second audit
+      if (prior) {
+        // Idempotent replay only for the SAME payload; a reused mutation id
+        // with different content is a conflict, never a silent alias.
+        if (prior.org_contact_id !== orgContactId || prior.employee_number !== employeeNumber) {
+          throw new HrInputError("HR_CLIENT_MUTATION_CONFLICT")
+        }
+        return prior
+      }
     }
     const dupNumber = await this.findOne_(this.listHrEmployees.bind(this),
       { organization_id: organizationId, employee_number: employeeNumber }, sharedContext)
@@ -186,10 +195,11 @@ export default class HrModuleService extends HrBaseService {
     const dupContact = await this.findOne_(this.listHrEmployees.bind(this),
       { organization_id: organizationId, org_contact_id: orgContactId }, sharedContext)
     if (dupContact) throw new HrInputError("HR_DUPLICATE_EMPLOYEE_FOR_CONTACT")
-    if (contactResolver) {
-      const ok = await contactResolver(organizationId, orgContactId, sharedContext)
-      if (!ok) throw new HrInputError("HR_CONTACT_NOT_FOUND")
-    }
+    // Contact-existence proof is mandatory (same fail-closed posture as the
+    // authorization adapter): the route always supplies the Rehber resolver.
+    if (typeof contactResolver !== "function") throw new Error("HR_CONTACT_RESOLVER_NOT_IMPLEMENTED")
+    const contactOk = await contactResolver(organizationId, orgContactId, sharedContext)
+    if (!contactOk) throw new HrInputError("HR_CONTACT_NOT_FOUND")
     // Deliberately NO Person/login/membership creation: accountless employees
     // are first-class (product-owner decision). Linking happens only via
     // linkEmployeePerson with a verified actor proof.
@@ -221,6 +231,11 @@ export default class HrModuleService extends HrBaseService {
     const employee = await this.lockEmployee_(organizationId, employeeId, sharedContext)
     if (employee.linked_person_id && employee.linked_person_id !== personId) {
       throw new HrInputError("HR_EMPLOYEE_ALREADY_LINKED")
+    }
+    const otherCard = await this.findOne_(this.listHrEmployees.bind(this),
+      { organization_id: organizationId, linked_person_id: personId }, sharedContext)
+    if (otherCard && otherCard.id !== employee.id) {
+      throw new HrInputError("HR_PERSON_ALREADY_LINKED")
     }
     const updated = await this.updateHrEmployees(
       { id: employee.id, linked_person_id: personId, updated_by_person_id: actor.personId }, sharedContext)
@@ -555,6 +570,12 @@ export default class HrModuleService extends HrBaseService {
     const halfDay = input.half_day === undefined || input.half_day === null ? null
       : reqEnum(input.half_day, ["first", "second"] as const, "HR_INVALID_HALF_DAY")
     const quantity = leaveQuantity({ startsAt, endsAt, unit, halfDay, minutes: typeof input.minutes === "number" ? input.minutes : undefined })
+    const existingRequests: any[] = await this.listHrLeaveRequests(
+      { organization_id: organizationId, employee_id: employeeId }, { take: 500 }, sharedContext)
+    for (const r of existingRequests.filter(x => !x.deleted_at && (x.status === "pending" || x.status === "approved"))) {
+      const rStart = new Date(r.starts_at), rEnd = new Date(r.ends_at)
+      if (startsAt <= rEnd && rStart <= endsAt) throw new HrInputError("HR_LEAVE_OVERLAP")
+    }
     const row = await this.createHrLeaveRequests({
       organization_id: organizationId, employee_id: employeeId, leave_type_id: leaveTypeId,
       starts_at: startsAt, ends_at: endsAt, unit: quantity.unit, quantity_minutes: quantity.minutes,
@@ -586,6 +607,13 @@ export default class HrModuleService extends HrBaseService {
     const request = await this.findOne_(this.listHrLeaveRequests.bind(this), { id: requestId, organization_id: organizationId }, sharedContext)
     if (!request) throw new HrInputError("HR_LEAVE_REQUEST_NOT_FOUND")
     if (request.status !== "pending") throw new HrInputError("HR_LEAVE_ALREADY_DECIDED")
+    // Serialize balance reads/writes on the employee row: concurrent approvals
+    // of DIFFERENT requests must not both pass the balance check (READ
+    // COMMITTED would otherwise let both commit and overdraw the ledger).
+    const employee = await this.lockEmployee_(organizationId, request.employee_id, sharedContext)
+    if (employee.linked_person_id && employee.linked_person_id === actor.personId) {
+      throw new Error("HR_ACCESS_DENIED") // no self-approval
+    }
     if (decision === "approve") {
       const balance = await this.balanceMinutes_(organizationId, request.employee_id, request.leave_type_id, sharedContext)
       if (balance - Number(request.quantity_minutes) < 0) throw new HrInputError("HR_LEAVE_INSUFFICIENT_BALANCE")
@@ -619,6 +647,7 @@ export default class HrModuleService extends HrBaseService {
     const request = await this.findOne_(this.listHrLeaveRequests.bind(this), { id: requestId, organization_id: organizationId }, sharedContext)
     if (!request) throw new HrInputError("HR_LEAVE_REQUEST_NOT_FOUND")
     if (request.status === "cancelled" || request.status === "rejected") throw new HrInputError("HR_LEAVE_NOT_CANCELLABLE")
+    await this.lockEmployee_(organizationId, request.employee_id, sharedContext)
     if (request.status === "approved") {
       const existingUse: any[] = await this.listHrLeaveBalanceEntries(
         { organization_id: organizationId, source_request_id: request.id, kind: "use" }, { take: 2 }, sharedContext)
@@ -656,7 +685,7 @@ export default class HrModuleService extends HrBaseService {
     if (kind === "grant" && amount < 0) throw new HrInputError("HR_INVALID_BALANCE_AMOUNT")
     const reason = reqText(input.reason, "HR_INVALID_BALANCE_REASON", 1000)
     const type = await this.findOne_(this.listHrLeaveTypes.bind(this), { id: leaveTypeId, organization_id: organizationId }, sharedContext)
-    if (!type) throw new HrInputError("HR_LEAVE_TYPE_NOT_FOUND")
+    if (!type || type.active !== true) throw new HrInputError("HR_LEAVE_TYPE_NOT_FOUND")
     const row = await this.createHrLeaveBalanceEntries({
       organization_id: organizationId, employee_id: employeeId, leave_type_id: leaveTypeId,
       kind, amount_minutes: amount, source_request_id: null, reason,
@@ -694,8 +723,12 @@ export default class HrModuleService extends HrBaseService {
   // ---------- Documents (metadata + versions; no bulk export anywhere) ----------
 
   private validateFileMeta(input: Record<string, unknown>) {
+    const storageKey = optText(input.storage_key, "HR_INVALID_STORAGE_KEY", 500)
+    if (storageKey !== null && (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(storageKey) || storageKey.includes(".."))) {
+      throw new HrInputError("HR_INVALID_STORAGE_KEY")
+    }
     return {
-      storage_key: optText(input.storage_key, "HR_INVALID_STORAGE_KEY", 500),
+      storage_key: storageKey,
       content_type: optText(input.content_type, "HR_INVALID_CONTENT_TYPE", 120),
       size_bytes: validateSizeBytes(input.size_bytes),
       sha256: validateSha256(input.sha256),
@@ -771,6 +804,7 @@ export default class HrModuleService extends HrBaseService {
     const actor = await this.authorize_("documents.manage", organizationId, adapter, sharedContext)
     const doc = await this.findOne_(this.listHrDocuments.bind(this), { id: documentId, organization_id: organizationId }, sharedContext)
     if (!doc) throw new HrInputError("HR_DOCUMENT_NOT_FOUND")
+    if (doc.status === "archived") return doc // idempotent: no duplicate audit
     const updated = await this.updateHrDocuments(
       { id: doc.id, status: "archived", updated_by_person_id: actor.personId }, sharedContext)
     await this.audit_(actor, "document.archived", "hr_document", doc.id,
@@ -782,12 +816,18 @@ export default class HrModuleService extends HrBaseService {
 
   @InjectTransactionManager()
   async getSelfService(
-    organizationId: string, personId: string,
+    organizationId: string, actor: VerifiedHrActor | undefined,
     @MedusaContext() sharedContext: SharedCtx = {},
   ) {
-    if (!ORG_RE.test(organizationId) || !/^daprs_[A-Za-z0-9_-]+$/.test(personId)) {
+    // The route must pass the verified ACTIVE-membership actor for this org
+    // (personalVerifiedHrMembership); a bare personId is never trusted —
+    // a revoked member keeps a valid session via another org but must lose
+    // self-service access to this org immediately.
+    if (!actor || actor.organizationId !== organizationId || !/^daprs_[A-Za-z0-9_-]+$/.test(actor.personId) ||
+      !actor.actorId || !["user", "member", "customer"].includes(actor.actorType)) {
       throw new Error("HR_ACCESS_DENIED")
     }
+    const personId = actor.personId
     const employee = await this.findOne_(this.listHrEmployees.bind(this),
       { organization_id: organizationId, linked_person_id: personId }, sharedContext)
     if (!employee) throw new HrInputError("HR_EMPLOYEE_NOT_FOUND")
@@ -813,5 +853,119 @@ export default class HrModuleService extends HrBaseService {
         })),
       },
     }
+  }
+
+  // ---------- Audit relay delivery (ADR-0006 derived index feed) ----------
+  // Narrow lease/ack ports consumed by dogruadres-audit-relay; mirroring the
+  // Rehber delivery contract exactly (60s lease, attempt cap, reconcile-only).
+
+  private deliveryManager_(ctx: SharedCtx) {
+    return this.manager_(ctx)
+  }
+
+  @InjectTransactionManager()
+  async claimHrAuditOutbox(
+    @MedusaContext() context: SharedCtx = {},
+  ): Promise<OutboxClaim | null> {
+    const manager = this.deliveryManager_(context)
+    const token = randomBytes(16).toString("hex")
+    const rows = await manager.execute(
+      `WITH candidate AS (
+         SELECT "id", "attempt_count" AS "previous_attempt"
+         FROM "da_hr_audit_outbox"
+         WHERE "status" = 'pending'
+           AND "deleted_at" IS NULL
+           AND ("next_attempt_at" IS NULL OR "next_attempt_at" <= now())
+           AND ("lease_expires_at" IS NULL OR "lease_expires_at" <= now())
+         ORDER BY "created_at" ASC, "id" ASC
+         LIMIT 1
+         FOR UPDATE SKIP LOCKED
+       )
+       UPDATE "da_hr_audit_outbox" o
+       SET "attempt_count" = LEAST(o."attempt_count" + 1, 5),
+           "lease_token" = ?,
+           "lease_expires_at" = now() + interval '60 seconds',
+           "updated_at" = now()
+       FROM candidate c
+       WHERE o."id" = c."id"
+       RETURNING o."id", o."attempt_count", c."previous_attempt"`,
+      [token],
+    ) as any[]
+    if (!rows?.length) return null
+    return {
+      id: String(rows[0].id),
+      leaseToken: token,
+      attempt: Number(rows[0].attempt_count),
+      reconcileOnly: Number(rows[0].previous_attempt) >= 5,
+    }
+  }
+
+  @InjectTransactionManager()
+  async readClaimedHrAudit(
+    claim: OutboxClaim,
+    @MedusaContext() context: SharedCtx = {},
+  ): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }> {
+    const manager = this.deliveryManager_(context)
+    const rows = await manager.execute(
+      `SELECT o."source_audit_event_id", e.*
+       FROM "da_hr_audit_outbox" o
+       LEFT JOIN "da_hr_audit_event" e ON e."id" = o."source_audit_event_id"
+       WHERE o."id" = ? AND o."status" = 'pending' AND o."lease_token" = ? AND o."lease_expires_at" > now()`,
+      [claim.id, claim.leaseToken],
+    ) as any[]
+    if (!rows?.length) return { state: "lost" }
+    const row = rows[0]
+    if (!row.id || row.deleted_at != null) return { state: "invalid" }
+    return { state: "valid", event: row }
+  }
+
+  @InjectTransactionManager()
+  async acknowledgeHrAudit(
+    claim: OutboxClaim,
+    @MedusaContext() context: SharedCtx = {},
+  ): Promise<boolean> {
+    const manager = this.deliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_hr_audit_outbox"
+       SET "status" = 'delivered', "delivered_at" = now(), "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = NULL, "last_error_code" = NULL, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [claim.id, claim.leaseToken],
+    ) as any[]
+    return Boolean(rows?.length)
+  }
+
+  @InjectTransactionManager()
+  async deferHrAudit(
+    claim: OutboxClaim,
+    code: DeliveryErrorCode,
+    @MedusaContext() context: SharedCtx = {},
+  ): Promise<boolean> {
+    const manager = this.deliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_hr_audit_outbox"
+       SET "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = now() + (? * interval '1 second'), "last_error_code" = ?, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [retryDelaySeconds(claim.attempt), code, claim.id, claim.leaseToken],
+    ) as any[]
+    return Boolean(rows?.length)
+  }
+
+  @InjectTransactionManager()
+  async quarantineHrAudit(
+    claim: OutboxClaim,
+    code: DeliveryErrorCode,
+    @MedusaContext() context: SharedCtx = {},
+  ): Promise<boolean> {
+    const manager = this.deliveryManager_(context)
+    const rows = await manager.execute(
+      `UPDATE "da_hr_audit_outbox"
+       SET "status" = 'quarantined', "lease_token" = NULL, "lease_expires_at" = NULL, "next_attempt_at" = NULL, "last_error_code" = ?, "updated_at" = now()
+       WHERE "id" = ? AND "status" = 'pending' AND "lease_token" = ? AND "lease_expires_at" > now()
+       RETURNING "id"`,
+      [code, claim.id, claim.leaseToken],
+    ) as any[]
+    return Boolean(rows?.length)
   }
 }

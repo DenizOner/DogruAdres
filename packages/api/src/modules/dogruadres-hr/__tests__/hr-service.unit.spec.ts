@@ -192,10 +192,50 @@ describe("HR service (doubled CRUD seam)", () => {
     })
     const linked: any = await svc.linkEmployeePerson(ORG, emp.id, "daprs_someoneelse", selfAdapter as any, ctx)
     expect(linked.linked_person_id).toBe("daprs_someoneelse")
-    const self = await svc.getSelfService(ORG, "daprs_someoneelse", ctx)
+    const selfActor = { organizationId: ORG, personId: "daprs_someoneelse", actorType: "user" as const, actorId: "user_x", role: "member" as const }
+    const self = await svc.getSelfService(ORG, selfActor, ctx)
     expect((self as any).employee.employee_number).toBe("E-1")
     expect((self as any).compensation).toBeUndefined()
-    await expect(svc.getSelfService(ORG, "daprs_foreignperson", ctx)).rejects.toThrow(/EMPLOYEE_NOT_FOUND/)
+    await expect(svc.getSelfService(ORG, { ...selfActor, personId: "daprs_foreignperson" }, ctx)).rejects.toThrow(/EMPLOYEE_NOT_FOUND/)
+    await expect(svc.getSelfService(ORG, undefined, ctx)).rejects.toThrow(/HR_ACCESS_DENIED/)
+  })
+
+  it("requires the Rehber contact resolver (fail closed without it)", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    await expect(svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-9" }, ownerAdapter, ctx))
+      .rejects.toThrow(/CONTACT_RESOLVER_NOT_IMPLEMENTED/)
+  })
+
+  it("omits sensitive sections when their permission is denied (detail)", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.createCompensation(ORG, emp.id,
+      { kind: "gross", amount_minor: 1000, currency: "TRY", effective_from: "2026-01-01" }, ownerAdapter, ctx)
+    const readOnlyAdapter = async (op: HrOperation, organizationId: string) => {
+      if (op !== "employees.read") throw new Error("denied")
+      return ownerAdapter(op, organizationId)
+    }
+    const detail: any = await svc.getEmployeeDetail(ORG, emp.id, readOnlyAdapter as any, ctx)
+    expect(detail.compensation).toBeNull()
+    expect(detail.documents).toBeNull()
+    expect(detail.employee_number).toBe("E-1")
+  })
+
+  it("rejects overlapping leave requests and self-approval", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik" }, ownerAdapter, ctx)
+    await svc.adjustLeaveBalance(ORG, emp.id,
+      { leave_type_id: type.id, kind: "grant", amount_minutes: 2880, reason: "annual" }, ownerAdapter, ctx)
+    const r1: any = await svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03" }, ownerAdapter, ctx)
+    await expect(svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: type.id, starts_at: "2026-03-03", ends_at: "2026-03-04" }, ownerAdapter, ctx))
+      .rejects.toThrow(/LEAVE_OVERLAP/)
+    // Link the owner actor to the card, then self-approval must be denied.
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx)
+    await expect(svc.decideLeave(ORG, r1.id, "approve", null, ownerAdapter, ctx))
+      .rejects.toThrow(/HR_ACCESS_DENIED/)
   })
 
   it("versions documents append-only", async () => {
