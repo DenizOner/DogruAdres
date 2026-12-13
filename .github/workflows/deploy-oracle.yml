@@ -103,7 +103,43 @@ jobs:
           git pull --ff-only origin main
           bun install --frozen-lockfile
 
+          # Production migration window (owner-authorized 2026-12-13):
+          # full pg_dump backup FIRST, then the real Medusa migrator.
+          # Any failure aborts the deploy BEFORE build/restart, so the
+          # currently running code keeps serving the current schema.
+          # The backup/connection values are read only on the server and
+          # never printed. Migrations are ledger-tracked and idempotent:
+          # already-applied migrations are skipped on later runs.
+          # INVARIANT: migrations must stay backward-compatible
+          # (expand-contract: additive first, destructive changes only in
+          # a follow-up after code catches up) because an aborted
+          # mid-run deploy leaves the old code serving the new schema.
+          # Rollback: redeploy the previous SHA (sound for additive
+          # migrations), or restore the dump on the server (first
+          # re-extract the URL exactly like the block below does):
+          #   DB_URL=$(grep -hE '^DATABASE_URL=' ~/DogruAdres/packages/api/.env ~/DogruAdres/.env | head -n1 | cut -d= -f2- | tr -d '"\r')
+          #   psql "$DB_URL" < "$HOME/backups/pre-migrate-<ts>.sql"
           cd "$HOME/DogruAdres/packages/api"
+          MIGRATE_DB_URL=$(grep -hE '^DATABASE_URL=' .env ../../.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"\r' || true)
+          if [ -z "$MIGRATE_DB_URL" ]; then
+            echo "::error::DATABASE_URL not found in server .env; refusing to migrate without a verified backup target."
+            exit 1
+          fi
+          if ! command -v pg_dump >/dev/null 2>&1; then
+            echo "::error::pg_dump is not installed on the server; refusing to migrate without a backup."
+            exit 1
+          fi
+          mkdir -p "$HOME/backups"
+          BACKUP_FILE="$HOME/backups/pre-migrate-$(date +%Y%m%d%H%M%S).sql"
+          pg_dump "$MIGRATE_DB_URL" > "$BACKUP_FILE"
+          test -s "$BACKUP_FILE"
+          chmod 600 "$BACKUP_FILE"
+          echo "Pre-migration backup written: $BACKUP_FILE"
+          # Retain the newest 7 pre-migration backups on the server.
+          ls -t "$HOME/backups"/pre-migrate-*.sql 2>/dev/null | tail -n +8 | xargs -r rm -f || true
+          bunx medusa db:migrate
+          echo "Medusa migrations applied (ledger-verified by the migrator)."
+
           bun run build
 
           cd "$HOME/DogruAdres/apps/storefront"
