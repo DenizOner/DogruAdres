@@ -139,6 +139,29 @@ export class IdentityCoreOperations {
    * login email — that requires a proven native binding) so an Owner can
    * distinguish same-name employees, while every mutation still uses the
    * immutable membership_id. Paginated/searchable; no export route. */
+  /** KM-05 (#780): canonical Person display fields for Rehber-linked
+   * cards. Org-scoped by construction: only persons with a membership
+   * row in THIS Organization are returned (never email/phone equality,
+   * never foreign persons). Caller authorization stays in the route. */
+  async personalPersonDisplayFields(org: string, personIds: string[], context: Context = {}) {
+    if (!Array.isArray(personIds) || personIds.length === 0 || personIds.length > 500) return []
+    const db = securitySql(context.transactionManager)
+    const rows = await db.execute(
+      `select p.id, p.display_name, p.mobile_phone
+       from da_person p
+       where p.id = any(?::text[]) and p.deleted_at is null
+         and exists (select 1 from da_organization_membership m
+                      where m.person_id = p.id and m.organization_id = ?
+                        and m.deleted_at is null)`,
+      [personIds, org],
+    )
+    return rows.map((r: any) => ({
+      id: r.id,
+      display_name: typeof r.display_name === "string" ? r.display_name : null,
+      mobile_phone: typeof r.mobile_phone === "string" ? r.mobile_phone : null,
+    }))
+  }
+
   async personalMembershipsPage(
     token: string,
     org: string,
