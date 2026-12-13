@@ -1038,6 +1038,10 @@ describe("B22 private business application DRAFT — never an Organization",()=>
     const currentSpy=jest.spyOn(IdentitySessions.prototype,"current")
     let status="submitted", version=7
     const exec=jest.fn(async(sql:string)=>{
+      // #800: receipt/digest helpers fail closed unless presence selects answer.
+      if(sql.includes("to_regclass('public.da_notification_receipt')"))return [{present:true}]
+      if(sql.includes("to_regclass('public.da_person_notification_preference')"))return [{present:true}]
+      if(sql.includes("from da_person_notification_preference where person_id"))return []
       if(sql.includes("from da_organization_application where id=? for update"))
         return [{id:payload.application_id,applicant_person_id:"daprs_applicant",
           business_kind:"legal_company",legal_name:"Synthetic Company",
@@ -1074,6 +1078,10 @@ describe("B22 private business application DRAFT — never an Organization",()=>
       const inserts=exec.mock.calls.map(([sql])=>String(sql))
       expect(inserts.filter(sql=>sql.includes("organization.application_in_review"))).toHaveLength(1)
       expect(inserts.filter(sql=>sql.includes("insert into da_security_outbox"))).toHaveLength(1)
+      // #800: exactly one applicant notification receipt in the same flow.
+      const receiptCalls=exec.mock.calls.filter(([sql])=>String(sql).includes("insert into da_notification_receipt"))
+      expect(receiptCalls).toHaveLength(1)
+      expect(receiptCalls[0][1][1]).toBe("daprs_applicant")
       expect(inserts.some(sql=>/insert into da_organization\b|insert into da_organization_membership/.test(sql))).toBe(false)
 
       staffSpy.mockResolvedValueOnce({grant_id:"grant",grant_name:"organization.review"} as any)
@@ -1111,6 +1119,10 @@ describe("B22 private business application DRAFT — never an Organization",()=>
     let activeTaxDuplicate = false
 
     const exec = jest.fn(async (sql: string) => {
+      // #800: receipt/digest helpers fail closed unless presence selects answer.
+      if (sql.includes("to_regclass('public.da_notification_receipt')")) return [{ present: true }]
+      if (sql.includes("to_regclass('public.da_person_notification_preference')")) return [{ present: true }]
+      if (sql.includes("from da_person_notification_preference where person_id")) return []
       if (sql.includes("from da_organization_application where id=? for update")) {
         return [{
           id: payload.application_id,
@@ -1183,6 +1195,7 @@ describe("B22 private business application DRAFT — never an Organization",()=>
         version: 4
       })
       expect(exec.mock.calls.some(c => String(c[0]).includes("organization.application_correction_requested"))).toBe(true)
+      expect(exec.mock.calls.filter(c => String(c[0]).includes("insert into da_notification_receipt"))).toHaveLength(1)
 
       // 3. Stale version returns conflict: true
       spyStaff.mockResolvedValueOnce({ grant_id: "stg_1", grant_name: "organization.review" } as any)
@@ -1213,6 +1226,7 @@ describe("B22 private business application DRAFT — never an Organization",()=>
         version: 5
       })
       expect(exec.mock.calls.some(c => String(c[0]).includes("organization.application_rejected"))).toBe(true)
+      expect(exec.mock.calls.filter(c => String(c[0]).includes("insert into da_notification_receipt"))).toHaveLength(2)
 
       // 5. Active duplicate blocks native provisioning, even with review rights.
       appVersion = 5
@@ -1260,6 +1274,9 @@ describe("B22 private business application DRAFT — never an Organization",()=>
       // Canonical Organization/Owner audit is produced by native service;
       // this module records only the application decision and its outbox.
       expect(exec.mock.calls.some(c => String(c[0]).includes("organization.application_approved"))).toBe(true)
+      const receiptCalls = exec.mock.calls.filter(c => String(c[0]).includes("insert into da_notification_receipt"))
+      expect(receiptCalls).toHaveLength(3)
+      expect(receiptCalls.every(c => c[1][1] === "daprs_applicant")).toBe(true)
     } finally {
       spyStaff.mockRestore()
       spyCurrent.mockRestore()
