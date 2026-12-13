@@ -108,7 +108,7 @@ export async function authorizedHrOrganizationDecision(
   token: string,
   organizationId: string,
   action: OrganizationAction,
-): Promise<VerifiedHrMembership | null> {
+): Promise<Omit<VerifiedHrMembership, "protected_owner"> | null> {
   if (!isHrPermission(action)) throw new IdentityAccessDenied()
   const verified = await verifiedActiveHrMembership(db, token, organizationId)
   if (!verified) return null

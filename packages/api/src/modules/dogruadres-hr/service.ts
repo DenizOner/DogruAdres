@@ -647,7 +647,10 @@ export default class HrModuleService extends HrBaseService {
     const request = await this.findOne_(this.listHrLeaveRequests.bind(this), { id: requestId, organization_id: organizationId }, sharedContext)
     if (!request) throw new HrInputError("HR_LEAVE_REQUEST_NOT_FOUND")
     if (request.status === "cancelled" || request.status === "rejected") throw new HrInputError("HR_LEAVE_NOT_CANCELLABLE")
-    await this.lockEmployee_(organizationId, request.employee_id, sharedContext)
+    const employee = await this.lockEmployee_(organizationId, request.employee_id, sharedContext)
+    if (employee.linked_person_id && employee.linked_person_id === actor.personId) {
+      throw new Error("HR_ACCESS_DENIED") // no self-cancel (symmetric with decide)
+    }
     if (request.status === "approved") {
       const existingUse: any[] = await this.listHrLeaveBalanceEntries(
         { organization_id: organizationId, source_request_id: request.id, kind: "use" }, { take: 2 }, sharedContext)
@@ -802,6 +805,10 @@ export default class HrModuleService extends HrBaseService {
     @MedusaContext() sharedContext: SharedCtx = {},
   ) {
     const actor = await this.authorize_("documents.manage", organizationId, adapter, sharedContext)
+    const manager = this.manager_(sharedContext)
+    await manager.execute(
+      "SELECT id FROM da_hr_document WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [documentId, organizationId])
     const doc = await this.findOne_(this.listHrDocuments.bind(this), { id: documentId, organization_id: organizationId }, sharedContext)
     if (!doc) throw new HrInputError("HR_DOCUMENT_NOT_FOUND")
     if (doc.status === "archived") return doc // idempotent: no duplicate audit
@@ -824,7 +831,8 @@ export default class HrModuleService extends HrBaseService {
     // a revoked member keeps a valid session via another org but must lose
     // self-service access to this org immediately.
     if (!actor || actor.organizationId !== organizationId || !/^daprs_[A-Za-z0-9_-]+$/.test(actor.personId) ||
-      !actor.actorId || !["user", "member", "customer"].includes(actor.actorType)) {
+      !actor.actorId || !["user", "member", "customer"].includes(actor.actorType) ||
+      !["owner", "admin", "member"].includes(actor.role)) {
       throw new Error("HR_ACCESS_DENIED")
     }
     const personId = actor.personId
