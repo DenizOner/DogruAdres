@@ -199,7 +199,7 @@ test('Store approvals and Buyer blocks relay only their approved methods',()=>{
   ])assert.equal(allowedPublicRequest(m,p),false)
 })
 
-test('personal, locale bootstrap and purpose-bound recovery remain; B4B catalog stays closed',()=>{
+test('personal, locale bootstrap and purpose-bound recovery remain; AI4B catalog stays closed',()=>{
   for(const path of ['/personal','/personal/contexts','/organization/memberships','/organization/audit-timeline','/store/regions'])
     assert.equal(allowedPublicRequest('GET',path),true)
   for(const path of ['/store/products','/store/products/prod_test','/store/offers','/store/sellers','/store/product-categories','/store/reviews','/store/regions/region_test'])
@@ -229,7 +229,7 @@ test('platform SMTP settings has exact GET/POST relay only', () => {
 
 // Real HTTP boundary: no catalog/private Store requests may reach the backend,
 // even if a publishable key, native Bearer or personal cookie is supplied.
-test('closed B4B frontdoor rejects catalog and search before contacting native API',async()=>{
+test('closed AI4B frontdoor rejects catalog and search before contacting native API',async()=>{
   const seen=[]
   const upstream=http.createServer((req,res)=>{
     seen.push(req.url)

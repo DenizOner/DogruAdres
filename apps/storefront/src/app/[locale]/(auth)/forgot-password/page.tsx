@@ -2,8 +2,8 @@ import { ForgotPasswordForm } from "@/components/molecules/ForgotPasswordForm/Fo
 import { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Şifremi Unuttum | DoğruAdres B4B",
-  description: "DoğruAdres B4B hesabınız için yeni şifre oluşturun",
+  title: "Şifremi Unuttum | DoğruAdres AI4B",
+  description: "DoğruAdres AI4B hesabınız için yeni şifre oluşturun",
   robots: { index: false, follow: false },
 }
 

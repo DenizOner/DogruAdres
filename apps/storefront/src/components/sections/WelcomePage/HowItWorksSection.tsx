@@ -27,8 +27,8 @@ export function HowItWorksSection() {
       step: "04",
       title: "Mağaza, Tedarik ve Modüller",
       description:
-        "Doğrulanmış işletme; kapalı B4B pazarında yetkili alım yapar, onaylı mağaza açarak satış teklifi sunar; filo, iş ilanı ve muhasebe modüllerini kullanır.",
-      note: "Kapalı B4B ticareti ve entegre araçlar",
+        "Doğrulanmış işletme; kapalı AI4B pazarında yetkili alım yapar, onaylı mağaza açarak satış teklifi sunar; filo, iş ilanı ve muhasebe modüllerini kullanır.",
+      note: "Kapalı AI4B ticareti ve entegre araçlar",
     },
   ]
 

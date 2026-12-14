@@ -105,7 +105,7 @@ const Form = ({
     <div className="space-y-6">
       <div>
         <span className="text-xs font-semibold uppercase tracking-wider text-[#0e66c2]">
-          Kurumsal B4B Oturumu
+          Kurumsal AI4B Oturumu
         </span>
         {/* "Password changed" text is required by the B22 browser acceptance test selector */}
         <Heading
@@ -119,7 +119,7 @@ const Form = ({
           aria-live="polite"
           className="mt-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm font-medium text-blue-900"
         >
-          Yeni şifreniz kaydedildi. Artık DoğruAdres B4B hesabınıza giriş yapabilirsiniz.
+          Yeni şifreniz kaydedildi. Artık DoğruAdres AI4B hesabınıza giriş yapabilirsiniz.
         </p>
       </div>
       {/* "Log in" text is required by the B22 browser acceptance test selector */}
@@ -137,7 +137,7 @@ const Form = ({
     >
       <div className="mb-6">
         <span className="text-xs font-semibold uppercase tracking-wider text-[#0e66c2]">
-          Kurumsal B4B Oturumu
+          Kurumsal AI4B Oturumu
         </span>
         <Heading
           level="h2"

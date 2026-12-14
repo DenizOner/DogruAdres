@@ -15,7 +15,7 @@ async function call(path,{method='GET',body,headers={}}={}){
   if(!base.startsWith('https:'))return fetch(base+path,{...options,...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000)})
   return new Promise((resolve,reject)=>{const req=request(base+path,{...options,ca:readFileSync(process.env.M0_TEST_CA_CERT??(dir+'/dual-proof-tls/cert.pem')),servername:'localhost',timeout:20000},r=>{const chunks=[];r.on('data',v=>chunks.push(v));r.on('end',()=>resolve({status:r.statusCode,json:()=>JSON.parse(Buffer.concat(chunks).toString())}))});req.on('error',reject);req.on('timeout',()=>req.destroy(Error('Task timeout')));if(body)req.write(JSON.stringify(body));req.end()})
 }
-test('closed B4B prevents public products/categories but keeps login region bootstrap',async()=>{
+test('closed AI4B prevents public products/categories but keeps login region bootstrap',async()=>{
   assert.equal((await call('/store/regions')).status,400)
   assert.equal((await call('/store/regions',{headers:{'x-publishable-api-key':c.publishableKey}})).status,200)
   for(const route of ['/store/products','/store/products/prod_synthetic','/store/product-categories','/store/offers','/store/sellers'])

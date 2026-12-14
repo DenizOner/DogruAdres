@@ -3,8 +3,8 @@ import { ProfilePasswordForm } from "@/components/molecules/ProfilePasswordForm/
 import type { Metadata } from "next"
 
 export const metadata: Metadata = {
-  title: "Yeni Şifre Belirle | DoğruAdres B4B",
-  description: "DoğruAdres B4B hesabınız için yeni şifrenizi belirleyin",
+  title: "Yeni Şifre Belirle | DoğruAdres AI4B",
+  description: "DoğruAdres AI4B hesabınız için yeni şifrenizi belirleyin",
   robots: { index: false, follow: false },
 }
 
@@ -21,7 +21,7 @@ export default async function ResetPasswordPage({
       tabIndex={-1}
       className="min-h-screen flex flex-col lg:flex-row bg-white text-slate-900 focus:outline-none"
     >
-      {/* Sol Panel: DoğruAdres Kurumsal B4B Marka Alanı */}
+      {/* Sol Panel: DoğruAdres Kurumsal AI4B Marka Alanı */}
       <aside className="lg:w-5/12 bg-[#0e66c2] text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
         <div className="relative z-10">
           <div className="inline-flex items-center gap-3">
@@ -33,7 +33,7 @@ export default async function ResetPasswordPage({
             <div className="flex items-center gap-2">
               <span className="text-2xl font-bold tracking-tight text-white">DoğruAdres</span>
               <span className="px-2 py-0.5 text-xs font-semibold rounded bg-[#0b57a4] text-blue-50 uppercase tracking-wider border border-white/15">
-                B4B Portalı
+                AI4B Portalı
               </span>
             </div>
           </div>
@@ -48,13 +48,13 @@ export default async function ResetPasswordPage({
             </h1>
             <p className="mt-4 text-blue-100 text-sm lg:text-base leading-relaxed max-w-md">
               Hesap güvenliğiniz için güçlü bir şifre oluşturun. İşlem tamamlandığında yeni
-              şifrenizle DoğruAdres B4B portalına giriş yapabilirsiniz.
+              şifrenizle DoğruAdres AI4B portalına giriş yapabilirsiniz.
             </p>
           </div>
         </div>
 
         <div className="relative z-10 mt-10 pt-6 border-t border-white/15 flex items-center justify-between text-xs text-blue-100/90">
-          <span>DoğruAdres Kapalı B4B Oturumu</span>
+          <span>DoğruAdres Kapalı AI4B Oturumu</span>
           <span>© 2026 DoğruAdres</span>
         </div>
       </aside>

@@ -72,7 +72,7 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
       expect(html).toContain('href="/login"')
       expect(html).toContain('href="/register"')
 
-      expect(html).toContain("Tamamen Kapalı B4B")
+      expect(html).toContain("Tamamen Kapalı AI4B")
       expect(html).toContain("Doğrulanmış İşletmeler")
       expect(html).toContain("Bütünleşik Süreçler")
     })
@@ -109,7 +109,7 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
       expect(html).toContain("Tek Platform, Bütünleşik Çözümler")
 
       const expectedSolutions = [
-        "B4B Ticaret ve Tedarik",
+        "AI4B Ticaret ve Tedarik",
         "İş İlanları Panosu",
         "Muhasebe ve Finans",
         "Filo Yönetimi",
@@ -147,12 +147,12 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
   })
 
   describe("Bölüm 6: Kurumsal Güven Yaklaşımı ve SSS (TrustAndFaqSection)", () => {
-    it("renders closed B4B privacy, pricing, and verification FAQs", () => {
+    it("renders closed AI4B privacy, pricing, and verification FAQs", () => {
       const html = renderToString(<TrustAndFaqSection />)
       expect(html).toContain('id="guven-ve-sss"')
       expect(html).toContain("Kurumsal Güven Yaklaşımı ve SSS")
 
-      expect(html).toContain("DoğruAdres neden bütünüyle kapalı bir B4B platformudur?")
+      expect(html).toContain("DoğruAdres neden bütünüyle kapalı bir AI4B platformudur?")
       expect(html).toContain("Kişisel hesap ile şirket çalışma alanı arasındaki fark nedir?")
       expect(html).toContain("İşletme başvurusu nasıl incelenir ve onaylanır?")
       expect(html).toContain("Fiyatlandırma nasıl belirlenir ve çalışır?")

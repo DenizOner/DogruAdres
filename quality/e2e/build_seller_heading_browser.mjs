@@ -91,7 +91,7 @@ if (process.env.GITHUB_ACTIONS === "true" &&
 if (process.env.GITHUB_ACTIONS === "true" &&
     process.env.GITHUB_EVENT_NAME === "pull_request" &&
     process.env.GITHUB_HEAD_REF === "fix/baris-243-anon-b4b-guest-deny") {
-  await import("./verify_b4b_guest_routes.mjs");
+  await import("./verify_ai4b_guest_routes.mjs");
 }
 
 // #172: one isolated synthetic-secret Next.js production HTTP regression.
