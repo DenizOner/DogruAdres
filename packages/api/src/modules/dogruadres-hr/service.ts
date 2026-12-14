@@ -19,8 +19,9 @@ import {
  * HR module service (product-owner approved scope, 2026-12-13).
  * Boundaries: employee cards link to the shared Rehber OrgContact and never
  * create Person/login/membership rows; User Management keeps membership and
- * permission-group ownership (offboarding only emits the HR audit/outbox
- * intent — the membership lifecycle itself runs through UM operations).
+ * permission-group ownership (DR-11 offboarding terminates the linked
+ * membership through the route-supplied port inside the HR transaction —
+ * see closePeriod; the membership lifecycle itself runs through UM).
  * Every mutation is adapter-authorized, org-scoped, and writes its audit
  * event + outbox in the same transaction (ADR-0006 pattern).
  */

@@ -471,9 +471,11 @@ async function main() {
         // Self-service denied for the separated employee (service-level proof;
         // the route additionally requires an active membership).
         await assert.rejects(hr.service.getSelfService(ORG,
-          { organizationId: ORG, personId: memberPerson(21), actorType: "user", actorId: "user_" + memberPerson(21), role: "member" }, hr.context))
+          { organizationId: ORG, personId: memberPerson(21), actorType: "user", actorId: "user_" + memberPerson(21), role: "member" }, hr.context),
+          /HR_ACCESS_DENIED/)
         // Double close is rejected and cannot revoke twice.
-        await assert.rejects(hr.service.closePeriod(ORG, period21, { end_date: "2027-01-31" }, ownerAdapter, hr.context))
+        await assert.rejects(hr.service.closePeriod(ORG, period21, { end_date: "2027-01-31" }, ownerAdapter, hr.context),
+          /HR_PERIOD_ALREADY_CLOSED/)
       })
       const umAuditAfter = await db.unsafe(
         "select count(*)::int as n from da_audit_event where organization_id=$1 and action='organization.membership_changed' and target_id=$2",
