@@ -129,7 +129,7 @@ export const PasswordValidator = ({
       <p
         className={cn(
           'label-md mb-2 flex items-center gap-2',
-          'text-slate-600'
+          newPasswordError['lower'] ? 'text-red-700' : 'text-green-700'
         )}
       >
         <CheckCircle /> One lowercase letter
@@ -137,7 +137,7 @@ export const PasswordValidator = ({
       <p
         className={cn(
           'label-md mb-2 flex items-center gap-2',
-          'text-slate-600'
+          newPasswordError['upper'] ? 'text-red-700' : 'text-green-700'
         )}
       >
         <CheckCircle /> One uppercase letter
@@ -145,7 +145,7 @@ export const PasswordValidator = ({
       <p
         className={cn(
           'label-md mb-2 flex items-center gap-2',
-          'text-slate-600'
+          newPasswordError['digit'] ? 'text-red-700' : 'text-green-700'
         )}
       >
         <CheckCircle /> One number
@@ -153,10 +153,13 @@ export const PasswordValidator = ({
       <p
         className={cn(
           'label-md mb-2 flex items-center gap-2',
-          'text-slate-600'
+          newPasswordError['symbol'] ? 'text-red-700' : 'text-green-700'
         )}
       >
         <CheckCircle /> One special character
+      </p>
+      <p className="label-md mb-2 text-slate-600">
+        Karakter sınıfları öneridir; geçerlilik 8–128 uzunluk ve zayıf parola engeline dayanır (DR-02).
       </p>
     </Card>
   );
