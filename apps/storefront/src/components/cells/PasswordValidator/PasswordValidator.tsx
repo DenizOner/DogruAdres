@@ -18,11 +18,12 @@ function foldTurkishLocal(value: string): string {
     .replace(/ç/g, 'c')
 }
 
-// DR-02 (#780): validity gates ONLY on length 8–128 (inclusive) plus the
-// not-common protections (expanded weak list, proje adı/şifre/password
-// substrings under Turkish folding, repetition runs) — same contract as
-// the backend isStrongPassword. Character classes below are advisory
-// strength signals, never requirements.
+// Canonical password policy (DA-FOUNDATION-COMPLETE-02 §2.1; supersedes
+// DR-02): validity requires 8–128 code points PLUS one uppercase, one
+// lowercase, one digit and one special character (whitespace never
+// counts), plus the not-common protections — exactly the backend
+// `evaluatePasswordPolicy` contract. Length counts Unicode code points
+// and classes use Unicode properties on both sides.
 const COMMON_WEAK = new Set([
   "12345678",
   "123456789",
@@ -51,26 +52,43 @@ const COMMON_WEAK = new Set([
   "letmein1",
   "welcome1",
   "monkey12",
+  "qwertyui1",
+  "11551155",
+  "11223344",
+  "12121212",
+  "abababab",
+  "abcabcab",
+  "qazwsxed",
+  "zxcvbnm1",
 ]);
 
 function validatePassword(password: string) {
+  const codePointLength = [...password].length;
   const errors = {
-    tooShort: password.length < 8 || password.length > 128,
-    noLower: !/[a-zçğıöşü]/.test(password),
-    noUpper: !/[A-ZÇĞİÖŞÜ]/.test(password),
-    noDigit: !/[0-9]/.test(password),
-    noSymbol: !/[^A-Za-z0-9çğıöşüÇĞİÖŞÜ\s]/.test(password)
+    tooShort: codePointLength < 8 || codePointLength > 128,
+    noLower: !/\p{Ll}/u.test(password),
+    noUpper: !/\p{Lu}/u.test(password),
+    noDigit: !/\p{Nd}/u.test(password),
+    noSymbol: !/[^\p{L}\p{N}\s]/u.test(password)
   };
   const folded = foldTurkishLocal(password);
   const isCommon =
     COMMON_WEAK.has(folded) ||
+    [...COMMON_WEAK].some((weak) => weak.length >= 8 && folded.startsWith(weak)) ||
     folded.includes('sifre') ||
     folded.includes('password') ||
     folded.includes('dogruadres') ||
-    /(.)\1{3,}/.test(password);
+    /(.)\1{3,}/s.test(password) ||
+    /^(.)\1+$/s.test(password);
 
   return {
-    isValid: !errors.tooShort && !isCommon,
+    isValid:
+      !errors.tooShort &&
+      !errors.noLower &&
+      !errors.noUpper &&
+      !errors.noDigit &&
+      !errors.noSymbol &&
+      !isCommon,
     errors
   };
 }
@@ -159,7 +177,7 @@ export const PasswordValidator = ({
         <CheckCircle /> One special character
       </p>
       <p className="label-md mb-2 text-slate-600">
-        Karakter sınıfları öneridir; geçerlilik 8–128 uzunluk ve zayıf parola engeline dayanır (DR-02).
+        En az 8, en fazla 128 karakter; bir büyük harf, bir küçük harf, bir rakam ve bir özel karakter zorunludur. Boşluk özel karakter sayılmaz.
       </p>
     </Card>
   );

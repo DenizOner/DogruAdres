@@ -1,50 +1,75 @@
-import { isStrongPassword } from "../password-policy"
+import { evaluatePasswordPolicy, isStrongPassword } from "../password-policy"
 
-/** DR-02 (#780, Ürün Sahibi onayı 14 Aralık 2026): parola politikası
- * 8–128 karakter (her iki sınır dahil); büyük/küçük harf, rakam ve özel
- * karakter zorunluluğu YOK. Korunanlar: genişletilmiş zayıf liste
- * (Türkçe folding), `sifre`/`password`/`dogruadres` içerenlerin reddi ve
- * uzun tekrar dizisi engeli. Önceki KM-10 kompozisyon şartı bu kararla
- * dar kapsamda supersede edilir (8–128 sınırları korunur). */
-describe("isStrongPassword (DR-02 #780)", () => {
-  it("accepts single-class passwords within 8-128 that are not weak", () => {
-    expect(isStrongPassword("alllowercasepassphrase")).toBe(true)
-    expect(isStrongPassword("ALLUPPERCASEPHRASE")).toBe(true)
-    expect(isStrongPassword("1234correcthorsebatterystaple")).toBe(true)
-    expect(isStrongPassword("nouppernocolor12345")).toBe(true)
+/** Canonical password policy (DA-FOUNDATION-COMPLETE-02 §2.1; supersedes
+ *  DR-02 #819 "no composition" contract): 8–128 code points inclusive,
+ *  at least one uppercase, one lowercase, one digit and one special
+ *  character (whitespace never counts), plus the retained weak-list /
+ *  Turkish-folding / repetition-run protections. */
+describe("canonical password policy (DA-FOUNDATION-COMPLETE-02 §2.1)", () => {
+  it("accepts passwords satisfying length + all four classes", () => {
+    expect(isStrongPassword("Aa1!bcde")).toBe(true) // exactly 8
+    expect(isStrongPassword("Kamyon9!Oto")).toBe(true)
     expect(isStrongPassword("Güçlü9!Parola")).toBe(true)
-    expect(isStrongPassword("Str0ng#Passw0rdX")).toBe(true)
+    expect(isStrongPassword("ŞifreDeğil9!x")).toBe(false) // folded contains "sifre"
   })
 
-  it("enforces length bounds inclusively (8 and 128 allowed)", () => {
+  it("enforces length bounds 8 and 128 inclusively", () => {
     expect(isStrongPassword("Aa1!bcd")).toBe(false) // 7 chars
-    expect(isStrongPassword("Aa1!bcde")).toBe(true) // exactly 8
-    expect(isStrongPassword("Aa1!" + "x".repeat(125))).toBe(false) // 129 chars
-    expect(isStrongPassword("Aa1!" + "x".repeat(124))).toBe(false) // 128 chars but a 124-long repetition run
-    expect(isStrongPassword("Abcdefghij1!".repeat(10) + "Abcdefgh")).toBe(true) // exactly 128, no runs
+    const max128 = "Kamyon9!OtoYolculuk".repeat(7).slice(0, 120) + "Kamyon9!"
+    expect(max128.length).toBe(128)
+    expect(isStrongPassword(max128)).toBe(true)
+    expect(isStrongPassword(max128 + "a")).toBe(false) // 129
+  })
+
+  it("requires each character class independently", () => {
+    expect(isStrongPassword("aaaaaaa1!")).toBe(false) // no uppercase
+    expect(isStrongPassword("AAAAAAA1!")).toBe(false) // no lowercase
+    expect(isStrongPassword("Abcdefgh!")).toBe(false) // no digit
+    expect(isStrongPassword("Abcdefg1")).toBe(false) // no special
+    expect(isStrongPassword("alllowercasepassphrase")).toBe(false)
+    expect(isStrongPassword("ALLUPPERCASEPHRASE")).toBe(false)
+    expect(isStrongPassword("1234correcthorsebatterystaple")).toBe(false)
+  })
+
+  it("never counts whitespace as the special character", () => {
+    expect(isStrongPassword("Abcdefg1 ")).toBe(false) // trailing space only
+    expect(isStrongPassword("Abc def1")).toBe(false) // inner space only
+    expect(evaluatePasswordPolicy("Abc def1").hasSpecial).toBe(false)
+  })
+
+  it("classifies Turkish and Unicode letters correctly", () => {
+    const turkish = evaluatePasswordPolicy("ŞĞÜA9!şğüa")
+    expect(turkish.hasUppercase).toBe(true) // ŞĞÜA
+    expect(turkish.hasLowercase).toBe(true) // şğüa
+    expect(turkish.valid).toBe(true)
+    expect(isStrongPassword("Äbcdefg1!")).toBe(true) // Ä uppercase (Unicode Lu)
   })
 
   it("rejects the expanded weak list under Turkish folding", () => {
-    for (const weak of ["password1", "PASSWORD12", "Sifre123", "ŞİFRE1234", "Dogruadres1", "1234567890", "qwertyui", "admin123", "letmein1", "welcome1"]) {
+    for (const weak of ["Password1!", "Sifre123!", "ŞİFRE1234!", "Dogruadres1!", "Password12!", "Qwertyui1!"]) {
       expect(isStrongPassword(weak)).toBe(false)
     }
-    expect(isStrongPassword("dogruadres")).toBe(false)
-    expect(isStrongPassword("mypasspassword1")).toBe(false)
-    expect(isStrongPassword("sifreDegil123!")).toBe(false)
+    expect(isStrongPassword("mypasspassword1A!")).toBe(false)
   })
 
-  it("rejects trivial repetition runs regardless of composition", () => {
-    expect(isStrongPassword("aaaaaaaa")).toBe(false)
-    expect(isStrongPassword("Aaaa1111!!!!aaaa")).toBe(false)
+  it("rejects trivial repetition runs", () => {
+    expect(isStrongPassword("Aaaaaaaa1!")).toBe(false)
+    expect(isStrongPassword("Abcd1111!xyz9")).toBe(false)
     expect(isStrongPassword("Abcdef1!Abcdef1!")).toBe(true)
-    expect(isStrongPassword("correcthorsebatterystaple")).toBe(true)
   })
 
   it("never trims or transforms the input before judging", () => {
     // Spaces are significant password characters (no silent trimming):
-    // a space-padded string is a different, longer password and is
-    // judged on its raw folded form only.
-    expect(isStrongPassword(" 12345678 ")).toBe(true)
-    expect(isStrongPassword("12345678")).toBe(false)
+    // a space-padded weak password is a different password, judged raw.
+    expect(isStrongPassword(" 12345678 ")).toBe(false) // no upper/lower anyway
+    expect(evaluatePasswordPolicy(" Password1! ").lengthOk).toBe(true)
+    expect(isStrongPassword(" Password1! ")).toBe(false) // folded substring still caught
+  })
+
+  it("reports each missing class separately for safe user messaging", () => {
+    const noUpper = evaluatePasswordPolicy("abcdefg1!")
+    expect(noUpper).toMatchObject({ hasUppercase: false, hasLowercase: true, hasDigit: true, hasSpecial: true, valid: false })
+    const noSpecial = evaluatePasswordPolicy("Abcdefg1")
+    expect(noSpecial).toMatchObject({ hasSpecial: false, valid: false })
   })
 })

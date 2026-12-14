@@ -1,6 +1,7 @@
 import type { MedusaRequest, MedusaResponse, MedusaNextFunction } from "@medusajs/framework/http"
-import { timingSafeEqual } from "node:crypto"
+import { createHmac, timingSafeEqual } from "node:crypto"
 import { digest } from "../../modules/dogruadres-access/sessions/identity-session"
+import { isStrongPassword } from "../../api/personal/register/password-policy"
 import { VISITOR_RATE_HEADER, verifyVisitorRateSource } from "./visitor-rate-source"
 import Access from "../../modules/dogruadres-access/service"
 
@@ -63,6 +64,19 @@ export async function csrfEnrollment(req:MedusaRequest):Promise<boolean>{
  * is implemented. This is NOT a claim of full D9/machine compatibility.
  */
 export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  // Canonical password policy gate (DA-FOUNDATION-COMPLETE-02 §2.1): every
+  // password-setting native reset completion (`/update`) must satisfy the
+  // same server-side policy as registration before the native reset token
+  // is consumed. Direct API callers cannot bypass the frontend check.
+  // The parsed body is judged raw (never trimmed); the value itself is
+  // never logged or echoed.
+  if (req.method === "POST" &&
+      /^\/auth\/(user|member|customer)\/emailpass\/update$/i.test((req.originalUrl ?? "").split("?")[0] ?? "")) {
+    const candidate = (req.body as { password?: unknown } | undefined)?.password
+    if (typeof candidate !== "string" || !isStrongPassword(candidate)) {
+      return res.status(400).json({message:"Invalid password"})
+    }
+  }
   // Disabling the personal UI must NEVER reopen the legacy Bearer bypass.
   let path:string
   try { path=decodeURIComponent(req.originalUrl.split("?")[0]).replace(/\/{2,}/g,"/").replace(/\/$/,"").toLowerCase() }
