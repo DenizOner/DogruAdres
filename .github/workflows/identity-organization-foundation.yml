@@ -893,6 +893,9 @@ jobs:
           # on real PG16 (real staff() proof chain; bootstrap grant seeded
           # by SQL as external authority by design).
           bun integration-tests/postgres/staff-grants-km22.pg16.test.ts
+          # DR-01 (#780): protected-Owner removal 10+20 process on real PG16
+          # (initiate/object/execute/review with sole-owner guard).
+          bun integration-tests/postgres/owner-removals-km22.pg16.test.ts
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts
