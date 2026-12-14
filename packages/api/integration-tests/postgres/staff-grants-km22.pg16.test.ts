@@ -106,6 +106,12 @@ async function main() {
     const identity = (await db.unsafe("select current_database() as name,current_setting('server_version_num') as ver"))[0]
     assert.equal(identity.name, "mfa_ci_ephemeral")
     assert.match(identity.ver, /^16\d{4}$/)
+    // Shared disposable DB: the preceding permission-groups node leaves
+    // its schema behind (Denetci F1 #817). Reset to pristine first —
+    // sentinel-guarded to this disposable CI database only (same
+    // precedent as hr-employees.pg16.test.ts).
+    await db.unsafe("drop schema if exists public cascade")
+    await db.unsafe("create schema public")
     assert.equal((await db.unsafe("select to_regclass('da_person') as t"))[0].t, null)
 
     const managerToken = opaqueToken()
