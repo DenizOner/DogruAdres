@@ -234,19 +234,38 @@ async function main() {
       assert.equal(kept.protected_owner, false)
     })
 
-    await check("sole-owner guard: last protected Owner cannot be removed", async () => {
-      // Remaining protected owners: A and C (B demoted+upheld). Remove C first
-      // (A initiates), execute; then A is sole -> initiation against A rejected.
+    await check("execution-time sole-owner guard refuses when target became sole", async () => {
+      // Remaining protected owners: A and C (B demoted+upheld).
       const cRem = await inTx(async (ops, ctx) => ops.personalInitiateOwnerRemoval(tokenA, { organization_id: ORG, membership_id: MEM_C, reason: "son sahip testi hazırlık" }, ctx))
       assert.ok(cRem?.id)
+      // Fixture surgery simulating A's own completed removal elsewhere:
+      // C becomes the sole protected owner BEFORE execution.
+      await db.unsafe("update da_organization_membership set role='member', protected_owner=false where id=$1", [MEM_A])
       await db.unsafe("update da_organization_owner_removal set effective_at = clock_timestamp() - interval '1 minute' where id=$1", [cRem!.id])
-      await inTx(async (ops, ctx) => ops.personalExecuteOwnerRemoval(tokenA, { removal_id: cRem!.id }, ctx))
-      // Restore C via review-reverse quickly? No: A is now sole protected owner.
-      const sole = await db.unsafe("select count(*)::int as n from da_organization_membership where organization_id=$1 and role='owner' and protected_owner=true and status='active'", [ORG])
-      assert.equal(sole[0].n, 1)
-      // B (now member) cannot initiate; A self-removal already rejected; use C (member now) -> null/denied either way.
-      const denied = await inTx(async (ops, ctx) => ops.personalInitiateOwnerRemoval(tokenC, { organization_id: ORG, membership_id: MEM_A, reason: "yetkisiz" }, ctx))
-      assert.equal(denied, null)
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalExecuteOwnerRemoval(tokenC, { removal_id: cRem!.id }, ctx)))
+      const still = await membershipRole(MEM_C)
+      assert.equal(still.role, "owner")
+      assert.equal(still.protected_owner, true)
+      const row = (await db.unsafe("select state from da_organization_owner_removal where id=$1", [cRem!.id]))[0]
+      assert.equal(row.state, "pending_objection")
+      // Restore A (fixture) for the lazy-execution check below.
+      await db.unsafe("update da_organization_membership set role='owner', protected_owner=true where id=$1", [MEM_A])
+    })
+
+    await check("lazy execution via list demotes due removals without explicit execute", async () => {
+      const list = await inTx(async (ops, ctx) => ops.personalListOwnerRemovals(tokenA, ORG, ctx))
+      const executed = list!.find((r: any) => r.state === "executed")
+      assert.ok(executed, "due pending removal must have been lazily executed by list")
+      const m = await membershipRole(MEM_C)
+      assert.equal(m.role, "member")
+      assert.equal(m.protected_owner, false)
+    })
+
+    await check("review window expiry: request after executed_at+20d rejected", async () => {
+      const executedRow = (await db.unsafe("select id from da_organization_owner_removal where state='executed' order by executed_at desc limit 1"))[0]
+      assert.ok(executedRow?.id)
+      await db.unsafe("update da_organization_owner_removal set executed_at = clock_timestamp() - interval '21 days' where id=$1", [executedRow.id])
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalRequestOwnerRemovalReview(tokenC, { removal_id: executedRow.id }, ctx)))
     })
 
     await check("list reflects terminal states for the protected Owner", async () => {
