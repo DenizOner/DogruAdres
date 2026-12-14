@@ -239,14 +239,39 @@ export class EmailChangeOperations {
         [newEmail, identityId],
       )
     }
-    // Align native customer/user/member records when present (same
-    // fail-closed spirit: only rows belonging to this Person's actors).
+    // Align native customer/user/member records when present. Failures
+    // are surfaced (not swallowed): a stale profile email after a
+    // verified change is a defect, never silently tolerated. Tables are
+    // checked for existence first so partial schemas stay honest:
+    // missing table = not applicable (other module not installed),
+    // present-but-failing update = hard error.
     for (const r of currentIdentities) {
-      if (r.actor_type === "customer") {
-        await db.execute(`update "customer" set email = ? where id = ? and deleted_at is null`, [newEmail, r.actor_id]).catch(() => undefined)
-      }
-      if (r.actor_type === "user") {
-        await db.execute(`update "user" set email = ? where id = ? and deleted_at is null`, [newEmail, r.actor_id]).catch(() => undefined)
+      const table = r.actor_type === "customer" ? "customer" : r.actor_type === "user" ? "user" : null
+      if (!table) continue
+      const present = await db.execute(
+        `select to_regclass(?) is not null as present`,
+        [`public."${table}"`],
+      )
+      if (present?.[0]?.present !== true) continue
+      await db.execute(
+        `update "${table}" set email = ? where id = ? and deleted_at is null`,
+        [newEmail, r.actor_id],
+      )
+    }
+    // Security notice to the OLD address (DR-05). Best-effort: the change
+    // itself is already committed atomically; a notice failure must not
+    // roll it back, and the audit trail remains authoritative.
+    if (container && oldEmail) {
+      try {
+        const notifications = container.resolve(Modules.NOTIFICATION)
+        await notifications.createNotifications({
+          to: oldEmail,
+          channel: "email",
+          template: "email-changed-notice",
+          data: {},
+        })
+      } catch {
+        // Notice failure must not roll back a verified change.
       }
     }
     return { id: row.id, state: "applied" as const }
@@ -290,22 +315,6 @@ export class EmailChangeOperations {
       [input.change_id],
     )
     if (updated.length !== 1) throw new IdentityAccessDenied()
-    // Security notice to the OLD address (best-effort via notification
-    // module; the change itself is already committed atomically).
-    if (container && oldEmail) {
-      try {
-        const notifications = container.resolve(Modules.NOTIFICATION)
-        await notifications.createNotifications({
-          to: oldEmail,
-          channel: "email",
-          template: "email-changed-notice",
-          data: {},
-        })
-      } catch {
-        // Notice failure must not roll back a verified change; the
-        // audit trail remains the authoritative record.
-      }
-    }
-    return { id: row.id, state: "applied" as const }
+    return { id: input.change_id, state: "cancelled" as const }
   }
 }

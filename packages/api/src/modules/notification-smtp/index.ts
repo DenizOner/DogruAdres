@@ -9,6 +9,7 @@ import { renderCustomerPasswordResetEmail } from "./password-reset-email"
 import { renderInvitationEmail } from "./invitation-email"
 import { renderStoreApplicationDecisionEmail } from "./store-application-email"
 import { renderMfaRecoveryCodesEmail } from "./mfa-recovery-email"
+import { renderEmailChangeVerifyEmail, renderEmailChangedNoticeEmail } from "./email-change-email"
 // Structural source for the runtime SMTP configuration. The concrete
 // DogruAdresAccess service is resolved through the container at runtime;
 // depending on its class type here would couple this provider module to the
@@ -55,6 +56,14 @@ export class SmtpNotificationProviderService extends AbstractNotificationProvide
 
         case "customer-password-reset":
           message = renderCustomerPasswordResetEmail({ token: notification.data?.token })
+          break
+
+        case "email-change-verify":
+          message = renderEmailChangeVerifyEmail({ token: notification.data?.token })
+          break
+
+        case "email-changed-notice":
+          message = renderEmailChangedNoticeEmail()
           break
 
         case "organization-invitation":
