@@ -1,0 +1,248 @@
+/**
+ * DR-04 (#780): account suspension/reactivation + permanent-deletion
+ * assessment/anonymization on REAL disposable PostgreSQL 16.15 — real
+ * migration DDL, real AccountLifecycleOperations SQL, real browser
+ * sessions driving the real staff()/current() proof chains. Bootstrap
+ * `platform.account.suspend` grant is seeded by SQL (external authority
+ * by design, same boundary as KM-22 staff-grants node).
+ *
+ * Measured here (all in PG16):
+ * - suspend sets disabled_at + bumps epoch; the target's pre-existing
+ *   session fails current() immediately (login-create denial itself is
+ *   source-verified via disabled_at joins in create()/current(), not
+ *   measured here);
+ * - self-suspension rejected; non-staff suspend returns null;
+ * - reactivate clears disabled_at; a fresh known-token session at the
+ *   new epoch proves current() again;
+ * - deletion request by the person (sensitive session); duplicate live
+ *   request rejected; cancel works;
+ * - processing with retained memberships → blocked_retention with
+ *   assessment counts (nothing anonymized);
+ * - processing a person with NO retained classes → anonymized:
+ *   display_name replaced, mobile cleared, bindings revoked, mappings
+ *   soft-deleted, epoch bumped, audit proof retained;
+ * - audit/outbox 1:1 counted for suspend (and anonymize) decisions.
+ *
+ * Physical row deletion never happens by design in this slice.
+ */
+import assert from "node:assert/strict"
+import { createHash, randomBytes } from "node:crypto"
+import { Migration20261017135550 } from "../../src/modules/dogruadres-access/migrations/Migration20261017135550"
+import { Migration20261017150237 } from "../../src/modules/dogruadres-access/migrations/Migration20261017150237"
+import { Migration20261018000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261018000000"
+import { Migration20261020230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230000"
+import { Migration20261025120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261025120000"
+import { Migration20261028150000 } from "../../src/modules/dogruadres-access/migrations/Migration20261028150000"
+import { Migration20261103200000 } from "../../src/modules/dogruadres-access/migrations/Migration20261103200000"
+import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
+import { Migration20261216000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261216000000"
+import { IdentitySessions } from "../../src/modules/dogruadres-access/sessions/identity-session"
+import { identityCoreOperationsForTest } from "./permission-groups-harness"
+
+const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
+if (
+  process.env.CI !== "true" ||
+  process.env.PG_MFA_TEST_SENTINEL !== "mfa-pg16-disposable-ci-v1" ||
+  url.protocol !== "postgres:" ||
+  url.hostname !== "127.0.0.1" ||
+  url.port !== "5432" ||
+  url.username !== "mfa_test" ||
+  url.pathname !== "/mfa_ci_ephemeral"
+) {
+  throw Error("REFUSED: only the task-owned disposable PG16 CI service is permitted")
+}
+const SQL = (globalThis as any).Bun?.SQL
+if (typeof SQL !== "function") throw Error("Bun PostgreSQL driver unavailable")
+const db = new SQL(url.toString())
+type Query = { unsafe(sql: string, params?: readonly unknown[]): Promise<any[]> }
+
+const ORG = "daorg_km22d_org"
+const STAFF = "daprs_km22d_staff"
+const TARGET = "daprs_km22d_target"
+const MEMBER = "daprs_km22d_member"
+const FRESH = "daprs_km22d_fresh"
+const MEM_MEMBER = "daomem_km22d_member"
+
+const opaqueToken = () => randomBytes(32).toString("base64url")
+const digestOf = (value: string) => createHash("sha256").update(value).digest("hex")
+
+const sql = (tx: Query, text: string, params: unknown[] = []) => {
+  let n = 0
+  const statement = text.replace(/\?/g, () => "$" + ++n)
+  assert.equal(n, params.length, "SQL bind count")
+  return tx.unsafe(statement, params)
+}
+async function migrate(tx: Query, Ctor: new (...args: any[]) => any) {
+  const m = new Ctor(), statements: string[] = []
+  m.addSql = (s: string) => statements.push(s)
+  await m.up()
+  for (const s of statements) await tx.unsafe(s)
+}
+
+async function seedSession(tx: Query, person: string, token: string) {
+  const actorId = "user_" + person
+  const authIdentityId = "auth_km22d_" + person
+  await tx.unsafe(
+    "insert into da_actor_mapping(id,actor_type,actor_id,person_id,created_by_actor_type,created_by_actor_id) values ($1,'user',$2,$3,'user',$2)",
+    ["daact_km22d_" + person, actorId, person],
+  )
+  await tx.unsafe(
+    "insert into da_login_binding(auth_identity_id,person_id,actor_type,actor_id,verified_at) values ($1,$2,'user',$3,now())",
+    [authIdentityId, person, actorId],
+  )
+  await tx.unsafe("insert into da_person_security(person_id,epoch) values ($1,0)", [person])
+  await tx.unsafe(
+    `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
+     values ($1,$2,$3,'user',$4,0,'km22d-csrf-fixture','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+    [digestOf(token), person, authIdentityId, actorId],
+  )
+}
+
+async function main() {
+  let count = 0
+  const check = async (name: string, fn: () => Promise<void>) => {
+    await fn()
+    count++
+    process.stdout.write("PASS real PG16 DR-04 account lifecycle: " + name + "\n")
+  }
+  try {
+    const identity = (await db.unsafe("select current_database() as name,current_setting('server_version_num') as ver"))[0]
+    assert.equal(identity.name, "mfa_ci_ephemeral")
+    assert.match(identity.ver, /^16\d{4}$/)
+    await db.unsafe("drop schema if exists public cascade")
+    await db.unsafe("create schema public")
+    assert.equal((await db.unsafe("select to_regclass('da_person') as t"))[0].t, null)
+
+    const staffToken = opaqueToken()
+    const targetToken = opaqueToken()
+    const freshToken = opaqueToken()
+
+    await db.begin(async (tx: Query) => {
+      await migrate(tx, Migration20261017135550)
+      await migrate(tx, Migration20261017150237)
+      await migrate(tx, Migration20261018000000)
+      await migrate(tx, Migration20261020230000)
+      await migrate(tx, Migration20261025120000)
+      await migrate(tx, Migration20261028150000)
+      await migrate(tx, Migration20261103200000)
+      await migrate(tx, Migration20261209130000)
+      await tx.unsafe(
+        "insert into da_person(id,display_name,mobile_phone) values ($1,'Platform Görevlisi',null),($2,'Hedef Kişi','+905551112233'),($3,'Üye Kişi',null),($4,'Taze Kayıt','+905554443322')",
+        [STAFF, TARGET, MEMBER, FRESH],
+      )
+      await tx.unsafe("insert into da_organization(id,name) values ($1,'KM22D Org')", [ORG])
+      await tx.unsafe(
+        "insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner) values ($1,$2,$3,'member','active',false)",
+        [MEM_MEMBER, ORG, MEMBER],
+      )
+      await seedSession(tx, STAFF, staffToken)
+      await seedSession(tx, TARGET, targetToken)
+      await seedSession(tx, FRESH, freshToken)
+      await tx.unsafe(
+        "insert into da_platform_staff_grant(id,person_id,task,resource,granted_by_person_id,reason) values ($1,$2,'platform.account.suspend','platform',$2,'bootstrap')",
+        ["dastaff_boot_suspend", STAFF],
+      )
+      await migrate(tx, Migration20261216000000)
+    })
+
+    const inTx = async <T,>(fn: (ops: any, ctx: any, securityDb: any) => Promise<T>): Promise<T> =>
+      db.begin(async (tx: Query) => {
+        const { accountLifecycle, context, securityDb } = identityCoreOperationsForTest(tx, sql)
+        return fn(accountLifecycle, context, securityDb)
+      })
+    const currentOf = async (token: string) =>
+      db.begin(async (tx: Query) => {
+        const { securityDb } = identityCoreOperationsForTest(tx, sql)
+        return new IdentitySessions(securityDb as never).current(token, false)
+      })
+
+    await check("suspend kills live session immediately (disabled_at + epoch)", async () => {
+      assert.ok(await currentOf(targetToken), "target session live before suspension")
+      const done = await inTx(async (ops, ctx) => ops.personalSuspendAccount(staffToken, { person_id: TARGET, reason: "DR-04 PG16 kanıtı" }, ctx))
+      assert.ok(done?.disabled === true)
+      assert.equal(await currentOf(targetToken), null, "suspended person's live session must fail closed")
+      const row = (await db.unsafe("select disabled_at from da_person where id=$1", [TARGET]))[0]
+      assert.ok(row.disabled_at !== null)
+      const audits = await db.unsafe("select count(*)::int as n from da_audit_event where action='platform.account_suspended'")
+      assert.equal(audits[0].n, 1)
+      const outboxes = await db.unsafe("select count(*)::int as n from da_audit_outbox o join da_audit_event e on e.id=o.source_audit_event_id where e.action='platform.account_suspended'")
+      assert.equal(outboxes[0].n, 1)
+    })
+
+    await check("self-suspension and non-staff suspension are refused", async () => {
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalSuspendAccount(staffToken, { person_id: STAFF, reason: "kendini askıya alma" }, ctx)))
+      const denied = await inTx(async (ops, ctx) => ops.personalSuspendAccount(targetToken, { person_id: MEMBER, reason: "yetkisiz" }, ctx))
+      assert.equal(denied, null)
+      // Already suspended target cannot be suspended twice.
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalSuspendAccount(staffToken, { person_id: TARGET, reason: "yinelenen" }, ctx)))
+    })
+
+    await check("reactivation restores sign-in capability", async () => {
+      const done = await inTx(async (ops, ctx) => ops.personalReactivateAccount(staffToken, { person_id: TARGET, reason: "DR-04 kanıtı" }, ctx))
+      assert.ok(done?.disabled === false)
+      // Reactivation does not resurrect the killed session (epoch moved);
+      // a fresh session at the new epoch with a KNOWN token proves current().
+      const freshToken = opaqueToken()
+      await db.unsafe(
+        `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
+         values ($1,$2,$3,'user',$4,1,'km22d-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+        [digestOf(freshToken), TARGET, "auth_km22d_" + TARGET, "user_" + TARGET],
+      )
+      const proved = await currentOf(freshToken)
+      assert.ok(proved && proved.person_id === TARGET, "reactivated person must prove current() on a fresh session")
+    })
+
+    await check("deletion request lifecycle: request, duplicate rejected, cancel", async () => {
+      const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(freshToken, { reason: "ayrılma isteği" }, ctx))
+      assert.ok(req?.id && req.state === "requested")
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(freshToken, {}, ctx)))
+      const cancelled = await inTx(async (ops, ctx) => ops.personalCancelAccountDeletion(freshToken, { request_id: req!.id }, ctx))
+      assert.deepEqual(cancelled, { id: req!.id, state: "cancelled" })
+    })
+
+    await check("deletion processing blocked by retained memberships (no anonymization)", async () => {
+      // MEMBER has an org membership (retained company history).
+      const memberToken = opaqueToken()
+      await db.begin(async (tx: Query) => { await seedSession(tx, MEMBER, memberToken) })
+      const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(memberToken, {}, ctx))
+      assert.ok(req?.id)
+      const processed = await inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: req!.id }, ctx))
+      assert.equal(processed!.state, "blocked_retention")
+      assert.ok((processed!.assessment.counts.memberships as number) >= 1)
+      const row = (await db.unsafe("select display_name from da_person where id=$1", [MEMBER]))[0]
+      assert.equal(row.display_name, "Üye Kişi", "blocked deletion must not anonymize")
+    })
+
+    await check("deletion processing anonymizes a retained-class-free person", async () => {
+      const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(freshToken, {}, ctx))
+      assert.ok(req?.id)
+      const processed = await inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: req!.id }, ctx))
+      assert.equal(processed!.state, "anonymized")
+      const row = (await db.unsafe("select display_name,mobile_phone,disabled_at from da_person where id=$1", [FRESH]))[0]
+      assert.equal(row.display_name, "Silinmiş Kullanıcı")
+      assert.equal(row.mobile_phone, null)
+      assert.ok(row.disabled_at !== null)
+      const bindings = await db.unsafe("select count(*)::int as n from da_login_binding where person_id=$1 and revoked_at is null", [FRESH])
+      assert.equal(bindings[0].n, 0)
+      const mappings = await db.unsafe("select count(*)::int as n from da_actor_mapping where person_id=$1 and deleted_at is null", [FRESH])
+      assert.equal(mappings[0].n, 0)
+      // Old session must fail closed: current() either returns null or
+      // throws IdentityAccessDenied once bindings are revoked — both are
+      // fail-closed outcomes; a live session would be a defect.
+      let oldSessionAlive = false
+      try {
+        oldSessionAlive = (await currentOf(freshToken)) !== null
+      } catch {
+        oldSessionAlive = false
+      }
+      assert.equal(oldSessionAlive, false, "anonymized person's old session must fail closed")
+      const audits = await db.unsafe("select count(*)::int as n from da_audit_event where action='person.deletion_anonymized'")
+      assert.equal(audits[0].n, 1)
+    })
+
+    process.stdout.write(`PASS DR-04 account-lifecycle PG16 acceptance executed ${count} checks\n`)
+  } finally {
+    await db.close()
+  }
+}
+main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })

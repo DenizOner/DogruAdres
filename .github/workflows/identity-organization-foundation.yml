@@ -896,6 +896,9 @@ jobs:
           # DR-01 (#780): protected-Owner removal 10+20 process on real PG16
           # (initiate/object/execute/review with sole-owner guard).
           bun integration-tests/postgres/owner-removals.pg16.test.ts
+          # DR-04 (#780): account suspension/reactivation + deletion
+          # assessment/anonymization on real PG16.
+          bun integration-tests/postgres/account-lifecycle-km22.pg16.test.ts
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts

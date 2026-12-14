@@ -8,7 +8,7 @@ import {
 } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 
-import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, OwnerRemoval, Person, PermissionGroup, PermissionGroupMembership, PersonalPermission } from "./models"
+import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, OwnerRemoval, Person, PersonDeletionRequest, PermissionGroup, PermissionGroupMembership, PersonalPermission } from "./models"
 
 import { IdentitySessions, securitySql, type BrowserMfaPurpose, type SecuritySql } from "./sessions/identity-session"
 import { type MfaAuditActor } from "./mfa/mfa-persistence"
@@ -59,6 +59,7 @@ import { OrganizationMembershipOperations } from "./memberships/organization-mem
 import { PlatformStaffOperations } from "./platform/staff-grants"
 import { PermissionGroupOperations } from "./authorization/permission-groups"
 import { OwnerRemovalOperations } from "./authorization/owner-removals"
+import { AccountLifecycleOperations } from "./platform/account-lifecycle"
 import { IdentityCoreOperations } from "./identity/identity-core-operations"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "./foundation-types"
 
@@ -86,6 +87,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   PermissionGroupMembership,
   PersonalPermission,
   OwnerRemoval,
+  PersonDeletionRequest,
   Invitation,
   AuditEvent,
   AuditOutbox,
@@ -472,6 +474,13 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   async personalTestPlatformSmtpSettings( token: string, targetRecipient: string, candidateSettings?: Partial<UpdateSmtpSettingsInput>, @MedusaContext() context: Context = {} ) { return this.smtpOperations_(context).personalTestPlatformSmtpSettings(token, targetRecipient, candidateSettings, context) }
   private permissionGroups_() { return new PermissionGroupOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
   private ownerRemovals_() { return new OwnerRemovalOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
+  private accountLifecycle_() { return new AccountLifecycleOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
+  @InjectTransactionManager() async personalSuspendAccount(token:string,input:{person_id:string;reason:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalSuspendAccount(token, input, context) }
+  @InjectTransactionManager() async personalReactivateAccount(token:string,input:{person_id:string;reason:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalReactivateAccount(token, input, context) }
+  @InjectTransactionManager() async personalRequestAccountDeletion(token:string,input:{reason?:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalRequestAccountDeletion(token, input, context) }
+  @InjectTransactionManager() async personalCancelAccountDeletion(token:string,input:{request_id:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalCancelAccountDeletion(token, input, context) }
+  @InjectTransactionManager() async personalProcessAccountDeletion(token:string,input:{request_id:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalProcessAccountDeletion(token, input, context) }
+  @InjectTransactionManager() async personalListAccountDeletions(token:string, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalListAccountDeletions(token, context) }
   @InjectTransactionManager() async personalInitiateOwnerRemoval(token:string,input:{organization_id:string;membership_id:string;reason:string}, @MedusaContext() context:Context={}) { return this.ownerRemovals_().personalInitiateOwnerRemoval(token, input, context) }
   @InjectTransactionManager() async personalObjectOwnerRemoval(token:string,input:{removal_id:string}, @MedusaContext() context:Context={}) { return this.ownerRemovals_().personalObjectOwnerRemoval(token, input, context) }
   @InjectTransactionManager() async personalExecuteOwnerRemoval(token:string,input:{removal_id:string}, @MedusaContext() context:Context={}) { return this.ownerRemovals_().personalExecuteOwnerRemoval(token, input, context) }

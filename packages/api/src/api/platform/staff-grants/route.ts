@@ -29,7 +29,26 @@ const revokeBody = z.object({
   reason: z.string().trim().max(500).optional(),
 }).strict()
 
-const postBody = z.union([assignBody, revokeBody])
+// DR-04 (#780): account suspension / reactivation / deletion processing.
+// Caller must hold the platform.account.suspend task grant (service gate).
+const suspendBody = z.object({
+  action: z.literal("suspend_account"),
+  person_id: personId,
+  reason: z.string().trim().min(1).max(500),
+}).strict()
+
+const reactivateBody = z.object({
+  action: z.literal("reactivate_account"),
+  person_id: personId,
+  reason: z.string().trim().min(1).max(500),
+}).strict()
+
+const processDeletionBody = z.object({
+  action: z.literal("process_deletion"),
+  request_id: z.string().min(1).max(128),
+}).strict()
+
+const postBody = z.union([assignBody, revokeBody, suspendBody, reactivateBody, processDeletionBody])
 
 function statusForError(error: unknown): { status: number; message: string } {
   if (error instanceof IdentityAccessDenied) return { status: 403, message: "Access denied" }
@@ -62,7 +81,12 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       if (!result) return res.status(403).json({ message: "Access denied" })
       return res.json(result)
     }
-    if (view !== "" && view !== "grants") return res.status(400).json({ message: "Invalid input" })
+    if (view !== "" && view !== "grants" && view !== "deletions") return res.status(400).json({ message: "Invalid input" })
+    if (view === "deletions") {
+      const deletions = await access(req).personalListAccountDeletions(sessionToken(req))
+      if (!deletions) return res.status(403).json({ message: "Access denied" })
+      return res.json({ deletions })
+    }
     const grants = await access(req).personalListStaffGrants(sessionToken(req))
     if (!grants) return res.status(403).json({ message: "Access denied" })
     return res.json({ grants })
@@ -88,6 +112,29 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       })
       if (!grant) return res.status(403).json({ message: "Access denied" })
       return res.status(201).json({ grant })
+    }
+    if (data.action === "suspend_account") {
+      const result = await access(req).personalSuspendAccount(sessionToken(req), {
+        person_id: data.person_id,
+        reason: data.reason,
+      })
+      if (!result) return res.status(403).json({ message: "Access denied" })
+      return res.json({ result })
+    }
+    if (data.action === "reactivate_account") {
+      const result = await access(req).personalReactivateAccount(sessionToken(req), {
+        person_id: data.person_id,
+        reason: data.reason,
+      })
+      if (!result) return res.status(403).json({ message: "Access denied" })
+      return res.json({ result })
+    }
+    if (data.action === "process_deletion") {
+      const result = await access(req).personalProcessAccountDeletion(sessionToken(req), {
+        request_id: data.request_id,
+      })
+      if (!result) return res.status(403).json({ message: "Access denied" })
+      return res.json({ result })
     }
     const result = await access(req).personalRevokeStaffGrant(sessionToken(req), {
       grant_id: data.grant_id,
