@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import {request} from "node:https"
 import {readFileSync} from "node:fs"
-import type { B06Chrome } from "./b06-ui-browser"
-import { until } from "./b19-browser"
+import type { B06Chrome } from "./mfa-enrollment-ui-browser"
+import { until } from "./managed-chrome-browser"
 
 type Db=(sql:string,params?:unknown[])=>Promise<any[]>
 type Reply={status:number;body:any}

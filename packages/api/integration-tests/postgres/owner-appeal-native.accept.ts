@@ -16,10 +16,10 @@ import {createServer as plainServer} from "node:http"
 import {Client} from "@medusajs/framework/pg"
 import {approveSellerWorkflow} from "@mercurjs/core/workflows"
 import {createPersonalHttpApp} from "../../src/scripts/personal-http-runtime"
-import {B06Chrome} from "./b06-ui-browser"
-import {otp} from "./b19-browser"
+import {B06Chrome} from "./mfa-enrollment-ui-browser"
+import {otp} from "./managed-chrome-browser"
 
-const testPath="./integration-tests/postgres/demir-364-owner-appeal-native.accept.ts"
+const testPath="./integration-tests/postgres/owner-appeal-native.accept.ts"
 const adminUrl=new URL(process.env.PG_MFA_TEST_URL??"postgres://invalid/invalid")
 const sentinel=process.env.PG_MFA_TEST_SENTINEL==="mfa-pg16-disposable-ci-v1"
 const ci=process.env.GITHUB_ACTIONS==="true"&&process.env.CI==="true"&&
@@ -71,7 +71,7 @@ function child(args:string[],env:NodeJS.ProcessEnv,stage:string,timeout=210000){
     const matched=[...text.matchAll(/STEP DEMIR364 scenario: ([a-z0-9-]+)/g)]
       .map(x=>x[1]).filter(x=>allowed.some(a=>a===x))
     const stageAt=matched.at(-1)??"none"
-    const localFrames=[...text.matchAll(/(?:demir-364-owner-appeal-native\.accept\.ts|b06-ui-browser\.ts|native-verification-browser\.ts):(\d+)(?::(\d+))?/g)]
+    const localFrames=[...text.matchAll(/(?:owner-appeal-native\.accept\.ts|mfa-enrollment-ui-browser\.ts|native-verification-browser\.ts):(\d+)(?::(\d+))?/g)]
       .map(x=>({line:Number(x[1]),col:Number(x[2]??1)}))
       .filter(x=>Number.isSafeInteger(x.line)&&x.line>=1&&x.line<=2500&&
         Number.isSafeInteger(x.col)&&x.col>=1&&x.col<=300)
@@ -143,7 +143,7 @@ async function driver(){
       {...env,DOGRUADRES_IDENTITY_ENABLED:"false"},"migration",210000)
     child(["run","medusa","exec",testPath],env,"prepare",210000)
     // Existing signed R1 helper requires zero other connections and two prepared identities.
-    child([ "./integration-tests/postgres/b06-activation.pg16.ts"],
+    child([ "./integration-tests/postgres/activation-a.pg16.ts"],
       {...env,DEMIR_364_STAGE:"activation"},"activation",120000)
     const runEnv={...env,DEMIR_364_STAGE:"scenario",
       DOGRUADRES_MFA_RUNTIME_ENABLED:"true",

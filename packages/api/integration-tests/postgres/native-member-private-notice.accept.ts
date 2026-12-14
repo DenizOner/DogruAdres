@@ -8,8 +8,8 @@ import assert from "node:assert/strict"
 import {randomBytes} from "node:crypto"
 import {createServer} from "node:net"
 import {runOwnerClosingEmailTick} from "../../src/jobs/dogruadres-platform-closing-email"
-import {until} from "./b19-browser"
-import type {B06Chrome} from "./b06-ui-browser"
+import {until} from "./managed-chrome-browser"
+import type {B06Chrome} from "./mfa-enrollment-ui-browser"
 
 export async function verifyB22CoownerNativeMemberReadback(input:{
   browser:B06Chrome;reviewer:B06Chrome;container:any;

@@ -1,7 +1,7 @@
 /** Task-only two-Staff concurrency proof over real HTTPS/PG16. No production writes. */
 import assert from "node:assert/strict"
 import {randomBytes} from "node:crypto"
-import {B06Chrome} from "./b06-ui-browser"
+import {B06Chrome} from "./mfa-enrollment-ui-browser"
 import {verifyTwoStoreSameHandleApprovalRace} from "./store-rename-handle-race.accept"
 
 type Rows=(sql:string,params?:unknown[])=>Promise<any[]>

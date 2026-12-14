@@ -6,7 +6,7 @@
  */
 import assert from "node:assert/strict"
 import {createHash} from "node:crypto"
-import type {B06Chrome} from "./b06-ui-browser"
+import type {B06Chrome} from "./mfa-enrollment-ui-browser"
 
 type DbRows=(sql:string,values?:unknown[])=>Promise<any[]>
 const readOnlyScript=

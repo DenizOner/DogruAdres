@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict"
 import {randomBytes} from "node:crypto"
-import {B06Chrome} from "./b06-ui-browser"
+import {B06Chrome} from "./mfa-enrollment-ui-browser"
 
 type Rows=(sql:string,params?:unknown[])=>Promise<any[]>
 

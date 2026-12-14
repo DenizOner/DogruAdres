@@ -1,7 +1,7 @@
 /** Task-only real HTTPS/Chrome/PG16 acceptance: no real commercial accounts. */
 import assert from "node:assert/strict"
 import {randomBytes} from "node:crypto"
-import {B06Chrome} from "./b06-ui-browser"
+import {B06Chrome} from "./mfa-enrollment-ui-browser"
 import {createProductsWorkflow,createOffersWorkflow,completeCartWithSplitOrdersWorkflow} from "@mercurjs/core/workflows"
 import {addToCartWorkflow} from "@medusajs/medusa/core-flows"
 type Rows=(sql:string,params?:any[])=>Promise<any[]>

@@ -521,6 +521,15 @@ DoğruAdres is the product and development target. Mercur, Medusa, Redis and Pos
 
 This policy follows the latest explicit Product Owner scope instruction. It preserves accepted product decisions and ADR history, grants no implementation or database permission, and does not authorize remote publication.
 
+## Task and agent codenames must not appear in file names or code
+
+Internal task codes and agent codenames are process labels, not product or domain names. They **must not** be used in file or directory names, or in code — identifiers, string literals, log/evidence markers, test names, and workflow/job/scope names in code or configuration introduced or touched by a change.
+
+- Known families (non-exhaustive): `B01`–`B22`, `P01`–`P26`, `M0`–`M2`, `KM-01`–`KM-22` (including bare `km`/`km22` tags), `DR-##`, `T01`–`T17`, `INT##`, GitHub issue numbers used as filename prefixes/suffixes, and agent codenames such as Ali, Barış/Baris, Cem, Can, Demir, Emre, Hakan, İsmail/Ismail, Fikret and similar person codenames.
+- Use descriptive domain/behavior names instead (e.g. `permission-groups-harness.ts`, not `permission-groups-km22-harness.ts`; `membership-list-ui-browser.ts`, not `b05-ui-browser.ts`). If removing a code would collide in the same directory, choose a descriptive differentiator from actual behavior; use a neutral letter suffix only for functionally identical copies.
+- Scope and exceptions: version/platform markers that are not task codes (e.g. `pg16` = PostgreSQL 16) remain. Canonical decision identifiers in prose/records (`DA-*`, `ADR-*`) and external identifiers that must match reality (existing Git branch names in equality guards, issue references linking canonical records) are not file names — do not falsify them by renaming strings. Where a code is embedded in an existing domain/feature name across identifiers (legacy debt), do not expand it; rename only under a dedicated, separately reviewed refactor.
+- Legacy occurrences: never add new ones. When a change touches a file whose name contains a task/agent code, rename it in the same change and update every reference (imports including extensionless specifiers, workflow paths, allowlists, and escaped/regex forms); verify by repository grep that no old-name reference remains. New task proposals must not invent new codename families for file/code naming; track work by canonical Issue/PR records, not by codes in names.
+
 ## Active delivery and authorization policies (ADR-0007, #206, #147)
 
 ## Binding Vehicle authorization Policy A
