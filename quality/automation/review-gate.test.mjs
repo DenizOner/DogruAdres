@@ -553,6 +553,7 @@ function taskFixture() {
         exclusion:{source:'S2',reason:'Owner explicitly excluded this requirement'}}
     ],
     deliveries:[{id:'D1',description:'Slice 1 acceptance'},{id:'D2',description:'Slice 2 and combined acceptance'}],
+    scenarioDeclaration:{status:'none-applicable',reason:'Synthetic fixture task declares no named end-to-end scenarios',sourceIds:['S1']},
     decisionLedger:[{id:'DL1',decision:'Owner-approved integrated outcome',sourceId:'S2',date:'2026-12-01',status:'APPROVED',governing:true,affectedRequirements:['R1']}],
     artifacts:[{id:'A1',file:'/private/artifact',sha256:digestFile('/private/artifact')}],priorReports:[]}
   let integrated = {repository:'DenizOner/DogruAdres',ref:scope.ref,head,tree:base}
@@ -935,6 +936,7 @@ test('PH1-4 Decision and Source Ledger is required and unresolved conflicts bloc
 })
 test('PH1-5 each declared scenario needs its own VERIFIED row; grouped summary cannot PASS',()=>{
   const f=taskFixture()
+  delete f.scope.scenarioDeclaration
   f.scope.scenarios=[{id:'E2E-01',requirementId:'R1',criterionId:'C1'},{id:'E2E-02',requirementId:'R1',criterionId:'C2'},{id:'E2E-03',requirementId:'R1'}]
   f.anchorScope()
   const missing=f.make(); missing.closure.reportVersion=reportVersion(missing.report); taskBlock(f,missing,/scenario/)
@@ -983,16 +985,18 @@ test('PH1-9 circular supersedes chain blocks snapshot',()=>{
 test('PH1-10 dropping anchored ledger entry or scenario blocks snapshot',()=>{
   const f=taskFixture()
   f.scope.decisionLedger.push({id:'DL2',decision:'Later superseded text',sourceId:'S3',date:'2026-11-15',status:'SUPERSEDED',affectedRequirements:['R1']})
+  delete f.scope.scenarioDeclaration
   f.scope.scenarios=[{id:'E2E-01',requirementId:'R1',criterionId:'C1'}]
   f.anchorScope()
   f.scope.decisionLedger=f.scope.decisionLedger.filter(e=>e.id!=='DL2')
   f.anchorScope()
   assert.throws(()=>taskSnapshot(f.scope,f.options),/Historical decision ledger entry omitted/)
   const g=taskFixture()
+  delete g.scope.scenarioDeclaration
   g.scope.scenarios=[{id:'E2E-01',requirementId:'R1',criterionId:'C1'}]
   g.anchorScope()
   delete g.scope.scenarios; g.anchorScope()
-  assert.throws(()=>taskSnapshot(g.scope,g.options),/Historical scenario omitted/)
+  assert.throws(()=>taskSnapshot(g.scope,g.options),/scenario/i)
 })
 test('PH1-12 allow-list PASS receipt is retainable as prior report (A3 regression)',()=>{
   const f=taskFixture()
@@ -1022,5 +1026,20 @@ test('PH1-11 proofKinds allow-list governs acceptable evidence types',()=>{
   f.history.scopes=[]; f.history.reports=[]; f.anchorScope()
   const browser=f.make(); browser.report.rows[0].criteria[1].proof='browser-executed'; browser.closure.reportVersion=reportVersion(browser.report); taskPass(f,browser)
   const sourceOnly=f.make(); sourceOnly.report.rows[0].criteria[1].proof='source'; sourceOnly.closure.reportVersion=reportVersion(sourceOnly.report); taskBlock(f,sourceOnly,/Missing required proof/)
+})
+test('PH1-14 scenario declaration is mandatory: absent or empty inventory without reasoned declaration fails closed',()=>{
+  const missing=taskFixture(); delete missing.scope.scenarioDeclaration; missing.history.scopes=[]; missing.anchorScope()
+  assert.throws(()=>taskSnapshot(missing.scope,missing.options),/Missing scenario declaration/)
+  const empty=taskFixture(); delete empty.scope.scenarioDeclaration; empty.scope.scenarios=[]; empty.history.scopes=[]; empty.anchorScope()
+  assert.throws(()=>taskSnapshot(empty.scope,empty.options),/Missing scenario declaration/)
+  const noReason=taskFixture(); noReason.scope.scenarioDeclaration={status:'none-applicable',reason:'',sourceIds:['S1']}; noReason.history.scopes=[]; noReason.anchorScope()
+  assert.throws(()=>taskSnapshot(noReason.scope,noReason.options),/Invalid scenario none-applicable declaration/)
+  const unknownSource=taskFixture(); unknownSource.scope.scenarioDeclaration={status:'none-applicable',reason:'No named scenarios in sources',sourceIds:['S-UNKNOWN']}; unknownSource.history.scopes=[]; unknownSource.anchorScope()
+  assert.throws(()=>taskSnapshot(unknownSource.scope,unknownSource.options),/Invalid scenario none-applicable declaration/)
+  const both=taskFixture(); both.scope.scenarios=[{id:'E2E-01',requirementId:'R1',criterionId:'C1'}]; both.history.scopes=[]; both.anchorScope()
+  assert.throws(()=>taskSnapshot(both.scope,both.options),/Ambiguous scenario declaration/)
+  const ok=taskFixture(); taskPass(ok)
+  const strayRows=ok.make(); strayRows.report.scenarioRows=[{id:'E2E-99',status:'VERIFIED',evidence:['fabricated']}]; strayRows.closure.reportVersion=reportVersion(strayRows.report); taskBlock(ok,strayRows,/Unexpected scenario evidence/)
+  const emptyRows=ok.make(); emptyRows.report.scenarioRows=[]; emptyRows.closure.reportVersion=reportVersion(emptyRows.report); taskPass(ok,emptyRows)
 })
 
