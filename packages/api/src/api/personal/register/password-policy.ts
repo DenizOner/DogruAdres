@@ -91,14 +91,31 @@ export interface PasswordPolicyEvaluation {
 }
 
 export function evaluatePasswordPolicy(password: string): PasswordPolicyEvaluation {
+  // Identical algorithm to the storefront mirror (no ES2018 regex flags,
+  // ASCII digit class) so frontend and backend verdicts always agree:
+  // uppercase ⇔ lowercase form differs; lowercase ⇔ uppercase form
+  // differs; special ⇔ neither a cased letter nor a caseless letter
+  // block member, digit or whitespace.
   const codePoints = typeof password === "string" ? [...password] : []
   const lengthOk = codePoints.length >= PASSWORD_MIN_LENGTH && codePoints.length <= PASSWORD_MAX_LENGTH
-  const hasUppercase = /\p{Lu}/u.test(password)
-  const hasLowercase = /\p{Ll}/u.test(password)
-  const hasDigit = /\p{Nd}/u.test(password)
-  // Special = anything that is not a letter, digit/mark separator class or
-  // whitespace. Whitespace (incl. the space) never satisfies this class.
-  const hasSpecial = /[^\p{L}\p{N}\s]/u.test(password)
+  let hasUppercase = false
+  let hasLowercase = false
+  let hasDigit = false
+  let hasSpecial = false
+  if (typeof password === "string") {
+    for (const ch of password) {
+      if (ch >= "0" && ch <= "9") { hasDigit = true; continue }
+      if (/\s/.test(ch)) continue
+      const lower = ch.toLowerCase()
+      const upper = ch.toUpperCase()
+      if (ch !== lower) hasUppercase = true
+      else if (ch !== upper) hasLowercase = true
+      const isCasedLetter = ch !== lower || ch !== upper
+      const isCaselessLetter =
+        /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F]/.test(ch)
+      if (!isCasedLetter && !isCaselessLetter) hasSpecial = true
+    }
+  }
   const folded = typeof password === "string" ? foldTurkish(password) : ""
   const notCommon =
     typeof password === "string" &&
@@ -108,8 +125,8 @@ export function evaluatePasswordPolicy(password: string): PasswordPolicyEvaluati
     !folded.includes("sifre") &&
     !folded.includes("password") &&
     !folded.includes("dogruadres") &&
-    !/^(.)\1+$/s.test(password) &&
-    !/(.)\1{3,}/s.test(password)
+    !/^([\s\S])\1+$/.test(password) &&
+    !/([\s\S])\1{3,}/.test(password)
   return {
     lengthOk,
     hasUppercase,

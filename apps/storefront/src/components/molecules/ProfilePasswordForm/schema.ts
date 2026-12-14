@@ -6,6 +6,28 @@ import { z } from "zod"
 // contract the backend enforces in `evaluatePasswordPolicy` and the
 // project-layer native-reset gate applies before any native update.
 // The raw value is judged as-is: never trimmed or transformed.
+// Classes use the shared flag-free case-mapping algorithm (storefront
+// tsconfig targets ES2017, so no ES2018 regex flags).
+function passwordClasses(value: string) {
+  let hasLower = false;
+  let hasUpper = false;
+  let hasDigit = false;
+  let hasSpecial = false;
+  for (const ch of value) {
+    if (ch >= "0" && ch <= "9") { hasDigit = true; continue; }
+    if (/\s/.test(ch)) continue;
+    const lower = ch.toLowerCase();
+    const upper = ch.toUpperCase();
+    if (ch !== lower) hasUpper = true;
+    else if (ch !== upper) hasLower = true;
+    const isCasedLetter = ch !== lower || ch !== upper;
+    const isCaselessLetter =
+      /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F]/.test(ch);
+    if (!isCasedLetter && !isCaselessLetter) hasSpecial = true;
+  }
+  return { hasLower, hasUpper, hasDigit, hasSpecial };
+}
+
 export const newPasswordSchema = z
   .string()
   .refine((value) => [...value].length >= 8, {
@@ -14,16 +36,16 @@ export const newPasswordSchema = z
   .refine((value) => [...value].length <= 128, {
     message: "Parola en fazla 128 karakter olabilir",
   })
-  .refine((value) => /\p{Lu}/u.test(value), {
+  .refine((value) => passwordClasses(value).hasUpper, {
     message: "Parola en az bir büyük harf içermelidir",
   })
-  .refine((value) => /\p{Ll}/u.test(value), {
+  .refine((value) => passwordClasses(value).hasLower, {
     message: "Parola en az bir küçük harf içermelidir",
   })
-  .refine((value) => /\p{Nd}/u.test(value), {
+  .refine((value) => passwordClasses(value).hasDigit, {
     message: "Parola en az bir rakam içermelidir",
   })
-  .refine((value) => /[^\p{L}\p{N}\s]/u.test(value), {
+  .refine((value) => passwordClasses(value).hasSpecial, {
     message:
       "Parola en az bir özel karakter içermelidir (boşluk özel karakter sayılmaz)",
   })

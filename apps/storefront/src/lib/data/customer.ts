@@ -255,13 +255,23 @@ export const updateCustomerPassword = async (password: string, token: string): P
   // forward a password that cannot satisfy it. The backend remains the
   // authority — a direct API caller cannot bypass the gate.
   const codePoints = [...password].length
-  const policyOk =
-    codePoints >= 8 &&
-    codePoints <= 128 &&
-    /\p{Lu}/u.test(password) &&
-    /\p{Ll}/u.test(password) &&
-    /\p{Nd}/u.test(password) &&
-    /[^\p{L}\p{N}\s]/u.test(password)
+  let hasLower = false
+  let hasUpper = false
+  let hasDigit = false
+  let hasSpecial = false
+  for (const ch of password) {
+    if (ch >= '0' && ch <= '9') { hasDigit = true; continue }
+    if (/\s/.test(ch)) continue
+    const lower = ch.toLowerCase()
+    const upper = ch.toUpperCase()
+    if (ch !== lower) hasUpper = true
+    else if (ch !== upper) hasLower = true
+    const isCasedLetter = ch !== lower || ch !== upper
+    const isCaselessLetter =
+      /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F]/.test(ch)
+    if (!isCasedLetter && !isCaselessLetter) hasSpecial = true
+  }
+  const policyOk = codePoints >= 8 && codePoints <= 128 && hasUpper && hasLower && hasDigit && hasSpecial
   if (!policyOk) {
     return { success: false, error: 'Parola politikası karşılanmıyor. Lütfen koşulları kontrol edin.' }
   }

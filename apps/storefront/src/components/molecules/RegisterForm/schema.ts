@@ -4,8 +4,31 @@ import { z } from 'zod';
 // DR-02): 8–128 code points, at least one uppercase, one lowercase, one
 // digit and one special character (whitespace never counts) — the same
 // contract the backend enforces in `evaluatePasswordPolicy`. The raw
-// value is judged as-is: never trimmed or transformed. Length counts
-// Unicode code points; classes use Unicode properties.
+// value is judged as-is: never trimmed or transformed. Classes use the
+// shared flag-free case-mapping algorithm (storefront tsconfig targets
+// ES2017, so no ES2018 regex flags): uppercase ⇔ lowercase form
+// differs, lowercase ⇔ uppercase form differs, digit = ASCII 0-9,
+// special ⇔ neither cased/caseless letter, digit nor whitespace.
+function passwordClasses(value: string) {
+  let hasLower = false;
+  let hasUpper = false;
+  let hasDigit = false;
+  let hasSpecial = false;
+  for (const ch of value) {
+    if (ch >= '0' && ch <= '9') { hasDigit = true; continue; }
+    if (/\s/.test(ch)) continue;
+    const lower = ch.toLowerCase();
+    const upper = ch.toUpperCase();
+    if (ch !== lower) hasUpper = true;
+    else if (ch !== upper) hasLower = true;
+    const isCasedLetter = ch !== lower || ch !== upper;
+    const isCaselessLetter =
+      /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F]/.test(ch);
+    if (!isCasedLetter && !isCaselessLetter) hasSpecial = true;
+  }
+  return { hasLower, hasUpper, hasDigit, hasSpecial };
+}
+
 export const passwordSchema = z
   .string()
   .refine((value) => [...value].length >= 8, {
@@ -14,16 +37,16 @@ export const passwordSchema = z
   .refine((value) => [...value].length <= 128, {
     message: 'Password must contain up to 128 characters'
   })
-  .refine((value) => /\p{Lu}/u.test(value), {
+  .refine((value) => passwordClasses(value).hasUpper, {
     message: 'Password must contain at least one uppercase letter'
   })
-  .refine((value) => /\p{Ll}/u.test(value), {
+  .refine((value) => passwordClasses(value).hasLower, {
     message: 'Password must contain at least one lowercase letter'
   })
-  .refine((value) => /\p{Nd}/u.test(value), {
+  .refine((value) => passwordClasses(value).hasDigit, {
     message: 'Password must contain at least one number'
   })
-  .refine((value) => /[^\p{L}\p{N}\s]/u.test(value), {
+  .refine((value) => passwordClasses(value).hasSpecial, {
     message:
       'Password must contain at least one special character (whitespace does not count)'
   });

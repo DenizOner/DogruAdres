@@ -63,13 +63,31 @@ const COMMON_WEAK = new Set([
 ]);
 
 function validatePassword(password: string) {
+  // Same flag-free algorithm as the backend/storefront mirrors (see
+  // evaluatePasswordStrength). Digit class is ASCII 0-9 on all sides.
   const codePointLength = [...password].length;
+  let hasLower = false;
+  let hasUpper = false;
+  let hasDigit = false;
+  let hasSpecial = false;
+  for (const ch of password) {
+    if (ch >= '0' && ch <= '9') { hasDigit = true; continue; }
+    if (/\s/.test(ch)) continue;
+    const lower = ch.toLowerCase();
+    const upper = ch.toUpperCase();
+    if (ch !== lower) hasUpper = true;
+    else if (ch !== upper) hasLower = true;
+    const isCasedLetter = ch !== lower || ch !== upper;
+    const isCaselessLetter =
+      /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F]/.test(ch);
+    if (!isCasedLetter && !isCaselessLetter) hasSpecial = true;
+  }
   const errors = {
     tooShort: codePointLength < 8 || codePointLength > 128,
-    noLower: !/\p{Ll}/u.test(password),
-    noUpper: !/\p{Lu}/u.test(password),
-    noDigit: !/\p{Nd}/u.test(password),
-    noSymbol: !/[^\p{L}\p{N}\s]/u.test(password)
+    noLower: !hasLower,
+    noUpper: !hasUpper,
+    noDigit: !hasDigit,
+    noSymbol: !hasSpecial
   };
   const folded = foldTurkishLocal(password);
   const isCommon =
@@ -78,8 +96,8 @@ function validatePassword(password: string) {
     folded.includes('sifre') ||
     folded.includes('password') ||
     folded.includes('dogruadres') ||
-    /(.)\1{3,}/s.test(password) ||
-    /^(.)\1+$/s.test(password);
+    /([\s\S])\1{3,}/.test(password) ||
+    /^([\s\S])\1+$/.test(password);
 
   return {
     isValid:

@@ -68,16 +68,37 @@ function foldTurkish(value: string): string {
 }
 
 export function evaluatePasswordStrength(password: string): PasswordEvaluation {
-  // Canonical policy: length counts Unicode code points; classes use
-  // Unicode properties so Turkish letters classify correctly on both
-  // sides. `valid` requires every class plus the not-common protections.
-  const minLength = [...password].length >= 8 && [...password].length <= 128
-  const hasLower = /\p{Ll}/u.test(password)
-  const hasUpper = /\p{Lu}/u.test(password)
-  const hasDigit = /\p{Nd}/u.test(password)
-  const hasSpecial = /[^\p{L}\p{N}\s]/u.test(password)
+  // Canonical policy: length counts Unicode code points. Character
+  // classes are computed without ES2018 regex flags (storefront tsconfig
+  // targets ES2017) using the SAME algorithm as the backend mirror:
+  // a code point is an uppercase letter when its lowercase form differs,
+  // lowercase when its uppercase form differs, a digit when it is ASCII
+  // 0-9, whitespace when /\s/ matches, and special when it is a
+  // letter-case-bearing code point's complement — i.e. not a letter at
+  // all. Caseless letters (no case mapping) are treated as letters via
+  // the non-ASCII letter blocks below, never as special characters.
+  const codePointLength = [...password].length
+  const minLength = codePointLength >= 8 && codePointLength <= 128
+  let hasLower = false
+  let hasUpper = false
+  let hasDigit = false
+  let hasSpecial = false
+  for (const ch of password) {
+    if (ch >= "0" && ch <= "9") { hasDigit = true; continue }
+    if (/\s/.test(ch)) continue
+    const lower = ch.toLowerCase()
+    const upper = ch.toUpperCase()
+    if (ch !== lower) hasUpper = true
+    else if (ch !== upper) hasLower = true
+    // Letters: any case-mapping change, or a caseless letter in the
+    // major non-Latin letter blocks. Everything else is special.
+    const isCasedLetter = ch !== lower || ch !== upper
+    const isCaselessLetter =
+      /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F]/.test(ch)
+    if (!isCasedLetter && !isCaselessLetter) hasSpecial = true
+  }
   const folded = foldTurkish(password)
-  const hasRepetitionRun = /(.)\1{3,}/s.test(password)
+  const hasRepetitionRun = /([\s\S])\1{3,}/.test(password)
   const notCommon =
     password.length === 0 ||
     (!COMMON_WEAK.has(folded) &&
@@ -86,7 +107,7 @@ export function evaluatePasswordStrength(password: string): PasswordEvaluation {
       !folded.includes("password") &&
       !folded.includes("dogruadres") &&
       !hasRepetitionRun &&
-      !/^(.)\1+$/s.test(password))
+      !/^([\s\S])\1+$/.test(password))
 
   const checks = [minLength, hasLower, hasUpper, hasDigit, hasSpecial]
   const passed = checks.filter(Boolean).length
