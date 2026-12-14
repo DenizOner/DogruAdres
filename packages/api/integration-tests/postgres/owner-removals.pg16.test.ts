@@ -36,7 +36,7 @@ import { Migration20261025120000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261028150000 } from "../../src/modules/dogruadres-access/migrations/Migration20261028150000"
 import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
 import { Migration20261215000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261215000000"
-import { identityCoreOperationsForTest } from "./permission-groups-km22-harness"
+import { identityCoreOperationsForTest } from "./permission-groups-harness"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
 if (

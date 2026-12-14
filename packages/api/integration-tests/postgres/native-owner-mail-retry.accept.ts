@@ -8,7 +8,7 @@
 import assert from "node:assert/strict"
 import {createServer} from "node:net"
 import {runOwnerClosingEmailTick} from "../../src/jobs/dogruadres-platform-closing-email"
-import type {B06Chrome} from "./b06-ui-browser"
+import type {B06Chrome} from "./mfa-enrollment-ui-browser"
 
 type Query=(sql:string,params?:unknown[])=>Promise<any[]>
 const proofMarker="PASS B22 Chrome/HTTPS/PG16: second protected Owner native Medusa verification then own +24h retry, one loopback SMTP 250, first Owner record unchanged, two receipts, replay safe, mailbox delivery unverified"

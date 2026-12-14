@@ -2,7 +2,7 @@
 export const htmlAuth: string = `
   <form id="login" style="max-width:28rem;margin:1.25rem auto;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;padding:2rem;box-shadow:0 2px 12px rgba(14,102,194,.08)">
     <div style="margin-bottom:1.5rem">
-      <span style="font-size:.6875rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--da-blue)">Kurumsal B4B Oturumu</span>
+      <span style="font-size:.6875rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--da-blue)">Kurumsal AI4B Oturumu</span>
       <h2 style="margin:.25rem 0 .375rem;font-size:1.5rem;font-weight:700;color:var(--da-ink)">Giriş Yap</h2>
       <p style="margin:0;font-size:.875rem;color:var(--da-ink-muted)">Kişisel çalışma alanınıza güvenli erişim.</p>
     </div>
@@ -33,7 +33,7 @@ export const htmlAuth: string = `
   </details>
   <form id="challenge" hidden aria-labelledby="challenge-heading" style="max-width:28rem;margin:1.25rem auto;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;padding:2rem;box-shadow:0 2px 12px rgba(14,102,194,.08)">
     <div style="margin-bottom:1.5rem">
-      <span style="font-size:.6875rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--da-blue)">Kurumsal B4B Oturumu</span>
+      <span style="font-size:.6875rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--da-blue)">Kurumsal AI4B Oturumu</span>
       <h2 id="challenge-heading" style="margin:.25rem 0 .375rem;font-size:1.5rem;font-weight:700;color:var(--da-ink)">İki Faktörlü Doğrulama</h2>
       <p style="margin:0;font-size:.875rem;color:var(--da-ink-muted)">Kimlik doğrulama uygulamanızdaki 6 haneli kodu veya kurtarma kodunuzu girin.</p>
     </div>
@@ -49,7 +49,7 @@ export const htmlAuth: string = `
   </form>
   <section id="mfa-enrollment" hidden aria-labelledby="mfa-enrollment-heading" style="max-width:28rem;margin:1.25rem auto;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;padding:2rem;box-shadow:0 2px 12px rgba(14,102,194,.08)">
     <div style="margin-bottom:1.5rem">
-      <span style="font-size:.6875rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--da-blue)">Kurumsal B4B Oturumu</span>
+      <span style="font-size:.6875rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--da-blue)">Kurumsal AI4B Oturumu</span>
       <h2 id="mfa-enrollment-heading" style="margin:.25rem 0 .375rem;font-size:1.5rem;font-weight:700;color:var(--da-ink)">MFA İlk Kurulumu</h2>
       <p style="margin:0;font-size:.875rem;color:var(--da-ink-muted);line-height:1.6">Kurulum için mevcut hesabınızın parolasını yeniden doğrulayın. Daha önce başlanmış kurulum, aynı kimlik doğrulama uygulamasındaki kodla sürdürülebilir.</p>
     </div>

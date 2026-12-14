@@ -8,7 +8,7 @@ import { verifyB22OwnedSellerConstraints } from "./ownership.pg16.test"
 import { createHash, randomBytes } from "node:crypto"
 import { Migration20261106090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261106090000"
 import { spawn, spawnSync } from "node:child_process"
-import { splitB06Diagnostic } from "./b06-diagnostic-output.mjs"
+import { splitB06Diagnostic } from "./diagnostic-output.mjs"
 import { mkdtempSync, readdirSync, rmSync, unlinkSync, rmdirSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -506,7 +506,7 @@ async function run(){
         }
         const script="./integration-tests/postgres/store-ui.exec.ts"
         assert.ok((await invoke(script,{...task,B22_UI_PREPARE:"true"})).includes("PASS B22 test fixture:"))
-        assert.ok((await invoke("./integration-tests/postgres/b06-activation.pg16.ts",task,true)).includes("PASS B06 disposable native activation"))
+        assert.ok((await invoke("./integration-tests/postgres/activation-a.pg16.ts",task,true)).includes("PASS B06 disposable native activation"))
         const result=await invoke(script,{...task,DOGRUADRES_MFA_RUNTIME_ENABLED:"true",
           DOGRUADRES_MFA_SETTINGS_ENABLED:"true",DOGRUADRES_MFA_ENROLLMENT_ENABLED:"true"})
         if(process.env.B22_ADMIN_SMTP==="true"){
@@ -794,7 +794,7 @@ async function run(){
 
       if (scope === "b02") {
         const b02=spawnSync(process.execPath,["run","medusa","exec",
-          "./integration-tests/postgres/b02-negatives.exec.ts"],{
+          "./integration-tests/postgres/negatives.exec.ts"],{
           cwd:process.cwd(),env:nativeEnv,encoding:"utf8",timeout:120000,maxBuffer:2*1024*1024,
         })
         // Only explicit sanitized evidence is published; never native debug output.
@@ -806,7 +806,7 @@ async function run(){
 
       if (scope === "b04") {
         const b04=spawnSync(process.execPath,["run","medusa","exec",
-          "./integration-tests/postgres/b04-roles-and-access.exec.ts"],{
+          "./integration-tests/postgres/roles-and-access.exec.ts"],{
           cwd:process.cwd(),env:nativeEnv,encoding:"utf8",timeout:120000,maxBuffer:2*1024*1024,
         })
         const output=String(b04.stdout??"").split("\n").filter(line=>/^(B04_EVIDENCE |PASS B04 |BLOCKED B04 )/.test(line)).join("\n")
@@ -817,7 +817,7 @@ async function run(){
 
       if (scope === "b04-ui") {
         const browser = spawnSync(process.execPath, ["run", "medusa", "exec",
-          "./integration-tests/postgres/b04-roles-and-access.exec.ts"], {
+          "./integration-tests/postgres/roles-and-access.exec.ts"], {
           cwd: process.cwd(), env: nativeEnv, encoding: "utf8", timeout: 240000, maxBuffer: 2*1024*1024,
         })
         const output = String(browser.stdout ?? "").split("\n").filter(line => /^(B04_UI_EVIDENCE |PASS B04-UI )/.test(line)).join("\n")
@@ -828,7 +828,7 @@ async function run(){
 
       if (scope === "b05-ui") {
         const browser = spawnSync(process.execPath, ["run", "medusa", "exec",
-          "./integration-tests/postgres/b05-memberships.exec.ts"], {
+          "./integration-tests/postgres/memberships.exec.ts"], {
           cwd: process.cwd(), env: nativeEnv, encoding: "utf8", timeout: 300000, maxBuffer: 2*1024*1024,
         })
         const output = String(browser.stdout ?? "").split("\n").filter(line => /^(B05_UI_EVIDENCE |PASS B05-UI )/.test(line)).join("\n")
@@ -852,10 +852,10 @@ async function run(){
           }
           return output
         }
-        invoke('./integration-tests/postgres/b06-roles.exec.ts',{...b06Env,B06_PREPARE:'true'})
+        invoke('./integration-tests/postgres/roles-a.exec.ts',{...b06Env,B06_PREPARE:'true'})
         // Same database, no consumer during the existing signed activation CAS.
-        invoke('./integration-tests/postgres/b06-activation.pg16.ts',b06Env,true)
-        const output=invoke('./integration-tests/postgres/b06-roles.exec.ts',{...b06Env,DOGRUADRES_MFA_SETTINGS_ENABLED:'true',DOGRUADRES_MFA_ENROLLMENT_ENABLED:'true',DOGRUADRES_MFA_RUNTIME_ENABLED:'true'})
+        invoke('./integration-tests/postgres/activation-a.pg16.ts',b06Env,true)
+        const output=invoke('./integration-tests/postgres/roles-a.exec.ts',{...b06Env,DOGRUADRES_MFA_SETTINGS_ENABLED:'true',DOGRUADRES_MFA_ENROLLMENT_ENABLED:'true',DOGRUADRES_MFA_RUNTIME_ENABLED:'true'})
         assert.ok(output.includes('PASS B06-UI real Chrome/native MFA/HTTP/SQL'))
       }
 
@@ -874,10 +874,10 @@ async function run(){
           }
           return output
         }
-        invoke('./integration-tests/postgres/b07-roles.exec.ts',{...b06Env,B07_PREPARE:'true'})
+        invoke('./integration-tests/postgres/roles-b.exec.ts',{...b06Env,B07_PREPARE:'true'})
         // Same database, no consumer during the existing signed activation CAS.
-        invoke('./integration-tests/postgres/b07-activation.pg16.ts',b06Env,true)
-        const output=invoke('./integration-tests/postgres/b07-roles.exec.ts',{...b06Env,DOGRUADRES_MFA_SETTINGS_ENABLED:'true',DOGRUADRES_MFA_ENROLLMENT_ENABLED:'true',DOGRUADRES_MFA_RUNTIME_ENABLED:'true'})
+        invoke('./integration-tests/postgres/activation-b.pg16.ts',b06Env,true)
+        const output=invoke('./integration-tests/postgres/roles-b.exec.ts',{...b06Env,DOGRUADRES_MFA_SETTINGS_ENABLED:'true',DOGRUADRES_MFA_ENROLLMENT_ENABLED:'true',DOGRUADRES_MFA_RUNTIME_ENABLED:'true'})
         assert.ok(output.includes('PASS B07-UI real Chrome/native MFA/HTTP/SQL'))
       }
 
@@ -896,10 +896,10 @@ async function run(){
           }
           return output
         }
-        invoke('./integration-tests/postgres/b08-revoke-session.exec.ts',{...b06Env,B08_PREPARE:'true'})
+        invoke('./integration-tests/postgres/revoke-session.exec.ts',{...b06Env,B08_PREPARE:'true'})
         // Same database, no consumer during the existing signed activation CAS.
-        invoke('./integration-tests/postgres/b08-activation.pg16.ts',b06Env,true)
-        const output=invoke('./integration-tests/postgres/b08-revoke-session.exec.ts',{...b06Env,DOGRUADRES_MFA_SETTINGS_ENABLED:'true',DOGRUADRES_MFA_ENROLLMENT_ENABLED:'true',DOGRUADRES_MFA_RUNTIME_ENABLED:'true'})
+        invoke('./integration-tests/postgres/activation-c.pg16.ts',b06Env,true)
+        const output=invoke('./integration-tests/postgres/revoke-session.exec.ts',{...b06Env,DOGRUADRES_MFA_SETTINGS_ENABLED:'true',DOGRUADRES_MFA_ENROLLMENT_ENABLED:'true',DOGRUADRES_MFA_RUNTIME_ENABLED:'true'})
         assert.ok(output.includes('PASS B08-UI real Chrome/native MFA/HTTP/SQL'))
       }
 
@@ -918,7 +918,7 @@ async function run(){
           const runB19 = (full: boolean) => {
             const child = spawnSync(
               process.execPath,
-              ["run", "medusa", "exec", "./integration-tests/postgres/b19-notifications.exec.ts"],
+              ["run", "medusa", "exec", "./integration-tests/postgres/notifications.exec.ts"],
               {
                 cwd: process.cwd(),
                 env: { ...b19Env, B19_FULL: full ? "true" : "false" },
@@ -1056,9 +1056,9 @@ async function run(){
           throw Error("B22 native HTTP negative failed; " +
             sanitized(String(negative.error??("exit "+negative.status))+"\n"+
              String(negative.stderr??"")+"\n"+String(negative.stdout??"")))
-        const closedCatalog="PASS B22 closed B4B native HTTP: public catalog/search denied before native data; no Organization audit mutation"
+        const closedCatalog="PASS B22 closed AI4B native HTTP: public catalog/search denied before native data; no Organization audit mutation"
         if(!String(negative.stdout??"").split("\n").includes(closedCatalog))
-          throw Error("B22 closed B4B native HTTPS/Organization read gate was not executed")
+          throw Error("B22 closed AI4B native HTTPS/Organization read gate was not executed")
         process.stdout.write(closedCatalog+"\n")
         process.stdout.write(marker+"\n")
         process.stdout.write("NOT TESTED B22 native HTTP: real MFA/Chrome, verified Member link, approved Store assignment, authorized Store list\n")

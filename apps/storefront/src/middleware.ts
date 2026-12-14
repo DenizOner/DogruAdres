@@ -26,7 +26,7 @@ const makeAuthRedirect = (
   locale: string,
   reason: 'sessionRequired' | 'sessionExpired'
 ) => {
-  // Single Personal Ingress: In DoğruAdres B4B architecture (#217, #243, #255),
+  // Single Personal Ingress: In DoğruAdres AI4B architecture (#217, #243, #255),
   // there is no standalone customer login. Redirect directly to /personal.
   const redirectUrl = new URL('/personal', req.url);
 
@@ -178,7 +178,7 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // #243 closed B4B: deny unapproved Mercur B2C demo commerce routes (catalog,
+  // #243 closed AI4B: deny unapproved Mercur B2C demo commerce routes (catalog,
   // categories, cart, checkout, order), preserving server-side data isolation.
   // The approved corporate welcome page at / and /[locale] is public under #255.
   // Preserve the independently accepted Seller rename 404/200 HTTP contract:
@@ -201,7 +201,7 @@ export async function middleware(request: NextRequest) {
       status: 503,
       headers: { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow, noarchive' }
     });
-    // #243 closed B4B: redirect unauthenticated demo route access directly to /personal single ingress (#217, #243, #255)
+    // #243 closed AI4B: redirect unauthenticated demo route access directly to /personal single ingress (#217, #243, #255)
     const response = NextResponse.redirect(new URL('/personal', request.url), 307);
     response.headers.set('Cache-Control', 'private, no-store');
     response.headers.set('X-Robots-Tag', 'noindex, nofollow, noarchive');

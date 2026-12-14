@@ -461,7 +461,7 @@ jobs:
         run: node --test src/components/molecules/LoginForm/LoginForm.navigation.unit.test.mjs
       - name: Recovered orphan governance/e2e unit contracts (inventory guard)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: node --test quality/governance/review-freshness-audit.test.mjs quality/e2e/foundation-614-5-enroll-exit.unit.test.mjs quality/e2e/foundation-614-6-divergence.unit.test.mjs quality/e2e/foundation-int05-generated-crud.unit.test.mjs quality/e2e/foundation-p14-p15-proof.unit.test.mjs quality/e2e/hakan-367-mfa-admin-contract.test.mjs quality/e2e/ismail-368-person-mfa-ui-negative.unit.test.mjs quality/e2e/returns-empty-line-negative.unit.test.mjs
+        run: node --test quality/governance/review-freshness-audit.test.mjs quality/e2e/foundation-enroll-exit.unit.test.mjs quality/e2e/foundation-divergence.unit.test.mjs quality/e2e/foundation-generated-crud.unit.test.mjs quality/e2e/foundation-proof.unit.test.mjs quality/e2e/mfa-admin-contract.test.mjs quality/e2e/person-mfa-ui-negative.unit.test.mjs quality/e2e/returns-empty-line-negative.unit.test.mjs
       - name: Dashboard CSP unit contract (inventory guard direct execution)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node --test packages/api/scripts/dashboard-csp.unit.test.mjs
@@ -470,8 +470,8 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: |
-          node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs integration-tests/postgres/b22-marker-lines.test.mjs
-          bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/b06-diagnostic-output.test.mjs integration-tests/postgres/b22-marker-lines.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-smtp
+          node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs
+          bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-smtp
       - name: Focused security and authorization unit tests
         id: asvs_authz_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -545,7 +545,7 @@ jobs:
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-rehber/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-rehber/__tests__/service.unit.spec.ts src/modules/dogruadres-rehber/__tests__/validation.unit.spec.ts src/api/organization/__tests__/organization-contacts-access.unit.spec.ts src/modules/dogruadres-catalog-merge/__tests__/service.unit.spec.ts src/api/platform/__tests__/platform-catalog-merges.unit.spec.ts src/modules/dogruadres-inventory/__tests__/service.unit.spec.ts src/api/organization/__tests__/organization-inventory-access.unit.spec.ts src/modules/dogruadres-access/__tests__/platform-launcher.unit.spec.ts src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/api/organization/__tests__/organization-membership-access-control.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts src/modules/dogruadres-access/__tests__/permission-policy-km.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-4 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
+        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-rehber/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-rehber/__tests__/service.unit.spec.ts src/modules/dogruadres-rehber/__tests__/validation.unit.spec.ts src/api/organization/__tests__/organization-contacts-access.unit.spec.ts src/modules/dogruadres-catalog-merge/__tests__/service.unit.spec.ts src/api/platform/__tests__/platform-catalog-merges.unit.spec.ts src/modules/dogruadres-inventory/__tests__/service.unit.spec.ts src/api/organization/__tests__/organization-inventory-access.unit.spec.ts src/modules/dogruadres-access/__tests__/platform-launcher.unit.spec.ts src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/api/organization/__tests__/organization-membership-access-control.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts src/modules/dogruadres-access/__tests__/permission-policy.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-4 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
       # Coverage collect/upload lives after ALL coverage-producing steps
       # (see "Collect DogruAdres coverage reports for Codecov" below).
       - name: Closed public front door unit contract
@@ -557,7 +557,7 @@ jobs:
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/permission-policy-km.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts
+        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/permission-policy.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts
       # Full-glob run (TEST_TYPE=unit testMatch) executes every DogruAdres api
       # unit suite, including suites the curated lists above do not name, so
       # coverage numerator spans the whole packages/api/src denominator.
@@ -570,11 +570,11 @@ jobs:
       - name: Measured-observation fence regressions (#686/#687/#614/#764 locks, #780 KM-14, #761 P-14/P-15 + GAP-03 guards)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: .
-        run: node --test quality/e2e/foundation-687-686-measured-observation.unit.test.mjs quality/e2e/foundation-614-ambiguous-mfa.unit.test.mjs quality/e2e/foundation-764-gap-packet.unit.test.mjs quality/e2e/foundation-p14-p15-proof.unit.test.mjs quality/e2e/foundation-p14-backup-guards.unit.test.mjs
+        run: node --test quality/e2e/foundation-measured-observation.unit.test.mjs quality/e2e/foundation-ambiguous-mfa.unit.test.mjs quality/e2e/foundation-gap-packet.unit.test.mjs quality/e2e/foundation-proof.unit.test.mjs quality/e2e/foundation-backup-guards.unit.test.mjs
       - name: Buyer OrderGroup source isolation regression (#377)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: .
-        run: node --test quality/e2e/baris-377-commerce-same-person-two-org-order.unit.test.mjs
+        run: node --test quality/e2e/commerce-same-person-two-org-order.unit.test.mjs
       - name: Native HTTP test syntax only
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
@@ -583,7 +583,7 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: |
-          bun test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts integration-tests/helpers/__tests__/b19-wait-regression.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-helpers
+          bun test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts integration-tests/helpers/__tests__/wait-regression.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-helpers
           node --test ../../quality/ci/acceptance-gate.test.mjs
       - name: Coverage inventory guard - no orphan DogruAdres unit suites
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -888,14 +888,14 @@ jobs:
           # KM-22 (#780): permission-group semantics on real PG16 (real
           # migration DDL + real service SQL; only the session proof seam
           # is stubbed — see the test header for the exact boundary).
-          bun integration-tests/postgres/permission-groups-km22.pg16.test.ts
+          bun integration-tests/postgres/permission-groups.pg16.test.ts
           # KM-17/KM-16 (#780 D7): staff-grant lifecycle + Person directory
           # on real PG16 (real staff() proof chain; bootstrap grant seeded
           # by SQL as external authority by design).
-          bun integration-tests/postgres/staff-grants-km22.pg16.test.ts
+          bun integration-tests/postgres/staff-grants.pg16.test.ts
           # DR-01 (#780): protected-Owner removal 10+20 process on real PG16
           # (initiate/object/execute/review with sole-owner guard).
-          bun integration-tests/postgres/owner-removals-km22.pg16.test.ts
+          bun integration-tests/postgres/owner-removals.pg16.test.ts
           # DR-04 (#780): account suspension/reactivation + deletion
           # assessment/anonymization on real PG16.
           bun integration-tests/postgres/account-lifecycle-km22.pg16.test.ts
@@ -934,7 +934,7 @@ jobs:
           DA_EMRE370_PR: ${{ github.event.pull_request.number }}
           PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
-        run: bun integration-tests/postgres/emre-370-mfa-12-state-native.accept.ts
+        run: bun integration-tests/postgres/mfa-12-state-native.accept.ts
       # #761 P-14/P-15 + GAP-03/GAP-04: executed operational proofs on the
       # same disposable PG16 service (ready-PR path). Synthetic-probe
       # backup/restore smoke (3-row table, NOT a full Foundation restore)
@@ -1114,7 +1114,7 @@ jobs:
             sudo cp -r /home/runner/.clamav-cache/* /var/lib/clamav/ || true
             sudo chown -R clamav:clamav /var/lib/clamav || true
           fi
-          bash .github/scripts/b22-clamav-preflight.sh
+          bash .github/scripts/clamav-preflight.sh
           mkdir -p /home/runner/.clamav-cache
           sudo cp -f /var/lib/clamav/* /home/runner/.clamav-cache/ 2>/dev/null || true
           sudo chown -R runner:docker /home/runner/.clamav-cache 2>/dev/null || true
@@ -1825,7 +1825,7 @@ jobs:
           if ! command -v certutil >/dev/null; then
             sudo apt-get update -qq && sudo apt-get install -y libnss3-tools
           fi
-          bash .github/scripts/b22-clamav-preflight.sh
+          bash .github/scripts/clamav-preflight.sh
           command -v openssl && command -v certutil && command -v google-chrome
       - name: Run 2 consecutive B22-UI trials (batch ${{ matrix.batch }}/10)
         working-directory: packages/api

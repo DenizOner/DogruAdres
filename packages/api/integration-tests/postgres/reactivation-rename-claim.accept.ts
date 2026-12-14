@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import {randomBytes} from "node:crypto"
-import {B06Chrome} from "./b06-ui-browser"
+import {B06Chrome} from "./mfa-enrollment-ui-browser"
 
 type Query=(sql:string,args?:any[])=>Promise<any[]>
 type Rename={request_id:string;organization_id:string;seller_id:string;

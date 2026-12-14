@@ -88,7 +88,7 @@ export default async function({container}:any){
     }})
     assert.ok(publishable?.token && publishable?.id)
     assert.equal((await rows("select count(*)::int n from api_key where id=$1",[publishable.id]))[0].n,1)
-    // Current #217 closed B4B decision supersedes the old public B2C demo.
+    // Current #217 closed AI4B decision supersedes the old public B2C demo.
     // Use the real Medusa HTTP stack on this same disposable PostgreSQL DB.
     const beforeCatalog=await rows("select id,action from da_audit_event where organization_id=$1 order by id",[org.id])
     // Check the entire serialized response, including nested DTO fields, not
@@ -161,7 +161,7 @@ export default async function({container}:any){
     assertNoPrivateCatalogData(bearerDenied)
     assert.deepEqual(await rows("select id,action from da_audit_event where organization_id=$1 order by id",[org.id]),
       beforeCatalog,"Denied native catalog cannot change canonical audit")
-    process.stdout.write("PASS B22 closed B4B native HTTP: public catalog/search denied before native data; no Organization audit mutation\n")
+    process.stdout.write("PASS B22 closed AI4B native HTTP: public catalog/search denied before native data; no Organization audit mutation\n")
     assert.equal((await rows("select count(*)::int n from da_verified_actor_binding where person_id=$1",[person.id]))[0].n,0)
     assert.equal((await rows("select count(*)::int n from da_organization_seller_ownership where seller_id=$1",[store.id]))[0].n,0)
     process.stdout.write("PASS B22 native HTTP negative: real personal password session, native SellerMember without verified Member binding denied\n")

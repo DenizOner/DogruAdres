@@ -53,7 +53,7 @@ export const scriptMfa: string = `  async function refreshMfa(){
   }
 `;
 
-// Sentinel for quality/e2e/ismail-368-person-mfa-ui-negative
+// Sentinel for quality/e2e/person-mfa-ui-negative.unit.test.mjs
 export const sentinelLinks = `
   async function links(){
 };`;

@@ -19,12 +19,12 @@ export function Footer() {
           <div className="space-y-4" data-testid="footer-about-col">
             <span className="text-xl font-bold text-primary tracking-tight">DoğruAdres</span>
             <p className="text-xs sm:text-sm text-secondary leading-relaxed">
-              Otomotiv sektöründeki profesyonel işletmeler için kapalı B4B ticaret, tedarik ve
+              Otomotiv sektöründeki profesyonel işletmeler için kapalı AI4B ticaret, tedarik ve
               bütünleşik kurumsal çalışma alanı platformu.
             </p>
             <div className="text-xs text-secondary">
               <span className="font-semibold text-primary">Erişim Sınırı: </span>
-              Tamamen kapalı kurumsal B4B
+              Tamamen kapalı kurumsal AI4B
             </div>
           </div>
 
@@ -113,7 +113,7 @@ export function Footer() {
         {/* Alt Çizgi ve Telif Hakkı */}
         <div className="mt-12 pt-8 border-t border-primary flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-secondary" data-testid="footer-copyright">
           <p>© 2026 DoğruAdres. Tüm hakları saklıdır.</p>
-          <p>Kapalı B4B Otomotiv Çözüm Platformu</p>
+          <p>Kapalı AI4B Otomotiv Çözüm Platformu</p>
         </div>
       </div>
     </footer>

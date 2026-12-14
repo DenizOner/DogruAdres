@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import type { B06Chrome } from "./b06-ui-browser"
+import type { B06Chrome } from "./mfa-enrollment-ui-browser"
 import { pdfHexToText } from "../../src/modules/dogruadres-quote/document-renderer"
 
 /** #779: PDFs now embed CID hex strings (Type0 Identity-H). Decode every

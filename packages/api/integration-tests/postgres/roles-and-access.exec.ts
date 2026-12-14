@@ -9,7 +9,7 @@ import type { ExecArgs, IAuthModuleService, IUserModuleService } from "@medusajs
 import { Client } from "@medusajs/framework/pg"
 import Foundation from "../../src/modules/dogruadres-access/service"
 import { createPersonalHttpApp } from "../../src/scripts/personal-http-runtime"
-import { verifyB04Ui } from "./b04-ui-browser"
+import { verifyB04Ui } from "./personal-login-ui-browser"
 
 export default async function({ container }: ExecArgs) {
   const ui = process.env.PG_MFA_TEST_SCOPE === "b04-ui"

@@ -8,7 +8,7 @@
  * (Member+Seller only).
  *
  * Infrastructure: task-owned disposable tmpfs PG16 Docker container started
- * by b20-native-preflight.cjs.  Never touches production DB or B01-B19 evidence.
+ * by native-preflight.cjs.  Never touches production DB or B01-B19 evidence.
  */
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { createServer } from 'node:https'
 import { Client } from '@medusajs/framework/pg'
 import { createPersonalHttpApp } from '../../src/scripts/personal-http-runtime'
-import { B19Chrome, otp, until } from './b19-browser'
+import { B19Chrome, otp, until } from './managed-chrome-browser'
 import { createTaskTlsFixture } from '../helpers/tls-fixture'
 
 /**

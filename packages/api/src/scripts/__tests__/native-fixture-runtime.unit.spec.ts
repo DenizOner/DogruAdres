@@ -1,4 +1,4 @@
-import {B06Chrome,classifyRequestSessionHeaders} from "../../../integration-tests/postgres/b06-ui-browser"
+import {B06Chrome,classifyRequestSessionHeaders} from "../../../integration-tests/postgres/mfa-enrollment-ui-browser"
 import {createHash} from "node:crypto"
 import taskMfaBootstrap from "../task-mfa-bootstrap"
 import {assertSessionProvenance} from "../native-fixture-runtime"

@@ -13,7 +13,7 @@ paths = [
   '''(^|/)dist/''',
   '''^packages/api/src/scripts/__tests__/task-mfa-bootstrap\.unit\.spec\.ts$''',
   '''^packages/api/src/modules/dogruadres-access/__tests__/smtp-crypto\.unit\.spec\.ts$''',
-  '''^packages/api/src/modules/dogruadres-access/__tests__/mfa-transition-369\.unit\.spec\.ts$''',
+  '''^packages/api/src/modules/dogruadres-access/__tests__/mfa-transition\.unit\.spec\.ts$''',
   '''^packages/api/src/modules/notification-smtp/__tests__/password-reset-email\.unit\.spec\.ts$''',
   '''^packages/api/src/modules/notification-smtp/__tests__/notification-transport\.unit\.spec\.ts$''',
   '''^packages/api/src/modules/notification-smtp/__tests__/verification-origin\.unit\.spec\.ts$''',

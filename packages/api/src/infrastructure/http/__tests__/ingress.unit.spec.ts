@@ -79,7 +79,7 @@ describe("personal ingress (unit contract only)",()=>{
     expect(next).toHaveBeenCalledTimes(1)
     expect(res.status).not.toHaveBeenCalled()
   })
-  it("keeps the approved closed B4B catalog private even with a publishable key or native credential",async()=>{
+  it("keeps the approved closed AI4B catalog private even with a publishable key or native credential",async()=>{
     const targets:Array<[string,string]>=[
       ["/store/products","GET"],["/store/products/prod_test","GET"],
       ["/store/offers","GET"],["/store/sellers","GET"],

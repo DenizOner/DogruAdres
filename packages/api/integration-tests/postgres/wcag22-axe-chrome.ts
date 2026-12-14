@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import type {B06Chrome} from "./b06-ui-browser"
+import type {B06Chrome} from "./mfa-enrollment-ui-browser"
 
 const AXE_VERSION="4.14.0"
 type AuditedScope="#login"|"#person-mobile-form"|"#store-approval-panel"|"#challenge"|"#mfa-enrollment"|"#invitation-section"

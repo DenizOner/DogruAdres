@@ -12,7 +12,7 @@ export function TargetAudienceSection() {
       id: "perakende-magaza",
       title: "Perakende Yedek Parça Mağazaları",
       description:
-        "Otomotiv yedek parça perakendecileri; toptan tedarik kanallarına doğrudan erişir, geniş parça referanslarına ulaşır, kendi kurumsal satış tekliflerini ve stoklarını kapalı B4B ortamında yetkili alıcılara sunar.",
+        "Otomotiv yedek parça perakendecileri; toptan tedarik kanallarına doğrudan erişir, geniş parça referanslarına ulaşır, kendi kurumsal satış tekliflerini ve stoklarını kapalı AI4B ortamında yetkili alıcılara sunar.",
       tag: "Geniş Tedarik & Satış Ağı",
       icon: "🏪",
     },
@@ -68,7 +68,7 @@ export function TargetAudienceSection() {
           </h2>
           <p className="text-base sm:text-lg text-secondary">
             Otomotiv sektörünün 6 ana faaliyet grubu için ortak kurumsal çalışma ortamı,
-            özelleştirilmiş yetkiler ve güvenli kapalı B4B ticareti.
+            özelleştirilmiş yetkiler ve güvenli kapalı AI4B ticareti.
           </p>
         </div>
 

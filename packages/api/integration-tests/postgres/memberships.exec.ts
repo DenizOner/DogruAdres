@@ -6,7 +6,7 @@ import type { ExecArgs, IAuthModuleService, IUserModuleService } from "@medusajs
 import { Client } from "@medusajs/framework/pg"
 import Foundation from "../../src/modules/dogruadres-access/service"
 import { createPersonalHttpApp } from "../../src/scripts/personal-http-runtime"
-import { verifyB05Ui } from "./b05-ui-browser"
+import { verifyB05Ui } from "./membership-list-ui-browser"
 
 export default async function({ container }: ExecArgs) {
   assert.ok(process.env.PG_MFA_TEST_SCOPE === "b05-ui" && process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B05_UI_DISPATCH_SCOPE === "b05-ui", "REFUSED: explicit B05 dispatch required")

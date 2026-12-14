@@ -1,4 +1,4 @@
-/** Genuine Storefront rendering and expected raw-native denial; Option A positive lives in b20-single-login.exec.ts. */
+/** Genuine Storefront rendering and expected raw-native denial; Option A positive lives in single-login.exec.ts. */
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {createHash,randomBytes} from 'node:crypto'
@@ -11,7 +11,7 @@ import {request as httpsRequest} from 'node:https'
 import {Client} from '@medusajs/framework/pg'
 import {ApiLoader,expressLoader} from '@medusajs/framework/http'
 import {createRegionsWorkflow,createSalesChannelsWorkflow,createApiKeysWorkflow,linkSalesChannelsToApiKeyWorkflow,createProductsWorkflow} from '@medusajs/medusa/core-flows'
-import {B19Chrome,until} from './b19-browser'
+import {B19Chrome,until} from './managed-chrome-browser'
 import {createTaskTlsFixture,type TaskTlsFixture} from '../helpers/tls-fixture'
 
 export default async function({container}:any){
@@ -102,7 +102,7 @@ const close=async()=>{server.close();await app.close();process.exit(0)};process.
     await chrome.screenshot(join(dir,'storefront-render.png'))
     record('storefront-result',{head:process.env.B20_HEAD,status:'TEST EXECUTED AND PASSED',origin,ui,http:chrome.http})
 
-    record('vendor-panel-result',{head:process.env.B20_HEAD,status:'BLOCKED',reason:'Installed Vendor App requires browser native token transport; no approved opaque-session transport seam established. No second native login performed.',approvedPositive:'integration-tests/postgres/b20-single-login.exec.ts',fullB20:'BLOCKED'})
+    record('vendor-panel-result',{head:process.env.B20_HEAD,status:'BLOCKED',reason:'Installed Vendor App requires browser native token transport; no approved opaque-session transport seam established. No second native login performed.',approvedPositive:'integration-tests/postgres/single-login.exec.ts',fullB20:'BLOCKED'})
   }catch(error){
     record('storefront-failure',{message:error instanceof Error?error.message:String(error),http:chrome?.http??[],nextExit:nextProcess?.exitCode})
     throw error

@@ -1,4 +1,4 @@
-// #243: task-only real Next production HTTP test for closed B4B public demo routes.
+// #243: task-only real Next production HTTP test for closed AI4B public demo routes.
 // A synthetic local region bootstrap is NOT Medusa authorization or production data.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -58,7 +58,7 @@ const run = (label, exe, args, cwd, env, timeout) => new Promise((resolvePromise
     clearTimeout(timer);
     if (error) reject(new Error(label + ": " + error + "\n" + output.slice(-4000)));
     else {
-      console.log("B4B243 PASS: " + label);
+      console.log("AI4B243 PASS: " + label);
       resolvePromise();
     }
   };
@@ -79,7 +79,7 @@ const delay = ms => new Promise(resolvePromise => setTimeout(resolvePromise, ms)
 const fetchLocal = async (origin, path) => fetch(origin + path, {
   redirect: "manual",
   signal: AbortSignal.timeout(5000),
-  headers: { "User-Agent": "DA-B4B243-task-only-guest" },
+  headers: { "User-Agent": "DA-AI4B243-task-only-guest" },
 });
 
 let frontend;
@@ -153,7 +153,7 @@ try {
       assert.ok(["localhost", "127.0.0.1"].includes(canonical.hostname));
       const expected = path.replace(/\/$/, "") || "/";
       assert.ok([expected, decodeURIComponent(expected)].includes(canonical.pathname),
-        "Next 308 only canonicalizes the path, never bypasses its B4B guard");
+        "Next 308 only canonicalizes the path, never bypasses its AI4B guard");
       assert.doesNotMatch(await response.text(), /Mercur B2C|Snag your style|trending listings/i);
       response = await fetchLocal(origin, canonical.pathname + canonical.search);
     }
@@ -173,7 +173,7 @@ try {
     const html = await response.text();
     assert.doesNotMatch(html, /Mercur B2C|Snag your style|trending listings|Shop By Category/i);
   }
-  console.log("B4B243 PASS: " + blocked.length + " production HTTP demo-route denials, noindex and no-store");
+  console.log("AI4B243 PASS: " + blocked.length + " production HTTP demo-route denials, noindex and no-store");
 
   // #243 must not break the already accepted B22 Seller rename 404/200 path.
   // The synthetic backend has no Seller, so a former/unknown handle is 404.
@@ -181,23 +181,23 @@ try {
   assert.equal(sellerNotFound.status, 404,
     "Existing Seller handle route must keep 404 instead of login redirect");
   assert.doesNotMatch(await sellerNotFound.text(), /Snag your style|trending listings/i);
-  console.log("B4B243 PASS: Seller old-handle 404 remains, no login redirect");
+  console.log("AI4B243 PASS: Seller old-handle 404 remains, no login redirect");
 
   const protectedUser = await fetchLocal(origin, "/tr/user/orders");
   assert.equal(protectedUser.status, 307);
   const protectedLocation = new URL(protectedUser.headers.get("location"), origin);
   assert.equal(protectedLocation.pathname, "/tr/login");
   assert.equal(protectedLocation.searchParams.get("sessionRequired"), "true");
-  console.log("B4B243 PASS: existing protected /user session-required redirect preserved");
+  console.log("AI4B243 PASS: existing protected /user session-required redirect preserved");
 
   const login = await fetchLocal(origin, "/tr/login");
   assert.equal(login.status, 200, "Existing real login page must remain accessible");
   assert.equal(new URL(login.url).pathname, "/tr/login");
-  console.log("B4B243 PASS: existing real login page available");
+  console.log("AI4B243 PASS: existing real login page available");
 
   const verification = await fetchLocal(origin, "/tr/auth/verify-email");
   assert.equal(verification.status, 200, "Public email verification page must remain reachable");
-  console.log("B4B243 PASS: public verification route not caught by demo gate");
+  console.log("AI4B243 PASS: public verification route not caught by demo gate");
 } finally {
   if (frontend && frontend.exitCode === null) {
     frontend.kill("SIGTERM");

@@ -1,7 +1,7 @@
 export function TrustAndFaqSection() {
   const faqs = [
     {
-      q: "DoğruAdres neden bütünüyle kapalı bir B4B platformudur?",
+      q: "DoğruAdres neden bütünüyle kapalı bir AI4B platformudur?",
       a: "Otomotiv sektöründeki profesyonel işletmeler arası ticari gizliliği, toptan fiyatları, stok miktarlarını ve ticari teklifleri korumak amacıyla platform tamamen kapalıdır. Giriş yapmamış ziyaretçilere ve yetkisiz kişilere katalog, fiyat veya mağaza bilgisi açılmaz; yalnızca doğrulanmış işletmeler ticaret ortamına erişebilir.",
     },
     {
@@ -43,7 +43,7 @@ export function TrustAndFaqSection() {
             Kurumsal Güven Yaklaşımı ve SSS
           </h2>
           <p className="text-base sm:text-lg text-secondary">
-            Kapalı B4B yapısı, kurumsal doğrulama standartları ve platform işleyişi hakkında
+            Kapalı AI4B yapısı, kurumsal doğrulama standartları ve platform işleyişi hakkında
             sıkça sorulan sorular.
           </p>
         </div>

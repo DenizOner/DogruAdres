@@ -12,7 +12,7 @@ export function WelcomeHero() {
           {/* Rozet / Üst Vurgu */}
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-xs sm:text-sm font-medium">
             <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse" aria-hidden="true" />
-            <span>Otomotiv Sektörüne Özel Kapalı B4B Platformu</span>
+            <span>Otomotiv Sektörüne Özel Kapalı AI4B Platformu</span>
           </div>
 
           {/* Ana Slogan */}
@@ -63,7 +63,7 @@ export function WelcomeHero() {
               <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-950 flex items-center justify-center text-blue-600 font-bold text-sm">
                 1
               </div>
-              <h2 className="text-base font-semibold text-primary">Tamamen Kapalı B4B</h2>
+              <h2 className="text-base font-semibold text-primary">Tamamen Kapalı AI4B</h2>
               <p className="text-xs sm:text-sm text-secondary">
                 Fiyatlar, stoklar ve ticari teklifler yalnızca doğrulanmış kurumsal işletmelere açıktır;
                 yetkisiz kamuya kapalıdır.

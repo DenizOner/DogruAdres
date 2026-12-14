@@ -1,8 +1,8 @@
 export function IntegratedSolutionsSection() {
   const solutions = [
     {
-      id: "b4b-ticaret",
-      title: "B4B Ticaret ve Tedarik",
+      id: "ai4b-ticaret",
+      title: "AI4B Ticaret ve Tedarik",
       description:
         "Yalnızca doğrulanmış kurumsal işletmeler arasında kapalı ticaret. Satıcı mağazalarına özel satış teklifleri, alıcı kuruluş segmentine uygun fiyatlandırma, asgari sepet ve sipariş kuralları, çoklu para birimi ve kur yönetimi ile tam kontrol.",
       features: [
