@@ -1,4 +1,4 @@
-import { evaluatePasswordPolicy, isStrongPassword } from "../password-policy"
+import { evaluatePasswordPolicy, isStrongPassword } from "../../../../infrastructure/http/password-policy"
 
 /** Canonical password policy (DA-FOUNDATION-COMPLETE-02 §2.1; supersedes
  *  DR-02 #819 "no composition" contract): 8–128 code points inclusive,
@@ -19,6 +19,14 @@ describe("canonical password policy (DA-FOUNDATION-COMPLETE-02 §2.1)", () => {
     expect(max128.length).toBe(128)
     expect(isStrongPassword(max128)).toBe(true)
     expect(isStrongPassword(max128 + "a")).toBe(false) // 129
+    // Astral characters count as ONE code point (frontend/backend parity):
+    // 128 code points incl. emoji accepted even though UTF-16 length > 128.
+    const astralHead = "Araba9!🚗" // 8 code points, 9 UTF-16 units
+    const astral128 = astralHead + "Kamyon9!OtoYolculuk".repeat(8).slice(0, 128 - [...astralHead].length)
+    expect([...astral128].length).toBe(128)
+    expect(astral128.length).toBeGreaterThan(128)
+    expect(isStrongPassword(astral128)).toBe(true)
+    expect(isStrongPassword(astral128 + "a")).toBe(false) // 129 code points
   })
 
   it("requires each character class independently", () => {
@@ -64,6 +72,13 @@ describe("canonical password policy (DA-FOUNDATION-COMPLETE-02 §2.1)", () => {
     expect(isStrongPassword(" 12345678 ")).toBe(false) // no upper/lower anyway
     expect(evaluatePasswordPolicy(" Password1! ").lengthOk).toBe(true)
     expect(isStrongPassword(" Password1! ")).toBe(false) // folded substring still caught
+  })
+
+  it("never counts caseless-script letters as special characters", () => {
+    // Thai letter has no case mapping; it is a letter, not a symbol.
+    expect(evaluatePasswordPolicy("Abcdefg1ก").hasSpecial).toBe(false)
+    expect(isStrongPassword("Abcdefg1ก")).toBe(false)
+    expect(isStrongPassword("Abcdefg9!x")).toBe(true)
   })
 
   it("reports each missing class separately for safe user messaging", () => {

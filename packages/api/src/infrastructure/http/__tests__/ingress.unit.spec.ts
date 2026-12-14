@@ -235,6 +235,14 @@ describe("personal ingress (unit contract only)",()=>{
       const noBody=await probe(`/auth/${actor}/emailpass/update`,"POST","Bearer reset-purpose")
       expect(noBody.next).not.toHaveBeenCalled()
       expect(noBody.res.status).toHaveBeenCalledWith(400)
+      // Normalization variants admitted by the allowlist must hit the
+      // same gate (Denetçi Finding 1): trailing slash, double slash,
+      // URL-encoded and mixed-case spellings.
+      for(const variant of [`/auth/${actor}/emailpass/update/`,`//auth/${actor}/emailpass/update`,`/auth/${actor}/emailpass/%75pdate`,`/AUTH/${actor.toUpperCase()}/EMAILPASS/UPDATE`]){
+        const denied=await probe(variant,"POST","Bearer reset-purpose",false,{password:"short"})
+        expect(denied.next).not.toHaveBeenCalled()
+        expect(denied.res.status).toHaveBeenCalledWith(400)
+      }
     }
   })
   it("keeps native emailpass register closed for every actor and credential",async()=>{

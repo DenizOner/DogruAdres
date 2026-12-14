@@ -251,15 +251,11 @@ export class AccountLifecycleOperations {
    *  UNKNOWN/BLOCKED schema state, never a zero count. Anonymization
    *  must stop instead of assuming "nothing to retain". Only classes
    *  with a verified deployment capability may be NOT_APPLICABLE —
-   *  currently none: every class below is created by a shipped
-   *  migration and must be counted when present. */
-  private async countIfPresent(db: SecuritySql, table: string, column: string, value: string): Promise<number> {
-    const cols = await db.execute(
-      `select 1 as ok from information_schema.columns
-       where table_schema='public' and table_name=? and column_name=? limit 1`,
-      [table, column],
-    )
-    if (!cols.length) throw new IdentityAccessDenied()
+   *  currently none. Every class here is checked by a DIRECT query on
+   *  the exact table: no `information_schema` pre-probe is used, so a
+   *  missing table surfaces as a hard error instead of a silent zero,
+   *  and partial counts can never mask a later blocked class. */
+  private async countRequired(db: SecuritySql, table: string, column: string, value: string): Promise<number> {
     const ident = (s: string) => '"' + s.replace(/"/g, "") + '"'
     const rows = await db.execute(
       `select count(*)::int as n from ${ident(table)} where ${ident(column)} = ?`,
@@ -293,11 +289,11 @@ export class AccountLifecycleOperations {
 
     // Retention assessment: any retained class blocks anonymization.
     const counts: Record<string, number> = {}
-    counts.memberships = await this.countIfPresent(db, "da_organization_membership", "person_id", personId)
-    counts.accepted_invitations = await this.countIfPresent(db, "da_organization_invitation", "accepted_by_person_id", personId)
-    counts.org_contacts = await this.countIfPresent(db, "da_org_contact", "person_id", personId)
-    counts.hr_employee_links = await this.countIfPresent(db, "da_hr_employee", "linked_person_id", personId)
-    counts.organization_applications = await this.countIfPresent(db, "da_organization_application", "applicant_person_id", personId)
+    counts.memberships = await this.countRequired(db, "da_organization_membership", "person_id", personId)
+    counts.accepted_invitations = await this.countRequired(db, "da_organization_invitation", "accepted_by_person_id", personId)
+    counts.org_contacts = await this.countRequired(db, "da_org_contact", "person_id", personId)
+    counts.hr_employee_links = await this.countRequired(db, "da_hr_employee", "linked_person_id", personId)
+    counts.organization_applications = await this.countRequired(db, "da_organization_application", "applicant_person_id", personId)
     // Orders (FND-02/FND-03): the Medusa core table must be present and
     // countable; its absence is UNKNOWN/BLOCKED, never zero. Count for
     // ALL historical customer mappings — including soft-deleted ones —
@@ -312,7 +308,7 @@ export class AccountLifecycleOperations {
       [personId],
     )
     for (const a of actors) {
-      orderCount += await this.countIfPresent(db, "order", "customer_id", String(a.actor_id))
+      orderCount += await this.countRequired(db, "order", "customer_id", String(a.actor_id))
     }
     counts.orders = orderCount
     const blocking = Object.entries(counts).filter(([, n]) => n > 0)

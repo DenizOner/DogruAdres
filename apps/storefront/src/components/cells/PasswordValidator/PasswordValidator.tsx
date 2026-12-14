@@ -79,7 +79,7 @@ function validatePassword(password: string) {
     else if (ch !== upper) hasLower = true;
     const isCasedLetter = ch !== lower || ch !== upper;
     const isCaselessLetter =
-      /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF\u0400-\u04FF\u0590-\u05FF\u0600-\u06FF\u0900-\u097F]/.test(ch);
+      /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF\u0400-\u04FF\u0590-\u05FF\u05F3-\u05FF\u0600-\u06FF\u0900-\u097F\u0E01-\u0E7F\u0370-\u03FF\u10A0-\u10FF\u1E00-\u1EFF]/.test(ch);
     if (!isCasedLetter && !isCaselessLetter) hasSpecial = true;
   }
   const errors = {
