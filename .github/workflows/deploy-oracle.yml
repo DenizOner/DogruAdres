@@ -140,6 +140,15 @@ jobs:
             if [ -n "$PG_CONTAINER" ]; then
               PG_DUMP_USER=$(printf '%s' "$MIGRATE_DB_URL" | sed -E 's#^postgres(ql)?://([^:/@]+).*#\2#')
               PG_DUMP_DB=$(printf '%s' "$MIGRATE_DB_URL" | sed -E 's#^.*/([^/?]+).*#\1#')
+              # Cross-check the container really hosts the target DB
+              # (compose sets POSTGRES_DB from the same server .env the
+              # URL was parsed from); mismatch aborts fail-closed so a
+              # foreign postgres container can never be dumped instead.
+              CONTAINER_DB=$(docker exec "$PG_CONTAINER" printenv POSTGRES_DB 2>/dev/null || true)
+              if [ -n "$CONTAINER_DB" ] && [ "$CONTAINER_DB" != "$PG_DUMP_DB" ]; then
+                echo "::error::postgres container database mismatch; refusing to dump a foreign database."
+                exit 1
+              fi
             fi
           fi
           if [ -z "$PG_DUMP_BIN" ] && [ -z "$PG_CONTAINER" ]; then
