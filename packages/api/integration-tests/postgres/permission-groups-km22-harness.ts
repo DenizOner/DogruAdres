@@ -12,6 +12,7 @@ import { IdentityCoreOperations } from "../../src/modules/dogruadres-access/iden
 import { PermissionGroupOperations } from "../../src/modules/dogruadres-access/authorization/permission-groups"
 import { PlatformStaffOperations } from "../../src/modules/dogruadres-access/platform/staff-grants"
 import { OwnerRemovalOperations } from "../../src/modules/dogruadres-access/authorization/owner-removals"
+import { AccountLifecycleOperations } from "../../src/modules/dogruadres-access/platform/account-lifecycle"
 import { randomUUID } from "node:crypto"
 
 export function identityCoreOperationsForTest(tx: any, sqlBind: (tx: any, text: string, params?: unknown[]) => Promise<any[]>) {
@@ -56,6 +57,7 @@ export function identityCoreOperationsForTest(tx: any, sqlBind: (tx: any, text: 
   const ops = new PermissionGroupOperations(service, persist)
   const staffOps = new PlatformStaffOperations(service, persist)
   const ownerRemovals = new OwnerRemovalOperations(service, persist)
+  const accountLifecycle = new AccountLifecycleOperations(service, persist)
   const securityDb = { execute: (q: string, p: unknown[] = []) => sqlBind(tx, q, p) }
-  return { service, ops, staffOps, ownerRemovals, context, securityDb }
+  return { service, ops, staffOps, ownerRemovals, accountLifecycle, context, securityDb }
 }

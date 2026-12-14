@@ -34,6 +34,7 @@ export const PLATFORM_STAFF_TASKS = [
   "store.closing.review",
   "security.mfa.manage",
   "platform.smtp.manage",
+  "platform.account.suspend",
   "store.application.policy.manage",
   "catalog.merge",
 ] as const
