@@ -125,7 +125,7 @@ jobs:
             echo "::error::DATABASE_URL not found in server .env; refusing to migrate without a verified backup target."
             exit 1
           fi
-          PG_DUMP_BIN=$(command -v pg_dump || ls /usr/lib/postgresql/*/bin/pg_dump 2>/dev/null | sort -V | tail -n 1 || true)
+          PG_DUMP_BIN=$(command -v pg_dump || ls /usr/lib/postgresql/*/bin/pg_dump /usr/pgsql-*/bin/pg_dump /usr/local/pgsql/bin/pg_dump 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -z "$PG_DUMP_BIN" ]; then
             echo "::error::pg_dump is not installed on the server; refusing to migrate without a backup."
             exit 1
