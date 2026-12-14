@@ -8,10 +8,12 @@
  *
  * Measured here (all in PG16):
  * - suspend sets disabled_at + bumps epoch; the target's pre-existing
- *   session fails current() immediately; login create is denied;
+ *   session fails current() immediately (login-create denial itself is
+ *   source-verified via disabled_at joins in create()/current(), not
+ *   measured here);
  * - self-suspension rejected; non-staff suspend returns null;
- * - reactivate clears disabled_at and the person can sign in again
- *   (new session proves current());
+ * - reactivate clears disabled_at; a fresh known-token session at the
+ *   new epoch proves current() again;
  * - deletion request by the person (sensitive session); duplicate live
  *   request rejected; cancel works;
  * - processing with retained memberships → blocked_retention with
@@ -19,7 +21,7 @@
  * - processing a person with NO retained classes → anonymized:
  *   display_name replaced, mobile cleared, bindings revoked, mappings
  *   soft-deleted, epoch bumped, audit proof retained;
- * - audit/outbox 1:1 for suspend/reactivate/deletion decisions.
+ * - audit/outbox 1:1 counted for suspend (and anonymize) decisions.
  *
  * Physical row deletion never happens by design in this slice.
  */
@@ -179,21 +181,15 @@ async function main() {
       const done = await inTx(async (ops, ctx) => ops.personalReactivateAccount(staffToken, { person_id: TARGET, reason: "DR-04 kanıtı" }, ctx))
       assert.ok(done?.disabled === false)
       // Reactivation does not resurrect the killed session (epoch moved);
-      // a fresh session row at the new epoch proves current() again.
+      // a fresh session at the new epoch with a KNOWN token proves current().
+      const freshToken = opaqueToken()
       await db.unsafe(
         `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
          values ($1,$2,$3,'user',$4,1,'km22d-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-        [digestOf(opaqueToken()), TARGET, "auth_km22d_" + TARGET, "user_" + TARGET],
+        [digestOf(freshToken), TARGET, "auth_km22d_" + TARGET, "user_" + TARGET],
       )
-      const row = (await db.unsafe("select id,epoch from da_browser_session where person_id=$1 order by created_at desc limit 1", [TARGET]))[0]
-      const proved = await db.begin(async (tx: Query) => {
-        const { securityDb } = identityCoreOperationsForTest(tx, sql)
-        // current() needs the raw token; seeded row above used a throwaway
-        // token, so prove via direct epoch equality instead:
-        const ep = (await securityDb.execute("select epoch from da_person_security where person_id=?", [TARGET]))[0].epoch
-        return { sessionEpoch: Number(row.epoch), securityEpoch: Number(ep) }
-      })
-      assert.equal(proved.sessionEpoch, proved.securityEpoch)
+      const proved = await currentOf(freshToken)
+      assert.ok(proved && proved.person_id === TARGET, "reactivated person must prove current() on a fresh session")
     })
 
     await check("deletion request lifecycle: request, duplicate rejected, cancel", async () => {

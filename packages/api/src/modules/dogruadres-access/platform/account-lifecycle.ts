@@ -318,10 +318,10 @@ export class AccountLifecycleOperations {
       void audit
       const updated = await db.execute(
         `update da_person_deletion_request
-         set state='blocked_retention', assessment=?::jsonb, assessed_by_person_id=?, assessed_at=clock_timestamp(),
+         set state='blocked_retention', assessment=?, assessed_by_person_id=?, assessed_at=clock_timestamp(),
              version=version+1, updated_at=clock_timestamp()
          where id = ? and state = 'requested' and deleted_at is null returning id`,
-        [JSON.stringify(assessment), staff.person_id, request.id],
+        [assessment, staff.person_id, request.id],
       )
       if (updated.length !== 1) throw new IdentityAccessDenied()
       return { id: request.id, state: "blocked_retention", assessment }
@@ -363,10 +363,10 @@ export class AccountLifecycleOperations {
     )
     const updated = await db.execute(
       `update da_person_deletion_request
-       set state='anonymized', assessment=?::jsonb, assessed_by_person_id=?, assessed_at=clock_timestamp(),
+       set state='anonymized', assessment=?, assessed_by_person_id=?, assessed_at=clock_timestamp(),
            executed_at=clock_timestamp(), version=version+1, updated_at=clock_timestamp()
        where id = ? and state = 'requested' and deleted_at is null returning id`,
-      [JSON.stringify(assessment), staff.person_id, request.id],
+      [assessment, staff.person_id, request.id],
     )
     if (updated.length !== 1) throw new IdentityAccessDenied()
     void audit
