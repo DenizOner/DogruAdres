@@ -187,16 +187,19 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     contact_type: typeParam,
     status: statusParam,
   })
-  // KM-05 (#780): resolve canonical Person display fields for linked
-  // cards in ONE org-scoped query (never per-row probing, never email
-  // equality). Unlinked cards project nulls honestly.
+  // REH-042 (#770): canonical Person display fields (name/mobile) are
+  // GLOBAL Person data. They are projected only for the verified
+  // protected Owner of THIS Organization; a plain contacts.read member
+  // (or an audited non-owner grant holder) never receives them through
+  // this route. UI hiding alone is not the control.
+  const isProtectedOwnerLike = Boolean((rehberDecision as any).is_protected_owner)
   const personIds = [...new Set(contacts.map((c: any) => c.person_id).filter(Boolean))]
   const personsById = new Map<string, { display_name: string | null; mobile_phone: string | null }>()
-  if (personIds.length) {
+  if (personIds.length && isProtectedOwnerLike) {
     const rows = await access(req).personalPersonDisplayFields(rehberDecision.organization_id, personIds)
     for (const r of rows) personsById.set(r.id, { display_name: r.display_name, mobile_phone: r.mobile_phone })
   }
-  return res.json({ contacts: contacts.map((c: any) => mapContactResponse(c, c.person_id ? personsById.get(c.person_id) ?? null : null)) })
+  return res.json({ contacts: contacts.map((c: any) => mapContactResponse(c, c.person_id && isProtectedOwnerLike ? personsById.get(c.person_id) ?? null : null)) })
 }
 
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
@@ -269,6 +272,9 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   } catch (error: any) {
     if (error instanceof RehberInputError) {
       return res.status(400).json({ message: error.message })
+    }
+    if (error?.message === "REHBER_IDEMPOTENCY_CONFLICT") {
+      return res.status(409).json({ message: "Aynı işlem kimliği farklı içerikle gönderildi" })
     }
     if (error?.message === "REHBER_PERSON_ALREADY_LINKED") {
       return res.status(409).json({

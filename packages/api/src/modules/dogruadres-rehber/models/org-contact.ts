@@ -29,6 +29,7 @@ export const OrgContact = model
     status: model.enum(["active", "archived"]).default("active"),
     departed_at: model.dateTime().nullable(),
     client_mutation_id: model.text().nullable(),
+    client_payload_hash: model.text().nullable(),
     created_by_person_id: model.text(),
     updated_by_person_id: model.text(),
   })

@@ -1,6 +1,6 @@
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { OrgContact, OrgContactAuditEvent, OrgContactAuditOutbox, OrgContactChannel, OrgContactMerge, OrgContactRelationship } from "./models"
 import {
   changedContactFields,
@@ -24,7 +24,7 @@ export type VerifiedContactMutation = {
   role: "owner" | "admin" | "member"
 }
 
-export type ContactOperation = "create" | "update" | "depart" | "delete" | "relationship" | "channel" | "archive" | "restore" | "merge" | "unmerge"
+export type ContactOperation = "create" | "update" | "depart" | "delete" | "relationship" | "channel" | "archive" | "restore" | "merge" | "unmerge" | "link_person" | "unlink_person"
 
 /** REH-K11 (#772 Denetçi bulgusu): each Rehber operation maps to exactly its
  * granular contacts.* permission. Legacy `contacts.manage` is never used by
@@ -41,6 +41,21 @@ export const CONTACT_OPERATION_ACTIONS: Record<ContactOperation, string> = {
   restore: "contacts.archive",
   merge: "contacts.merge",
   unmerge: "contacts.merge",
+  link_person: "contacts.identity.link",
+  unlink_person: "contacts.identity.link",
+}
+
+/** REH-045 (#770): stable hash of the normalized create payload.
+ * Same client_mutation_id + same hash -> idempotent return; same id +
+ * different hash -> 409. Relationships/channels participate so a changed
+ * child set is a conflict, not a silent replay. */
+export function contactPayloadHash(values: ContactValues, relationships: ContactRelationshipValues[], channels: ContactChannelValues[]): string {
+  const canonical = JSON.stringify({
+    v: values,
+    r: relationships.map((r) => ({ t: r.relationship_type, rc: r.related_contact_id, rl: r.role_label, s: r.starts_at, e: r.ends_at, n: r.notes })),
+    c: channels.map((c) => ({ k: c.channel_kind, l: c.label, p: c.purpose, v: c.value, d: c.is_default })),
+  })
+  return createHash("sha256").update(canonical).digest("hex")
 }
 
 export type RehberAuthorizationAdapter = (
@@ -138,23 +153,19 @@ export default class RehberModuleService extends RehberBaseService {
     let createRelationships: ContactRelationshipValues[] = []
     let createChannels: ContactChannelValues[] = []
     let clientMutationId: string | null = null
+    let payloadHash: string | null = null
     if (operation === "create") {
       const raw = input as Record<string, unknown>
       createRelationships = validateRelationships(raw?.relationships)
       createChannels = validateChannels(raw?.channels)
       const cmid = raw?.client_mutation_id
       if (typeof cmid === "string" && cmid.length > 0 && cmid.length <= 128) clientMutationId = cmid
-      if (clientMutationId) {
-        const prior = await this.listOrgContacts(
-          { organization_id: organizationId, client_mutation_id: clientMutationId, deleted_at: null },
-          { take: 1 },
-          sharedContext
-        )
-        if (prior.length === 1) return prior[0]
-      }
+      if (clientMutationId) payloadHash = contactPayloadHash(values, createRelationships, createChannels)
     }
 
     // Policy A L-point: fresh authorization check AFTER FOR UPDATE lock, BEFORE domain write.
+    // REH-045: the idempotent replay below is also gated by this fresh
+    // decision — a revoked caller can never retrieve the prior record.
     const actor = await this.authorizeMutation_(
       operation,
       organizationId,
@@ -169,6 +180,24 @@ export default class RehberModuleService extends RehberBaseService {
       !["owner", "admin", "member"].includes(actor.role)
     ) {
       throw new Error("REHBER_ACCESS_DENIED")
+    }
+
+    if (operation === "create" && clientMutationId) {
+      const prior = await this.listOrgContacts(
+        { organization_id: organizationId, client_mutation_id: clientMutationId, deleted_at: null },
+        { take: 1 },
+        sharedContext
+      )
+      if (prior.length === 1) {
+        const priorHash = (prior[0] as any).client_payload_hash as string | null | undefined
+        if (priorHash && payloadHash && priorHash !== payloadHash) {
+          throw new Error("REHBER_IDEMPOTENCY_CONFLICT")
+        }
+        // Legacy rows written before REH-045 carry no hash: they are never
+        // trusted as an equal-payload replay (fail closed with 409).
+        if (!priorHash) throw new Error("REHBER_IDEMPOTENCY_CONFLICT")
+        return prior[0]
+      }
     }
 
     if (operation === "create" && values.person_id) {
@@ -189,6 +218,7 @@ export default class RehberModuleService extends RehberBaseService {
           ...values,
           organization_id: organizationId,
           client_mutation_id: clientMutationId,
+          client_payload_hash: payloadHash,
           created_by_person_id: actor.personId,
           updated_by_person_id: actor.personId,
         },
@@ -407,6 +437,162 @@ export default class RehberModuleService extends RehberBaseService {
     @MedusaContext() sharedContext: RehberMutationContext = {}
   ) {
     return this.mutateContact_("restore", organizationId, {}, contactId, adapter, sharedContext)
+  }
+
+  /** REH-044 (#770): controlled binding of an existing card to a verified
+   * canonical Person. Requires the explicit contacts.identity.link grant
+   * (adapter maps link_person -> contacts.identity.link) and a CURRENT
+   * ACTIVE membership of that Person in this Organization, re-verified at
+   * the L point inside the same transaction. Email/phone similarity never
+   * binds. One active card per Person per Organization is enforced. */
+  @InjectTransactionManager()
+  async linkPersonToContact(
+    organizationId: string,
+    contactId: string,
+    input: { person_id: string; linked_membership_id?: string | null },
+    adapter?: RehberAuthorizationAdapter,
+    @MedusaContext() sharedContext: RehberMutationContext = {}
+  ) {
+    return this.mutatePersonLink_("link_person", organizationId, contactId, input, adapter, sharedContext)
+  }
+
+  /** REH-044 (#770): controlled unlink. Clears person_id +
+   * linked_membership_id only; the card and its business history stay. */
+  @InjectTransactionManager()
+  async unlinkPersonFromContact(
+    organizationId: string,
+    contactId: string,
+    adapter?: RehberAuthorizationAdapter,
+    @MedusaContext() sharedContext: RehberMutationContext = {}
+  ) {
+    return this.mutatePersonLink_("unlink_person", organizationId, contactId, {}, adapter, sharedContext)
+  }
+
+  private async mutatePersonLink_(
+    operation: "link_person" | "unlink_person",
+    organizationId: string,
+    contactId: string,
+    input: { person_id?: string; linked_membership_id?: string | null },
+    adapter?: RehberAuthorizationAdapter,
+    sharedContext: RehberMutationContext = {}
+  ) {
+    if (!sharedContext.transactionManager) {
+      throw new Error("REHBER_TRANSACTION_REQUIRED")
+    }
+    const manager = sharedContext.transactionManager as {
+      execute(sql: string, params: unknown[]): Promise<unknown>
+    }
+    const assertActor = (a: VerifiedContactMutation) => {
+      if (
+        a.organizationId !== organizationId || !a.personId || !a.actorId ||
+        !["user", "member", "customer"].includes(a.actorType) ||
+        !["owner", "admin", "member"].includes(a.role)
+      ) throw new Error("REHBER_ACCESS_DENIED")
+    }
+    // Pre-lock authorization: never disclose existence before access.
+    assertActor(await this.authorizeMutation_(operation, organizationId, adapter, sharedContext))
+    if (!contactId) throw new Error("REHBER_CONTACT_NOT_FOUND")
+    await manager.execute(
+      "SELECT id FROM da_org_contact WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [contactId, organizationId]
+    )
+    const rows = await this.listOrgContacts(
+      { id: contactId, organization_id: organizationId },
+      { take: 2 },
+      sharedContext
+    )
+    if (rows.length !== 1 || rows[0].deleted_at) {
+      throw new Error("REHBER_CONTACT_NOT_FOUND")
+    }
+    const existing = rows[0]
+    // Policy A L point: fresh decision after the lock, before any write.
+    const actor = await this.authorizeMutation_(operation, organizationId, adapter, sharedContext)
+    assertActor(actor)
+
+    let patch: Record<string, unknown>
+    let action: "contact.person_linked" | "contact.person_unlinked"
+    if (operation === "link_person") {
+      const personId = typeof input?.person_id === "string" ? input.person_id : ""
+      if (!/^daprs_[A-Za-z0-9_-]{1,80}$/.test(personId)) {
+        throw new RehberInputError("Geçerli bir Person kimliği gereklidir")
+      }
+      const membershipId = input?.linked_membership_id ?? null
+      if (membershipId !== null && !/^daomem_[A-Za-z0-9_-]{1,80}$/.test(membershipId)) {
+        throw new RehberInputError("Geçerli bir üyelik kimliği gereklidir")
+      }
+      if (existing.person_id === personId) {
+        // Idempotent re-link of the same verified Person is a no-op success.
+        return existing
+      }
+      if (existing.person_id) {
+        throw new Error("REHBER_PERSON_ALREADY_LINKED_CARD")
+      }
+      // L-point re-verification that the target Person is a CURRENT ACTIVE
+      // member of THIS Organization (and, when supplied, that exact
+      // membership row). Runs through the transaction manager so it sees
+      // the same MVCC snapshot point L as the authorization decision.
+      const memberRows = (await manager.execute(
+        `SELECT m.id, m.person_id FROM da_organization_membership m
+         WHERE m.organization_id = ? AND m.person_id = ?
+           AND m.status = 'active' AND m.deleted_at IS NULL AND m.revoked_at IS NULL
+           AND (? IS NULL OR m.id = ?)
+         LIMIT 2`,
+        [organizationId, personId, membershipId, membershipId]
+      )) as any[]
+      if (!Array.isArray(memberRows) || memberRows.length !== 1) {
+        throw new Error("REHBER_PERSON_NOT_ACTIVE_MEMBER")
+      }
+      const dup = await this.listOrgContacts(
+        { organization_id: organizationId, person_id: personId, deleted_at: null },
+        { take: 1 },
+        sharedContext
+      )
+      if (dup.length > 0) throw new Error("REHBER_PERSON_ALREADY_LINKED")
+      patch = { person_id: personId, linked_membership_id: memberRows[0].id }
+      action = "contact.person_linked"
+    } else {
+      if (!existing.person_id) return existing
+      patch = { person_id: null, linked_membership_id: null }
+      action = "contact.person_unlinked"
+    }
+
+    const contact = await this.updateOrgContacts(
+      { id: existing.id, ...patch, updated_by_person_id: actor.personId },
+      sharedContext
+    )
+    const audit = await this.createOrgContactAuditEvents(
+      {
+        module: REHBER_SOURCE,
+        organization_id: organizationId,
+        actor_person_id: actor.personId,
+        actor_type: actor.actorType,
+        actor_id: actor.actorId,
+        role_context: actor.role,
+        action,
+        resource: "org_contact",
+        target_id: contact.id,
+        occurred_at: new Date(),
+        changed_fields: { fields: operation === "link_person" ? ["person_id", "linked_membership_id"] : ["person_id", "linked_membership_id"] },
+      },
+      sharedContext
+    )
+    if (!audit?.id || audit.target_id !== contact.id || audit.organization_id !== organizationId) {
+      throw new Error("REHBER_AUDIT_CARDINALITY")
+    }
+    const outbox = await this.createOrgContactAuditOutboxes(
+      {
+        source_audit_event_id: audit.id,
+        source_module: REHBER_SOURCE,
+        envelope_version: 1,
+        envelope: projectRehberAudit(audit),
+        status: "pending",
+      },
+      sharedContext
+    )
+    if (!outbox?.id || outbox.source_audit_event_id !== audit.id) {
+      throw new Error("REHBER_OUTBOX_CARDINALITY")
+    }
+    return contact
   }
 
   /** Duplicate candidates within one Organization only (REH-K04): normalized

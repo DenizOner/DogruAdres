@@ -89,5 +89,8 @@ export async function authorizedRehberOrganizationDecision(
     actor_type: membership.actor_type ?? "",
     actor_id: membership.actor_id ?? "",
     role,
+    // REH-042 (#770): routes use this to gate GLOBAL Person projections;
+    // only the verified protected Owner may see canonical Person fields.
+    is_protected_owner: owner,
   }
 }

@@ -74,21 +74,27 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   const cursor = typeof req.query.cursor === "string" ? req.query.cursor : null
 
   // Sender display names (person ids never leave the server), mirroring
-  // the quotes route redaction practice.
+  // the quotes route redaction practice. REH-042 (#770): sender names are
+  // approximations of GLOBAL Person data — only the verified protected
+  // Owner receives them; every other contacts.read caller gets the
+  // generic label only (no cross-member directory disclosure).
+  const canSeeSenderNames = Boolean((decision as any).is_protected_owner)
   const senderNames = new Map<string, string>()
-  try {
-    const pg = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
-    if (pg && typeof pg.raw === "function") {
-      const res2 = await pg.raw(
-        "SELECT m.person_id, p.display_name FROM da_organization_membership m JOIN da_person p ON p.id = m.person_id WHERE m.organization_id = ? AND m.deleted_at IS NULL AND m.revoked_at IS NULL AND m.status = 'active'",
-        [orgId]
-      )
-      for (const row of res2?.rows ?? []) {
-        if (row?.person_id && row?.display_name) senderNames.set(String(row.person_id), String(row.display_name))
+  if (canSeeSenderNames) {
+    try {
+      const pg = req.scope.resolve("__pg_connection__") as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
+      if (pg && typeof pg.raw === "function") {
+        const res2 = await pg.raw(
+          "SELECT m.person_id, p.display_name FROM da_organization_membership m JOIN da_person p ON p.id = m.person_id WHERE m.organization_id = ? AND m.deleted_at IS NULL AND m.revoked_at IS NULL AND m.status = 'active'",
+          [orgId]
+        )
+        for (const row of res2?.rows ?? []) {
+          if (row?.person_id && row?.display_name) senderNames.set(String(row.person_id), String(row.display_name))
+        }
       }
+    } catch {
+      return res.status(502).json({ message: "Teklif geçmişi yüklenemedi", code: "QUOTE_HISTORY_UNAVAILABLE" })
     }
-  } catch {
-    return res.status(502).json({ message: "Teklif geçmişi yüklenemedi", code: "QUOTE_HISTORY_UNAVAILABLE" })
   }
 
   let quoteHistory: any[] = []
