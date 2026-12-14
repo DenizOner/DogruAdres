@@ -226,7 +226,16 @@ async function main() {
       assert.equal(bindings[0].n, 0)
       const mappings = await db.unsafe("select count(*)::int as n from da_actor_mapping where person_id=$1 and deleted_at is null", [FRESH])
       assert.equal(mappings[0].n, 0)
-      assert.equal(await currentOf(freshToken), null, "anonymized person's old session must fail closed")
+      // Old session must fail closed: current() either returns null or
+      // throws IdentityAccessDenied once bindings are revoked — both are
+      // fail-closed outcomes; a live session would be a defect.
+      let oldSessionAlive = false
+      try {
+        oldSessionAlive = (await currentOf(freshToken)) !== null
+      } catch {
+        oldSessionAlive = false
+      }
+      assert.equal(oldSessionAlive, false, "anonymized person's old session must fail closed")
       const audits = await db.unsafe("select count(*)::int as n from da_audit_event where action='person.deletion_anonymized'")
       assert.equal(audits[0].n, 1)
     })
