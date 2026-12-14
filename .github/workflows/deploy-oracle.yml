@@ -118,7 +118,7 @@ jobs:
           # migrations), or restore the dump on the server (first
           # re-extract the URL exactly like the block below does):
           #   DB_URL=$(grep -hE '^DATABASE_URL=' ~/DogruAdres/packages/api/.env ~/DogruAdres/.env | head -n1 | cut -d= -f2- | tr -d '"\r')
-          #   psql "$DB_URL" < "$HOME/backups/pre-migrate-<ts>.sql"
+          #   psql "$DB_URL" < "$BACKUP_DIR/pre-migrate-<ts>.sql"  (printed by the run; $HOME/backups or $HOME/.pre-migrate-backups)
           cd "$HOME/DogruAdres/packages/api"
           MIGRATE_DB_URL=$(grep -hE '^DATABASE_URL=' .env ../../.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"\r' || true)
           if [ -z "$MIGRATE_DB_URL" ]; then
@@ -156,7 +156,17 @@ jobs:
             exit 1
           fi
           mkdir -p "$HOME/backups"
-          BACKUP_FILE="$HOME/backups/pre-migrate-$(date +%Y%m%d%H%M%S).sql"
+          BACKUP_DIR="$HOME/backups"
+          if ! touch "$BACKUP_DIR/.writetest" 2>/dev/null; then
+            # Observed live (dispatch 49234996639): $HOME/backups exists
+            # but is not writable by the deploy user. Fall back to a
+            # user-owned hidden dir instead of aborting the window.
+            BACKUP_DIR="$HOME/.pre-migrate-backups"
+            mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
+            touch "$BACKUP_DIR/.writetest"
+          fi
+          rm -f "$BACKUP_DIR/.writetest"
+          BACKUP_FILE="$BACKUP_DIR/pre-migrate-$(date +%Y%m%d%H%M%S).sql"
           touch "$BACKUP_FILE" && chmod 600 "$BACKUP_FILE"
           if [ -n "$PG_DUMP_BIN" ]; then
             "$PG_DUMP_BIN" "$MIGRATE_DB_URL" > "$BACKUP_FILE"
@@ -167,7 +177,7 @@ jobs:
           chmod 600 "$BACKUP_FILE"
           echo "Pre-migration backup written: $BACKUP_FILE"
           # Retain the newest 7 pre-migration backups on the server.
-          ls -t "$HOME/backups"/pre-migrate-*.sql 2>/dev/null | tail -n +8 | xargs -r rm -f || true
+          ls -t "$BACKUP_DIR"/pre-migrate-*.sql 2>/dev/null | tail -n +8 | xargs -r rm -f || true
           bunx medusa db:migrate
           echo "Medusa migrations applied (ledger-verified by the migrator)."
 
