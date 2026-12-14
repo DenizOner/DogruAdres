@@ -10,6 +10,7 @@
 import AccessService from "../../src/modules/dogruadres-access/service"
 import { IdentityCoreOperations } from "../../src/modules/dogruadres-access/identity/identity-core-operations"
 import { PermissionGroupOperations } from "../../src/modules/dogruadres-access/authorization/permission-groups"
+import { PlatformStaffOperations } from "../../src/modules/dogruadres-access/platform/staff-grants"
 import { randomUUID } from "node:crypto"
 
 export function identityCoreOperationsForTest(tx: any, sqlBind: (tx: any, text: string, params?: unknown[]) => Promise<any[]>) {
@@ -52,6 +53,7 @@ export function identityCoreOperationsForTest(tx: any, sqlBind: (tx: any, text: 
   core.svc = service
   const persist = core.persistAuditEventsWithOutbox.bind(core)
   const ops = new PermissionGroupOperations(service, persist)
+  const staffOps = new PlatformStaffOperations(service, persist)
   const securityDb = { execute: (q: string, p: unknown[] = []) => sqlBind(tx, q, p) }
-  return { service, ops, context, securityDb }
+  return { service, ops, staffOps, context, securityDb }
 }
