@@ -23,6 +23,36 @@ function foldTurkishLocal(value: string): string {
 // substrings under Turkish folding, repetition runs) — same contract as
 // the backend isStrongPassword. Character classes below are advisory
 // strength signals, never requirements.
+const COMMON_WEAK = new Set([
+  "12345678",
+  "123456789",
+  "1234567890",
+  "12345678901",
+  "123456789012",
+  "password",
+  "password1",
+  "password12",
+  "qwerty12",
+  "qwerty123",
+  "qwertyui",
+  "abcdefgh",
+  "abcdefg1",
+  "11111111",
+  "111111111",
+  "00000000",
+  "dogruadres",
+  "dogruadres1",
+  "sifre",
+  "sifre123",
+  "sifre1234",
+  "sifre12345",
+  "ilove123",
+  "admin123",
+  "letmein1",
+  "welcome1",
+  "monkey12",
+]);
+
 function validatePassword(password: string) {
   const errors = {
     tooShort: password.length < 8 || password.length > 128,
@@ -33,6 +63,7 @@ function validatePassword(password: string) {
   };
   const folded = foldTurkishLocal(password);
   const isCommon =
+    COMMON_WEAK.has(folded) ||
     folded.includes('sifre') ||
     folded.includes('password') ||
     folded.includes('dogruadres') ||
