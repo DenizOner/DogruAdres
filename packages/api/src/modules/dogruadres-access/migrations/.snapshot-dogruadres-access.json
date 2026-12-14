@@ -2308,6 +2308,411 @@
         }
       },
       "nativeEnums": {}
+    },
+    {
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": true,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "target_membership_id": {
+          "name": "target_membership_id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "target_person_id": {
+          "name": "target_person_id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "initiated_by_person_id": {
+          "name": "initiated_by_person_id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "seniority_days_at_initiation": {
+          "name": "seniority_days_at_initiation",
+          "type": "integer",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "integer"
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "'pending_objection'",
+          "comment": null,
+          "enumItems": [
+            "pending_objection",
+            "objected",
+            "executed",
+            "review_requested",
+            "review_upheld",
+            "review_reversed",
+            "cancelled"
+          ],
+          "mappedType": "enum"
+        },
+        "effective_at": {
+          "name": "effective_at",
+          "type": "timestamptz",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "datetime"
+        },
+        "executed_at": {
+          "name": "executed_at",
+          "type": "timestamptz",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "datetime"
+        },
+        "review_requested_at": {
+          "name": "review_requested_at",
+          "type": "timestamptz",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "datetime"
+        },
+        "review_decided_at": {
+          "name": "review_decided_at",
+          "type": "timestamptz",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "datetime"
+        },
+        "review_decided_by_person_id": {
+          "name": "review_decided_by_person_id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
+        "review_outcome": {
+          "name": "review_outcome",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [
+            "upheld",
+            "reversed"
+          ],
+          "mappedType": "enum"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "1",
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "integer"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamptz",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": "now()",
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "datetime"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamptz",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": "now()",
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "datetime"
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamptz",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": true,
+          "unique": false,
+          "length": 6,
+          "precision": null,
+          "scale": null,
+          "default": null,
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "datetime"
+        }
+      },
+      "name": "da_organization_owner_removal",
+      "schema": "public",
+      "indexes": [
+        {
+          "keyName": "IDX_da_organization_owner_removal_deleted_at",
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
+          "primary": false,
+          "unique": false,
+          "expression": "CREATE INDEX IF NOT EXISTS \"IDX_da_organization_owner_removal_deleted_at\" ON \"da_organization_owner_removal\" (\"deleted_at\") WHERE deleted_at IS NULL"
+        },
+        {
+          "keyName": "da_organization_owner_removal_pkey",
+          "columnNames": [
+            "id"
+          ],
+          "composite": false,
+          "constraint": true,
+          "primary": true,
+          "unique": true
+        },
+        {
+          "keyName": "IDX_da_organization_owner_removal_target_membership_id",
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
+          "primary": false,
+          "unique": false,
+          "expression": "CREATE INDEX IF NOT EXISTS \"IDX_da_organization_owner_removal_target_membership_id\" ON \"da_organization_owner_removal\" (\"target_membership_id\") WHERE deleted_at IS NULL"
+        },
+        {
+          "keyName": "IDX_da_organization_owner_removal_organization_id",
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
+          "primary": false,
+          "unique": false,
+          "expression": "CREATE INDEX IF NOT EXISTS \"IDX_da_organization_owner_removal_organization_id\" ON \"da_organization_owner_removal\" (\"organization_id\") WHERE deleted_at IS NULL"
+        }
+      ],
+      "checks": [
+        {
+          "constraintName": "da_organization_owner_removal_reason_check",
+          "expression": "length(reason) between 1 and 500"
+        },
+        {
+          "constraintName": "da_organization_owner_removal_state_check",
+          "expression": "state in ('pending_objection','objected','executed','review_requested','review_upheld','review_reversed','cancelled')"
+        }
+      ],
+      "foreignKeys": {
+        "da_organization_owner_removal_organization_id_foreign": {
+          "constraintName": "da_organization_owner_removal_organization_id_foreign",
+          "columnNames": [
+            "organization_id"
+          ],
+          "localTableName": "public.da_organization_owner_removal",
+          "referencedColumnNames": [
+            "id"
+          ],
+          "referencedTableName": "public.da_organization",
+          "updateRule": "cascade"
+        },
+        "da_organization_owner_removal_target_membership_id_foreign": {
+          "constraintName": "da_organization_owner_removal_target_membership_id_foreign",
+          "columnNames": [
+            "target_membership_id"
+          ],
+          "localTableName": "public.da_organization_owner_removal",
+          "referencedColumnNames": [
+            "id"
+          ],
+          "referencedTableName": "public.da_organization_membership",
+          "updateRule": "cascade"
+        },
+        "da_organization_owner_removal_target_person_id_foreign": {
+          "constraintName": "da_organization_owner_removal_target_person_id_foreign",
+          "columnNames": [
+            "target_person_id"
+          ],
+          "localTableName": "public.da_organization_owner_removal",
+          "referencedColumnNames": [
+            "id"
+          ],
+          "referencedTableName": "public.da_person",
+          "updateRule": "cascade"
+        },
+        "da_organization_owner_removal_initiated_by_person_id_foreign": {
+          "constraintName": "da_organization_owner_removal_initiated_by_person_id_foreign",
+          "columnNames": [
+            "initiated_by_person_id"
+          ],
+          "localTableName": "public.da_organization_owner_removal",
+          "referencedColumnNames": [
+            "id"
+          ],
+          "referencedTableName": "public.da_person",
+          "updateRule": "cascade"
+        }
+      },
+      "nativeEnums": {}
     }
   ],
   "nativeEnums": {}

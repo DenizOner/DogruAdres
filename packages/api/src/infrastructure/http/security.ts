@@ -99,7 +99,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/personal/links" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/product-drafts" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization" && req.method==="GET") ||
-       (/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|profile|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores|permission-groups|hr)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && req.method==="GET") ||
+       (/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|profile|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores|permission-groups|owner-removals|hr)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && req.method==="GET") ||
       (path==="/organization/vehicles" && ["GET","POST","PATCH","DELETE"].includes(req.method)) ||
       (path==="/organization/vehicles/contacts" && ["GET","POST","DELETE"].includes(req.method)) ||
       (path==="/organization/vehicles/orders" && ["GET","POST","DELETE"].includes(req.method)) ||
@@ -108,6 +108,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/organization/profile" && ["GET","PATCH"].includes(req.method)) ||
        (path==="/organization/memberships" && ["GET","POST"].includes(req.method)) ||
        (path==="/organization/permission-groups" && ["GET","POST"].includes(req.method)) ||
+       (path==="/organization/owner-removals" && ["GET","POST"].includes(req.method)) ||
        (path==="/organization/hr" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/invitations" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization/launcher" && ["GET","POST"].includes(req.method)) ||
