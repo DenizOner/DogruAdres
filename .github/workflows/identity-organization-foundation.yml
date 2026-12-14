@@ -889,6 +889,10 @@ jobs:
           # migration DDL + real service SQL; only the session proof seam
           # is stubbed — see the test header for the exact boundary).
           bun integration-tests/postgres/permission-groups-km22.pg16.test.ts
+          # KM-17/KM-16 (#780 D7): staff-grant lifecycle + Person directory
+          # on real PG16 (real staff() proof chain; bootstrap grant seeded
+          # by SQL as external authority by design).
+          bun integration-tests/postgres/staff-grants-km22.pg16.test.ts
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts
