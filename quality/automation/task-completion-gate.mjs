@@ -254,8 +254,24 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
         need(false, 'Governing decision predates conflict without superseding it: ' + otherId + ' vs ' + e.id)
     }
   }
-  // Scenario individuation: when the task declares named end-to-end
-  // scenarios, each one is a distinct obligation (never a grouped summary).
+  // Scenario individuation + scope integrity (mandatory declaration): every
+  // current scope must explicitly declare its named end-to-end scenarios or
+  // state, with a reasoned reference to existing sources, that none apply.
+  // An absent/empty scenarios field without that declaration fails closed,
+  // so a task whose sources name scenarios cannot silently omit them.
+  // (Metadata check only: the gate cannot semantically discover scenarios
+  // in source text; the independent reviewer verifies the declaration.)
+  const declaredScenarios = Array.isArray(scope.scenarios) && scope.scenarios.length > 0
+  if (scope.scenarioDeclaration !== undefined) {
+    const d = scope.scenarioDeclaration
+    need(d?.status === 'none-applicable' && text(d.reason) && evidence(d.sourceIds) &&
+      d.sourceIds.every(id => sources.has(id)),
+      'Invalid scenario none-applicable declaration')
+    need(!declaredScenarios,
+      'Ambiguous scenario declaration: scenarios and none-applicable both declared')
+  }
+  need(declaredScenarios || scope.scenarioDeclaration !== undefined,
+    'Missing scenario declaration: declare scenarios or an explicit none-applicable declaration with reason and sourceIds')
   if (scope.scenarios !== undefined) {
     need(Array.isArray(scope.scenarios), 'Invalid scenarios inventory')
     const scenarios = index(scope.scenarios,'scenario')
@@ -372,6 +388,12 @@ export function checkTask(scope, report, closure, options = {}) {
       const row = scenarioRows.get(s.id)
       need(row.status === 'VERIFIED' && evidence(row.evidence), 'Unverified scenario: ' + s.id)
     }
+  } else {
+    need(scope.scenarioDeclaration?.status === 'none-applicable',
+      'Missing scenario declaration: declare scenarios or an explicit none-applicable declaration')
+    need(report.scenarioRows === undefined ||
+      (Array.isArray(report.scenarioRows) && report.scenarioRows.length === 0),
+      'Unexpected scenario evidence for none-applicable task')
   }
   need(equal(current,taskSnapshot(scope,options)), 'Task evidence changed during check')
   const requiredRows = [...requirements.values()].filter(r => r.disposition === 'required')
