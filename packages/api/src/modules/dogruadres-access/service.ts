@@ -8,7 +8,7 @@ import {
 } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 
-import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, Person, PermissionGroup, PermissionGroupMembership, PersonalPermission } from "./models"
+import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, OwnerRemoval, Person, PermissionGroup, PermissionGroupMembership, PersonalPermission } from "./models"
 
 import { IdentitySessions, securitySql, type BrowserMfaPurpose, type SecuritySql } from "./sessions/identity-session"
 import { type MfaAuditActor } from "./mfa/mfa-persistence"
@@ -58,6 +58,7 @@ import {
 import { OrganizationMembershipOperations } from "./memberships/organization-membership-operations"
 import { PlatformStaffOperations } from "./platform/staff-grants"
 import { PermissionGroupOperations } from "./authorization/permission-groups"
+import { OwnerRemovalOperations } from "./authorization/owner-removals"
 import { IdentityCoreOperations } from "./identity/identity-core-operations"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "./foundation-types"
 
@@ -84,6 +85,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   PermissionGroup,
   PermissionGroupMembership,
   PersonalPermission,
+  OwnerRemoval,
   Invitation,
   AuditEvent,
   AuditOutbox,
@@ -469,6 +471,13 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   @InjectTransactionManager()
   async personalTestPlatformSmtpSettings( token: string, targetRecipient: string, candidateSettings?: Partial<UpdateSmtpSettingsInput>, @MedusaContext() context: Context = {} ) { return this.smtpOperations_(context).personalTestPlatformSmtpSettings(token, targetRecipient, candidateSettings, context) }
   private permissionGroups_() { return new PermissionGroupOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
+  private ownerRemovals_() { return new OwnerRemovalOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
+  @InjectTransactionManager() async personalInitiateOwnerRemoval(token:string,input:{organization_id:string;membership_id:string;reason:string}, @MedusaContext() context:Context={}) { return this.ownerRemovals_().personalInitiateOwnerRemoval(token, input, context) }
+  @InjectTransactionManager() async personalObjectOwnerRemoval(token:string,input:{removal_id:string}, @MedusaContext() context:Context={}) { return this.ownerRemovals_().personalObjectOwnerRemoval(token, input, context) }
+  @InjectTransactionManager() async personalExecuteOwnerRemoval(token:string,input:{removal_id:string}, @MedusaContext() context:Context={}) { return this.ownerRemovals_().personalExecuteOwnerRemoval(token, input, context) }
+  @InjectTransactionManager() async personalRequestOwnerRemovalReview(token:string,input:{removal_id:string;reason?:string}, @MedusaContext() context:Context={}) { return this.ownerRemovals_().personalRequestOwnerRemovalReview(token, input, context) }
+  @InjectTransactionManager() async personalDecideOwnerRemovalReview(token:string,input:{removal_id:string;outcome:"upheld"|"reversed";reason?:string}, @MedusaContext() context:Context={}) { return this.ownerRemovals_().personalDecideOwnerRemovalReview(token, input, context) }
+  @InjectTransactionManager() async personalListOwnerRemovals(token:string,organizationId:string, @MedusaContext() context:Context={}) { return this.ownerRemovals_().personalListOwnerRemovals(token, organizationId, context) }
   @InjectTransactionManager() async personalListPermissionGroups(token:string,organizationId:string, @MedusaContext() context:Context={}) { return this.permissionGroups_().personalListPermissionGroups(token, organizationId, context) }
   @InjectTransactionManager() async personalCreatePermissionGroup(token:string,input:{organization_id:string;name:string;actions:import("./authorization/role-action-policy").OrganizationAction[]}, @MedusaContext() context:Context={}) { return this.permissionGroups_().personalCreatePermissionGroup(token, input, context) }
   @InjectTransactionManager() async personalUpdatePermissionGroup(token:string,input:{organization_id:string;group_id:string;name?:string;actions?:import("./authorization/role-action-policy").OrganizationAction[];expected_version:number}, @MedusaContext() context:Context={}) { return this.permissionGroups_().personalUpdatePermissionGroup(token, input, context) }
