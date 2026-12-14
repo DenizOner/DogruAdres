@@ -8,7 +8,7 @@ import {
 } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 
-import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, OwnerRemoval, Person, PersonDeletionRequest, PermissionGroup, PermissionGroupMembership, PersonalPermission } from "./models"
+import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, OwnerRemoval, Person, PersonDeletionRequest, PersonEmailChange, PermissionGroup, PermissionGroupMembership, PersonalPermission } from "./models"
 
 import { IdentitySessions, securitySql, type BrowserMfaPurpose, type SecuritySql } from "./sessions/identity-session"
 import { type MfaAuditActor } from "./mfa/mfa-persistence"
@@ -60,6 +60,7 @@ import { PlatformStaffOperations } from "./platform/staff-grants"
 import { PermissionGroupOperations } from "./authorization/permission-groups"
 import { OwnerRemovalOperations } from "./authorization/owner-removals"
 import { AccountLifecycleOperations } from "./platform/account-lifecycle"
+import { EmailChangeOperations } from "./platform/email-change"
 import { IdentityCoreOperations } from "./identity/identity-core-operations"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "./foundation-types"
 
@@ -88,6 +89,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   PersonalPermission,
   OwnerRemoval,
   PersonDeletionRequest,
+  PersonEmailChange,
   Invitation,
   AuditEvent,
   AuditOutbox,
@@ -475,6 +477,10 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   private permissionGroups_() { return new PermissionGroupOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
   private ownerRemovals_() { return new OwnerRemovalOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
   private accountLifecycle_() { return new AccountLifecycleOperations(this, this.persistAuditEventsWithOutbox_.bind(this)) }
+  private emailChange_(container?: any) { return new EmailChangeOperations(container, this.persistAuditEventsWithOutbox_.bind(this)) }
+  @InjectTransactionManager() async personalRequestEmailChange(token:string,input:{new_email:string}, @MedusaContext() context:Context={}, container?: any) { return this.emailChange_(container).personalRequestEmailChange(token, input, context, container) }
+  @InjectTransactionManager() async personalApplyEmailChange(token:string,input:{change_id:string;verify_token:string;verified_email?:string}, @MedusaContext() context:Context={}, container?: any) { return this.emailChange_(container).personalApplyEmailChange(token, input, context, container) }
+  @InjectTransactionManager() async personalCancelEmailChange(token:string,input:{change_id:string}, @MedusaContext() context:Context={}) { return this.emailChange_().personalCancelEmailChange(token, input, context) }
   @InjectTransactionManager() async personalSuspendAccount(token:string,input:{person_id:string;reason:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalSuspendAccount(token, input, context) }
   @InjectTransactionManager() async personalReactivateAccount(token:string,input:{person_id:string;reason:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalReactivateAccount(token, input, context) }
   @InjectTransactionManager() async personalRequestAccountDeletion(token:string,input:{reason?:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalRequestAccountDeletion(token, input, context) }
