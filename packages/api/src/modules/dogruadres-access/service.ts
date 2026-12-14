@@ -23,7 +23,7 @@ import { StoreProductPermissionOperations } from './commerce/products/store-prod
 import { BuyerOperations } from './commerce/buyer/buyer-operations'
 import { RehberPermissionOperations } from './commerce/rehber/rehber-permission-operations'
 import { authorizedRehberOrganizationDecision } from './commerce/rehber/rehber-permission'
-import { authorizedHrOrganizationDecision, verifiedActiveHrMembership, type HrPermission } from './commerce/hr/hr-permission'
+import { authorizedHrOrganizationDecision, resolveHrTargetMembership, verifiedActiveHrMembership, type HrPermission } from './commerce/hr/hr-permission'
 import { ProductDraftOperations } from './commerce/products/product-draft-operations'
 import { LauncherOperations } from './launchers/launcher-operations'
 import { NativeMfaOperations } from './mfa/native-mfa-operations'
@@ -396,6 +396,8 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   async personalAuthorizedHrDecision( token:string,organizationId:string,action:HrPermission, @MedusaContext() context:Context={} ) { return authorizedHrOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
   @InjectTransactionManager()
   async personalVerifiedHrMembership( token:string,organizationId:string, @MedusaContext() context:Context={} ) { return verifiedActiveHrMembership(securitySql(context.transactionManager), token, organizationId) }
+  @InjectTransactionManager()
+  async personalResolveHrTargetMembership( token:string,organizationId:string,targetPersonId:string, @MedusaContext() context:Context={} ) { return resolveHrTargetMembership(securitySql(context.transactionManager), token, organizationId, targetPersonId) }
   @InjectTransactionManager()
   async personalChangeStoreBuyerBlock( token:string,input:{action:"block"|"unblock";organization_id:string; seller_id:string;buyer_organization_id:string}, @MedusaContext() context:Context={} ) { return this.buyerOperations_(context).personalChangeStoreBuyerBlock(token, input, context) }
   @InjectTransactionManager()
