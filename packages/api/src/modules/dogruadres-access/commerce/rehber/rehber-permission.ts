@@ -68,7 +68,7 @@ export async function authorizedRehberOrganizationDecision(
   token: string,
   organizationId: string,
   action: OrganizationAction
-): Promise<{ person_id: string; organization_id: string; actor_type: string; actor_id: string; role: string } | null> {
+): Promise<{ person_id: string; organization_id: string; actor_type: string; actor_id: string; role: string; is_protected_owner: boolean } | null> {
   if (!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId)) throw new IdentityAccessDenied()
   if (!(isRehberPermission(action) || action === "contacts.manage")) throw new IdentityAccessDenied()
   const membership = await new IdentitySessions(db).organizations(token, organizationId, false)

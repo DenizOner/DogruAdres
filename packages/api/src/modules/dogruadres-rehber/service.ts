@@ -58,6 +58,19 @@ export function contactPayloadHash(values: ContactValues, relationships: Contact
   return createHash("sha256").update(canonical).digest("hex")
 }
 
+/** REH-045/F5 (#770): map PostgreSQL unique-violation errors from the
+ * partial unique indexes (org+person, org+client_mutation) to the
+ * fail-closed idempotency/duplicate contracts instead of leaking a 5xx.
+ * The transaction has already aborted the loser; the route returns 409. */
+export function mapRehberUniqueViolation(error: any): boolean {
+  const code = String(error?.code ?? error?.cause?.code ?? "")
+  const message = String(error?.message ?? error?.cause?.message ?? "")
+  return (
+    code === "23505" ||
+    /duplicate key|unique constraint/i.test(message)
+  )
+}
+
 export type RehberAuthorizationAdapter = (
   operation: ContactOperation,
   organizationId: string,
@@ -521,16 +534,17 @@ export default class RehberModuleService extends RehberBaseService {
         throw new RehberInputError("Geçerli bir üyelik kimliği gereklidir")
       }
       if (existing.person_id === personId) {
-        // Idempotent re-link of the same verified Person is a no-op success.
-        return existing
+        // (F4 fix: idempotent shortcut moved AFTER membership verification)
       }
-      if (existing.person_id) {
+      if (existing.person_id && existing.person_id !== personId) {
         throw new Error("REHBER_PERSON_ALREADY_LINKED_CARD")
       }
       // L-point re-verification that the target Person is a CURRENT ACTIVE
       // member of THIS Organization (and, when supplied, that exact
       // membership row). Runs through the transaction manager so it sees
       // the same MVCC snapshot point L as the authorization decision.
+      // REH-044/F4: this verification runs BEFORE any idempotent shortcut,
+      // so a revoked membership can never produce a false link success.
       const memberRows = (await manager.execute(
         `SELECT m.id, m.person_id FROM da_organization_membership m
          WHERE m.organization_id = ? AND m.person_id = ?
@@ -541,6 +555,14 @@ export default class RehberModuleService extends RehberBaseService {
       )) as any[]
       if (!Array.isArray(memberRows) || memberRows.length !== 1) {
         throw new Error("REHBER_PERSON_NOT_ACTIVE_MEMBER")
+      }
+      if (existing.person_id === personId) {
+        // Idempotent re-link: verified above; also require the supplied
+        // membership (when given) to match the stored binding.
+        if (membershipId && existing.linked_membership_id !== membershipId) {
+          throw new Error("REHBER_PERSON_NOT_ACTIVE_MEMBER")
+        }
+        return existing
       }
       const dup = await this.listOrgContacts(
         { organization_id: organizationId, person_id: personId, deleted_at: null },

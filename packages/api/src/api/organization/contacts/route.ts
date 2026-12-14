@@ -5,7 +5,7 @@ import { IdentityAccessDenied } from "../../../modules/dogruadres-access/session
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
 import type { RehberAuthorizationAdapter } from "../../../modules/dogruadres-rehber/service"
-import { CONTACT_OPERATION_ACTIONS } from "../../../modules/dogruadres-rehber/service"
+import { CONTACT_OPERATION_ACTIONS, mapRehberUniqueViolation } from "../../../modules/dogruadres-rehber/service"
 import { RehberInputError } from "../../../modules/dogruadres-rehber/validation"
 
 export const AUTHENTICATE = false
@@ -283,6 +283,10 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     }
     if (error?.message === "REHBER_ACCESS_DENIED") {
       return res.status(403).json({ message: "Access denied" })
+    }
+    if (mapRehberUniqueViolation(error)) {
+      // F5: concurrent loser of the unique partial indexes -> 409, never 5xx.
+      return res.status(409).json({ message: "Aynı işlem kimliği farklı içerikle gönderildi" })
     }
     throw error
   }

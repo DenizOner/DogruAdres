@@ -429,6 +429,20 @@ describe("RehberModuleService", () => {
         { transactionManager: txManager } as any
       )
     ).rejects.toThrow("REHBER_IDEMPOTENCY_CONFLICT")
+
+    // REH-045: a REVOKED caller (L-point adapter rejects) can never replay
+    // the prior record; the idempotent return is gated by fresh auth.
+    const revokedAdapter = jest.fn(async () => {
+      throw new Error("REHBER_ACCESS_DENIED")
+    })
+    await expect(
+      svc.createContact(
+        "daorg_1",
+        { display_name: "Orijinal", client_mutation_id: "mut-x" },
+        revokedAdapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("REHBER_ACCESS_DENIED")
   })
 
   it("REH-044: linkPersonToContact re-verifies active membership at L point and writes audit/outbox", async () => {

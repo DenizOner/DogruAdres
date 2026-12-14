@@ -5,7 +5,7 @@ import { IdentityAccessDenied } from "../../../../modules/dogruadres-access/sess
 import { DOGRUADRES_REHBER_MODULE } from "../../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../../modules/dogruadres-rehber/service"
 import type { RehberAuthorizationAdapter } from "../../../../modules/dogruadres-rehber/service"
-import { CONTACT_OPERATION_ACTIONS } from "../../../../modules/dogruadres-rehber/service"
+import { CONTACT_OPERATION_ACTIONS, mapRehberUniqueViolation } from "../../../../modules/dogruadres-rehber/service"
 import { RehberInputError } from "../../../../modules/dogruadres-rehber/validation"
 import { mapContactResponse, mapRelationshipResponse, mapChannelResponse } from "../route"
 
@@ -254,6 +254,9 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
           error?.message === "REHBER_PERSON_ALREADY_LINKED" ||
           error?.message === "REHBER_PERSON_ALREADY_LINKED_CARD"
         ) {
+          return res.status(409).json({ message: "Bu kişi kuruluş rehberinde zaten bir karta bağlı" })
+        }
+        if (mapRehberUniqueViolation(error)) {
           return res.status(409).json({ message: "Bu kişi kuruluş rehberinde zaten bir karta bağlı" })
         }
         throw error
