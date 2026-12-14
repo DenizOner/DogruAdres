@@ -995,8 +995,10 @@ test('PH1-10 dropping anchored ledger entry or scenario blocks snapshot',()=>{
   delete g.scope.scenarioDeclaration
   g.scope.scenarios=[{id:'E2E-01',requirementId:'R1',criterionId:'C1'}]
   g.anchorScope()
-  delete g.scope.scenarios; g.anchorScope()
-  assert.throws(()=>taskSnapshot(g.scope,g.options),/scenario/i)
+  delete g.scope.scenarios
+  g.scope.scenarioDeclaration={status:'none-applicable',reason:'Attempted switch must not drop anchored scenarios',sourceIds:['S1']}
+  g.anchorScope()
+  assert.throws(()=>taskSnapshot(g.scope,g.options),/Historical scenario omitted/)
 })
 test('PH1-12 allow-list PASS receipt is retainable as prior report (A3 regression)',()=>{
   const f=taskFixture()
