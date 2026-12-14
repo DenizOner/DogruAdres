@@ -126,14 +126,43 @@ jobs:
             exit 1
           fi
           PG_DUMP_BIN=$(command -v pg_dump || ls /usr/lib/postgresql/*/bin/pg_dump /usr/pgsql-*/bin/pg_dump /usr/local/pgsql/bin/pg_dump 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -z "$PG_DUMP_BIN" ]; then
+          # Docker fallback (prod DB observed to carry no host pg_dump in
+          # PATH or versioned dirs across three fail-closed dispatches):
+          # dump via the postgres container itself. User/db are parsed
+          # from the URL into shell variables only — never printed.
+          PG_CONTAINER=""
+          PG_DUMP_USER=""; PG_DUMP_DB=""
+          if [ -z "$PG_DUMP_BIN" ] && command -v docker >/dev/null 2>&1; then
+            PG_CONTAINER=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E '^dogruadres-postgres$' | head -n 1 || true)
+            if [ -z "$PG_CONTAINER" ]; then
+              PG_CONTAINER=$(docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null | grep -i postgres | head -n 1 | awk '{print $1}' || true)
+            fi
+            if [ -n "$PG_CONTAINER" ]; then
+              PG_DUMP_USER=$(printf '%s' "$MIGRATE_DB_URL" | sed -E 's#^postgres(ql)?://([^:/@]+).*#\2#')
+              PG_DUMP_DB=$(printf '%s' "$MIGRATE_DB_URL" | sed -E 's#^.*/([^/?]+).*#\1#')
+              # Cross-check the container really hosts the target DB
+              # (compose sets POSTGRES_DB from the same server .env the
+              # URL was parsed from); mismatch aborts fail-closed so a
+              # foreign postgres container can never be dumped instead.
+              CONTAINER_DB=$(docker exec "$PG_CONTAINER" printenv POSTGRES_DB 2>/dev/null || true)
+              if [ -n "$CONTAINER_DB" ] && [ "$CONTAINER_DB" != "$PG_DUMP_DB" ]; then
+                echo "::error::postgres container database mismatch; refusing to dump a foreign database."
+                exit 1
+              fi
+            fi
+          fi
+          if [ -z "$PG_DUMP_BIN" ] && [ -z "$PG_CONTAINER" ]; then
             echo "::error::pg_dump is not installed on the server; refusing to migrate without a backup."
             exit 1
           fi
           mkdir -p "$HOME/backups"
           BACKUP_FILE="$HOME/backups/pre-migrate-$(date +%Y%m%d%H%M%S).sql"
           touch "$BACKUP_FILE" && chmod 600 "$BACKUP_FILE"
-          "$PG_DUMP_BIN" "$MIGRATE_DB_URL" > "$BACKUP_FILE"
+          if [ -n "$PG_DUMP_BIN" ]; then
+            "$PG_DUMP_BIN" "$MIGRATE_DB_URL" > "$BACKUP_FILE"
+          else
+            docker exec "$PG_CONTAINER" pg_dump -U "$PG_DUMP_USER" "$PG_DUMP_DB" > "$BACKUP_FILE"
+          fi
           test -s "$BACKUP_FILE"
           chmod 600 "$BACKUP_FILE"
           echo "Pre-migration backup written: $BACKUP_FILE"
