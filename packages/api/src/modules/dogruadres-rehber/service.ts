@@ -533,9 +533,6 @@ export default class RehberModuleService extends RehberBaseService {
       if (membershipId !== null && !/^daomem_[A-Za-z0-9_-]{1,80}$/.test(membershipId)) {
         throw new RehberInputError("Geçerli bir üyelik kimliği gereklidir")
       }
-      if (existing.person_id === personId) {
-        // (F4 fix: idempotent shortcut moved AFTER membership verification)
-      }
       if (existing.person_id && existing.person_id !== personId) {
         throw new Error("REHBER_PERSON_ALREADY_LINKED_CARD")
       }
