@@ -7,17 +7,39 @@ import { CheckCircle } from '@medusajs/icons';
 import { Card } from '@/components/atoms';
 import { cn } from '@/lib/utils';
 
+function foldTurkishLocal(value: string): string {
+  return value
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ş/g, 's')
+    .replace(/ı/g, 'i')
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+}
+
+// DR-02 (#780): validity gates ONLY on length 8–128 (inclusive) plus the
+// not-common protections (expanded weak list, proje adı/şifre/password
+// substrings under Turkish folding, repetition runs) — same contract as
+// the backend isStrongPassword. Character classes below are advisory
+// strength signals, never requirements.
 function validatePassword(password: string) {
   const errors = {
-    tooShort: password.length < 8,
-    noLower: !/[a-z]/.test(password),
-    noUpper: !/[A-Z]/.test(password),
+    tooShort: password.length < 8 || password.length > 128,
+    noLower: !/[a-zçğıöşü]/.test(password),
+    noUpper: !/[A-ZÇĞİÖŞÜ]/.test(password),
     noDigit: !/[0-9]/.test(password),
-    noSymbol: !/[!@#$%^&*(),.?":{}|<>_\-+=\[\]\\\/~`]/.test(password)
+    noSymbol: !/[^A-Za-z0-9çğıöşüÇĞİÖŞÜ\s]/.test(password)
   };
+  const folded = foldTurkishLocal(password);
+  const isCommon =
+    folded.includes('sifre') ||
+    folded.includes('password') ||
+    folded.includes('dogruadres') ||
+    /(.)\1{3,}/.test(password);
 
   return {
-    isValid: !Object.values(errors).some(Boolean),
+    isValid: !errors.tooShort && !isCommon,
     errors
   };
 }
@@ -76,7 +98,7 @@ export const PasswordValidator = ({
       <p
         className={cn(
           'label-md mb-2 flex items-center gap-2',
-          newPasswordError['lower'] ? 'text-red-700' : 'text-green-700'
+          'text-slate-600'
         )}
       >
         <CheckCircle /> One lowercase letter
@@ -84,7 +106,7 @@ export const PasswordValidator = ({
       <p
         className={cn(
           'label-md mb-2 flex items-center gap-2',
-          newPasswordError['upper'] ? 'text-red-700' : 'text-green-700'
+          'text-slate-600'
         )}
       >
         <CheckCircle /> One uppercase letter
@@ -92,7 +114,7 @@ export const PasswordValidator = ({
       <p
         className={cn(
           'label-md mb-2 flex items-center gap-2',
-          newPasswordError['digit'] ? 'text-red-700' : 'text-green-700'
+          'text-slate-600'
         )}
       >
         <CheckCircle /> One number
@@ -100,7 +122,7 @@ export const PasswordValidator = ({
       <p
         className={cn(
           'label-md mb-2 flex items-center gap-2',
-          newPasswordError['symbol'] ? 'text-red-700' : 'text-green-700'
+          'text-slate-600'
         )}
       >
         <CheckCircle /> One special character
