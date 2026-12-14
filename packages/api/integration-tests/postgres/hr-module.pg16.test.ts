@@ -21,6 +21,8 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import HrModuleService from "../../src/modules/dogruadres-hr/service"
 import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213120000"
+import { Migration20261213130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213130000"
+import { Migration20261213140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213140000"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
 if (
@@ -82,10 +84,15 @@ function makeCtx(tx: Query) {
   const context: any = { transactionManager: manager }
   const service: any = Object.create(HrModuleService.prototype)
   for (const [model, table] of Object.entries(TABLES)) {
-    service[`list${model}`] = async (filter: any = {}) => {
+    service[`list${model}`] = async (filter: any = {}, opts: any = {}) => {
       const entries = Object.entries(filter).filter(([, v]) => v !== undefined)
       const where = entries.length ? " where " + entries.map(([k], i) => `"${k}"=$${i + 1}`).join(" and ") : ""
-      return tx.unsafe(`select * from ${table}${where}`, entries.map(([, v]) => val(v)))
+      const limit = Number.isInteger(opts.take) ? ` limit ${Number(opts.take)}` : ""
+      const offset = Number.isInteger(opts.skip) && opts.skip > 0 ? ` offset ${Number(opts.skip)}` : ""
+      return tx.unsafe(
+        `select * from ${table}${where} order by "created_at" asc, "id" asc${limit}${offset}`,
+        entries.map(([, v]) => val(v)),
+      )
     }
     service[`create${model}`] = async (data: any) => {
       const row = { id: `${PREFIXES[model]}_${randomUUID().replace(/-/g, "").slice(0, 20)}`, ...data }
@@ -127,7 +134,11 @@ async function main() {
     assert.match(identity.ver, /^16\d{4}$/)
     await db.unsafe("drop schema if exists public cascade")
     await db.unsafe("create schema public")
-    await db.begin(async (tx: Query) => { await migrate(tx, Migration20261213120000) })
+    await db.begin(async (tx: Query) => {
+      await migrate(tx, Migration20261213120000)
+      await migrate(tx, Migration20261213130000)
+      await migrate(tx, Migration20261213140000)
+    })
 
     const inTx = async <T,>(fn: (ctx: ReturnType<typeof makeCtx>) => Promise<T>): Promise<T> =>
       db.begin(async (tx: Query) => fn(makeCtx(tx)))
@@ -245,6 +256,19 @@ async function main() {
       const day = (v: unknown) => new Date(v as any).toISOString().slice(0, 10)
       assert.equal(day(rows[0].t), "2027-05-31")
       assert.equal(day(rows[1].f), "2027-06-01")
+    })
+
+    await check("document archive/restore lifecycle with single restored audit", async () => {
+      const doc: any = await inTx(async ({ service, context }) =>
+        service.createDocument(ORG, employeeId, { title: "PG Contract", category: "contract" }, ownerAdapter, context))
+      await inTx(async ({ service, context }) => service.archiveDocument(ORG, doc.id, ownerAdapter, context))
+      const restored: any = await inTx(async ({ service, context }) =>
+        service.restoreDocument(ORG, doc.id, ownerAdapter, context))
+      assert.equal(restored.status, "active")
+      await inTx(async ({ service, context }) => service.restoreDocument(ORG, doc.id, ownerAdapter, context))
+      const audits = await db.unsafe(
+        "select count(*)::int as n from da_hr_audit_event where organization_id=$1 and action='document.restored' and target_id=$2", [ORG, doc.id])
+      assert.equal(audits[0].n, 1)
     })
 
     await check("foreign organization cannot read or mutate the employee", async () => {

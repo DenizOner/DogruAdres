@@ -25,6 +25,7 @@ export const HR_ACTIONS = [
   "document.created",
   "document.version_added",
   "document.archived",
+  "document.restored",
 ] as const
 export type HrAction = (typeof HR_ACTIONS)[number]
 
