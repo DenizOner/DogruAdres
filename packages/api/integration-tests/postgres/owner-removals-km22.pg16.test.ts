@@ -189,7 +189,10 @@ async function main() {
     await check("target objection terminates the case; execution after objection rejected", async () => {
       const obj = await inTx(async (ops, ctx) => ops.personalInitiateOwnerRemoval(tokenC, { organization_id: ORG, membership_id: MEM_A, reason: "ikinci vaka" }, ctx))
       assert.ok(obj?.id)
-      assert.equal(obj!.seniority_days, 2)
+      // Seniority is the TARGET membership's age (A seeded 40 days ago);
+      // initiator C is junior (2d) — the <30d sensitive-session path is
+      // exercised by C initiating with a fresh strong-auth session.
+      assert.equal(obj!.seniority_days, 40)
       const objected = await inTx(async (ops, ctx) => ops.personalObjectOwnerRemoval(tokenA, { removal_id: obj!.id }, ctx))
       assert.deepEqual(objected, { id: obj!.id, state: "objected" })
       await assert.rejects(inTx(async (ops, ctx) => ops.personalExecuteOwnerRemoval(tokenC, { removal_id: obj!.id }, ctx)))
