@@ -272,7 +272,7 @@ const hrSchema = z.object({
     "leave_type.created", "leave_type.updated",
     "leave.requested", "leave.approved", "leave.rejected", "leave.cancelled",
     "leave.balance_adjusted",
-    "document.created", "document.version_added", "document.archived",
+    "document.created", "document.version_added", "document.archived", "document.restored",
   ]),
   resource: z.enum(["hr_employee", "hr_employment_period", "hr_department", "hr_title", "hr_compensation", "hr_leave_type", "hr_leave_request", "hr_leave_balance_entry", "hr_document"]),
   target_id: reference,

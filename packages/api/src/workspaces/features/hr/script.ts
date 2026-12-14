@@ -57,14 +57,20 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       if(leave)lines.push('İzin bakiyeleri (dakika): '+(leave.balances||[]).map(b=>b.leave_type_name+': '+b.balance_minutes).join(', ')||'kayıt yok');
       for(const line of lines){ const p=document.createElement('p');p.style.margin='.25rem 0';p.textContent=line;body.append(p); }
       if(leave&&(leave.requests||[]).length){
-        for(const r of leave.requests.filter(x=>x.status==='pending')){
+        for(const r of leave.requests.filter(x=>x.status==='pending'||x.status==='approved')){
           const row=document.createElement('div');row.style.cssText='display:flex;gap:.5rem;flex-wrap:wrap;align-items:center';
-          const s=document.createElement('span');s.textContent='Bekleyen izin talebi: '+r.id;s.style.flex='1 1 12rem';
-          const ok=document.createElement('button');ok.type='button';ok.textContent='Onayla';
-          const no=document.createElement('button');no.type='button';no.textContent='Reddet';
-          ok.onclick=()=>decideHrLeave(org,r.id,'approve');
-          no.onclick=()=>decideHrLeave(org,r.id,'reject');
-          row.append(s,ok,no); body.append(row);
+          const s=document.createElement('span');s.textContent=(r.status==='pending'?'Bekleyen izin talebi: ':'Onaylı izin talebi: ')+r.id;s.style.flex='1 1 12rem';
+          const cancel=document.createElement('button');cancel.type='button';cancel.textContent='İptal et';
+          cancel.onclick=async()=>{ try{ await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'cancel_leave',organization_id:org,request_id:r.id})}); el('hr-detail-status').textContent='İzin talebi iptal edildi.'; if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee); }catch(err){ el('hr-detail-status').textContent='İzin talebi iptal edilemedi.'; } };
+          row.append(s);
+          if(r.status==='pending'){
+            const ok=document.createElement('button');ok.type='button';ok.textContent='Onayla';
+            const no=document.createElement('button');no.type='button';no.textContent='Reddet';
+            ok.onclick=()=>decideHrLeave(org,r.id,'approve');
+            no.onclick=()=>decideHrLeave(org,r.id,'reject');
+            row.append(ok,no);
+          }
+          row.append(cancel); body.append(row);
         }
       }
       loadHrLeaveTypes(org);
@@ -174,6 +180,59 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
         el('hr-self-status').textContent='İzin talebiniz gönderildi.';
         loadHrSelf(org);
       }catch(err){ el('hr-self-status').textContent='İzin talebi gönderilemedi.'; }
+    });
+    const bindHrSubmit=(id,fn)=>{ const f=el(id); if(f)f.addEventListener('submit',async(ev)=>{ ev.preventDefault(); const org=hrOrg(); if(!org)return; try{ await fn(org); }catch(err){ const s=el('hr-detail-status'); if(s)s.textContent='İşlem tamamlanamadı. Yetkinizi ve bilgileri kontrol edin.'; } }); };
+    bindHrSubmit('hr-link-form',async(org)=>{
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'link_person',organization_id:org,employee_id:hrSelectedEmployee,person_id:el('hr-link-person').value.trim()})});
+      el('hr-detail-status').textContent='Çalışan kartınız bağlandı.';
+      if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
+    });
+    bindHrSubmit('hr-close-form',async(org)=>{
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'close_period',organization_id:org,period_id:el('hr-close-period').value.trim(),end_date:el('hr-close-date').value})});
+      el('hr-detail-status').textContent='İstihdam dönemi kapatıldı.';
+      loadHr(org); if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
+    });
+    bindHrSubmit('hr-comp-form',async(org)=>{
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'create_compensation',organization_id:org,employee_id:hrSelectedEmployee,kind:el('hr-comp-kind').value,amount_minor:Number(el('hr-comp-amount').value),currency:el('hr-comp-currency').value.trim().toUpperCase(),effective_from:el('hr-comp-from').value})});
+      el('hr-detail-status').textContent='Ücret kaydı eklendi.';
+      if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
+    });
+    bindHrSubmit('hr-balance-form',async(org)=>{
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'adjust_balance',organization_id:org,employee_id:hrSelectedEmployee,leave_type_id:el('hr-balance-type').value.trim(),kind:el('hr-balance-kind').value,amount_minutes:Number(el('hr-balance-amount').value),reason:el('hr-balance-reason').value.trim()})});
+      el('hr-detail-status').textContent='İzin bakiyesi kaydedildi.';
+      if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
+    });
+    bindHrSubmit('hr-doc-form',async(org)=>{
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'create_document',organization_id:org,employee_id:hrSelectedEmployee,title:el('hr-doc-title').value.trim(),category:el('hr-doc-category').value,storage_key:el('hr-doc-storage').value.trim()||null,sha256:el('hr-doc-sha').value.trim()||null})});
+      el('hr-detail-status').textContent='Belge eklendi.';
+      if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
+    });
+    bindHrSubmit('hr-doc-action-form',async(org)=>{
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'add_document_version',organization_id:org,document_id:el('hr-doc-action-id').value.trim(),storage_key:el('hr-doc-storage').value.trim()||null,sha256:el('hr-doc-sha').value.trim()||null})});
+      el('hr-detail-status').textContent='Belge versiyonu eklendi.';
+      if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
+    });
+    const docArchive=el('hr-doc-archive-btn');
+    if(docArchive)docArchive.addEventListener('click',async()=>{ const org=hrOrg(); if(!org)return; try{ await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'archive_document',organization_id:org,document_id:el('hr-doc-action-id').value.trim()})}); el('hr-detail-status').textContent='Belge arşive kaldırıldı.'; if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee); }catch(err){ el('hr-detail-status').textContent='Belge arşive kaldırılamadı.'; } });
+    const docRestore=el('hr-doc-restore-btn');
+    if(docRestore)docRestore.addEventListener('click',async()=>{ const org=hrOrg(); if(!org)return; try{ await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'restore_document',organization_id:org,document_id:el('hr-doc-action-id').value.trim()})}); el('hr-detail-status').textContent='Belge geri yüklendi.'; if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee); }catch(err){ el('hr-detail-status').textContent='Belge geri yüklenemedi.'; } });
+    bindHrSubmit('hr-dept-form',async(org)=>{
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'create_department',organization_id:org,name:el('hr-dept-name').value.trim()})});
+      el('hr-status').textContent='Departman eklendi.';
+    });
+    bindHrSubmit('hr-title-form',async(org)=>{
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'create_title',organization_id:org,name:el('hr-title-name').value.trim()})});
+      el('hr-status').textContent='Unvan eklendi.';
+    });
+    bindHrSubmit('hr-leave-type-form',async(org)=>{
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'create_leave_type',organization_id:org,name:el('hr-leave-type-name').value.trim()})});
+      el('hr-status').textContent='İzin türü eklendi.';
+      loadHrLeaveTypes(org);
+    });
+    bindHrSubmit('hr-archive-list-form',async(org)=>{
+      const kind=el('hr-archive-kind').value; const id=el('hr-archive-id').value.trim();
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:kind==='department'?'archive_department':'archive_title',organization_id:org,[kind==='department'?'department_id':'title_id']:id})});
+      el('hr-status').textContent='Kayıt arşive kaldırıldı.';
     });
     setInterval(initHr,700);
   });

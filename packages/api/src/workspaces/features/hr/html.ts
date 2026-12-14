@@ -11,6 +11,25 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
       </form>
       <button type="button" id="hr-refresh">Listeyi yenile</button>
     </div>
+    <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.75rem">
+      <form id="hr-dept-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end">
+        <label>Departman adı<input id="hr-dept-name" name="name" maxlength="120" required autocomplete="off"></label>
+        <button type="submit">Departman ekle</button>
+      </form>
+      <form id="hr-title-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end">
+        <label>Unvan adı<input id="hr-title-name" name="name" maxlength="120" required autocomplete="off"></label>
+        <button type="submit">Unvan ekle</button>
+      </form>
+      <form id="hr-leave-type-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end">
+        <label>İzin türü adı<input id="hr-leave-type-name" name="name" maxlength="120" required autocomplete="off"></label>
+        <button type="submit">İzin türü ekle</button>
+      </form>
+      <form id="hr-archive-list-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end">
+        <label>Listeden kaldır (departman/unvan kimliği)<input id="hr-archive-id" name="archive_id" maxlength="128" required autocomplete="off"></label>
+        <label>Tür<select id="hr-archive-kind" name="archive_kind"><option value="department">Departman</option><option value="title">Unvan</option></select></label>
+        <button type="submit">Arşive kaldır</button>
+      </form>
+    </div>
     <div id="hr-employees" aria-busy="false"></div>
     <p id="hr-status" role="status" aria-live="polite" style="font-size:.875rem;color:var(--da-ink-muted);min-height:1.25rem;margin-top:.5rem"></p>
     <div id="hr-detail" hidden style="margin-top:.75rem;border-top:1px solid var(--da-line-light);padding-top:.75rem">
@@ -27,6 +46,42 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
         <label>Başlangıç<input id="hr-leave-start" name="starts_at" type="date" required></label>
         <label>Bitiş<input id="hr-leave-end" name="ends_at" type="date" required></label>
         <button type="submit">İzin talebi oluştur</button>
+      </form>
+      <form id="hr-link-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
+        <label>Kişi kimliği (daprs_…)<input id="hr-link-person" name="person_id" maxlength="128" required autocomplete="off"></label>
+        <button type="submit">Hesabımı bu çalışan kartına bağla</button>
+      </form>
+      <form id="hr-close-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
+        <label>Dönem kimliği<input id="hr-close-period" name="period_id" maxlength="128" required autocomplete="off"></label>
+        <label>Ayrılış tarihi<input id="hr-close-date" name="end_date" type="date" required></label>
+        <button type="submit">Dönemi kapat</button>
+      </form>
+      <form id="hr-comp-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
+        <label>Tutar (kuruş)<input id="hr-comp-amount" name="amount_minor" type="number" min="1" step="1" required></label>
+        <label>Para birimi<input id="hr-comp-currency" name="currency" maxlength="3" value="TRY" required></label>
+        <label>Nitelik<select id="hr-comp-kind" name="kind"><option value="gross">Brüt</option><option value="net">Net</option></select></label>
+        <label>Geçerlilik başlangıcı<input id="hr-comp-from" name="effective_from" type="date" required></label>
+        <button type="submit">Ücret kaydı ekle</button>
+      </form>
+      <form id="hr-balance-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
+        <label>İzin türü kimliği<input id="hr-balance-type" name="leave_type_id" maxlength="128" required autocomplete="off"></label>
+        <label>İşlem<select id="hr-balance-kind" name="kind"><option value="grant">Bakiye tanımla</option><option value="adjustment">Düzeltme</option></select></label>
+        <label>Tutar (dakika)<input id="hr-balance-amount" name="amount_minutes" type="number" step="1" required></label>
+        <label>Gerekçe<input id="hr-balance-reason" name="reason" maxlength="1000" required autocomplete="off"></label>
+        <button type="submit">Bakiyeyi kaydet</button>
+      </form>
+      <form id="hr-doc-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
+        <label>Belge başlığı<input id="hr-doc-title" name="title" maxlength="200" required autocomplete="off"></label>
+        <label>Kategori<select id="hr-doc-category" name="category"><option value="contract">Sözleşme</option><option value="certificate">Belge</option><option value="policy_ack">Politika onayı</option><option value="other">Diğer</option></select></label>
+        <label>Saklama anahtarı<input id="hr-doc-storage" name="storage_key" maxlength="500" autocomplete="off"></label>
+        <label>SHA-256 (64 hex, isteğe bağlı)<input id="hr-doc-sha" name="sha256" maxlength="64" autocomplete="off"></label>
+        <button type="submit">Belge ekle</button>
+      </form>
+      <form id="hr-doc-action-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
+        <label>Belge kimliği<input id="hr-doc-action-id" name="document_id" maxlength="128" required autocomplete="off"></label>
+        <button type="submit" id="hr-doc-version-btn">Yeni versiyon ekle</button>
+        <button type="button" id="hr-doc-archive-btn">Arşivle</button>
+        <button type="button" id="hr-doc-restore-btn">Geri yükle</button>
       </form>
       <p id="hr-detail-status" role="status" aria-live="polite" style="font-size:.875rem;color:var(--da-ink-muted);min-height:1.25rem;margin-top:.5rem"></p>
     </div>
