@@ -34,6 +34,7 @@ import { Migration20261018000000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261020230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230000"
 import { Migration20261025120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261025120000"
 import { Migration20261023200000 } from "../../src/modules/dogruadres-access/migrations/Migration20261023200000"
+import { Migration20261103200000 } from "../../src/modules/dogruadres-access/migrations/Migration20261103200000"
 import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
 import { IdentitySessions } from "../../src/modules/dogruadres-access/sessions/identity-session"
 import { identityCoreOperationsForTest } from "./permission-groups-km22-harness"
@@ -125,6 +126,7 @@ async function main() {
       await migrate(tx, Migration20261020230000)
       await migrate(tx, Migration20261025120000)
       await migrate(tx, Migration20261023200000)
+      await migrate(tx, Migration20261103200000)
       await migrate(tx, Migration20261209130000)
       await tx.unsafe(
         "insert into da_person(id,display_name) values ($1,'KM22S Yönetici'),($2,'KM22S Hedef'),($3,'KM22S Dışarıdaki')",
