@@ -47,7 +47,7 @@ export function renderEmailChangeVerifyEmail(data: { token?: unknown }) {
 <p style="word-break:break-all"><a href="${safeUrl}">${safeUrl}</a></p>
 ${securityNote("Bu bağlantı 24 saat geçerlidir ve tek kullanımlıktır. Bu isteği siz yapmadıysanız e-postayı güvenle yok sayabilirsiniz.")}`
 
-  return { subject, text, html: buildEmailHtml(body) }
+  return { subject, text, html: buildEmailHtml({ subtitle: "Güvenlik ve Kimlik Doğrulama", body }) }
 }
 
 export function renderEmailChangedNoticeEmail() {
@@ -68,5 +68,5 @@ export function renderEmailChangedNoticeEmail() {
 <p>Bu değişikliği siz yapmadıysanız hesabınızın güvenliğini derhal gözden geçirin ve platform destek ekibiyle iletişime geçin.</p>
 ${securityNote("Bu bir güvenlik bildirimidir; işlem doğrulama bağlantısı içermez.")}`
 
-  return { subject, text, html: buildEmailHtml(body) }
+  return { subject, text, html: buildEmailHtml({ subtitle: "Güvenlik ve Kimlik Doğrulama", body }) }
 }
