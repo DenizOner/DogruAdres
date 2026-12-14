@@ -38,6 +38,8 @@ import { Migration20261209130000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261216000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261216000000"
 import { Migration20261021231000 } from "../../src/modules/dogruadres-access/migrations/Migration20261021231000"
 import { Migration20261104090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261104090000"
+import { Migration20261020230300 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230300"
+import { Migration20261021230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261021230000"
 import { Migration20261202000000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261202000000"
 import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213120000"
 import { IdentitySessions } from "../../src/modules/dogruadres-access/sessions/identity-session"
@@ -132,6 +134,8 @@ async function main() {
       await migrate(tx, Migration20261209130000)
       await migrate(tx, Migration20261104090000)
       await migrate(tx, Migration20261021231000)
+      await migrate(tx, Migration20261020230300)
+      await migrate(tx, Migration20261021230000)
       await migrate(tx, Migration20261202000000)
       await migrate(tx, Migration20261213120000)
       // Medusa core "order" stub: the retained-orders class counts
