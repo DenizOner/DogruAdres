@@ -1,6 +1,6 @@
 import { randomBytes, createHash } from "node:crypto"
 import type { Context } from "@medusajs/framework/types"
-import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { Modules } from "@medusajs/framework/utils"
 import {
   IdentitySessions,
   securitySql,
@@ -8,7 +8,6 @@ import {
   type SecuritySql,
 } from "../sessions/identity-session"
 import { DOGRUADRES_AUDIT_MODULE, type FoundationAuditInput } from "../foundation-types"
-import { insertNotificationReceipt, queueDigestIfEligible } from "../notifications/notification-preferences"
 
 /** DR-05 (#780): two-step email change.
  * 1) request: sensitive (strong-auth) canonical session + normalized new
