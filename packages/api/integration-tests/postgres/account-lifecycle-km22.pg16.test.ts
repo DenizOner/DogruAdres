@@ -220,6 +220,7 @@ async function main() {
       // MEMBER has an org membership (retained company history).
       const memberToken = opaqueToken()
       await db.begin(async (tx: Query) => { await seedSession(tx, MEMBER, memberToken) })
+      ;(globalThis as Record<string, unknown>).__km22dMemberToken = memberToken
       const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(memberToken, {}, ctx))
       assert.ok(req?.id)
       const processed = await inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: req!.id }, ctx))
@@ -271,8 +272,10 @@ async function main() {
       // leave the person untouched and write no anonymize audit.
       await db.unsafe("delete from da_organization_membership where person_id=$1", [MEMBER])
       const before = (await db.unsafe("select display_name from da_person where id=$1", [MEMBER]))[0]
-      const reqToken = opaqueToken()
-      await db.begin(async (tx: Query) => { await seedSession(tx, MEMBER, reqToken) })
+      // Reuse the session seeded by the blocked-retention check above;
+      // seeding again would collide on the actor-mapping primary key.
+      const reqToken = (globalThis as Record<string, unknown>).__km22dMemberToken as string
+      assert.ok(reqToken, "member session token must be retained from the previous check")
       const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(reqToken, {}, ctx))
       assert.ok(req?.id)
       const requestId = req.id
