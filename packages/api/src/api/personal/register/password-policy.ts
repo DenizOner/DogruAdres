@@ -40,6 +40,11 @@ function foldTurkish(value: string): string {
 }
 
 export function isStrongPassword(password: string): boolean {
+  // DR-02 (#780, Ürün Sahibi onayı 14 Aralık 2026): 8–128 karakter (dahil),
+  // büyük/küçük harf, rakam ve özel karakter zorunluluğu YOK. Korunan
+  // korumalar: genişletilmiş zayıf parola listesi (Türkçe folding ile),
+  // proje adı içeren parolaların reddi ve uzun tekrar dizisi engeli.
+  // Parola girdisi asla kırpılmaz/dönüştürülmez (ham değer değerlendirilir).
   if (typeof password !== "string" || password.length < 8 || password.length > 128) {
     return false
   }
@@ -47,14 +52,7 @@ export function isStrongPassword(password: string): boolean {
   if (COMMON_WEAK_PASSWORDS.has(normalized) || normalized.includes("sifre") || normalized.includes("password") || normalized.includes("dogruadres")) {
     return false
   }
-  // KM-10 (#780): reject trivially patterned passwords whose folded form
-  // is a single repeated character class run (e.g. "aaaaAAAA1111!!!!"
-  // still fails the composition-vs-entropy spirit via repetition runs).
   if (/^(.)\1+$/.test(password)) return false
   if (/(.)\1{3,}/.test(password)) return false
-  const hasLower = /[a-zçğıöşü]/.test(password)
-  const hasUpper = /[A-ZÇĞİÖŞÜ]/.test(password)
-  const hasDigit = /[0-9]/.test(password)
-  const hasSpecial = /[^A-Za-z0-9çğıöşüÇĞİÖŞÜ\s]/.test(password)
-  return hasLower && hasUpper && hasDigit && hasSpecial
+  return true
 }

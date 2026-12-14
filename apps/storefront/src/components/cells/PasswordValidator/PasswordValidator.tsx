@@ -7,17 +7,70 @@ import { CheckCircle } from '@medusajs/icons';
 import { Card } from '@/components/atoms';
 import { cn } from '@/lib/utils';
 
+function foldTurkishLocal(value: string): string {
+  return value
+    .toLocaleLowerCase('tr-TR')
+    .replace(/ş/g, 's')
+    .replace(/ı/g, 'i')
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+}
+
+// DR-02 (#780): validity gates ONLY on length 8–128 (inclusive) plus the
+// not-common protections (expanded weak list, proje adı/şifre/password
+// substrings under Turkish folding, repetition runs) — same contract as
+// the backend isStrongPassword. Character classes below are advisory
+// strength signals, never requirements.
+const COMMON_WEAK = new Set([
+  "12345678",
+  "123456789",
+  "1234567890",
+  "12345678901",
+  "123456789012",
+  "password",
+  "password1",
+  "password12",
+  "qwerty12",
+  "qwerty123",
+  "qwertyui",
+  "abcdefgh",
+  "abcdefg1",
+  "11111111",
+  "111111111",
+  "00000000",
+  "dogruadres",
+  "dogruadres1",
+  "sifre",
+  "sifre123",
+  "sifre1234",
+  "sifre12345",
+  "ilove123",
+  "admin123",
+  "letmein1",
+  "welcome1",
+  "monkey12",
+]);
+
 function validatePassword(password: string) {
   const errors = {
-    tooShort: password.length < 8,
-    noLower: !/[a-z]/.test(password),
-    noUpper: !/[A-Z]/.test(password),
+    tooShort: password.length < 8 || password.length > 128,
+    noLower: !/[a-zçğıöşü]/.test(password),
+    noUpper: !/[A-ZÇĞİÖŞÜ]/.test(password),
     noDigit: !/[0-9]/.test(password),
-    noSymbol: !/[!@#$%^&*(),.?":{}|<>_\-+=\[\]\\\/~`]/.test(password)
+    noSymbol: !/[^A-Za-z0-9çğıöşüÇĞİÖŞÜ\s]/.test(password)
   };
+  const folded = foldTurkishLocal(password);
+  const isCommon =
+    COMMON_WEAK.has(folded) ||
+    folded.includes('sifre') ||
+    folded.includes('password') ||
+    folded.includes('dogruadres') ||
+    /(.)\1{3,}/.test(password);
 
   return {
-    isValid: !Object.values(errors).some(Boolean),
+    isValid: !errors.tooShort && !isCommon,
     errors
   };
 }
@@ -104,6 +157,9 @@ export const PasswordValidator = ({
         )}
       >
         <CheckCircle /> One special character
+      </p>
+      <p className="label-md mb-2 text-slate-600">
+        Karakter sınıfları öneridir; geçerlilik 8–128 uzunluk ve zayıf parola engeline dayanır (DR-02).
       </p>
     </Card>
   );
