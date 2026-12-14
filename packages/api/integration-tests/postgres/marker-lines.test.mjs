@@ -4,7 +4,7 @@ import { test } from "node:test"
 
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8")
 const runner = read("./store-ui.exec.ts")
-const journeys = read("./b22-personal-journeys.accept.ts")
+const journeys = read("./personal-journeys.accept.ts")
 const consumer = read("./foundation-medusa-cli.pg16.test.ts")
 
 // Source-contract test: decode the actual fixed string literals without
@@ -55,7 +55,7 @@ test("F17 mandatory records remain exact standalone lines without intervening lo
 
 
 test("B20 position proof is an exact allowlisted mandatory line, not a prefix allowance", () => {
-  const producer = read("./b20-company-launcher.accept.ts")
+  const producer = read("./company-launcher.accept.ts")
   const declaration = /^        const companyPositionMarker=("(?:[^"\\\r\n]|\\.)*")$/m.exec(consumer)
   const aggregate = /^        const companyLauncherMarker=("(?:[^"\\\r\n]|\\.)*")$/m.exec(consumer)
   assert.ok(declaration && aggregate, "Both B20 marker declarations are required")

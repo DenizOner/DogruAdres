@@ -43,9 +43,9 @@ export async function generateMetadata({
     locales,
   })
 
-  const title = "DoğruAdres | Kurumsal Otomotiv B4B Platformu"
+  const title = "DoğruAdres | Kurumsal Otomotiv AI4B Platformu"
   const description =
-    "Doğru müşteriye, doğru tedarikçiye, doğru fiyatla DoğruAdres’te ulaşın. Otomotiv sektöründeki profesyonel işletmeler için kapalı B4B ticaret, tedarik ve entegre çözüm platformu."
+    "Doğru müşteriye, doğru tedarikçiye, doğru fiyatla DoğruAdres’te ulaşın. Otomotiv sektöründeki profesyonel işletmeler için kapalı AI4B ticaret, tedarik ve entegre çözüm platformu."
   const ogImage = "/Logo.svg"
   const siteName = process.env.NEXT_PUBLIC_SITE_NAME || "DoğruAdres"
 
@@ -121,7 +121,7 @@ export default async function Home({
             url: `${baseUrl}/${locale}`,
             logo: `${baseUrl}/Logo.svg`,
             description:
-              "Otomotiv sektöründeki profesyonel işletmeler için kapalı B4B ticaret, tedarik ve entegre çözüm platformu.",
+              "Otomotiv sektöründeki profesyonel işletmeler için kapalı AI4B ticaret, tedarik ve entegre çözüm platformu.",
           }),
         }}
       />

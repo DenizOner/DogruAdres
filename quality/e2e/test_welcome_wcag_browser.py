@@ -129,7 +129,7 @@ class WelcomeWcagChromiumTest(unittest.TestCase):
                 self.page.evaluate("document.documentElement.dir"), expected_dir
             )
 
-    def test_closed_b4b_and_content_invariants(self):
+    def test_closed_ai4b_and_content_invariants(self):
         text = self.page.evaluate("document.body.innerText")
         self.assertNotIn("Snag your style", text)
         self.assertNotIn("Fleek", text)

@@ -256,7 +256,7 @@ export class B06Chrome {
   /** Bind refresh clicks to the Person proven by the real native login. */
   async clickPlatformControlWhenReady(selector:string){
     await this.settleNetwork(1500)
-    const {clickPlatformPointer}=await import('./b06-platform-pointer.mjs')
+    const {clickPlatformPointer}=await import('./platform-pointer.mjs')
     await clickPlatformPointer({send:this.send.bind(this),origin:this.origin,
       person:this.expectedPlatformPerson,selector})
   }

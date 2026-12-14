@@ -65,7 +65,7 @@ const Form = () => {
       tabIndex={-1}
       className="min-h-screen flex flex-col lg:flex-row bg-white text-slate-900 focus:outline-none"
     >
-      {/* Sol Panel: DoğruAdres Kurumsal B4B Marka Alanı */}
+      {/* Sol Panel: DoğruAdres Kurumsal AI4B Marka Alanı */}
       <aside className="lg:w-5/12 bg-[#0e66c2] text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
         <div className="relative z-10">
           <Link
@@ -81,7 +81,7 @@ const Form = () => {
             <div className="flex items-center gap-2">
               <span className="text-2xl font-bold tracking-tight text-white">DoğruAdres</span>
               <span className="px-2 py-0.5 text-xs font-semibold rounded bg-[#0b57a4] text-blue-50 uppercase tracking-wider border border-white/15">
-                B4B Portalı
+                AI4B Portalı
               </span>
             </div>
           </Link>
@@ -102,7 +102,7 @@ const Form = () => {
         </div>
 
         <div className="relative z-10 mt-10 pt-6 border-t border-white/15 flex items-center justify-between text-xs text-blue-100/90">
-          <span>DoğruAdres Kapalı B4B Oturumu</span>
+          <span>DoğruAdres Kapalı AI4B Oturumu</span>
           <span>© 2026 DoğruAdres</span>
         </div>
       </aside>
@@ -115,7 +115,7 @@ const Form = () => {
         >
           <div className="mb-8">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#0e66c2]">
-              Kurumsal B4B Oturumu
+              Kurumsal AI4B Oturumu
             </span>
             <h2 className="mt-1 text-2xl sm:text-3xl font-bold text-slate-900 tracking-tight">
               Şifremi Unuttum

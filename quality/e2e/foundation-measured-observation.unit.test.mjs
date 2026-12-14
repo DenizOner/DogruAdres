@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const driver = readFileSync(new URL(
-  '../../packages/api/integration-tests/postgres/emre-370-mfa-12-state-native.accept.ts',
+  '../../packages/api/integration-tests/postgres/mfa-12-state-native.accept.ts',
   import.meta.url), 'utf8');
 const storeUi = readFileSync(new URL(
   '../../packages/api/integration-tests/postgres/store-ui.exec.ts',

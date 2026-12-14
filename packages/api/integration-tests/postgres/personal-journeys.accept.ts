@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import {request as tlsRequest} from "node:https"
 import {readFileSync} from "node:fs"
-import type {B06Chrome} from "./b06-ui-browser"
+import type {B06Chrome} from "./mfa-enrollment-ui-browser"
 import {until} from "./native-verification-browser"
 
 // Real keyboard activation from the shared header of each separate document.

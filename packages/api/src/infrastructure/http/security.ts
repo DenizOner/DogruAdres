@@ -74,7 +74,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
   // for legacy 'user' (admin) and 'member' (seller) actors is closed.
   // Interactive sessions MUST authenticate via /personal/session.
   const publicAuth = /^\/auth\/customer\/emailpass(?:\/callback)?$/
-  // #217 closed B4B: a publishable key or native Customer token is not a
+  // #217 closed AI4B: a publishable key or native Customer token is not a
   // verified Buyer Organization. Keep only region bootstrap for login locale.
   // All native catalog, Store, Offer, search and checkout routes stay closed
   // until a server-owned Organization-scoped reader is accepted.

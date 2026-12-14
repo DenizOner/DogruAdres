@@ -97,7 +97,7 @@ export function RegisterClient() {
       tabIndex={-1}
       className="min-h-screen flex flex-col lg:flex-row bg-white text-slate-900 focus:outline-none"
     >
-      {/* Sol Panel: Stitch Split-Screen Kurumsal B4B Kayıt Tanıtımı */}
+      {/* Sol Panel: Stitch Split-Screen Kurumsal AI4B Kayıt Tanıtımı */}
       <aside className="lg:w-5/12 bg-[#0e66c2] text-white p-8 lg:p-14 flex flex-col justify-between relative overflow-hidden">
         <div className="relative z-10">
           <Link
@@ -113,7 +113,7 @@ export function RegisterClient() {
             <div className="flex items-center gap-2">
               <span className="text-2xl font-bold tracking-tight text-white">DoğruAdres</span>
               <span className="px-2 py-0.5 text-xs font-semibold rounded bg-[#0b57a4] text-blue-50 uppercase tracking-wider border border-white/15">
-                B4B Portalı
+                AI4B Portalı
               </span>
             </div>
           </Link>
@@ -124,7 +124,7 @@ export function RegisterClient() {
               <span>Kapalı Devre Otomotiv Ticaret Ağı</span>
             </div>
             <h1 className="text-3xl lg:text-4xl font-bold leading-tight tracking-tight text-white">
-              Kurumsal B4B dünyasına ilk adımınızı atın.
+              Kurumsal AI4B dünyasına ilk adımınızı atın.
             </h1>
             <p className="mt-4 text-blue-100 text-sm lg:text-base leading-relaxed">
               DoğruAdres yetkili ekosisteminde önce kendi kişisel hesabınızı oluşturun.

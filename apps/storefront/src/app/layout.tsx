@@ -16,7 +16,7 @@ export const metadata: Metadata = {
   },
   description:
     process.env.NEXT_PUBLIC_SITE_DESCRIPTION ||
-    'Otomotiv sektöründeki profesyonel işletmeler için kapalı B4B ticaret, tedarik ve bütünleşik çözüm platformu.',
+    'Otomotiv sektöründeki profesyonel işletmeler için kapalı AI4B ticaret, tedarik ve bütünleşik çözüm platformu.',
   metadataBase: new URL(process.env.NEXT_PUBLIC_BASE_URL || 'http://localhost:3000')
 };
 

@@ -6,7 +6,7 @@ import {join} from 'node:path'
 import {createServer,request} from 'node:https'
 import {Client} from '@medusajs/framework/pg'
 import {createPersonalHttpApp} from '../../src/scripts/personal-http-runtime'
-import {B19Chrome,otp,until} from './b19-browser'
+import {B19Chrome,otp,until} from './managed-chrome-browser'
 import {createTaskTlsFixture} from '../helpers/tls-fixture'
 
 export default async function({container}:any){

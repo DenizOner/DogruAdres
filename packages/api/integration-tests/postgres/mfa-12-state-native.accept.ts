@@ -47,7 +47,7 @@ const EXPECTED_PR = () => {
   assert.ok(/^\d+$/.test(pr), "DA_EMRE370_PR env required (task workflow supplies it)")
   return pr
 }
-const FILE = "./integration-tests/postgres/emre-370-mfa-12-state-native.accept.ts"
+const FILE = "./integration-tests/postgres/mfa-12-state-native.accept.ts"
 // RFC 6238 TOTP: 30s step, SHA-1, 6 digits — matches Medusa's default native TOTP provider.
 function totp(secret: string, offset = 0): string {
   const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
@@ -337,7 +337,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
     assert.match(headSha, /^[a-f0-9]{40}$/)
     const runId = process.env.GITHUB_RUN_ID || "local-"+randomBytes(4).toString("hex")
     const mfaModulePath = resolve(process.cwd(),
-      "../../quality/e2e/emre-370-mfa-12-state.accept.mjs")
+      "../../quality/e2e/mfa-12-state.accept.mjs")
     const { MFA370_CASES, assertMfa370Observation } =
       await import(pathToFileURL(mfaModulePath).href) as {
         MFA370_CASES: readonly {

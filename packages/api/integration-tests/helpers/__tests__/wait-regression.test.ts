@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import { ManagedChrome } from "../chrome-cdp"
-import { B19Chrome } from "../../postgres/b19-browser"
+import { B19Chrome } from "../../postgres/managed-chrome-browser"
 import { BrowserEvalError, Deadline, FailureCategory, TerminalTestError, TestTimeoutError, until } from "../timing"
 
 test("F01/F05: BrowserEvalError retries cleanly while real AssertionError fails fast", async () => {

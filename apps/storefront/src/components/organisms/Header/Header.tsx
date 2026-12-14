@@ -23,7 +23,7 @@ export const Header = async ({ locale }: { locale: string }) => {
 
   const regions = await listRegions()
 
-  // The closed B4B API deliberately denies native public categories.
+  // The closed AI4B API deliberately denies native public categories.
   // Skip category fetching for guests and keep login/verification usable.
   const { categories, parentCategories } = isLoggedIn
     ? ((await listCategories({ query: { include_ancestors_tree: true } })
@@ -49,7 +49,7 @@ export const Header = async ({ locale }: { locale: string }) => {
             />
           </LocalizedClientLink>
           <span className="hidden xl:inline-block border-l border-primary pl-3 text-xs font-semibold text-secondary uppercase tracking-wider">
-            Kurumsal Otomotiv B4B
+            Kurumsal Otomotiv AI4B
           </span>
         </div>
 

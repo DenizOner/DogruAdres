@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
-import { splitB06Diagnostic } from './b06-diagnostic-output.mjs'
+import { splitB06Diagnostic } from './diagnostic-output.mjs'
 const prefix='B06 organization-select diagnostic: '
 const valid=prefix+'{"documentVisible":true,"workspaceVisible":false,"listPresent":true,"listVisible":false,"buttonsPresent":true,"matchingButton":false,"matchingVisible":false}'
 test('validated diagnostic survives a long stdout without losing original error',()=>{
@@ -22,7 +22,7 @@ test('unavailable and CRLF accepted; only the latest exact record retained',()=>
 })
 
 test('B06 organization selection transports exact names and roles only as CDP data (source contract)',()=>{
-  const source=readFileSync(new URL('./b06-ui-browser.ts',import.meta.url),'utf8')
+  const source=readFileSync(new URL('./mfa-enrollment-ui-browser.ts',import.meta.url),'utf8')
   const start=source.indexOf('  async select(name:string,role:string){')
   const end=source.indexOf('  async ready(){',start)
   assert.ok(start>=0&&end>start)
@@ -39,7 +39,7 @@ test('B06 organization selection transports exact names and roles only as CDP da
 
 
 test('B06 re-enters concealed or wrong workspace via one real document navigation (source contract)',()=>{
-  const source=readFileSync(new URL('./b06-ui-browser.ts',import.meta.url),'utf8')
+  const source=readFileSync(new URL('./mfa-enrollment-ui-browser.ts',import.meta.url),'utf8')
   const start=source.indexOf("  async openWorkspace(path:")
   const end=source.indexOf("  async select(name:",start)
   assert.ok(start>=0&&end>start)
@@ -58,7 +58,7 @@ test('B06 re-enters concealed or wrong workspace via one real document navigatio
 
 
 test('B06 Platform refresh callers use one guarded CDP pointer path (source contract)',()=>{
-  const source=readFileSync(new URL('./b06-ui-browser.ts',import.meta.url),'utf8')
+  const source=readFileSync(new URL('./mfa-enrollment-ui-browser.ts',import.meta.url),'utf8')
   const start=source.indexOf('  async clickPlatformControlWhenReady(selector:string){')
   const end=source.indexOf('  async input(',start)
   assert.ok(start>=0&&end>start)
@@ -75,7 +75,7 @@ test('B06 Platform refresh callers use one guarded CDP pointer path (source cont
 
 // Execute the actual serialized probe and dispatch orchestration against a
 // deterministic CDP/DOM double. This is behavior coverage, not Chrome E2E.
-import {platformPointerProbe,clickPlatformPointer} from './b06-platform-pointer.mjs'
+import {platformPointerProbe,clickPlatformPointer} from './platform-pointer.mjs'
 function platformHarness(){
   let clock=0,visible=true,disabled=false,covered=false,detached=false,wrongPerson=false,
     wrongOrigin=false,wrongPath=false,hiddenDocument=false,workspaceHidden=false,

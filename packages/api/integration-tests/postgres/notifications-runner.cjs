@@ -82,7 +82,7 @@ async function main(){
   const paths=[...git('diff','--name-only').split('\n'),...git('ls-files','--others','--exclude-standard').split('\n')]
     .filter(p=>p&&(!p.includes('/integration-tests/postgres/')||p.includes('/b19-'))&&!p.includes('/evidence-'));
   j('source-attestation-'+Date.now(),{head:git('rev-parse','HEAD'),stage:mode,files:paths.map(p=>({path:p,sha256:hash(path.join(root,p))}))});
-  const args=mode==='migrate'?['db:migrate','--execute-safe-links','--skip-scripts','--skip-search']:['exec','./integration-tests/postgres/b19-notifications.exec.ts'];
+  const args=mode==='migrate'?['db:migrate','--execute-safe-links','--skip-scripts','--skip-search']:['exec','./integration-tests/postgres/notifications.exec.ts'];
   if(mode==='migrate')env.DOGRUADRES_IDENTITY_ENABLED='false';
   const log=fs.openSync(path.join(dir,mode+'-'+Date.now()+'.log'),'wx');
   const child=cp.spawn(process.execPath,[cli,...args],{cwd:api,env,stdio:['ignore',log,log],windowsHide:true});

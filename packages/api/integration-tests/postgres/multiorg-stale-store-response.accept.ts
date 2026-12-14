@@ -8,7 +8,7 @@
  * code. This models JS response-order inversion, NOT server/CDP delay.
  */
 import assert from "node:assert/strict"
-import {B06Chrome} from "./b06-ui-browser"
+import {B06Chrome} from "./mfa-enrollment-ui-browser"
 
 export async function verifyB22MultiOrgStaleStoreResponse(input:{
   browser:B06Chrome;
