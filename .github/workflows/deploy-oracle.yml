@@ -162,7 +162,7 @@ jobs:
             # but is not writable by the deploy user. Fall back to a
             # user-owned hidden dir instead of aborting the window.
             BACKUP_DIR="$HOME/.pre-migrate-backups"
-            mkdir -p "$BACKUP_DIR"
+            mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
             touch "$BACKUP_DIR/.writetest"
           fi
           rm -f "$BACKUP_DIR/.writetest"
