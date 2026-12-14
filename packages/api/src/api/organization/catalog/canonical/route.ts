@@ -188,7 +188,8 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
           .catch(() => false)
         if (attributed !== true) continue
         // Only include completed carts (exclude abandoned/incomplete checkout groups).
-        const cartRows = await carts.listCarts({ id: og.cart_id, customer_id: customerId }).catch(() => [])
+        const cartRows: Array<{ id: string; customer_id?: string | null; completed_at?: string | Date | null }> =
+          await carts.listCarts({ id: og.cart_id, customer_id: customerId }).catch(() => [])
         if (
           !Array.isArray(cartRows) ||
           cartRows.length !== 1 ||
