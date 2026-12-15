@@ -515,19 +515,25 @@ test("impact decisions: skipped without a legitimising decision still fails clos
   assert.equal(failed.passed, false)
 })
 
-test("impact decisions: REUSED browser skip passes while the other producer still validates", () => {
+test("impact decisions: REUSED browser skip fails closed — B22 reuse is disabled", () => {
   const jobs = { ...allSuccessJobs(), "b22-browser-core": "skipped" }
   const result = evaluateAcceptanceGate(validInput({
     jobs,
     impactDecisions: { b22_browser: "REUSED" },
     presentArtifacts: ["b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
   }))
-  assert.equal(result.passed, true, result.errors.join("; "))
-  // Both B22 jobs share one decision: if the verify job is also skipped it needs the same decision.
+  assert.equal(result.passed, false, result.errors.join("; "))
   const both = evaluateAcceptanceGate(validInput({
     jobs: { ...jobs, "b22-browser-admin-vehicle-verify": "skipped" },
     impactDecisions: { b22_browser: "REUSED" },
     presentArtifacts: [],
   }))
-  assert.equal(both.passed, true, both.errors.join("; "))
+  assert.equal(both.passed, false, both.errors.join("; "))
+  // NOT_APPLICABLE remains the legitimate planner skip for B22.
+  const na = evaluateAcceptanceGate(validInput({
+    jobs: { ...jobs, "b22-browser-admin-vehicle-verify": "skipped" },
+    impactDecisions: { b22_browser: "NOT_APPLICABLE" },
+    presentArtifacts: [],
+  }))
+  assert.equal(na.passed, true, na.errors.join("; "))
 })

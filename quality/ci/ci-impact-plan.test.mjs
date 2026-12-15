@@ -545,10 +545,12 @@ test("B22 REUSED is disabled: draft aggregate success with skipped producers nev
   // Even a perfectly shaped old-style aggregate proof cannot mint or reuse,
   // regardless of which "target job" it names.
   const aggregateName = "B22 browser acceptance and document scanner — Chrome and ClamAV";
-  const oldStyle = { job: "b22_browser", pr: 853, repository: REPOSITORY, runId: "49603112647", attempt: 1,
+  // Identity fully bound to the stub (run 12345 / PR 757 / attempt 1): only
+  // the b22 disablement - not identity mismatch - can explain rejection.
+  const oldStyle = { job: "b22_browser", pr: 757, repository: REPOSITORY, runId: "12345", attempt: 1,
     workflowId: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH, event: "pull_request",
     headSha: HEAD, mergeTreeId: MERGE, jobId: 152757072389, jobName: aggregateName,
-    jobRunId: "49603112647", jobAttempt: 1, checkRunId: 152757072389,
+    jobRunId: "12345", jobAttempt: 1, checkRunId: 152757072389,
     conclusion: "success", status: "completed",
     expiresAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
     relevantBlobs: { "packages/api/src/a.ts": BLOB },
@@ -567,7 +569,7 @@ test("B22 REUSED is disabled: draft aggregate success with skipped producers nev
   assert.equal(dec(p1, "b22_browser"), "RUN");
   // Producer itself refuses b22_browser outright.
   const candidate = await buildProofCandidate({ event: ghEvent(files), jobKey: "b22_browser",
-    token: "synthetic-token", runId: "49603112647", attempt: "1" });
+    token: "synthetic-token", runId: "12345", attempt: "1" });
   assert.equal(candidate, null);
 });
 
