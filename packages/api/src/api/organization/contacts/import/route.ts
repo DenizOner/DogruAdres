@@ -1,4 +1,5 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
+import { createHash } from "node:crypto"
 import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../../infrastructure/http/security"
 import { IdentityAccessDenied } from "../../../../modules/dogruadres-access/sessions/identity-session"
@@ -13,6 +14,7 @@ import {
   validateImportRows,
   type ImportColumnMap,
 } from "../../../../modules/dogruadres-rehber/import-csv"
+import { parseXlsxToRows } from "../../../../modules/dogruadres-rehber/import-xlsx"
 
 export const AUTHENTICATE = false
 
@@ -27,6 +29,7 @@ const columnMapSchema = z
     contact_type: z.string().max(80).optional(),
     business_email: z.string().max(80).optional(),
     business_phone: z.string().max(80).optional(),
+    company_alias: z.string().max(80).optional(),
     tax_office: z.string().max(80).optional(),
     tax_number: z.string().max(80).optional(),
     notes: z.string().max(80).optional(),
@@ -35,6 +38,9 @@ const columnMapSchema = z
 
 const previewBodySchema = z
   .object({
+    // POST dispatches preview vs confirm on body.action; the strict schemas
+    // must accept the discriminator or confirm is unreachable over HTTP.
+    action: z.literal("preview").optional(),
     organization_id: orgIdSchema,
     format: z.enum(["csv", "xlsx"]).default("csv"),
     content_base64: z.string().max(2_000_000).optional(),
@@ -46,12 +52,17 @@ const previewBodySchema = z
 
 const confirmBodySchema = z
   .object({
+    action: z.literal("confirm").optional(),
     organization_id: orgIdSchema,
     format: z.enum(["csv", "xlsx"]).default("csv"),
     content_base64: z.string().max(2_000_000).optional(),
     content_text: z.string().max(2_000_000).optional(),
     column_map: columnMapSchema,
     import_id: z.string().min(1).max(128),
+    // REH-050 (#770): preview binds the exact file bytes; confirm MUST
+    // present that hash — a confirm with different/omitted content fails
+    // closed (409 on mismatch, 400 on omission) before any create.
+    content_hash: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict()
   .refine((b) => Boolean(b.content_base64 || b.content_text), { message: "content required" })
@@ -82,13 +93,13 @@ function buildPolicyAAdapter(
   }
 }
 
-function decodeContent(body: { content_base64?: string; content_text?: string }): { text: string; byteLength: number } {
+function decodeContent(body: { content_base64?: string; content_text?: string }): { buffer: Buffer; byteLength: number; contentHash: string } {
   if (body.content_base64) {
     const buf = Buffer.from(body.content_base64, "base64")
-    return { text: buf.toString("utf8"), byteLength: buf.length }
+    return { buffer: buf, byteLength: buf.length, contentHash: createHash("sha256").update(buf).digest("hex") }
   }
-  const text = body.content_text ?? ""
-  return { text, byteLength: Buffer.byteLength(text, "utf8") }
+  const buf = Buffer.from(body.content_text ?? "", "utf8")
+  return { buffer: buf, byteLength: buf.length, contentHash: createHash("sha256").update(buf).digest("hex") }
 }
 
 async function runImport(
@@ -104,11 +115,6 @@ async function runImport(
   const parsed = schema.safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ message: "Invalid input" })
   const body = parsed.data as any
-  if (body.format === "xlsx") {
-    return res.status(415).json({
-      message: "XLSX içe aktarma ilk sürümde desteklenmiyor. Dosyanızı CSV olarak kaydedip tekrar deneyin.",
-    })
-  }
   // REH-K11 fail-closed org authorization BEFORE any organization read:
   // preview duplicate markers must never become a cross-organization
   // existence oracle, and an all-invalid confirm must not succeed unaudited.
@@ -127,15 +133,46 @@ async function runImport(
   if (!importDecision) {
     return res.status(403).json({ message: "Access denied" })
   }
-  const { text, byteLength } = decodeContent(body)
+  const { buffer, byteLength, contentHash } = decodeContent(body)
   if (byteLength > IMPORT_MAX_BYTES) {
     return res.status(413).json({ message: "Dosya boyutu çok büyük" })
   }
-  // Reject obvious binary payloads masquerading as csv.
-  if (text.includes("\u0000")) {
-    return res.status(400).json({ message: "Geçersiz dosya içeriği" })
+  if (mode === "confirm" && body.content_hash !== contentHash) {
+    return res.status(409).json({ message: "İçe aktarma içeriği değişti; önizlemeyi yeniden oluşturun" })
   }
-  const { rows } = parseCsvWithDelimiter(text)
+  let rows: string[][]
+  if (body.format === "xlsx") {
+    if (!body.content_base64) {
+      return res.status(400).json({ message: "XLSX içeriği base64 olarak gönderilmelidir" })
+    }
+    try {
+      rows = parseXlsxToRows(buffer)
+    } catch (e: any) {
+      const code = String(e?.message ?? "")
+      if (code === "IMPORT_XLSX_TOO_LARGE" || code === "IMPORT_TOO_MANY_ROWS" || code === "IMPORT_TOO_MANY_COLUMNS") {
+        return res.status(413).json({ message: "Dosya boyutu veya satır sayısı çok büyük" })
+      }
+      return res.status(400).json({
+        message:
+          code === "IMPORT_XLSX_FORMULA"
+            ? "Formül içeren XLSX dosyaları içe aktarılamaz"
+            : code === "IMPORT_XLSX_MACRO"
+              ? "Makro içeren dosyalar içe aktarılamaz"
+              : "Geçersiz XLSX dosyası",
+      })
+    }
+  } else {
+    const text = buffer.toString("utf8")
+    // Reject obvious binary payloads masquerading as csv.
+    if (text.includes("\u0000")) {
+      return res.status(400).json({ message: "Geçersiz dosya içeriği" })
+    }
+    try {
+      rows = parseCsvWithDelimiter(text).rows
+    } catch {
+      return res.status(400).json({ message: "Geçersiz CSV dosyası" })
+    }
+  }
   try {
     assertImportWithinLimits(byteLength, rows.length)
   } catch (e: any) {
@@ -181,7 +218,7 @@ async function runImport(
   })
 
   if (mode === "preview") {
-    return res.json({ headers: validated.headers, rows: previewRows })
+    return res.json({ headers: validated.headers, rows: previewRows, content_hash: contentHash })
   }
 
   // Confirm: create only valid, non-duplicate-candidate rows. Idempotent via
@@ -217,6 +254,12 @@ async function runImport(
       }
       if (error?.message === "REHBER_PERSON_ALREADY_LINKED") {
         skipped.push({ line: row.line, reason: "duplicate_candidate" })
+        continue
+      }
+      if (error?.message === "REHBER_IDEMPOTENCY_CONFLICT") {
+        // REH-050 (#770): same import_id + line with different content is an
+        // explicit conflict, never a silent replay or a second create.
+        skipped.push({ line: row.line, reason: "idempotency_conflict" })
         continue
       }
       throw error
