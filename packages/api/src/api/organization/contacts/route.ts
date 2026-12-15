@@ -115,6 +115,10 @@ export function mapContactResponse(c: any, person?: { display_name?: string | nu
     notes: c.notes ?? null,
     status: c.status,
     departed_at: c.departed_at ?? null,
+    // S6b/A5: relationship-state projection attached by listContactsPage
+    // (absent on single-card reads; consumers fall back to legacy fields).
+    active_relationship_types: Array.isArray(c.active_relationship_types) ? c.active_relationship_types : null,
+    employee_relationship_ended: c.employee_relationship_ended ?? null,
     created_at: c.created_at,
     updated_at: c.updated_at,
   }
