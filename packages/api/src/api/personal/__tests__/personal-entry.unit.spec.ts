@@ -56,6 +56,12 @@ describe("B20 personal workspace first-entry navigation", () => {
     expect(res.setHeader).toHaveBeenCalledWith("Referrer-Policy","no-referrer")
     expect(res.setHeader).toHaveBeenCalledWith("X-Content-Type-Options","nosniff")
     expect(html).not.toContain('id="personal-entry" hidden="false"')
+    // No credential-form flash: login/register start hidden behind the
+    // session-checking placeholder until the server session decision lands.
+    expect(html).toContain('<form id="login" hidden')
+    expect(html).toContain('<details id="register-details" hidden')
+    expect(html).toContain('id="da-session-loading"')
+    expect(html.indexOf('id="da-session-loading"')).toBeLessThan(html.indexOf('<form id="login"'))
   })
 
   it("does not render personal navigation when the existing workspace feature is disabled",async()=>{

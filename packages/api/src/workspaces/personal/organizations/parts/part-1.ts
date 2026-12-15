@@ -10,6 +10,25 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
   const organizationActivityCodes=[
     'service_repair','retail_store','wholesale_distribution',
     'manufacturing','fleet_operations','insurance_claims'];
+  // Dynamic per-kind tax rules: legal_company is exactly a 10-digit VKN;
+  // individual_business accepts a 10-digit VKN or an 11-digit TCKN. The
+  // entered value is preserved across kind changes; the server schema
+  // (organizations/applications/schemas.ts) remains the authority.
+  function applyOrganizationTaxRules(kind){
+    const form=el('organization-draft-form');if(!form||!form.elements)return;
+    const isLegal=kind==='legal_company';
+    const label=el('organization-tax-label'),hint=el('organization-tax-hint'),kindHint=el('organization-kind-hint');
+    const tax=form.elements.tax_identifier;
+    if(label)label.textContent=isLegal?'Vergi Kimlik Numarası (VKN — 10 hane)':'Vergi Kimlik Numarası (10 hane VKN veya 11 hane TCKN)';
+    if(tax){tax.pattern=isLegal?'[0-9]{10}':'[0-9]{10,11}';tax.minLength=10;tax.maxLength=isLegal?10:11;tax.placeholder=isLegal?'10 haneli VKN (başvuru gönderimi için zorunlu)':'10 haneli VKN veya 11 haneli TCKN (başvuru gönderimi için zorunlu)';}
+    if(hint)hint.textContent=isLegal?'Yalnızca rakam girin: 10 haneli VKN.':'Yalnızca rakam girin: 10 haneli VKN veya 11 haneli TCKN.';
+    if(kindHint)kindHint.textContent=isLegal?'Tüzel şirket: vergi kimliği 10 haneli Vergi Kimlik Numarası (VKN) olur.':'Gerçek kişi ticari işletmesi: 10 haneli VKN veya 11 haneli TCKN kullanabilirsiniz.';
+  }
+  if(el('organization-draft-form')&&el('organization-draft-form').elements&&el('organization-draft-form').elements.business_kind){
+    const kindSelect=el('organization-draft-form').elements.business_kind;
+    kindSelect.onchange=()=>applyOrganizationTaxRules(kindSelect.value);
+    applyOrganizationTaxRules(kindSelect.value);
+  }
   let organizationDraftId='',organizationDraftVersion=0,organizationDraftRequest=0;
   let organizationDraftCursor=null,organizationDraftSaving=false,organizationDraftMutation=0;
   let organizationDocumentSelection=null;
@@ -39,6 +58,7 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
     el('organization-draft-status').textContent='';
     {const slugInput=el('organization-draft-form').elements.requested_slug;if(slugInput)delete slugInput.dataset.touched;if(el('organization-slug-status'))el('organization-slug-status').textContent='';}
     el('organization-draft-form').reset();
+    applyOrganizationTaxRules(el('organization-draft-form').elements?.business_kind?.value);
     lockOrganizationDraftSelection(false);
     setOrgStep(1);
   }
@@ -114,6 +134,7 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
           form.elements.legal_name.value=item.legal_name;
           form.elements.landline_phone.value=item.landline_phone;
           if(form.elements.tax_identifier)form.elements.tax_identifier.value=item.tax_identifier||'';
+          applyOrganizationTaxRules(item.business_kind);
           if(form.elements.requested_slug){form.elements.requested_slug.value=item.requested_slug||'';if(item.requested_slug)form.elements.requested_slug.dataset.touched='1';else delete form.elements.requested_slug.dataset.touched}
           if(el('organization-slug-status'))el('organization-slug-status').textContent=item.requested_slug?'Kayıtlı kısa ad tercihi kullanılacak.':'';
           form.querySelector('button').disabled=false;
@@ -156,7 +177,7 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
     }catch(error){
       if(request!==organizationDraftRequest||epoch!==viewEpoch)return;
       if([401,403].includes(error.httpStatus)){
-        concealPrivateView();el('login').hidden=false;return;
+        concealPrivateView();if(typeof showLoginAfterLockCheck==='function')void showLoginAfterLockCheck();else el('login').hidden=false;return;
       }
       el('organization-draft-status').textContent='Taslaklar yüklenemedi. Yenileyin.';
     }finally{
@@ -172,8 +193,10 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
     el('organization-document-file').value='';
     el('organization-draft-form').reset();
     {const slugInput=el('organization-draft-form').elements.requested_slug;if(slugInput)delete slugInput.dataset.touched;if(el('organization-slug-status'))el('organization-slug-status').textContent='';}
+    applyOrganizationTaxRules(el('organization-draft-form').elements?.business_kind?.value);
     el('organization-draft-form').querySelector('button').disabled=false;
     el('organization-draft-withdraw').hidden=true;
+    el('organization-application-submit').hidden=true;
     el('organization-draft-status').textContent='Yeni taslak; hiçbir başvuru henüz gönderilmedi.';
   };
 `;

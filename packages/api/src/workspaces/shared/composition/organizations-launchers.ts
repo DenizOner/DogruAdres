@@ -11,6 +11,13 @@ export const htmlPersonalOrgDrafts: string = `  <section id="organization-draft-
     </ol>
     <p class="da-muted-note">Gerçek kişi ticari işletmesi ve tüzel şirket aynı başvuru yolunu kullanır. Bu aşama yalnız taslaktır: vergi levhası henüz yüklenmez, başvuru gönderilmez ve işletme/Owner/alışveriş yetkisi oluşmaz.</p>
     <form id="organization-draft-form" class="da-form">
+      <label class="da-label">İşletme türü
+        <select name="business_kind" required class="da-input">
+          <option value="individual_business">Gerçek kişi ticari işletmesi</option>
+          <option value="legal_company">Tüzel şirket</option>
+        </select>
+      </label>
+      <p id="organization-kind-hint" class="da-hint">Gerçek kişi ticari işletmesi: 10 haneli VKN veya 11 haneli TCKN kullanabilirsiniz.</p>
       <fieldset class="da-fieldset">
         <legend class="da-fieldset-legend">Faaliyet alanları (bir veya birkaçını seçin)</legend>
         <div class="da-checkbox-grid">
@@ -34,18 +41,13 @@ export const htmlPersonalOrgDrafts: string = `  <section id="organization-draft-
         </select>
       </label>
       <p class="da-hint">Faaliyet seçimleri beyan niteliğindedir; doğrulanmadan indirim veya ticari yetki vermez.</p>
-      <label class="da-label">İşletme türü
-        <select name="business_kind" required class="da-input">
-          <option value="individual_business">Gerçek kişi ticari işletmesi</option>
-          <option value="legal_company">Tüzel şirket</option>
-        </select>
-      </label>
       <label class="da-label">Resmî ticari unvan (taslak)<input class="da-input" name="legal_name" minlength="2" maxlength="200" required></label>
       <label class="da-label">Kısa [adres] adı (isteğe bağlı)<input class="da-input" name="requested_slug" minlength="3" maxlength="60" autocomplete="off" placeholder="örn. atlas-lojistik"></label>
       <p id="organization-slug-status" role="status" aria-live="polite" class="da-status-text"></p>
       <p class="da-hint">Çalışma alanı adresiniz dogruadres.net/organization/… biçiminde olur. Boş bırakırsanız resmî unvandan otomatik üretilir; onay anında doluysa sonuna numara eklenebilir.</p>
       <label class="da-label">İşletmenin sabit hattı (zorunlu; doğrulanmış değildir)<input class="da-input" name="landline_phone" type="tel" autocomplete="off" minlength="7" maxlength="40" required></label>
-      <label class="da-label">Vergi Kimlik Numarası (VKN 10 hane / Şahıs işletmesi için TCKN 11 hane)<input class="da-input" name="tax_identifier" pattern="[0-9]{10,11}" maxlength="11" minlength="10" autocomplete="off" placeholder="10 veya 11 haneli vergi kimliği (başvuru gönderimi için zorunlu)"></label>
+      <label class="da-label"><span id="organization-tax-label">Vergi Kimlik Numarası (10 hane VKN veya 11 hane TCKN)</span><input class="da-input" name="tax_identifier" pattern="[0-9]{10,11}" maxlength="11" minlength="10" autocomplete="off" aria-describedby="organization-tax-hint" placeholder="10 haneli VKN veya 11 haneli TCKN (başvuru gönderimi için zorunlu)"></label>
+      <p id="organization-tax-hint" class="da-hint">Yalnızca rakam girin: 10 haneli VKN veya 11 haneli TCKN.</p>
       <button type="submit" class="da-btn da-btn-primary">Taslağı kaydet</button>
     </form>
     <div id="organization-document-section" hidden>

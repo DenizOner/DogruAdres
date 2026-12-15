@@ -23,6 +23,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
       el('organization-application-submit').hidden=true;
       el('organization-document-section').hidden=true;
       el('organization-draft-form').reset();
+      applyOrganizationTaxRules(el('organization-draft-form').elements?.business_kind?.value);
       {const slugInput=el('organization-draft-form').elements.requested_slug;if(slugInput)delete slugInput.dataset.touched;if(el('organization-slug-status'))el('organization-slug-status').textContent='';organizationSlugCheckSeq++;if(organizationSlugTimer)clearTimeout(organizationSlugTimer);}
       setOrgStep(1);
       await refreshOrganizationDrafts();
@@ -56,6 +57,15 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
     if(!selectedActivities.length||!selectedActivities.includes(primaryActivity)){
       el('organization-draft-status').textContent=
         'En az bir faaliyet ve bu faaliyetlerden birini ana faaliyet olarak seçin.';
+      return;
+    }
+    const taxValue=String(form.elements.tax_identifier.value||'').trim();
+    const taxKind=form.elements.business_kind.value;
+    if(taxValue&&!(taxKind==='legal_company'?/^[0-9]{10}$/.test(taxValue):/^[0-9]{10,11}$/.test(taxValue))){
+      el('organization-draft-status').textContent=taxKind==='legal_company'?
+        'Tüzel şirket için 10 haneli VKN girin.':
+        '10 haneli VKN veya 11 haneli TCKN girin.';
+      form.elements.tax_identifier.focus();
       return;
     }
     // Capture the exact payload before disabling fields, then block selection
@@ -298,6 +308,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
       el('organization-application-submit').hidden=true;
       el('organization-document-section').hidden=true;
       el('organization-draft-form').reset();
+      applyOrganizationTaxRules(el('organization-draft-form').elements?.business_kind?.value);
       {const slugInput=el('organization-draft-form').elements.requested_slug;if(slugInput)delete slugInput.dataset.touched;if(el('organization-slug-status'))el('organization-slug-status').textContent='';organizationSlugCheckSeq++;if(organizationSlugTimer)clearTimeout(organizationSlugTimer);}
       setOrgStep(1);
       await refreshOrganizationDrafts();

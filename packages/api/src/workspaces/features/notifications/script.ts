@@ -46,7 +46,7 @@ export const scriptNotifications: string = `  let recoveryCodes=[];
               el('notification-refresh').focus();await notifications(notificationOffset);
             }catch(e){
               if(!stillCurrent())return;
-              if([401,403].includes(e.httpStatus)){concealPrivateView();el('login').hidden=false;status('Giriş gerekli');return}
+              if([401,403].includes(e.httpStatus)){concealPrivateView();if(typeof showLoginAfterLockCheck==='function')void showLoginAfterLockCheck();else el('login').hidden=false;status('Giriş gerekli');return}
               el('notification-status').textContent=e.uncertain?'Okundu sonucu belirsiz. Yenile ile sunucudaki durumu kontrol edin.':'Bildirim güncellenemedi. Yenileyin.';
               // Never automatically resubmit an uncertain mutation.
             }
@@ -57,7 +57,7 @@ export const scriptNotifications: string = `  let recoveryCodes=[];
       el('notification-status').textContent=data.notifications.length?'Bildirimler güncellendi.':'Henüz bildirim yok.';
     }catch(e){
       if(!stillCurrent())return;
-      if([401,403].includes(e.httpStatus)){concealPrivateView();el('login').hidden=false;status('Giriş gerekli');return}
+      if([401,403].includes(e.httpStatus)){concealPrivateView();if(typeof showLoginAfterLockCheck==='function')void showLoginAfterLockCheck();else el('login').hidden=false;status('Giriş gerekli');return}
       el('notification-status').textContent='Bildirimler yüklenemedi. Yenileyin.';
     }finally{if(stillCurrent())el('notification-list').setAttribute('aria-busy','false')}
   }

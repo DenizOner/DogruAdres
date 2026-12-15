@@ -7628,8 +7628,7 @@ export default async function({container}:any){
       }
     }
     if(clickedLock){
-      await browser.wait("document.getElementById('login').hidden===false && document.getElementById('workspace').hidden===true && document.getElementById('org-stores-panel').hidden===true && document.getElementById('org-stores').children.length===0")
-      await browser.wait("document.getElementById('status').textContent.includes('Oturum kilitlendi')")
+      await browser.wait("location.pathname.endsWith('/lock-screen')")
     }else{
       // A genuinely concealed page cannot click a hidden button. Use the
       // same real public session-lock contract with the authenticated browser,
@@ -7646,8 +7645,8 @@ export default async function({container}:any){
       assert.equal(lock.session_status,200,"Private UI conceal is not a logout bypass")
       assert.equal(lock.lock_status,200,"Real same-origin CSRF-protected lock must succeed")
       await browser.send("Page.reload",{ignoreCache:true})
-      await browser.wait("document.getElementById('login').hidden===false && document.getElementById('workspace').hidden===true && document.getElementById('org-stores-panel').hidden===true && document.getElementById('org-stores').children.length===0")
-      process.stdout.write("PASS B22 Chrome: observer concealed stale Organization UI; same session explicitly locked over CSRF-protected HTTP and fresh Chrome reload\n")
+      await browser.wait("location.pathname.endsWith('/lock-screen')")
+      process.stdout.write("PASS B22 Chrome: observer concealed stale Organization UI; same session explicitly locked over CSRF-protected HTTP, fresh Chrome reload lands on the canonical lock screen (never the credential form)\n")
     }
     // The cookie is no longer set in Chrome. Probe the OLD exact opaque
     // credential explicitly over task-owned HTTPS to rule out UI-only hiding.
@@ -7661,8 +7660,8 @@ export default async function({container}:any){
     const sessionHash=createHash("sha256").update(cookie).digest("hex")
     const locked=await q("select status from da_browser_session where id=$1",[sessionHash])
     assert.equal(locked.length,1)
-    assert.equal(locked[0].status,"revoked","Real PG16 confirms session lock")
-    const hidden=await browser.eval("({store:document.getElementById('org-stores').textContent,selection:document.getElementById('detail').textContent,local:Object.keys(localStorage),session:Object.keys(sessionStorage)})")
+    assert.equal(locked[0].status,"locked","Real PG16 confirms session lock keeps the session unlockable (not revoked)")
+    const hidden=await browser.eval("({store:document.getElementById('org-stores')?.textContent??'',selection:document.getElementById('detail')?.textContent??'',local:Object.keys(localStorage),session:Object.keys(sessionStorage)})")
     assert.equal(hidden.store,"");assert.equal(hidden.selection,"")
     assert.deepEqual(hidden.local,[]);assert.deepEqual(hidden.session,[])
     process.stdout.write("PASS B22 Chrome: native pending Seller on page 2 approved, newer Owner Store separately approved, 30 older non-native records fail closed\n")
@@ -7670,7 +7669,7 @@ export default async function({container}:any){
     process.stdout.write("PASS B22 Chrome: Owner Store application creates pending native Seller and direct Organization link, replay deduped and foreign Organization denied\n")
     process.stdout.write("PASS B22 Chrome: native suspension hides only affected Store; unrelated Organization unaffected; approved Store reopens through native workflow\n")
     process.stdout.write("PASS B22 Chrome: native OPEN Seller with no approved_at remains hidden despite platform association and Member link\n")
-    process.stdout.write("PASS B22 Chrome: locked personal session clears Store UI, old opaque cookie rejected and PG16 session revoked\n")
+    process.stdout.write("PASS B22 Chrome: locked personal session clears Store UI, old opaque cookie rejected and PG16 session locked (unlockable, not revoked)\n")
     process.stdout.write("PASS B22 Chrome: real MFA and dual-proof Member link with two Organization scopes; approved synthetic Store fixtures read and revoked access denied\n")
     // B-01: real native MFA recovery versus a failed Foundation outbox.
     // Only isolated random disposable B22 CI PG16; no real user or prod path.
@@ -7738,14 +7737,15 @@ export default async function({container}:any){
     assert.equal(freshDisableCodes.body.recovery_codes?.length,10)
     const disableCodes=freshDisableCodes.body.recovery_codes as string[]
     const reloginWithRecovery=async(code:string)=>{
-      // Lock a still-active old browser session via the real CSRF route, if any.
+      // End the still-active old browser session via the real CSRF logout
+      // route, if any (a lock would keep it unlockable, not end it).
       const lock=await reviewer.eval("(async()=>{"+
         "const session=await fetch('/personal/session');"+
         "if(session.status!==200)return session.status;"+
         "const value=await session.json();"+
-        "const response=await fetch('/personal/session?action=lock',{method:'DELETE',"+
+        "const response=await fetch('/personal/session',{method:'DELETE',"+
         "headers:{'x-csrf-token':value.csrf_token}});return response.status})()")
-      assert.ok([200,401,403].includes(lock),"Only actual expired or explicitly locked prior session")
+      assert.ok([200,401,403].includes(lock),"Only actual expired or explicitly closed prior session")
       await reviewer.send("Page.bringToFront")
       await reviewer.wait("document.visibilityState==='visible'")
       await reviewer.eval("window.__b22ReloadMarker=true")
@@ -8106,12 +8106,12 @@ export default async function({container}:any){
         const response=await fetch('/personal/session')
         if(response.status!==200)return response.status
         const session=await response.json()
-        const locked=await fetch('/personal/session?action=lock',{
+        const locked=await fetch('/personal/session',{
           method:'DELETE',headers:{'x-csrf-token':session.csrf_token}
         })
         return locked.status
       })()`)
-      assert.equal(lockStaff,200,"Real CSRF-protected Staff A session lock must succeed")
+      assert.equal(lockStaff,200,"Real CSRF-protected Staff A session close (revoke) must succeed")
       const revokedStaff=await q(
         "select status from da_browser_session where id=$1 and person_id=$2",
         [revokedStaffId,A.person])
@@ -8261,10 +8261,10 @@ export default async function({container}:any){
         "(async()=>{const sr=await fetch('/personal/session');"+
         "if(sr.status!==200)return sr.status;"+
         "const s=await sr.json();"+
-        "const r=await fetch('/personal/session?action=lock',{method:'DELETE',"+
+        "const r=await fetch('/personal/session',{method:'DELETE',"+
         "headers:{'x-csrf-token':s.csrf_token}});return r.status})()")
       assert.equal(concurrencyBLock,200,
-        "Close the concurrent B session before the native-first control")
+        "Close (logout, not lock) the concurrent B session before the native-first control")
       await newSessionBrowser.close()
       await loginStaffA(staffCodes[4])
       const nativeFirstPolicy=(await q(

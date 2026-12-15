@@ -198,10 +198,11 @@ export default async function({container}:any) {
     const lastCounter=Math.floor(Date.now()/30000)
     await until(async()=>Math.floor(Date.now()/30000)>lastCounter,35000,'fresh reauthentication counter')
     // DA-FOUNDATION-COMPLETE-02 §2.2: the browser is now on the canonical
-    // lock screen (storefront). Manual lock cleared the da_session cookie,
-    // so the canonical screen mounts unlocked/absent-session and routes
-    // to /login, then back into the workspace login via browserLogin's
-    // in-page form. Navigate there explicitly before re-login.
+    // lock screen (storefront), with the session locked but still
+    // unlockable. This scenario needs a FRESH login (new cookie asserted
+    // below), so explicitly close the locked session over HTTP first;
+    // /personal then settles on the in-page form via browserLogin.
+    assert.equal((await call('/personal/lock','DELETE',old.cookie,old.csrf)).status,200)
     await a.send('Page.navigate',{url:origin+'/personal'})
     await a.wait("!document.getElementById('login').hidden",15000)
     await browserLogin(a,fixtures.a);const current=await credentials(a)
