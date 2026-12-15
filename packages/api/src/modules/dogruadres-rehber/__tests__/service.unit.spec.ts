@@ -1042,6 +1042,40 @@ describe("RehberModuleService", () => {
     ).rejects.toThrow()
   })
 
+  it("F5 (#770): restoreDeletedContact reverses a soft delete; live card is not-found", async () => {
+    const { svc, txManager, store, audits } = makeService()
+    const adapter = async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    })
+    const card = await svc.createContact(
+      "daorg_1",
+      { display_name: "Silinecek Kart", contact_type: "customer" },
+      adapter as any,
+      { transactionManager: txManager } as any
+    )
+    await svc.deleteContact("daorg_1", card.id, adapter as any, { transactionManager: txManager } as any)
+    expect(store.find((r: any) => r.id === card.id).deleted_at).toBeTruthy()
+
+    const restored = await svc.restoreDeletedContact(
+      "daorg_1",
+      card.id,
+      adapter as any,
+      { transactionManager: txManager } as any
+    )
+    expect(restored.deleted_at).toBeFalsy()
+    expect(restored.status).toBe("active")
+    expect(audits[audits.length - 1].action).toBe("contact.restored")
+
+    // Live card: explicit not-found (no existence leak, no write).
+    await expect(
+      svc.restoreDeletedContact("daorg_1", card.id, adapter as any, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_CONTACT_NOT_FOUND")
+  })
+
   it("REH-049: org-scoped search matches name, channel value and relationship role; resolveActiveContact is single-card", async () => {
     const { svc, txManager, store } = makeService()
     const adapter = async () => ({

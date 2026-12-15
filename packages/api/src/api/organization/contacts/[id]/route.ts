@@ -17,7 +17,7 @@ const contactIdSchema = z.string().regex(/^dacnt_[A-Za-z0-9_-]{1,80}$/)
 const updateOrDepartSchema = z
   .object({
     organization_id: orgIdSchema,
-    action: z.enum(["update", "depart", "archive", "restore"]).optional(),
+    action: z.enum(["update", "depart", "archive", "restore", "restore_deleted"]).optional(),
     display_name: z.string().optional(),
     card_kind: z.enum(["person", "company", "unknown"]).optional(),
     first_name: z.string().nullable().optional(),
@@ -284,7 +284,9 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
           ? await rehberService.archiveContact(orgId, contactId, adapter)
           : action === "restore"
             ? await rehberService.restoreContact(orgId, contactId, adapter)
-            : await rehberService.updateContact(orgId, contactId, payload, adapter)
+            : action === "restore_deleted"
+              ? await rehberService.restoreDeletedContact(orgId, contactId, adapter)
+              : await rehberService.updateContact(orgId, contactId, payload, adapter)
     return res.json({ contact: mapContactResponse(contact) })
   } catch (error: any) {
     if (error instanceof RehberInputError) {
