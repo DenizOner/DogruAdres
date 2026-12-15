@@ -3,6 +3,8 @@
 // derived Audit Index delivery contract (attempts, lease, backoff, error
 // codes) is common infrastructure owned here. Foundation-specific
 // projection (canonicalEventForOutbox) stays in dogruadres-access.
+// Retry hint: delays grow exponentially from baseDelaySeconds, capped at
+// maxDelaySeconds, and out-of-range attempts fail closed with an error.
 
 // Fixed source-only policy: five DELIVERY attempts including the initial claim.
 // A reconcile-only lease at attempt 5 never invokes another Index write.
