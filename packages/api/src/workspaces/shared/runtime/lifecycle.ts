@@ -107,7 +107,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     }catch{}
     if(epoch!==viewEpoch)return false;
     if(locked&&typeof location.assign==='function'){location.assign('/lock-screen?return_to='+encodeURIComponent(currentReturnPath()));return true}
-    setHidden('da-session-loading',true);setHidden('login',false);setHidden('register-details',false);
+    sessionDecisionRendered=true;setHidden('da-session-loading',true);setHidden('login',false);setHidden('register-details',false);
     return false;
   }
   async function observeAccess(){
@@ -161,7 +161,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   if(typeof lockCurrentSession==='function'&&el('session-lock'))el('session-lock').onclick=lockCurrentSession;
   if(typeof logout==='function'&&el('logout'))el('logout').onclick=()=>logout(false);
   if(typeof logout==='function'&&el('logout-all'))el('logout-all').onclick=()=>logout(true);
-  async function load(){if(document.hidden){concealPrivateView(true);return}if(mfaFlowActive)return;const epoch=++viewEpoch;if(el('workspace')&&el('workspace').hidden){setHidden('login',true);setHidden('register-details',true);setHidden('da-session-loading',false);}if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();try{setHidden('smtp-platform',true);smtpSettings=null;const me=await api('session');if(platformMailLinkPreservedPerson&&
+  async function load(){if(document.hidden){concealPrivateView(true);return}if(mfaFlowActive)return;const epoch=++viewEpoch;if(el('workspace')&&el('workspace').hidden&&!sessionDecisionRendered){sessionDecisionRendered=true;setHidden('login',true);setHidden('register-details',true);setHidden('da-session-loading',false);}if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();try{setHidden('smtp-platform',true);smtpSettings=null;const me=await api('session');if(platformMailLinkPreservedPerson&&
        platformMailLinkPreservedPerson!==me.person_id&&typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink();
     if(currentPersonId&&currentPersonId!==me.person_id){concealPrivateView();setHidden('da-session-loading',true);setHidden('login',false);status('Oturum kimliği değişti. Erişimi yeniden doğrulayın.');return}csrf=me.csrf_token;currentPersonId=me.person_id;if(typeof me.idle_timeout_seconds==='number'&&me.idle_timeout_seconds>=300)idleTimeoutSeconds=me.idle_timeout_seconds;setText('person','Person: '+me.person_id);const emailStatus=me.email_verification==='verified'?'E-posta: Native doğrulama kaydı mevcut.':me.email_verification==='not_verified'?'E-posta: Doğrulanmış kayıt bulunamadı.':'E-posta: Doğrulama durumu şu anda okunamıyor.';setText('verification-email',emailStatus);setText('personal-badge-email',emailStatus);
     const p=location&&typeof location.pathname==='string'?location.pathname:'/personal';
@@ -238,7 +238,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
         }catch{}
       }
       if(failureEpoch!==viewEpoch)return;
-      setHidden('da-session-loading',true);setHidden('login',false);setHidden('register-details',false);
+      sessionDecisionRendered=true;setHidden('da-session-loading',true);setHidden('login',false);setHidden('register-details',false);
       if(el('register-details')&&(new URLSearchParams(location.search).get('action')==='register'||location.hash==='#register-details'||location.hash==='#register'))el('register-details').open=true;
       setHidden('mfa-seed-region',true);setHidden('mfa-management',true);setHidden('mfa-person',true);setHidden('mfa-platform',true);
       if(invitationToken){setHidden('invitation-section',false);setHidden('invitation-card',true);setHidden('invitation-mismatch-banner',false);setText('invitation-mismatch-text','Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.');}

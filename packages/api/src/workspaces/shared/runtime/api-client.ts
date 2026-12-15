@@ -1,5 +1,5 @@
 // Kişisel konsol istemci betiği: api-client.ts
-export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observing=false,selectedStoreOwner=false,mfaFlowActive=false;
+export const scriptApiClient: string = `  let viewEpoch=0,loadedScope='',observing=false,selectedStoreOwner=false,mfaFlowActive=false,sessionDecisionRendered=false;
   let csrf=''; const el=id=>document.getElementById(id); const status=t=>el('status').textContent=t;
   async function api(path,options={}){
     const epoch=viewEpoch;let r;
