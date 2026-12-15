@@ -184,11 +184,14 @@ export default async function({container}:any) {
     assert.equal((await call('/personal/session?action=lock&all=true','DELETE',old.cookie,old.csrf)).status,400)
     passed('negative-boundaries',{cross:cross.status,foreignGet:foreignGet.status,foreignPost:foreignPost.status,badCsrf:badCsrf.status,badOrigin:badOrigin.status,badLock:badLock.status,noReceiptWrites:true})
     // Genuine B18 UI lock creates the second distinct durable event.
-    // DA-FOUNDATION-COMPLETE-02 §2.2: a confirmed manual lock now
-    // navigates to the single canonical lock screen instead of staying
-    // on the in-page login form; the status line is set before redirect.
+    // DA-FOUNDATION-COMPLETE-02 §2.2 strict landing (§14.6): a confirmed
+    // manual lock MUST navigate to the single canonical lock screen —
+    // no OR fallback to the in-page status text — and that screen must
+    // ask only for the password (no username/email input).
     await a.click('#session-lock')
-    await a.wait("location.pathname.endsWith('/lock-screen') || document.getElementById('status').textContent.startsWith('Oturum kilitlendi.')")
+    await a.wait("location.pathname.endsWith('/lock-screen')",15000)
+    assert.equal(await a.eval("location.pathname.endsWith('/lock-screen')"),true)
+    assert.equal(await a.eval("document.querySelectorAll('input').length===1 && document.querySelector('input[type=password]')!==null && document.querySelector('input[type=email]')===null"),true)
     assert.equal(await a.eval("document.getElementById('notification-panel') ? document.getElementById('notification-panel').hidden : true"),true)
     const locks=await q("select a.id,a.action,n.id as notification_id,n.read_at,o.id as outbox_id from da_audit_event a join da_notification_receipt n on n.audit_event_id=a.id join da_security_outbox o on o.audit_event_id=a.id where n.person_id=$1 order by n.created_at",[fixtures.a.person]);assert.equal(locks.length,before.data.notifications.length+1)
     const revokedGet=await call('/organization/notifications','GET',old.cookie);assert.ok([401,403].includes(revokedGet.status))
