@@ -41,7 +41,12 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
  *  4. Version rows of candidates (and any version whose target equals
  *     its own recipient while a backfilled send exists for a quote
  *     whose legacy recipient equals that backfilled send) are cleared
- *     to NULL as unproven.
+ *     to NULL as unproven — EXCEPT versions whose quote carries a
+ *     post-boundary explicit-retarget audit (rule 1): those snapshots
+ *     record the user's deliberate choice and must survive even when
+ *     the quote-level target was reset by rule 3. Without this guard
+ *     the E/F scenarios (v2 Mehmet/Can) were being wiped by this step
+ *     (proven by PG16 CI).
  *  5. Remaining non-deleted quotes with target_contact_id NULL,
  *     recipient_contact_id NOT NULL, and ANY send evidence (a real
  *     send row or a `quote.sent_recorded` audit) are flagged
@@ -157,6 +162,16 @@ export class Migration20261215000001 extends Migration {
                 AND bs."deleted_at" IS NULL
                 AND bs."id" LIKE 'daqs_backfill_%'
                 AND bs."recipient_contact_id" = v."recipient_contact_id"
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM "da_quote_audit_event" ae
+              WHERE ae."module" = 'dogruadres-quote'
+                AND ae."action" = 'quote.version_created'
+                AND ae."target_id" = q."id"
+                AND ae."organization_id" = q."organization_id"
+                AND ae."deleted_at" IS NULL
+                AND ae."occurred_at" > '2026-12-13T15:49:00Z'::timestamptz
+                AND ae."changed_fields" -> 'fields' @> '["recipient_contact_id"]'::jsonb
             )
         );
     `)
