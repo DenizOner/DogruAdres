@@ -63,6 +63,80 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       el('personal-appearance-status').textContent='Kişisel görünüm tercihleri kaydedildi.';
     };
   }
+  if(el('account-deletion-request-form')){
+    el('account-deletion-request-form').onsubmit=async e=>{
+      e.preventDefault();
+      const form=e.target;
+      const submitBtn=form.querySelector('button[type=submit]')||form.querySelector('button');
+      if(submitBtn&&submitBtn.disabled)return;
+      const epoch=viewEpoch,person=currentPersonId;
+      if(submitBtn)submitBtn.disabled=true;
+      const reason=form.elements.reason?form.elements.reason.value.trim():'';
+      const statusEl=el('account-deletion-status');
+      try{
+        const r=await fetch('/personal/account-deletion',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf-token':csrf},body:JSON.stringify({action:'request_deletion',...(reason?{reason}:{})})});
+        const d=await r.json().catch(()=>({}));
+        if(epoch!==viewEpoch||person!==currentPersonId)return;
+        if(!r.ok)throw new Error(d.message||'Talep oluşturulamadı');
+        form.reset();
+        statusEl.textContent='Silme talebiniz alındı. Durumu aşağıda izleyebilirsiniz.';
+        if(typeof refreshAccountDeletions==='function')await refreshAccountDeletions();
+      }catch(err){
+        if(epoch===viewEpoch&&person===currentPersonId)statusEl.textContent='Talep oluşturulamadı. Oturumunuzun güncel olduğundan emin olup yeniden deneyin.';
+      }finally{if(submitBtn)submitBtn.disabled=false;}
+    };
+  }
+  let accountDeletionRequestSeq=0;
+  function clearAccountDeletions(){
+    accountDeletionRequestSeq++;
+    const listEl=el('account-deletion-list');if(listEl)listEl.replaceChildren();
+    const statusEl=el('account-deletion-status');if(statusEl)statusEl.textContent='';
+    const form=el('account-deletion-request-form');if(form&&typeof form.reset==='function')form.reset();
+  }
+  globalThis.clearAccountDeletions=clearAccountDeletions;
+  async function refreshAccountDeletions(){
+    const listEl=el('account-deletion-list');if(!listEl)return;
+    // Mirror refreshNotificationPreferences lifetime guard: snapshot the
+    // epoch+person now; a logout/lock/identity switch invalidates this
+    // paint (stale cross-person DOM disclosure must be impossible).
+    const epoch=viewEpoch,person=currentPersonId;
+    if(!person||el('workspace').hidden)return;
+    const req=++accountDeletionRequestSeq;
+    const current=()=>req===accountDeletionRequestSeq&&epoch===viewEpoch&&person===currentPersonId;
+    try{
+      const r=await fetch('/personal/account-deletion',{credentials:'same-origin'});
+      if(!current())return;
+      if(!r.ok){clearAccountDeletions();return;}
+      const d=await r.json();
+      if(!current())return;
+      listEl.replaceChildren();
+      if(!d.deletions||!d.deletions.length){
+        const li=document.createElement('li');li.textContent='Aktif silme talebiniz yok.';listEl.append(li);return;
+      }
+      for(const item of d.deletions){
+        const li=document.createElement('li');
+        const when=item.executed_at?'Tamamlandı: '+String(item.executed_at):'Oluşturuldu: '+String(item.created_at);
+        li.textContent=item.state+' — '+when+(item.reason?' — Neden: '+item.reason:'');
+        if(item.state==='requested'){
+          const b=document.createElement('button');b.type='button';b.textContent='Talebi iptal et';
+          b.onclick=async()=>{
+            if(!current())return;
+            b.disabled=true;
+            try{
+              const cr=await fetch('/personal/account-deletion',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf-token':csrf},body:JSON.stringify({action:'cancel_deletion',request_id:item.id})});
+              if(!current())return;
+              if(!cr.ok)throw new Error('cancel failed');
+              el('account-deletion-status').textContent='Silme talebi iptal edildi.';
+              await refreshAccountDeletions();
+            }catch{if(current())el('account-deletion-status').textContent='İptal başarısız. Yeniden deneyin.';}
+          };
+          li.append(document.createTextNode(' '));li.append(b);
+        }
+        listEl.append(li);
+      }
+    }catch{if(epoch===viewEpoch&&person===currentPersonId)clearAccountDeletions();}
+  }
+  globalThis.refreshAccountDeletions=refreshAccountDeletions;
   function setHidden(id,v){const n=el(id);if(n)n.hidden=v;}
   function setText(id,v){const n=el(id);if(n)n.textContent=v;}
   function concealPrivateView(preserveUnopenedClosingLink=false){
@@ -76,7 +150,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     if(typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink(preserveUnopenedClosingLink);
     if(typeof clearInvitationForm==='function')clearInvitationForm();
     currentPersonId='';
-    if(typeof clearPersonMobile==='function')clearPersonMobile();if(typeof clearNotificationPreferences==='function')clearNotificationPreferences();if(typeof clearOrganizationDrafts==='function')clearOrganizationDrafts();setHidden('workspace',true);setHidden('session-lock',true);setHidden('invitation-section',true);setHidden('mfa-enrollment',true);setHidden('challenge',true);setHidden('audit-timeline-section',true);if(typeof clearMemberships==='function')clearMemberships();if(typeof clearOrganizationStores==='function')clearOrganizationStores();if(typeof clearStoreApprovals==='function')clearStoreApprovals();if(typeof clearPlatformClosings==='function')clearPlatformClosings();if(typeof clearPlatformClosingReviews==='function')clearPlatformClosingReviews();if(typeof clearStoreRenameReviews==='function')clearStoreRenameReviews();if(typeof clearPendingInvitations==='function')clearPendingInvitations();if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();
+    if(typeof clearPersonMobile==='function')clearPersonMobile();if(typeof clearNotificationPreferences==='function')clearNotificationPreferences();if(typeof clearAccountDeletions==='function')clearAccountDeletions();if(typeof clearOrganizationDrafts==='function')clearOrganizationDrafts();setHidden('workspace',true);setHidden('session-lock',true);setHidden('invitation-section',true);setHidden('mfa-enrollment',true);setHidden('challenge',true);setHidden('audit-timeline-section',true);if(typeof clearMemberships==='function')clearMemberships();if(typeof clearOrganizationStores==='function')clearOrganizationStores();if(typeof clearStoreApprovals==='function')clearStoreApprovals();if(typeof clearPlatformClosings==='function')clearPlatformClosings();if(typeof clearPlatformClosingReviews==='function')clearPlatformClosingReviews();if(typeof clearStoreRenameReviews==='function')clearStoreRenameReviews();if(typeof clearPendingInvitations==='function')clearPendingInvitations();if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();
     for(const id of ['detail','memberships','organizations','actor-result','provision-result','person','verification-email','bindings','invite-result','invitation-result','mfa-info','smtp-status','smtp-test-result','mfa-enroll-secret','audit-timeline-entries','audit-timeline-status']){const n=el(id);if(n)n.replaceChildren();}
     if(el('workspace'))for(const form of el('workspace').querySelectorAll('form'))form.reset();
     // #761/GAP-FND-614-8: enrollment/challenge forms live outside #workspace;
@@ -196,6 +270,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       if(typeof refreshNotificationPreferences==='function')void refreshNotificationPreferences().then(ok=>{
         if(ok&&epoch===viewEpoch&&new URLSearchParams(location.search).get('section')==='notification-preferences')focusNotificationPreferences();
       });
+      if(typeof refreshAccountDeletions==='function')void refreshAccountDeletions();
       if(typeof links==='function')await links();
       if(typeof refreshMfa==='function')await refreshMfa();
       if(typeof loadPlatformLauncherEntry==='function')void loadPlatformLauncherEntry();

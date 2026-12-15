@@ -99,6 +99,16 @@ export const htmlProfileSecurity: string = `  <section id="workspace" hidden>
         <button type="submit">Faktörü doğrulayarak kaldır</button>
       </form>
     </section>
+    <section id="account-deletion-panel" style="grid-column:1/-1;margin-top:1rem;padding:1rem 1.25rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+      <h3 style="margin:0 0 .375rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Hesabımı Kalıcı Olarak Sil</h3>
+      <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Silme talebi personel incelemesine gönderilir. Saklama sınıfı (üyelik, sipariş, başvuru vb.) bulunan hesaplarda talep anonimleştirme yerine <strong>engellendi</strong> olarak kalır. Anonimleştirme tamamlanırsa oturumunuz ve kimlik bağlantılarınız kapatılır.</p>
+      <ol id="account-deletion-list" style="margin:0 0 .75rem;padding-inline-start:1.25rem"></ol>
+      <p id="account-deletion-status" role="status" aria-live="polite" style="margin:.25rem 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);min-height:1.25rem"></p>
+      <form id="account-deletion-request-form">
+        <label>Silme nedeni (isteğe bağlı)<input name="reason" maxlength="500" autocomplete="off"></label>
+        <button type="submit">Silme talebi oluştur</button>
+      </form>
+    </section>
 `;
 
 export const htmlPlatformSecurity: string = `    <form id="mfa-platform" hidden>
