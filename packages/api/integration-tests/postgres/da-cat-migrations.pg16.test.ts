@@ -123,20 +123,20 @@ async function main() {
     await db.begin(async (tx) => {
       await tx.unsafe("SELECT pg_advisory_xact_lock(hashtext($1))", ["prod_pg_test_1"])
       await tx.unsafe(
-        `INSERT INTO da_org_contact (id, organization_id, person_id, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
-         VALUES ('dacnt_pg1', 'daorg_pg1', 'daprs_pg1', 'employee', 'Test 1', 'active', 'daprs_owner', 'daprs_owner')`
+        `INSERT INTO da_org_contact (id, organization_id, person_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
+         VALUES ('dacnt_pg1', 'daorg_pg1', 'daprs_pg1', 'person', 'Test', 'Kisi', false, 'employee', 'Test 1', 'active', 'daprs_owner', 'daprs_owner')`
       )
       // Different organization can link the same person_id independently
       await tx.unsafe(
-        `INSERT INTO da_org_contact (id, organization_id, person_id, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
-         VALUES ('dacnt_pg2', 'daorg_pg2', 'daprs_pg1', 'customer', 'Test 2', 'active', 'daprs_owner2', 'daprs_owner2')`
+        `INSERT INTO da_org_contact (id, organization_id, person_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
+         VALUES ('dacnt_pg2', 'daorg_pg2', 'daprs_pg1', 'person', 'Test', 'Kisi', false, 'customer', 'Test 2', 'active', 'daprs_owner2', 'daprs_owner2')`
       )
       // Same organization cannot link the same person_id twice
       await tx.unsafe("SAVEPOINT sp_dup_contact")
       await assert.rejects(
         tx.unsafe(
-          `INSERT INTO da_org_contact (id, organization_id, person_id, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
-           VALUES ('dacnt_pg3', 'daorg_pg1', 'daprs_pg1', 'customer', 'Dup', 'active', 'daprs_owner', 'daprs_owner')`
+          `INSERT INTO da_org_contact (id, organization_id, person_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
+           VALUES ('dacnt_pg3', 'daorg_pg1', 'daprs_pg1', 'person', 'Test', 'Kisi', false, 'customer', 'Dup', 'active', 'daprs_owner', 'daprs_owner')`
         )
       )
       await tx.unsafe("ROLLBACK TO SAVEPOINT sp_dup_contact")
@@ -204,12 +204,12 @@ async function main() {
       // 5. REH-048 backfill (#770): legacy employee card with departed_at and
       // business contact channels converts losslessly and idempotently.
       await tx.unsafe(
-        `INSERT INTO da_org_contact (id, organization_id, person_id, contact_type, display_name, business_email, business_phone, status, departed_at, created_by_person_id, updated_by_person_id)
-         VALUES ('dacnt_bf1', 'daorg_bf', null, 'employee', 'Eski Çalışan', 'eski@firma.tr', '+90 555 000 00 00', 'active', '2026-01-15T00:00:00Z', 'daprs_owner', 'daprs_owner')`
+        `INSERT INTO da_org_contact (id, organization_id, person_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, business_email, business_phone, status, departed_at, created_by_person_id, updated_by_person_id)
+         VALUES ('dacnt_bf1', 'daorg_bf', null, 'person', 'Eski', 'Çalışan', false, 'employee', 'Eski Çalışan', 'eski@firma.tr', '+90 555 000 00 00', 'active', '2026-01-15T00:00:00Z', 'daprs_owner', 'daprs_owner')`
       )
       await tx.unsafe(
-        `INSERT INTO da_org_contact (id, organization_id, person_id, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
-         VALUES ('dacnt_bf2', 'daorg_bf', null, 'customer', 'Eski Müşteri', 'active', 'daprs_owner', 'daprs_owner')`
+        `INSERT INTO da_org_contact (id, organization_id, person_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
+         VALUES ('dacnt_bf2', 'daorg_bf', null, 'person', 'Eski', 'Musteri', false, 'customer', 'Eski Müşteri', 'active', 'daprs_owner', 'daprs_owner')`
       )
       await apply(tx, Migration20261215140000)
       const bfRels = await tx.unsafe(`SELECT relationship_type, ends_at IS NOT NULL AS ended FROM da_org_contact_relationship WHERE contact_id = 'dacnt_bf1' AND deleted_at IS NULL`)
