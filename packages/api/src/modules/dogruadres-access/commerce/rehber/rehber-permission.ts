@@ -68,7 +68,7 @@ export async function authorizedRehberOrganizationDecision(
   token: string,
   organizationId: string,
   action: OrganizationAction
-): Promise<{ person_id: string; organization_id: string; actor_type: string; actor_id: string; role: string } | null> {
+): Promise<{ person_id: string; organization_id: string; actor_type: string; actor_id: string; role: string; is_protected_owner: boolean } | null> {
   if (!/^daorg_[A-Za-z0-9_-]{1,80}$/.test(organizationId)) throw new IdentityAccessDenied()
   if (!(isRehberPermission(action) || action === "contacts.manage")) throw new IdentityAccessDenied()
   const membership = await new IdentitySessions(db).organizations(token, organizationId, false)
@@ -89,5 +89,8 @@ export async function authorizedRehberOrganizationDecision(
     actor_type: membership.actor_type ?? "",
     actor_id: membership.actor_id ?? "",
     role,
+    // REH-042 (#770): routes use this to gate GLOBAL Person projections;
+    // only the verified protected Owner may see canonical Person fields.
+    is_protected_owner: owner,
   }
 }
