@@ -14,6 +14,8 @@ const orgIdSchema = z.string().regex(/^daorg_[A-Za-z0-9_-]{1,80}$/)
 
 const mergeBodySchema = z
   .object({
+    // S6a/A1: POST dispatches on body.action; strict schema must accept it.
+    action: z.literal("merge").optional(),
     organization_id: orgIdSchema,
     canonical_contact_id: z.string().regex(/^dacnt_[A-Za-z0-9_-]{1,80}$/),
     source_contact_id: z.string().regex(/^dacnt_[A-Za-z0-9_-]{1,80}$/),

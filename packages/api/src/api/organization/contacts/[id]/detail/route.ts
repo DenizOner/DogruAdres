@@ -137,8 +137,21 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     return res.status(502).json({ message: "Teklif geçmişi yüklenemedi", code: "QUOTE_HISTORY_UNAVAILABLE" })
   }
 
+  // S6a/A5: canonical Person projection on the same protected-Owner rule
+  // as the list route (REH-042); non-owners keep nulls.
+  let personProjection: { display_name: string | null; mobile_phone: string | null } | null = null
+  if (canSeeSenderNames && (contact as any).person_id) {
+    try {
+      const rows = await svc.personalPersonDisplayFields(orgId, [(contact as any).person_id])
+      const row = rows?.[0]
+      if (row) personProjection = { display_name: row.display_name, mobile_phone: row.mobile_phone }
+    } catch {
+      return res.status(502).json({ message: "Kişi ayrıntısı yüklenemedi", code: "PERSON_PROJECTION_UNAVAILABLE" })
+    }
+  }
+
   return res.json({
-    contact: mapContactResponse(contact),
+    contact: mapContactResponse(contact, personProjection),
     vehicle_links: vehicleLinks,
     quote_history: quoteHistory,
     quote_history_page: quoteHistoryPage,
