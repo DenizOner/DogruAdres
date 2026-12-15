@@ -1221,6 +1221,7 @@ export default class RehberModuleService extends RehberBaseService {
       const searchOr: Record<string, any>[] = [
         { display_name: { $ilike: pattern } },
         { legal_name: { $ilike: pattern } },
+        { company_alias: { $ilike: pattern } },
         { business_email: { $ilike: pattern } },
         { business_phone: { $ilike: pattern } },
       ]
