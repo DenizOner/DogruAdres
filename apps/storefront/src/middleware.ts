@@ -1,4 +1,3 @@
-import { HttpTypes } from '@medusajs/types';
 import { NextRequest, NextResponse } from 'next/server';
 
 import { PROTECTED_ROUTES } from './lib/constants';
@@ -47,7 +46,7 @@ const makeAuthRedirect = (
 };
 
 const regionMapCache = {
-  regionMap: new Map<string, HttpTypes.StoreRegion>(),
+  regionMap: new Map<string, import('@medusajs/types').HttpTypes.StoreRegion>(),
   regionMapUpdated: Date.now()
 };
 
@@ -85,7 +84,7 @@ async function getRegionMap(cacheId: string) {
       throw new Error('No regions found. Please set up regions in your Medusa Admin.');
     }
 
-    regions.forEach((region: HttpTypes.StoreRegion) => {
+    regions.forEach((region: import('@medusajs/types').HttpTypes.StoreRegion) => {
       region.countries?.forEach(c => {
         const code = c.iso_2?.toLowerCase();
         if (code && SUPPORTED_LOCALES.has(code)) {
@@ -102,8 +101,10 @@ async function getRegionMap(cacheId: string) {
 
 async function getCountryCode(
   request: NextRequest,
-  regionMap: Map<string, HttpTypes.StoreRegion | number>
+  // Kept for call-site compatibility; locale resolution below does not read the region map.
+  _regionMap: Map<string, import('@medusajs/types').HttpTypes.StoreRegion | number>
 ) {
+  void _regionMap;
   try {
     let countryCode: string | undefined;
 
