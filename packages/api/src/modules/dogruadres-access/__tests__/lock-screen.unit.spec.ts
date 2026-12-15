@@ -76,6 +76,40 @@ describe("lock-screen session state, MFA expiry and idle policy", () => {
     expect(execute.mock.calls.some(([sql]) => sql.includes("set status=case when status='active' then 'locked'"))).toBe(true)
   })
 
+  it("manual lock (idleLock) sets status='locked' and never revokes the session", async () => {
+    const now = Date.now()
+    const row = {
+      id: TOKEN_HASH,
+      person_id: "daprs_1",
+      auth_identity_id: "auth_1",
+      actor_type: "customer",
+      actor_id: "cus_1",
+      epoch: 0,
+      current_epoch: 0,
+      status: "active",
+      created_at: new Date(now - 60_000),
+      last_activity_at: new Date(now - 10_000),
+      last_strong_auth_at: new Date(now - 60_000),
+      mfa_purpose: "full",
+      mfa_platform_version: 1,
+      mfa_person_version: 1,
+      disabled_at: null,
+      now_ms: now,
+    }
+    const execute = jest.fn(async (sql: string) => {
+      if (sql.includes("from da_person_mfa_preference")) return [{ platform: 1, person: 1, mfa_activated: "true" }]
+      if (sql.includes("from da_browser_session s")) return [row]
+      if (sql.includes("from da_session_policy q")) return [{ ...DEFAULT_SESSION_POLICY, mfa_activated: "true" }]
+      return []
+    })
+    const sessions = new IdentitySessions({ execute })
+    await expect(sessions.idleLock(TOKEN)).resolves.toBe(true)
+    const sqls = execute.mock.calls.map(([sql]) => String(sql))
+    expect(sqls.some((sql) => sql.includes("set status='locked'"))).toBe(true)
+    expect(sqls.some((sql) => sql.includes("status='revoked'"))).toBe(false)
+    expect(JSON.stringify(execute.mock.calls)).toContain("session.locked")
+  })
+
   it("reports mfa_expired=false within absolute lifetime and unlocks with matching auth_identity_id", async () => {
     const now = Date.now()
     const row = {

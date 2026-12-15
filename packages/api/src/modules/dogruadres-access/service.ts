@@ -137,7 +137,9 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   @InjectTransactionManager() async personalEnrollmentMfaSettings(token:string,@MedusaContext() context:Context={}) { return this.identityCore_().personalEnrollmentMfaSettings(token, context) }
   @InjectTransactionManager() async personalSession(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).current(token) }
   @InjectTransactionManager() async closePersonalSession(token: string, all: boolean, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).logout(token, all) }
-  @InjectTransactionManager() async lockPersonalSession(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).logout(token, false, true) }
+  // Manual lock keeps the browser session unlockable (status='locked'),
+  // exactly like the idle lock; it must never revoke the session it locks.
+  @InjectTransactionManager() async lockPersonalSession(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).idleLock(token) }
   @InjectTransactionManager() async lockPersonalSessionIdle(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).idleLock(token) }
   @InjectTransactionManager() async personalLockState(token: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).lockState(token) }
   @InjectTransactionManager() async unlockPersonalSession(token: string, expectedAuthIdentityId: string, @MedusaContext() context: Context = {}) { return new IdentitySessions(securitySql(context.transactionManager)).unlock(token, expectedAuthIdentityId) }
