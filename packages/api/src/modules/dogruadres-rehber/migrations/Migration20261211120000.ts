@@ -37,6 +37,15 @@ export class Migration20261211120000 extends Migration {
   }
 
   override async down(): Promise<void> {
+    // REH-054 (#770): fail closed while live merge provenance exists —
+    // dropping it would silently destroy unmerge reversibility.
+    this.addSql(
+      `do $$ begin
+         if exists (select 1 from "da_org_contact_merge" where "deleted_at" is null) then
+           raise exception 'REHBER_DOWN_REFUSED: merge provenance must be retained';
+         end if;
+       end $$;`
+    )
     this.addSql(`alter table "da_org_contact_audit_event" drop constraint if exists "da_org_contact_audit_event_action_check";`)
     this.addSql(
       `alter table "da_org_contact_audit_event" add constraint "da_org_contact_audit_event_action_check" check ("action" in ('contact.created','contact.updated','contact.departed','contact.deleted','contact.relationship_updated','contact.channel_updated'));`
