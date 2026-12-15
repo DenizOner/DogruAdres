@@ -725,15 +725,23 @@ async function main() {
         assert.deepEqual(byAction(eff1, "hr.employees.read").via_groups.map((g: any) => g.name), ["REM03 İK Grubu"])
         assert.equal(byAction(eff1, "hr.audit.read").allowed, false)
         assert.equal(byAction(eff1, "hr.audit.read").source, "none")
-        // Personal deny overrides group allow; personal allow grants outside groups.
+        // Personal deny overrides group allow; personal allow grants outside
+        // groups for DELEGABLE actions only — hr.documents.read is
+        // non-delegable (role-action-policy NON_DELEGABLE_ACTIONS), so an
+        // allow row there records intent but never grants (central parity
+        // with effectiveHrAllowed enforcement).
         await ops.personalSetPersonalPermission(ownerToken,
           { organization_id: ORG, membership_id: memberMembership(23), action: "hr.leave.read", mode: "deny" }, ctx)
+        await ops.personalSetPersonalPermission(ownerToken,
+          { organization_id: ORG, membership_id: memberMembership(23), action: "hr.leave.create", mode: "allow" }, ctx)
         await ops.personalSetPersonalPermission(ownerToken,
           { organization_id: ORG, membership_id: memberMembership(23), action: "hr.documents.read", mode: "allow" }, ctx)
         const eff2: any = await ops.personalListEffectivePermissions(ownerToken, ORG, memberMembership(23), ctx)
         assert.equal(byAction(eff2, "hr.leave.read").allowed, false)
         assert.equal(byAction(eff2, "hr.leave.read").source, "personal-deny")
-        assert.equal(byAction(eff2, "hr.documents.read").allowed, true)
+        assert.equal(byAction(eff2, "hr.leave.create").allowed, true)
+        assert.equal(byAction(eff2, "hr.leave.create").source, "personal-allow")
+        assert.equal(byAction(eff2, "hr.documents.read").allowed, false, "non-delegable allow never grants")
         assert.equal(byAction(eff2, "hr.documents.read").source, "personal-allow")
         assert.equal(byAction(eff2, "hr.employees.read").allowed, true, "group allow intact beside personal rows")
         // Member without any grant: every HR action denied with source none.
@@ -757,7 +765,8 @@ async function main() {
         const eff3: any = await ops.personalListEffectivePermissions(ownerToken, ORG, memberMembership(23), ctx)
         assert.equal(byAction(eff3, "hr.employees.read").allowed, false)
         assert.equal(byAction(eff3, "hr.employees.read").source, "none")
-        assert.equal(byAction(eff3, "hr.documents.read").allowed, true, "personal allow survives group removal")
+        assert.equal(byAction(eff3, "hr.leave.create").allowed, true, "personal allow survives group removal")
+        assert.equal(byAction(eff3, "hr.documents.read").allowed, false, "non-delegable personal allow stays ineffective")
         const deleted: any = await ops.personalDeletePermissionGroup(ownerToken,
           { organization_id: ORG, group_id: created.id, expected_version: row2.version }, ctx)
         assert.equal(deleted.deleted, true)

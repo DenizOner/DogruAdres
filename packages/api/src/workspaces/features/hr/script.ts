@@ -242,7 +242,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
               await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'delete_group',organization_id:org,group_id:g.id,expected_version:g.version})});
               el('hr-groups-status').textContent='Grup silindi.';
               loadHrGroups(org);
-            }catch(err){ el('hr-groups-status').textContent='Grup silinemedi. Yalnız Owner işlem yapabilir.'; }
+            }catch(err){ el('hr-groups-status').textContent='Grup silinemedi. Liste yenilendi.'; loadHrGroups(org); }
           });
           row.append(editBtn,delBtn);
         }
@@ -251,6 +251,18 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       if(!hrGroupsCache.length)host.textContent='Grup bulunmuyor.';
       hrFillGroupSelect('hr-group-edit-select');
       hrFillGroupSelect('hr-group-member-group');
+      // Re-sync the edit form from the fresh cache so a stale tab can never
+      // resubmit outdated name/actions under a fresh optimistic version.
+      const editSel=el('hr-group-edit-select');
+      const editName=el('hr-group-edit-name');
+      const editCurrent=hrGroupsCache.find(x=>x.id===(editSel?editSel.value:''));
+      if(editCurrent){
+        if(editName)editName.value=editCurrent.name;
+        hrRenderGroupActions('hr-group-edit-actions',(editCurrent.actions||[]).filter(a=>String(a).startsWith('hr.')));
+      }else{
+        if(editName)editName.value='';
+        hrRenderGroupActions('hr-group-edit-actions',[]);
+      }
       const fieldset=el('hr-groups-fieldset'); if(fieldset)fieldset.disabled=false;
     }catch(err){
       hrGroupsCache=[];
@@ -370,7 +382,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
         await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'update_group',organization_id:org,group_id:groupId,name:el('hr-group-edit-name').value.trim(),actions:actions,expected_version:current.version})});
         el('hr-groups-status').textContent='Grup güncellendi.';
         loadHrGroups(org);
-      }catch(err){ el('hr-groups-status').textContent='Grup güncellenemedi. Liste yenilenmiş olabilir; tekrar deneyin.'; }
+      }catch(err){ el('hr-groups-status').textContent='Grup güncellenemedi. Liste yenilendi; güncel değerlerle tekrar gönderin.'; loadHrGroups(org); }
     });
     const groupMember=el('hr-group-member-form');
     if(groupMember)groupMember.addEventListener('submit',async(ev)=>{
