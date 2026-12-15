@@ -32,6 +32,19 @@ function statusForError(error: unknown): { status: number; message: string } {
   return { status: 503, message: "Unavailable" }
 }
 
+export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
+  res.setHeader("Cache-Control", "no-store")
+  if (!enabled()) return res.status(503).json({ message: "Unavailable" })
+  try {
+    const deletions = await access(req).personalListOwnAccountDeletions(sessionToken(req))
+    if (!deletions) return res.status(401).json({ message: "Access denied" })
+    return res.json({ deletions })
+  } catch (error) {
+    const { status, message } = statusForError(error)
+    return res.status(status).json({ message })
+  }
+}
+
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")
   if (!enabled() || !(await csrf(req))) return res.status(403).json({ message: "Access denied" })
