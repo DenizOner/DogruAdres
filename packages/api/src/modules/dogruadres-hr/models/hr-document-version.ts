@@ -10,6 +10,9 @@ export const HrDocumentVersion = model
     content_type: model.text().nullable(),
     size_bytes: model.number().nullable(),
     sha256: model.text().nullable(),
+    scanned_clamav_identity: model.text().nullable(),
+    compression: model.text().nullable(),
+    stored_byte_length: model.number().nullable(),
     uploaded_by_person_id: model.text(),
   })
   .indexes([

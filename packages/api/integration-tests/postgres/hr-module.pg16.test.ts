@@ -23,6 +23,8 @@ import HrModuleService from "../../src/modules/dogruadres-hr/service"
 import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213120000"
 import { Migration20261213130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213130000"
 import { Migration20261213140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213140000"
+import { Migration20261214120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261214120000"
+import { Migration20261215130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215130000"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
 if (
@@ -138,6 +140,8 @@ async function main() {
       await migrate(tx, Migration20261213120000)
       await migrate(tx, Migration20261213130000)
       await migrate(tx, Migration20261213140000)
+      await migrate(tx, Migration20261214120000)
+      await migrate(tx, Migration20261215130000)
     })
 
     const inTx = async <T,>(fn: (ctx: ReturnType<typeof makeCtx>) => Promise<T>): Promise<T> =>

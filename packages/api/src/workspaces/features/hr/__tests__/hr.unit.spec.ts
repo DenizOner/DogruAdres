@@ -19,6 +19,8 @@ describe("HR workspace UI composition", () => {
       'id="hr-prev"', 'id="hr-next"',
       'id="hr-link-form"', 'id="hr-close-form"', 'id="hr-comp-form"',
       'id="hr-balance-form"', 'id="hr-doc-form"', 'id="hr-doc-action-form"',
+      'id="hr-doc-file"', 'id="hr-doc-period"', 'id="hr-doc-valid-from"', 'id="hr-doc-valid-to"',
+      'id="hr-doc-version-file"',
       'id="hr-dept-form"', 'id="hr-title-form"', 'id="hr-leave-type-form"', 'id="hr-archive-list-form"',
     ]) {
       expect(html).toContain(marker)
@@ -38,6 +40,9 @@ describe("HR workspace UI composition", () => {
     expect(scriptHr).toContain("next_cursor")
     expect(scriptHr).toContain("/organization/permission-groups")
     expect(scriptHr).toContain("membership_id=")
+    expect(scriptHr).toContain("mode=document")
+    expect(scriptHr).toContain("file_base64")
+    expect(scriptHr).not.toContain("hr-doc-storage")
     expect(scriptHr).toContain("update_group")
     expect(scriptHr).toContain("delete_group")
     expect(scriptHr).not.toContain("'hr.employees.read','hr.leave.read','hr.leave.create'")
