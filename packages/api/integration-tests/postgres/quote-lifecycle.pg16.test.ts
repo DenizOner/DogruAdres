@@ -655,6 +655,23 @@ async function run() {
   // ride the same flush queue (executed just before 11100001).
   await overwriteVersionRecipient(`daqt_leg_e_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy")
   await overwriteVersionRecipient(`daqt_leg_f_${legSuffix}`, 2, "dact_can_leg", "Can Legacy")
+  // N (Denetçi A2 regression): send back to the ORIGINAL target. v1
+  // created for X at t1 and never active at send time (v2 was); v2 sent
+  // to X again with complete fields. 12120000 rule 2 proves target=X
+  // from v1 (genuine pre-send proof). The repair must PRESERVE X even
+  // though target == backfilled send recipient — the strictly-pre-send
+  // non-active earliest version cannot have been overwritten. Before
+  // the A2 fix, rule 3 reset this quote to NULL+unknown.
+  await seedQuoteFull(`daqt_leg_n_${legSuffix}`, "dact_nuri_leg", "Nuri Legacy", t1)
+  await seedVersionFull(`daqt_leg_n_${legSuffix}`, 1, "dact_nuri_leg", "Nuri Legacy", t1)
+  await seedVersionFull(`daqt_leg_n_${legSuffix}`, 2, "dact_nuri_leg", "Nuri Legacy", t1)
+  await db.unsafe(
+    `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Nuri Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_n_${legSuffix}`, "dact_nuri_leg", t2, legCreator]
+  )
+  await overwriteVersionRecipient(`daqt_leg_n_${legSuffix}`, 2, "dact_nuri_leg", "Nuri Legacy")
+  await overwriteVersionRecipient(`daqt_leg_n_${legSuffix}`, 1, "dact_nuri_leg", "Nuri Legacy")
+  await seedAudit(`daqt_leg_n_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
   await seedAudit(`daqt_leg_k_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
   // L: EQUALITY case — first send audit timestamp == earliest version
   // created_at (both t1). Ordering cannot be proven, so the repair must
@@ -759,6 +776,9 @@ async function run() {
   assert.equal(legL.target_legacy_unknown, true)
   const [legM] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_m_${legSuffix}`])
   assert.equal(legM.target_contact_id, "dact_veli_leg", "12120000 defect: overwritten earliest version promoted despite neutral edit")
+  const [legN] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_n_${legSuffix}`])
+  assert.equal(legN.target_contact_id, "dact_nuri_leg", "12120000 correctly proves send-to-original-target from never-active v1")
+  assert.equal(Boolean(legN.target_legacy_unknown), false)
 
   // Forward repair: must reset ONLY the provably-buggy assignments
   // (B, D, J, M) and preserve explicit choices (E, F), genuine proof
@@ -774,6 +794,7 @@ async function run() {
     [`daqt_leg_e_${legSuffix}`, "dact_veli_leg", false],
     [`daqt_leg_f_${legSuffix}`, "dact_veli_leg", false],
     [`daqt_leg_k_${legSuffix}`, "dact_ahmet_leg", false],
+    [`daqt_leg_n_${legSuffix}`, "dact_nuri_leg", false],
     [`daqt_leg_a_${legSuffix}`, "dact_leg_a1", false],
     [`daqt_leg_i_${legSuffix}`, "dact_leg_i1", false],
     [`daqt_leg_g_${legSuffix}`, null, false],

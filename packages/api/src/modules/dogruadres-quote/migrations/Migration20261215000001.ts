@@ -38,6 +38,17 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
  *     a post-send edit that BUMPS active_version (creating v2) leaves
  *     the overwritten earliest version non-active, yet 12120000 still
  *     promoted it — PG16 scenario M proved this path must reset.
+ *     Denetçi A2 correction: rule 3 must NOT reset when the earliest
+ *     version could not have been send-overwritten — i.e. when the
+ *     earliest version is NOT the active version AND its
+ *     created_at is strictly before the first send (it was never the
+ *     send-time active row, so its recipient is genuine pre-send
+ *     proof, exactly as 12120000 rule 2 judged). The discriminator is
+ *     the strictly-pre-send audit comparison ALONE when ev is
+ *     non-active; when ev IS the active version, the audit comparison
+ *     cannot exonerate (the overwrite travelled through the active
+ *     row), so reset applies. PG16 scenario N (send back to the
+ *     original target) proves preservation.
  *  4. Version rows of candidates (and any version whose target equals
  *     its own recipient while a backfilled send exists for a quote
  *     whose legacy recipient equals that backfilled send) are cleared
@@ -127,12 +138,18 @@ export class Migration20261215000001 extends Migration {
             SELECT 1 FROM explicit e
             WHERE e."quote_id" = q."id" AND e."organization_id" = q."organization_id"
           )
-          AND NOT EXISTS (
-            SELECT 1 FROM sent_audit sa
-            WHERE sa."quote_id" = q."id" AND sa."organization_id" = q."organization_id"
-              AND sa."first_sent_audit_at" < '2026-12-13T15:49:00Z'::timestamptz
-              AND sa."first_sent_audit_at" <= (SELECT min(v2."created_at") FROM "da_quote_version" v2
-                    WHERE v2."quote_id" = q."id" AND v2."organization_id" = q."organization_id" AND v2."deleted_at" IS NULL)
+          AND NOT (
+            -- Denetçi A2: never-active earliest version strictly predating
+            -- the first proven send cannot have been overwritten; its
+            -- recipient is genuine proof (12120000 rule 2) and the target
+            -- must survive even when the send went back to that target.
+            ev."version_number" <> q."active_version"
+            AND EXISTS (
+              SELECT 1 FROM sent_audit sa
+              WHERE sa."quote_id" = q."id" AND sa."organization_id" = q."organization_id"
+                AND sa."first_sent_audit_at" < '2026-12-13T15:49:00Z'::timestamptz
+                AND sa."first_sent_audit_at" > ev."created_at"
+            )
           )
       )
       UPDATE "da_quote" q

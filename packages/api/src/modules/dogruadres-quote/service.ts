@@ -1022,7 +1022,20 @@ export default class QuoteModuleService extends QuoteBaseService {
       "quote.version_created",
       "quote",
       existing.id,
-      ["active_version", "title", "items", "total_kurus"],
+      // DA-QUOTE-REPAIR Denetçi A1: when the edit carries an explicit
+      // target choice, name it in changed_fields so the forward repair
+      // migration (Migration20261215000001 explicit CTE) can tell a
+      // deliberate re-target from a send-overwritten legacy backfill.
+      // Historically this list was hardcoded without the field, which
+      // made the repair's explicit-choice protection vacuous in
+      // production (only PG16 seeds injected it).
+      [
+        "active_version",
+        "title",
+        "items",
+        "total_kurus",
+        ...(targetContactProvided ? ["recipient_contact_id"] : []),
+      ],
       sharedContext
     )
     return { ...updated, latest_version: newVersion }
