@@ -790,10 +790,21 @@ async function run() {
   // Mehmet/Can from history, because only the audit proves a choice
   // existed, not which contact it named at repair-detection time; the
   // version rows v2 still carry Mehmet/Can for the UI to surface.
-  const [legEv2] = await db.unsafe(`SELECT target_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=2`, [`daqt_leg_e_${legSuffix}`])
-  assert.equal(legEv2.target_contact_id, "dact_mehmet_leg", "explicit v2 target snapshot preserved")
-  const [legFv2] = await db.unsafe(`SELECT target_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=2`, [`daqt_leg_f_${legSuffix}`])
-  assert.equal(legFv2.target_contact_id, "dact_can_leg", "explicit v2 target snapshot preserved")
+  // NOTE: the pre-12120000 version backfill (target = recipient only
+  // when version.created_at < first send) never fills target on the
+  // post-send v2 rows (created t3 > first send t2), so the explicit
+  // v2 choice SURVIVES in recipient_contact_id on the version row —
+  // which is precisely what the repair must preserve (trustedVersionTarget_
+  // falls back to recipient only for proven rows; see repair rule 4).
+  // The earlier "v2 target snapshot preserved" assertion expected a
+  // target_contact_id the 12120000 backfill never writes here; the
+  // correct expectation is the recipient mirror intact + target NULL.
+  const [legEv2] = await db.unsafe(`SELECT target_contact_id, recipient_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=2`, [`daqt_leg_e_${legSuffix}`])
+  assert.equal(legEv2.recipient_contact_id, "dact_mehmet_leg", "explicit v2 recipient mirror preserved by repair")
+  assert.equal(legEv2.target_contact_id, null, "12120000 never wrote target on post-send v2 (no pre-send proof)")
+  const [legFv2] = await db.unsafe(`SELECT target_contact_id, recipient_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=2`, [`daqt_leg_f_${legSuffix}`])
+  assert.equal(legFv2.recipient_contact_id, "dact_can_leg", "explicit v2 recipient mirror preserved by repair")
+  assert.equal(legFv2.target_contact_id, null)
   const [legBv1Fixed] = await db.unsafe(`SELECT target_contact_id, target_name, recipient_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=1`, [`daqt_leg_b_${legSuffix}`])
   assert.equal(legBv1Fixed.target_contact_id, null, "buggy version target snapshot cleared")
   assert.equal(legBv1Fixed.target_name, null)
