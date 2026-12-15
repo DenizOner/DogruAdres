@@ -9191,6 +9191,10 @@ export default async function({container}:any){
     // Codex #269 P2: hold a REAL committed POST response while the browser
     // remains in saving state. A second draft selection/new action must not
     // consume the old form with the newer server version.
+    // The save above lands on the wizard review step (no document yet);
+    // navigate back to the fields step before editing again.
+    await signupChrome.click('#organization-step-back-document')
+    await signupChrome.click('#organization-step-back-info')
     await signupChrome.click("#organization-draft-form input[name=legal_name]")
     await signupChrome.eval("document.querySelector('#organization-draft-form input[name=legal_name]').select()")
     await signupChrome.send("Input.insertText",{text:"B22 Gecikmeli Kaydedilen Taslak"})
