@@ -59,9 +59,10 @@ const confirmBodySchema = z
     content_text: z.string().max(2_000_000).optional(),
     column_map: columnMapSchema,
     import_id: z.string().min(1).max(128),
-    // REH-050 (#770): preview binds the exact file bytes; a confirm whose
-    // content differs from the previewed file fails closed with 409.
-    content_hash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    // REH-050 (#770): preview binds the exact file bytes; confirm MUST
+    // present that hash — a confirm with different/omitted content fails
+    // closed (409 on mismatch, 400 on omission) before any create.
+    content_hash: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict()
   .refine((b) => Boolean(b.content_base64 || b.content_text), { message: "content required" })
@@ -136,7 +137,7 @@ async function runImport(
   if (byteLength > IMPORT_MAX_BYTES) {
     return res.status(413).json({ message: "Dosya boyutu çok büyük" })
   }
-  if (mode === "confirm" && body.content_hash && body.content_hash !== contentHash) {
+  if (mode === "confirm" && body.content_hash !== contentHash) {
     return res.status(409).json({ message: "İçe aktarma içeriği değişti; önizlemeyi yeniden oluşturun" })
   }
   let rows: string[][]

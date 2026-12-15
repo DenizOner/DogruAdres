@@ -194,6 +194,33 @@ describe("POST /organization/contacts/import", () => {
       throw new Error("REHBER_IDEMPOTENCY_CONFLICT")
     })
     const listLiveContacts = jest.fn(async () => [])
+    const csv = "Ad,Eposta\nAli,ali@firma.tr"
+    const res = makeRes()
+    await POST(
+      {
+        body: {
+          action: "confirm",
+          organization_id: "daorg_1",
+          format: "csv",
+          content_text: csv,
+          column_map: { display_name: "Ad", business_email: "Eposta" },
+          import_id: "imp-1",
+          content_hash: createHash("sha256").update(Buffer.from(csv, "utf8")).digest("hex"),
+        },
+        headers: {},
+        scope: { resolve: jest.fn(() => ({ listLiveContacts, createContact })) },
+      } as any,
+      res
+    )
+    expect(res._status).toBe(200)
+    expect(res._body.created).toHaveLength(0)
+    expect(res._body.skipped[0].reason).toBe("idempotency_conflict")
+  })
+
+  it("REH-050/A1: confirm without content_hash is rejected (400) before any create", async () => {
+    authorizeOwner()
+    const createContact = jest.fn(async () => ({ id: "dacnt_new" }))
+    const listLiveContacts = jest.fn(async () => [])
     const res = makeRes()
     await POST(
       {
@@ -210,8 +237,7 @@ describe("POST /organization/contacts/import", () => {
       } as any,
       res
     )
-    expect(res._status).toBe(200)
-    expect(res._body.created).toHaveLength(0)
-    expect(res._body.skipped[0].reason).toBe("idempotency_conflict")
+    expect(res._status).toBe(400)
+    expect(createContact).not.toHaveBeenCalled()
   })
 })

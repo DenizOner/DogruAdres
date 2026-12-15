@@ -105,4 +105,18 @@ describe("dogruadres-rehber XLSX import reader (REH-050)", () => {
     const good = xlsxWithSheet(sheetWith(`<row r="1"><c r="A1" t="inlineStr"><is><t>Ad</t></is></c></row>`))
     expect(() => parseXlsxToRows(good.subarray(0, good.length - 30))).toThrow("IMPORT_XLSX_INVALID")
   })
+
+  it("A3: shared-string cell with empty <v> is empty, never the first shared string", () => {
+    const shared = `<?xml version="1.0"?><sst><si><t>İLK</t></si></sst>`
+    const sheet = sheetWith(
+      `<row r="1"><c r="A1" t="s"></c><c r="B1" t="inlineStr"><is><t>Ad</t></is></c></row>`
+    )
+    const rows = parseXlsxToRows(xlsxWithSheet(sheet, shared))
+    expect(rows[0]).toEqual(["", "Ad"])
+  })
+
+  it("A2: unclosed row markup fails closed instead of scanning indefinitely", () => {
+    const sheet = `<?xml version="1.0"?><worksheet><sheetData>${"<row>".repeat(5000)}</sheetData></worksheet>`
+    expect(() => parseXlsxToRows(xlsxWithSheet(sheet))).toThrow("IMPORT_XLSX_INVALID")
+  })
 })

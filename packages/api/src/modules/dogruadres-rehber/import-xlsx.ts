@@ -112,10 +112,28 @@ function decodeXmlEntities(text: string): string {
 }
 
 function textContent(xmlFragment: string): string {
+  // Linear indexOf scan (A2): no regex backtracking over crafted fragments.
   const parts: string[] = []
-  const re = /<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g
-  let m: RegExpExecArray | null
-  while ((m = re.exec(xmlFragment)) !== null) parts.push(decodeXmlEntities(m[1]))
+  let pos = 0
+  for (;;) {
+    const start = xmlFragment.indexOf("<t", pos)
+    if (start < 0) break
+    const next = xmlFragment[start + 2]
+    if (next !== ">" && next !== " " && next !== "\t" && next !== "\n" && next !== "\r" && next !== "/") {
+      pos = start + 2
+      continue
+    }
+    const openEnd = xmlFragment.indexOf(">", start)
+    if (openEnd < 0) break
+    if (xmlFragment[openEnd - 1] === "/") {
+      pos = openEnd + 1
+      continue
+    }
+    const end = xmlFragment.indexOf("</t>", openEnd)
+    if (end < 0) break
+    parts.push(decodeXmlEntities(xmlFragment.slice(openEnd + 1, end)))
+    pos = end + 4
+  }
   return parts.join("")
 }
 
@@ -177,15 +195,22 @@ export function parseXlsxToRows(buffer: Buffer): string[][] {
   }
 
   // Shared strings (bounded by the uncompressed cap at directory stage).
+  // Monotonic indexOf scanning (A2): lazy-regex extraction is quadratic on
+  // crafted sheets with many unclosed openings; indexOf cursors advance
+  // linearly and malformed unclosed constructs fail closed.
   let sharedStrings: string[] = []
   if (entries.has("xl/sharedStrings.xml")) {
     const xml = readText("xl/sharedStrings.xml")
     if (xml.length > MAX_SHEET_XML_CHARS) fail("IMPORT_XLSX_TOO_LARGE")
-    const siRe = /<si>([\s\S]*?)<\/si>/g
-    let m: RegExpExecArray | null
-    while ((m = siRe.exec(xml)) !== null) {
-      sharedStrings.push(textContent(m[1]))
+    let pos = 0
+    for (;;) {
+      const start = xml.indexOf("<si>", pos)
+      if (start < 0) break
+      const end = xml.indexOf("</si>", start + 4)
+      if (end < 0) fail("IMPORT_XLSX_INVALID")
+      sharedStrings.push(textContent(xml.slice(start + 4, end)))
       if (sharedStrings.length > 200000) fail("IMPORT_XLSX_TOO_LARGE")
+      pos = end + 5
     }
   }
 
@@ -196,23 +221,60 @@ export function parseXlsxToRows(buffer: Buffer): string[][] {
   if (/<f(?:\s[^>]*)?>/.test(sheetXml) || /<f\s*\//.test(sheetXml)) fail("IMPORT_XLSX_FORMULA")
 
   const rows: string[][] = []
-  const rowRe = /<row\b[^>]*>([\s\S]*?)<\/row>/g
-  let rowMatch: RegExpExecArray | null
-  while ((rowMatch = rowRe.exec(sheetXml)) !== null) {
-    const inner = rowMatch[1]
+  const findTagEnd = (xml: string, from: number): number => xml.indexOf(">", from)
+  const isTagStart = (xml: string, at: number, tag: string): boolean => {
+    if (!xml.startsWith(tag, at)) return false
+    const next = xml[at + tag.length]
+    return next === " " || next === ">" || next === "/" || next === "\t" || next === "\n" || next === "\r"
+  }
+  let rowPos = 0
+  for (;;) {
+    const rowStart = sheetXml.indexOf("<row", rowPos)
+    if (rowStart < 0) break
+    if (!isTagStart(sheetXml, rowStart, "<row")) {
+      rowPos = rowStart + 4
+      continue
+    }
+    const openEnd = findTagEnd(sheetXml, rowStart)
+    if (openEnd < 0) fail("IMPORT_XLSX_INVALID")
+    if (sheetXml[openEnd - 1] === "/") {
+      rowPos = openEnd + 1
+      continue
+    }
+    const rowEnd = sheetXml.indexOf("</row>", openEnd)
+    if (rowEnd < 0) fail("IMPORT_XLSX_INVALID")
+    const inner = sheetXml.slice(openEnd + 1, rowEnd)
     const cells: string[] = []
-    const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g
-    let cellMatch: RegExpExecArray | null
-    while ((cellMatch = cellRe.exec(inner)) !== null) {
-      const attrs = cellMatch[1] ?? ""
-      const body = cellMatch[2] ?? ""
+    let cellPos = 0
+    for (;;) {
+      const cellStart = inner.indexOf("<c", cellPos)
+      if (cellStart < 0) break
+      if (!isTagStart(inner, cellStart, "<c")) {
+        cellPos = cellStart + 2
+        continue
+      }
+      const cellOpenEnd = findTagEnd(inner, cellStart)
+      if (cellOpenEnd < 0) fail("IMPORT_XLSX_INVALID")
+      const attrs = inner.slice(cellStart + 2, cellOpenEnd)
+      const selfClosing = inner[cellOpenEnd - 1] === "/"
+      let body = ""
+      let nextPos = cellOpenEnd + 1
+      if (!selfClosing) {
+        const cellEnd = inner.indexOf("</c>", cellOpenEnd)
+        if (cellEnd < 0) fail("IMPORT_XLSX_INVALID")
+        body = inner.slice(cellOpenEnd + 1, cellEnd)
+        nextPos = cellEnd + 4
+      }
       const ref = attr(attrs, "r")
       const type = attr(attrs, "t") ?? "n"
       let value = ""
       if (type === "s") {
-        const v = body.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? ""
-        const idx = Number(v.trim())
-        value = Number.isInteger(idx) && sharedStrings[idx] !== undefined ? sharedStrings[idx] : ""
+        const raw = (body.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? "").trim()
+        // A3: missing/empty <v> is an empty cell, never sharedStrings[0].
+        if (raw !== "") {
+          const idx = Number(raw)
+          value = Number.isInteger(idx) && sharedStrings[idx] !== undefined ? sharedStrings[idx] : ""
+        }
       } else if (type === "inlineStr") {
         value = textContent(body)
       } else if (type === "str") {
@@ -226,9 +288,11 @@ export function parseXlsxToRows(buffer: Buffer): string[][] {
       if (at < 0 || at >= IMPORT_MAX_COLUMNS) fail("IMPORT_TOO_MANY_COLUMNS")
       while (cells.length <= at) cells.push("")
       cells[at] = value
+      cellPos = nextPos
     }
     if (cells.some((c) => c.length > 0)) rows.push(cells)
     if (rows.length > IMPORT_MAX_ROWS + 1) fail("IMPORT_TOO_MANY_ROWS")
+    rowPos = rowEnd + 6
   }
   if (rows.length === 0) fail("IMPORT_XLSX_INVALID")
   return rows
