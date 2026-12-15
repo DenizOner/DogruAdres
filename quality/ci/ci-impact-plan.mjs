@@ -212,6 +212,9 @@ function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
   if (!validSha(proof.mergeTreeId)) return false;
   if (!ctx.mergeTreeId || !validSha(ctx.mergeTreeId)) return false;
   if (proof.mergeTreeId !== ctx.mergeTreeId) return false;
+  // Source identity is distinct from merge-tree identity: real Actions runs
+  // report head_sha = PR head SHA, never the merge commit SHA.
+  if (!validSha(proof.headSha) || proof.headSha !== ctx.headSha) return false;
   const exp = Date.parse(proof.expiresAt);
   if (!Number.isFinite(exp) || exp <= ctx.now || exp > ctx.now + PROOF_MAX_TTL_MS) return false;
   if (!proof.relevantBlobs || typeof proof.relevantBlobs !== "object" || Array.isArray(proof.relevantBlobs)) return false;
@@ -231,7 +234,7 @@ function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
 // globalThis.fetch around this real flow). A proof verifies only when the real
 // GitHub API confirms BOTH the parent run AND the exact target job/check:
 // run id/attempt, workflow ID + path + name, event, repository, head SHA
-// (= proof merge tree), and the target job's own id, run id, attempt, name,
+// (= proof headSha, distinct from the merge-tree identity), and the target job's own id, run id, attempt, name,
 // status/conclusion, head SHA and check-run identity. A successful parent
 // workflow with a skipped target job never verifies. Any API error, missing
 // or ambiguous job data, pagination gap or identity mismatch fails closed.
@@ -247,7 +250,7 @@ async function verifyProofsViaApi(proofs, { token } = {}) {
   for (const p of proofs) {
     try {
       const runIdInt = Number(p?.runId);
-      if (!p || typeof p !== "object" || !validSha(p.mergeTreeId) ||
+      if (!p || typeof p !== "object" || !validSha(p.mergeTreeId) || !validSha(p.headSha) ||
           !Number.isSafeInteger(runIdInt) || runIdInt < 1 || String(p.runId) !== String(runIdInt) ||
           !Number.isSafeInteger(p.attempt) || p.attempt < 1 ||
           !Object.hasOwn(TARGET_JOB_NAME_BY_KEY, p.job) ||
@@ -262,7 +265,7 @@ async function verifyProofsViaApi(proofs, { token } = {}) {
           run.path !== FOUNDATION_WORKFLOW_PATH || run.name !== FOUNDATION_WORKFLOW_NAME ||
           run.event !== "pull_request" || run.run_attempt !== p.attempt ||
           run.status !== "completed" || run.conclusion !== "success" ||
-          run.head_sha !== p.mergeTreeId || run.repository?.full_name !== REPOSITORY) continue;
+          run.head_sha !== p.headSha || run.repository?.full_name !== REPOSITORY) continue;
       // Attempt-scoped job list with strict pagination: incomplete pages,
       // duplicate job IDs, or an over-long listing fail closed.
       const jobs = [], jobIds = new Set();
@@ -287,7 +290,7 @@ async function verifyProofsViaApi(proofs, { token } = {}) {
         ? job.check_run_url.match(/\/check-runs\/(\d+)$/) : null;
       if (job.id !== p.jobId || job.run_id !== runIdInt || job.run_attempt !== p.attempt ||
           job.status !== "completed" || job.conclusion !== "success" ||
-          job.head_sha !== p.mergeTreeId || job.workflow_name !== FOUNDATION_WORKFLOW_NAME ||
+          job.head_sha !== p.headSha || job.workflow_name !== FOUNDATION_WORKFLOW_NAME ||
           !checkMatch || Number(checkMatch[1]) !== p.checkRunId) continue;
       verified.push(mintVerifiedProof(p));
     } catch { continue; }
@@ -369,6 +372,7 @@ export function classifyImpact(input = {}) {
       ? { context: rc.context, decision: "REUSED", reason: "verified_previous_proof", fingerprint,
           proofRunId: String(reused.runId), proofAttempt: reused.attempt,
           proofWorkflowId: reused.workflowId, proofWorkflowPath: reused.workflowPath,
+          proofHeadSha: reused.headSha,
           proofJobId: reused.jobId, proofJobName: reused.jobName, proofCheckRunId: reused.checkRunId }
       : { context: rc.context, decision: "RUN", reason: "relevant_impact", fingerprint };
   }

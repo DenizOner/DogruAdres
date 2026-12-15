@@ -108,7 +108,7 @@ function rawProofFor(p, job, patch = {}) {
     workflowId: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH,
     event: "pull_request", jobId: 67890, jobName: TARGET_JOB_NAME_BY_KEY[job],
     jobRunId: "12345", jobAttempt: 2, checkRunId: 67890,
-    conclusion: "success", status: "completed", mergeTreeId: MERGE,
+    conclusion: "success", status: "completed", mergeTreeId: MERGE, headSha: HEAD,
     expiresAt: "2026-12-12T00:00:00Z",
     relevantBlobs: { "packages/api/src/a.ts": BLOB },
     fingerprint: p.jobs[job].fingerprint, workflowFingerprint: "wf1", toolchainFingerprint: "tc1",
@@ -151,6 +151,8 @@ test("pure planner: plain, cloned, copied or serialized proofs never produce REU
     rawProofFor(base, "api_build", { jobAttempt: 1 }),
     rawProofFor(base, "api_build", { checkRunId: undefined }),
     rawProofFor(base, "api_build", { mergeTreeId: "f".repeat(40) }),
+    rawProofFor(base, "api_build", { headSha: "9".repeat(40) }),
+    rawProofFor(base, "api_build", { headSha: undefined }),
     rawProofFor(base, "api_build", { fingerprint: "0".repeat(64) }),
     rawProofFor(base, "api_build", { conclusion: "skipped" }),
     rawProofFor(base, "api_build", { attempt: 0 }),
@@ -220,7 +222,7 @@ function stubApi(cfg = {}) {
   const state = {
     meta: 0, seen: [], files: cfg.files ?? [], mainSha: cfg.mainSha ?? BASE, failStatus: 0,
     treeMode: "100644", treeTruncated: false, driftAfterFirst: false,
-    deltaFiles: null, mergeSha: MERGE, runHeadSha: MERGE, runConclusion: "success",
+    deltaFiles: null, mergeSha: MERGE, runHeadSha: HEAD, runConclusion: "success",
     runStatus: "completed", runAttempt: 2, runWorkflowId: FOUNDATION_WORKFLOW_ID,
     runPath: FOUNDATION_WORKFLOW_PATH, runName: FOUNDATION_WORKFLOW_NAME,
     runEvent: "pull_request", runRepo: REPOSITORY, jobsTotal: null,
@@ -331,7 +333,7 @@ test("GitHub layer: a caller-supplied request option cannot create trusted proof
     if (url.includes("/actions/runs/")) return { ok: true, json: async () => ({
       id: 12345, workflow_id: FOUNDATION_WORKFLOW_ID, path: FOUNDATION_WORKFLOW_PATH,
       name: FOUNDATION_WORKFLOW_NAME, event: "pull_request", run_attempt: 2,
-      status: "completed", conclusion: "success", head_sha: MERGE,
+      status: "completed", conclusion: "success", head_sha: HEAD,
       repository: { full_name: REPOSITORY } }) };
     return api.request(url);
   };
@@ -361,16 +363,16 @@ test("GitHub layer: REUSED only after run AND target-job API verification", asyn
     { expiresAt: new Date(Date.now() + 30 * 86400 * 1000).toISOString() },
     { relevantBlobs: { "packages/api/src/a.ts": "d".repeat(40) } },
     { workflowFingerprint: "other" }, { toolchainFingerprint: "other" },
-    { mergeTreeId: "f".repeat(40) }
+    { mergeTreeId: "f".repeat(40) }, { headSha: "9".repeat(40) }
   ]) {
     const mismatched = { ...proof, ...patch };
-    api.state.runHeadSha = patch.mergeTreeId ?? MERGE; // verifier binds run head to proof tree
+    api.state.runHeadSha = patch.headSha ?? HEAD; // verifier binds run head to proof headSha
     installFetch(t, api.request);
     const p = await classifyGithubPullRequest(ghEvent(files),
       ghArgs({ ...args, previousProofs: [mismatched] }));
     assert.equal(dec(p, "api_build"), "RUN", JSON.stringify(patch));
   }
-  api.state.runHeadSha = MERGE;
+  api.state.runHeadSha = HEAD;
 });
 
 test("GitHub layer: parent success with skipped/failed/absent/ambiguous target job never reuses", async t => {
@@ -389,7 +391,7 @@ test("GitHub layer: parent success with skipped/failed/absent/ambiguous target j
   const baseJobs = () => [api.jobFor("Foundation static checks", 11111),
     api.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890)];
   const resetState = () => {
-    api.state.runHeadSha = MERGE; api.state.runConclusion = "success"; api.state.runStatus = "completed";
+    api.state.runHeadSha = HEAD; api.state.runConclusion = "success"; api.state.runStatus = "completed";
     api.state.runAttempt = 2; api.state.runWorkflowId = FOUNDATION_WORKFLOW_ID;
     api.state.runPath = FOUNDATION_WORKFLOW_PATH; api.state.runName = FOUNDATION_WORKFLOW_NAME;
     api.state.runEvent = "pull_request"; api.state.runRepo = REPOSITORY;
@@ -411,6 +413,8 @@ test("GitHub layer: parent success with skipped/failed/absent/ambiguous target j
   assert.equal(await runCase(a => { a.state.runConclusion = "cancelled"; }), "RUN");
   assert.equal(await runCase(a => { a.state.runStatus = "in_progress"; a.state.runConclusion = null; }), "RUN");
   assert.equal(await runCase(a => { a.state.runHeadSha = "9".repeat(40); }), "RUN");
+  resetState();
+  assert.equal(await runCase(() => {}, [{ ...proof, headSha: "9".repeat(40) }]), "RUN");
   assert.equal(await runCase(a => { a.state.runAttempt = 3; }), "RUN");
   assert.equal(await runCase(a => { a.state.runWorkflowId = 999; }), "RUN");
   assert.equal(await runCase(a => { a.state.runPath = ".github/workflows/other.yml"; }), "RUN");

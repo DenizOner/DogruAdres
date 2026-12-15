@@ -155,7 +155,7 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   const reusedCi = structuredClone(s0.ci)
   reusedCi.plan.jobs.api_build = { ...reusedCi.plan.jobs.api_build, decision: 'REUSED',
     proofRunId: '555', proofAttempt: 2, proofWorkflowId: FOUNDATION_WORKFLOW_ID,
-    proofWorkflowPath: FOUNDATION_WORKFLOW_PATH, proofJobId: 4242,
+    proofWorkflowPath: FOUNDATION_WORKFLOW_PATH, proofHeadSha: head, proofJobId: 4242,
     proofJobName: apiContext, proofCheckRunId: 4242 }
   const naCi = structuredClone(s0.ci)
   naCi.plan.jobs.api_build.decision = 'NOT_APPLICABLE'
@@ -171,11 +171,11 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   const skippedReused = structuredClone(skipped)
   skippedReused.plan.jobs.api_build = { ...skippedReused.plan.jobs.api_build, decision: 'REUSED',
     proofRunId: '555', proofAttempt: 2, proofWorkflowId: FOUNDATION_WORKFLOW_ID,
-    proofWorkflowPath: FOUNDATION_WORKFLOW_PATH, proofJobId: 4242,
+    proofWorkflowPath: FOUNDATION_WORKFLOW_PATH, proofHeadSha: head, proofJobId: 4242,
     proofJobName: apiContext, proofCheckRunId: 4242 }
   assert.equal(ciSettled(skippedReused), false, 'REUSED without independent re-verification blocks')
   skippedReused.proofVerifications[apiContext] = { verified: true, runId: 555, attempt: 2,
-    workflowId: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH, jobId: 4242,
+    workflowId: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH, headSha: head, jobId: 4242,
     jobName: apiContext, checkRunId: 4242, status: 'completed', conclusion: 'success' }
   assert.equal(ciSettled(skippedReused), true)
   const tamperedProof = structuredClone(skippedReused)

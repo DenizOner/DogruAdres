@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
-import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
+import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const REPO = 'DenizOner/DogruAdres'
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
@@ -265,7 +265,8 @@ function planEvidence(ci) {
     key, context: j?.context ?? null, decision: j?.decision ?? null, reason: j?.reason ?? null,
     fingerprint: j?.fingerprint ?? null, proofRunId: j?.proofRunId ?? null,
     proofAttempt: j?.proofAttempt ?? null, proofWorkflowId: j?.proofWorkflowId ?? null,
-    proofWorkflowPath: j?.proofWorkflowPath ?? null, proofJobId: j?.proofJobId ?? null,
+    proofWorkflowPath: j?.proofWorkflowPath ?? null, proofHeadSha: j?.proofHeadSha ?? null,
+    proofJobId: j?.proofJobId ?? null,
     proofJobName: j?.proofJobName ?? null, proofCheckRunId: j?.proofCheckRunId ?? null
   })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
   return { schema: ci.plan.schema ?? null, pr: ci.plan.pr ?? null, headSha: ci.plan.headSha ?? null,
@@ -278,7 +279,7 @@ function proofVerificationsFingerprint(ci) {
   return Object.entries(ci.proofVerifications).map(([context, v]) => ({
     context, verified: v?.verified === true, runId: v?.runId ?? null,
     attempt: v?.attempt ?? null, workflowId: v?.workflowId ?? null,
-    workflowPath: v?.workflowPath ?? null, jobId: v?.jobId ?? null,
+    workflowPath: v?.workflowPath ?? null, headSha: v?.headSha ?? null, jobId: v?.jobId ?? null,
     jobName: v?.jobName ?? null, checkRunId: v?.checkRunId ?? null,
     status: v?.status ?? null, conclusion: v?.conclusion ?? null
   })).sort((a, b) => (a.context < b.context ? -1 : a.context > b.context ? 1 : 0))
@@ -311,12 +312,13 @@ function validPlan(ci) {
     (!ci.mergeTreeId || p.mergeTreeId === ci.mergeTreeId) &&
     !!p.jobs && typeof p.jobs === 'object' && !Array.isArray(p.jobs)
 }
-function proofIdentityComplete(job) {
+function proofIdentityComplete(job, context) {
   return !!job && Number.isSafeInteger(Number(job.proofRunId)) && Number(job.proofRunId) >= 1 &&
     Number.isSafeInteger(job.proofAttempt) && job.proofAttempt >= 1 &&
     job.proofWorkflowId === FOUNDATION_WORKFLOW_ID &&
     job.proofWorkflowPath === FOUNDATION_WORKFLOW_PATH &&
-    nonempty(job.proofJobName) &&
+    sha(job.proofHeadSha) &&
+    job.proofJobName === TARGET_JOB_NAME_BY_KEY[CONTEXT_TO_KEY.get(context)] &&
     Number.isSafeInteger(job.proofJobId) && job.proofJobId >= 1 &&
     Number.isSafeInteger(job.proofCheckRunId) && job.proofCheckRunId >= 1 &&
     typeof job.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(job.fingerprint)
@@ -325,7 +327,8 @@ function proofVerified(ci, context, job) {
   const v = ci.proofVerifications?.[context]
   return !!v && v.verified === true && String(v.runId) === String(job.proofRunId) &&
     v.attempt === job.proofAttempt && v.workflowId === job.proofWorkflowId &&
-    v.workflowPath === job.proofWorkflowPath && v.jobId === job.proofJobId &&
+    v.workflowPath === job.proofWorkflowPath && v.headSha === job.proofHeadSha &&
+    v.jobId === job.proofJobId &&
     v.jobName === job.proofJobName && v.checkRunId === job.proofCheckRunId &&
     v.status === 'completed' && v.conclusion === 'success'
 }
@@ -363,6 +366,10 @@ export function ciSettled(ci) {
   if (!statuses.every(x => x.state === 'success')) return false
   if (runs.some(x => x.headSha !== ci.headSha)) return false
   if (!checks.some(x => x.conclusion === 'success') || !runs.some(x => x.conclusion === 'success')) return false
+  // Global guard (preserved): no latest check/run may have failed, cancelled
+  // or otherwise concluded non-successfully, required or not. Skipped/neutral
+  // conclusions additionally need the per-required-context justification below.
+  if (![...checks, ...runs].every(x => ['success', 'skipped', 'neutral'].includes(x.conclusion))) return false
   // Every live-ruleset required context needs latest check evidence on this
   // exact head SHA. Success is executed evidence. Skipped/neutral settles
   // only with a matching planner NOT_APPLICABLE decision or a REUSED proof
@@ -378,7 +385,7 @@ export function ciSettled(ci) {
     if (check.conclusion === 'success') continue
     if (check.conclusion === 'skipped' || check.conclusion === 'neutral') {
       if (job.decision === 'NOT_APPLICABLE') continue
-      if (job.decision === 'REUSED' && proofIdentityComplete(job) && proofVerified(ci, context, job)) continue
+      if (job.decision === 'REUSED' && proofIdentityComplete(job, context) && proofVerified(ci, context, job)) continue
       return false
     }
     return false
@@ -711,31 +718,37 @@ export function client(run = gh, runBuffer = ghBuffer) {
         try {
           const runId = Number(job.proofRunId)
           const run = api(root + '/actions/runs/' + runId)
-          const found = []
+          const found = [], seenIds = new Set()
+          let complete = false, duplicate = false
           for (let page = 1; page <= 10; page++) {
             const batch = api(root + '/actions/runs/' + runId + '/attempts/' + job.proofAttempt +
               '/jobs?per_page=100&page=' + page)
-            if (!Array.isArray(batch?.jobs)) break
-            found.push(...batch.jobs)
-            if (!Number.isSafeInteger(batch.total_count) || found.length >= batch.total_count) break
+            if (!Array.isArray(batch?.jobs) || !Number.isSafeInteger(batch.total_count)) break
+            for (const j of batch.jobs) {
+              if (seenIds.has(j.id)) duplicate = true
+              seenIds.add(j.id); found.push(j)
+            }
+            if (found.length >= batch.total_count) { complete = found.length === batch.total_count && !duplicate; break }
             if (!batch.jobs.length) break
           }
           const matches = found.filter(j => j.name === job.proofJobName)
           const target = matches.length === 1 ? matches[0] : null
           const checkMatch = target && typeof target.check_run_url === 'string'
             ? target.check_run_url.match(/\/check-runs\/(\d+)$/) : null
-          const verified = !!target && run?.id === runId &&
+          const verified = complete && !!target && run?.id === runId &&
             run.workflow_id === FOUNDATION_WORKFLOW_ID && run.path === FOUNDATION_WORKFLOW_PATH &&
             run.name === FOUNDATION_WORKFLOW_NAME && run.event === 'pull_request' &&
             run.run_attempt === job.proofAttempt && run.status === 'completed' &&
             run.conclusion === 'success' && run.repository?.full_name === REPO &&
-            run.head_sha === planDoc.mergeTreeId &&
+            run.head_sha === job.proofHeadSha &&
             target.id === job.proofJobId && target.run_id === runId &&
             target.run_attempt === job.proofAttempt && target.status === 'completed' &&
-            target.conclusion === 'success' && target.head_sha === planDoc.mergeTreeId &&
+            target.conclusion === 'success' && target.head_sha === job.proofHeadSha &&
+            target.workflow_name === FOUNDATION_WORKFLOW_NAME &&
             !!checkMatch && Number(checkMatch[1]) === job.proofCheckRunId
           out[context] = { verified, runId: run?.id ?? null, attempt: run?.run_attempt ?? null,
             workflowId: run?.workflow_id ?? null, workflowPath: run?.path ?? null,
+            headSha: run?.head_sha ?? null,
             jobId: target?.id ?? null, jobName: target?.name ?? null,
             checkRunId: checkMatch ? Number(checkMatch[1]) : null,
             status: target?.status ?? null, conclusion: target?.conclusion ?? null }
