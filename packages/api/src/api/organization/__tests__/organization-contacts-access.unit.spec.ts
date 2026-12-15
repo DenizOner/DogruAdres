@@ -36,6 +36,40 @@ describe("/organization/contacts routes", () => {
     ;(sessionToken as jest.Mock).mockReturnValue("tok_valid")
   })
 
+  it("S6a/A2: relationships subresource POST is reachable (strict schema accepts discriminator)", async () => {
+    const upsertContactRelationships = jest.fn(async () => [{}])
+    const listContactRelationships = jest.fn(async () => [
+      { id: "dacrel_1", relationship_type: "supplier", related_contact_id: null, role_label: null, starts_at: null, ends_at: null, notes: null },
+    ])
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: jest.fn(async () => ({
+        person_id: "daprs_owner",
+        organization_id: "daorg_1",
+        actor_type: "user",
+        actor_id: "usr_owner",
+        role: "owner",
+      })),
+    })
+    const res = makeRes()
+    await POST_ONE(
+      {
+        params: { id: "dacnt_1" },
+        body: {
+          organization_id: "daorg_1",
+          subresource: "relationships",
+          relationships: [{ relationship_type: "supplier", role_label: "Fren" }],
+        },
+        scope: {
+          resolve: (k: string) =>
+            k === DOGRUADRES_REHBER_MODULE ? { upsertContactRelationships, listContactRelationships } : null,
+        },
+      } as any,
+      res
+    )
+    expect(res._status).toBe(200)
+    expect(upsertContactRelationships).toHaveBeenCalledTimes(1)
+  })
+
   it("denies cross-organization GET access (403)", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalAuthorizedRehberDecision: jest.fn(async () => null),
