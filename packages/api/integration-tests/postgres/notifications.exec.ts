@@ -197,6 +197,13 @@ export default async function({container}:any) {
     await a.screenshot(join(dir,'02-locked.png'))
     const lastCounter=Math.floor(Date.now()/30000)
     await until(async()=>Math.floor(Date.now()/30000)>lastCounter,35000,'fresh reauthentication counter')
+    // DA-FOUNDATION-COMPLETE-02 §2.2: the browser is now on the canonical
+    // lock screen (storefront). Manual lock cleared the da_session cookie,
+    // so the canonical screen mounts unlocked/absent-session and routes
+    // to /login, then back into the workspace login via browserLogin's
+    // in-page form. Navigate there explicitly before re-login.
+    await a.send('Page.navigate',{url:origin+'/personal'})
+    await a.wait("!document.getElementById('login').hidden",15000)
     await browserLogin(a,fixtures.a);const current=await credentials(a)
     assert.notEqual(current.cookie,old.cookie)
     // Keyboard bell and Escape; no menu trap, normal buttons and visible focus.
