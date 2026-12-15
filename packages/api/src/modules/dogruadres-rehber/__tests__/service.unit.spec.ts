@@ -53,7 +53,7 @@ describe("RehberModuleService", () => {
     let relSeq = 0
     let chSeq = 0
     svc.createOrgContactRelationships = jest.fn(async (data: any) => {
-      const rel = { id: `dacrel_${++relSeq}`, ...data }
+      const rel = { id: `dacrel_${++relSeq}`, ends_at: null, ...data }
       relationships.push(rel)
       return rel
     })
@@ -81,6 +81,11 @@ describe("RehberModuleService", () => {
     svc.listOrgContactRelationships = jest.fn(async (filter: any) =>
       relationships.filter((r) => Object.entries(filter).every(([k, v]) => (v === null ? r[k] == null : r[k] === v)))
     )
+    svc.updateOrgContactRelationships = jest.fn(async (data: any) => {
+      const idx = relationships.findIndex((r: any) => r.id === data.id)
+      if (idx >= 0) relationships[idx] = { ...relationships[idx], ...data }
+      return relationships[idx]
+    })
     svc.listOrgContactChannels = jest.fn(async (filter: any) =>
       channels.filter((c) => Object.entries(filter).every(([k, v]) => (v === null ? c[k] == null : c[k] === v)))
     )
@@ -169,7 +174,7 @@ describe("RehberModuleService", () => {
     )
     expect(secondOrgCard.organization_id).toBe("daorg_2")
 
-    // Departing an employee preserves the card and sets departed_at after FOR UPDATE lock
+    // REH-043: legacy card without relationship rows keeps card-level departed_at
     const departed = await svc.markContactDeparted(
       "daorg_1",
       first.id,
@@ -178,6 +183,113 @@ describe("RehberModuleService", () => {
     )
     expect(departed.departed_at).toBeInstanceOf(Date)
     expect(calls.some((sql) => sql.includes("FOR UPDATE"))).toBe(true)
+  })
+
+  it("REH-043: depart ends only the employee relationship; card, customer/supplier relations and history stay intact; repeat is stable", async () => {
+    const { svc, txManager, store, relationships, audits } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const card = await svc.createContact(
+      "daorg_1",
+      {
+        display_name: "Çok İlişkili Kişi",
+        contact_type: "employee",
+        relationships: [
+          { relationship_type: "employee", role_label: "Teknisyen" },
+          { relationship_type: "customer" },
+          { relationship_type: "supplier" },
+        ],
+      },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const empRel = relationships.find((r: any) => r.relationship_type === "employee")
+    const custRel = relationships.find((r: any) => r.relationship_type === "customer")
+    const suppRel = relationships.find((r: any) => r.relationship_type === "supplier")
+    expect(empRel.ends_at).toBeFalsy()
+
+    await svc.markContactDeparted("daorg_1", card.id, adapter, { transactionManager: txManager } as any)
+    // Only employee relationship ended; card-level departed_at untouched.
+    // (update mock replaces the row object, so re-read from the store.)
+    const relNow = (type: string) => relationships.find((r: any) => r.relationship_type === type)
+    expect(relNow("employee").ends_at).toBeInstanceOf(Date)
+    expect(relNow("customer").ends_at).toBeFalsy()
+    expect(relNow("supplier").ends_at).toBeFalsy()
+    expect(store.find((r: any) => r.id === card.id).departed_at).toBeFalsy()
+    expect(store.find((r: any) => r.id === card.id).status).toBe("active")
+    expect(audits[audits.length - 1].action).toBe("contact.departed")
+
+    // Idempotent repeat: ends_at value does not churn.
+    const firstEnd = relNow("employee").ends_at
+    await svc.markContactDeparted("daorg_1", card.id, adapter, { transactionManager: txManager } as any)
+    expect(relNow("employee").ends_at).toBe(firstEnd)
+  })
+
+  it("REH-046: delete blocked (409) when only a quote-send recipient reference exists, and when channels exist", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const card = await svc.createContact(
+      "daorg_1",
+      { display_name: "Sadece Gönderim Alıcısı", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const originalExecute = txManager.execute as jest.Mock
+    txManager.execute = jest.fn(async (sql: string, params?: any[]) => {
+      if (sql.includes("da_quote_send")) return [{ "?column?": 1 }]
+      return originalExecute(sql as any, params as any)
+    }) as any
+    await expect(
+      svc.deleteContact("daorg_1", card.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_CONTACT_HAS_BUSINESS_REFS")
+    expect(store[0].deleted_at).toBeFalsy()
+
+    // Channels block too (no silent orphans).
+    const card2 = await svc.createContact(
+      "daorg_1",
+      {
+        display_name: "Kanallı Kart",
+        contact_type: "customer",
+        channels: [{ channel_kind: "email", purpose: "general", value: "k@firma.tr" }],
+      },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    txManager.execute = jest.fn(async (sql: string, params?: any[]) => {
+      if (sql.includes("da_org_contact_channel")) return [{ "?column?": 1 }]
+      return originalExecute(sql as any, params as any)
+    }) as any
+    await expect(
+      svc.deleteContact("daorg_1", card2.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_CONTACT_HAS_BUSINESS_REFS")
+    expect(store.find((r: any) => r.id === card2.id).deleted_at).toBeFalsy()
+
+    // HR employee reference blocks too (no orphaned HR record).
+    const card3 = await svc.createContact(
+      "daorg_1",
+      { display_name: "İK Çalışanı Kartı", contact_type: "employee" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    txManager.execute = jest.fn(async (sql: string, params?: any[]) => {
+      if (sql.includes("da_hr_employee")) return [{ "?column?": 1 }]
+      return originalExecute(sql as any, params as any)
+    }) as any
+    await expect(
+      svc.deleteContact("daorg_1", card3.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_CONTACT_HAS_BUSINESS_REFS")
+    expect(store.find((r: any) => r.id === card3.id).deleted_at).toBeFalsy()
   })
 
   it("fails closed when authorization adapter rejects or organization mismatches", async () => {
