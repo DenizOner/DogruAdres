@@ -126,11 +126,11 @@ async function main() {
       await migrate(tx, Migration20261020230000)
       await migrate(tx, Migration20261025120000)
       await migrate(tx, Migration20261209130000)
+      await migrate(tx, Migration20261020230300)
       await migrate(tx, Migration20261021230000)
       await migrate(tx, Migration20261021231000)
       await migrate(tx, Migration20261021233000)
       await migrate(tx, Migration20261021233100)
-      await migrate(tx, Migration20261020230300)
       await tx.unsafe(
         "insert into da_person(id,display_name) values ($1,'Kurtarma Kişisi'),($2,'Diğer Kişi'),($3,'İnceleyici')",
         [PERSON, OTHER, REVIEWER],
