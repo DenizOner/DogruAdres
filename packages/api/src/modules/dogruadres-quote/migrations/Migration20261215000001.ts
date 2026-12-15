@@ -39,20 +39,18 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
  *     the overwritten earliest version non-active, yet 12120000 still
  *     promoted it — PG16 scenario M proved this path must reset.
  *     Denetçi A2 correction: rule 3 must NOT reset when the earliest
- *     version could not have been send-overwritten — i.e. when the
- *     earliest version is NOT the active version AND its
- *     created_at is strictly before the first send AND it is the ONLY
- *     version created before the first send (a sole pre-send version
- *     was necessarily the send-time active row's predecessor chain
- *     head that the #784 overwrite could not have reached; with a
- *     second pre-send version present, which of them was active at
- *     send time is unprovable from timestamps alone, so the exemption
- *     fails closed and reset applies — PG16 scenario M, where v1 AND
- *     v2 both predate the send, proves this). When ev IS the active
- *     version, the audit comparison cannot exonerate (the overwrite
- *     travelled through the active row), so reset applies. PG16
- *     scenario N (sole pre-send v1, send back to the original target)
- *     proves preservation.
+ *     version PROVABLY was not the send-time active row — i.e. some
+ *     OTHER version (higher version_number, any created_at) already
+ *     existed strictly before the first proven send, so the active
+ *     pointer at send time was at least that newer version and the
+ *     #784 in-place overwrite (which touched ONLY the then-active
+ *     row) cannot have reached ev. ev's recipient is then genuine
+ *     pre-send proof, exactly as 12120000 rule 2 judged. When no
+ *     newer pre-send version exists, ev may well have been the
+ *     send-time active row (PG16 scenario M: v1 active at send, v2
+ *     created after) and the overwrite is unprovable, so reset
+ *     applies. PG16 scenario N (v2 created t1 < send t2, send back to
+ *     the original target) proves preservation.
  *  4. Version rows of candidates (and any version whose target equals
  *     its own recipient while a backfilled send exists for a quote
  *     whose legacy recipient equals that backfilled send) are cleared
@@ -143,29 +141,26 @@ export class Migration20261215000001 extends Migration {
             WHERE e."quote_id" = q."id" AND e."organization_id" = q."organization_id"
           )
           AND NOT (
-            -- Denetçi A2: a never-active earliest version strictly
-            -- predating the first proven send, when it is the ONLY
-            -- pre-send version, cannot have been overwritten; its
-            -- recipient is genuine proof (12120000 rule 2) and the
-            -- target must survive even when the send went back to
-            -- that target. With a second pre-send version (scenario
-            -- M), send-time activeness is unprovable and we fail
-            -- closed (reset), exactly as the pre-A2 rule did.
-            ev."version_number" <> q."active_version"
-            AND EXISTS (
-              SELECT 1 FROM sent_audit sa
-              WHERE sa."quote_id" = q."id" AND sa."organization_id" = q."organization_id"
-                AND sa."first_sent_audit_at" < '2026-12-13T15:49:00Z'::timestamptz
-                AND sa."first_sent_audit_at" > ev."ev_created_at"
-            )
-            AND NOT EXISTS (
-              SELECT 1 FROM "da_quote_version" pv
-              WHERE pv."quote_id" = q."id" AND pv."organization_id" = q."organization_id"
-                AND pv."deleted_at" IS NULL
-                AND pv."version_number" <> ev."version_number"
-                AND pv."created_at" < (SELECT min(sa2."first_sent_audit_at") FROM sent_audit sa2
-                      WHERE sa2."quote_id" = q."id" AND sa2."organization_id" = q."organization_id"
-                        AND sa2."first_sent_audit_at" < '2026-12-13T15:49:00Z'::timestamptz)
+            -- Denetçi A2: ev provably was NOT the send-time active row
+            -- when a NEWER version (higher version_number) already
+            -- existed strictly before the first proven send. The #784
+            -- overwrite only touched the then-active row, so ev's
+            -- recipient is genuine pre-send proof and the target must
+            -- survive even when the send went back to that target
+            -- (scenario N). Scenario M has no newer pre-send version
+            -- (v2 created after the send), so ev may have been active
+            -- at send time and reset still applies. The original
+            -- active_version comparison was wrong on both counts: it
+            -- read CURRENT activeness (post-send edits bump it) and
+            -- said nothing about send-time activeness.
+            EXISTS (
+              SELECT 1 FROM "da_quote_version" nv
+              WHERE nv."quote_id" = q."id" AND nv."organization_id" = q."organization_id"
+                AND nv."deleted_at" IS NULL
+                AND nv."version_number" > ev."version_number"
+                AND nv."created_at" < (SELECT min(sa."first_sent_audit_at") FROM sent_audit sa
+                      WHERE sa."quote_id" = q."id" AND sa."organization_id" = q."organization_id"
+                        AND sa."first_sent_audit_at" < '2026-12-13T15:49:00Z'::timestamptz)
             )
           )
       )
