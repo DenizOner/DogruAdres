@@ -2,15 +2,14 @@
  * DR-04 (#780): account suspension/reactivation + permanent-deletion
  * assessment/anonymization on REAL disposable PostgreSQL 16.15 — real
  * migration DDL, real AccountLifecycleOperations SQL, real browser
- * sessions driving the real staff()/current() proof chains. Bootstrap
- * `platform.account.suspend` grant is seeded by SQL (external authority
- * by design, same boundary as KM-22 staff-grants node).
+ * sessions driving the real staff()/current()/create() proof chains.
+ * Bootstrap `platform.account.suspend` grant is seeded by SQL (external
+ * authority by design, same boundary as KM-22 staff-grants node).
  *
  * Measured here (all in PG16):
  * - suspend sets disabled_at + bumps epoch; the target's pre-existing
- *   session fails current() immediately (login-create denial itself is
- *   source-verified via disabled_at joins in create()/current(), not
- *   measured here);
+ *   session fails current() immediately AND a NEW session creation via
+ *   IdentitySessions.create() is rejected while suspended (FND-06);
  * - self-suspension rejected; non-staff suspend returns null;
  * - reactivate clears disabled_at; a fresh known-token session at the
  *   new epoch proves current() again;
@@ -18,9 +17,14 @@
  *   request rejected; cancel works;
  * - processing with retained memberships → blocked_retention with
  *   assessment counts (nothing anonymized);
+ * - processing a person whose only customer mapping is soft-deleted but
+ *   who has retained orders → blocked_retention (FND-03);
  * - processing a person with NO retained classes → anonymized:
  *   display_name replaced, mobile cleared, bindings revoked, mappings
- *   soft-deleted, epoch bumped, audit proof retained;
+ *   soft-deleted, verified bindings revoked, actor/native credentials
+ *   retired, epoch bumped, audit proof retained (FND-04 assertions);
+ * - anonymized person cannot be reactivated (FND-05);
+ * - missing retained table → processing refuses fail-closed (FND-02);
  * - audit/outbox 1:1 counted for suspend (and anonymize) decisions.
  *
  * Physical row deletion never happens by design in this slice.
@@ -177,6 +181,15 @@ async function main() {
       const done = await inTx(async (ops, ctx) => ops.personalSuspendAccount(staffToken, { person_id: TARGET, reason: "DR-04 PG16 kanıtı" }, ctx))
       assert.ok(done?.disabled === true)
       assert.equal(await currentOf(targetToken), null, "suspended person's live session must fail closed")
+      // FND-06: a NEW session creation must also be denied while suspended
+      // (real create() path, not just live-session death).
+      await assert.rejects(
+        db.begin(async (tx: Query) => {
+          const { securityDb } = identityCoreOperationsForTest(tx, sql)
+          return new IdentitySessions(securityDb as never).create("auth_km22d_" + TARGET)
+        }),
+        "suspended person must not obtain a new session via create()",
+      )
       const row = (await db.unsafe("select disabled_at from da_person where id=$1", [TARGET]))[0]
       assert.ok(row.disabled_at !== null)
       const audits = await db.unsafe("select count(*)::int as n from da_audit_event where action='platform.account_suspended'")
@@ -230,7 +243,44 @@ async function main() {
       assert.equal(row.display_name, "Üye Kişi", "blocked deletion must not anonymize")
     })
 
+    await check("orders block anonymization even with soft-deleted customer mapping (FND-03)", async () => {
+      // Fresh person whose ONLY customer mapping is soft-deleted before
+      // processing but who has a retained order: history must still count.
+      const orderPerson = "daprs_km22d_orderp"
+      const orderToken = opaqueToken()
+      await db.unsafe("insert into da_person(id,display_name,mobile_phone) values ($1,'Siparişli Kişi',null)", [orderPerson])
+      await db.begin(async (tx: Query) => { await seedSession(tx, orderPerson, orderToken) })
+      await db.unsafe(
+        "insert into da_actor_mapping(id,actor_type,actor_id,person_id,created_by_actor_type,created_by_actor_id) values ($1,'customer',$2,$3,'user',$4)",
+        ["daact_km22d_orderp_cus", "cus_km22d_orderp", orderPerson, "user_" + orderPerson],
+      )
+      await db.unsafe(`insert into "order"(id,customer_id) values ($1,$2)`, ["ord_km22d_2", "cus_km22d_orderp"])
+      await db.unsafe("update da_actor_mapping set deleted_at=clock_timestamp() where id=$1", ["daact_km22d_orderp_cus"])
+      const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(orderToken, {}, ctx))
+      assert.ok(req?.id)
+      const processed = await inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: req!.id }, ctx))
+      assert.equal(processed!.state, "blocked_retention", "retained orders must block anonymization")
+      assert.equal(processed!.assessment.counts.orders, 1, "soft-deleted mapping orders must still be counted")
+      const row = (await db.unsafe("select display_name from da_person where id=$1", [orderPerson]))[0]
+      assert.equal(row.display_name, "Siparişli Kişi", "blocked person must not be anonymized")
+    })
+
     await check("deletion processing anonymizes a retained-class-free person", async () => {
+      // Seed secondary identity for FND-04 assertions: a verified binding
+      // + actor credential + native credential on FRESH's session.
+      await db.unsafe(
+        `insert into da_verified_actor_binding(id,person_id,auth_identity_id,actor_type,actor_id,verified_at,proof_reference)
+         values ($1,$2,$3,'customer','cus_km22d_fresh',clock_timestamp(),'dual-proof:km22d-fixture')`,
+        ["dabind_km22d_fresh", FRESH, "auth_km22d_" + FRESH],
+      )
+      await db.unsafe(
+        "insert into da_actor_credential(token_hash,session_id,binding_id,ciphertext,expires_at) values ($1,$2,$3,'fixture-cipher',clock_timestamp()+interval '1 hour')",
+        ["km22d_actor_cred_hash", digestOf(freshToken), "dabind_km22d_fresh"],
+      )
+      await db.unsafe(
+        "insert into da_native_credential(token_hash,session_id,ciphertext,expires_at) values ($1,$2,'fixture-cipher',clock_timestamp()+interval '1 hour')",
+        ["km22d_native_cred_hash", digestOf(freshToken)],
+      )
       const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(freshToken, {}, ctx))
       assert.ok(req?.id)
       const processed = await inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: req!.id }, ctx))
@@ -243,6 +293,14 @@ async function main() {
       assert.equal(bindings[0].n, 0)
       const mappings = await db.unsafe("select count(*)::int as n from da_actor_mapping where person_id=$1 and deleted_at is null", [FRESH])
       assert.equal(mappings[0].n, 0)
+      // FND-04 executed assertions: verified binding revoked, both
+      // credential ledgers retired in the same transaction.
+      const verified = await db.unsafe("select revoked_at from da_verified_actor_binding where id=$1", ["dabind_km22d_fresh"])
+      assert.ok(verified[0].revoked_at !== null, "verified binding must be revoked on anonymize")
+      const actorCred = await db.unsafe("select retired_at from da_actor_credential where token_hash=$1", ["km22d_actor_cred_hash"])
+      assert.ok(actorCred[0].retired_at !== null, "actor credential must be retired on anonymize")
+      const nativeCred = await db.unsafe("select retired_at from da_native_credential where token_hash=$1", ["km22d_native_cred_hash"])
+      assert.ok(nativeCred[0].retired_at !== null, "native credential must be retired on anonymize")
       // Old session must fail closed: current() either returns null or
       // throws IdentityAccessDenied once bindings are revoked — both are
       // fail-closed outcomes; a live session would be a defect.
