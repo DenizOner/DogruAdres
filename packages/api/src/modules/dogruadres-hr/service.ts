@@ -81,6 +81,16 @@ export type HrContactResolver = (
  * from this constant; archive/restore stays manual and audited. */
 export const HR_DOCUMENT_RETENTION_CLASS = "hr-sensitive-personnel-documents"
 
+/** Workplace Store link port (HR-REM-05): the route supplies a server-side
+ * resolver proving the seller/store belongs to this Organization through
+ * the canonical platform-approved ownership read. HR never trusts a
+ * client-asserted store id. */
+export type HrStoreResolver = (
+  organizationId: string,
+  sellerId: string,
+  context?: Context,
+) => Promise<boolean>
+
 /** DR-11 offboarding port (Discussion #563): the route supplies a server-side
  * adapter that resolves the employee's canonical User Management membership
  * (exact person + organization) and terminates it through the canonical
@@ -438,6 +448,7 @@ export default class HrModuleService extends HrBaseService {
       id: p.id, employee_id: p.employee_id,
       department_id: p.department_id ?? null, department_name: p.department_id ? names.get(p.department_id) ?? null : null,
       title_id: p.title_id ?? null, title_name: p.title_id ? names.get(p.title_id) ?? null : null,
+      work_type: p.work_type ?? null, store_id: p.store_id ?? null,
       start_date: p.start_date, end_date: p.end_date ?? null, end_reason: p.end_reason ?? null,
       is_open: p.end_date == null,
     }))
@@ -465,7 +476,7 @@ export default class HrModuleService extends HrBaseService {
       await this.authorize_("compensation.read", organizationId, adapter, sharedContext)
       const comp: any[] = await this.fetchAll_(this.listHrCompensations.bind(this), { organization_id: organizationId, employee_id: employeeId }, sharedContext)
       detail.compensation = comp.filter(c => !c.deleted_at).map(c => ({
-        id: c.id, kind: c.kind, amount_minor: c.amount_minor, currency: c.currency,
+        id: c.id, kind: c.kind, basis: c.basis ?? null, amount_minor: c.amount_minor, currency: c.currency,
         effective_from: c.effective_from, effective_to: c.effective_to ?? null,
       }))
     } catch { detail.compensation = null }
@@ -508,6 +519,7 @@ export default class HrModuleService extends HrBaseService {
     organizationId: string, employeeId: string, input: unknown,
     adapter?: HrAuthorizationAdapter,
     @MedusaContext() sharedContext: SharedCtx = {},
+    storeResolver?: HrStoreResolver,
   ) {
     const actor = await this.authorize_("periods.manage", organizationId, adapter, sharedContext)
     const employee = await this.lockEmployee_(organizationId, employeeId, sharedContext)
@@ -518,6 +530,15 @@ export default class HrModuleService extends HrBaseService {
     assertRange(start, end)
     const departmentId = optText(input.department_id, "HR_INVALID_DEPARTMENT_ID", 128)
     const titleId = optText(input.title_id, "HR_INVALID_TITLE_ID", 128)
+    const workType = optText(input.work_type, "HR_INVALID_WORK_TYPE", 80)
+    const storeId = optText(input.store_id, "HR_INVALID_STORE_ID", 128)
+    if (storeId !== null) {
+      if (!/^sel_[A-Za-z0-9_-]{1,80}$/.test(storeId)) throw new HrInputError("HR_INVALID_STORE_ID")
+      if (typeof storeResolver !== "function" ||
+        !(await storeResolver(organizationId, storeId, sharedContext))) {
+        throw new HrInputError("HR_STORE_NOT_OWNED")
+      }
+    }
     if (departmentId) {
       const d = await this.findOne_(this.listHrDepartments.bind(this), { id: departmentId, organization_id: organizationId }, sharedContext)
       if (!d || d.status !== "active") throw new HrInputError("HR_DEPARTMENT_NOT_FOUND")
@@ -534,7 +555,7 @@ export default class HrModuleService extends HrBaseService {
     }
     const period = await this.createHrEmploymentPeriods({
       organization_id: organizationId, employee_id: employeeId,
-      department_id: departmentId, title_id: titleId,
+      department_id: departmentId, title_id: titleId, work_type: workType, store_id: storeId,
       start_date: start, end_date: end, end_reason: null,
       created_by_person_id: actor.personId, updated_by_person_id: actor.personId,
     }, sharedContext)
@@ -542,7 +563,7 @@ export default class HrModuleService extends HrBaseService {
       await this.updateHrEmployees({ id: employee.id, status: "active", updated_by_person_id: actor.personId }, sharedContext)
     }
     await this.audit_(actor, "employment_period.opened", "hr_employment_period", period.id,
-      { fields: ["start_date", "end_date", "department_id", "title_id"], employee_id: employeeId }, sharedContext)
+      { fields: ["start_date", "end_date", "department_id", "title_id", "work_type", "store_id"], employee_id: employeeId }, sharedContext)
     return period
   }
 
@@ -648,6 +669,29 @@ export default class HrModuleService extends HrBaseService {
     return updated
   }
 
+  /** Safe rename: in-place name change with live-duplicate rejection.
+   * Historical periods keep pointing at the same row and read the current
+   * name (flat lists have no snapshot semantics). Audit: *.updated. */
+  private async renameNamedList_(
+    kind: "department" | "title", organizationId: string, input: unknown,
+    adapter: HrAuthorizationAdapter | undefined, ctx: SharedCtx,
+  ) {
+    const actor = await this.authorize_(kind === "department" ? "departments.manage" : "titles.manage", organizationId, adapter, ctx)
+    if (!isRecord(input)) throw new HrInputError(kind === "department" ? "HR_INVALID_DEPARTMENT" : "HR_INVALID_TITLE")
+    const idValue = reqText(input.id, kind === "department" ? "HR_INVALID_DEPARTMENT_ID" : "HR_INVALID_TITLE_ID", 128)
+    const name = reqText(input.name, kind === "department" ? "HR_INVALID_DEPARTMENT_NAME" : "HR_INVALID_TITLE_NAME", 120)
+    const list = kind === "department" ? this.listHrDepartments.bind(this) : this.listHrTitles.bind(this)
+    const update = kind === "department" ? this.updateHrDepartments.bind(this) : this.updateHrTitles.bind(this)
+    const row = await this.findOne_(list, { id: idValue, organization_id: organizationId }, ctx)
+    if (!row || row.deleted_at) throw new HrInputError(kind === "department" ? "HR_DEPARTMENT_NOT_FOUND" : "HR_TITLE_NOT_FOUND")
+    const dup = await this.findOne_(list, { organization_id: organizationId, name }, ctx)
+    if (dup && dup.id !== row.id) throw new HrInputError(kind === "department" ? "HR_DUPLICATE_DEPARTMENT" : "HR_DUPLICATE_TITLE")
+    const updated = await update({ id: row.id, name, updated_by_person_id: actor.personId }, ctx)
+    await this.audit_(actor, (kind === "department" ? "department.updated" : "title.updated") as HrAction,
+      kind === "department" ? "hr_department" : "hr_title", row.id, { fields: ["name"] }, ctx)
+    return updated
+  }
+
   @InjectTransactionManager()
   async createDepartment(organizationId: string, input: unknown, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
     return this.upsertNamedList_("department", organizationId, input, adapter, ctx)
@@ -657,8 +701,16 @@ export default class HrModuleService extends HrBaseService {
     return this.archiveNamedList_("department", organizationId, idValue, adapter, ctx)
   }
   @InjectTransactionManager()
+  async renameDepartment(organizationId: string, input: unknown, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
+    return this.renameNamedList_("department", organizationId, input, adapter, ctx)
+  }
+  @InjectTransactionManager()
   async createTitle(organizationId: string, input: unknown, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
     return this.upsertNamedList_("title", organizationId, input, adapter, ctx)
+  }
+  @InjectTransactionManager()
+  async renameTitle(organizationId: string, input: unknown, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
+    return this.renameNamedList_("title", organizationId, input, adapter, ctx)
   }
   @InjectTransactionManager()
   async archiveTitle(organizationId: string, idValue: string, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
@@ -709,14 +761,14 @@ export default class HrModuleService extends HrBaseService {
       }
     }
     const row = await this.createHrCompensations({
-      organization_id: organizationId, employee_id: employeeId, kind: v.kind,
+      organization_id: organizationId, employee_id: employeeId, kind: v.kind, basis: v.basis,
       amount_minor: v.amount_minor, currency: v.currency,
       effective_from: v.effective_from, effective_to: v.effective_to,
       created_by_person_id: actor.personId, updated_by_person_id: actor.personId,
     }, sharedContext)
-    // Audit carries NO amount: existence + kind + currency range only.
+    // Audit carries NO amount: existence + kind + basis + currency range only.
     await this.audit_(actor, "compensation.created", "hr_compensation", row.id,
-      { fields: ["kind", "currency", "effective_range"], kind: v.kind }, sharedContext)
+      { fields: ["kind", "basis", "currency", "effective_range"], kind: v.kind }, sharedContext)
     return row
   }
 
@@ -730,13 +782,21 @@ export default class HrModuleService extends HrBaseService {
     const unit = input.unit === undefined ? "days" : reqEnum(input.unit, ["days", "hours"] as const, "HR_INVALID_LEAVE_UNIT")
     const paid = input.paid === undefined ? true : input.paid === true
     if (input.paid !== undefined && typeof input.paid !== "boolean") throw new HrInputError("HR_INVALID_LEAVE_PAID")
+    // Day conversion factor is an explicit company setting per type —
+    // required for day types, forbidden for hour types (no silent default).
+    let minutesPerDay: number | null = null
+    if (unit === "days") {
+      minutesPerDay = reqInt(input.minutes_per_day, "HR_INVALID_MINUTES_PER_DAY", { min: 1, max: 1440 })
+    } else if (input.minutes_per_day !== undefined && input.minutes_per_day !== null) {
+      throw new HrInputError("HR_INVALID_MINUTES_PER_DAY")
+    }
     const dup = await this.findOne_(this.listHrLeaveTypes.bind(this), { organization_id: organizationId, name }, ctx)
     if (dup) throw new HrInputError("HR_DUPLICATE_LEAVE_TYPE")
     const row = await this.createHrLeaveTypes({
-      organization_id: organizationId, name, unit, paid, active: true,
+      organization_id: organizationId, name, unit, minutes_per_day: minutesPerDay, paid, active: true,
       created_by_person_id: actor.personId, updated_by_person_id: actor.personId,
     }, ctx)
-    await this.audit_(actor, "leave_type.created", "hr_leave_type", row.id, { fields: ["name", "unit", "paid"] }, ctx)
+    await this.audit_(actor, "leave_type.created", "hr_leave_type", row.id, { fields: ["name", "unit", "paid", "minutes_per_day"] }, ctx)
     return row
   }
 
@@ -744,7 +804,7 @@ export default class HrModuleService extends HrBaseService {
   async listLeaveTypes(organizationId: string, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
     await this.authorize_("leave.read", organizationId, adapter, ctx)
     const rows: any[] = await this.fetchAll_(this.listHrLeaveTypes.bind(this), { organization_id: organizationId }, ctx)
-    return rows.filter(r => !r.deleted_at).map(r => ({ id: r.id, name: r.name, unit: r.unit, paid: r.paid, active: r.active }))
+    return rows.filter(r => !r.deleted_at).map(r => ({ id: r.id, name: r.name, unit: r.unit, minutes_per_day: r.minutes_per_day == null ? null : Number(r.minutes_per_day), paid: r.paid, active: r.active }))
   }
 
   /** Creates a pending request. `selfPersonId` mode (self-service) requires
@@ -767,10 +827,17 @@ export default class HrModuleService extends HrBaseService {
     if (!type || type.active !== true) throw new HrInputError("HR_LEAVE_TYPE_NOT_FOUND")
     const startsAt = parseDateTime(input.starts_at, "HR_INVALID_STARTS_AT")
     const endsAt = parseDateTime(input.ends_at, "HR_INVALID_ENDS_AT")
-    const unit = input.unit === undefined ? "day" : reqEnum(input.unit, ["day", "hour"] as const, "HR_INVALID_LEAVE_UNIT")
+    // The leave TYPE owns the unit: a mismatched client unit is rejected
+    // rather than silently converting between day and hour balances.
+    const typeUnit = type.unit === "hours" ? "hour" : "day"
+    if (input.unit !== undefined && input.unit !== typeUnit) {
+      throw new HrInputError("HR_INVALID_LEAVE_UNIT")
+    }
+    const unit = typeUnit
     const halfDay = input.half_day === undefined || input.half_day === null ? null
       : reqEnum(input.half_day, ["first", "second"] as const, "HR_INVALID_HALF_DAY")
-    const quantity = leaveQuantity({ startsAt, endsAt, unit, halfDay, minutes: typeof input.minutes === "number" ? input.minutes : undefined })
+    const minutesPerDay = unit === "day" ? (type.minutes_per_day == null ? null : Number(type.minutes_per_day)) : null
+    const quantity = leaveQuantity({ startsAt, endsAt, unit, halfDay, minutes: typeof input.minutes === "number" ? input.minutes : undefined, minutesPerDay })
     const existingRequests: any[] = await this.fetchAll_(this.listHrLeaveRequests.bind(this),
       { organization_id: organizationId, employee_id: employeeId }, sharedContext)
     for (const r of existingRequests.filter(x => !x.deleted_at && (x.status === "pending" || x.status === "approved"))) {
@@ -780,6 +847,7 @@ export default class HrModuleService extends HrBaseService {
     const row = await this.createHrLeaveRequests({
       organization_id: organizationId, employee_id: employeeId, leave_type_id: leaveTypeId,
       starts_at: startsAt, ends_at: endsAt, unit: quantity.unit, quantity_minutes: quantity.minutes,
+      minutes_per_day_snapshot: unit === "day" ? minutesPerDay : null,
       reason: optText(input.reason, "HR_INVALID_LEAVE_REASON", 1000),
       status: "pending", created_by_person_id: actor.personId,
     }, sharedContext)
@@ -912,7 +980,12 @@ export default class HrModuleService extends HrBaseService {
     const requests: any[] = await this.fetchAll_(this.listHrLeaveRequests.bind(this), { organization_id: organizationId, employee_id: employeeId }, sharedContext)
     const balances: any[] = []
     for (const t of types.filter(x => !x.deleted_at)) {
-      balances.push({ leave_type_id: t.id, leave_type_name: t.name, balance_minutes: await this.balanceMinutes_(organizationId, employeeId, t.id, sharedContext) })
+      balances.push({
+        leave_type_id: t.id, leave_type_name: t.name,
+        unit: t.unit === "hours" ? "hour" : "day",
+        minutes_per_day: t.minutes_per_day == null ? null : Number(t.minutes_per_day),
+        balance_minutes: await this.balanceMinutes_(organizationId, employeeId, t.id, sharedContext),
+      })
     }
     return {
       balances,
@@ -1174,7 +1247,12 @@ export default class HrModuleService extends HrBaseService {
     const requests: any[] = await this.fetchAll_(this.listHrLeaveRequests.bind(this), { organization_id: organizationId, employee_id: employee.id }, sharedContext)
     const balances: any[] = []
     for (const t of types.filter(x => !x.deleted_at)) {
-      balances.push({ leave_type_id: t.id, leave_type_name: t.name, balance_minutes: await this.balanceMinutes_(organizationId, employee.id, t.id, sharedContext) })
+      balances.push({
+        leave_type_id: t.id, leave_type_name: t.name,
+        unit: t.unit === "hours" ? "hour" : "day",
+        minutes_per_day: t.minutes_per_day ?? null,
+        balance_minutes: await this.balanceMinutes_(organizationId, employee.id, t.id, sharedContext),
+      })
     }
     return {
       employee: {
@@ -1185,9 +1263,15 @@ export default class HrModuleService extends HrBaseService {
       // require their own explicit HR permissions (least privilege).
       leave: {
         balances,
+        types: types.filter(x => !x.deleted_at && x.active === true).map(t => ({
+          id: t.id, name: t.name, unit: t.unit === "hours" ? "hour" : "day",
+          minutes_per_day: t.minutes_per_day == null ? null : Number(t.minutes_per_day), paid: t.paid,
+        })),
         requests: requests.filter(r => !r.deleted_at).map(r => ({
           id: r.id, leave_type_id: r.leave_type_id, starts_at: r.starts_at, ends_at: r.ends_at,
-          unit: r.unit, quantity_minutes: r.quantity_minutes, status: r.status,
+          unit: r.unit, quantity_minutes: r.quantity_minutes,
+          minutes_per_day_snapshot: r.minutes_per_day_snapshot ?? null,
+          reason: r.reason ?? null, decision_reason: r.decision_reason ?? null, status: r.status,
         })),
       },
     }

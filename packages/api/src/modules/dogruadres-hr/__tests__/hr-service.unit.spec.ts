@@ -82,9 +82,9 @@ describe("HR validation helpers", () => {
     expect(rangesOverlap(a, parseDateOnly("2026-05-31"), b, null)).toBe(false)
   })
   it("computes leave duration without accrual", () => {
-    const q = leaveQuantity({ startsAt: parseDateOnly("2026-03-02"), endsAt: parseDateOnly("2026-03-04"), unit: "day" })
+    const q = leaveQuantity({ startsAt: parseDateOnly("2026-03-02"), endsAt: parseDateOnly("2026-03-04"), unit: "day", minutesPerDay: 480 })
     expect(q.minutes).toBe(3 * 480)
-    expect(leaveQuantity({ startsAt: parseDateOnly("2026-03-02"), endsAt: parseDateOnly("2026-03-02"), unit: "day", halfDay: "first" }).minutes).toBe(240)
+    expect(leaveQuantity({ startsAt: parseDateOnly("2026-03-02"), endsAt: parseDateOnly("2026-03-02"), unit: "day", halfDay: "first", minutesPerDay: 480 }).minutes).toBe(240)
     expect(computeLeaveBalanceMinutes([{ amount_minutes: 960 }, { amount_minutes: -480 }])).toBe(480)
   })
   it("maps every operation to a catalog action", () => {
@@ -151,23 +151,23 @@ describe("HR service (doubled CRUD seam)", () => {
     const { svc, auditCalls, ctx, ownerAdapter } = makeService()
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
     await svc.createCompensation(ORG, emp.id,
-      { kind: "gross", amount_minor: 8500000, currency: "try", effective_from: "2026-01-01" }, ownerAdapter, ctx)
+      { kind: "gross", basis: "monthly", amount_minor: 8500000, currency: "try", effective_from: "2026-01-01" }, ownerAdapter, ctx)
     const compAudit = auditCalls.find(a => a.action === "compensation.created")
     expect(JSON.stringify(compAudit)).not.toContain("8500000")
     // A later record supersedes the open prior (closed the day before);
     // a back-dated overlapping record is rejected.
     const second: any = await svc.createCompensation(ORG, emp.id,
-      { kind: "gross", amount_minor: 9000000, currency: "TRY", effective_from: "2026-06-01" }, ownerAdapter, ctx)
+      { kind: "gross", basis: "monthly", amount_minor: 9000000, currency: "TRY", effective_from: "2026-06-01" }, ownerAdapter, ctx)
     expect(second.id).toBeTruthy()
     await expect(svc.createCompensation(ORG, emp.id,
-      { kind: "gross", amount_minor: 7000000, currency: "TRY", effective_from: "2026-03-01" }, ownerAdapter, ctx))
+      { kind: "gross", basis: "monthly", amount_minor: 7000000, currency: "TRY", effective_from: "2026-03-01" }, ownerAdapter, ctx))
       .rejects.toThrow(/COMPENSATION_OVERLAP/)
   })
 
   it("runs the leave lifecycle with balance safety and reversal on cancel", async () => {
     const { svc, cols, ctx, ownerAdapter } = makeService()
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
-    const type: any = await svc.createLeaveType(ORG, { name: "Yillik" }, ownerAdapter, ctx)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik", minutes_per_day: 480 }, ownerAdapter, ctx)
     const req1: any = await svc.createLeaveRequest(ORG, emp.id,
       { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03" }, ownerAdapter, ctx)
     expect(req1.quantity_minutes).toBe(960)
@@ -213,7 +213,7 @@ describe("HR service (doubled CRUD seam)", () => {
     const { svc, ctx, ownerAdapter } = makeService()
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
     await svc.createCompensation(ORG, emp.id,
-      { kind: "gross", amount_minor: 1000, currency: "TRY", effective_from: "2026-01-01" }, ownerAdapter, ctx)
+      { kind: "gross", basis: "monthly", amount_minor: 1000, currency: "TRY", effective_from: "2026-01-01" }, ownerAdapter, ctx)
     const readOnlyAdapter = async (op: HrOperation, organizationId: string) => {
       if (op !== "employees.read") throw new Error("denied")
       return ownerAdapter(op, organizationId)
@@ -227,7 +227,7 @@ describe("HR service (doubled CRUD seam)", () => {
   it("rejects overlapping leave requests and self-approval", async () => {
     const { svc, ctx, ownerAdapter } = makeService()
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
-    const type: any = await svc.createLeaveType(ORG, { name: "Yillik" }, ownerAdapter, ctx)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik", minutes_per_day: 480 }, ownerAdapter, ctx)
     await svc.adjustLeaveBalance(ORG, emp.id,
       { leave_type_id: type.id, kind: "grant", amount_minutes: 2880, reason: "annual" }, ownerAdapter, ctx)
     const r1: any = await svc.createLeaveRequest(ORG, emp.id,
@@ -261,7 +261,7 @@ describe("HR service (doubled CRUD seam)", () => {
     const p: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
     await svc.closePeriod(ORG, p.id, { end_date: "2026-06-30" }, ownerAdapter, ctx)
     const comp: any = await svc.createCompensation(ORG, emp.id,
-      { kind: "gross", amount_minor: 5000000, currency: "TRY", effective_from: "2026-03-01", effective_to: "2026-06-30" }, ownerAdapter, ctx)
+      { kind: "gross", basis: "monthly", amount_minor: 5000000, currency: "TRY", effective_from: "2026-03-01", effective_to: "2026-06-30" }, ownerAdapter, ctx)
     expect(comp.id).toBeTruthy()
   })
 
@@ -270,7 +270,7 @@ describe("HR service (doubled CRUD seam)", () => {
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
     const p: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
     await svc.closePeriod(ORG, p.id, { end_date: "2026-06-30" }, ownerAdapter, ctx)
-    const type: any = await svc.createLeaveType(ORG, { name: "Yillik" }, ownerAdapter, ctx)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik", minutes_per_day: 480 }, ownerAdapter, ctx)
     await svc.adjustLeaveBalance(ORG, emp.id,
       { leave_type_id: type.id, kind: "grant", amount_minutes: 960, reason: "correction" }, ownerAdapter, ctx)
     const req: any = await svc.createLeaveRequest(ORG, emp.id,
@@ -380,6 +380,61 @@ describe("HR service (doubled CRUD seam)", () => {
     const terminations = auditCalls.filter(a => a.action === "employment_period.closed")
       .map(a => (a.changed_fields as any).membership_termination)
     expect(terminations).toEqual(["completed", "already-revoked"])
+  })
+
+  it("REM-05: day factor is type-owned (custom 540, missing factor rejected, odd half rejected, unit mismatch rejected)", async () => {
+    expect(leaveQuantity({ startsAt: parseDateOnly("2026-03-02"), endsAt: parseDateOnly("2026-03-03"), unit: "day", minutesPerDay: 540 }).minutes).toBe(1080)
+    expect(() => leaveQuantity({ startsAt: parseDateOnly("2026-03-02"), endsAt: parseDateOnly("2026-03-02"), unit: "day" })).toThrow(/HR_INVALID_MINUTES_PER_DAY/)
+    expect(() => leaveQuantity({ startsAt: parseDateOnly("2026-03-02"), endsAt: parseDateOnly("2026-03-02"), unit: "day", halfDay: "first", minutesPerDay: 541 })).toThrow(/HR_INVALID_HALF_DAY/)
+    const { svc, ctx, ownerAdapter } = makeService()
+    await expect(svc.createLeaveType(ORG, { name: "Gunluk" }, ownerAdapter, ctx)).rejects.toThrow(/HR_INVALID_MINUTES_PER_DAY/)
+    await expect(svc.createLeaveType(ORG, { name: "Saatlik", unit: "hours", minutes_per_day: 480 }, ownerAdapter, ctx)).rejects.toThrow(/HR_INVALID_MINUTES_PER_DAY/)
+    const hourType: any = await svc.createLeaveType(ORG, { name: "Saatlik", unit: "hours" }, ownerAdapter, ctx)
+    expect(hourType.minutes_per_day ?? null).toBeNull()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await expect(svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: hourType.id, starts_at: "2026-03-02", ends_at: "2026-03-02", unit: "day" }, ownerAdapter, ctx))
+      .rejects.toThrow(/HR_INVALID_LEAVE_UNIT/)
+    const okReq: any = await svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: hourType.id, starts_at: "2026-03-02T09:00:00Z", ends_at: "2026-03-02T11:00:00Z", minutes: 120 }, ownerAdapter, ctx)
+    expect(okReq.unit).toBe("hour")
+    expect(okReq.quantity_minutes).toBe(120)
+    expect(okReq.minutes_per_day_snapshot ?? null).toBeNull()
+  })
+
+  it("REM-05: compensation requires explicit basis; period work_type/store link validated via resolver", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await expect(svc.createCompensation(ORG, emp.id,
+      { kind: "gross", amount_minor: 1000, currency: "TRY", effective_from: "2026-01-01" }, ownerAdapter, ctx))
+      .rejects.toThrow(/HR_INVALID_COMPENSATION_BASIS/)
+    const comp: any = await svc.createCompensation(ORG, emp.id,
+      { kind: "gross", basis: "hourly", amount_minor: 1000, currency: "TRY", effective_from: "2026-01-01" }, ownerAdapter, ctx)
+    expect(comp.basis).toBe("hourly")
+    expect(cols.compensations.rows[0].basis).toBe("hourly")
+    // Store link: format gate, resolver-required, ownership false rejected.
+    await expect(svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01", store_id: "bogus" }, ownerAdapter, ctx, (async () => true) as any))
+      .rejects.toThrow(/HR_INVALID_STORE_ID/)
+    await expect(svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01", store_id: "sel_store1" }, ownerAdapter, ctx))
+      .rejects.toThrow(/HR_STORE_NOT_OWNED/)
+    await expect(svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01", store_id: "sel_store1" }, ownerAdapter, ctx, (async () => false) as any))
+      .rejects.toThrow(/HR_STORE_NOT_OWNED/)
+    const period: any = await svc.openPeriod(ORG, emp.id,
+      { start_date: "2026-01-01", work_type: "Tam zamanlı", store_id: "sel_store1" }, ownerAdapter, ctx, (async () => true) as any)
+    expect(period.work_type).toBe("Tam zamanlı")
+    expect(period.store_id).toBe("sel_store1")
+  })
+
+  it("REM-05: department/title rename rejects duplicates and preserves row identity", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const d1: any = await svc.createDepartment(ORG, { name: "Lojistik" }, ownerAdapter, ctx)
+    const d2: any = await svc.createDepartment(ORG, { name: "Depo" }, ownerAdapter, ctx)
+    await expect(svc.renameDepartment(ORG, { id: d2.id, name: "Lojistik" }, ownerAdapter, ctx))
+      .rejects.toThrow(/HR_DUPLICATE_DEPARTMENT/)
+    const renamed: any = await svc.renameDepartment(ORG, { id: d2.id, name: "Depo ve Sevkiyat" }, ownerAdapter, ctx)
+    expect(renamed.id).toBe(d2.id)
+    expect(cols.departments.rows.find((r: any) => r.id === d1.id).name).toBe("Lojistik")
+    expect(cols.departments.rows.find((r: any) => r.id === d2.id).name).toBe("Depo ve Sevkiyat")
   })
 
   it("versions documents append-only", async () => {

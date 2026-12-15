@@ -12,6 +12,8 @@ import type RehberModuleService from "../../../modules/dogruadres-rehber/service
 import { InvalidTaxCertificate, TAX_CERTIFICATE_MAX_BYTES, prepareTaxCertificate } from "../../../modules/dogruadres-access/organizations/documents/tax-certificate-policy"
 import { TaxCertificateScannerUnavailable, verifyTaxCertificateWithClamd } from "../../../modules/dogruadres-access/organizations/documents/tax-certificate-scanner"
 import { readPrivateTaxCertificate, writePrivateTaxCertificate } from "../../../modules/dogruadres-access/organizations/documents/private-tax-certificate-store"
+import { platformApprovedSellerIds } from "../../../modules/dogruadres-access/commerce/stores/ownership/legal-store-ownership"
+import { securitySql } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 // HR workspace API (product-owner approved scope). Every operation goes
 // through a fresh Policy-A style HR decision in the access module and the
@@ -39,6 +41,8 @@ const openPeriod = z.object({
   action: z.literal("open_period"), organization_id: org, employee_id: id128,
   start_date: dateOnly, end_date: dateOnly.nullable().optional(),
   department_id: id128.nullable().optional(), title_id: id128.nullable().optional(),
+  work_type: z.string().trim().min(1).max(80).nullable().optional(),
+  store_id: z.string().trim().regex(/^sel_[A-Za-z0-9_-]{1,80}$/).nullable().optional(),
 }).strict()
 const closePeriod = z.object({
   action: z.literal("close_period"), organization_id: org, period_id: id128,
@@ -56,9 +60,19 @@ const createTitle = z.object({
 const archiveTitle = z.object({
   action: z.literal("archive_title"), organization_id: org, title_id: id128,
 }).strict()
+const renameDepartment = z.object({
+  action: z.literal("rename_department"), organization_id: org, department_id: id128,
+  name: z.string().trim().min(1).max(120),
+}).strict()
+const renameTitle = z.object({
+  action: z.literal("rename_title"), organization_id: org, title_id: id128,
+  name: z.string().trim().min(1).max(120),
+}).strict()
 const createCompensation = z.object({
   action: z.literal("create_compensation"), organization_id: org, employee_id: id128,
-  kind: z.enum(["gross", "net"]), amount_minor: z.number().int().min(1).max(2147483647),
+  kind: z.enum(["gross", "net"]),
+  basis: z.enum(["hourly", "daily", "weekly", "monthly"]),
+  amount_minor: z.number().int().min(1).max(2147483647),
   currency: z.string().trim().min(3).max(3), effective_from: dateOnly,
   effective_to: dateOnly.nullable().optional(),
 }).strict()
@@ -66,6 +80,7 @@ const createLeaveType = z.object({
   action: z.literal("create_leave_type"), organization_id: org,
   name: z.string().trim().min(1).max(120),
   unit: z.enum(["days", "hours"]).optional(), paid: z.boolean().optional(),
+  minutes_per_day: z.number().int().min(1).max(1440).nullable().optional(),
 }).strict()
 const leaveFields = {
   leave_type_id: id128, starts_at: dateTime, ends_at: dateTime,
@@ -119,7 +134,7 @@ const restoreDocument = z.object({
 
 const input = z.union([
   createEmployee, linkPerson, openPeriod, closePeriod, createDepartment,
-  archiveDepartment, createTitle, archiveTitle, createCompensation,
+  archiveDepartment, createTitle, archiveTitle, renameDepartment, renameTitle, createCompensation,
   createLeaveType, createLeaveRequest, createLeaveRequestSelf, decideLeave,
   cancelLeave, adjustBalance, createDocument, addDocumentVersion, archiveDocument, restoreDocument,
 ])
@@ -371,8 +386,14 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         return res.json({ employee: pick(employee, ["id", "linked_person_id", "status"]) })
       }
       case "open_period": {
-        const period = await hr.openPeriod(orgId, data.employee_id, data, adapter)
-        return res.json({ period: pick(period, ["id", "employee_id", "department_id", "title_id", "start_date", "end_date"]) })
+        // Workplace Store link: ownership proven server-side via the
+        // canonical platform-approved seller read in the HR transaction.
+        const storeResolver = async (organizationId: string, sellerId: string, context: any) => {
+          const ids = await platformApprovedSellerIds(securitySql(context.transactionManager), organizationId, [sellerId])
+          return ids.includes(sellerId)
+        }
+        const period = await hr.openPeriod(orgId, data.employee_id, data, adapter, {}, storeResolver as any)
+        return res.json({ period: pick(period, ["id", "employee_id", "department_id", "title_id", "work_type", "store_id", "start_date", "end_date"]) })
       }
       case "close_period": {
         const period = await hr.closePeriod(orgId, data.period_id, data, adapter, {}, buildOffboardingPort(req, token))
@@ -394,9 +415,17 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         const title = await hr.archiveTitle(orgId, data.title_id, adapter)
         return res.json({ title: pick(title, ["id", "name", "status"]) })
       }
+      case "rename_department": {
+        const department = await hr.renameDepartment(orgId, { id: data.department_id, name: data.name }, adapter)
+        return res.json({ department: pick(department, ["id", "name", "status"]) })
+      }
+      case "rename_title": {
+        const title = await hr.renameTitle(orgId, { id: data.title_id, name: data.name }, adapter)
+        return res.json({ title: pick(title, ["id", "name", "status"]) })
+      }
       case "create_compensation": {
         const compensation = await hr.createCompensation(orgId, data.employee_id, data, adapter)
-        return res.json({ compensation: pick(compensation, ["id", "employee_id", "kind", "currency", "effective_from", "effective_to"]) })
+        return res.json({ compensation: pick(compensation, ["id", "employee_id", "kind", "basis", "currency", "effective_from", "effective_to"]) })
       }
       case "create_leave_type": {
         const leaveType = await hr.createLeaveType(orgId, data, adapter)
