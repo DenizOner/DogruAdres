@@ -9,7 +9,39 @@ const {ingressConfig}=require('../src/infrastructure/config/ingress-config.ts')
 const {signVisitorRateSource,VISITOR_RATE_HEADER}=require('../src/infrastructure/http/visitor-rate-source.ts')
 
 /** Closed method/path relay, never a general-purpose reverse proxy. */
+// #482: legacy /personal/* company routes moved to /organization/* (and
+// /personal/platform/* to /platform/*). The API stubs return 410 Gone and
+// the relay forwards these paths to them (see allowedPublicRequest).
+const LEGACY_GONE_PREFIXES={
+  '/personal/vehicles':'/organization/vehicles','/personal/memberships':'/organization/memberships',
+  '/personal/invitations':'/organization/invitations','/personal/audit-timeline':'/organization/audit-timeline',
+  '/personal/notifications':'/organization/notifications','/personal/catalog':'/organization/catalog',
+  '/personal/buyer-context':'/organization/buyer-context','/personal/buyer-permissions':'/organization/buyer-permissions',
+  '/personal/order-groups':'/organization/order-groups','/personal/return-requests':'/organization/return-requests',
+  '/personal/stores':'/organization/stores','/personal/store-applications':'/organization/store-applications',
+  '/personal/store-buyer-blocks':'/organization/store-buyer-blocks',
+  '/personal/store-draft-permissions':'/organization/store-draft-permissions',
+  '/personal/store-follows':'/organization/store-follows',
+  '/personal/store-member-connections':'/organization/store-member-connections',
+  '/personal/store-owner-closing':'/organization/store-owner-closing',
+  '/personal/store-owner-pause':'/organization/store-owner-pause',
+  '/personal/store-platform-closing':'/organization/store-platform-closing',
+  '/personal/store-platform-closing-email-visit':'/organization/store-platform-closing-email-visit',
+  '/personal/store-platform-closing-final-review':'/organization/store-platform-closing-final-review',
+  '/personal/store-price-groups':'/organization/store-price-groups',
+  '/personal/store-product-permissions':'/organization/store-product-permissions',
+  '/personal/store-rename-requests':'/organization/store-rename-requests','/personal/platform':'/platform',
+}
+export function legacyGoneRequest(method,path){
+  // Exact collection paths only (the API stub roots). Subpaths and
+  // trailing-slash variants keep the standard ingress denial.
+  if(!['GET','POST','PUT','PATCH','DELETE'].includes(method))return null
+  return LEGACY_GONE_PREFIXES[path]??null
+}
 export function allowedPublicRequest(method,path){
+  // Legacy moved routes relay to their API stubs, which answer 410 Gone;
+  // the relay contract (route exports == relayed paths) stays intact.
+  if(legacyGoneRequest(method,path))return true
   const personal={
     '/personal':['GET'], '/personal/session':['GET','POST','DELETE'],
     '/personal/lock':['GET','POST','PUT','DELETE'],

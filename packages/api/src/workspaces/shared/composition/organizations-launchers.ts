@@ -2,82 +2,98 @@
 export const htmlPersonalOrgDrafts: string = `  <section id="organization-draft-panel" class="da-card">
     <div class="da-card-header">
       <svg class="da-card-header-icon" aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 12h6M9 15h4"/></svg>
-      <h2 id="organization-draft-title" tabindex="-1" class="da-card-header-title">Yeni Şirket Oluştur — özel başvuru taslağı</h2>
+      <h2 id="organization-draft-title" tabindex="-1" class="da-card-header-title"><span data-i18n="orgFormTitle">Yeni Şirket Oluştur — özel başvuru taslağı</span></h2>
     </div>
     <ol class="da-steps" aria-label="Başvuru adımları">
-      <li id="org-step-1" aria-current="step">Taslak</li>
-      <li id="org-step-2">Belge</li>
-      <li id="org-step-3">Gönder</li>
+      <li id="org-step-1" aria-current="step"><span data-i18n="orgStep1">Başvuru bilgileri</span></li>
+      <li id="org-step-2"><span data-i18n="orgStep2">Belge yükle ve kontrol et</span></li>
+      <li id="org-step-3"><span data-i18n="orgStep3">Son kontrol ve gönderim</span></li>
     </ol>
-    <p class="da-muted-note">Gerçek kişi ticari işletmesi ve tüzel şirket aynı başvuru yolunu kullanır. Bu aşama yalnız taslaktır: vergi levhası henüz yüklenmez, başvuru gönderilmez ve işletme/Owner/alışveriş yetkisi oluşmaz.</p>
+    <p class="da-muted-note" data-i18n="orgIntro">Gerçek kişi ticari işletmesi ve tüzel şirket aynı başvuru yolunu kullanır. Bu aşama yalnız taslaktır: vergi levhası henüz yüklenmez, başvuru gönderilmez ve işletme/Owner/alışveriş yetkisi oluşmaz.</p>
     <form id="organization-draft-form" class="da-form">
-      <label class="da-label">İşletme türü
+    <div id="organization-step-panel-1">
+      <label class="da-label"><span data-i18n="orgKind">İşletme türü</span>
         <select name="business_kind" required class="da-input">
-          <option value="individual_business">Gerçek kişi ticari işletmesi</option>
-          <option value="legal_company">Tüzel şirket</option>
+          <option value="individual_business" data-i18n="orgKindIndividual">Gerçek kişi ticari işletmesi</option>
+          <option value="legal_company" data-i18n="orgKindLegal">Tüzel şirket</option>
         </select>
       </label>
       <p id="organization-kind-hint" class="da-hint">Gerçek kişi ticari işletmesi: 10 haneli VKN veya 11 haneli TCKN kullanabilirsiniz.</p>
       <fieldset class="da-fieldset">
-        <legend class="da-fieldset-legend">Faaliyet alanları (bir veya birkaçını seçin)</legend>
+        <legend class="da-fieldset-legend"><span data-i18n="orgActivities">Faaliyet alanları (bir veya birkaçını seçin)</span></legend>
         <div class="da-checkbox-grid">
-          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="service_repair"> Servis ve Onarım</label>
-          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="retail_store"> Perakende Mağazası</label>
-          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="wholesale_distribution"> Toptancı / Distribütör</label>
-          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="manufacturing"> Üretici</label>
-          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="fleet_operations"> Filo / Kurumsal Araç İşletmecisi</label>
-          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="insurance_claims"> Sigorta / Hasar Yönetimi</label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="service_repair"> <span data-i18n="orgActService">Servis ve Onarım</span></label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="retail_store"> <span data-i18n="orgActRetail">Perakende Mağazası</span></label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="wholesale_distribution"> <span data-i18n="orgActWholesale">Toptancı / Distribütör</span></label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="manufacturing"> <span data-i18n="orgActManufacturing">Üretici</span></label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="fleet_operations"> <span data-i18n="orgActFleet">Filo / Kurumsal Araç İşletmecisi</span></label>
+          <label class="da-checkbox-label"><input type="checkbox" name="declared_activities" value="insurance_claims"> <span data-i18n="orgActInsurance">Sigorta / Hasar Yönetimi</span></label>
         </div>
       </fieldset>
-      <label class="da-label">Ana faaliyet (işaretlediğiniz faaliyetlerden biri)
+      <label class="da-label"><span data-i18n="orgPrimary">Ana faaliyet (işaretlediğiniz faaliyetlerden biri)</span>
         <select name="primary_activity" required class="da-input">
-          <option value="">Ana faaliyeti seçin</option>
-          <option value="service_repair">Servis ve Onarım</option>
-          <option value="retail_store">Perakende Mağazası</option>
-          <option value="wholesale_distribution">Toptancı / Distribütör</option>
-          <option value="manufacturing">Üretici</option>
-          <option value="fleet_operations">Filo / Kurumsal Araç İşletmecisi</option>
-          <option value="insurance_claims">Sigorta / Hasar Yönetimi</option>
+          <option value="" data-i18n="orgPrimaryChoose">Ana faaliyeti seçin</option>
+          <option value="service_repair" data-i18n="orgActService">Servis ve Onarım</option>
+          <option value="retail_store" data-i18n="orgActRetail">Perakende Mağazası</option>
+          <option value="wholesale_distribution" data-i18n="orgActWholesale">Toptancı / Distribütör</option>
+          <option value="manufacturing" data-i18n="orgActManufacturing">Üretici</option>
+          <option value="fleet_operations" data-i18n="orgActFleet">Filo / Kurumsal Araç İşletmecisi</option>
+          <option value="insurance_claims" data-i18n="orgActInsurance">Sigorta / Hasar Yönetimi</option>
         </select>
       </label>
-      <p class="da-hint">Faaliyet seçimleri beyan niteliğindedir; doğrulanmadan indirim veya ticari yetki vermez.</p>
-      <label class="da-label">Resmî ticari unvan (taslak)<input class="da-input" name="legal_name" minlength="2" maxlength="200" required></label>
-      <label class="da-label">Kısa [adres] adı (isteğe bağlı)<input class="da-input" name="requested_slug" minlength="3" maxlength="60" autocomplete="off" placeholder="örn. atlas-lojistik"></label>
+      <p class="da-hint" data-i18n="orgActHint">Faaliyet seçimleri beyan niteliğindedir; doğrulanmadan indirim veya ticari yetki vermez.</p>
+      <label class="da-label"><span data-i18n="orgLegalName">Resmî ticari unvan (taslak)</span><input class="da-input" name="legal_name" minlength="2" maxlength="200" required></label>
+      <label class="da-label"><span data-i18n="orgSlug">Kısa [adres] adı (isteğe bağlı)</span><input class="da-input" name="requested_slug" minlength="3" maxlength="60" autocomplete="off" placeholder="örn. atlas-lojistik"></label>
       <p id="organization-slug-status" role="status" aria-live="polite" class="da-status-text"></p>
-      <p class="da-hint">Çalışma alanı adresiniz dogruadres.net/organization/… biçiminde olur. Boş bırakırsanız resmî unvandan otomatik üretilir; onay anında doluysa sonuna numara eklenebilir.</p>
-      <label class="da-label">İşletmenin sabit hattı (zorunlu; doğrulanmış değildir)<input class="da-input" name="landline_phone" type="tel" autocomplete="off" minlength="7" maxlength="40" required></label>
-      <label class="da-label"><span id="organization-tax-label">Vergi Kimlik Numarası (10 hane VKN veya 11 hane TCKN)</span><input class="da-input" name="tax_identifier" pattern="[0-9]{10,11}" maxlength="11" minlength="10" autocomplete="off" aria-describedby="organization-tax-hint" placeholder="10 haneli VKN veya 11 haneli TCKN (başvuru gönderimi için zorunlu)"></label>
+      <p class="da-hint" data-i18n="orgSlugHint">Çalışma alanı adresiniz dogruadres.net/organization/… biçiminde olur. Boş bırakırsanız resmî unvandan otomatik üretilir; onay anında doluysa sonuna numara eklenebilir.</p>
+      <label class="da-label"><span data-i18n="orgPhone">İşletmenin sabit hattı (zorunlu; doğrulanmış değildir)</span><input class="da-input" name="landline_phone" type="tel" autocomplete="off" minlength="7" maxlength="40" required></label>
+      <label class="da-label"><span id="organization-tax-label" data-i18n="orgTaxIndiv">Vergi Kimlik Numarası (10 hane VKN veya 11 hane TCKN)</span><input class="da-input" name="tax_identifier" pattern="[0-9]{10,11}" maxlength="11" minlength="10" autocomplete="off" aria-describedby="organization-tax-hint" placeholder="10 haneli VKN veya 11 haneli TCKN (başvuru gönderimi için zorunlu)"></label>
       <p id="organization-tax-hint" class="da-hint">Yalnızca rakam girin: 10 haneli VKN veya 11 haneli TCKN.</p>
-      <button type="submit" class="da-btn da-btn-primary">Taslağı kaydet</button>
+      <button type="submit" class="da-btn da-btn-primary"><span data-i18n="orgSaveDraft">Taslağı kaydet</span></button>
+      <button type="button" id="organization-step-to-document" class="da-btn"><span data-i18n="orgNextDocument">Devam et: Belge yükle ve kontrol et</span></button>
+    </div>
     </form>
     <div id="organization-document-section" hidden>
       <div class="da-card da-card-inset" style="margin-top:1rem">
         <div class="da-card-header">
           <svg class="da-card-header-icon" aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-          <h3 class="da-card-header-title">Vergi levhası (başvuru belgesi)</h3>
+          <h3 class="da-card-header-title"><span data-i18n="orgDocTitle">Vergi levhası (başvuru belgesi)</span></h3>
         </div>
-        <p class="da-muted-note">PDF, JPEG veya PNG biçiminde, en fazla 10 MiB. İlk yüklemede virüs taraması ve güvenli önizleme hazırlanır; kontrol başarısızsa belge kabul edilmez. Dosya özel alanda saklanır; başvuru gönderilmeden işletme yetkisi verilmez.</p>
+        <p class="da-muted-note" data-i18n="orgDocNote">PDF, JPEG veya PNG biçiminde, en fazla 10 MiB. İlk yüklemede virüs taraması ve güvenli önizleme hazırlanır; kontrol başarısızsa belge kabul edilmez. Dosya özel alanda saklanır; başvuru gönderilmeden işletme yetkisi verilmez.</p>
         <div id="organization-document-dropzone" class="da-dropzone" role="group" aria-label="Vergi levhası dosyası bırakma alanı">
           <svg aria-hidden="true" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-          <p>PDF, JPEG veya PNG dosyasını buraya sürükleyip bırakın ya da dosya seçicisini kullanın.</p>
-          <label class="da-btn da-btn-sm">Belge dosyası seçin
+          <p data-i18n="orgDropzone">PDF, JPEG veya PNG dosyasını buraya sürükleyip bırakın ya da dosya seçicisini kullanın.</p>
+          <label class="da-btn da-btn-sm"><span data-i18n="orgChooseFile">Belge dosyası seçin</span>
             <input type="file" id="organization-document-file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" style="position:absolute;width:1px;height:1px;opacity:0">
           </label>
-          <button type="button" id="organization-document-upload" class="da-btn da-btn-primary da-btn-sm">Belgeyi yükle</button>
+          <button type="button" id="organization-document-upload" class="da-btn da-btn-primary da-btn-sm"><span data-i18n="orgUpload">Belgeyi yükle</span></button>
         </div>
         <p id="organization-document-status" role="status" aria-live="polite" class="da-status-text"></p>
         <div id="organization-document-info" class="da-info-box" hidden></div>
+        <div class="da-action-row" style="margin-top:1rem;flex-wrap:wrap">
+          <button type="button" id="organization-step-back-info" class="da-btn"><span data-i18n="orgBack">Geri</span></button>
+          <button type="button" id="organization-step-to-review" class="da-btn"><span data-i18n="orgNextReview">Devam et: Son kontrol ve gönderim</span></button>
+        </div>
+      </div>
+    </div>
+    <div id="organization-step-panel-3" hidden>
+      <div class="da-card da-card-inset" style="margin-top:1rem">
+        <h3 class="da-card-header-title"><span data-i18n="orgReviewTitle">Son kontrol</span></h3>
+        <p id="organization-review-summary" class="da-muted-note"></p>
+        <div class="da-action-row" style="margin-top:1rem;flex-wrap:wrap">
+          <button type="button" id="organization-step-back-document" class="da-btn"><span data-i18n="orgBack">Geri</span></button>
+          <button type="button" id="organization-application-submit" class="da-btn da-btn-primary" hidden><span data-i18n="orgSubmitApp">Başvuruyu platform incelemesine gönder</span></button>
+        </div>
       </div>
     </div>
     <p id="organization-draft-status" role="status" aria-live="polite" class="da-status-text"></p>
     <div class="da-action-row" style="margin-top:1rem;flex-wrap:wrap">
-      <button type="button" id="organization-application-submit" class="da-btn da-btn-primary" hidden>Başvuruyu platform incelemesine gönder</button>
-      <button type="button" id="organization-draft-withdraw" class="da-btn da-btn-danger" hidden>Seçili taslağı geri çek</button>
-      <button type="button" id="organization-draft-new" class="da-btn">Yeni taslak</button>
-      <button type="button" id="organization-draft-refresh" class="da-btn">Taslaklarımı yenile</button>
+      <button type="button" id="organization-draft-withdraw" class="da-btn da-btn-danger" hidden><span data-i18n="orgWithdraw">Seçili taslağı geri çek</span></button>
+      <button type="button" id="organization-draft-new" class="da-btn"><span data-i18n="orgNewDraft">Yeni taslak</span></button>
+      <button type="button" id="organization-draft-refresh" class="da-btn"><span data-i18n="orgRefresh">Taslaklarımı yenile</span></button>
     </div>
     <div id="organization-draft-list" class="da-list-container" style="margin-top:1rem"></div>
-    <button id="organization-draft-more" type="button" class="da-btn da-btn-sm" hidden>Daha eski taslakları göster</button>
+    <button id="organization-draft-more" type="button" class="da-btn da-btn-sm" hidden><span data-i18n="orgMore">Daha eski taslakları göster</span></button>
   </section>
 `;
 

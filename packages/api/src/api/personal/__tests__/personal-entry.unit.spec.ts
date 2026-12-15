@@ -62,6 +62,23 @@ describe("B20 personal workspace first-entry navigation", () => {
     expect(html).toContain('<details id="register-details" hidden')
     expect(html).toContain('id="da-session-loading"')
     expect(html.indexOf('id="da-session-loading"')).toBeLessThan(html.indexOf('<form id="login"'))
+    // Real three-step wizard: exactly one step panel visible per step;
+    // step 3 carries the review summary and the submit action.
+    expect(html).toContain('id="organization-step-panel-1"')
+    expect(html).toContain('id="organization-step-to-document"')
+    expect(html).toContain('id="organization-step-to-review"')
+    expect(html).toContain('id="organization-step-panel-3" hidden')
+    expect(html).toContain('id="organization-review-summary"')
+    expect(html.indexOf('id="organization-step-panel-3"')).toBeLessThan(html.indexOf('id="organization-application-submit"'))
+    expect(html).toContain("panel1.hidden=n!==1")
+    expect(html).toContain("panel3.hidden=n!==3")
+    // Form localization: static texts carry data-i18n keys and the script
+    // ships EN/AR dictionaries including dynamic tax messages.
+    expect(html).toContain('data-i18n="orgTaxIndiv"')
+    expect(html).toContain('data-i18n="orgStep2"')
+    expect(html).toContain("orgTaxInvalidLegal:'Enter a 10-digit VKN for a legal company.'")
+    expect(html).toContain('orgTaxInvalidIndiv:')
+    expect(html).toContain("panel.dir=orgLang==='ar'?'rtl':'ltr'")
   })
 
   it("does not render personal navigation when the existing workspace feature is disabled",async()=>{

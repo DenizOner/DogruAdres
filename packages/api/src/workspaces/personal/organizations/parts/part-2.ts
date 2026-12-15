@@ -63,8 +63,8 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
     const taxKind=form.elements.business_kind.value;
     if(taxValue&&!(taxKind==='legal_company'?/^[0-9]{10}$/.test(taxValue):/^[0-9]{10,11}$/.test(taxValue))){
       el('organization-draft-status').textContent=taxKind==='legal_company'?
-        'Tüzel şirket için 10 haneli VKN girin.':
-        '10 haneli VKN veya 11 haneli TCKN girin.';
+        (typeof orgT==='function'?orgT('orgTaxInvalidLegal'):'Tüzel şirket için 10 haneli VKN girin.'):
+        (typeof orgT==='function'?orgT('orgTaxInvalidIndiv'):'10 haneli VKN veya 11 haneli TCKN girin.');
       form.elements.tax_identifier.focus();
       return;
     }
