@@ -805,8 +805,8 @@ async function main() {
           ownerAdapter, hr.context)
         assert.equal(doc.current_version_number, 1)
         const docRow = (await tx.unsafe("select valid_from::date as vf, valid_to::date as vt from da_hr_document where id=$1", [doc.id]))[0]
-        assert.equal(String(docRow.vf), "2026-01-01")
-        assert.equal(String(docRow.vt), "2027-01-01")
+        assert.equal(new Date(docRow.vf).toISOString().slice(0, 10), "2026-01-01")
+        assert.equal(new Date(docRow.vt).toISOString().slice(0, 10), "2027-01-01")
         const v1 = (await tx.unsafe(
           "select storage_key, scanned_clamav_identity, compression, stored_byte_length, sha256 from da_hr_document_version where document_id=$1 and version_number=1", [doc.id]))[0]
         assert.equal(v1.storage_key, prepared.storage_key)
