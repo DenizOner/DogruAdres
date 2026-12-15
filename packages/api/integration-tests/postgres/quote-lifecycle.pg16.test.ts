@@ -721,9 +721,15 @@ async function run() {
   const [legG] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_g_${legSuffix}`])
   assert.equal(legG.target_contact_id, null, "vehicle-only never-sent quote has no contact target")
   assert.equal(legG.target_legacy_unknown, false, "vehicle-only quote must not be flagged unknown")
-  const [legH] = await db.unsafe(`SELECT target_contact_id, target_name, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_h_${legSuffix}`])
+  // H: name-only legacy target. Migration12120000 rule (1) only copies
+  // target_name when recipient_contact_id IS NOT NULL, so a contactless
+  // free-text name stays in recipient_name (never promoted) and the row
+  // keeps unknown=false with a NULL target pair — the repair must not
+  // resurrect it either.
+  const [legH] = await db.unsafe(`SELECT target_contact_id, target_name, recipient_name, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_h_${legSuffix}`])
   assert.equal(legH.target_contact_id, null, "name-only legacy target has no contact id")
-  assert.equal(legH.target_name, "Serbest Metin")
+  assert.equal(legH.target_name, null, "12120000 never copies a contactless name into target_name")
+  assert.equal(legH.recipient_name, "Serbest Metin", "legacy free-text recipient preserved losslessly")
   assert.equal(legH.target_legacy_unknown, false)
   const [legI] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_i_${legSuffix}`])
   assert.equal(legI.target_contact_id, "dact_leg_i1", "vehicle+contact never-sent target is proven")

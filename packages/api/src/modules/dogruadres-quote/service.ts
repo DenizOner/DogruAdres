@@ -504,6 +504,13 @@ export default class QuoteModuleService extends QuoteBaseService {
       if (injected) return { execute: injected }
       const tm = (sharedContext as any)?.transactionManager as PgExecutor | undefined
       if (tm) return { execute: (sql, params) => tm.execute(sql, params) }
+      // Runtime fallback: the generated repository manager. Both history
+      // queries filter deleted_at IS NULL explicitly, so raw SQL here is
+      // safe (unlike unfiltered generated-list reads).
+      const repoConn = (this as any).baseRepository_?.getConnection?.() as any
+      if (repoConn && typeof repoConn.execute === "function") {
+        return { execute: (sql, params) => repoConn.execute(sql, params) }
+      }
       return {
         execute: async () => {
           throw new Error("QUOTE_HISTORY_PG_UNAVAILABLE")
