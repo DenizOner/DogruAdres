@@ -104,7 +104,7 @@ describe("/organization/contacts routes", () => {
     await GET(
       {
         query: { organization_id: "daorg_1" },
-        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listLiveContacts } : null) },
+        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listContactsPage: async () => ({ contacts: await listLiveContacts(), has_more: false, next_cursor: null, limit: 50 }) } : null) },
       } as any,
       res
     )
@@ -152,7 +152,7 @@ describe("/organization/contacts routes", () => {
     await GET(
       {
         query: { organization_id: "daorg_1" },
-        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listLiveContacts } : null) },
+        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listContactsPage: async () => ({ contacts: await listLiveContacts(), has_more: false, next_cursor: null, limit: 50 }) } : null) },
       } as any,
       res
     )
@@ -200,7 +200,7 @@ describe("/organization/contacts routes", () => {
     await GET(
       {
         query: { organization_id: "daorg_1" },
-        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listLiveContacts } : null) },
+        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listContactsPage: async () => ({ contacts: await listLiveContacts(), has_more: false, next_cursor: null, limit: 50 }) } : null) },
       } as any,
       res
     )
