@@ -1,12 +1,16 @@
 import { z } from "zod"
 
-/** REH-K10 (Slice 5, #775): safe CSV import parsing and validation.
- * No new dependencies: a bounded, dependency-free CSV reader.
+/** REH-K10 (Slice 5, #775) + REH-050 (#770): safe CSV/XLSX import parsing.
+ * No new dependencies: a bounded, dependency-free CSV reader plus the
+ * zero-dependency XLSX reader in import-xlsx.ts.
  * Security rules:
  * - Hard byte/row limits before parsing (resource exhaustion).
- * - Formula-leading cells (=, +, -, @) are rejected as unsafe text.
- * - Only plain text CSV is accepted; binary/xlsx payloads are rejected
- *   upstream (415) so zip-bomb/macro surfaces never reach this parser.
+ * - Formula-leading cells (=, +, -, @) are rejected as unsafe text
+ *   (a leading '+' followed by digits is a phone number, not a formula).
+ * - CSV parsing is quote-aware for comma AND semicolon delimiters:
+ *   delimiters/newlines inside quoted fields are data, never separators.
+ * - XLSX payloads never reach this parser; import-xlsx.ts enforces zip
+ *   entry/uncompressed-size caps and rejects macros/external links/formulas.
  * Import never overwrites existing records, never auto-links Persons and
  * never creates Organization/Membership/permissions.
  */
@@ -28,6 +32,7 @@ const importRowSchema = z
     contact_type: z.enum(["customer", "supplier", "employee", "other"]).optional(),
     business_email: z.string().trim().max(254).optional(),
     business_phone: z.string().trim().max(40).optional(),
+    company_alias: z.string().trim().max(80).optional(),
     tax_office: z.string().trim().max(120).optional(),
     tax_number: z.string().trim().max(32).optional(),
     notes: z.string().trim().max(1000).optional(),
@@ -42,6 +47,7 @@ export type ImportColumnMap = {
   contact_type?: string
   business_email?: string
   business_phone?: string
+  company_alias?: string
   tax_office?: string
   tax_number?: string
   notes?: string
@@ -64,16 +70,22 @@ function isUnsafeCell(value: string): boolean {
   return UNSAFE_PREFIXES.some((p) => trimmed.startsWith(p))
 }
 
-/** Minimal RFC4180-ish CSV parser: quoted fields, escaped quotes, CRLF/LF. */
-export function parseCsvText(text: string): string[][] {
+/** RFC4180-style CSV parser for comma or semicolon delimiters.
+ * A quote only opens a quoted section at the very start of a field;
+ * doubled quotes inside quoted sections are escaped quotes. Delimiters
+ * and newlines inside quoted fields are data, never separators, so e.g.
+ * `"Yedek parça; bakım"` stays one field under a semicolon delimiter. */
+export function parseCsvText(text: string, delimiter: "," | ";" = ","): string[][] {
   const rows: string[][] = []
   let row: string[] = []
   let field = ""
   let inQuotes = false
+  let fieldStarted = false
   let i = 0
   const pushField = () => {
     row.push(field)
     field = ""
+    fieldStarted = false
   }
   const pushRow = () => {
     pushField()
@@ -97,12 +109,13 @@ export function parseCsvText(text: string): string[][] {
       i++
       continue
     }
-    if (ch === '"') {
+    if (ch === '"' && !fieldStarted) {
       inQuotes = true
+      fieldStarted = true
       i++
       continue
     }
-    if (ch === ",") {
+    if (ch === delimiter) {
       pushField()
       i++
       continue
@@ -119,23 +132,38 @@ export function parseCsvText(text: string): string[][] {
       continue
     }
     field += ch
+    fieldStarted = true
     i++
   }
-  if (field.length > 0 || row.length > 0) pushRow()
+  if (inQuotes) throw new Error("IMPORT_CSV_UNTERMINATED_QUOTE")
+  if (field.length > 0 || row.length > 0 || fieldStarted) pushRow()
   return rows.filter((r) => r.some((c) => c.trim().length > 0))
 }
 
 export function detectDelimiter(sample: string): "," | ";" {
+  // Count only unquoted delimiters on the first logical line so quoted
+  // semicolons/commas cannot flip the detected delimiter.
   const firstLine = sample.split(/\r\n|\n|\r/, 1)[0] ?? ""
-  const commas = (firstLine.match(/,/g) ?? []).length
-  const semicolons = (firstLine.match(/;/g) ?? []).length
+  let commas = 0
+  let semicolons = 0
+  let inQuotes = false
+  for (let i = 0; i < firstLine.length; i++) {
+    const ch = firstLine[i]
+    if (ch === '"') {
+      if (inQuotes && firstLine[i + 1] === '"') i++
+      else inQuotes = !inQuotes
+      continue
+    }
+    if (inQuotes) continue
+    if (ch === ",") commas++
+    else if (ch === ";") semicolons++
+  }
   return semicolons > commas ? ";" : ","
 }
 
 export function parseCsvWithDelimiter(text: string): { rows: string[][]; delimiter: "," | ";" } {
   const delimiter = detectDelimiter(text)
-  if (delimiter === ",") return { rows: parseCsvText(text), delimiter }
-  return { rows: parseCsvText(text.replace(/;/g, ",")), delimiter }
+  return { rows: parseCsvText(text, delimiter), delimiter }
 }
 
 export function validateImportRows(
