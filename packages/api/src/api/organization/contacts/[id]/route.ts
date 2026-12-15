@@ -298,6 +298,10 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     if (error?.message === "REHBER_ACCESS_DENIED") {
       return res.status(403).json({ message: "Access denied" })
     }
+    if (mapRehberUniqueViolation(error)) {
+      // restore_deleted live-replacement collision (person/mutation keys).
+      return res.status(409).json({ message: "Restorasyon çakışması: aynı kişiye/işleme bağlı canlı kart var" })
+    }
     throw error
   }
 }

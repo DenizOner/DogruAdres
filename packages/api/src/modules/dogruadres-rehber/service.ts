@@ -178,21 +178,19 @@ export default class RehberModuleService extends RehberBaseService {
     if (operation !== "create") {
       if (!contactId) throw new Error("REHBER_CONTACT_NOT_FOUND")
       if (operation === "restore_deleted") {
-        // F5 (#770): soft-delete reversal loads the deleted row under lock;
-        // a live card here is an explicit not-found (no existence leak).
-        await manager.execute(
-          "SELECT id FROM da_org_contact WHERE id = ? AND organization_id = ? FOR UPDATE",
+        // F5 (#770): soft-delete reversal loads the deleted row under lock.
+        // Generated list/update filter deleted_at IS NULL (soft-deletable
+        // filter), so both load and clear MUST go through raw SQL on the
+        // transaction manager in this same transaction (Denetci A1).
+        const lockedRows = (await manager.execute(
+          "SELECT * FROM da_org_contact WHERE id = ? AND organization_id = ? FOR UPDATE",
           [contactId, organizationId]
-        )
-        const deletedRows = await this.listOrgContacts(
-          { id: contactId, organization_id: organizationId },
-          { take: 2 },
-          sharedContext
-        )
-        if (deletedRows.length !== 1 || !deletedRows[0].deleted_at) {
+        )) as any[]
+        const lockedRow = Array.isArray(lockedRows) ? lockedRows[0] : ((lockedRows as any)?.rows ?? [])[0]
+        if (!lockedRow || !lockedRow.deleted_at) {
           throw new Error("REHBER_CONTACT_NOT_FOUND")
         }
-        existing = deletedRows[0]
+        existing = lockedRow
       } else {
         await manager.execute(
           "SELECT id FROM da_org_contact WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
@@ -399,11 +397,15 @@ export default class RehberModuleService extends RehberBaseService {
         sharedContext
       )
     } else if (operation === "restore_deleted") {
-      // F5 (#770): reverse a soft delete atomically with audit+outbox below.
-      contact = await this.updateOrgContacts(
-        { id: existing.id, deleted_at: null as any, status: "active", updated_by_person_id: actor.personId },
-        sharedContext
+      // F5 (#770) + A1: generated update cannot reach soft-deleted rows;
+      // clear deleted_at with raw SQL in this transaction. A live
+      // replacement card holding the same person/mutation unique keys
+      // surfaces as a PG unique violation mapped to 409 by the route.
+      await manager.execute(
+        "UPDATE da_org_contact SET deleted_at = NULL, status = 'active', updated_by_person_id = ?, updated_at = now() WHERE id = ? AND organization_id = ?",
+        [actor.personId, existing.id, organizationId]
       )
+      contact = { ...existing, deleted_at: null, status: "active", updated_by_person_id: actor.personId }
     } else {
       // Controlled delete (REH-K07, REH-046 #770): cards with live business
       // references (vehicle links, quote target/legacy/send recipients) or

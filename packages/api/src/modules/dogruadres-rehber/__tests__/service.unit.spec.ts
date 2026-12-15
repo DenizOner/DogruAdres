@@ -1060,6 +1060,24 @@ describe("RehberModuleService", () => {
     await svc.deleteContact("daorg_1", card.id, adapter as any, { transactionManager: txManager } as any)
     expect(store.find((r: any) => r.id === card.id).deleted_at).toBeTruthy()
 
+    // A1: restore_deleted loads/clears via raw SQL on the tx manager
+    // (generated list/update filter soft-deleted rows out on real PG16).
+    ;(txManager.execute as jest.Mock).mockImplementation(async (sql: string, params?: any[]) => {
+      if (sql.includes("SELECT * FROM da_org_contact")) {
+        const row = store.find((r: any) => r.id === params?.[0])
+        return row ? [{ ...row }] : []
+      }
+      if (sql.includes("UPDATE da_org_contact")) {
+        const row = store.find((r: any) => r.id === params?.[1])
+        if (row) {
+          row.deleted_at = null
+          row.status = "active"
+        }
+        return []
+      }
+      return []
+    })
+
     const restored = await svc.restoreDeletedContact(
       "daorg_1",
       card.id,
