@@ -276,6 +276,18 @@ async function main() {
       assert.equal(denied, null)
     })
 
+    await check("demoted target lists only own removals for the review path (FND-07 A2)", async () => {
+      // tokenC belongs to MEM_C's person, demoted to member by lazy
+      // execution above: the list must return ONLY rows targeting them.
+      const mine = await inTx(async (ops, ctx) => ops.personalListOwnerRemovals(tokenC, ORG, ctx))
+      assert.ok(Array.isArray(mine) && mine.length >= 1, "demoted target must see own executed row")
+      assert.ok(mine.every((r: any) => r.target_person_id === (mine[0] as any).target_person_id))
+      assert.ok(mine.some((r: any) => r.state === "executed"))
+      // A non-target member must not see the target's rows.
+      const other = await inTx(async (ops, ctx) => ops.personalListOwnerRemovals(tokenB, ORG, ctx))
+      assert.ok(other === null || (Array.isArray(other) && other.every((r: any) => r.target_person_id !== (mine[0] as any).target_person_id)))
+    })
+
     process.stdout.write(`PASS DR-01 owner-removal PG16 acceptance executed ${count} checks\n`)
   } finally {
     await db.close()
