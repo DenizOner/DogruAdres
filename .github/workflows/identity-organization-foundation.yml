@@ -289,10 +289,12 @@ jobs:
           zpath, out = sys.argv[1], sys.argv[2]
           try:
               z = zipfile.ZipFile(zpath)
+              names = [n for n in z.namelist() if n.endswith(".json")][:5]
               with open(out, "a", encoding="utf-8") as fh:
-                  for n in z.namelist():
-                      if n.endswith(".json"):
-                          fh.write(json.dumps(json.loads(z.read(n))) + "\n")
+                  for n in names:
+                      if z.getinfo(n).file_size > 1048576:
+                          continue
+                      fh.write(json.dumps(json.loads(z.read(n))) + "\n")
           except Exception:
               pass
           PYEOF
