@@ -87,6 +87,18 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   // Single gate for every in-page credential-form paint after a denial:
   // a locked session goes to the canonical lock screen first; only an
   // anonymous/expired visitor ever sees the login form.
+  // Auth-establishing POSTs must survive a concurrent view revalidation:
+  // api() fences responses by viewEpoch, and a focus/visibility-triggered
+  // load() during the request would otherwise discard a successful
+  // enrollment/challenge response ('Görünüm yenilendi'). Re-issue once on
+  // exactly that fence; all other errors propagate unchanged.
+  async function apiAuthRetry(path,options){
+    try{return await api(path,options)}
+    catch(e){
+      if(e&&e.message==='Görünüm yenilendi')return await api(path,options);
+      throw e;
+    }
+  }
   async function showLoginAfterLockCheck(){
     const epoch=viewEpoch;let locked=false;
     try{
@@ -304,7 +316,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       const values=Object.fromEntries(new FormData(e.target));
       const action=values.setup_action;
       delete values.setup_action;
-      const data=await api('mfa/enroll',{method:'POST',body:JSON.stringify({action,...values})});
+      const data=await apiAuthRetry('mfa/enroll',{method:'POST',body:JSON.stringify({action,...values})});
       e.target.reset();
       if(data.reset){
         el('mfa-enroll-secret').textContent='';el('mfa-seed').value='';el('mfa-seed-region').hidden=true;
@@ -336,7 +348,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   el('mfa-enroll-verify').onsubmit=async e=>{
     e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;
     try{
-      const data=await api('mfa/enroll',{method:'POST',body:JSON.stringify({
+      const data=await apiAuthRetry('mfa/enroll',{method:'POST',body:JSON.stringify({
         action:'verify',...Object.fromEntries(new FormData(e.target)),
       })});
       csrf=data.csrf_token;
@@ -382,7 +394,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   el('login').onsubmit=async e=>{
     e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;
     try{
-      const data=await api('session',{method:'POST',
+      const data=await apiAuthRetry('session',{method:'POST',
         body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});
       csrf=data.csrf_token;e.target.reset();
       if(data.challenge_required){
@@ -407,7 +419,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     field.pattern=recovery?'[A-Za-z0-9-]{8,128}':'[0-9]{6}';
     field.autocomplete=recovery?'off':'one-time-code';
   };
-  el('challenge').onsubmit=async e=>{e.preventDefault();try{const data=await api('challenge',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});csrf=data.csrf_token;e.target.reset();el('challenge').hidden=true;mfaFlowActive=false;await load()}catch(e){status(e.message)}};
+  el('challenge').onsubmit=async e=>{e.preventDefault();try{const data=await apiAuthRetry('challenge',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});csrf=data.csrf_token;e.target.reset();el('challenge').hidden=true;mfaFlowActive=false;await load()}catch(e){status(e.message)}};
   if(el('link-account'))el('link-account').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const values=Object.fromEntries(new FormData(e.target));const result=await api('links',{method:'POST',body:JSON.stringify({action:'begin',...values})});linkIntent=result.intent;e.target.reset();el('link-confirm').reset();el('link-confirm').querySelector('button').disabled=false;el('link-confirm').hidden=false;el('link-confirm').elements.code.required=result.challenge_required;status(result.challenge_required?'İkincil hesap için MFA gerekli':'İkincil sahiplik doğrulandı; bağlantıyı tamamlayın')}catch(err){status(err.message)}finally{b.disabled=false}};
   if(el('link-confirm'))el('link-confirm').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const code=new FormData(e.target).get('code');await api('links',{method:'POST',body:JSON.stringify({action:'complete',intent:linkIntent,...(code?{code}:{})})});linkIntent='';e.target.reset();e.target.hidden=true;await links();status('Hesap bağlantısı tamamlandı')}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
   if(el('provision'))el('provision').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button'),v=new FormData(e.target);b.disabled=true;try{const result=await api('/platform',{method:'POST',body:JSON.stringify({name:v.get('name'),initial_owners:[{actor_type:v.get('type1'),actor_id:v.get('owner1')},{actor_type:v.get('type2'),actor_id:v.get('owner2')}]})});el('provision-result').textContent=JSON.stringify(result,null,2);status('Kuruluş oluşturuldu');e.target.reset()}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
