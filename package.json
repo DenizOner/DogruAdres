@@ -78,6 +78,7 @@
     "@medusajs/test-utils": "2.22.3",
     "@medusajs/types": "2.22.3",
     "@medusajs/ui": "4.2.3",
+    "next>postcss": "8.5.34",
     "zod": "4.6.6"
   },
   "pnpm": {
