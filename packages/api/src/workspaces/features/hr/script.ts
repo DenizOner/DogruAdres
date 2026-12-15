@@ -77,9 +77,18 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
   async function loadHrContacts(org){
     if(!org||hrContactsFor===org)return;
     hrContactsFor=org;
+    hrContactsCache=[];
     try{
-      const data=await hrApi('/organization/contacts?organization_id='+encodeURIComponent(org)+'&status=active');
-      hrContactsCache=Array.isArray(data&&data.contacts)?data.contacts:[];
+      let cursor=null;
+      for(let page=0;page<5;page++){
+        let path='/organization/contacts?organization_id='+encodeURIComponent(org)+'&status=active&limit=100';
+        if(cursor)path+='&cursor='+encodeURIComponent(cursor);
+        const data=await hrApi(path);
+        const rows=Array.isArray(data&&data.contacts)?data.contacts:[];
+        for(const c of rows)if(c&&c.id)hrContactsCache.push(c);
+        cursor=data&&data.page&&data.page.next_cursor?data.page.next_cursor:null;
+        if(!cursor||!rows.length)break;
+      }
     }catch(err){ hrContactsCache=[]; }
     hrRenderContactOptions();
   }
