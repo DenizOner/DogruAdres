@@ -231,6 +231,7 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
             // A correction must be saved or replaced before resubmission;
             // land on the editing step, a ready draft lands on review.
             el('organization-application-submit').hidden=item.status!=='draft';
+            if(item.status==='draft')buildOrganizationReview();
             setOrgStep(item.status==='draft'?3:1);
           } else {
             el('organization-document-info').hidden=false;

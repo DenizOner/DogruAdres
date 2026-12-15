@@ -111,6 +111,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
           'Yeni belge seçildi ancak henüz yüklenmedi; yüklemek için düğmeye basın.':
           'Önceki belge korundu; virüs taraması güncel imzalarla erişimde doğrulanır.';
         el('organization-application-submit').hidden=!!organizationDocumentSelection;
+        if(!organizationDocumentSelection)buildOrganizationReview();
         setOrgStep(organizationDocumentSelection?2:3);
         el('organization-draft-status').textContent=organizationDocumentSelection?
           'Taslak kaydedildi; seçilen yeni belgeyi yükleyin.':
@@ -178,6 +179,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
       el('organization-document-info').hidden=false;
       el('organization-document-info').textContent='Yüklü vergi levhası: v'+result.document.version+' ('+result.document.mime_type+', '+result.document.original_byte_length+' bayt)';
       el('organization-application-submit').hidden=false;
+      buildOrganizationReview();
       setOrgStep(3);
       organizationDocumentSelection=null;
       fileInput.value='';
