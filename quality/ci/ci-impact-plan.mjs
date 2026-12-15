@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 export const REPOSITORY = "DenizOner/DogruAdres";
 export const MAX_CHANGED_FILES = 2999;
 export const PLAN_SCHEMA = "CI-IMPACT-PLAN-v1";
+export const TOOLCHAIN_FINGERPRINT = "node24.22.1-bun1.4.2-pg16.15-ubuntu24.04";
 export const DECISIONS = ["RUN", "REUSED", "NOT_APPLICABLE", "FULL_FALLBACK"];
 
 // Required status-check contexts (ruleset). Names are contractual; the four
@@ -58,9 +59,15 @@ const nonempty = v => typeof v === "string" && v.trim().length > 0;
 // --- Document-path predicate (moved here; docs-only-classifier delegates) ---
 export function isAllowedDocumentPath(filename) {
   if (filename === "AGENTS.md" || filename === "README.md") return true;
-  if (typeof filename !== "string" || !filename.startsWith("docs/")) return false;
-  const segments = filename.slice("docs/".length).split("/");
-  return segments.length > 0 && segments.every((segment, i) =>
+  if (typeof filename !== "string") return false;
+  // Safe agent-guidance Markdown: .agents/skills/**/*.md only (explicit
+  // allowlist; scripts, symlinks, submodules and unknown paths never match).
+  const prefixes = ["docs/", ".agents/skills/"];
+  const prefix = prefixes.find(p => filename.startsWith(p));
+  if (!prefix) return false;
+  const segments = filename.slice(prefix.length).split("/");
+  const minDepth = prefix === "docs/" ? 1 : 2;
+  return segments.length >= minDepth && segments.every((segment, i) =>
     /^[A-Za-z0-9][A-Za-z0-9 _.\-]*$/.test(segment) &&
     segment !== "." && segment !== ".." &&
     (i !== segments.length - 1 || segment.endsWith(".md")));
@@ -238,14 +245,34 @@ function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
 // status/conclusion, head SHA and check-run identity. A successful parent
 // workflow with a skipped target job never verifies. Any API error, missing
 // or ambiguous job data, pagination gap or identity mismatch fails closed.
-async function verifyProofsViaApi(proofs, { token } = {}) {
-  if (!Array.isArray(proofs) || typeof token !== "string" || !token) return [];
+function makeGhGet(token) {
   const headers = { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28" };
-  async function ghGet(path) {
+  return async function ghGet(path) {
     const res = await globalThis.fetch("https://api.github.com/repos/" + REPOSITORY + path, { headers });
     if (!res?.ok) return null;
     return await res.json();
+  };
+}
+// Attempt-scoped job list with strict pagination: incomplete pages,
+// duplicate job IDs, or an over-long listing fail closed (null).
+async function fetchAttemptJobs(ghGet, runIdInt, attempt) {
+  const jobs = [], jobIds = new Set();
+  for (let page = 1; page <= 10; page++) {
+    const batch = await ghGet("/actions/runs/" + runIdInt + "/attempts/" + attempt +
+      "/jobs?per_page=100&page=" + page);
+    if (!batch || !Number.isSafeInteger(batch.total_count) || !Array.isArray(batch.jobs)) return null;
+    for (const j of batch.jobs) {
+      if (!j || !Number.isSafeInteger(j.id) || jobIds.has(j.id)) return null;
+      jobIds.add(j.id); jobs.push(j);
+    }
+    if (jobs.length >= batch.total_count) return jobs.length === batch.total_count ? jobs : null;
+    if (batch.jobs.length === 0) return null;
   }
+  return null;
+}
+async function verifyProofsViaApi(proofs, { token } = {}) {
+  if (!Array.isArray(proofs) || typeof token !== "string" || !token) return [];
+  const ghGet = makeGhGet(token);
   const verified = [];
   for (const p of proofs) {
     try {
@@ -266,23 +293,8 @@ async function verifyProofsViaApi(proofs, { token } = {}) {
           run.event !== "pull_request" || run.run_attempt !== p.attempt ||
           run.status !== "completed" || run.conclusion !== "success" ||
           run.head_sha !== p.headSha || run.repository?.full_name !== REPOSITORY) continue;
-      // Attempt-scoped job list with strict pagination: incomplete pages,
-      // duplicate job IDs, or an over-long listing fail closed.
-      const jobs = [], jobIds = new Set();
-      let complete = false;
-      for (let page = 1; page <= 10 && !complete; page++) {
-        const batch = await ghGet("/actions/runs/" + runIdInt + "/attempts/" + p.attempt +
-          "/jobs?per_page=100&page=" + page);
-        if (!batch || !Number.isSafeInteger(batch.total_count) || !Array.isArray(batch.jobs)) break;
-        for (const j of batch.jobs) {
-          if (!j || !Number.isSafeInteger(j.id) || jobIds.has(j.id)) { jobs.length = 0; break; }
-          jobIds.add(j.id); jobs.push(j);
-        }
-        if (jobs.length === 0 && batch.jobs.length > 0) break; // duplicate/invalid page
-        if (jobs.length >= batch.total_count) complete = jobs.length === batch.total_count;
-        else if (batch.jobs.length === 0) break;
-      }
-      if (!complete) continue;
+      const jobs = await fetchAttemptJobs(ghGet, runIdInt, p.attempt);
+      if (!jobs) continue;
       const matches = jobs.filter(j => j.name === TARGET_JOB_NAME_BY_KEY[p.job]);
       if (matches.length !== 1) continue;
       const job = matches[0];
@@ -296,6 +308,59 @@ async function verifyProofsViaApi(proofs, { token } = {}) {
     } catch { continue; }
   }
   return verified;
+}
+
+// Trusted proof producer (used by the Foundation workflow inside a target
+// job after its work succeeds). Builds an UNSIGNED candidate from real API
+// run/job identity plus the exact planner fingerprints for this PR context.
+// The candidate is not proof: the consumer-side verifyProofsViaApi is the
+// only authority and revalidates every field (including completed+success,
+// which cannot be observed from inside the still-running producer job)
+// against the Actions API before minting. Any mismatch returns null and the
+// workflow emits no artifact (fail closed to RUN).
+export async function buildProofCandidate({ event, jobKey, token, runId, attempt, now = Date.now() } = {}) {
+  try {
+    if (typeof token !== "string" || !token || !Object.hasOwn(TARGET_JOB_NAME_BY_KEY, jobKey)) return null;
+    const runIdInt = Number(runId), attemptInt = Number(attempt);
+    if (!Number.isSafeInteger(runIdInt) || runIdInt < 1 || String(runId) !== String(runIdInt) ||
+        !Number.isSafeInteger(attemptInt) || attemptInt < 1 || String(attempt) !== String(attemptInt)) return null;
+    const ghGet = makeGhGet(token);
+    const run = await ghGet("/actions/runs/" + runIdInt);
+    if (!run || String(run.id) !== String(runIdInt) || run.workflow_id !== FOUNDATION_WORKFLOW_ID ||
+        run.path !== FOUNDATION_WORKFLOW_PATH || run.name !== FOUNDATION_WORKFLOW_NAME ||
+        run.event !== "pull_request" || run.run_attempt !== attemptInt ||
+        !validSha(run.head_sha) || run.repository?.full_name !== REPOSITORY) return null;
+    const jobs = await fetchAttemptJobs(ghGet, runIdInt, attemptInt);
+    if (!jobs) return null;
+    const matches = jobs.filter(j => j.name === TARGET_JOB_NAME_BY_KEY[jobKey]);
+    if (matches.length !== 1) return null;
+    const job = matches[0];
+    const checkMatch = typeof job.check_run_url === "string"
+      ? job.check_run_url.match(/\/check-runs\/(\d+)$/) : null;
+    if (job.run_id !== runIdInt || job.run_attempt !== attemptInt ||
+        job.head_sha !== run.head_sha || job.workflow_name !== FOUNDATION_WORKFLOW_NAME ||
+        !checkMatch) return null;
+    // At emission the job is normally still in_progress (producer step runs
+    // inside it, gated by success()); a completed job must already be success.
+    if (!(job.status === "in_progress" ||
+        (job.status === "completed" && job.conclusion === "success"))) return null;
+    const ctx = await fetchPullRequestContext(event,
+      { eventName: "pull_request", repository: REPOSITORY, token });
+    if (!ctx.ok || ctx.headSha !== run.head_sha || !validSha(ctx.mergeTreeId)) return null;
+    const tagged = [...ctx.files, ...ctx.mainDeltaFiles].map(f => ({ ...f, tags: tagsForFile(f) }));
+    const relevant = relevantFilesForJob(jobKey, tagged);
+    const relevantBlobs = Object.fromEntries(relevant.map(f => [f.filename, f.sha]));
+    const workflowFingerprint = selfFingerprint();
+    const fingerprint = fingerprintForJob(jobKey, relevant,
+      { workflowFingerprint, toolchainFingerprint: TOOLCHAIN_FINGERPRINT });
+    return { job: jobKey, pr: ctx.pr, repository: REPOSITORY, runId: String(runIdInt),
+      attempt: attemptInt, workflowId: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH,
+      event: "pull_request", headSha: run.head_sha, mergeTreeId: ctx.mergeTreeId,
+      jobId: job.id, jobName: job.name, jobRunId: String(job.run_id), jobAttempt: job.run_attempt,
+      checkRunId: Number(checkMatch[1]), status: "completed", conclusion: "success",
+      expiresAt: new Date(now + 6 * 24 * 3600 * 1000).toISOString(),
+      relevantBlobs, fingerprint, workflowFingerprint, toolchainFingerprint: TOOLCHAIN_FINGERPRINT };
+  } catch { return null; }
 }
 
 function fullFallbackPlan(ctx, reason, extra = {}) {
@@ -486,6 +551,28 @@ function selfFingerprint() {
 }
 
 async function main() {
+  const emitArg = process.argv.find(a => a.startsWith("--emit-proof="));
+  if (emitArg) {
+    const jobKey = emitArg.slice("--emit-proof=".length);
+    const proofOutArg = process.argv.find(a => a.startsWith("--proof-out="));
+    try {
+      const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
+      const candidate = await buildProofCandidate({ event, jobKey,
+        token: process.env.GITHUB_TOKEN, runId: process.env.GITHUB_RUN_ID,
+        attempt: process.env.GITHUB_RUN_ATTEMPT });
+      if (!candidate || !proofOutArg) {
+        process.stderr.write("CI proof emission failed closed for " + jobKey + "\n");
+        process.exitCode = 1;
+        return;
+      }
+      writeFileSync(proofOutArg.slice("--proof-out=".length), JSON.stringify(candidate, null, 2) + "\n");
+      process.stdout.write("CI proof candidate emitted for " + jobKey + "\n");
+    } catch {
+      process.stderr.write("CI proof emission failed closed for " + jobKey + "\n");
+      process.exitCode = 1;
+    }
+    return;
+  }
   const outPathArg = process.argv.find(a => a.startsWith("--out="));
   let plan = null;
   try {
@@ -500,7 +587,7 @@ async function main() {
     plan = await classifyGithubPullRequest(event, {
       eventName: process.env.GITHUB_EVENT_NAME, repository: process.env.GITHUB_REPOSITORY,
       token: process.env.GITHUB_TOKEN, workflowFingerprint: selfFingerprint(),
-      toolchainFingerprint: "node24.22.1-bun1.4.2-pg16.15-ubuntu24.04", previousProofs
+      toolchainFingerprint: TOOLCHAIN_FINGERPRINT, previousProofs
     });
     if (proofsInvalid) {
       plan = fullFallbackPlan({ pr: plan.pr, headSha: plan.headSha, baseSha: plan.baseSha, mainSha: plan.mainSha, mergeTreeId: plan.mergeTreeId }, "invalid_proofs_input",
