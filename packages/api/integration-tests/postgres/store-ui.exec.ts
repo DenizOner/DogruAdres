@@ -7894,7 +7894,12 @@ export default async function({container}:any){
         // independent of the earlier Gamma Owner revocation browser focus.
         await browser.send("Page.bringToFront")
         await browser.wait("document.visibilityState==='visible'")
-        await browser.send("Page.reload",{ignoreCache:true})
+        // Manual lock keeps the session unlockable on the canonical lock
+        // screen; this scenario requires a FRESH strong login, so close
+        // any locked session via the real lock-route DELETE (logout
+        // semantics) and return to the anonymous /personal login form.
+        await browser.eval("(async()=>{await fetch('/personal/lock',{method:'DELETE',credentials:'same-origin'})})()")
+        await browser.send("Page.navigate",{url:browser.origin+"/personal"})
         // Page.reload may return before the inline submit handler is installed.
         // A native HTML submit could otherwise bypass the intended POST/CDP
         // observation (and disclose credentials in URL query parameters).
