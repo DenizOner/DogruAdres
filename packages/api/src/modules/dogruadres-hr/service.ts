@@ -980,7 +980,12 @@ export default class HrModuleService extends HrBaseService {
     const requests: any[] = await this.fetchAll_(this.listHrLeaveRequests.bind(this), { organization_id: organizationId, employee_id: employeeId }, sharedContext)
     const balances: any[] = []
     for (const t of types.filter(x => !x.deleted_at)) {
-      balances.push({ leave_type_id: t.id, leave_type_name: t.name, balance_minutes: await this.balanceMinutes_(organizationId, employeeId, t.id, sharedContext) })
+      balances.push({
+        leave_type_id: t.id, leave_type_name: t.name,
+        unit: t.unit === "hours" ? "hour" : "day",
+        minutes_per_day: t.minutes_per_day ?? null,
+        balance_minutes: await this.balanceMinutes_(organizationId, employeeId, t.id, sharedContext),
+      })
     }
     return {
       balances,

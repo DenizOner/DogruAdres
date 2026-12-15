@@ -95,7 +95,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
   let hrLookupsCache={departments:[],titles:[],leaveTypes:[]};
   let hrLookupsFor=null;
   let hrSelfTypesCache=[];
-  function hrLeaveTypeLabel(t){ return t.name+' ('+(t.unit==='hours'?'saat':'gün')+(t.unit==='hours'?'':', 1 gün='+(t.minutes_per_day||'?')+' dk')+(t.paid===false?', ücretsiz':'')+')'; }
+  function hrLeaveTypeLabel(t){ const isHours=t.unit==='hours'||t.unit==='hour'; return t.name+' ('+(isHours?'saat':'gün')+(isHours?'':', 1 gün='+(t.minutes_per_day||'?')+' dk')+(t.paid===false?', ücretsiz':'')+')'; }
   function hrFillNamedSelect(selectId,items,placeholder,activeOnly){
     const sel=el(selectId); if(!sel)return;
     const cur=sel.value; sel.replaceChildren();
@@ -241,7 +241,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
           periodSel.append(o);
         }
       }
-      if(leave)lines.push('İzin bakiyeleri: '+(leave.balances||[]).map(b=>{ const t=hrLookupsCache.leaveTypes.find(x=>x.id===b.leave_type_id); const isHours=t&&(t.unit==='hours'||t.unit==='hour'); const conv=isHours?(b.balance_minutes/60+' saat ('+b.balance_minutes+' dk)'):(((t&&t.minutes_per_day)?(b.balance_minutes/t.minutes_per_day):b.balance_minutes)+' gün ('+b.balance_minutes+' dk)'); return b.leave_type_name+': '+conv; }).join(', ')||'kayıt yok');
+      if(leave)lines.push('İzin bakiyeleri: '+(leave.balances||[]).map(b=>{ const t=hrLookupsCache.leaveTypes.find(x=>x.id===b.leave_type_id); const unit=b.unit||(t?t.unit:null); const mpd=b.minutes_per_day||(t?t.minutes_per_day:null); const isHours=unit==='hours'||unit==='hour'; const conv=isHours?(b.balance_minutes/60+' saat ('+b.balance_minutes+' dk)'):((mpd?(b.balance_minutes/mpd):b.balance_minutes)+' gün ('+b.balance_minutes+' dk)'); return b.leave_type_name+': '+conv; }).join(', ')||'kayıt yok');
       for(const line of lines){ const p=document.createElement('p');p.style.margin='.25rem 0';p.textContent=line;body.append(p); }
       if(Array.isArray(detail.documents)){
         const todayStr=new Date().toISOString().slice(0,10);
@@ -632,8 +632,9 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       const factor=isHours?60:(t&&t.minutes_per_day?t.minutes_per_day:0);
       const raw=Number(el('hr-balance-amount').value);
       const minutes=raw*factor;
-      if(!t||!Number.isFinite(minutes)||Math.round(minutes)!==minutes){ el('hr-detail-status').textContent='Miktar izin türü birimiyle tam dakika karşılığına çevrilemiyor.'; return; }
-      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'adjust_balance',organization_id:org,employee_id:hrSelectedEmployee,leave_type_id:el('hr-balance-type').value,kind:el('hr-balance-kind').value,amount_minutes:Math.round(minutes),reason:el('hr-balance-reason').value.trim()})});
+      const rounded=Math.round(minutes);
+      if(!t||!Number.isFinite(minutes)||Math.abs(minutes-rounded)>1e-9){ el('hr-detail-status').textContent='Miktar izin türü birimiyle tam dakika karşılığına çevrilemiyor.'; return; }
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'adjust_balance',organization_id:org,employee_id:hrSelectedEmployee,leave_type_id:el('hr-balance-type').value,kind:el('hr-balance-kind').value,amount_minutes:rounded,reason:el('hr-balance-reason').value.trim()})});
       el('hr-detail-status').textContent='İzin bakiyesi kaydedildi.';
       if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
     });

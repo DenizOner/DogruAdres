@@ -194,12 +194,13 @@ async function main() {
     await check("compensation overlap rejected; audit contains no amount", async () => {
       await inTx(async ({ service, context }) =>
         service.createCompensation(ORG, employeeId,
-          { kind: "gross", amount_minor: 8500000, currency: "TRY", effective_from: "2027-02-01" }, ownerAdapter, context))
+          { kind: "gross", basis: "monthly", amount_minor: 8500000, currency: "TRY", effective_from: "2027-02-01" }, ownerAdapter, context))
       // Back-dated record overlapping the open 2027-02-01 record is rejected
       // (later records supersede by closing the prior the day before instead).
       await assert.rejects(inTx(async ({ service, context }) =>
         service.createCompensation(ORG, employeeId,
-          { kind: "gross", amount_minor: 9000000, currency: "TRY", effective_from: "2027-01-01" }, ownerAdapter, context)))
+          { kind: "gross", basis: "monthly", amount_minor: 9000000, currency: "TRY", effective_from: "2027-01-01" }, ownerAdapter, context)),
+        /HR_COMPENSATION_OVERLAP/)
       const audits = await db.unsafe(
         "select changed_fields::text as f from da_hr_audit_event where organization_id=$1 and action='compensation.created'", [ORG])
       assert.equal(audits.length, 1)
@@ -208,7 +209,7 @@ async function main() {
 
     await check("leave approval is atomic (balance entry + audit + outbox); cancel reverses", async () => {
       const type: any = await inTx(async ({ service, context }) =>
-        service.createLeaveType(ORG, { name: "Yillik PG" }, ownerAdapter, context))
+        service.createLeaveType(ORG, { name: "Yillik PG", minutes_per_day: 480 }, ownerAdapter, context))
       leaveTypeId = type.id
       await inTx(async ({ service, context }) =>
         service.adjustLeaveBalance(ORG, employeeId,
@@ -254,7 +255,7 @@ async function main() {
     await check("later compensation supersedes prior open record adjacently", async () => {
       const newer: any = await inTx(async ({ service, context }) =>
         service.createCompensation(ORG, employeeId,
-          { kind: "gross", amount_minor: 9100000, currency: "TRY", effective_from: "2027-06-01" }, ownerAdapter, context))
+          { kind: "gross", basis: "monthly", amount_minor: 9100000, currency: "TRY", effective_from: "2027-06-01" }, ownerAdapter, context))
       assert.ok(newer.id)
       const rows = await db.unsafe(
         "select effective_from::date as f, effective_to::date as t from da_hr_compensation where employee_id=$1 and kind='gross' order by effective_from", [employeeId])
