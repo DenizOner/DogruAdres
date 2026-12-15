@@ -5,6 +5,8 @@ export const scriptContacts: string = `  let contactsRequest = 0;
   function clearContacts(){
     ++contactsRequest;
     editingContactId = null;
+    contactsSearch = '';
+    const searchEl=el('company-contacts-search');if(searchEl)searchEl.value='';
     el('company-contacts-panel').hidden=true;
     el('company-contacts-list').replaceChildren();
     el('company-contacts-status').textContent='';
@@ -80,7 +82,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
             const detailData=await api('/organization/contacts/'+encodeURIComponent(c.id)+'/detail?organization='+encodeURIComponent(orgId)+'&limit=1');
             const relData=await api('/organization/contacts/'+encodeURIComponent(c.id)+'?organization_id='+encodeURIComponent(orgId)+'&subresource=relationships');
             const chData=await api('/organization/contacts/'+encodeURIComponent(c.id)+'?organization_id='+encodeURIComponent(orgId)+'&subresource=channels');
-            if(seq!==contactsRequest||orgReq!==organizationRequest||currentOrg!==orgId)return;
+            if(orgReq!==organizationRequest||currentOrg!==orgId)return;
             const contact=detailData?.contact||c;
             const rels=Array.isArray(relData?.relationships)?relData.relationships:[];
             const chans=Array.isArray(chData?.channels)?chData.channels:[];
@@ -146,14 +148,27 @@ export const scriptContacts: string = `  let contactsRequest = 0;
             const relType=document.createElement('select');relType.className='da-input';relType.setAttribute('aria-label','İlişki türü');
             for(const t of ['customer','supplier','employee','representative','other']){const o=document.createElement('option');o.value=t;o.textContent=t;relType.append(o);}
             const relRole=document.createElement('input');relRole.className='da-input';relRole.placeholder='Rol (isteğe bağlı)';relRole.maxLength=120;relRole.setAttribute('aria-label','İlişki rolü');
+            const relRelated=document.createElement('select');relRelated.className='da-input';relRelated.setAttribute('aria-label','Temsil edilen kuruluş kartı');
+            const relNone=document.createElement('option');relNone.value='';relNone.textContent='Temsil edilen kart yok';relRelated.append(relNone);
+            try{
+              const listData=await api('/organization/contacts?organization_id='+encodeURIComponent(orgId)+'&limit=100');
+              if(orgReq===organizationRequest&&currentOrg===orgId){
+                for(const oc of (Array.isArray(listData?.contacts)?listData.contacts:[])){
+                  if(oc.id===c.id)continue;
+                  const o=document.createElement('option');o.value=oc.id;o.textContent=oc.display_name;relRelated.append(o);
+                }
+              }
+            }catch(err){/* related picker stays empty; non-representative adds unaffected */}
             const relAdd=document.createElement('button');relAdd.type='button';relAdd.className='da-btn da-btn-sm';relAdd.textContent='İlişki Ekle';
             relAdd.onclick=async()=>{
+              const isRep=relType.value==='representative';
+              if(isRep&&!relRelated.value){addLine('Temsilcilik ilişkisinde temsil edilen kart seçilmelidir.');return;}
               const next=rels.map(x=>({relationship_type:x.relationship_type,related_contact_id:x.related_contact_id||null,role_label:x.role_label||null,starts_at:x.starts_at||null,ends_at:x.ends_at||null,notes:x.notes||null}));
-              next.push({relationship_type:relType.value,role_label:relRole.value.trim()||null});
+              next.push({relationship_type:relType.value,related_contact_id:isRep?relRelated.value:null,role_label:relRole.value.trim()||null});
               try{await api('/organization/contacts/'+encodeURIComponent(c.id),{method:'POST',body:JSON.stringify({organization_id:orgId,subresource:'relationships',relationships:next})});await loadDetail();}
               catch(err){addLine(err?.message||'İlişki eklenemedi.');}
             };
-            relForm.append(relType,relRole,relAdd);box.append(relForm);
+            relForm.append(relType,relRole,relRelated,relAdd);box.append(relForm);
             // Channels (multi-channel model, REH-048).
             addLine('İletişim kanalları:');
             for(const ch of chans){
@@ -171,8 +186,9 @@ export const scriptContacts: string = `  let contactsRequest = 0;
             const chAdd=document.createElement('button');chAdd.type='button';chAdd.className='da-btn da-btn-sm';chAdd.textContent='Kanal Ekle';
             chAdd.onclick=async()=>{
               if(!chValue.value.trim()){addLine('Kanal değeri zorunludur.');return;}
-              const next=chans.map(x=>({channel_kind:x.channel_kind,label:x.label||null,purpose:x.purpose,value:x.value,is_default:!!x.is_default}));
-              next.push({channel_kind:chKind.value,purpose:chPurpose.value,value:chValue.value.trim(),is_default:chDefInput.checked});
+              const wantDefault=chDefInput.checked;
+              const next=chans.map(x=>({channel_kind:x.channel_kind,label:x.label||null,purpose:x.purpose,value:x.value,is_default:wantDefault&&x.channel_kind===chKind.value&&x.purpose===chPurpose.value?false:!!x.is_default}));
+              next.push({channel_kind:chKind.value,purpose:chPurpose.value,value:chValue.value.trim(),is_default:wantDefault});
               try{await api('/organization/contacts/'+encodeURIComponent(c.id),{method:'POST',body:JSON.stringify({organization_id:orgId,subresource:'channels',channels:next})});await loadDetail();}
               catch(err){addLine(err?.message||'Kanal eklenemedi.');}
             };
@@ -305,9 +321,10 @@ export const scriptContacts: string = `  let contactsRequest = 0;
         row.append(title,meta,actions);
         list.append(row);
       }
+      const oldMore=list.querySelector('.da-contacts-more');if(oldMore)oldMore.remove();
       if(page.has_more&&page.next_cursor){
         const moreBtn=document.createElement('button');
-        moreBtn.type='button';moreBtn.className='da-btn da-btn-sm';moreBtn.textContent='Devamını Yükle';
+        moreBtn.type='button';moreBtn.className='da-btn da-btn-sm da-contacts-more';moreBtn.textContent='Devamını Yükle';
         const nextCursor=page.next_cursor;
         moreBtn.onclick=()=>{void loadContacts(orgId,orgReq,nextCursor,true);};
         list.append(moreBtn);
@@ -429,6 +446,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
             if(!confirm(src.display_name+' kartı '+contacts[0].display_name+' kartıyla birleştirilsin mi?'))return;
             try{
               const res=await api('/organization/contacts/merge',{method:'POST',body:JSON.stringify({action:'merge',organization_id:orgId,canonical_contact_id:contacts[0].id,source_contact_id:src.id,preserved_fields:{}})});
+              if(orgReq!==organizationRequest||currentOrg!==orgId)return;
               const mergeId=res?.merge?.id;
               mergeBtn.textContent='Birleştirildi';
               mergeBtn.disabled=true;
@@ -461,6 +479,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
   let importState=null;
   const importStatus=()=>el('company-contacts-import-status');
   async function runImportPreview(orgId){
+    const startReq=organizationRequest;
     const area=el('company-contact-import-area');
     area.hidden=false;area.replaceChildren();
     importStatus().textContent='Önizleme hazırlanıyor…';
@@ -468,6 +487,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
     if(importState.format==='xlsx')body.content_base64=importState.base64;
     else body.content_text=importState.contentText;
     const data=await api('/organization/contacts/import',{method:'POST',body:JSON.stringify(body)});
+    if(startReq!==organizationRequest||currentOrg!==orgId)return;
     importState.contentHash=data.content_hash||null;
     const headers=Array.isArray(data.headers)?data.headers:[];
     const guess=(field)=>{
@@ -494,28 +514,38 @@ export const scriptContacts: string = `  let contactsRequest = 0;
     const actions=document.createElement('div');actions.className='da-action-row';
     const previewBtn=document.createElement('button');previewBtn.type='button';previewBtn.className='da-btn da-btn-sm';previewBtn.textContent='Sütun Eşlemesini Önizle';
     previewBtn.onclick=async()=>{
-      importState.columnMap={};
-      area.querySelectorAll('select[data-field]').forEach(sel=>{if(sel.value)importState.columnMap[sel.dataset.field]=sel.value;});
-      try{await runImportPreview(orgId);}catch(err){importStatus().textContent=err?.message||'Önizleme başarısız.';}
+      importState.columnMap=collectImportMap();
+      try{await runImportPreview(orgId);}catch(err){if(organizationRequest===startReq)importStatus().textContent=err?.message||'Önizleme başarısız.';}
     };
     const confirmBtn=document.createElement('button');confirmBtn.type='button';confirmBtn.className='da-btn da-btn-primary da-btn-sm';confirmBtn.textContent='Onayla ve İçe Aktar';
     confirmBtn.onclick=async()=>{
       if(!importState.contentHash){importStatus().textContent='Önce önizleme oluşturun.';return;}
       if(!confirm('İçe aktarma onaylansın mı?'))return;
+      // A3: confirm always sends the currently visible mapping, never a
+      // stale/empty one collected only by the preview button.
+      importState.columnMap=collectImportMap();
+      const clickReq=organizationRequest;
       const body2={action:'confirm',organization_id:orgId,format:importState.format,column_map:importState.columnMap,import_id:importState.importId,content_hash:importState.contentHash};
       if(importState.format==='xlsx')body2.content_base64=importState.base64;
       else body2.content_text=importState.contentText;
       try{
         const res=await api('/organization/contacts/import',{method:'POST',body:JSON.stringify(body2)});
+        if(clickReq!==organizationRequest||currentOrg!==orgId)return;
         const created=Array.isArray(res?.created)?res.created.length:0;
         const skipped=Array.isArray(res?.skipped)?res.skipped.length:0;
         importStatus().textContent='İçe aktarma tamam: oluşturuldu '+created+', atlandı '+skipped+'.';
         void loadContacts(orgId,organizationRequest);
-      }catch(err){importStatus().textContent=err?.message||'İçe aktarma başarısız.';}
+      }catch(err){if(clickReq===organizationRequest&&currentOrg===orgId)importStatus().textContent=err?.message||'İçe aktarma başarısız.';}
     };
     actions.append(previewBtn,confirmBtn);
     area.append(actions);
     importStatus().textContent='';
+  }
+  function collectImportMap(){
+    const map={};
+    const area=el('company-contact-import-area');
+    area.querySelectorAll('select[data-field]').forEach(sel=>{if(sel.value)map[sel.dataset.field]=sel.value;});
+    return map;
   }
   const importFileInput=el('company-contact-import-file');
   if(importFileInput)importFileInput.onchange=async()=>{

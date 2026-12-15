@@ -39,7 +39,8 @@ export class Migration20261215140000 extends Migration {
        where c."deleted_at" is null
          and not exists (
            select 1 from "da_org_contact_relationship" r
-           where r."contact_id" = c."id" and r."deleted_at" is null
+           where r."id" = 'dacrel_bf_' || c."id"
+              or (r."contact_id" = c."id" and r."deleted_at" is null)
          );`
     )
     this.addSql(
@@ -55,7 +56,8 @@ export class Migration20261215140000 extends Migration {
          and c."business_email" is not null and btrim(c."business_email") <> ''
          and not exists (
            select 1 from "da_org_contact_channel" ch
-           where ch."contact_id" = c."id" and ch."channel_kind" = 'email' and ch."deleted_at" is null
+           where ch."id" = 'dacchan_bf_e_' || c."id"
+              or (ch."contact_id" = c."id" and ch."channel_kind" = 'email' and ch."deleted_at" is null)
          );`
     )
     this.addSql(
@@ -71,7 +73,8 @@ export class Migration20261215140000 extends Migration {
          and c."business_phone" is not null and btrim(c."business_phone") <> ''
          and not exists (
            select 1 from "da_org_contact_channel" ch
-           where ch."contact_id" = c."id" and ch."channel_kind" = 'phone' and ch."deleted_at" is null
+           where ch."id" = 'dacchan_bf_p_' || c."id"
+              or (ch."contact_id" = c."id" and ch."channel_kind" = 'phone' and ch."deleted_at" is null)
          );`
     )
   }

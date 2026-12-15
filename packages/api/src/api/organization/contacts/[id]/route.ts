@@ -52,6 +52,8 @@ const unlinkPersonBodySchema = z
 
 const relationshipsBodySchema = z
   .object({
+    // S6a/A2: POST dispatches on body.subresource; strict schema must accept it.
+    subresource: z.literal("relationships"),
     organization_id: orgIdSchema,
     relationships: z
       .array(
@@ -72,6 +74,7 @@ const relationshipsBodySchema = z
 
 const channelsBodySchema = z
   .object({
+    subresource: z.literal("channels"),
     organization_id: orgIdSchema,
     channels: z
       .array(
