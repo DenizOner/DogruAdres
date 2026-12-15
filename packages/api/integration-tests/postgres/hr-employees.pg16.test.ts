@@ -28,7 +28,12 @@
  * - DR-11 offboarding: HR last-period close terminates only the linked
  *   membership in the same transaction (real changeMembership), other-org
  *   membership untouched, double close rejected, downstream failure rolls
- *   the whole close back, self-service denied after exit.
+ *   the whole close back, self-service denied after exit;
+ * - HR-REM-02 directory: HR listEmployees keyset pagination over 100+
+ *   employees (disjoint, complete pages), linked projection prefers live
+ *   Person data, accountless projection uses the Rehber company card
+ *   (incl. company_alias), separated employee keeps the company snapshot,
+ *   search by alias/email/number.
  */
 import assert from "node:assert/strict"
 import { randomUUID, createHash, randomBytes } from "node:crypto"
@@ -52,6 +57,11 @@ import { Migration20261213140000 } from "../../src/modules/dogruadres-hr/migrati
 import { Migration20261214120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261214120000"
 import { resolveHrTargetMembership } from "../../src/modules/dogruadres-access/commerce/hr/hr-permission"
 import { securitySql } from "../../src/modules/dogruadres-access/sessions/identity-session"
+import { Migration20261202000000 as RehberMigration20261202000000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261202000000"
+import { Migration20261211100000 as RehberMigration20261211100000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261211100000"
+import { Migration20261211120000 as RehberMigration20261211120000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261211120000"
+import { Migration20261214120000 as RehberMigration20261214120000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261214120000"
+import { Migration20261215120000 as RehberMigration20261215120000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261215120000"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
 if (
@@ -317,6 +327,14 @@ async function main() {
       await migrate(tx, Migration20261214120000)
     })
 
+    await db.begin(async (tx: Query) => {
+      await migrate(tx, RehberMigration20261202000000)
+      await migrate(tx, RehberMigration20261211100000)
+      await migrate(tx, RehberMigration20261211120000)
+      await migrate(tx, RehberMigration20261214120000)
+      await migrate(tx, RehberMigration20261215120000)
+    })
+
     const inTx = async <T,>(fn: (ctx: ReturnType<typeof makeCtx>) => Promise<T>): Promise<T> =>
       db.begin(async (tx: Query) => fn(makeCtx(tx)))
 
@@ -512,6 +530,138 @@ async function main() {
       assert.equal(emp22.status, "active")
       const m22 = (await db.unsafe("select status from da_organization_membership where id=$1", [memberMembership(22)]))[0]
       assert.equal(m22.status, "active", "membership revocation must roll back with the HR transaction")
+    })
+
+    await check("HR-REM-02 directory: keyset pagination over 100+ employees is disjoint/complete; linked projection prefers live Person, accountless uses Rehber card+alias, separated keeps company snapshot; search by alias/email/number", async () => {
+      const ownerAdapter = async (_op: string, organizationId: string) => ({
+        organizationId, personId: OWNER, actorType: "user" as const, actorId: "user_" + OWNER, role: "owner" as const,
+      })
+      const targetAdapter = (person: string) => async (_op: string, organizationId: string) => ({
+        organizationId, personId: person, actorType: "user" as const, actorId: "user_" + person, role: "member" as const,
+      })
+      const iso = (d: Date) => d.toISOString()
+      // Linked person A: live Person profile + accepted invitation email +
+      // membership alias; the OrgContact card carries DIFFERENT company data.
+      await db.unsafe("insert into da_person(id,display_name,mobile_phone) values ('daprs_rem02_a','Rem02 Person A','+905550000001')")
+      await db.unsafe("insert into da_person(id,display_name,mobile_phone) values ('daprs_rem02_c','Canli Profil C','+905550000003')")
+      await db.unsafe(
+        "insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner,company_alias) values ('daomem_rem02_a',$1,'daprs_rem02_a','member','active',false,'patron-yardimcisi')",
+        [ORG],
+      )
+      await db.unsafe(
+        "insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner,company_alias,revoked_at) values ('daomem_rem02_c',$1,'daprs_rem02_c','member','revoked',false,'uye-mahlasi-c',now())",
+        [ORG],
+      )
+      await db.unsafe(
+        "insert into da_organization_invitation(id,organization_id,created_by_person_id,recipient_email,role,token_hash,status,expires_at,accepted_at,accepted_by_person_id) values ('dainv_rem02_a',$1,$2,'a@ornek.test','member','tok-rem02-a','accepted',$3,$4,'daprs_rem02_a')",
+        [ORG, OWNER, iso(new Date(Date.now() + 86400000)), iso(new Date())],
+      )
+      const insertContact = (values: unknown[]) => db.unsafe(
+        "insert into da_org_contact(id,organization_id,person_id,card_kind,first_name,last_name,display_name,contact_type,business_email,business_phone,company_alias,created_by_person_id,updated_by_person_id) values ($1,$2,$3,'person',$4,$5,$6,'employee',$7,$8,$9,$10,$10)",
+        values,
+      )
+      await insertContact(["dacnt_rem02_a", ORG, "daprs_rem02_a", "Kart", "A", "Kart Adi A", "kart-a@sirket.test", "+905550000009", "kart-mahlasi", OWNER])
+      await insertContact(["dacnt_rem02_b", ORG, null, "Hesapsiz", "B", "Hesapsiz B", "hesapsiz-b@sirket.test", "+905550000002", "hesapsiz-mahlas", OWNER])
+      await insertContact(["dacnt_rem02_c", ORG, "daprs_rem02_c", "Kart", "C", "Kart Adi C", "kart-c@sirket.test", "+905550000008", "kart-mahlasi-c", OWNER])
+
+      let employeeA = "", employeeB = "", employeeC = ""
+      await db.begin(async (tx: Query) => {
+        const hr = makeHrCtx(tx)
+        const dept: any = await hr.service.createDepartment(ORG, { name: "Lojistik" }, ownerAdapter, hr.context)
+        const title: any = await hr.service.createTitle(ORG, { name: "Sevkiyat Elemanı" }, ownerAdapter, hr.context)
+        const empA: any = await hr.service.createEmployee(ORG,
+          { org_contact_id: "dacnt_rem02_a", employee_number: "REM02-A" }, ownerAdapter, hr.context, async () => true)
+        employeeA = empA.id
+        await hr.service.linkEmployeePerson(ORG, empA.id, "daprs_rem02_a", targetAdapter("daprs_rem02_a"), hr.context, "daomem_rem02_a")
+        await hr.service.openPeriod(ORG, empA.id, { start_date: "2026-01-01", department_id: dept.id, title_id: title.id }, ownerAdapter, hr.context)
+        const empB: any = await hr.service.createEmployee(ORG,
+          { org_contact_id: "dacnt_rem02_b", employee_number: "REM02-B" }, ownerAdapter, hr.context, async () => true)
+        employeeB = empB.id
+        await hr.service.openPeriod(ORG, empB.id, { start_date: "2026-02-01" }, ownerAdapter, hr.context)
+        const empC: any = await hr.service.createEmployee(ORG,
+          { org_contact_id: "dacnt_rem02_c", employee_number: "REM02-C" }, ownerAdapter, hr.context, async () => true)
+        employeeC = empC.id
+      })
+      // Separated employee C: HR status left + revoked membership (company
+      // snapshot must win over the still-live global Person profile).
+      await db.unsafe(
+        "update da_hr_employee set linked_person_id='daprs_rem02_c', linked_membership_id='daomem_rem02_c', status='left' where id=$1",
+        [employeeC],
+      )
+      // 105 bulk accountless employees without Rehber rows (join tolerance).
+      for (let i = 0; i < 105; i += 1) {
+        const n = String(i).padStart(3, "0")
+        await db.unsafe(
+          "insert into da_hr_employee(id,organization_id,org_contact_id,employee_number,status,created_by_person_id,updated_by_person_id) values ($1,$2,$3,$4,'active',$5,$5)",
+          [`dahem_rem02_${n}`, ORG, `dacnt_rem02_bulk_${n}`, `P${n}`, OWNER],
+        )
+      }
+
+      await db.begin(async (tx: Query) => {
+        const hr = makeHrCtx(tx)
+        // Keyset walk: disjoint, complete, strictly id-ascending pages.
+        const seen: string[] = []
+        let cursor: string | null = null
+        let pages = 0
+        for (;;) {
+          const page: any = await hr.service.listEmployees(ORG, { limit: 30, cursor }, ownerAdapter, hr.context)
+          pages += 1
+          assert.ok(pages <= 10, "pagination must terminate")
+          for (const e of page.employees) seen.push(e.id)
+          if (!page.has_more) {
+            assert.equal(page.next_cursor, null)
+            break
+          }
+          assert.ok(typeof page.next_cursor === "string" && page.next_cursor.length > 0)
+          cursor = page.next_cursor
+        }
+        assert.equal(pages, 4)
+        assert.equal(new Set(seen).size, seen.length, "pages must be disjoint")
+        assert.equal(seen.length, 108)
+        assert.deepEqual(seen, [...seen].sort(), "keyset order must be id-ascending across pages")
+        for (const id of [employeeA, employeeB, employeeC]) assert.ok(seen.includes(id), `missing employee ${id}`)
+
+        const only = async (search: string) => {
+          const res: any = await hr.service.listEmployees(ORG, { search, limit: 10 }, ownerAdapter, hr.context)
+          assert.equal(res.employees.length, 1, `search ${search} must match exactly one employee`)
+          return res.employees[0]
+        }
+        const a = await only("patron-yardimcisi")
+        assert.equal(a.id, employeeA)
+        assert.equal(a.display_name, "Rem02 Person A", "linked active prefers live Person name")
+        assert.equal(a.email, "a@ornek.test", "linked email comes from the accepted invitation")
+        assert.equal(a.phone, "+905550000001")
+        assert.equal(a.company_alias, "patron-yardimcisi", "linked alias owner is the membership")
+        assert.equal(a.membership_status, "active")
+        assert.equal(a.department_name, "Lojistik")
+        assert.equal(a.title_name, "Sevkiyat Elemanı")
+        assert.equal(a.has_account_link, true)
+
+        const b = await only("hesapsiz-mahlas")
+        assert.equal(b.id, employeeB)
+        assert.equal(b.display_name, "Hesapsiz B", "accountless display comes from the Rehber card")
+        assert.equal(b.email, "hesapsiz-b@sirket.test")
+        assert.equal(b.phone, "+905550000002")
+        assert.equal(b.company_alias, "hesapsiz-mahlas", "accountless alias owner is the OrgContact")
+        assert.equal(b.membership_status, null)
+        assert.equal(b.has_account_link, false)
+
+        const c = await only("REM02-C")
+        assert.equal(c.id, employeeC)
+        assert.equal(c.display_name, "Kart Adi C", "separated employee keeps the company snapshot, not live Person edits")
+        assert.equal(c.email, "kart-c@sirket.test")
+        assert.equal(c.company_alias, "kart-mahlasi-c")
+        assert.equal(c.membership_status, "revoked")
+        assert.equal(c.status, "left")
+
+        const byEmail = await only("a@ornek.test")
+        assert.equal(byEmail.id, employeeA)
+        const byNumber = await only("P007")
+        assert.equal(byNumber.employee_number, "P007")
+        const none: any = await hr.service.listEmployees(ORG, { search: "yok-boyle-biri" }, ownerAdapter, hr.context)
+        assert.equal(none.employees.length, 0)
+        assert.equal(none.has_more, false)
+      })
     })
 
     process.stdout.write(`PASS all ${count} real PG16 HR-E2E checks\n`)

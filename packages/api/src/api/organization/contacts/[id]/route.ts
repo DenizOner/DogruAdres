@@ -26,6 +26,7 @@ const updateOrDepartSchema = z
     contact_type: z.enum(["customer", "supplier", "employee", "other"]).optional(),
     business_email: z.string().nullable().optional(),
     business_phone: z.string().nullable().optional(),
+    company_alias: z.string().nullable().optional(),
     tax_office: z.string().nullable().optional(),
     tax_number: z.string().nullable().optional(),
     notes: z.string().nullable().optional(),

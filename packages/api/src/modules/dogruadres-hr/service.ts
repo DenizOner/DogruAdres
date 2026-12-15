@@ -292,6 +292,20 @@ export default class HrModuleService extends HrBaseService {
     return updated
   }
 
+  /**
+   * HR-REM-02 (#65/#253): directory projection + DB-level keyset pagination.
+   * One read-only SQL query joins the HR-owned card to the canonical sources
+   * (Rehber OrgContact company fields, live Person name/phone, the accepted
+   * invitation email, and the effective membership alias/status) — HR writes
+   * none of those tables. Linked + active employees prefer live Person data;
+   * accountless employees use the company contact record; separated ("left")
+   * employees prefer the company's last-known contact snapshot so later
+   * global Person edits never rewrite the former employer's view (#65).
+   * Alias ownership is singular: Membership.company_alias when linked,
+   * OrgContact.company_alias when accountless. Search covers only fields
+   * this same employees.read gate may display (never IDs beyond cursor
+   * mechanics, never compensation/document data).
+   */
   @InjectTransactionManager()
   async listEmployees(
     organizationId: string,
@@ -300,30 +314,100 @@ export default class HrModuleService extends HrBaseService {
     @MedusaContext() sharedContext: SharedCtx = {},
   ) {
     await this.authorize_("employees.read", organizationId, adapter, sharedContext)
-    const limit = Math.min(Math.max(opts.limit ?? 50, 1), 100)
-    const rows: any[] = await this.fetchAll_(this.listHrEmployees.bind(this),
-      { organization_id: organizationId }, sharedContext)
-    let filtered = rows.filter(r => !r.deleted_at)
+    const limit = Math.min(Math.max(Math.floor(opts.limit ?? 50) || 50, 1), 100)
+    const cursor = typeof opts.cursor === "string" && /^dahem_[A-Za-z0-9_-]{1,80}$/.test(opts.cursor) ? opts.cursor : ""
+    const params: unknown[] = [organizationId, cursor, cursor]
+    let where = "e.organization_id = ? and e.deleted_at is null and (? = '' or e.id > ?)"
     if (opts.search) {
-      const q = opts.search.toLowerCase()
-      filtered = filtered.filter(r =>
-        String(r.employee_number).toLowerCase().includes(q) ||
-        String(r.org_contact_id).toLowerCase().includes(q))
+      const pattern = `%${opts.search.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`
+      where += ` and (
+        lower(btrim(e.employee_number)) like lower(?) escape '\\'
+        or lower(btrim(coalesce(p.display_name,''))) like lower(?) escape '\\'
+        or lower(btrim(coalesce(c.display_name,''))) like lower(?) escape '\\'
+        or lower(btrim(coalesce(m.company_alias, fm.company_alias,''))) like lower(?) escape '\\'
+        or lower(btrim(coalesce(c.company_alias,''))) like lower(?) escape '\\'
+        or lower(btrim(coalesce(inv.recipient_email,''))) like lower(?) escape '\\'
+        or lower(btrim(coalesce(c.business_email,''))) like lower(?) escape '\\'
+        or lower(btrim(coalesce(p.mobile_phone,''))) like lower(?) escape '\\'
+        or lower(btrim(coalesce(c.business_phone,''))) like lower(?) escape '\\'
+      )`
+      params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
     }
-    filtered.sort((a, b) => String(a.employee_number).localeCompare(String(b.employee_number)) || String(a.id).localeCompare(String(b.id)))
-    if (opts.cursor) {
-      const idx = filtered.findIndex(r => r.id === opts.cursor)
-      if (idx >= 0) filtered = filtered.slice(idx + 1)
+    params.push(limit + 1)
+    const manager = this.manager_(sharedContext)
+    const rows: any[] = await manager.execute(
+      `SELECT e.id, e.org_contact_id, e.employee_number, e.status, e.linked_person_id,
+         c.display_name AS contact_name, c.business_email, c.business_phone, c.company_alias AS contact_alias,
+         p.display_name AS person_name,
+         CASE WHEN p.mobile_phone ~ '^[+]{0,1}[0-9]{6,20}$' THEN p.mobile_phone ELSE NULL END AS person_phone,
+         coalesce(m.status, fm.status) AS membership_status,
+         coalesce(m.company_alias, fm.company_alias) AS membership_alias,
+         inv.recipient_email AS invitation_email,
+         dep.name AS department_name, tit.name AS title_name
+       FROM da_hr_employee e
+       LEFT JOIN da_org_contact c
+         ON c.id = e.org_contact_id AND c.organization_id = e.organization_id AND c.deleted_at IS NULL
+       LEFT JOIN da_person p
+         ON p.id = e.linked_person_id AND p.disabled_at IS NULL AND p.deleted_at IS NULL
+       LEFT JOIN da_organization_membership m
+         ON m.id = e.linked_membership_id AND m.organization_id = e.organization_id AND m.deleted_at IS NULL
+       LEFT JOIN LATERAL (
+         SELECT mm.status, mm.company_alias FROM da_organization_membership mm
+         WHERE m.id IS NULL AND e.linked_person_id IS NOT NULL
+           AND mm.person_id = e.linked_person_id AND mm.organization_id = e.organization_id
+           AND mm.deleted_at IS NULL
+         ORDER BY mm.id LIMIT 1
+       ) fm ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT i.recipient_email FROM da_organization_invitation i
+         WHERE i.organization_id = e.organization_id AND i.accepted_by_person_id = e.linked_person_id
+           AND i.status = 'accepted' AND i.role = 'member' AND i.deleted_at IS NULL
+         ORDER BY i.accepted_at DESC NULLS LAST, i.id DESC LIMIT 1
+       ) inv ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT per.department_id, per.title_id FROM da_hr_employment_period per
+         WHERE per.employee_id = e.id AND per.organization_id = e.organization_id AND per.deleted_at IS NULL
+         ORDER BY (per.end_date IS NULL) DESC, per.start_date DESC, per.id DESC LIMIT 1
+       ) lp ON TRUE
+       LEFT JOIN da_hr_department dep ON dep.id = lp.department_id AND dep.deleted_at IS NULL
+       LEFT JOIN da_hr_title tit ON tit.id = lp.title_id AND tit.deleted_at IS NULL
+       WHERE ${where}
+       ORDER BY e.id LIMIT ?`,
+      params,
+    ) as any[]
+    const cleanText = (v: unknown, max: number) =>
+      typeof v === "string" && v.trim().length > 0 && v.trim().length <= max ? v.trim() : null
+    const pick = (max: number, ...vals: unknown[]) => {
+      for (const v of vals) { const c = cleanText(v, max); if (c) return c }
+      return null
     }
-    const page = filtered.slice(0, limit)
+    const hasMore = rows.length > limit
+    const employees = rows.slice(0, limit).map((r: any) => {
+      const left = r.status === "left"
+      const linked = r.linked_person_id != null
+      return {
+        id: r.id,
+        org_contact_id: r.org_contact_id,
+        employee_number: r.employee_number,
+        status: r.status,
+        has_account_link: linked,
+        membership_status: typeof r.membership_status === "string" ? r.membership_status : null,
+        display_name: left
+          ? pick(160, r.contact_name, r.person_name)
+          : pick(160, r.person_name, r.contact_name),
+        company_alias: linked
+          ? (left ? pick(80, r.contact_alias, r.membership_alias) : pick(80, r.membership_alias, r.contact_alias))
+          : pick(80, r.contact_alias),
+        email: left ? pick(254, r.business_email, r.invitation_email) : pick(254, r.invitation_email, r.business_email),
+        phone: left ? pick(40, r.business_phone, r.person_phone) : pick(40, r.person_phone, r.business_phone),
+        department_name: cleanText(r.department_name, 160),
+        title_name: cleanText(r.title_name, 160),
+      }
+    })
     return {
-      employees: page.map(e => ({
-        id: e.id, org_contact_id: e.org_contact_id, linked_person_id: e.linked_person_id ?? null,
-        employee_number: e.employee_number, status: e.status,
-        has_account_link: e.linked_person_id != null,
-      })),
-      has_more: filtered.length > limit,
-      next_cursor: filtered.length > limit ? page[page.length - 1]?.id ?? null : null,
+      employees,
+      has_more: hasMore,
+      next_cursor: hasMore && employees.length ? employees[employees.length - 1].id : null,
     }
   }
 
