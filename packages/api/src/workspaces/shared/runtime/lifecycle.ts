@@ -63,6 +63,55 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       el('personal-appearance-status').textContent='Kişisel görünüm tercihleri kaydedildi.';
     };
   }
+  if(el('account-deletion-request-form')){
+    el('account-deletion-request-form').onsubmit=async e=>{
+      e.preventDefault();
+      const form=e.target;
+      const reason=form.elements.reason?form.elements.reason.value.trim():'';
+      const statusEl=el('account-deletion-status');
+      try{
+        const r=await fetch('/personal/account-deletion',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf-token':csrf},body:JSON.stringify({action:'request_deletion',...(reason?{reason}:{})})});
+        const d=await r.json().catch(()=>({}));
+        if(!r.ok)throw new Error(d.message||'Talep oluşturulamadı');
+        form.reset();
+        statusEl.textContent='Silme talebiniz alındı. Durumu aşağıda izleyebilirsiniz.';
+        if(typeof refreshAccountDeletions==='function')await refreshAccountDeletions();
+      }catch(err){
+        statusEl.textContent='Talep oluşturulamadı. Oturumunuzun güncel olduğundan emin olup yeniden deneyin.';
+      }
+    };
+  }
+  async function refreshAccountDeletions(){
+    const listEl=el('account-deletion-list');if(!listEl)return;
+    try{
+      const r=await fetch('/personal/account-deletion',{credentials:'same-origin'});
+      if(!r.ok)return;
+      const d=await r.json();
+      listEl.replaceChildren();
+      if(!d.deletions||!d.deletions.length){
+        const li=document.createElement('li');li.textContent='Aktif silme talebiniz yok.';listEl.append(li);return;
+      }
+      for(const item of d.deletions){
+        const li=document.createElement('li');
+        const when=item.executed_at?'Tamamlandı: '+String(item.executed_at):'Oluşturuldu: '+String(item.created_at);
+        li.textContent=item.state+' — '+when+(item.reason?' — Neden: '+item.reason:'');
+        if(item.state==='requested'){
+          const b=document.createElement('button');b.type='button';b.textContent='Talebi iptal et';
+          b.onclick=async()=>{
+            try{
+              const cr=await fetch('/personal/account-deletion',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf-token':csrf},body:JSON.stringify({action:'cancel_deletion',request_id:item.id})});
+              if(!cr.ok)throw new Error('cancel failed');
+              el('account-deletion-status').textContent='Silme talebi iptal edildi.';
+              await refreshAccountDeletions();
+            }catch{el('account-deletion-status').textContent='İptal başarısız. Yeniden deneyin.';}
+          };
+          li.append(document.createTextNode(' '));li.append(b);
+        }
+        listEl.append(li);
+      }
+    }catch{}
+  }
+  globalThis.refreshAccountDeletions=refreshAccountDeletions;
   function setHidden(id,v){const n=el(id);if(n)n.hidden=v;}
   function setText(id,v){const n=el(id);if(n)n.textContent=v;}
   function concealPrivateView(preserveUnopenedClosingLink=false){
@@ -165,6 +214,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       if(typeof refreshNotificationPreferences==='function')void refreshNotificationPreferences().then(ok=>{
         if(ok&&epoch===viewEpoch&&new URLSearchParams(location.search).get('section')==='notification-preferences')focusNotificationPreferences();
       });
+      if(typeof refreshAccountDeletions==='function')void refreshAccountDeletions();
       if(typeof links==='function')await links();
       if(typeof refreshMfa==='function')await refreshMfa();
       if(typeof loadPlatformLauncherEntry==='function')void loadPlatformLauncherEntry();
