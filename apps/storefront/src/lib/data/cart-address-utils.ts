@@ -1,5 +1,3 @@
-import { HttpTypes } from '@medusajs/types';
-
 export type CartAddressPayload = {
   first_name?: string;
   last_name?: string;
