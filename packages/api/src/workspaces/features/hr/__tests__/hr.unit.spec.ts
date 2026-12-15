@@ -9,6 +9,11 @@ describe("HR workspace UI composition", () => {
       'id="hr-panel"', 'id="hr-create-form"', 'id="hr-employees"',
       'id="hr-detail"', 'id="hr-leave-form"', 'id="hr-permission-groups"',
       'id="hr-group-create-form"', 'id="hr-group-member-form"', 'id="hr-personal-form"',
+      'id="hr-group-create-actions"', 'id="hr-group-create-preview"',
+      'id="hr-group-edit-form"', 'id="hr-group-edit-select"', 'id="hr-group-edit-actions"',
+      'id="hr-group-member-group"', 'id="hr-group-member-person"',
+      'id="hr-personal-member"', 'id="hr-effective-member"', 'id="hr-effective-show"',
+      'id="hr-effective-results"', 'id="hr-groups-fieldset"',
       "giriş hesabı oluşturulmaz",
       'id="hr-contact-filter"', 'id="hr-search-form"', 'id="hr-search"',
       'id="hr-prev"', 'id="hr-next"',
@@ -32,6 +37,10 @@ describe("HR workspace UI composition", () => {
     expect(scriptHr).toContain("/organization/contacts?")
     expect(scriptHr).toContain("next_cursor")
     expect(scriptHr).toContain("/organization/permission-groups")
+    expect(scriptHr).toContain("membership_id=")
+    expect(scriptHr).toContain("update_group")
+    expect(scriptHr).toContain("delete_group")
+    expect(scriptHr).not.toContain("'hr.employees.read','hr.leave.read','hr.leave.create'")
     expect(scriptHr).toContain("mode=detail")
     expect(scriptHr).toContain("mode=self")
     expect(scriptHr).not.toContain("innerHTML")
