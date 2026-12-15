@@ -59,10 +59,11 @@ function stubApi(files, { mainSha = BASE, headSha = HEAD, fail = false,
   return { request, seen };
 }
 
-const args = request => ({
+const args = () => ({
   eventName: "pull_request", repository: REPOSITORY,
-  token: "synthetic-read-only-token", request
+  token: "synthetic-read-only-token"
 });
+function installFetch(t, fn) { t.mock.restoreAll(); t.mock.method(globalThis, "fetch", fn); }
 
 test("allowlist is intentionally narrow: ordinary Markdown only", () => {
   for (const path of ["AGENTS.md", "README.md", "docs/guide.md",
@@ -113,10 +114,11 @@ test("fail closed on deletion, rename, incomplete, duplicate, malformed or too m
     assert.equal(classifyChangedFiles(files, n).docsOnly, false);
 });
 
-test("live GitHub PR files and both SHA snapshots permit docs-only", async () => {
+test("live GitHub PR files and both SHA snapshots permit docs-only", async t => {
   const files = [changed("AGENTS.md")];
   const api = stubApi(files);
-  const result = await classifyGithubPullRequest(event(files), args(api.request));
+  installFetch(t, api.request);
+  const result = await classifyGithubPullRequest(event(files), args());
   assert.equal(result.mode, "docs-only");
   assert.equal(api.seen.filter(s => s.url.endsWith("/pulls/414")).length, 2);
   assert.equal(api.seen.filter(s => s.url.endsWith("/git/ref/heads/main")).length, 2);
@@ -125,7 +127,7 @@ test("live GitHub PR files and both SHA snapshots permit docs-only", async () =>
   assert.ok(api.seen.every(s => s.headers.Authorization.startsWith("Bearer ")));
 });
 
-test("API error, HEAD drift or main drift cannot disable full checks", async () => {
+test("API error, HEAD drift or main drift cannot disable full checks", async t => {
   const files = [changed("AGENTS.md")];
   const cases = [
     stubApi(files, { fail: true }),
@@ -134,42 +136,47 @@ test("API error, HEAD drift or main drift cannot disable full checks", async () 
     stubApi(files, { mainSha: "d".repeat(40) })
   ];
   for (const api of cases) {
-    const result = await classifyGithubPullRequest(event(files), args(api.request));
+    installFetch(t, api.request);
+    const result = await classifyGithubPullRequest(event(files), args());
     assert.equal(result.docsOnly, false, result.reason);
   }
 });
 
-test("missing token, wrong repo/event and invalid metadata force full CI without API request", async () => {
+test("missing token, wrong repo/event and invalid metadata force full CI without API request", async t => {
   const files = [changed("AGENTS.md")];
   const api = stubApi(files);
+  installFetch(t, api.request);
   const variants = [
-    { ...args(api.request), token: "" },
-    { ...args(api.request), repository: "other/repository" },
-    { ...args(api.request), eventName: "workflow_dispatch" },
+    { ...args(), token: "" },
+    { ...args(), repository: "other/repository" },
+    { ...args(), eventName: "workflow_dispatch" },
   ];
   for (const variant of variants)
     assert.equal((await classifyGithubPullRequest(event(files), variant)).mode, "full");
   const invalid = event(files);
   invalid.pull_request.head.sha = "not-a-sha";
-  assert.equal((await classifyGithubPullRequest(invalid, args(api.request))).mode, "full");
+  assert.equal((await classifyGithubPullRequest(invalid, args())).mode, "full");
   assert.equal(api.seen.length, 0);
 });
 
-test("GitHub file response with unknown status or incomplete list forces full CI", async () => {
+test("GitHub file response with unknown status or incomplete list forces full CI", async t => {
   const files = [changed("README.md", "renamed")];
   const api = stubApi(files);
-  assert.equal((await classifyGithubPullRequest(event(files), args(api.request))).mode, "full");
+  installFetch(t, api.request);
+  assert.equal((await classifyGithubPullRequest(event(files), args())).mode, "full");
   const second = stubApi([changed("AGENTS.md")]);
+  installFetch(t, second.request);
   const e = event([changed("AGENTS.md"), changed("README.md")]);
-  assert.equal((await classifyGithubPullRequest(e, args(second.request))).mode, "full");
+  assert.equal((await classifyGithubPullRequest(e, args())).mode, "full");
 });
 
 
-test("GitHub pagination accounts for 101 distinct docs paths, not just first page", async () => {
+test("GitHub pagination accounts for 101 distinct docs paths, not just first page", async t => {
   const files = Array.from({ length: 101 }, (_, i) =>
     changed("docs/ci/procedure-" + i + ".md"));
   const api = stubApi(files);
-  const result = await classifyGithubPullRequest(event(files), args(api.request));
+  installFetch(t, api.request);
+  const result = await classifyGithubPullRequest(event(files), args());
   assert.equal(result.docsOnly, true);
   assert.equal(result.count, 101);
   const listCalls = api.seen.filter(s => s.url.includes("/files?"));
@@ -178,39 +185,42 @@ test("GitHub pagination accounts for 101 distinct docs paths, not just first pag
   assert.ok(listCalls[1].url.includes("page=2"));
 });
 
-test("a dangerous file on a second page must force the complete workflow", async () => {
+test("a dangerous file on a second page must force the complete workflow", async t => {
   const files = Array.from({ length: 100 }, (_, i) =>
     changed("docs/policy-" + i + ".md"));
   files.push(changed(".github/workflows/identity-organization-foundation.yml"));
   const api = stubApi(files);
-  const result = await classifyGithubPullRequest(event(files), args(api.request));
+  installFetch(t, api.request);
+  const result = await classifyGithubPullRequest(event(files), args());
   assert.equal(result.mode, "full");
 });
 
-test("tampered event repository or a non-main PR base never enables docs-only", async () => {
+test("tampered event repository or a non-main PR base never enables docs-only", async t => {
   const files = [changed("AGENTS.md")];
   const api = stubApi(files);
+  installFetch(t, api.request);
   const wrongRepo = event(files);
   wrongRepo.repository.full_name = "attacker/repository";
-  assert.equal((await classifyGithubPullRequest(wrongRepo, args(api.request))).mode, "full");
+  assert.equal((await classifyGithubPullRequest(wrongRepo, args())).mode, "full");
   const wrongBase = event(files);
   wrongBase.pull_request.base.ref = "feature/unsafe";
-  assert.equal((await classifyGithubPullRequest(wrongBase, args(api.request))).mode, "full");
+  assert.equal((await classifyGithubPullRequest(wrongBase, args())).mode, "full");
   assert.equal(api.seen.length, 0);
 });
 
 
-test("binary or truncated Markdown changes cannot trigger lightweight CI", async () => {
+test("binary or truncated Markdown changes cannot trigger lightweight CI", async t => {
   for (const damaged of [{ ...changed("README.md"), patch: undefined },
     { ...changed("docs/manual.md"), patch: "" },
     { ...changed("AGENTS.md"), changes: 3 }]) {
     const api = stubApi([damaged]);
-    assert.equal((await classifyGithubPullRequest(event([damaged]), args(api.request))).mode, "full");
+    installFetch(t, api.request);
+    assert.equal((await classifyGithubPullRequest(event([damaged]), args())).mode, "full");
   }
 });
 
 
-test("docs-only refuses symlinks, executable blobs, incomplete trees and mismatched SHA", async () => {
+test("docs-only refuses symlinks, executable blobs, incomplete trees and mismatched SHA", async t => {
   const files = [changed("AGENTS.md")];
   for (const config of [
     { treeMode: "120000" }, // symlink
@@ -220,15 +230,17 @@ test("docs-only refuses symlinks, executable blobs, incomplete trees and mismatc
     { treeSha: "f".repeat(40) }
   ]) {
     const api = stubApi(files, config);
-    const result = await classifyGithubPullRequest(event(files), args(api.request));
+    installFetch(t, api.request);
+    const result = await classifyGithubPullRequest(event(files), args());
     assert.equal(result.mode, "full", JSON.stringify(config));
   }
 });
 
-test("code changes never require a Git tree read to decide full CI", async () => {
+test("code changes never require a Git tree read to decide full CI", async t => {
   const files = [changed("packages/api/src/api/personal/route.ts")];
   const api = stubApi(files);
-  assert.equal((await classifyGithubPullRequest(event(files), args(api.request))).mode, "full");
+  installFetch(t, api.request);
+  assert.equal((await classifyGithubPullRequest(event(files), args())).mode, "full");
   assert.equal(api.seen.filter(s => s.url.includes("/git/trees/")).length, 0);
 });
 

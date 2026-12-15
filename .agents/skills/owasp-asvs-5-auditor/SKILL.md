@@ -7,7 +7,7 @@ description: Evidence-based OWASP ASVS 5.0.0 L1/L2/L3 auditing across 345 requir
 
 ## 1. Görev, yetki ve öncelik
 
-Denetim hedefi, OWASP ASVS 5.0.0 gereksinimlerini *kanıtla* doğrulamaktır. Bu skill bir ürün politikası, denetim sertifikası, merge onayı, yeni zorunlu CI işi veya yeni altyapı değildir. Güncel onaylı Ürün Sahibi kararları, kök AGENTS.md ve geçerli ADR'ler her zaman önceliklidir. #208 bağımsız denetim ve merge, #211 sıfır ücret, #244 orantılı ASVS kapsamı, kökteki 10 Kasım 2026 risk-gated testing politikası uygulanır.
+Denetim hedefi, OWASP ASVS 5.0.0 gereksinimlerini *kanıtla* doğrulamaktır. Bu skill bir ürün politikası, denetim sertifikası, merge onayı, yeni zorunlu CI işi veya yeni altyapı değildir. Güncel onaylı Ürün Sahibi kararları, kök AGENTS.md ve geçerli ADR'ler her zaman önceliklidir. #208 bağımsız denetim ve merge, GÜV-ÜCRETSİZ-001 sıfır ücret, #244 orantılı ASVS kapsamı ve kökteki risk-gated testing politikası uygulanır.
 
 - Kullanıcı tam ASVS değerlendirmesi isterse tüm 345 gereksinimi kaynak envanterine al. Gündelik geliştirmede yalnız değişen saldırı yüzeyine uygun ASVS maddelerini seç: her PR için 345 test çalıştırma.
 - Mevcut .agents/skills/security-source-review ve independent-pr-review görevleri geçerlidir. Bu skill onların yerine geçmez, yazara bağımsız denetçi niteliği kazandırmaz.

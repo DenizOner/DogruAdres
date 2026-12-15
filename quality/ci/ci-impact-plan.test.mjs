@@ -1,8 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import * as planner from "./ci-impact-plan.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest,
-  classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY } from "./ci-impact-plan.mjs";
-import { mintVerifiedProofForTest } from "./ci-impact-plan.test-helpers.mjs";
+  classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY,
+  FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
+  TARGET_JOB_NAME_BY_KEY } from "./ci-impact-plan.mjs";
 
 const HEAD = "b".repeat(40), BASE = "a".repeat(40), MAIN = BASE, MERGE = "e".repeat(40);
 const BLOB = "c".repeat(40);
@@ -14,6 +18,9 @@ const plan = (files, extra = {}) => classifyImpact({
   files, declaredCount: files.length, workflowFingerprint: "wf1", toolchainFingerprint: "tc1",
   now: Date.parse("2026-12-11T00:00:00Z"), ...extra });
 const dec = (p, k) => p.jobs[k].decision;
+// Tests never mint proofs: the only path to REUSED is the real API verification
+// flow inside classifyGithubPullRequest with globalThis.fetch mocked.
+function installFetch(t, fn) { t.mock.restoreAll(); t.mock.method(globalThis, "fetch", fn); }
 
 test("required check contexts are exactly the 10 ruleset names", () => {
   assert.deepEqual(REQUIRED_CHECKS.map(r => r.context), [
@@ -48,7 +55,7 @@ test("UI-only change: browser runs, versioned PG/R1 do not", () => {
   assert.equal(dec(p, "api_build"), "RUN"); // non-docs change: build stays (fail-safe)
 });
 
-test("storefront manifest + PG test (#757-shaped): browser/mfa run via manifest, not via pg test alone", () => {
+test("storefront manifest + PG test: browser/mfa run via manifest, not via pg test alone", () => {
   const p = plan([F("apps/storefront/package.json"), F("bun.lock"),
     F("packages/api/integration-tests/postgres/store-ui.exec.ts")]);
   assert.equal(dec(p, "b22_browser"), "RUN");
@@ -96,58 +103,76 @@ test("unrelated main delta does not invalidate; relevant main delta flips decisi
   assert.equal(dec(relevant, "r1_windows"), "RUN");
 });
 
-function proofFor(p, job, patch = {}) {
-  return mintVerifiedProofForTest({ job, pr: 757, repository: REPOSITORY, runId: "12345", attempt: 2,
-    conclusion: "success", status: "completed", mergeTreeId: "f".repeat(40),
+function rawProofFor(p, job, patch = {}) {
+  return { job, pr: 757, repository: REPOSITORY, runId: "12345", attempt: 2,
+    workflowId: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH,
+    event: "pull_request", jobId: 67890, jobName: TARGET_JOB_NAME_BY_KEY[job],
+    jobRunId: "12345", jobAttempt: 2, checkRunId: 67890,
+    conclusion: "success", status: "completed", mergeTreeId: MERGE, headSha: HEAD,
     expiresAt: "2026-12-12T00:00:00Z",
     relevantBlobs: { "packages/api/src/a.ts": BLOB },
     fingerprint: p.jobs[job].fingerprint, workflowFingerprint: "wf1", toolchainFingerprint: "tc1",
-    ...patch });
-}
-function rawProofFor(p, job, patch = {}) {
-  const { ...rest } = proofFor(p, job, patch);
-  return rest;
+    ...patch };
 }
 
-test("verified previous proof reuses; every mismatch runs again", () => {
+test("proof minting boundary is private: no minter export, no mint modules", () => {
+  for (const name of ["mintVerifiedProof", "mintVerifiedProofForTest", "VERIFIED_PROOF",
+    "isApiVerifiedProof", "verifyProofsViaApi"])
+    assert.equal(Object.hasOwn(planner, name), false, name + " must not be exported");
+  assert.equal(existsSync(fileURLToPath(new URL("./verified-proof.mjs", import.meta.url))), false);
+  assert.equal(existsSync(fileURLToPath(new URL("./ci-impact-plan.test-helpers.mjs", import.meta.url))), false);
+});
+
+test("pure planner: plain, cloned, copied or serialized proofs never produce REUSED", () => {
   const files = [F("packages/api/src/a.ts")];
   const base = plan(files);
-  const ok = plan(files, { previousProofs: [proofFor(base, "api_build")] });
-  assert.equal(dec(ok, "api_build"), "REUSED");
-  // Self-asserted JSON (no API-verification marker) can never produce REUSED.
-  assert.equal(dec(plan(files, { previousProofs: [rawProofFor(base, "api_build")] }), "api_build"), "RUN");
-  assert.equal(dec(ok, "mfa_postgres"), "RUN"); // no proof for it
-  const mismatches = [
-    proofFor(base, "api_build", { fingerprint: "0".repeat(64) }),
-    proofFor(base, "api_build", { conclusion: "skipped" }),
-    proofFor(base, "api_build", { status: "completed", conclusion: "success", attempt: 0 }),
-    proofFor(base, "api_build", { workflowFingerprint: "other" }),
-    proofFor(base, "api_build", { toolchainFingerprint: "other" }),
-    proofFor(base, "api_build", { pr: 999 }),
-    proofFor(base, "api_build", { expiresAt: "2026-01-01T00:00:00Z" }),
-    proofFor(base, "api_build", { relevantBlobs: { "packages/api/src/a.ts": "d".repeat(40) } }),
-    proofFor(base, "api_build", { expiresAt: undefined }),
-    proofFor(base, "api_build", { expiresAt: "2027-06-01T00:00:00Z" }),
-    proofFor(base, "api_build", { repository: undefined }),
-    proofFor(base, "api_build", { pr: undefined }),
-    proofFor(base, "api_build", { relevantBlobs: undefined }),
-    proofFor(base, "api_build", { mergeTreeId: "not-a-sha" }),
-    proofFor(base, "api_build", { workflowFingerprint: undefined })
+  const raw = rawProofFor(base, "api_build");
+  const copies = [
+    raw,
+    { ...raw },
+    structuredClone(raw),
+    JSON.parse(JSON.stringify(raw)),
+    Object.assign({}, raw),
+    Object.create(raw),
+    { ...raw, [Symbol("ci-impact-plan:api-verified-proof")]: true },
   ];
-  for (const proof of mismatches) {
-    assert.equal(dec(plan(files, { previousProofs: [proof] }), "api_build"), "RUN", JSON.stringify(proof));
-  }
-  // Matching blob map is accepted.
-  const withBlobs = plan(files, { previousProofs: [proofFor(base, "api_build",
-    { relevantBlobs: { "packages/api/src/a.ts": BLOB } })] });
-  assert.equal(dec(withBlobs, "api_build"), "REUSED");
-  // Old-SHA green run whose fingerprint covered different inputs is invalid now.
-  const changed = plan([F("packages/api/src/a.ts"), F("packages/api/src/b.ts")],
-    { previousProofs: [proofFor(base, "api_build")] });
-  assert.equal(dec(changed, "api_build"), "RUN");
-  // Future expiry accepted; missing merge tree disables reuse entirely.
-  const noMerge = plan(files, { mergeTreeId: null, previousProofs: [proofFor(base, "api_build")] });
-  assert.equal(dec(noMerge, "api_build"), "RUN");
+  for (const candidate of copies)
+    assert.equal(dec(plan(files, { previousProofs: [candidate] }), "api_build"), "RUN");
+  // Every target-job identity field is mandatory for reuse.
+  const missingIdentity = [
+    rawProofFor(base, "api_build", { workflowId: undefined }),
+    rawProofFor(base, "api_build", { workflowId: 999 }),
+    rawProofFor(base, "api_build", { workflowPath: ".github/workflows/other.yml" }),
+    rawProofFor(base, "api_build", { event: "push" }),
+    rawProofFor(base, "api_build", { jobName: "Foundation static checks" }),
+    rawProofFor(base, "api_build", { jobId: undefined }),
+    rawProofFor(base, "api_build", { jobId: "67890" }),
+    rawProofFor(base, "api_build", { jobRunId: "99999" }),
+    rawProofFor(base, "api_build", { jobAttempt: 1 }),
+    rawProofFor(base, "api_build", { checkRunId: undefined }),
+    rawProofFor(base, "api_build", { mergeTreeId: "f".repeat(40) }),
+    rawProofFor(base, "api_build", { headSha: "9".repeat(40) }),
+    rawProofFor(base, "api_build", { headSha: undefined }),
+    rawProofFor(base, "api_build", { fingerprint: "0".repeat(64) }),
+    rawProofFor(base, "api_build", { conclusion: "skipped" }),
+    rawProofFor(base, "api_build", { attempt: 0 }),
+    rawProofFor(base, "api_build", { workflowFingerprint: "other" }),
+    rawProofFor(base, "api_build", { toolchainFingerprint: "other" }),
+    rawProofFor(base, "api_build", { pr: 999 }),
+    rawProofFor(base, "api_build", { expiresAt: "2026-01-01T00:00:00Z" }),
+    rawProofFor(base, "api_build", { expiresAt: undefined }),
+    rawProofFor(base, "api_build", { expiresAt: "2027-06-01T00:00:00Z" }),
+    rawProofFor(base, "api_build", { repository: undefined }),
+    rawProofFor(base, "api_build", { pr: undefined }),
+    rawProofFor(base, "api_build", { relevantBlobs: undefined }),
+    rawProofFor(base, "api_build", { relevantBlobs: { "packages/api/src/a.ts": "d".repeat(40) } }),
+    rawProofFor(base, "api_build", { mergeTreeId: "not-a-sha" }),
+    rawProofFor(base, "api_build", { workflowFingerprint: undefined })
+  ];
+  for (const candidate of missingIdentity)
+    assert.equal(dec(plan(files, { previousProofs: [candidate] }), "api_build"), "RUN", JSON.stringify(candidate));
+  // No merge tree: reuse disabled entirely.
+  assert.equal(dec(plan(files, { mergeTreeId: null, previousProofs: [raw] }), "api_build"), "RUN");
 });
 
 test("fail closed: incomplete list, unknown path, overlap, unsafe tree, rename to code", () => {
@@ -192,104 +217,224 @@ test("fingerprint is order-stable and job-scoped", () => {
   assert.notEqual(a, fingerprintForJob("mfa_postgres", relevantFilesForJob("mfa_postgres", tagged), {}));
 });
 
-// --- GitHub-layer stub ------------------------------------------------------
-function stubApi({ files, mainSha = BASE, failStatus = 0, treeMode = "100644", treeTruncated = false,
-  driftAfterFirst = false, deltaFiles = null, mergeSha = MERGE, runHeadSha = "f".repeat(40),
-  runConclusion = "success" } = {}) {
-  let meta = 0; const seen = [];
+// --- GitHub-layer stub (installed as globalThis.fetch) ------------------------
+function stubApi(cfg = {}) {
+  const state = {
+    meta: 0, seen: [], files: cfg.files ?? [], mainSha: cfg.mainSha ?? BASE, failStatus: 0,
+    treeMode: "100644", treeTruncated: false, driftAfterFirst: false,
+    deltaFiles: null, mergeSha: MERGE, runHeadSha: HEAD, runConclusion: "success",
+    runStatus: "completed", runAttempt: 2, runWorkflowId: FOUNDATION_WORKFLOW_ID,
+    runPath: FOUNDATION_WORKFLOW_PATH, runName: FOUNDATION_WORKFLOW_NAME,
+    runEvent: "pull_request", runRepo: REPOSITORY, jobsTotal: null,
+    jobs: cfg.jobs ?? null, ...cfg.state };
+  const jobFor = (name, id, extra = {}) => ({ id, run_id: 12345, run_attempt: 2, name,
+    status: "completed", conclusion: "success", head_sha: state.runHeadSha,
+    workflow_name: FOUNDATION_WORKFLOW_NAME,
+    check_run_url: "https://api.github.com/repos/" + REPOSITORY + "/check-runs/" + id, ...extra });
+  const allJobs = () => state.jobs ?? [
+    jobFor("Foundation static checks", 11111),
+    jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890)];
   const request = async (url, options) => {
-    seen.push(url);
-    if (failStatus) return { ok: false, status: failStatus, json: async () => ({}) };
+    state.seen.push(url);
+    if (state.failStatus) return { ok: false, status: state.failStatus, json: async () => ({}) };
     const path = new URL(url).pathname;
     let data;
-    if (path.endsWith("/pulls/757")) {
-      meta++;
-      data = { number: 757, head: { sha: driftAfterFirst && meta > 1 ? "c".repeat(40) : HEAD },
-        base: { ref: "main", sha: BASE }, changed_files: files.length, merge_commit_sha: mergeSha };
-    } else if (path.includes("/actions/runs/")) {
-      data = { id: 12345, run_attempt: 2, status: "completed", conclusion: runConclusion,
-        head_sha: runHeadSha, name: "Identity Organization Foundation",
-        repository: { full_name: REPOSITORY } };
-    } else if (path.endsWith("/git/ref/heads/main")) data = { object: { sha: mainSha } };
-    else if (path.includes("/compare/")) {
-      data = { merge_base_commit: { sha: BASE }, status: "ahead", files: deltaFiles ?? [] };
-    } else if (path.includes("/git/trees/")) {
-      data = { truncated: treeTruncated, tree: files.map(f => ({ path: f.filename, type: "blob", mode: treeMode, sha: f.sha })) };
-    } else if (path.endsWith("/pulls/757/files")) {
+    if (path.endsWith("/pulls/757/files")) {
       const page = Number(new URL(url).searchParams.get("page"));
-      data = files.slice((page - 1) * 100, page * 100);
+      data = state.files.slice((page - 1) * 100, page * 100);
+    } else if (path.endsWith("/pulls/757")) {
+      state.meta++;
+      data = { number: 757, head: { sha: state.driftAfterFirst && state.meta > 1 ? "c".repeat(40) : HEAD },
+        base: { ref: "main", sha: BASE }, changed_files: state.files.length, merge_commit_sha: state.mergeSha };
+    } else if (path.includes("/actions/runs/") && path.includes("/jobs")) {
+      const page = Number(new URL(url).searchParams.get("page") ?? 1);
+      const all = allJobs();
+      data = { total_count: state.jobsTotal ?? all.length,
+        jobs: all.slice((page - 1) * 100, page * 100) };
+    } else if (path.includes("/actions/runs/")) {
+      data = { id: 12345, workflow_id: state.runWorkflowId, path: state.runPath, name: state.runName,
+        event: state.runEvent, run_attempt: state.runAttempt, status: state.runStatus,
+        conclusion: state.runConclusion, head_sha: state.runHeadSha,
+        repository: { full_name: state.runRepo } };
+    } else if (path.endsWith("/git/ref/heads/main")) data = { object: { sha: state.mainSha } };
+    else if (path.includes("/compare/")) {
+      data = { merge_base_commit: { sha: BASE }, status: "ahead", files: state.deltaFiles ?? [] };
+    } else if (path.includes("/git/trees/")) {
+      data = { truncated: state.treeTruncated,
+        tree: state.files.map(f => ({ path: f.filename, type: "blob", mode: state.treeMode, sha: f.sha })) };
     } else throw Error("unexpected URL " + url);
     return { ok: true, json: async () => data };
   };
-  return { request, seen };
+  return { request, seen: state.seen, state, jobFor };
 }
-const ghArgs = request => ({ eventName: "pull_request", repository: REPOSITORY, token: "synthetic-token", request });
+const ghArgs = (extra = {}) => ({ eventName: "pull_request", repository: REPOSITORY, token: "synthetic-token", ...extra });
 const ghEvent = files => ({ repository: { full_name: REPOSITORY },
   pull_request: { number: 757, changed_files: files.length, base: { ref: "main", sha: BASE }, head: { sha: HEAD } } });
+const liveProofFor = (p, job, patch = {}) => ({ ...rawProofFor(p, job, patch),
+  expiresAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString() });
 
-test("GitHub layer: API failure and rate limit fall back to full run", async () => {
+test("GitHub layer: API failure and rate limit fall back to full run", async t => {
   for (const status of [503, 429]) {
-    const api = stubApi({ files: [F("docs/a.md")], failStatus: status });
-    const p = await classifyGithubPullRequest(ghEvent([F("docs/a.md")]), ghArgs(api.request));
+    const api = stubApi({ files: [F("docs/a.md")] });
+    api.state.failStatus = status;
+    installFetch(t, api.request);
+    const p = await classifyGithubPullRequest(ghEvent([F("docs/a.md")]), ghArgs());
     assert.equal(p.mode, "full-fallback");
     assert.equal(dec(p, "api_build"), "FULL_FALLBACK");
   }
 });
 
-test("GitHub layer: snapshot drift, symlink tree mode and truncated tree fall back", async () => {
-  const drift = stubApi({ files: [F("docs/a.md")], driftAfterFirst: true });
-  assert.equal((await classifyGithubPullRequest(ghEvent([F("docs/a.md")]), ghArgs(drift.request))).mode, "full-fallback");
-  const sym = stubApi({ files: [F("packages/api/src/a.ts")], treeMode: "120000" });
-  assert.equal((await classifyGithubPullRequest(ghEvent([F("packages/api/src/a.ts")]), ghArgs(sym.request))).mode, "full-fallback");
-  const sub = stubApi({ files: [F("packages/api/src/a.ts")], treeMode: "160000" });
-  assert.equal((await classifyGithubPullRequest(ghEvent([F("packages/api/src/a.ts")]), ghArgs(sub.request))).mode, "full-fallback");
-  const trunc = stubApi({ files: [F("docs/a.md")], treeTruncated: true });
-  assert.equal((await classifyGithubPullRequest(ghEvent([F("docs/a.md")]), ghArgs(trunc.request))).mode, "full-fallback");
+test("GitHub layer: snapshot drift, symlink tree mode and truncated tree fall back", async t => {
+  const drift = stubApi({ files: [F("docs/a.md")], state: { driftAfterFirst: true } });
+  installFetch(t, drift.request);
+  assert.equal((await classifyGithubPullRequest(ghEvent([F("docs/a.md")]), ghArgs())).mode, "full-fallback");
+  const sym = stubApi({ files: [F("packages/api/src/a.ts")], state: { treeMode: "120000" } });
+  installFetch(t, sym.request);
+  assert.equal((await classifyGithubPullRequest(ghEvent([F("packages/api/src/a.ts")]), ghArgs())).mode, "full-fallback");
+  const sub = stubApi({ files: [F("packages/api/src/a.ts")], state: { treeMode: "160000" } });
+  installFetch(t, sub.request);
+  assert.equal((await classifyGithubPullRequest(ghEvent([F("packages/api/src/a.ts")]), ghArgs())).mode, "full-fallback");
+  const trunc = stubApi({ files: [F("docs/a.md")], state: { treeTruncated: true } });
+  installFetch(t, trunc.request);
+  assert.equal((await classifyGithubPullRequest(ghEvent([F("docs/a.md")]), ghArgs())).mode, "full-fallback");
 });
 
-test("GitHub layer: advanced main delta is classified, drift during fetch falls back", async () => {
+test("GitHub layer: advanced main delta is classified, drift during fetch falls back", async t => {
   const newMain = "d".repeat(40);
-  const deltaUnrelated = stubApi({ files: [F("apps/vendor/src/X.tsx")], mainSha: newMain, deltaFiles: [F("docs/rn.md")] });
-  const p1 = await classifyGithubPullRequest(ghEvent([F("apps/vendor/src/X.tsx")]), ghArgs(deltaUnrelated.request));
+  const deltaUnrelated = stubApi({ files: [F("apps/vendor/src/X.tsx")],
+    state: { mainSha: newMain, deltaFiles: [F("docs/rn.md")] } });
+  installFetch(t, deltaUnrelated.request);
+  const p1 = await classifyGithubPullRequest(ghEvent([F("apps/vendor/src/X.tsx")]), ghArgs());
   assert.equal(dec(p1, "mfa_postgres"), "NOT_APPLICABLE");
   assert.equal(p1.mainSha, newMain);
-  const deltaRelevant = stubApi({ files: [F("apps/vendor/src/X.tsx")], mainSha: newMain,
-    deltaFiles: [F("packages/api/src/modules/dogruadres-access/service.ts")] });
-  const p2 = await classifyGithubPullRequest(ghEvent([F("apps/vendor/src/X.tsx")]), ghArgs(deltaRelevant.request));
+  const deltaRelevant = stubApi({ files: [F("apps/vendor/src/X.tsx")],
+    state: { mainSha: newMain, deltaFiles: [F("packages/api/src/modules/dogruadres-access/service.ts")] } });
+  installFetch(t, deltaRelevant.request);
+  const p2 = await classifyGithubPullRequest(ghEvent([F("apps/vendor/src/X.tsx")]), ghArgs());
   assert.equal(dec(p2, "mfa_postgres"), "RUN");
   assert.equal(p2.mergeTreeId, MERGE);
 });
 
-test("GitHub layer: wrong repo / missing token never calls the API", async () => {
+test("GitHub layer: wrong repo / missing token never calls the API", async t => {
   const api = stubApi({ files: [F("docs/a.md")] });
-  const p = await classifyGithubPullRequest(ghEvent([F("docs/a.md")]),
-    { ...ghArgs(api.request), token: "" });
+  installFetch(t, api.request);
+  const p = await classifyGithubPullRequest(ghEvent([F("docs/a.md")]), ghArgs({ token: "" }));
   assert.equal(p.mode, "full-fallback");
   assert.equal(api.seen.length, 0);
 });
 
-test("GitHub layer: REUSED only after Actions API verification of the proof run", async () => {
+test("GitHub layer: a caller-supplied request option cannot create trusted proofs", async t => {
   const files = [F("packages/api/src/a.ts")];
   const base = plan(files);
-  const proof = proofFor(base, "api_build");
-  // verifyProofsViaApi expiry uses wall clock; use a far-future (within TTL of real now is
-  // impossible in tests) — instead pass workflow/toolchain and a proof expiring in 1 day
-  // from real now, which also satisfies the pure 7-day TTL window.
-  const liveProof = { ...proof, expiresAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString() };
-  const apiOk = stubApi({ files });
-  const p1 = await classifyGithubPullRequest(ghEvent(files),
-    { ...ghArgs(apiOk.request), workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [liveProof] });
+  const proof = liveProofFor(base, "api_build");
+  const api = stubApi({ files, state: { runConclusion: "failure" } });
+  installFetch(t, api.request);
+  const fakeRequest = async url => {
+    if (url.includes("/actions/runs/")) return { ok: true, json: async () => ({
+      id: 12345, workflow_id: FOUNDATION_WORKFLOW_ID, path: FOUNDATION_WORKFLOW_PATH,
+      name: FOUNDATION_WORKFLOW_NAME, event: "pull_request", run_attempt: 2,
+      status: "completed", conclusion: "success", head_sha: HEAD,
+      repository: { full_name: REPOSITORY } }) };
+    return api.request(url);
+  };
+  const p = await classifyGithubPullRequest(ghEvent(files),
+    ghArgs({ workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [proof], request: fakeRequest }));
+  assert.equal(dec(p, "api_build"), "RUN");
+  assert.ok(api.seen.some(u => u.includes("/actions/runs/12345")));
+});
+
+test("GitHub layer: REUSED only after run AND target-job API verification", async t => {
+  const files = [F("packages/api/src/a.ts")];
+  const base = plan(files);
+  const proof = liveProofFor(base, "api_build");
+  const api = stubApi({ files });
+  installFetch(t, api.request);
+  const args = { workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [proof] };
+  const p1 = await classifyGithubPullRequest(ghEvent(files), ghArgs(args));
   assert.equal(dec(p1, "api_build"), "REUSED");
-  // Run head mismatch (proof merge tree is not the verified run's head) -> RUN.
-  const apiBad = stubApi({ files, runHeadSha: "9".repeat(40) });
-  const p2 = await classifyGithubPullRequest(ghEvent(files),
-    { ...ghArgs(apiBad.request), workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [liveProof] });
-  assert.equal(dec(p2, "api_build"), "RUN");
-  // Non-successful run conclusion -> RUN.
-  const apiFail = stubApi({ files, runConclusion: "failure" });
-  const p3 = await classifyGithubPullRequest(ghEvent(files),
-    { ...ghArgs(apiFail.request), workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [liveProof] });
-  assert.equal(dec(p3, "api_build"), "RUN");
+  assert.equal(p1.jobs.api_build.proofJobId, 67890);
+  assert.equal(p1.jobs.api_build.proofCheckRunId, 67890);
+  assert.equal(p1.jobs.api_build.proofWorkflowId, FOUNDATION_WORKFLOW_ID);
+  assert.equal(dec(p1, "mfa_postgres"), "RUN"); // no proof for it
+  // Proof-field mismatches that only the planner can judge still run again.
+  for (const patch of [
+    { fingerprint: "0".repeat(64) }, { pr: 999 },
+    { expiresAt: "2026-01-01T00:00:00Z" },
+    { expiresAt: new Date(Date.now() + 30 * 86400 * 1000).toISOString() },
+    { relevantBlobs: { "packages/api/src/a.ts": "d".repeat(40) } },
+    { workflowFingerprint: "other" }, { toolchainFingerprint: "other" },
+    { mergeTreeId: "f".repeat(40) }, { headSha: "9".repeat(40) }
+  ]) {
+    const mismatched = { ...proof, ...patch };
+    api.state.runHeadSha = patch.headSha ?? HEAD; // verifier binds run head to proof headSha
+    installFetch(t, api.request);
+    const p = await classifyGithubPullRequest(ghEvent(files),
+      ghArgs({ ...args, previousProofs: [mismatched] }));
+    assert.equal(dec(p, "api_build"), "RUN", JSON.stringify(patch));
+  }
+  api.state.runHeadSha = HEAD;
+});
+
+test("GitHub layer: parent success with skipped/failed/absent/ambiguous target job never reuses", async t => {
+  const files = [F("packages/api/src/a.ts")];
+  const base = plan(files);
+  const proof = liveProofFor(base, "api_build");
+  const api = stubApi({ files });
+  const args = { workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [proof] };
+  const runCase = async (mutate, proofs = [proof]) => {
+    mutate(api);
+    installFetch(t, api.request);
+    const p = await classifyGithubPullRequest(ghEvent(files),
+      ghArgs({ ...args, previousProofs: proofs }));
+    return dec(p, "api_build");
+  };
+  const baseJobs = () => [api.jobFor("Foundation static checks", 11111),
+    api.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890)];
+  const resetState = () => {
+    api.state.runHeadSha = HEAD; api.state.runConclusion = "success"; api.state.runStatus = "completed";
+    api.state.runAttempt = 2; api.state.runWorkflowId = FOUNDATION_WORKFLOW_ID;
+    api.state.runPath = FOUNDATION_WORKFLOW_PATH; api.state.runName = FOUNDATION_WORKFLOW_NAME;
+    api.state.runEvent = "pull_request"; api.state.runRepo = REPOSITORY;
+    api.state.jobsTotal = null; api.state.jobs = null;
+  };
+  assert.equal(await runCase(a => { resetState(); a.state.jobs = [
+    a.jobFor("Foundation static checks", 11111),
+    a.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890, { status: "completed", conclusion: "skipped" })]; }), "RUN");
+  resetState();
+  assert.equal(await runCase(a => { a.state.jobs = [
+    a.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890, { status: "in_progress", conclusion: null })]; }), "RUN");
+  resetState();
+  assert.equal(await runCase(a => { a.state.jobs = [a.jobFor("Foundation static checks", 11111)]; }), "RUN");
+  resetState();
+  assert.equal(await runCase(a => { a.state.jobs = [...baseJobs(),
+    a.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67891)]; }), "RUN");
+  resetState();
+  assert.equal(await runCase(a => { a.state.runConclusion = "failure"; }), "RUN");
+  assert.equal(await runCase(a => { a.state.runConclusion = "cancelled"; }), "RUN");
+  assert.equal(await runCase(a => { a.state.runStatus = "in_progress"; a.state.runConclusion = null; }), "RUN");
+  assert.equal(await runCase(a => { a.state.runHeadSha = "9".repeat(40); }), "RUN");
+  resetState();
+  assert.equal(await runCase(() => {}, [{ ...proof, headSha: "9".repeat(40) }]), "RUN");
+  assert.equal(await runCase(a => { a.state.runAttempt = 3; }), "RUN");
+  assert.equal(await runCase(a => { a.state.runWorkflowId = 999; }), "RUN");
+  assert.equal(await runCase(a => { a.state.runPath = ".github/workflows/other.yml"; }), "RUN");
+  assert.equal(await runCase(a => { a.state.runName = "Other workflow"; }), "RUN");
+  assert.equal(await runCase(a => { a.state.runEvent = "push"; }), "RUN");
+  assert.equal(await runCase(a => { a.state.runRepo = "other/repository"; }), "RUN");
+  resetState();
+  assert.equal(await runCase(() => {}, [{ ...proof, jobId: 99999 }]), "RUN");
+  assert.equal(await runCase(() => {}, [{ ...proof, checkRunId: 99999 }]), "RUN");
+  assert.equal(await runCase(() => {}, [{ ...proof, workflowId: 999 }]), "RUN");
+  assert.equal(await runCase(() => {}, [{ ...proof, workflowPath: ".github/workflows/other.yml" }]), "RUN");
+  assert.equal(await runCase(() => {}, [{ ...proof, jobAttempt: 1 }]), "RUN");
+  assert.equal(await runCase(() => {}, [{ ...proof, jobName: "Foundation static checks" }]), "RUN");
+  // Full pagination finds the target job on page 2; an incomplete listing fails closed.
+  resetState();
+  const fillers = Array.from({ length: 100 }, (_, i) => api.jobFor("filler job " + i, 20000 + i));
+  assert.equal(await runCase(a => { a.state.jobs = [...fillers, a.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890)]; }), "REUSED");
+  assert.equal(await runCase(a => { a.state.jobsTotal = 150; }), "RUN");
+  assert.equal(await runCase(a => { a.state.jobs = baseJobs(); a.state.jobsTotal = 150; }), "RUN");
+  resetState();
 });
 
 test("CLI: malformed event publishes full-fallback decisions; missing output fails in Actions", async () => {
