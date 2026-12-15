@@ -4,7 +4,6 @@
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { mintVerifiedProof, isApiVerifiedProof } from "./verified-proof.mjs";
 
 export const REPOSITORY = "DenizOner/DogruAdres";
 export const MAX_CHANGED_FILES = 2999;
@@ -27,6 +26,30 @@ export const REQUIRED_CHECKS = [
   { key: "codeql_default_python", context: "Analyze (python)", controllable: false }
 ];
 export const MANUAL_CHECKS = [{ key: "closure-20x", decision: "MANUAL_ONLY" }];
+
+// Approved workflow identity for REUSED proofs. Bound by workflow ID and path
+// (not display name alone); a proof naming any other workflow never verifies.
+export const FOUNDATION_WORKFLOW_ID = 387945085;
+export const FOUNDATION_WORKFLOW_PATH = ".github/workflows/identity-organization-foundation.yml";
+export const FOUNDATION_WORKFLOW_NAME = "Identity Organization Foundation";
+// Planner job key -> exact target job/check name in the Foundation workflow.
+// The context string is the ruleset check name and the Actions job name.
+export const TARGET_JOB_NAME_BY_KEY = Object.freeze(
+  Object.fromEntries(REQUIRED_CHECKS.filter(r => r.controllable).map(r => [r.key, r.context])));
+
+// Proof-minting trust boundary (module-private). The registry and minter are
+// not exported; no other module can mint, import, or inject a trusted proof.
+// Minted proofs never leave classifyGithubPullRequest, so spread, structured
+// clone, JSON round-trips and symbol copies cannot reproduce membership.
+const verifiedProofRegistry = new WeakSet();
+function mintVerifiedProof(proof) {
+  const minted = { ...proof };
+  verifiedProofRegistry.add(minted);
+  return minted;
+}
+function isApiVerifiedProof(proof) {
+  return proof !== null && typeof proof === "object" && verifiedProofRegistry.has(proof);
+}
 
 const sha256 = v => createHash("sha256").update(typeof v === "string" ? v : JSON.stringify(v)).digest("hex");
 const validSha = s => typeof s === "string" && /^[0-9a-f]{40}$/.test(s);
@@ -171,6 +194,16 @@ function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
   if (proof.conclusion !== "success" || proof.status !== "completed") return false;
   if (!Number.isSafeInteger(proof.attempt) || proof.attempt < 1) return false;
   if (!(typeof proof.runId === "string" && proof.runId.trim()) && !Number.isSafeInteger(proof.runId)) return false;
+  // Target-job binding: every identity field is mandatory and must match the
+  // approved workflow/job. Declared values are claims; the API verifier has
+  // already confirmed them against the real run and job records.
+  if (proof.workflowId !== FOUNDATION_WORKFLOW_ID || proof.workflowPath !== FOUNDATION_WORKFLOW_PATH) return false;
+  if (proof.event !== "pull_request") return false;
+  if (proof.jobName !== TARGET_JOB_NAME_BY_KEY[jobKey]) return false;
+  if (!Number.isSafeInteger(proof.jobId) || proof.jobId < 1) return false;
+  if (String(proof.jobRunId) !== String(proof.runId)) return false;
+  if (!Number.isSafeInteger(proof.jobAttempt) || proof.jobAttempt !== proof.attempt) return false;
+  if (!Number.isSafeInteger(proof.checkRunId) || proof.checkRunId < 1) return false;
   if (proof.fingerprint !== currentFingerprint) return false;
   if (!nonempty(proof.workflowFingerprint) || proof.workflowFingerprint !== ctx.workflowFingerprint) return false;
   if (!nonempty(ctx.toolchainFingerprint) || proof.toolchainFingerprint !== ctx.toolchainFingerprint) return false;
@@ -178,6 +211,10 @@ function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
   if (ctx.pr === null || ctx.pr === undefined || proof.pr !== ctx.pr) return false;
   if (!validSha(proof.mergeTreeId)) return false;
   if (!ctx.mergeTreeId || !validSha(ctx.mergeTreeId)) return false;
+  if (proof.mergeTreeId !== ctx.mergeTreeId) return false;
+  // Source identity is distinct from merge-tree identity: real Actions runs
+  // report head_sha = PR head SHA, never the merge commit SHA.
+  if (!validSha(proof.headSha) || proof.headSha !== ctx.headSha) return false;
   const exp = Date.parse(proof.expiresAt);
   if (!Number.isFinite(exp) || exp <= ctx.now || exp > ctx.now + PROOF_MAX_TTL_MS) return false;
   if (!proof.relevantBlobs || typeof proof.relevantBlobs !== "object" || Array.isArray(proof.relevantBlobs)) return false;
@@ -192,28 +229,70 @@ function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
   return true;
 }
 
-// Verify each candidate proof against a real completed successful Actions run:
-// run id, attempt, status/conclusion, head SHA (= proof merge tree), workflow
-// name and repository must all match read-only GitHub API truth. Verified
-// proofs are minted through the internal boundary (verified-proof.mjs); this
-// production module does not export the minter.
-export async function verifyProofsViaApi(proofs, { token, request = fetch } = {}) {
+// Module-private proof verification. Not exported and takes no caller-supplied
+// request function: the only transport is globalThis.fetch (tests may mock
+// globalThis.fetch around this real flow). A proof verifies only when the real
+// GitHub API confirms BOTH the parent run AND the exact target job/check:
+// run id/attempt, workflow ID + path + name, event, repository, head SHA
+// (= proof headSha, distinct from the merge-tree identity), and the target job's own id, run id, attempt, name,
+// status/conclusion, head SHA and check-run identity. A successful parent
+// workflow with a skipped target job never verifies. Any API error, missing
+// or ambiguous job data, pagination gap or identity mismatch fails closed.
+async function verifyProofsViaApi(proofs, { token } = {}) {
   if (!Array.isArray(proofs) || typeof token !== "string" || !token) return [];
+  const headers = { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28" };
+  async function ghGet(path) {
+    const res = await globalThis.fetch("https://api.github.com/repos/" + REPOSITORY + path, { headers });
+    if (!res?.ok) return null;
+    return await res.json();
+  }
   const verified = [];
   for (const p of proofs) {
     try {
-      if (!p || typeof p !== "object" || !validSha(p.mergeTreeId) ||
-          !Number.isSafeInteger(Number(p.runId))) continue;
-      const res = await request("https://api.github.com/repos/" + REPOSITORY + "/actions/runs/" + p.runId, {
-        headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28" }
-      });
-      if (!res?.ok) continue;
-      const run = await res.json();
-      if (String(run?.id) !== String(p.runId) || run.run_attempt !== p.attempt ||
+      const runIdInt = Number(p?.runId);
+      if (!p || typeof p !== "object" || !validSha(p.mergeTreeId) || !validSha(p.headSha) ||
+          !Number.isSafeInteger(runIdInt) || runIdInt < 1 || String(p.runId) !== String(runIdInt) ||
+          !Number.isSafeInteger(p.attempt) || p.attempt < 1 ||
+          !Object.hasOwn(TARGET_JOB_NAME_BY_KEY, p.job) ||
+          p.workflowId !== FOUNDATION_WORKFLOW_ID || p.workflowPath !== FOUNDATION_WORKFLOW_PATH ||
+          p.event !== "pull_request" || p.jobName !== TARGET_JOB_NAME_BY_KEY[p.job] ||
+          !Number.isSafeInteger(p.jobId) || p.jobId < 1 ||
+          String(p.jobRunId) !== String(runIdInt) ||
+          !Number.isSafeInteger(p.jobAttempt) || p.jobAttempt !== p.attempt ||
+          !Number.isSafeInteger(p.checkRunId) || p.checkRunId < 1) continue;
+      const run = await ghGet("/actions/runs/" + runIdInt);
+      if (!run || String(run.id) !== String(runIdInt) || run.workflow_id !== FOUNDATION_WORKFLOW_ID ||
+          run.path !== FOUNDATION_WORKFLOW_PATH || run.name !== FOUNDATION_WORKFLOW_NAME ||
+          run.event !== "pull_request" || run.run_attempt !== p.attempt ||
           run.status !== "completed" || run.conclusion !== "success" ||
-          run.head_sha !== p.mergeTreeId || run.name !== "Identity Organization Foundation" ||
-          run.repository?.full_name !== REPOSITORY) continue;
-      verified.push(mintVerifiedProof({ ...p }));
+          run.head_sha !== p.headSha || run.repository?.full_name !== REPOSITORY) continue;
+      // Attempt-scoped job list with strict pagination: incomplete pages,
+      // duplicate job IDs, or an over-long listing fail closed.
+      const jobs = [], jobIds = new Set();
+      let complete = false;
+      for (let page = 1; page <= 10 && !complete; page++) {
+        const batch = await ghGet("/actions/runs/" + runIdInt + "/attempts/" + p.attempt +
+          "/jobs?per_page=100&page=" + page);
+        if (!batch || !Number.isSafeInteger(batch.total_count) || !Array.isArray(batch.jobs)) break;
+        for (const j of batch.jobs) {
+          if (!j || !Number.isSafeInteger(j.id) || jobIds.has(j.id)) { jobs.length = 0; break; }
+          jobIds.add(j.id); jobs.push(j);
+        }
+        if (jobs.length === 0 && batch.jobs.length > 0) break; // duplicate/invalid page
+        if (jobs.length >= batch.total_count) complete = jobs.length === batch.total_count;
+        else if (batch.jobs.length === 0) break;
+      }
+      if (!complete) continue;
+      const matches = jobs.filter(j => j.name === TARGET_JOB_NAME_BY_KEY[p.job]);
+      if (matches.length !== 1) continue;
+      const job = matches[0];
+      const checkMatch = typeof job.check_run_url === "string"
+        ? job.check_run_url.match(/\/check-runs\/(\d+)$/) : null;
+      if (job.id !== p.jobId || job.run_id !== runIdInt || job.run_attempt !== p.attempt ||
+          job.status !== "completed" || job.conclusion !== "success" ||
+          job.head_sha !== p.headSha || job.workflow_name !== FOUNDATION_WORKFLOW_NAME ||
+          !checkMatch || Number(checkMatch[1]) !== p.checkRunId) continue;
+      verified.push(mintVerifiedProof(p));
     } catch { continue; }
   }
   return verified;
@@ -270,12 +349,12 @@ export function classifyImpact(input = {}) {
       changedFiles: files.map(f => f.filename), mainDeltaFiles: delta.map(f => f.filename),
       categories, docsOnly: false });
 
-  // REUSED boundary: only proofs carrying the internal verification marker
-  // can reuse. verifyProofsViaApi mints it as a non-enumerable Symbol-keyed
-  // property that caller-supplied JSON (parsed from files/env/API payloads)
-  // cannot reproduce; pure classifyImpact called with raw previousProofs
-  // therefore never emits REUSED. Tests mint through the test-only helper
-  // (ci-impact-plan.test-helpers.mjs); production callers have no minter.
+  // REUSED boundary: only objects registered in this module's private
+  // WeakSet by the internal API verifier can reuse. The registry and minter
+  // are unexported, minted proofs never leave classifyGithubPullRequest, and
+  // caller-supplied JSON/clones/copies can never reproduce membership. Pure
+  // classifyImpact called with raw previousProofs therefore never emits
+  // REUSED; tests exercise the real flow by mocking globalThis.fetch.
   const proofs = (Array.isArray(input.previousProofs) ? input.previousProofs : [])
     .filter(p => isApiVerifiedProof(p));
   const jobs = {};
@@ -290,7 +369,11 @@ export function classifyImpact(input = {}) {
     }
     const reused = proofs.find(p => proofReusable(p, rc.key, fingerprint, relevant, ctx));
     jobs[rc.key] = reused
-      ? { context: rc.context, decision: "REUSED", reason: "verified_previous_proof", fingerprint, proofRunId: String(reused.runId), proofAttempt: reused.attempt }
+      ? { context: rc.context, decision: "REUSED", reason: "verified_previous_proof", fingerprint,
+          proofRunId: String(reused.runId), proofAttempt: reused.attempt,
+          proofWorkflowId: reused.workflowId, proofWorkflowPath: reused.workflowPath,
+          proofHeadSha: reused.headSha,
+          proofJobId: reused.jobId, proofJobName: reused.jobName, proofCheckRunId: reused.checkRunId }
       : { context: rc.context, decision: "RUN", reason: "relevant_impact", fingerprint };
   }
   return basePlan(ctx, "impact-scoped", docsOnly ? "strict_docs_only" : "impact_classified", jobs, {
@@ -299,7 +382,7 @@ export function classifyImpact(input = {}) {
 
 // --- GitHub read-only context fetch (shared by planner + docs wrapper) -----
 function fallbackContext(reason) { return { ok: false, reason }; }
-export async function fetchPullRequestContext(event, { eventName, repository, token, request = fetch, treeCheck = "always" } = {}) {
+export async function fetchPullRequestContext(event, { eventName, repository, token, treeCheck = "always" } = {}) {
   if (eventName !== "pull_request" || repository !== REPOSITORY ||
       !event || event.repository?.full_name !== REPOSITORY ||
       event.pull_request?.base?.ref !== "main" ||
@@ -312,7 +395,7 @@ export async function fetchPullRequestContext(event, { eventName, repository, to
   if (!Number.isSafeInteger(count) || count < 1 || count > MAX_CHANGED_FILES)
     return fallbackContext("invalid_file_count");
   async function get(path) {
-    const res = await request("https://api.github.com/repos/" + REPOSITORY + path, {
+    const res = await globalThis.fetch("https://api.github.com/repos/" + REPOSITORY + path, {
       headers: { "Accept": "application/vnd.github+json", "Authorization": "Bearer " + token, "X-GitHub-Api-Version": "2022-11-28" }
     });
     if (!res?.ok) throw Error("api_failed");
@@ -388,7 +471,7 @@ export async function classifyGithubPullRequest(event, opts = {}) {
     workflowFingerprint: opts.workflowFingerprint ?? "", toolchainFingerprint: opts.toolchainFingerprint ?? "", now: started };
   if (!ctxFetch.ok) return fullFallbackPlan(baseCtx, ctxFetch.reason);
   const verifiedProofs = await verifyProofsViaApi(opts.previousProofs ?? [],
-    { token: opts.token, request: opts.request ?? fetch });
+    { token: opts.token });
   return classifyImpact({
     ...baseCtx, pr: ctxFetch.pr, headSha: ctxFetch.headSha, baseSha: ctxFetch.baseSha,
     mainSha: ctxFetch.mainSha, mergeTreeId: ctxFetch.mergeTreeId,
