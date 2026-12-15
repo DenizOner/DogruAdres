@@ -1,6 +1,6 @@
 ---
 name: github-task-handoff
-description: Prepares narrow, reproducible task delegations and GitHub Issue/PR synchronizations for DoğruAdres. Use when delegating work to specialized Subagents, synchronizing branches, or resuming an isolated development task.
+description: Prepares narrow, reproducible task delegations and GitHub Issue/PR synchronizations for DoğruAdres. Use when delegating work to temporary helper executions, synchronizing branches, or resuming an isolated development task.
 ---
 
 # Task Delegation and GitHub Synchronization
@@ -9,13 +9,13 @@ Follow the binding repository `AGENTS.md`, canonical [#208](https://github.com/D
 
 For Issue creation, classification, metadata selection, repository-label taxonomy, relationships and create/read-back verification, use [github-issue-management](../github-issue-management/SKILL.md). This skill owns task delegation, PR/branch synchronization and handoff after the canonical record is selected; it must not duplicate the Issue-management procedure.
 
-In the **Lead Agent + Subagents** architecture, direct local execution on `d:\DogruAdres` is the standard operating model. The Lead Agent handles end-to-end orchestration and delegates bounded tasks to specialized Subagents (Worker, Reviewer, Researcher, QA).
+Under the single **Task Lead** model, direct local execution on `d:\DogruAdres` is the standard operating model. The Task Lead owns the approved outcome end-to-end and delegates bounded work only to temporary helper executions selected per task need; helpers never replace the Task Lead as accountable owner.
 
 ## Delegation & Synchronization Workflow
 
 1. **Locate Canonical Record:** Apply [github-issue-management](../github-issue-management/SKILL.md) to search and select an existing canonical Issue or create one only when justified. Reuse the approved requirements. At parent-task intake and handoff preserve the original sources and scope under [task-completion-audit](../task-completion-audit/SKILL.md). Do not create duplicate tasks, decisions, worktrees, or databases without demonstrated need.
 2. **Refresh Live Target:** Identify `DenizOner/DogruAdres`, current PR and feature branch, exact HEAD full SHA, target base ref, and permitted file paths. For an existing PR, run the mandatory live `pre-resume` inventory and follow the feedback preflight procedure below; inspect relevant CI runs. Remediate known blockers before advancing delivery.
-3. **Subagent Task Contract:** When delegating to a Worker Subagent (e.g. for parallel work in an isolated worktree or branch), the delegation prompt MUST specify:
+3. **Helper Task Contract:** When delegating to a temporary helper execution (e.g. for parallel work in an isolated worktree or branch), the delegation prompt MUST specify:
    - Repository `DenizOner/DogruAdres` and canonical workspace path.
    - **Exact authorized branch and target ref.**
    - Approved user outcome, acceptance criteria, and negative paths.
@@ -31,7 +31,7 @@ In the **Lead Agent + Subagents** architecture, direct local execution on `d:\Do
    - Run focused local unit/contract/integration tests to verify the change.
    - Commit logically scoped changes with descriptive commit messages.
    - Non-force push commits to the authorized feature branch; verify with `git ls-remote`. Never push directly to `main` or force-push.
-   - Report back to the Lead Agent with: verified starting/ending SHAs, changed file list, test commands & results, PR link, and residual risks.
+   - Report back to the Task Lead with: verified starting/ending SHAs, changed file list, test commands & results, PR link, and residual risks.
 
 6. **Learning and closure:** Apply the repository learning checkpoint and, only when proposing a root instruction change, follow [agents-md-maintenance](../agents-md-maintenance/SKILL.md). Before parent-task completion (not intermediate PR closure), follow [task-completion-audit](../task-completion-audit/SKILL.md) for independent GAP acceptance and the task-level completion check.
    - Analyze actual delivery friction and escaped findings, including failed or skipped gates, review receipt format/relay errors, failed CI attempts and retries, missing GAP evidence, and premature completion claims. Record the failed boundary, observed cause versus uncertainty, evidence and disposition in the existing learning checkpoint/task record; distinguish a recovered failure from a fixed root cause. No new proposal is necessary for a correctly handled one-off event. Preserve all adverse records and avoid inventing success evidence.
@@ -53,7 +53,7 @@ Escape evidence (PR #801): `/organization/profile` was initially admitted in nei
 
 ## Proactive PR feedback preflight
 
-The accountable Lead runs these read-only checks from the authorized current source; use the existing helper, not a separate checklist or reviewer. On task start/resumption, and immediately before each delivery transition, run:
+The Task Lead runs these read-only checks from the authorized current source; use the existing helper, not a separate checklist or reviewer. On task start/resumption, and immediately before each delivery transition, run:
 
 ```bash
 node quality/automation/review-gate.mjs pre-resume <PR>
