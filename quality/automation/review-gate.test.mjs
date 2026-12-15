@@ -1,12 +1,14 @@
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
+import { deflateRawSync } from 'node:zlib'
 import { taskSnapshot, checkTask, reportVersion, readIntegratedTarget } from './task-completion-gate.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseGapReport, parseGapReportV2, gapFeedbackVersion, ciEvidenceFingerprint, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseGapReport, parseGapReportV2, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
+import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
 const user = { login: 'maintainer', type: 'User' }
@@ -38,7 +40,29 @@ const gap = (overrides = {}, id = 2, stamp = done) => {
     verdict: 'GAP PASS', ...overrides }
   return comment(['TASK-GAP-AUDIT-v2', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
-function ciFixture() { return { checks:[{id:10,app:1,name:'static',status:'completed',conclusion:'success',started:early,completed:done}], runs:[{id:11,workflow:1,attempt:1,status:'completed',conclusion:'success',updated:done}], statuses:[] } }
+function planFixture(decisions = {}) {
+  const jobs = {}
+  for (const r of REQUIRED_CHECKS) jobs[r.key] = { context: r.context, decision: 'RUN', reason: 'relevant_impact', fingerprint: 'f'.repeat(64) }
+  for (const [key, job] of Object.entries(decisions)) jobs[key] = { ...jobs[key], ...job }
+  return { schema: 'CI-IMPACT-PLAN-v1', repository: 'DenizOner/DogruAdres', pr: 1, headSha: head,
+    baseSha: base, mainSha: base, mergeTreeId: 'e'.repeat(40), mode: 'impact-scoped',
+    reason: 'impact_classified', jobs }
+}
+function ciFixture() {
+  const contexts = REQUIRED_CHECKS.map(r => r.context)
+  const checks = contexts.map((name, i) => ({ id: 100 + i, app: 15368, appSlug: 'github-actions', name,
+    status: 'completed', conclusion: 'success', started: early, completed: done, headSha: head,
+    externalId: 'external-' + (100 + i), checkSuiteId: 900 + i,
+    detailsUrl: 'https://github.com/DenizOner/DogruAdres/actions/runs/' + (500 + i) + '/job/' + (100 + i) }))
+  const runs = [
+    { id: 500, workflow: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH,
+      workflowName: FOUNDATION_WORKFLOW_NAME, event: 'pull_request', headSha: head,
+      attempt: 1, status: 'completed', conclusion: 'success', updated: done },
+    { id: 700, workflow: 12345, workflowPath: '.github/workflows/codeql.yml', workflowName: 'CodeQL',
+      event: 'pull_request', headSha: head, attempt: 1, status: 'completed', conclusion: 'success', updated: done }]
+  return { pr: 1, headSha: head, mergeTreeId: 'e'.repeat(40), requiredContexts: contexts, checks, runs, statuses: [],
+    plan: planFixture(), proofVerifications: {} }
+}
 const input = { dedupChecked: true, disposition: 'no-proposal', summary: 'No enduring change supported.', search: 'Existing rules and PR search checked.' }
 const ci = ciFixture
 const snapshot = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
@@ -107,6 +131,87 @@ test('GAP v2 bindings: feedback or CI change invalidates, posting GAP does not',
   const drifted = good()
   drifted.comments.push(comment('Late feedback', 32, late))
   blocked(drifted, 'PR-GAP-01')
+})
+
+test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner dispositions', () => {
+  const s0 = snapshot(), ci0 = ciEvidenceFingerprint(s0.ci)
+  assert.equal(ciSettled(s0.ci), true)
+  assert.equal(ciEvidenceFingerprint(structuredClone(s0.ci)), ci0, 'settled unchanged evidence stays reusable')
+  const apiContext = 'API backend build — test configuration'
+  const variants = {
+    checkId: ci => { ci.checks[0].id = 999 },
+    runId: ci => { ci.runs[0].id = 999 },
+    runAttempt: ci => { ci.runs[0].attempt = 2 },
+    headSha: ci => { ci.headSha = 'c'.repeat(40); ci.plan.headSha = 'c'.repeat(40) },
+    targetJob: ci => { ci.checks.find(x => x.name === apiContext).detailsUrl = 'https://github.com/DenizOner/DogruAdres/actions/runs/500/job/999' },
+    workflowPath: ci => { ci.runs[0].workflowPath = '.github/workflows/other.yml' },
+    disposition: ci => { ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE' }
+  }
+  for (const [label, mutate] of Object.entries(variants)) {
+    const ci = structuredClone(s0.ci); mutate(ci)
+    assert.notEqual(ciEvidenceFingerprint(ci), ci0, label)
+  }
+  // RUN / REUSED / NOT_APPLICABLE dispositions are pairwise distinguishable.
+  const reusedCi = structuredClone(s0.ci)
+  reusedCi.plan.jobs.api_build = { ...reusedCi.plan.jobs.api_build, decision: 'REUSED',
+    proofRunId: '555', proofAttempt: 2, proofWorkflowId: FOUNDATION_WORKFLOW_ID,
+    proofWorkflowPath: FOUNDATION_WORKFLOW_PATH, proofHeadSha: head, proofJobId: 4242,
+    proofJobName: apiContext, proofCheckRunId: 4242 }
+  const naCi = structuredClone(s0.ci)
+  naCi.plan.jobs.api_build.decision = 'NOT_APPLICABLE'
+  const fingerprints = new Set([ci0, ciEvidenceFingerprint(reusedCi), ciEvidenceFingerprint(naCi)])
+  assert.equal(fingerprints.size, 3)
+  // A skipped required check settles only with matching planner evidence.
+  const skipped = structuredClone(s0.ci)
+  skipped.checks.find(x => x.name === apiContext).conclusion = 'skipped'
+  assert.equal(ciSettled(skipped), false)
+  const skippedNa = structuredClone(skipped)
+  skippedNa.plan.jobs.api_build.decision = 'NOT_APPLICABLE'
+  assert.equal(ciSettled(skippedNa), true)
+  const skippedReused = structuredClone(skipped)
+  skippedReused.plan.jobs.api_build = { ...skippedReused.plan.jobs.api_build, decision: 'REUSED',
+    proofRunId: '555', proofAttempt: 2, proofWorkflowId: FOUNDATION_WORKFLOW_ID,
+    proofWorkflowPath: FOUNDATION_WORKFLOW_PATH, proofHeadSha: head, proofJobId: 4242,
+    proofJobName: apiContext, proofCheckRunId: 4242 }
+  assert.equal(ciSettled(skippedReused), false, 'REUSED without independent re-verification blocks')
+  skippedReused.proofVerifications[apiContext] = { verified: true, runId: 555, attempt: 2,
+    workflowId: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH, headSha: head, jobId: 4242,
+    jobName: apiContext, checkRunId: 4242, status: 'completed', conclusion: 'success' }
+  assert.equal(ciSettled(skippedReused), true)
+  const tamperedProof = structuredClone(skippedReused)
+  tamperedProof.proofVerifications[apiContext].jobId = 9999
+  assert.equal(ciSettled(tamperedProof), false)
+  const malformedProof = structuredClone(skippedReused)
+  delete malformedProof.plan.jobs.api_build.proofJobId
+  malformedProof.proofVerifications[apiContext].jobId = null
+  assert.equal(ciSettled(malformedProof), false)
+  // Missing required check, duplicate identity, missing plan artifact block.
+  const missing = structuredClone(s0.ci)
+  missing.checks = missing.checks.filter(x => x.name !== apiContext)
+  assert.equal(ciSettled(missing), false)
+  const duplicate = structuredClone(s0.ci)
+  duplicate.checks.push({ ...duplicate.checks[0] })
+  assert.equal(ciSettled(duplicate), false)
+  const noPlan = structuredClone(s0.ci); noPlan.plan = null
+  assert.equal(ciSettled(noPlan), false)
+  const noContexts = structuredClone(s0.ci); noContexts.requiredContexts = null
+  assert.equal(ciSettled(noContexts), false)
+  // Skipped required check without planner justification blocks the GAP gate itself.
+  const s = good()
+  s.ci.checks.find(x => x.name === apiContext).conclusion = 'skipped'
+  restampGap(s)
+  blocked(s, 'PR-GAP-01')
+  s.ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE'
+  restampGap(s)
+  assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
+})
+
+test('planner artifact zip reader handles stored and deflate entries, fails closed on garbage', () => {
+  const text = JSON.stringify(planFixture())
+  assert.equal(unzipEntryText(makeZip('ci-impact-plan.json', text, 0), 'ci-impact-plan.json'), text)
+  assert.equal(unzipEntryText(makeZip('ci-impact-plan.json', text, 8), 'ci-impact-plan.json'), text)
+  assert.equal(unzipEntryText(Buffer.from('not a zip'), 'ci-impact-plan.json'), null)
+  assert.equal(unzipEntryText(makeZip('other.json', text), 'ci-impact-plan.json'), null)
 })
 
 test('review applicability: unrelated main delta reuses, relevant delta requires targeted review', () => {
@@ -188,6 +293,23 @@ test('one slot is idempotent and lifecycle independent of merge gate', () => {
   assert.throws(() => makeRecord(merged,analyzed(merged),'final'))
 })
 
+function makeZip(name, text, method = 0) {
+  const raw = Buffer.from(text, 'utf8')
+  const body = method === 8 ? deflateRawSync(raw) : raw
+  const nameBuf = Buffer.from(name, 'utf8')
+  const local = Buffer.alloc(30)
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(method, 8)
+  local.writeUInt32LE(body.length, 18); local.writeUInt32LE(raw.length, 22)
+  local.writeUInt16LE(nameBuf.length, 26)
+  const central = Buffer.alloc(46)
+  central.writeUInt32LE(0x02014b50, 0); central.writeUInt16LE(20, 6); central.writeUInt16LE(method, 10)
+  central.writeUInt32LE(body.length, 20); central.writeUInt32LE(raw.length, 24)
+  central.writeUInt16LE(nameBuf.length, 28); central.writeUInt32LE(0, 42)
+  const eocd = Buffer.alloc(22)
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10)
+  eocd.writeUInt32LE(46 + nameBuf.length, 12); eocd.writeUInt32LE(30 + nameBuf.length + body.length, 16)
+  return Buffer.concat([local, nameBuf, body, central, nameBuf, eocd])
+}
 function fixture(options = {}) {
   let s = snapshot(), writes = 0, reads = 0
   const calls = []
@@ -216,16 +338,26 @@ function fixture(options = {}) {
         [page(true,[first],'cursor1'),page(false,[options.duplicateNode ? first : second],options.duplicateCursor ? 'cursor1' : 'cursor2')]
     }
     const path = args.at(-1)
-    if (path.includes('/check-runs?')) return [{total_count:options.badTotal?2:1,check_runs:[{id:10,app:{id:1},name:'static',status:'completed',conclusion:'success',started_at:early,completed_at:done}]}]
-    if (path.includes('/actions/runs?')) return [{total_count:1,workflow_runs:[{id:11,workflow_id:1,run_attempt:1,status:'completed',conclusion:'success',updated_at:done}]}]
+    if (path.endsWith('/rulesets')) return [{id:1,name:'main rules',target:'branch',enforcement:'active'}]
+    if (path.includes('/rulesets/')) return {rules:[{type:'required_status_checks',parameters:{required_status_checks:REQUIRED_CHECKS.map(r=>({context:r.context}))}}]}
+    if (path.endsWith('/pulls/1')) return {merge_commit_sha:'e'.repeat(40)}
+    if (path.includes('/actions/artifacts?name=')) return {artifacts:[{id:77,name:'ci-impact-plan-'+'e'.repeat(40),expired:false}]}
+    if (path.includes('/check-runs?')) return [{total_count:options.badTotal?2:REQUIRED_CHECKS.length,check_runs:REQUIRED_CHECKS.map((r,i)=>({id:100+i,app:{id:15368,slug:'github-actions'},name:r.context,status:'completed',conclusion:'success',started_at:early,completed_at:done,head_sha:head,external_id:'external-'+(100+i),check_suite:{id:900+i},details_url:'https://github.com/DenizOner/DogruAdres/actions/runs/'+(500+i)+'/job/'+(100+i)}))}]
+    if (path.includes('/actions/runs?')) return [{total_count:2,workflow_runs:[{id:500,workflow_id:FOUNDATION_WORKFLOW_ID,path:FOUNDATION_WORKFLOW_PATH,name:FOUNDATION_WORKFLOW_NAME,event:'pull_request',head_sha:head,run_attempt:1,status:'completed',conclusion:'success',updated_at:done},{id:700,workflow_id:12345,path:'.github/workflows/codeql.yml',name:'CodeQL',event:'pull_request',head_sha:head,run_attempt:1,status:'completed',conclusion:'success',updated_at:done}]}]
     if (path.includes('/statuses?')) return [[]]
     if (path.includes('/issues/') && path.includes('/comments')) return [s.comments.slice(0,1),s.comments.slice(1)]
     if (path.includes('/pulls/') && path.includes('/files')) return [[]]
     if (path.includes('/timeline') || path.includes('/reactions') || path.includes('/pulls/')) return [[]]
     throw Error('Unexpected call: ' + args.join(' '))
   }
-  return { c:client(run), writes:() => writes, calls, restamp: () => {
-    const loaded = client(run).load(1)
+  const binaryRun = args => {
+    const p = args.at(-1)
+    if (p.includes('/actions/artifacts/') && p.endsWith('/zip'))
+      return makeZip('ci-impact-plan.json', JSON.stringify(planFixture()))
+    throw Error('Unexpected binary call: ' + args.join(' '))
+  }
+  return { c:client(run, binaryRun), writes:() => writes, calls, restamp: () => {
+    const loaded = client(run, binaryRun).load(1)
     s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(loaded), ciEvidenceFingerprint: ciEvidenceFingerprint(loaded.ci) })
   } }
 }
@@ -355,7 +487,8 @@ test('separate pending CI work blocks final learning despite a newer successful 
     const clock = kind === 'checks' ? 'started' : 'updated'
     s.ci[kind] = [
       {...previous,[clock]:early,status:'in_progress',conclusion:null},
-      {...previous,[clock]:late,id:previous.id+100,status:'completed',conclusion:'success'}
+      {...previous,[clock]:late,id:previous.id+100,status:'completed',conclusion:'success'},
+      ...s.ci[kind].slice(1)
     ]
     assert.throws(() => makeRecord(s,analyzed(s),'final'),/settled CI/)
     assert.deepEqual(evaluate(s,{requireLearning:false}).failures,['PR-GAP-01'])
