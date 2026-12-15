@@ -630,7 +630,9 @@ async function main() {
         }
         assert.equal(pages, 4)
         assert.equal(new Set(seen).size, seen.length, "pages must be disjoint")
-        assert.equal(seen.length, 109)
+        const totalRows = await tx.unsafe(
+          "select count(*)::int as n from da_hr_employee where organization_id=$1 and deleted_at is null", [ORG])
+        assert.equal(seen.length, totalRows[0].n, "keyset walk must cover every live HR employee in the organization (incl. DR-11 segment rows)")
         assert.deepEqual(seen, [...seen].sort(), "keyset order must be id-ascending across pages")
         for (const id of [employeeA, employeeB, employeeC, employeeD]) assert.ok(seen.includes(id), `missing employee ${id}`)
 
