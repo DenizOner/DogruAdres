@@ -68,7 +68,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   function concealPrivateView(preserveUnopenedClosingLink=false){
     setHidden('workspace',true);clearIdleTimer();
     clearNotifications();if(typeof clearCompanyLauncher==='function')clearCompanyLauncher();if(typeof clearPlatformLauncher==='function')clearPlatformLauncher();if(typeof clearContacts==='function')clearContacts();if(typeof clearInventory==='function')clearInventory();if(typeof clearCompanyVehicles==='function')clearCompanyVehicles();setHidden('company-vehicles-panel',true);if(typeof clearCompanyQuotes==='function')clearCompanyQuotes();setHidden('company-quotes-panel',true);
-    viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;if(typeof clearMfaCodes==='function')clearMfaCodes();timelineCursor=null;timelineOrg='';
+    viewEpoch++;organizationRequest++;timelineRequest++;currentOrg='';linkIntent='';csrf='';loadedScope='';mfaState=null;smtpSettings=null;mfaFlowActive=false;if(typeof clearMfaCodes==='function')clearMfaCodes();timelineCursor=null;timelineOrg='';
     if(typeof clearSmtp==='function')clearSmtp();
     if(typeof clearNameTransfer==='function')clearNameTransfer();
     if(typeof clearPlatformSessionPolicy==='function')clearPlatformSessionPolicy();
@@ -149,7 +149,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   if(typeof lockCurrentSession==='function'&&el('session-lock'))el('session-lock').onclick=lockCurrentSession;
   if(typeof logout==='function'&&el('logout'))el('logout').onclick=()=>logout(false);
   if(typeof logout==='function'&&el('logout-all'))el('logout-all').onclick=()=>logout(true);
-  async function load(){if(document.hidden){concealPrivateView(true);return}const epoch=++viewEpoch;if(el('workspace')&&el('workspace').hidden){setHidden('login',true);setHidden('register-details',true);setHidden('da-session-loading',false);}if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();try{setHidden('smtp-platform',true);smtpSettings=null;const me=await api('session');if(platformMailLinkPreservedPerson&&
+  async function load(){if(document.hidden){concealPrivateView(true);return}if(mfaFlowActive)return;const epoch=++viewEpoch;if(el('workspace')&&el('workspace').hidden){setHidden('login',true);setHidden('register-details',true);setHidden('da-session-loading',false);}if(typeof clearOrganizationReviews==='function')clearOrganizationReviews();try{setHidden('smtp-platform',true);smtpSettings=null;const me=await api('session');if(platformMailLinkPreservedPerson&&
        platformMailLinkPreservedPerson!==me.person_id&&typeof clearPrivateClosingEmailLink==='function')clearPrivateClosingEmailLink();
     if(currentPersonId&&currentPersonId!==me.person_id){concealPrivateView();setHidden('da-session-loading',true);setHidden('login',false);status('Oturum kimliği değişti. Erişimi yeniden doğrulayın.');return}csrf=me.csrf_token;currentPersonId=me.person_id;if(typeof me.idle_timeout_seconds==='number'&&me.idle_timeout_seconds>=300)idleTimeoutSeconds=me.idle_timeout_seconds;setText('person','Person: '+me.person_id);const emailStatus=me.email_verification==='verified'?'E-posta: Native doğrulama kaydı mevcut.':me.email_verification==='not_verified'?'E-posta: Doğrulanmış kayıt bulunamadı.':'E-posta: Doğrulama durumu şu anda okunamıyor.';setText('verification-email',emailStatus);setText('personal-badge-email',emailStatus);
     const p=location&&typeof location.pathname==='string'?location.pathname:'/personal';
@@ -171,7 +171,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     if(isPersRoute&&platformMailLinkToken&&!document.hidden&&
        (!platformMailLinkPreservedPerson||platformMailLinkPreservedPerson===me.person_id))
       setHidden('platform-closing-email-link-panel',false);
-    setHidden('da-session-loading',true);setHidden('login',true);setHidden('register-details',true);setHidden('session-lock',false);if(el('session-lock'))el('session-lock').disabled=false;setHidden('notification-bell',false);void notifications();setHidden('workspace',false);resetIdleTimer();status('Oturum açık');
+    setHidden('da-session-loading',true);mfaFlowActive=false;setHidden('login',true);setHidden('register-details',true);setHidden('session-lock',false);if(el('session-lock'))el('session-lock').disabled=false;setHidden('notification-bell',false);void notifications();setHidden('workspace',false);resetIdleTimer();status('Oturum açık');
     if(isPersRoute){
       // A legacy personal URL must not retain or imply an Organization scope.
       const personalQuery=new URLSearchParams(location.search);
@@ -206,6 +206,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       if(typeof loadPlatformLauncher==='function')void loadPlatformLauncher();
     }    }catch{
       if(epoch!==viewEpoch)return;
+      if(mfaFlowActive)return;
       // Preserve only a never-opened notice while anonymous; clear authenticated
       // private state before any further lock-status network request.
       concealPrivateView(!currentPersonId);
@@ -273,7 +274,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   };
   if(el('mfa-enroll-launch'))el('mfa-enroll-launch').onclick=()=>{
     if(!mfaState||mfaState.platform.platform_mode==='disabled'||mfaState.native_factor_state==='enabled')return;
-    el('workspace').hidden=true;el('mfa-enrollment').hidden=false;
+    el('workspace').hidden=true;el('mfa-enrollment').hidden=false;mfaFlowActive=true;
     el('mfa-enroll-start').hidden=false;el('mfa-enroll-verify').hidden=true;
     el('mfa-enroll-start').reset();el('mfa-enroll-start').querySelector('button').disabled=false;
     el('mfa-enroll-secret').textContent='';el('mfa-seed').value='';el('mfa-seed-region').hidden=true;
@@ -291,7 +292,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     for(const form of el('mfa-enrollment').querySelectorAll('form'))form.reset();
     let failed=false;
     try{await api('session',{method:'DELETE'})}catch{failed=true}
-    el('mfa-enrollment').hidden=true;void showLoginAfterLockCheck();
+    el('mfa-enrollment').hidden=true;mfaFlowActive=false;void showLoginAfterLockCheck();
     button.disabled=false;
     status(failed
       ?'Kurulum oturumu kapatılamadı; durumunuzu yeniden giriş yaparak kontrol edin.'
@@ -340,7 +341,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       })});
       csrf=data.csrf_token;
       el('mfa-enroll-secret').textContent='';el('mfa-seed').value='';el('mfa-seed-region').hidden=true;
-      el('mfa-enroll-verify').hidden=true;el('mfa-enrollment').hidden=true;
+      el('mfa-enroll-verify').hidden=true;el('mfa-enrollment').hidden=true;mfaFlowActive=false;
       e.target.reset();await load();
     }catch(err){status(err.message);if(!err.uncertain)button.disabled=false}
   };
@@ -385,10 +386,12 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
         body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});
       csrf=data.csrf_token;e.target.reset();
       if(data.challenge_required){
+        mfaFlowActive=true;
         el('login').hidden=true;el('challenge').hidden=false;
         // Form reset does not fire change; sync the TOTP/recovery validator on every new challenge.
         el('challenge').elements.method.onchange();status('İkinci faktör gerekli');
       }else if(data.enrollment_required){
+        mfaFlowActive=true;
         el('login').hidden=true;el('mfa-enrollment').hidden=false;
         el('mfa-enroll-start').hidden=false;el('mfa-enroll-verify').hidden=true;
         el('mfa-enroll-secret').textContent='';el('mfa-seed').value='';el('mfa-seed-region').hidden=true;
@@ -404,7 +407,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     field.pattern=recovery?'[A-Za-z0-9-]{8,128}':'[0-9]{6}';
     field.autocomplete=recovery?'off':'one-time-code';
   };
-  el('challenge').onsubmit=async e=>{e.preventDefault();try{const data=await api('challenge',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});csrf=data.csrf_token;e.target.reset();el('challenge').hidden=true;await load()}catch(e){status(e.message)}};
+  el('challenge').onsubmit=async e=>{e.preventDefault();try{const data=await api('challenge',{method:'POST',body:JSON.stringify(Object.fromEntries(new FormData(e.target)))});csrf=data.csrf_token;e.target.reset();el('challenge').hidden=true;mfaFlowActive=false;await load()}catch(e){status(e.message)}};
   if(el('link-account'))el('link-account').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const values=Object.fromEntries(new FormData(e.target));const result=await api('links',{method:'POST',body:JSON.stringify({action:'begin',...values})});linkIntent=result.intent;e.target.reset();el('link-confirm').reset();el('link-confirm').querySelector('button').disabled=false;el('link-confirm').hidden=false;el('link-confirm').elements.code.required=result.challenge_required;status(result.challenge_required?'İkincil hesap için MFA gerekli':'İkincil sahiplik doğrulandı; bağlantıyı tamamlayın')}catch(err){status(err.message)}finally{b.disabled=false}};
   if(el('link-confirm'))el('link-confirm').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button');b.disabled=true;try{const code=new FormData(e.target).get('code');await api('links',{method:'POST',body:JSON.stringify({action:'complete',intent:linkIntent,...(code?{code}:{})})});linkIntent='';e.target.reset();e.target.hidden=true;await links();status('Hesap bağlantısı tamamlandı')}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
   if(el('provision'))el('provision').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button'),v=new FormData(e.target);b.disabled=true;try{const result=await api('/platform',{method:'POST',body:JSON.stringify({name:v.get('name'),initial_owners:[{actor_type:v.get('type1'),actor_id:v.get('owner1')},{actor_type:v.get('type2'),actor_id:v.get('owner2')}]})});el('provision-result').textContent=JSON.stringify(result,null,2);status('Kuruluş oluşturuldu');e.target.reset()}catch(err){status(err.message);if(!err.uncertain)b.disabled=false}};
