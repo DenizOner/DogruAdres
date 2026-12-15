@@ -132,6 +132,15 @@ export class AccountLifecycleOperations {
       [input.person_id],
     )
     if (rows.length !== 1 || rows[0].disabled_at === null) throw new IdentityAccessDenied()
+    // FND-05: suspension and anonymization are distinct terminal states.
+    // A person with a completed anonymized deletion request can never be
+    // revived through suspension reactivation.
+    const anonymized = await db.execute(
+      `select 1 as ok from da_person_deletion_request
+       where person_id = ? and state = 'anonymized' and deleted_at is null limit 1`,
+      [input.person_id],
+    )
+    if (anonymized.length) throw new IdentityAccessDenied()
     const audit = await this.auditAndFlush(db, ctx, {
       actor_person_id: staff.person_id,
       actor_type: staff.actor_type,
@@ -237,14 +246,16 @@ export class AccountLifecycleOperations {
     return { id: input.request_id, state: "cancelled" }
   }
 
-  /** Guarded retained-class count: only counts when table+column exist. */
-  private async countIfPresent(db: SecuritySql, table: string, column: string, value: string): Promise<number> {
-    const cols = await db.execute(
-      `select 1 as ok from information_schema.columns
-       where table_schema='public' and table_name=? and column_name=? limit 1`,
-      [table, column],
-    )
-    if (!cols.length) return 0
+  /** Fail-closed retained-class count (DA-FOUNDATION-COMPLETE-02 §5
+   *  FND-02): a required retention table/column that is absent is an
+   *  UNKNOWN/BLOCKED schema state, never a zero count. Anonymization
+   *  must stop instead of assuming "nothing to retain". Only classes
+   *  with a verified deployment capability may be NOT_APPLICABLE —
+   *  currently none. Every class here is checked by a DIRECT query on
+   *  the exact table: no `information_schema` pre-probe is used, so a
+   *  missing table surfaces as a hard error instead of a silent zero,
+   *  and partial counts can never mask a later blocked class. */
+  private async countRequired(db: SecuritySql, table: string, column: string, value: string): Promise<number> {
     const ident = (s: string) => '"' + s.replace(/"/g, "") + '"'
     const rows = await db.execute(
       `select count(*)::int as n from ${ident(table)} where ${ident(column)} = ?`,
@@ -278,24 +289,26 @@ export class AccountLifecycleOperations {
 
     // Retention assessment: any retained class blocks anonymization.
     const counts: Record<string, number> = {}
-    counts.memberships = await this.countIfPresent(db, "da_organization_membership", "person_id", personId)
-    counts.accepted_invitations = await this.countIfPresent(db, "da_organization_invitation", "accepted_by_person_id", personId)
-    counts.org_contacts = await this.countIfPresent(db, "da_org_contact", "person_id", personId)
-    counts.hr_employee_links = await this.countIfPresent(db, "da_hr_employee", "linked_person_id", personId)
-    counts.organization_applications = await this.countIfPresent(db, "da_organization_application", "applicant_person_id", personId)
-    // Orders: count by the person's customer actor ids when core table exists.
+    counts.memberships = await this.countRequired(db, "da_organization_membership", "person_id", personId)
+    counts.accepted_invitations = await this.countRequired(db, "da_organization_invitation", "accepted_by_person_id", personId)
+    counts.org_contacts = await this.countRequired(db, "da_org_contact", "person_id", personId)
+    counts.hr_employee_links = await this.countRequired(db, "da_hr_employee", "linked_person_id", personId)
+    counts.organization_applications = await this.countRequired(db, "da_organization_application", "applicant_person_id", personId)
+    // Orders (FND-02/FND-03): the Medusa core table must be present and
+    // countable; its absence is UNKNOWN/BLOCKED, never zero. Count for
+    // ALL historical customer mappings — including soft-deleted ones —
+    // so a mapping deleted before processing cannot hide retained orders.
     let orderCount = 0
     const hasOrders = await db.execute(
       `select to_regclass('public."order"') is not null as present`,
     )
-    if (hasOrders?.[0]?.present === true) {
-      const actors = await db.execute(
-        `select actor_id from da_actor_mapping where person_id = ? and actor_type = 'customer' and deleted_at is null`,
-        [personId],
-      )
-      for (const a of actors) {
-        orderCount += await this.countIfPresent(db, "order", "customer_id", String(a.actor_id))
-      }
+    if (hasOrders?.[0]?.present !== true) throw new IdentityAccessDenied()
+    const actors = await db.execute(
+      `select actor_id from da_actor_mapping where person_id = ? and actor_type = 'customer'`,
+      [personId],
+    )
+    for (const a of actors) {
+      orderCount += await this.countRequired(db, "order", "customer_id", String(a.actor_id))
     }
     counts.orders = orderCount
     const blocking = Object.entries(counts).filter(([, n]) => n > 0)
@@ -361,6 +374,25 @@ export class AccountLifecycleOperations {
        where person_id = ? and deleted_at is null`,
       [personId],
     )
+    // Secondary identity lifecycle (FND-04): mirror unlink semantics —
+    // verified bindings are revoked and every delegated/native credential
+    // is retired in the same transaction, so no delegated identity can
+    // regain access after anonymization.
+    await db.execute(
+      `update da_verified_actor_binding set revoked_at = clock_timestamp()
+       where person_id = ? and revoked_at is null`,
+      [personId],
+    )
+    await db.execute(
+      `update da_actor_credential set retired_at = clock_timestamp()
+       where binding_id in (select id from da_verified_actor_binding where person_id = ?) and retired_at is null`,
+      [personId],
+    )
+    await db.execute(
+      `update da_native_credential set retired_at = clock_timestamp()
+       where session_id in (select id from da_browser_session where person_id = ?) and retired_at is null`,
+      [personId],
+    )
     const updated = await db.execute(
       `update da_person_deletion_request
        set state='anonymized', assessment=?, assessed_by_person_id=?, assessed_at=clock_timestamp(),
@@ -388,7 +420,11 @@ export class AccountLifecycleOperations {
       id: r.id,
       person_id: r.person_id,
       requested_by_person_id: r.requested_by_person_id,
-      reason: r.reason ?? null,
+      // FND-04 privacy minimization: the free-text deletion reason is
+      // personal data of the requester. The broad operator list exposes
+      // only that a reason exists; the full text requires the narrower
+      // account-suspend audit path and is never bulk-listed.
+      reason: r.reason ? "[redacted]" : null,
       state: r.state,
       assessment: r.assessment ?? null,
       assessed_by_person_id: r.assessed_by_person_id ?? null,

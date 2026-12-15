@@ -23,8 +23,15 @@ export function RegisterClient() {
     e.preventDefault()
     if (submitting) return
     if (!strength.valid) {
+      const missing: string[] = []
+      if (!strength.minLength) missing.push("8–128 karakter arası uzunluk")
+      if (!strength.hasUpper) missing.push("en az bir büyük harf")
+      if (!strength.hasLower) missing.push("en az bir küçük harf")
+      if (!strength.hasDigit) missing.push("en az bir rakam")
+      if (!strength.hasSpecial) missing.push("en az bir özel karakter (boşluk sayılmaz)")
+      if (!strength.notCommon) missing.push("yaygın/zayıf bir parola olmama koşulu")
       setErrorMessage(
-        "Parolanız en az 8 karakter olmalı ve en az bir büyük harf, bir küçük harf, bir rakam ve bir özel karakter içermelidir."
+        `Parolanız şu koşulu karşılamıyor: ${missing.join(", ")}. Lütfen düzeltip yeniden deneyin.`
       )
       return
     }
@@ -71,7 +78,7 @@ export function RegisterClient() {
         setErrorMessage("Çok fazla deneme yapıldı. Lütfen bir süre sonra yeniden deneyin.")
       } else if (response.status === 400) {
         setErrorMessage(
-          "Kayıt bilgileri geçersiz. Cep telefonu (+905XXXXXXXXX gibi 6-20 hane) ve parola kurallarını (en az 8 karakter, büyük/küçük harf, rakam, özel karakter) kontrol edin."
+          "Kayıt bilgileri geçersiz. Cep telefonu (+905XXXXXXXXX gibi 6-20 hane) ve parola kurallarını (8–128 karakter; büyük harf, küçük harf, rakam ve özel karakter) kontrol edin."
         )
       } else if (response.status === 403 || response.status === 409) {
         setErrorMessage(

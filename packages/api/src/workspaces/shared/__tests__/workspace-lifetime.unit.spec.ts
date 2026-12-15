@@ -16,13 +16,16 @@ function harness(interactiveFollowDom=false, mode:'personal'|'organization'='org
     ({textContent:'',dataset:{},disabled:false,children:[] as any[],
       setAttribute(){},append(...items:any[]){this.children.push(...items)},remove(){}}):
     ({textContent:''}),addEventListener:(n:string,f:Function)=>listeners.set(n,f)}
-  const context=createContext({document,window:{addEventListener:(n:string,f:Function)=>listeners.set(n,f)},location:new URL('https://app.example.invalid/' + mode),URL,history:{replaceState(){}},URLSearchParams,setInterval:(f:Function)=>listeners.set('poll',f),fetch:(path:string,options:any)=>new Promise(resolve=>pending.push({path,options,resolve}))})
+  const assigned:string[]=[]
+  const location:any=new URL('https://app.example.invalid/' + mode)
+  location.assign=(url:string)=>{assigned.push(url)}
+  const context=createContext({document,window:{addEventListener:(n:string,f:Function)=>listeners.set(n,f)},location,URL,history:{replaceState(){}},URLSearchParams,setInterval:(f:Function)=>listeners.set('poll',f),fetch:(path:string,options:any)=>new Promise(resolve=>pending.push({path,options,resolve}))})
   const scripts=trustedInlineScripts(source)
   // Execute the early token capture too; workspace lifetime keeps its original assertions.
   // The retired Person-only launcher no longer adds server-side URL placeholders.
   for(const script of scripts)runInContext(script,context)
   runInContext('links=async()=>{};refreshMfa=async()=>{};refreshSmtp=async()=>{};notifications=async()=>{}',context)
-  return {context,el,pending,listeners,document}
+  return {context,el,pending,listeners,document,assigned}
 }
 const tick=()=>new Promise<void>(r=>setImmediate(r))
 async function answer(h:ReturnType<typeof harness>,path:string,data:any,ok=true){const p=h.pending.find(p=>p.path===path&&!p.answered)!;p.answered=true;p.resolve({ok,status:ok?200:403,json:async()=>data});await tick()}
@@ -669,7 +672,13 @@ describe('private workspace lifetime (script regression only)',()=>{
   })
   it('clears private context when the visible observer is denied',async()=>{
     const h=harness();await loaded(h)
-    const poll=h.listeners.get('poll')!();await tick();await answer(h,'/personal/organizations',{message:'Access denied'},false);await poll
+    const poll=h.listeners.get('poll')!();await tick();await answer(h,'/personal/organizations',{message:'Access denied'},false)
+    // DA-FOUNDATION-COMPLETE-02 §2.2: the poll checks lock state before
+    // painting the login form; answer not-locked so the form appears.
+    await tick()
+    expect(h.pending.some(p=>p.path==='/personal/lock'&&!p.answered)).toBe(true)
+    await answer(h,'/personal/lock',{locked:false})
+    await poll
     expect(h.el('workspace').hidden).toBe(true);expect(h.el('organizations').children).toHaveLength(0);expect(h.el('person').textContent).toBe('')
     expect(h.el('login').hidden).toBe(false)
   })
@@ -727,7 +736,9 @@ describe('private workspace lifetime (script regression only)',()=>{
     expect(h.el('notification-bell').hidden).toBe(true)
     expect(h.el('notification-list').children).toHaveLength(0)
     expect(h.el('person').textContent).toBe('')
-    expect(h.el('login').hidden).toBe(false)
+    // DA-FOUNDATION-COMPLETE-02 §2.2: the in-page email+password login
+    // form must NOT be painted while the lock DELETE is in flight.
+    expect(h.el('login').hidden).toBe(true)
     const sent=h.pending.find(p=>p.path==='/personal/session?action=lock'&&!p.answered)!
     expect(sent.options.method).toBe('DELETE')
     expect(sent.options.credentials).toBe('same-origin')
@@ -736,6 +747,10 @@ describe('private workspace lifetime (script regression only)',()=>{
     await request
     expect(h.el('status').textContent).toContain('Oturum kilitlendi.')
     expect(h.el('workspace').hidden).toBe(true)
+    // Confirmed lock navigates to the single canonical lock screen and
+    // never reveals the username-asking in-page login form.
+    expect(h.assigned.some(u=>u.startsWith('/lock-screen'))).toBe(true)
+    expect(h.el('login').hidden).toBe(true)
   })
   it('does not claim a completed lock after a rejected native revoke',async()=>{
     const h=harness();await loaded(h)
