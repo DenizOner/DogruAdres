@@ -145,26 +145,73 @@ function columnIndexFromRef(ref: string): number {
 }
 
 function attr(tagAttrs: string, name: string): string | null {
-  const m = tagAttrs.match(new RegExp(`\\b${name}="([^"]*)"`))
-  return m ? m[1] : null
+  // Linear indexOf lookup (A4): a regex over an attacker-sized tag slice
+  // rescans per candidate when the closing quote is absent.
+  const needle = `${name}="`
+  let pos = 0
+  for (;;) {
+    const at = tagAttrs.indexOf(needle, pos)
+    if (at < 0) return null
+    const valueStart = at + needle.length
+    const valueEnd = tagAttrs.indexOf('"', valueStart)
+    if (valueEnd < 0) return null
+    return tagAttrs.slice(valueStart, valueEnd)
+  }
+}
+
+function extractV(body: string): string {
+  const start = body.indexOf("<v>")
+  if (start < 0) return ""
+  const end = body.indexOf("</v>", start + 3)
+  if (end < 0) return ""
+  return body.slice(start + 3, end)
 }
 
 function firstSheetPath(entries: Map<string, ZipEntry>, read: (path: string) => string): string {
   const workbook = entries.get("xl/workbook.xml")
   const relsEntry = entries.get("xl/_rels/workbook.xml.rels")
   if (workbook && relsEntry) {
+    // Linear scans (A4): no regex over attacker-sized workbook/rels parts.
     const wbXml = read("xl/workbook.xml")
-    const sheetMatch = wbXml.match(/<sheet\b[^>]*\br:id="([^"]+)"/)
-    if (sheetMatch) {
+    let sheetRelId: string | null = null
+    let wbPos = 0
+    for (;;) {
+      const at = wbXml.indexOf("<sheet", wbPos)
+      if (at < 0) break
+      const next = wbXml[at + 6]
+      if (next !== " " && next !== "\t" && next !== "\n" && next !== "\r" && next !== ">" && next !== "/") {
+        wbPos = at + 6
+        continue
+      }
+      if (wbXml.startsWith("<sheet ", at) || wbXml.startsWith("<sheet>", at) || wbXml.startsWith("<sheet\t", at)) {
+        const tagEnd = wbXml.indexOf(">", at)
+        if (tagEnd < 0) break
+        sheetRelId = attr(wbXml.slice(at + 6, tagEnd), "r:id")
+        if (sheetRelId) break
+      }
+      wbPos = at + 6
+    }
+    if (sheetRelId) {
       const relsXml = read("xl/_rels/workbook.xml.rels")
-      const relRe = /<Relationship\b([^>]*)\/>/g
-      let m: RegExpExecArray | null
-      while ((m = relRe.exec(relsXml)) !== null) {
-        if (attr(m[1], "Id") === sheetMatch[1]) {
-          const target = attr(m[1], "Target") ?? ""
+      let relPos = 0
+      for (;;) {
+        const at = relsXml.indexOf("<Relationship", relPos)
+        if (at < 0) break
+        const next = relsXml[at + 13]
+        if (next !== " " && next !== "\t" && next !== "\n" && next !== "\r" && next !== ">" && next !== "/") {
+          relPos = at + 13
+          continue
+        }
+        const tagEnd = relsXml.indexOf(">", at)
+        if (tagEnd < 0) break
+        const attrs = relsXml.slice(at + 13, tagEnd)
+        if (attr(attrs, "Id") === sheetRelId) {
+          const target = attr(attrs, "Target") ?? ""
           const normalized = target.startsWith("/") ? target.slice(1) : target.startsWith("xl/") ? target : `xl/${target.replace(/^\.\//, "")}`
           if (entries.has(normalized)) return normalized
+          break
         }
+        relPos = tagEnd + 1
       }
     }
   }
@@ -218,7 +265,20 @@ export function parseXlsxToRows(buffer: Buffer): string[][] {
   const sheetXml = readText(sheetPath)
   if (sheetXml.length > MAX_SHEET_XML_CHARS) fail("IMPORT_XLSX_TOO_LARGE")
   // Any formula anywhere rejects the whole file: results are never trusted.
-  if (/<f(?:\s[^>]*)?>/.test(sheetXml) || /<f\s*\//.test(sheetXml)) fail("IMPORT_XLSX_FORMULA")
+  // Linear scan (A4): a "<f" tag boundary (space, tab, newline, '/', '>')
+  // is a formula element; the first hit rejects immediately.
+  {
+    let fPos = 0
+    for (;;) {
+      const at = sheetXml.indexOf("<f", fPos)
+      if (at < 0) break
+      const next = sheetXml[at + 2]
+      if (next === " " || next === "\t" || next === "\n" || next === "\r" || next === ">" || next === "/") {
+        fail("IMPORT_XLSX_FORMULA")
+      }
+      fPos = at + 2
+    }
+  }
 
   const rows: string[][] = []
   const findTagEnd = (xml: string, from: number): number => xml.indexOf(">", from)
@@ -269,7 +329,7 @@ export function parseXlsxToRows(buffer: Buffer): string[][] {
       const type = attr(attrs, "t") ?? "n"
       let value = ""
       if (type === "s") {
-        const raw = (body.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? "").trim()
+        const raw = extractV(body).trim()
         // A3: missing/empty <v> is an empty cell, never sharedStrings[0].
         if (raw !== "") {
           const idx = Number(raw)
@@ -278,11 +338,11 @@ export function parseXlsxToRows(buffer: Buffer): string[][] {
       } else if (type === "inlineStr") {
         value = textContent(body)
       } else if (type === "str") {
-        value = decodeXmlEntities(body.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? "")
+        value = decodeXmlEntities(extractV(body))
       } else if (type === "e") {
         fail("IMPORT_XLSX_INVALID")
       } else {
-        value = decodeXmlEntities(body.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? "")
+        value = decodeXmlEntities(extractV(body))
       }
       const at = ref ? columnIndexFromRef(ref) : cells.length
       if (at < 0 || at >= IMPORT_MAX_COLUMNS) fail("IMPORT_TOO_MANY_COLUMNS")

@@ -119,4 +119,9 @@ describe("dogruadres-rehber XLSX import reader (REH-050)", () => {
     const sheet = `<?xml version="1.0"?><worksheet><sheetData>${"<row>".repeat(5000)}</sheetData></worksheet>`
     expect(() => parseXlsxToRows(xlsxWithSheet(sheet))).toThrow("IMPORT_XLSX_INVALID")
   })
+
+  it("A4: repeated unterminated formula tokens reject promptly as formula", () => {
+    const sheet = sheetWith(`<row r="1">${"<f ".repeat(5000)}</row>`)
+    expect(() => parseXlsxToRows(xlsxWithSheet(sheet))).toThrow("IMPORT_XLSX_FORMULA")
+  })
 })
