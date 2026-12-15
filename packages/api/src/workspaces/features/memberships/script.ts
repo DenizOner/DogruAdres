@@ -197,9 +197,11 @@ export const scriptMemberships: string = `  function clearMemberships(){
           b.onclick=async()=>{b.disabled=true;await fn();};
           row.append(b);return b;
         };
-        if(mine&&r.state==='notice_sent')addBtn('İtiraz et',async()=>{await actOnOwnerRemoval('object',r.id,{})});
-        if(r.state==='notice_sent'||r.state==='objected')addBtn('Yürüt (10. gün)',async()=>{await actOnOwnerRemoval('execute',r.id,{})});
-        if(mine&&r.state==='removed')addBtn('İnceleme iste',async()=>{ownerRemovalTarget=r.id;el('owner-removal-review-form').hidden=false;el('owner-removal-review-reason').focus();});
+        // Canonical server states (models/owner-removal.ts):
+        // pending_objection -> objected | executed -> review_*
+        if(mine&&r.state==='pending_objection')addBtn('İtiraz et',async()=>{await actOnOwnerRemoval('object',r.id,{})});
+        if(r.state==='pending_objection')addBtn('Yürüt (10. gün)',async()=>{await actOnOwnerRemoval('execute',r.id,{})});
+        if(mine&&r.state==='executed')addBtn('İnceleme iste',async()=>{ownerRemovalTarget=r.id;el('owner-removal-review-form').hidden=false;el('owner-removal-review-reason').focus();});
         el('owner-removals').append(row);
       }
       el('owner-removals-status').textContent=data.removals.length?'Kaldırma süreçleri güncellendi.':'Gösterilecek süreç bulunmuyor.';

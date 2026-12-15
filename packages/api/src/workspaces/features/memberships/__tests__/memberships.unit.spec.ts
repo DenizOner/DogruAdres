@@ -571,5 +571,33 @@ describe("personal memberships route", () => {
       await prevDone
       await select
     })
+
+    it("DR-01: canonical states render object/execute/review buttons only where allowed", async () => {
+      const h = createUiHarness()
+      runInContext("currentPersonId='p_target'", h.context)
+      const done = h.select(orgId)
+      h.state.pending[0].resolve({ organizations: [{ id: orgId, name: "Test Org", role: "member" }] })
+      await settle()
+      const call = runInContext(`loadOwnerRemovals(${JSON.stringify(orgId)}, organizationRequest)`, h.context)
+      await settle()
+      const get = h.state.pending.find(p => p.path.startsWith("/organization/owner-removals") && p.options?.method !== "POST")!
+      expect(get).toBeDefined()
+      get.resolve({ removals: [
+        { id: "rem_pending", state: "pending_objection", target_person_id: "p_target", reason: "güven", notice_at: null },
+        { id: "rem_executed", state: "executed", target_person_id: "p_target", reason: null, notice_at: null },
+        { id: "rem_other_pending", state: "pending_objection", target_person_id: "p_other", reason: null, notice_at: null },
+      ] })
+      await call
+      await settle()
+      const rows = h.el("owner-removals").children
+      const texts = rows.map((r: any) => JSON.stringify(r.children.map((c: any) => c.textContent)))
+      expect(texts.some(t => t.includes("İtiraz et"))).toBe(true)
+      expect(texts.some(t => t.includes("Yürüt (10. gün)"))).toBe(true)
+      expect(texts.some(t => t.includes("İnceleme iste"))).toBe(true)
+      const flat = rows.flatMap((r: any) => r.children.map((c: any) => c.textContent))
+      expect(flat.filter((t: string) => t === "İtiraz et")).toHaveLength(1)
+      expect(flat.filter((t: string) => t === "İnceleme iste")).toHaveLength(1)
+      void done
+    })
   })
 })

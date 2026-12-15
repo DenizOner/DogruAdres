@@ -42,7 +42,7 @@ describe("owner-removals route (DR-01 FND-07)", () => {
 
   it("GET lists removals for the organization; 403 when scope denies", async () => {
     service.personalListOwnerRemovals.mockResolvedValue([
-      { id: REM, state: "notice_sent", target_person_id: "daprs_t" },
+      { id: REM, state: "pending_objection", target_person_id: "daprs_t" },
     ])
     await GET({ headers: {}, query: { organization: ORG } } as never, res)
     expect(service.personalListOwnerRemovals).toHaveBeenCalledWith("synthetic-token", ORG)
@@ -55,7 +55,7 @@ describe("owner-removals route (DR-01 FND-07)", () => {
   })
 
   it("POST initiate delegates with organization/membership/reason and returns 201", async () => {
-    service.personalInitiateOwnerRemoval.mockResolvedValue({ id: REM, state: "notice_sent" })
+    service.personalInitiateOwnerRemoval.mockResolvedValue({ id: REM, state: "pending_objection" })
     await POST({ headers: {}, body: { action: "initiate", organization_id: ORG, membership_id: MEM, reason: "güven kaybı" } } as never, res)
     expect(service.personalInitiateOwnerRemoval).toHaveBeenCalledWith("synthetic-token", {
       organization_id: ORG, membership_id: MEM, reason: "güven kaybı",
@@ -69,7 +69,7 @@ describe("owner-removals route (DR-01 FND-07)", () => {
     expect(service.personalObjectOwnerRemoval).toHaveBeenCalledWith("synthetic-token", { removal_id: REM })
 
     res = makeRes()
-    service.personalExecuteOwnerRemoval.mockResolvedValue({ state: "removed" })
+    service.personalExecuteOwnerRemoval.mockResolvedValue({ state: "executed" })
     await POST({ headers: {}, body: { action: "execute", removal_id: REM } } as never, res)
     expect(service.personalExecuteOwnerRemoval).toHaveBeenCalledWith("synthetic-token", { removal_id: REM })
 
@@ -90,7 +90,7 @@ describe("owner-removals route (DR-01 FND-07)", () => {
   })
 
   it("POST decide_review requires outcome upheld|reversed and delegates", async () => {
-    service.personalDecideOwnerRemovalReview.mockResolvedValue({ state: "removed" })
+    service.personalDecideOwnerRemovalReview.mockResolvedValue({ state: "review_reversed" })
     await POST({ headers: {}, body: { action: "decide_review", removal_id: REM, outcome: "reversed", reason: "kanıt yetersiz" } } as never, res)
     expect(service.personalDecideOwnerRemovalReview).toHaveBeenCalledWith("synthetic-token", {
       removal_id: REM, outcome: "reversed", reason: "kanıt yetersiz",
