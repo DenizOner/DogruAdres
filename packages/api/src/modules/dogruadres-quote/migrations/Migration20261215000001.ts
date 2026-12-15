@@ -118,7 +118,7 @@ export class Migration20261215000001 extends Migration {
         SELECT q."id", q."organization_id"
         FROM "da_quote" q
         JOIN LATERAL (
-          SELECT v."recipient_contact_id", v."version_number"
+          SELECT v."recipient_contact_id", v."version_number", v."created_at" AS "ev_created_at"
           FROM "da_quote_version" v
           WHERE v."quote_id" = q."id" AND v."organization_id" = q."organization_id"
             AND v."deleted_at" IS NULL AND v."recipient_contact_id" IS NOT NULL
@@ -148,7 +148,7 @@ export class Migration20261215000001 extends Migration {
               SELECT 1 FROM sent_audit sa
               WHERE sa."quote_id" = q."id" AND sa."organization_id" = q."organization_id"
                 AND sa."first_sent_audit_at" < '2026-12-13T15:49:00Z'::timestamptz
-                AND sa."first_sent_audit_at" > ev."created_at"
+                AND sa."first_sent_audit_at" > ev."ev_created_at"
             )
           )
       )
