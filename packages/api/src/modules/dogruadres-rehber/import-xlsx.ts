@@ -183,13 +183,13 @@ function firstSheetPath(entries: Map<string, ZipEntry>, read: (path: string) => 
         wbPos = at + 6
         continue
       }
-      if (wbXml.startsWith("<sheet ", at) || wbXml.startsWith("<sheet>", at) || wbXml.startsWith("<sheet\t", at)) {
-        const tagEnd = wbXml.indexOf(">", at)
-        if (tagEnd < 0) break
-        sheetRelId = attr(wbXml.slice(at + 6, tagEnd), "r:id")
-        if (sheetRelId) break
-      }
-      wbPos = at + 6
+      // Advance past the whole tag after examining it (A4-WB): rescanning
+      // the same tag region per repeated token would be quadratic.
+      const tagEnd = wbXml.indexOf(">", at)
+      if (tagEnd < 0) break
+      sheetRelId = attr(wbXml.slice(at + 6, tagEnd), "r:id")
+      wbPos = tagEnd + 1
+      if (sheetRelId) break
     }
     if (sheetRelId) {
       const relsXml = read("xl/_rels/workbook.xml.rels")

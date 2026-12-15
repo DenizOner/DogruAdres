@@ -124,4 +124,18 @@ describe("dogruadres-rehber XLSX import reader (REH-050)", () => {
     const sheet = sheetWith(`<row r="1">${"<f ".repeat(5000)}</row>`)
     expect(() => parseXlsxToRows(xlsxWithSheet(sheet))).toThrow("IMPORT_XLSX_FORMULA")
   })
+
+  it("A4-WB: newline-separated first-sheet tag resolves via workbook rels, not fallback", () => {
+    const workbook = `<?xml version="1.0"?><workbook><sheets><sheet\nname="Veri" sheetId="7" r:id="rId9"/></sheets></workbook>`
+    const rels = `<?xml version="1.0"?><Relationships><Relationship Id="rId9" Type="x/worksheet" Target="worksheets/data.xml"/></Relationships>`
+    const decoy = sheetWith(`<row r="1"><c r="A1" t="inlineStr"><is><t>YANLIŞ</t></is></c></row>`)
+    const real = sheetWith(`<row r="1"><c r="A1" t="inlineStr"><is><t>DOĞRU</t></is></c></row>`)
+    const buf = buildZip([
+      { name: "xl/workbook.xml", data: workbook, deflate: true },
+      { name: "xl/_rels/workbook.xml.rels", data: rels },
+      { name: "xl/worksheets/sheet1.xml", data: decoy, deflate: true },
+      { name: "xl/worksheets/data.xml", data: real, deflate: true },
+    ])
+    expect(parseXlsxToRows(buf)).toEqual([["DOĞRU"]])
+  })
 })
