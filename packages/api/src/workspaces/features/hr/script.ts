@@ -102,6 +102,38 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       }
     }catch(err){ sel.replaceChildren(); }
   }
+  function hrReadUpload(inputId){
+    return new Promise((resolve,reject)=>{
+      const input=el(inputId);
+      const file=input&&input.files&&input.files.length?input.files[0]:null;
+      if(!file){ reject(new Error('dosya seçilmedi')); return; }
+      if(file.size>10*1024*1024){ reject(new Error('dosya 10 MB sınırını aşıyor')); return; }
+      const reader=new FileReader();
+      reader.onload=()=>{
+        const text=String(reader.result||'');
+        const comma=text.indexOf(',');
+        resolve({filename:file.name,file_base64:comma>=0?text.slice(comma+1):text});
+      };
+      reader.onerror=()=>reject(new Error('dosya okunamadı'));
+      reader.readAsDataURL(file);
+    });
+  }
+  async function hrViewDocument(org,documentId,versionNumber,title){
+    try{
+      const data=await hrApi('/organization/hr?organization='+encodeURIComponent(org)+'&mode=document&document_id='+encodeURIComponent(documentId)+(versionNumber?'&version='+encodeURIComponent(versionNumber):''));
+      if(!data||!data.content_base64)throw new Error('içerik yok');
+      const bin=atob(data.content_base64);
+      const bytes=new Uint8Array(bin.length);
+      for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+      const blob=new Blob([bytes],{type:data.mime_type||'application/octet-stream'});
+      const url=URL.createObjectURL(blob);
+      const a=document.createElement('a');
+      a.href=url; a.download=title||('belge-'+documentId);
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),5000);
+      el('hr-detail-status').textContent='Belge indiriliyor.';
+    }catch(err){ el('hr-detail-status').textContent='Belge görüntülenemedi. Yetkinizi kontrol edin.'; }
+  }
   async function loadHrDetail(org,employeeId){
     hrSelectedEmployee=employeeId;
     const box=el('hr-detail'); const body=el('hr-detail-body');
@@ -116,8 +148,43 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       lines.push('Dönemler: '+(detail.periods||[]).map(p=>(p.start_date||'')+' → '+(p.end_date||'sürüyor')+((p.department_name||p.title_name)?' ('+[p.department_name,p.title_name].filter(Boolean).join(' / ')+')':'')).join('; ')||'yok');
       if(Array.isArray(detail.compensation))lines.push('Ücret kayıtları: '+detail.compensation.length+' kayıt (ayrıntı yalnız yetkili kullanıcıda)');
       if(Array.isArray(detail.documents))lines.push('Belgeler: '+detail.documents.length+' belge');
+      const periodSel=el('hr-doc-period');
+      if(periodSel){
+        periodSel.replaceChildren();
+        const none=document.createElement('option');none.value='';none.textContent='(bağlama)';periodSel.append(none);
+        for(const p of (detail.periods||[])){
+          if(!p.id)continue;
+          const o=document.createElement('option');o.value=p.id;
+          o.textContent=(p.start_date||'')+' → '+(p.end_date||'sürüyor');
+          periodSel.append(o);
+        }
+      }
       if(leave)lines.push('İzin bakiyeleri (dakika): '+(leave.balances||[]).map(b=>b.leave_type_name+': '+b.balance_minutes).join(', ')||'kayıt yok');
       for(const line of lines){ const p=document.createElement('p');p.style.margin='.25rem 0';p.textContent=line;body.append(p); }
+      if(Array.isArray(detail.documents)){
+        const todayStr=new Date().toISOString().slice(0,10);
+        const soonStr=new Date(Date.now()+30*86400000).toISOString().slice(0,10);
+        for(const d of detail.documents){
+          const head=document.createElement('p');head.style.cssText='margin:.5rem 0 .15rem;font-weight:700';
+          let validity='';
+          if(d.valid_to){
+            const vt=String(d.valid_to).slice(0,10);
+            validity=' — geçerlilik bitişi: '+vt+(vt<todayStr?' (Süresi doldu)':(vt<=soonStr?' (Dolmak üzere)':''));
+          }
+          head.textContent='Belge: '+d.title+' ('+d.category+') — '+(d.status==='archived'?'arşivde':'aktif')+validity;
+          body.append(head);
+          for(const v of (d.versions||[])){
+            const row=document.createElement('div');row.style.cssText='display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin:.1rem 0 .1rem 1rem';
+            const lab=document.createElement('span');
+            lab.textContent='Versiyon '+v.version_number+' — '+(v.content_type||'tür bilinmiyor')+(v.size_bytes?' — '+v.size_bytes+' bayt':'')+(v.scanned?' — tarandı':' — taranmadı (görüntülenemez)');
+            lab.style.flex='1 1 14rem';
+            const view=document.createElement('button');view.type='button';view.textContent='Görüntüle';
+            view.disabled=!v.scanned;
+            view.addEventListener('click',()=>hrViewDocument(org,d.id,v.version_number,d.title));
+            row.append(lab,view);body.append(row);
+          }
+        }
+      }
       if(leave&&(leave.requests||[]).length){
         for(const r of leave.requests.filter(x=>x.status==='pending'||x.status==='approved')){
           const row=document.createElement('div');row.style.cssText='display:flex;gap:.5rem;flex-wrap:wrap;align-items:center';
@@ -446,13 +513,15 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
     });
     bindHrSubmit('hr-doc-form',async(org)=>{
-      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'create_document',organization_id:org,employee_id:hrSelectedEmployee,title:el('hr-doc-title').value.trim(),category:el('hr-doc-category').value,storage_key:el('hr-doc-storage').value.trim()||null,sha256:el('hr-doc-sha').value.trim()||null})});
-      el('hr-detail-status').textContent='Belge eklendi.';
+      const upload=await hrReadUpload('hr-doc-file');
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'create_document',organization_id:org,employee_id:hrSelectedEmployee,title:el('hr-doc-title').value.trim(),category:el('hr-doc-category').value,employment_period_id:el('hr-doc-period').value||null,valid_from:el('hr-doc-valid-from').value||null,valid_to:el('hr-doc-valid-to').value||null,filename:upload.filename,file_base64:upload.file_base64})});
+      el('hr-detail-status').textContent='Belge eklendi ve virüs taramasından geçirildi.';
       if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
     });
     bindHrSubmit('hr-doc-action-form',async(org)=>{
-      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'add_document_version',organization_id:org,document_id:el('hr-doc-action-id').value.trim(),storage_key:el('hr-doc-storage').value.trim()||null,sha256:el('hr-doc-sha').value.trim()||null})});
-      el('hr-detail-status').textContent='Belge versiyonu eklendi.';
+      const upload=await hrReadUpload('hr-doc-version-file');
+      await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'add_document_version',organization_id:org,document_id:el('hr-doc-action-id').value.trim(),filename:upload.filename,file_base64:upload.file_base64})});
+      el('hr-detail-status').textContent='Belge versiyonu eklendi ve virüs taramasından geçirildi.';
       if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
     });
     const docArchive=el('hr-doc-archive-btn');

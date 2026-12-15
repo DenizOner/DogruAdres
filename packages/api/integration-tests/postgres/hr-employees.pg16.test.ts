@@ -59,6 +59,7 @@ import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrati
 import { Migration20261213130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213130000"
 import { Migration20261213140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213140000"
 import { Migration20261214120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261214120000"
+import { Migration20261215130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215130000"
 import { resolveHrTargetMembership } from "../../src/modules/dogruadres-access/commerce/hr/hr-permission"
 import { PermissionGroupOperations } from "../../src/modules/dogruadres-access/authorization/permission-groups"
 import { securitySql } from "../../src/modules/dogruadres-access/sessions/identity-session"
@@ -330,6 +331,7 @@ async function main() {
       await migrate(tx, Migration20261213130000)
       await migrate(tx, Migration20261213140000)
       await migrate(tx, Migration20261214120000)
+      await migrate(tx, Migration20261215130000)
     })
 
     await db.begin(async (tx: Query) => {
@@ -772,6 +774,80 @@ async function main() {
         assert.equal(deleted.deleted, true)
         const list3: any = await ops.personalListPermissionGroups(ownerToken, ORG, ctx)
         assert.ok(!list3.some((g: any) => g.id === created.id), "deleted group no longer listed")
+      })
+    })
+
+    await check("HR-REM-04 documents: scanned-upload metadata persists complete private-store record, validity window enforced, content record org/permission-scoped, legacy unscanned versions fail closed", async () => {
+      const ownerAdapter = async (_op: string, organizationId: string) => ({
+        organizationId, personId: OWNER, actorType: "user" as const, actorId: "user_" + OWNER, role: "owner" as const,
+      })
+      const deniedAdapter = async () => { throw new Error("HR_ACCESS_DENIED") }
+      const prepared = {
+        storage_key: "11111111-2222-4333-8444-555555555555",
+        content_type: "application/pdf",
+        size_bytes: 1234,
+        sha256: "b".repeat(64),
+        scanned_clamav_identity: "clamav/28001/1700000000000",
+        compression: "none",
+        stored_byte_length: 1234,
+      }
+      await db.unsafe(
+        "insert into da_org_contact(id,organization_id,card_kind,first_name,last_name,display_name,contact_type,created_by_person_id,updated_by_person_id) values ('dacnt_rem04_x',$1,'person','Belge','Sahibi','Belge Sahibi','employee',$2,$2)",
+        [ORG, OWNER],
+      )
+      await db.begin(async (tx: Query) => {
+        const hr = makeHrCtx(tx)
+        const emp: any = await hr.service.createEmployee(ORG,
+          { org_contact_id: "dacnt_rem04_x", employee_number: "REM04-1" }, ownerAdapter, hr.context, async () => true)
+        // Scanned upload persists complete record + validity window.
+        const doc: any = await hr.service.createDocument(ORG, emp.id,
+          { title: "Sozlesme", category: "contract", valid_from: "2026-01-01", valid_to: "2027-01-01", ...prepared },
+          ownerAdapter, hr.context)
+        assert.equal(doc.current_version_number, 1)
+        const docRow = (await tx.unsafe("select valid_from::date as vf, valid_to::date as vt from da_hr_document where id=$1", [doc.id]))[0]
+        assert.equal(new Date(docRow.vf).toISOString().slice(0, 10), "2026-01-01")
+        assert.equal(new Date(docRow.vt).toISOString().slice(0, 10), "2027-01-01")
+        const v1 = (await tx.unsafe(
+          "select storage_key, scanned_clamav_identity, compression, stored_byte_length, sha256 from da_hr_document_version where document_id=$1 and version_number=1", [doc.id]))[0]
+        assert.equal(v1.storage_key, prepared.storage_key)
+        assert.equal(v1.scanned_clamav_identity, prepared.scanned_clamav_identity)
+        assert.equal(Number(v1.stored_byte_length), 1234)
+        // Content record resolution: current + explicit version.
+        const current: any = await hr.service.getDocumentContent(ORG, doc.id, null, ownerAdapter, hr.context)
+        assert.equal(current.version_number, 1)
+        assert.equal(current.record.internalName, prepared.storage_key + ".pdf")
+        assert.equal(current.record.originalSha256, prepared.sha256)
+        // Cross-org resolution fails closed.
+        await assert.rejects(hr.service.getDocumentContent(FOREIGN_ORG, doc.id, null, ownerAdapter, hr.context),
+          /HR_DOCUMENT_NOT_FOUND/)
+        // documents.read denial fails closed.
+        await assert.rejects(hr.service.getDocumentContent(ORG, doc.id, null, deniedAdapter, hr.context),
+          /HR_ACCESS_DENIED/)
+        // Append v2; explicit v1 still resolves; unknown version rejected.
+        const v2meta = { ...prepared, storage_key: "22222222-3333-4444-8555-666666666666", sha256: "c".repeat(64) }
+        const v2: any = await hr.service.addDocumentVersion(ORG, doc.id, v2meta, ownerAdapter, hr.context)
+        assert.equal(v2.version_number, 2)
+        const explicit1: any = await hr.service.getDocumentContent(ORG, doc.id, 1, ownerAdapter, hr.context)
+        assert.equal(explicit1.record.originalSha256, "b".repeat(64))
+        await assert.rejects(hr.service.getDocumentContent(ORG, doc.id, 99, ownerAdapter, hr.context),
+          /HR_DOCUMENT_VERSION_NOT_FOUND/)
+        // Archived documents remain readable by documents.read holders.
+        await hr.service.archiveDocument(ORG, doc.id, ownerAdapter, hr.context)
+        const archivedRead: any = await hr.service.getDocumentContent(ORG, doc.id, null, ownerAdapter, hr.context)
+        assert.equal(archivedRead.version_number, 2)
+        // Legacy metadata-only document: content fails closed.
+        const legacy: any = await hr.service.createDocument(ORG, emp.id, { title: "Eski kayit" }, ownerAdapter, hr.context)
+        await assert.rejects(hr.service.getDocumentContent(ORG, legacy.id, null, ownerAdapter, hr.context),
+          /HR_DOCUMENT_CONTENT_UNAVAILABLE/)
+        // Validity range and incomplete scanned meta are rejected.
+        await assert.rejects(hr.service.createDocument(ORG, emp.id,
+          { title: "Bad range", valid_from: "2027-01-01", valid_to: "2026-01-01", ...prepared }, ownerAdapter, hr.context),
+          /HR_INVALID_VALIDITY_RANGE/)
+        const incomplete = { ...prepared }
+        delete (incomplete as any).stored_byte_length
+        await assert.rejects(hr.service.createDocument(ORG, emp.id,
+          { title: "Incomplete", ...incomplete }, ownerAdapter, hr.context),
+          /HR_INVALID_SCANNED_UPLOAD/)
       })
     })
 
