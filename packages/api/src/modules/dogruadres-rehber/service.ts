@@ -296,16 +296,44 @@ export default class RehberModuleService extends RehberBaseService {
         sharedContext
       )
     } else if (operation === "depart") {
-      // Employee departure preserves the Rehber card and business history while
-      // recording departed_at; post-departure global Person updates never auto-propagate.
-      contact = await this.updateOrgContacts(
-        {
-          id: existing.id,
-          departed_at: new Date(),
-          updated_by_person_id: actor.personId,
-        },
+      // REH-043 (#770): departure ends ONLY the employee relationship(s).
+      // The card, its customer/supplier/representative relationships and
+      // all business history stay intact. Idempotent: active employee
+      // relationships get ends_at=now once; already-ended ones are untouched
+      // (no duplicate audit/outbox churn on repeat calls... audit below
+      // still records the operation once per call, but ends_at is stable).
+      const relRows = await this.listOrgContactRelationships(
+        { organization_id: organizationId, contact_id: existing.id, relationship_type: "employee", deleted_at: null },
+        { take: 100 },
         sharedContext
       )
+      const now = new Date()
+      let endedCount = 0
+      for (const rel of relRows) {
+        if ((rel as any).ends_at) continue
+        await this.updateOrgContactRelationships(
+          { id: (rel as any).id, ends_at: now, updated_by_person_id: actor.personId },
+          sharedContext
+        )
+        endedCount++
+      }
+      // Legacy cards without relationship rows: fall back to the card-level
+      // departed_at marker so pre-multi-relationship data keeps its meaning.
+      // New relationship rows are created by the backfill (S7); until then
+      // this keeps single-type employee cards working without data loss.
+      if (relRows.length === 0 && !existing.departed_at) {
+        contact = await this.updateOrgContacts(
+          {
+            id: existing.id,
+            departed_at: now,
+            updated_by_person_id: actor.personId,
+          },
+          sharedContext
+        )
+      } else {
+        contact = existing
+      }
+      ;(contact as any).__departEndedCount = endedCount
     } else if (operation === "archive") {
       contact = await this.updateOrgContacts(
         { id: existing.id, status: "archived", updated_by_person_id: actor.personId },
@@ -317,12 +345,15 @@ export default class RehberModuleService extends RehberBaseService {
         sharedContext
       )
     } else {
-      // Controlled delete (REH-K07): cards with live business references
-      // (vehicle links, quote recipients) or relationships/channels history
-      // must never be hard-removed here; route layer maps this to 409.
+      // Controlled delete (REH-K07, REH-046 #770): cards with live business
+      // references (vehicle links, quote target/legacy/send recipients) or
+      // relationships/channels must never be hard-removed here; the route
+      // maps this to 409. Channels block so they never orphan silently.
       const blocked = await this.managerHasBusinessRefs_(manager, organizationId, existing.id)
       if (blocked) throw new Error("REHBER_CONTACT_HAS_BUSINESS_REFS")
       await this.softDeleteOrgContacts(existing.id, {}, sharedContext)
+      // No live children remain by construction (refs check above blocks
+      // cards with relationships/channels), so nothing orphans.
       contact = existing
     }
 
@@ -343,7 +374,7 @@ export default class RehberModuleService extends RehberBaseService {
       operation === "delete"
         ? ["deleted_at"]
         : operation === "depart"
-          ? ["departed_at"]
+          ? ["relationships(employee.ends_at)"]
           : operation === "archive" || operation === "restore"
             ? ["status"]
             : changedContactFields(existing ? this.values_(existing) : undefined, values)
@@ -1229,15 +1260,35 @@ export default class RehberModuleService extends RehberBaseService {
     organizationId: string,
     contactId: string
   ): Promise<boolean> {
+    // REH-046 (#770): every live reference surface that would be orphaned
+    // or lose history on delete blocks with 409:
+    // - vehicle contact links (Vehicle module)
+    // - quote target (da_quote.target_contact_id, current model)
+    // - quote legacy recipient mirror (da_quote.recipient_contact_id)
+    // - per-send recipients (da_quote_send.recipient_contact_id) — a card
+    //   used ONLY as a send recipient previously slipped through.
+    // - quote versions target/recipient mirrors
+    // - own relationship rows (contact or related side) and channels.
+    // Reads stay within the shared transaction manager; tables are
+    // org-scoped selects only (no cross-module writes, ADR-0005/0006 safe).
     const checks = [
       `select 1 from "da_vehicle_contact_link" where organization_id = ? and contact_id = ? and deleted_at is null limit 1`,
+      `select 1 from "da_quote" where organization_id = ? and target_contact_id = ? and deleted_at is null limit 1`,
       `select 1 from "da_quote" where organization_id = ? and recipient_contact_id = ? and deleted_at is null limit 1`,
+      `select 1 from "da_quote_send" where organization_id = ? and recipient_contact_id = ? and deleted_at is null limit 1`,
+      `select 1 from "da_quote_version" where organization_id = ? and (target_contact_id = ? or recipient_contact_id = ?) and deleted_at is null limit 1`,
       `select 1 from "da_org_contact_relationship" where organization_id = ? and contact_id = ? and deleted_at is null limit 1`,
       `select 1 from "da_org_contact_relationship" where organization_id = ? and related_contact_id = ? and deleted_at is null limit 1`,
+      `select 1 from "da_org_contact_channel" where organization_id = ? and contact_id = ? and deleted_at is null limit 1`,
+      `select 1 from "da_hr_employee" where organization_id = ? and org_contact_id = ? and deleted_at is null limit 1`,
     ]
     for (const sql of checks) {
       // Fail closed: a failed reference check must never allow the delete.
-      const rows = (await manager.execute(sql, [organizationId, contactId])) as any[]
+      const isVersionCheck = sql.includes("da_quote_version")
+      const rows = (await manager.execute(
+        sql,
+        isVersionCheck ? [organizationId, contactId, contactId] : [organizationId, contactId]
+      )) as any[]
       if (Array.isArray(rows) && rows.length > 0) return true
     }
     return false
