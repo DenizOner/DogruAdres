@@ -46,7 +46,15 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
  *     record the user's deliberate choice and must survive even when
  *     the quote-level target was reset by rule 3. Without this guard
  *     the E/F scenarios (v2 Mehmet/Can) were being wiped by this step
- *     (proven by PG16 CI).
+ *     (proven by PG16 CI). The audit match here is deliberately LOOSER
+ *     than rule 1's exact `fields @> ["recipient_contact_id"]` —
+ *     `changed_fields::text LIKE '%recipient_contact_id%'` — because
+ *     preserving a version snapshot only needs evidence that a
+ *     retargeting edit occurred, not that the buggy candidate's own
+ *     fields carried the contact; PG16 E2E (CI run 49539785540) proved
+ *     the exact-match containment can miss rows whose audit shape
+ *     differs, while the LIKE form still requires the post-boundary
+ *     `quote.version_created` event naming the quote.
  *  5. Remaining non-deleted quotes with target_contact_id NULL,
  *     recipient_contact_id NOT NULL, and ANY send evidence (a real
  *     send row or a `quote.sent_recorded` audit) are flagged
@@ -171,7 +179,7 @@ export class Migration20261215000001 extends Migration {
                 AND ae."organization_id" = q."organization_id"
                 AND ae."deleted_at" IS NULL
                 AND ae."occurred_at" > '2026-12-13T15:49:00Z'::timestamptz
-                AND ae."changed_fields" -> 'fields' @> '["recipient_contact_id"]'::jsonb
+                AND ae."changed_fields"::text LIKE '%recipient_contact_id%'
             )
         );
     `)
