@@ -51,6 +51,8 @@ type ContactItem = {
   notes: string | null
   status: "active" | "archived"
   departed_at: string | null
+  active_relationship_types?: string[] | null
+  employee_relationship_ended?: boolean | null
 }
 
 type RelationshipType = "customer" | "supplier" | "employee" | "representative" | "other"
@@ -165,6 +167,10 @@ export default function ContactsPage() {
   const [newChPurpose, setNewChPurpose] = useState<ChannelPurpose>("general")
   const [newChValue, setNewChValue] = useState("")
   const [newChDefault, setNewChDefault] = useState(false)
+  const [editChildrenLoading, setEditChildrenLoading] = useState(false)
+  const [editChildrenFailed, setEditChildrenFailed] = useState(false)
+  const [relatedOptions, setRelatedOptions] = useState<ContactItem[]>([])
+  const [relatedQuery, setRelatedQuery] = useState("")
   const [orgMembers, setOrgMembers] = useState<Array<{ id: string; person_id: string; label: string }>>([])
   const [importState, setImportState] = useState<{
     format: "csv" | "xlsx"
@@ -359,6 +365,8 @@ export default function ContactsPage() {
     setModalMode("edit")
     if (!activeOrg) return
     const orgSnapshot = activeOrg.id
+    setEditChildrenLoading(true)
+    setEditChildrenFailed(false)
     try {
       const headers = { Accept: "application/json" }
       const [relRes, chRes] = await Promise.all([
@@ -369,13 +377,21 @@ export default function ContactsPage() {
       const relData = relRes.ok ? await relRes.json().catch(() => ({})) : {}
       const chData = chRes.ok ? await chRes.json().catch(() => ({})) : {}
       if (activeOrgFetchRef.current !== orgSnapshot) return
+      if (!relRes.ok || !chRes.ok) {
+        setEditChildrenFailed(true)
+        setErrorMessage("İlişki ve kanal kayıtları yüklenemedi; düzenleme bu hâliyle kaydedilemez.")
+        return
+      }
       setForm((prev) => ({
         ...prev,
         relationships: Array.isArray(relData?.relationships) ? relData.relationships : [],
         channels: Array.isArray(chData?.channels) ? chData.channels : [],
       }))
     } catch {
-      // Existing relationships/channels stay editable from detail; form remains usable.
+      setEditChildrenFailed(true)
+      setErrorMessage("İlişki ve kanal kayıtları yüklenemedi; düzenleme bu hâliyle kaydedilemez.")
+    } finally {
+      setEditChildrenLoading(false)
     }
   }
 
@@ -383,6 +399,11 @@ export default function ContactsPage() {
     e.preventDefault()
     if (!activeOrg) return
     const orgSnapshot = activeOrg.id
+    if (modalMode === "edit" && (editChildrenLoading || editChildrenFailed)) {
+      setErrorMessage("İlişki/kanal kayıtları hazır olmadan kart kaydedilemez.")
+      return
+    }
+    let partialNote = ""
     if (form.card_kind === "person" && (!form.first_name.trim() || !form.last_name.trim())) {
       setErrorMessage("Gerçek kişi kartında ad ve soyad zorunludur.")
       return
@@ -446,6 +467,7 @@ export default function ContactsPage() {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data?.message || "Kayıt işlemi başarısız oldu.")
+      partialNote = "Kart alanları kaydedildi ancak "
       if (modalMode === "edit" && selectedContact) {
         // Multi-relationship/channel sets replace via subresource writes.
         const relRes = await fetch(`/organization/contacts/${encodeURIComponent(selectedContact.id)}`, {
@@ -465,7 +487,8 @@ export default function ContactsPage() {
             })),
           }),
         })
-        if (!relRes.ok) throw new Error("İlişkiler güncellenemedi.")
+        if (!relRes.ok) throw new Error(`${partialNote}ilişkiler kaydedilemedi.`)
+        partialNote = "Kart alanları ve ilişkiler kaydedildi ancak "
         const chRes = await fetch(`/organization/contacts/${encodeURIComponent(selectedContact.id)}`, {
           method: "POST",
           credentials: "include",
@@ -482,7 +505,8 @@ export default function ContactsPage() {
             })),
           }),
         })
-        if (!chRes.ok) throw new Error("İletişim kanalları güncellenemedi.")
+        if (!chRes.ok) throw new Error(`${partialNote}iletişim kanalları kaydedilemedi.`)
+        partialNote = ""
       }
       // Org may have changed while the request was in flight; never refetch
       // or mutate UI state for a stale organization context.
@@ -493,6 +517,7 @@ export default function ContactsPage() {
     } catch (err: any) {
       if (activeOrgFetchRef.current !== orgSnapshot) return
       setErrorMessage(err?.message || "İşlem sırasında hata oluştu.")
+      if (partialNote) void fetchContacts(orgSnapshot)
     } finally {
       setSubmitting(false)
     }
@@ -581,6 +606,27 @@ export default function ContactsPage() {
       setErrorMessage(err?.message || "Silme sırasında hata oluştu.")
     } finally {
       setSubmitting(false)
+    }
+  }
+
+  // A4: representative target lookup by server search (not the loaded page).
+  const loadRelatedOptions = async (query: string) => {
+    if (!activeOrg) return
+    const orgSnapshot = activeOrg.id
+    try {
+      const params = new URLSearchParams({ organization_id: orgSnapshot, limit: "50" })
+      if (query.trim()) params.set("q", query.trim())
+      const res = await fetch(`/organization/contacts?${params.toString()}`, {
+        credentials: "include",
+        headers: { Accept: "application/json" },
+      })
+      if (!res.ok) throw new Error("Kartlar bulunamadı.")
+      const data = await res.json().catch(() => ({}))
+      if (activeOrgFetchRef.current !== orgSnapshot) return
+      setRelatedOptions(Array.isArray(data?.contacts) ? data.contacts : [])
+    } catch (err: any) {
+      if (activeOrgFetchRef.current !== orgSnapshot) return
+      setErrorMessage(err?.message || "Kartlar bulunamadı.")
     }
   }
 
@@ -677,15 +723,46 @@ export default function ContactsPage() {
   const handleSaveDetailChildren = async (relationships: RelationshipItem[], channels: ChannelItem[]) => {
     if (!activeOrg || !detail) return
     const orgSnapshot = activeOrg.id
+    // A1: strip server objects to strict-schema field pickers before writes.
+    const relPayload = relationships.map((x) => ({
+      relationship_type: x.relationship_type,
+      related_contact_id: x.related_contact_id || null,
+      role_label: x.role_label || null,
+      starts_at: x.starts_at || null,
+      ends_at: x.ends_at || null,
+      notes: x.notes || null,
+    }))
+    const chPayload = channels.map((x) => ({
+      channel_kind: x.channel_kind,
+      label: x.label || null,
+      purpose: x.purpose,
+      value: x.value,
+      is_default: Boolean(x.is_default),
+    }))
+    let relCommitted = false
     try {
-      await postContactAction(detail.contact.id, { organization_id: orgSnapshot, subresource: "relationships", relationships })
-      await postContactAction(detail.contact.id, { organization_id: orgSnapshot, subresource: "channels", channels })
+      await postContactAction(detail.contact.id, {
+        organization_id: orgSnapshot,
+        subresource: "relationships",
+        relationships: relPayload,
+      })
+      relCommitted = true
+      await postContactAction(detail.contact.id, {
+        organization_id: orgSnapshot,
+        subresource: "channels",
+        channels: chPayload,
+      })
       if (activeOrgFetchRef.current !== orgSnapshot) return
       setStatusMessage("Kart ayrıntıları güncellendi.")
       await loadDetail({ ...detail.contact })
     } catch (err: any) {
       if (activeOrgFetchRef.current !== orgSnapshot) return
-      setErrorMessage(err?.message || "Ayrıntılar güncellenemedi.")
+      setErrorMessage(
+        relCommitted
+          ? "İlişkiler kaydedildi ancak iletişim kanalları kaydedilemedi. Sayfa yenilendi; eksik kısmı tekrar deneyin."
+          : err?.message || "Ayrıntılar güncellenemedi."
+      )
+      await loadDetail({ ...detail.contact })
     }
   }
 
@@ -755,6 +832,12 @@ export default function ContactsPage() {
           const found = headers.find((h) => words.some((w) => h.toLocaleLowerCase("tr-TR").includes(w)))
           if (found) nextMap[f.key] = found
         }
+      }
+      // A6: first preview probed headers with an empty map; re-preview with
+      // the guessed map so the bound hash always covers the approved map.
+      if (Object.keys(columnMap).length === 0 && Object.keys(nextMap).length > 0) {
+        void runImportPreviewWith(state, nextMap)
+        return
       }
       setImportState({
         ...state,
@@ -961,7 +1044,12 @@ export default function ContactsPage() {
                   <Select
                     value={(importState.columnMap[f.key] ?? "") as string}
                     onValueChange={(val) =>
-                      setImportState({ ...importState, columnMap: { ...importState.columnMap, [f.key]: val } })
+                      setImportState({
+                        ...importState,
+                        columnMap: { ...importState.columnMap, [f.key]: val },
+                        contentHash: null,
+                        summary: "Eşleme değişti; onaylamadan önce önizlemeyi yenileyin.",
+                      })
                     }
                   >
                     <Select.Trigger id={`import-map-${f.key}`}>
@@ -1103,20 +1191,31 @@ export default function ContactsPage() {
               </Select>
               <Input aria-label="İlişki rolü" placeholder="Rol (isteğe bağlı)" value={newRelRole} onChange={(e) => setNewRelRole(e.target.value)} />
               {newRelType === "representative" && (
-                <Select value={newRelRelated} onValueChange={setNewRelRelated}>
-                  <Select.Trigger aria-label="Temsil edilen kart">
-                    <Select.Value placeholder="Temsil edilen kart…" />
-                  </Select.Trigger>
-                  <Select.Content>
-                    {contacts
-                      .filter((x) => x.id !== detail.contact.id)
-                      .map((x) => (
-                        <Select.Item key={x.id} value={x.id}>
-                          {x.display_name}
-                        </Select.Item>
-                      ))}
-                  </Select.Content>
-                </Select>
+                <>
+                  <Input
+                    aria-label="Temsil edilen kart ara"
+                    placeholder="Kart adıyla ara"
+                    value={relatedQuery}
+                    onChange={(e) => setRelatedQuery(e.target.value)}
+                  />
+                  <Button type="button" size="small" variant="secondary" onClick={() => void loadRelatedOptions(relatedQuery)}>
+                    Kart Bul
+                  </Button>
+                  <Select value={newRelRelated} onValueChange={setNewRelRelated}>
+                    <Select.Trigger aria-label="Temsil edilen kart">
+                      <Select.Value placeholder="Temsil edilen kart…" />
+                    </Select.Trigger>
+                    <Select.Content>
+                      {relatedOptions
+                        .filter((x) => x.id !== detail.contact.id)
+                        .map((x) => (
+                          <Select.Item key={x.id} value={x.id}>
+                            {x.display_name}
+                          </Select.Item>
+                        ))}
+                    </Select.Content>
+                  </Select>
+                </>
               )}
               <Button
                 size="small"
@@ -1268,7 +1367,7 @@ export default function ContactsPage() {
                 <Table.Cell>{c.business_email || "—"}</Table.Cell>
                 <Table.Cell>{c.business_phone || "—"}</Table.Cell>
                 <Table.Cell>
-                  {c.departed_at ? (
+                  {(c.employee_relationship_ended ?? (Array.isArray(c.active_relationship_types) ? false : Boolean(c.departed_at))) ? (
                     <Badge color="orange">Ayrıldı</Badge>
                   ) : c.status === "archived" ? (
                     <Badge color="grey">Arşivli</Badge>
@@ -1295,7 +1394,9 @@ export default function ContactsPage() {
                     >
                       <PencilSquare /> Düzenle
                     </Button>
-                    {c.contact_type === "employee" && !c.departed_at && (
+                    {(Array.isArray(c.active_relationship_types)
+                      ? c.active_relationship_types.includes("employee")
+                      : c.contact_type === "employee" && !c.departed_at) && (
                       <Button
                         size="small"
                         variant="secondary"
@@ -1490,25 +1591,40 @@ export default function ContactsPage() {
                       }
                     />
                     {r.relationship_type === "representative" && (
-                      <Select
-                        value={r.related_contact_id ?? ""}
-                        onValueChange={(val) =>
-                          setForm({ ...form, relationships: form.relationships.map((x, xi) => (xi === ri ? { ...x, related_contact_id: val } : x)) })
-                        }
-                      >
-                        <Select.Trigger aria-label={`İlişki ${ri + 1} temsil edilen kart`}>
-                          <Select.Value placeholder="Temsil edilen kart…" />
-                        </Select.Trigger>
-                        <Select.Content>
-                          {contacts
-                            .filter((x) => x.id !== selectedContact?.id)
-                            .map((x) => (
-                              <Select.Item key={x.id} value={x.id}>
-                                {x.display_name}
-                              </Select.Item>
-                            ))}
-                        </Select.Content>
-                      </Select>
+                      <>
+                        <Input
+                          aria-label="Temsil edilen kart ara"
+                          placeholder="Kart adıyla ara"
+                          value={relatedQuery}
+                          onChange={(e) => setRelatedQuery(e.target.value)}
+                        />
+                        <Button type="button" size="small" variant="secondary" onClick={() => void loadRelatedOptions(relatedQuery)}>
+                          Kart Bul
+                        </Button>
+                        <Select
+                          value={r.related_contact_id ?? ""}
+                          onValueChange={(val) =>
+                            setForm({ ...form, relationships: form.relationships.map((x, xi) => (xi === ri ? { ...x, related_contact_id: val } : x)) })
+                          }
+                        >
+                          <Select.Trigger aria-label={`İlişki ${ri + 1} temsil edilen kart`}>
+                            <Select.Value placeholder="Temsil edilen kart…" />
+                          </Select.Trigger>
+                          <Select.Content>
+                            {r.related_contact_id &&
+                              !relatedOptions.some((x) => x.id === r.related_contact_id) && (
+                                <Select.Item value={r.related_contact_id}>{r.related_contact_id}</Select.Item>
+                              )}
+                            {relatedOptions
+                              .filter((x) => x.id !== selectedContact?.id)
+                              .map((x) => (
+                                <Select.Item key={x.id} value={x.id}>
+                                  {x.display_name}
+                                </Select.Item>
+                              ))}
+                          </Select.Content>
+                        </Select>
+                      </>
                     )}
                     <Button
                       type="button"
@@ -1646,8 +1762,11 @@ export default function ContactsPage() {
                 <Button type="button" variant="secondary" onClick={() => setModalMode("none")}>
                   Vazgeç
                 </Button>
-                <Button type="submit" disabled={submitting}>
-                  {submitting ? "Kaydediliyor..." : "Kaydet"}
+                <Button
+                  type="submit"
+                  disabled={submitting || (modalMode === "edit" && (editChildrenLoading || editChildrenFailed))}
+                >
+                  {submitting ? "Kaydediliyor..." : editChildrenLoading && modalMode === "edit" ? "Yükleniyor..." : "Kaydet"}
                 </Button>
               </div>
             </form>
