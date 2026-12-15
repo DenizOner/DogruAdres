@@ -147,11 +147,14 @@ export class ExceptionalRecoveryOperations {
       throw new IdentityAccessDenied()
     }
     // Proof 2 = a link intent consumed BY THIS SESSION after the request
-    // was opened, whose actor is now actively bound to this Person.
+    // was opened (consumed_at >= request created_at), whose actor is now
+    // actively bound to this Person. Intent creation may precede the
+    // recovery request (the linking ceremony can be prepared earlier);
+    // what matters is that consumption/proof completed after opening.
     const intents = await db.execute(
       `select i.id, i.actor_type, i.actor_id from da_actor_link_intent i
        where i.session_id = ? and i.person_id = ? and i.consumed_at is not null
-         and i.verified_at is not null and i.created_at >= ?
+         and i.verified_at is not null and i.consumed_at >= ?
        order by i.consumed_at desc limit 1 for update of i`,
       [current.id, current.person_id, row.created_at],
     )
