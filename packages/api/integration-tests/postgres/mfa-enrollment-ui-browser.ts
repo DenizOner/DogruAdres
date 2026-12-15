@@ -265,7 +265,19 @@ export class B06Chrome {
     this.expectedPlatformPerson=''
     this.phase='enrollment-login'
     await this.input('#login input[name=email]',email);await this.input('#login input[name=password]',password);await this.click('#login button')
-    await this.wait("!document.getElementById('mfa-enrollment').hidden")
+    try{
+      await this.wait("!document.getElementById('mfa-enrollment').hidden")
+    }catch(enrollErr){
+      // Fail-only bounded diagnostics: visibility booleans, the public UI
+      // status text and session-path method/status pairs. No values,
+      // cookies, tokens or DOM content beyond the status line are retained.
+      let diag:any=null
+      try{
+        diag=await this.eval("({loginHidden:document.getElementById('login')?.hidden,challengeHidden:document.getElementById('challenge')?.hidden,enrollmentHidden:document.getElementById('mfa-enrollment')?.hidden,workspaceHidden:document.getElementById('workspace')?.hidden,status:(document.getElementById('status')?.textContent||'').slice(0,160)})")
+      }catch{}
+      const sessionHttp=this.http.filter(r=>r.path.includes('/personal/session')).slice(-4).map(r=>`${r.method}:${r.status}`)
+      throw new Error(`B06 enrollment-login diagnostic ${JSON.stringify({diag,sessionHttp})}: ${String((enrollErr as any)?.message??enrollErr).slice(0,120)}`)
+    }
     await this.input('#mfa-enroll-start input[name=email]',email);await this.input('#mfa-enroll-start input[name=password]',password);await this.click('#mfa-enroll-start button')
     await this.wait("!document.getElementById('mfa-enroll-verify').hidden&&document.getElementById('mfa-seed').value.length>0")
     let seed=await this.eval("document.getElementById('mfa-seed').value")

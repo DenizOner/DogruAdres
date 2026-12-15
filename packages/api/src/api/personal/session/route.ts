@@ -132,9 +132,18 @@ export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
     (req.query.action!==undefined && req.query.action!=="lock") ||
     (req.query.action==="lock" && req.query.all!==undefined))
     return res.status(400).json({message:"Invalid input"})
+  if(req.query.action==="lock"){
+    // A lock keeps the da_session cookie: the canonical lock screen needs
+    // the still-valid locked session to unlock by password. Only a logout
+    // or revoke clears it.
+    let locked:boolean
+    try{locked=await access(req).lockPersonalSession(token)}
+    catch{return res.status(503).json({message:"Service unavailable"})}
+    if(!locked)return res.status(401).json({message:"Access denied"})
+    return res.json({success:true})
+  }
   try{
-    if(req.query.action==="lock")await access(req).lockPersonalSession(token)
-    else await access(req).closePersonalSession(token,req.query.all==="true")
+    await access(req).closePersonalSession(token,req.query.all==="true")
   }
   catch{return res.status(503).json({message:"Service unavailable"})}
   res.clearCookie("da_session",{httpOnly:true,secure:secureCookies(),sameSite:"strict",path:"/"})

@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState } from "react"
+import React, { useEffect, useState } from "react"
 import Link from "next/link"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
 
@@ -23,6 +23,76 @@ export function LoginClient() {
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState("")
   const [statusMessage, setStatusMessage] = useState("")
+  // Canonical session gate: the credential form is painted only after the
+  // server session has been checked. An authenticated visitor goes straight
+  // to /personal and a locked visitor to the canonical lock screen; neither
+  // ever sees this form, even briefly.
+  const [sessionState, setSessionState] = useState<"checking" | "anonymous" | "error">("checking")
+  const [sessionRetry, setSessionRetry] = useState(0)
+
+  useEffect(() => {
+    let active = true
+    ;(async () => {
+      try {
+        const response = await fetch("/personal/session", {
+          credentials: "same-origin",
+          cache: "no-store",
+        })
+        if (!active) return
+        if (response.ok) {
+          window.location.assign("/personal")
+          return
+        }
+        if (response.status === 401) {
+          // Only a definitive "not locked" answer may fall through to the
+          // credential form. An indeterminate lock probe (503, network,
+          // malformed body) fails closed to the error state instead.
+          let lockDefinitiveAnonymous = false
+          try {
+            const lockResponse = await fetch("/personal/lock", {
+              credentials: "same-origin",
+              cache: "no-store",
+            })
+            if (lockResponse.ok) {
+              const lockBody = (await lockResponse.json()) as { locked?: unknown }
+              if (lockBody?.locked === true) {
+                const locale =
+                  window.location.pathname.match(/^\/(tr|en|ar)(?:\/|$)/)?.[1] || "tr"
+                window.location.assign(
+                  `/${locale}/lock-screen?return_to=${encodeURIComponent("/personal")}`
+                )
+                return
+              }
+              lockDefinitiveAnonymous = lockBody?.locked === false
+            } else if (lockResponse.status === 401) {
+              lockDefinitiveAnonymous = true
+            }
+          } catch {
+            lockDefinitiveAnonymous = false
+          }
+          if (!active) return
+          if (!lockDefinitiveAnonymous) {
+            setSessionState("error")
+            return
+          }
+          const query = new URLSearchParams(window.location.search)
+          if (query.get("sessionExpired") === "true") {
+            setStatusMessage("Oturumunuzun süresi doldu. Devam etmek için yeniden giriş yapın.")
+          } else if (query.get("sessionRequired") === "true") {
+            setStatusMessage("Devam etmek için giriş yapın.")
+          }
+          setSessionState("anonymous")
+          return
+        }
+        setSessionState("error")
+      } catch {
+        if (active) setSessionState("error")
+      }
+    })()
+    return () => {
+      active = false
+    }
+  }, [sessionRetry])
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -281,6 +351,49 @@ export function LoginClient() {
     } finally {
       setSubmitting(false)
     }
+  }
+
+  if (sessionState === "checking") {
+    return (
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="min-h-screen flex items-center justify-center bg-slate-50/60 text-slate-900 focus:outline-none"
+      >
+        <p role="status" className="text-sm text-slate-600">
+          Oturum durumu kontrol ediliyor…
+        </p>
+      </main>
+    )
+  }
+
+  if (sessionState === "error") {
+    return (
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="min-h-screen flex items-center justify-center bg-slate-50/60 text-slate-900 focus:outline-none"
+      >
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-sm border border-slate-200 p-8 sm:p-10">
+          <div
+            role="alert"
+            className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm font-medium text-red-800"
+          >
+            Oturum durumu doğrulanamadı. Güvenlik nedeniyle giriş formu gösterilmiyor.
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSessionState("checking")
+              setSessionRetry((value) => value + 1)
+            }}
+            className="mt-5 w-full h-12 rounded-lg bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
+          >
+            Yeniden Dene
+          </button>
+        </div>
+      </main>
+    )
   }
 
   return (
