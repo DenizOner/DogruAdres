@@ -139,12 +139,15 @@ export class ExceptionalRecoveryOperations {
       throw new IdentityAccessDenied()
     }
     if (Date.now() > new Date(row.expires_at).getTime()) {
+      // Terminalize the expired row, then deny WITHOUT throwing: a throw
+      // would roll back this transaction (and the expiry with it),
+      // permanently occupying the single-live slot (Denetci F3-class).
       await db.execute(
         `update da_person_recovery_request set state='expired', version=version+1, updated_at=clock_timestamp()
          where id = ? and state = 'pending_proof' and deleted_at is null`,
         [row.id],
       )
-      throw new IdentityAccessDenied()
+      return null
     }
     // Proof 2 = a link intent consumed BY THIS SESSION after the request
     // was opened (consumed_at >= request created_at), whose actor is now
