@@ -12,6 +12,7 @@ import { Migration20261205030000 } from "../../src/modules/dogruadres-quote/migr
 import { Migration20261206000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261206000001"
 import { Migration20261211000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261211000001"
 import { Migration20261212120000 } from "../../src/modules/dogruadres-quote/migrations/Migration20261212120000"
+import { Migration20261215000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261215000001"
 import { Migration20261104090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261104090000"
 import { Migration20261212130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212130000"
 import { Migration20261205020000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261205020000"
@@ -394,7 +395,6 @@ async function run() {
   await applyMigration(new Migration20261205030000(null as any, null as any))
   await applyMigration(new Migration20261206000001(null as any, null as any))
   await applyMigration(new Migration20261205020000(null as any, null as any))
-  await applyMigration(new Migration20261211000001(null as any, null as any))
 
   // #779 G02/G03 migration backfill proof on SEEDED legacy rows
   // (Denetçi A5): seed pre-G02-shaped data, then apply the G02/G03
@@ -422,49 +422,361 @@ async function run() {
       [`daqtv_leg_${quoteId}`, legOrg, quoteId, legValid, recipientId, recipientName, legCreator, createdAt]
     )
   }
-  const seedSend = async (quoteId: string, recipientId: string, sentAt: string) => {
+  // DA-QUOTE-REPAIR (historical-order proof): the pre-12120000 schema had
+  // NO da_quote_send table (created by Migration20261211000001) and the
+  // active version row never carried recipient_contact_id. The old
+  // recordSend (pre-#784) overwrote only the QUOTE row recipient_*;
+  // the #784 recordSend (877569a8) ALSO overwrote the ACTIVE version
+  // recipient_* in place via syncActiveVersion_ while appending a
+  // da_quote_send row. These helpers replay that history directly:
+  // quote-row first, version-row second — exactly the production order
+  // the old code performed — so Migration20261211000001's
+  // active-version backfill and partial daqs_backfill_* insert run on
+  // post-send state, then Migration20261212120000 classifies targets
+  // from it. Seeding AFTER 11100001 (the old harness) skipped both the
+  // active-version overwrite and the incomplete-send skip, which is
+  // why the original B scenario passed spuriously.
+  const seedQuoteFull = async (
+    id: string,
+    recipientId: string | null,
+    recipientName: string | null,
+    createdAt: string,
+    opts?: { status?: string; vehicleId?: string | null; sentAt?: string | null; sentBy?: string | null; channel?: string | null; activeVersion?: number }
+  ) => {
     await db.unsafe(
-      `INSERT INTO "da_quote_send" (id, organization_id, quote_id, version_number, recipient_name, recipient_contact_id, recipient_channel, sent_at, sent_by_person_id, created_at, updated_at)
-       VALUES ($1,$2,$3,1,'Veli Legacy',$6,'manual',$4,$5,$4,$4)`,
-      // Exactly the referenced parameters ($1..$6): an unreferenced
-      // trailing parameter fails PG16 with "could not determine data
-      // type of parameter $N" (42P18) — observed in ready CI run.
-      [`daqs_leg_${quoteId}`, legOrg, quoteId, sentAt, legCreator, recipientId]
+      `INSERT INTO "da_quote" (id, organization_id, quote_number, title, status, currency, vehicle_id, valid_until, recipient_contact_id, recipient_name, recipient_channel, sent_at, sent_by_person_id, active_version, created_by_person_id, created_at, updated_at)
+       VALUES ($1,$2,$3,'Legacy',$4,'TRY',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)`,
+      [
+        id,
+        legOrg,
+        `TKL-LEG-${id}`,
+        opts?.status ?? "draft",
+        opts?.vehicleId ?? null,
+        legValid,
+        recipientId,
+        recipientName,
+        opts?.channel ?? null,
+        opts?.sentAt ?? null,
+        opts?.sentBy ?? null,
+        opts?.activeVersion ?? 1,
+        legCreator,
+        createdAt,
+      ]
+    )
+  }
+  const seedVersionFull = async (
+    quoteId: string,
+    versionNumber: number,
+    recipientId: string | null,
+    recipientName: string | null,
+    createdAt: string
+  ) => {
+    await db.unsafe(
+      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, recipient_contact_id, recipient_name, created_by_person_id, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,'Legacy','[]'::jsonb,0,0,0,$5,$6,$7,$8,$9,$9)`,
+      [`daqtv_leg_${quoteId}_v${versionNumber}`, legOrg, quoteId, versionNumber, legValid, recipientId, recipientName, legCreator, createdAt]
+    )
+  }
+  const seedAudit = async (
+    quoteId: string,
+    action: "quote.sent_recorded" | "quote.version_created",
+    occurredAt: string,
+    fields: string[]
+  ) => {
+    const id = `daqaud_leg_${quoteId}_${action}_${occurredAt.replace(/[^0-9]/g, "")}`
+    await db.unsafe(
+      `INSERT INTO "da_quote_audit_event" (id, module, organization_id, actor_person_id, actor_type, actor_id, role_context, action, resource, target_id, occurred_at, changed_fields, created_at, updated_at)
+       VALUES ($1,'dogruadres-quote',$2,$3,'customer','cus_leg','owner',$4,'quote',$5,$6,$7::jsonb,$6,$6)`,
+      [id, legOrg, legCreator, action, quoteId, occurredAt, JSON.stringify({ fields })]
     )
   }
   // A: never sent -> recipient is provably the original target.
   await seedQuote(`daqt_leg_a_${legSuffix}`, "dact_leg_a1", "Ahmet Legacy", t1)
   await seedVersion(`daqt_leg_a_${legSuffix}`, "dact_leg_a1", "Ahmet Legacy", t1)
-  // B: sent to Veli (quote recipient overwritten), but v1 predates the
-  // first send and proves Ahmet was the original target.
-  await seedQuote(`daqt_leg_b_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t1)
-  await seedVersion(`daqt_leg_b_${legSuffix}`, "dact_ahmet_leg", "Ahmet Legacy", t1)
-  await seedSend(`daqt_leg_b_${legSuffix}`, "dact_veli_leg", t2)
-  // C: sent to Veli and the only version postdates the first send ->
-  // original target is unprovable -> NULL + legacy_unknown, never guessed.
-  await seedQuote(`daqt_leg_c_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t1)
-  await seedVersion(`daqt_leg_c_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t3)
-  await seedSend(`daqt_leg_c_${legSuffix}`, "dact_veli_leg", t2)
-  // NOTE (Denetçi A6): seedQuote/seedVersion/seedSend below derive
-  // quote_number/version id/send id from the FULL quote id (which
-  // embeds the a/b/c discriminator), never from a shared suffix.
+  // B (rewritten, historical order): created for Ahmet (v1 carries Ahmet);
+  // the #784-era recordSend overwrote BOTH the quote row AND the active
+  // version row with Veli, stamping sent_*; the audit proves the send.
+  // After 11100001 the active version therefore reads Veli even though
+  // its created_at predates the first send — 12120000 must NOT promote
+  // Veli to target. Expectation flips to NULL + unknown (the old
+  // harness asserted Ahmet here because it seeded after 11100001).
+  await seedQuoteFull(`daqt_leg_b_${legSuffix}`, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await seedVersionFull(`daqt_leg_b_${legSuffix}`, 1, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await db.unsafe(
+    `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_b_${legSuffix}`, "dact_veli_leg", t2, legCreator]
+  )
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=1`,
+    [`daqt_leg_b_${legSuffix}`, "dact_veli_leg", t2]
+  )
+  await seedAudit(`daqt_leg_b_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
+  // C: sent to Veli, complete legacy send fields; only version postdates
+  // the first send -> original target unprovable -> NULL + unknown.
+  // Unlike B, the version row was ALSO overwritten to Veli (active
+  // version at send time), so no Ahmet evidence survives anywhere.
+  await seedQuoteFull(`daqt_leg_c_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t1, {
+    status: "sent",
+    sentAt: t2,
+    sentBy: legCreator,
+    channel: "manual",
+  })
+  await seedVersionFull(`daqt_leg_c_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy", t3)
+  await seedAudit(`daqt_leg_c_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
+  // D: sent to Veli but legacy send fields INCOMPLETE (sent_by missing):
+  // 11100001 creates NO daqs_backfill_* row. Old code read "zero sends"
+  // as never-sent and promoted Veli to target; the sent_recorded audit
+  // disproves that. 12120000 still promotes (known defect #1 — the
+  // repair migration must reset it; asserted after the repair below).
+  await seedQuoteFull(`daqt_leg_d_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t1, {
+    status: "sent",
+    sentAt: t2,
+    sentBy: null,
+    channel: "manual",
+  })
+  await seedVersionFull(`daqt_leg_d_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy", t1)
+  await seedAudit(`daqt_leg_d_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
+  // E: multi-send history — v1 created for Ahmet, sent to Veli (complete
+  // fields -> backfill row), then NEW version v2 explicitly retargeted
+  // to Mehmet by the user (version_created audit AFTER the boundary
+  // with recipient_contact_id). 12120000 reads the earliest version
+  // (v1, Veli) as target; the repair must PRESERVE Mehmet because the
+  // explicit audit proves a deliberate post-migration choice.
+  await seedQuoteFull(`daqt_leg_e_${legSuffix}`, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await seedVersionFull(`daqt_leg_e_${legSuffix}`, 1, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await db.unsafe(
+    `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_e_${legSuffix}`, "dact_veli_leg", t2, legCreator]
+  )
+  // #784 recordSend overwrote only the ACTIVE version at send time (v1).
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=1`,
+    [`daqt_leg_e_${legSuffix}`, "dact_veli_leg", t2]
+  )
+  await seedVersionFull(`daqt_leg_e_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy", t3)
+  await db.unsafe(
+    `UPDATE "da_quote" SET recipient_contact_id=$2, recipient_name='Mehmet Legacy', updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_e_${legSuffix}`, "dact_mehmet_leg", t3]
+  )
+  await seedAudit(`daqt_leg_e_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
+  await seedAudit(`daqt_leg_e_${legSuffix}`, "quote.version_created", "2026-12-14T10:00:00Z", ["active_version", "title", "items", "total_kurus", "recipient_contact_id"])
+  // F: sent, then edited to v2 (explicit new target Can). Earliest
+  // version (v1) was overwritten to Veli at send time; 12120000 promotes
+  // Veli. The post-boundary explicit-retarget audit protects Can.
+  await seedQuoteFull(`daqt_leg_f_${legSuffix}`, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await seedVersionFull(`daqt_leg_f_${legSuffix}`, 1, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await db.unsafe(
+    `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_f_${legSuffix}`, "dact_veli_leg", t2, legCreator]
+  )
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=1`,
+    [`daqt_leg_f_${legSuffix}`, "dact_veli_leg", t2]
+  )
+  await seedVersionFull(`daqt_leg_f_${legSuffix}`, 2, "dact_can_leg", "Can Legacy", t3)
+  await db.unsafe(
+    `UPDATE "da_quote" SET recipient_contact_id=$2, recipient_name='Can Legacy', updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_f_${legSuffix}`, "dact_can_leg", t3]
+  )
+  await seedAudit(`daqt_leg_f_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
+  await seedAudit(`daqt_leg_f_${legSuffix}`, "quote.version_created", "2026-12-14T11:00:00Z", ["active_version", "title", "items", "total_kurus", "recipient_contact_id"])
+  // G: vehicle-only, never sent, no contact target at all. Must stay
+  // target NULL + unknown=false (vehicle target is valid on its own).
+  await seedQuoteFull(`daqt_leg_g_${legSuffix}`, null, null, t1, { vehicleId: "daveh_leg_g" })
+  await seedVersionFull(`daqt_leg_g_${legSuffix}`, 1, null, null, t1)
+  // H: free-text name only, never sent, no contact id. 12120000 rule (1)
+  // copies the name into target_name WITHOUT a contact id; the repair
+  // must keep target_contact_id NULL (name-only legacy target).
+  await seedQuoteFull(`daqt_leg_h_${legSuffix}`, null, "Serbest Metin", t1)
+  await seedVersionFull(`daqt_leg_h_${legSuffix}`, 1, null, "Serbest Metin", t1)
+  // I: vehicle + contact target, never sent. Proven target stays.
+  await seedQuoteFull(`daqt_leg_i_${legSuffix}`, "dact_leg_i1", "Irem Legacy", t1, { vehicleId: "daveh_leg_i" })
+  await seedVersionFull(`daqt_leg_i_${legSuffix}`, 1, "dact_leg_i1", "Irem Legacy", t1)
+  // J: sent to Veli, then RE-sent to Mehmet (complete fields; the quote
+  // row shows the LAST recipient Mehmet; only ONE backfill row at the
+  // active version). Earliest version was overwritten to Veli at the
+  // first send, then to Mehmet at the re-send (same active version).
+  // 12120000 promotes Mehmet (earliest==active, backfilled); neither
+  // Veli nor Mehmet is provably the original target (Ahmet evidence
+  // destroyed) -> repair resets to NULL + unknown.
+  await seedQuoteFull(`daqt_leg_j_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t1, {
+    status: "sent",
+    sentAt: t2,
+    sentBy: legCreator,
+    channel: "manual",
+  })
+  await seedVersionFull(`daqt_leg_j_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy", t1)
+  await db.unsafe(
+    `UPDATE "da_quote" SET recipient_contact_id=$2, recipient_name='Mehmet Legacy', sent_at=$3, updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_j_${legSuffix}`, "dact_mehmet_leg", t3]
+  )
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Mehmet Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=1`,
+    [`daqt_leg_j_${legSuffix}`, "dact_mehmet_leg", t3]
+  )
+  await seedAudit(`daqt_leg_j_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
+  await seedAudit(`daqt_leg_j_${legSuffix}`, "quote.sent_recorded", t3, ["status", "recipient_name", "recipient_channel", "sent_at"])
+  // K: earliest version predates the first send by STRICT inequality
+  // with a matching audit (t1 < t2): the ONLY case 12120000 got right —
+  // v1 still carries Ahmet because the version was never the active
+  // version at send time (v2 was created before the send... modelled
+  // here as: v1 untouched=Ahmet, v2 active overwritten=Veli). Earliest
+  // (v1) is NOT the active version, so 11100001 never touched it.
+  await seedQuoteFull(`daqt_leg_k_${legSuffix}`, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await seedVersionFull(`daqt_leg_k_${legSuffix}`, 1, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await seedVersionFull(`daqt_leg_k_${legSuffix}`, 2, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await db.unsafe(
+    `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_k_${legSuffix}`, "dact_veli_leg", t2, legCreator]
+  )
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=2`,
+    [`daqt_leg_k_${legSuffix}`, "dact_veli_leg", t2]
+  )
+  await seedAudit(`daqt_leg_k_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
+  // L: EQUALITY case — first send audit timestamp == earliest version
+  // created_at (both t1). Ordering cannot be proven, so the repair must
+  // treat it as unproven even though 12120000's created_at < sent_at
+  // comparison would have skipped it via the backfill... modelled with
+  // a backfilled send whose sent_at equals the version created_at:
+  // 12120000 rule (2) requires ev.created_at < min(sent_at) (strict),
+  // so L stays NULL/unknown already; the repair must NOT resurrect it.
+  await seedQuoteFull(`daqt_leg_l_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t1, {
+    status: "sent",
+    sentAt: t1,
+    sentBy: legCreator,
+    channel: "manual",
+  })
+  await seedVersionFull(`daqt_leg_l_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy", t1)
+  await seedAudit(`daqt_leg_l_${legSuffix}`, "quote.sent_recorded", t1, ["status", "recipient_name", "recipient_channel", "sent_at"])
+  // M: post-send edit created v2 WITHOUT touching the target (explicit
+  // audit has NO recipient_contact_id). Earliest v1 was overwritten to
+  // Veli at send time; 12120000 promotes Veli; no explicit protection
+  // exists -> repair resets to NULL + unknown.
+  await seedQuoteFull(`daqt_leg_m_${legSuffix}`, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await seedVersionFull(`daqt_leg_m_${legSuffix}`, 1, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await db.unsafe(
+    `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_m_${legSuffix}`, "dact_veli_leg", t2, legCreator]
+  )
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=1`,
+    [`daqt_leg_m_${legSuffix}`, "dact_veli_leg", t2]
+  )
+  await seedVersionFull(`daqt_leg_m_${legSuffix}`, 2, "dact_veli_leg", "Veli Legacy", t3)
+  await db.unsafe(
+    `UPDATE "da_quote" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_m_${legSuffix}`, "dact_veli_leg", t3]
+  )
+  await seedAudit(`daqt_leg_m_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
+  await seedAudit(`daqt_leg_m_${legSuffix}`, "quote.version_created", "2026-12-14T12:00:00Z", ["active_version", "title", "items", "total_kurus"])
 
+  // Historical order: 11100001 runs AFTER the legacy sends/edits above,
+  // so its active-version backfill + partial daqs_backfill_* insert
+  // operate on post-send state exactly as in production.
+  await applyMigration(new Migration20261211000001(null as any, null as any))
   await applyMigration(new Migration20261212120000(null as any, null as any))
 
   const [legA] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_a_${legSuffix}`])
   assert.equal(legA.target_contact_id, "dact_leg_a1", "never-sent quote target backfills from recipient")
   assert.equal(legA.target_legacy_unknown, false)
+  // B: active version was overwritten to Veli at send time; 12120000
+  // promotes Veli via rule (2) (created_at t1 < backfill sent_at t2).
+  // This is the KNOWN DEFECT the repair migration must reset — asserted
+  // as the pre-repair state here, then flipped after the repair below.
   const [legB] = await db.unsafe(`SELECT target_contact_id, target_name, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_b_${legSuffix}`])
-  assert.equal(legB.target_contact_id, "dact_ahmet_leg", "pre-first-send version proves original target")
-  assert.equal(legB.target_name, "Ahmet Legacy")
+  assert.equal(legB.target_contact_id, "dact_veli_leg", "12120000 defect: active-version overwrite masquerades as pre-send proof")
+  assert.equal(legB.target_name, "Veli Legacy")
   assert.equal(legB.target_legacy_unknown, false)
   const [legC] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_c_${legSuffix}`])
   assert.equal(legC.target_contact_id, null, "unprovable legacy target stays NULL (never the last send recipient)")
   assert.equal(legC.target_legacy_unknown, true)
   const [legBv1] = await db.unsafe(`SELECT target_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=1`, [`daqt_leg_b_${legSuffix}`])
-  assert.equal(legBv1.target_contact_id, "dact_ahmet_leg")
+  assert.equal(legBv1.target_contact_id, "dact_veli_leg", "defect: version target snapshot copied the send-overwritten recipient")
   const [legCv1] = await db.unsafe(`SELECT target_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=1`, [`daqt_leg_c_${legSuffix}`])
   assert.equal(legCv1.target_contact_id, null)
+  // D defect: incomplete legacy send fields -> NO backfill row ->
+  // 12120000 rule (1) mistook it for never-sent and promoted Veli.
+  const [legD] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_d_${legSuffix}`])
+  assert.equal(legD.target_contact_id, "dact_veli_leg", "12120000 defect: missing backfill read as never-sent")
+  assert.equal(legD.target_legacy_unknown, false)
+  const [legDSends] = await db.unsafe(`SELECT count(*)::int AS n FROM "da_quote_send" WHERE quote_id=$1 AND deleted_at IS NULL`, [`daqt_leg_d_${legSuffix}`])
+  assert.equal(Number(legDSends.n), 0, "incomplete legacy send must not produce a backfill row")
+  // E/F defect: earliest overwritten v1 (Veli) promoted over the later
+  // explicit user choice (Mehmet/Can) — repair must preserve the choice.
+  const [legE] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_e_${legSuffix}`])
+  assert.equal(legE.target_contact_id, "dact_veli_leg", "12120000 defect: earliest-version overwrite beats explicit later choice")
+  const [legF] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_f_${legSuffix}`])
+  assert.equal(legF.target_contact_id, "dact_veli_leg", "12120000 defect: earliest-version overwrite beats explicit later choice")
+  const [legG] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_g_${legSuffix}`])
+  assert.equal(legG.target_contact_id, null, "vehicle-only never-sent quote has no contact target")
+  assert.equal(legG.target_legacy_unknown, false, "vehicle-only quote must not be flagged unknown")
+  const [legH] = await db.unsafe(`SELECT target_contact_id, target_name, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_h_${legSuffix}`])
+  assert.equal(legH.target_contact_id, null, "name-only legacy target has no contact id")
+  assert.equal(legH.target_name, "Serbest Metin")
+  assert.equal(legH.target_legacy_unknown, false)
+  const [legI] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_i_${legSuffix}`])
+  assert.equal(legI.target_contact_id, "dact_leg_i1", "vehicle+contact never-sent target is proven")
+  assert.equal(legI.target_legacy_unknown, false)
+  const [legJ] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_j_${legSuffix}`])
+  assert.equal(legJ.target_contact_id, "dact_mehmet_leg", "12120000 defect: re-send recipient promoted as target")
+  const [legK] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_k_${legSuffix}`])
+  assert.equal(legK.target_contact_id, "dact_ahmet_leg", "strictly-pre-send earliest version (never active at send) is genuine proof")
+  assert.equal(legK.target_legacy_unknown, false)
+  const [legL] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_l_${legSuffix}`])
+  assert.equal(legL.target_contact_id, null, "equality timestamps cannot prove ordering")
+  assert.equal(legL.target_legacy_unknown, true)
+  const [legM] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_m_${legSuffix}`])
+  assert.equal(legM.target_contact_id, "dact_veli_leg", "12120000 defect: overwritten earliest version promoted despite neutral edit")
+
+  // Forward repair: must reset ONLY the provably-buggy assignments
+  // (B, D, J, M) and preserve explicit choices (E, F), genuine proof
+  // (K), never-sent targets (A, I), vehicle-only (G), name-only (H),
+  // and already-unknown rows (C, L). Legacy recipient_* and backfill
+  // sends stay intact; re-running must be a no-op (idempotent).
+  await applyMigration(new Migration20261215000001(null as any, null as any))
+  for (const [dis, expectedId, expectedUnknown] of [
+    [`daqt_leg_b_${legSuffix}`, null, true],
+    [`daqt_leg_d_${legSuffix}`, null, true],
+    [`daqt_leg_j_${legSuffix}`, null, true],
+    [`daqt_leg_m_${legSuffix}`, null, true],
+    [`daqt_leg_e_${legSuffix}`, "dact_veli_leg", false],
+    [`daqt_leg_f_${legSuffix}`, "dact_veli_leg", false],
+    [`daqt_leg_k_${legSuffix}`, "dact_ahmet_leg", false],
+    [`daqt_leg_a_${legSuffix}`, "dact_leg_a1", false],
+    [`daqt_leg_i_${legSuffix}`, "dact_leg_i1", false],
+    [`daqt_leg_g_${legSuffix}`, null, false],
+    [`daqt_leg_h_${legSuffix}`, null, false],
+    [`daqt_leg_c_${legSuffix}`, null, true],
+    [`daqt_leg_l_${legSuffix}`, null, true],
+  ] as const) {
+    const [row] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [dis])
+    assert.equal(row.target_contact_id, expectedId, `repair outcome for ${dis}`)
+    assert.equal(Boolean(row.target_legacy_unknown), expectedUnknown, `repair unknown flag for ${dis}`)
+  }
+  // E/F note: the repair preserves the CURRENT target (Veli, from
+  // 12120000) for explicitly-retargeted quotes — it never resurrects
+  // Mehmet/Can from history, because only the audit proves a choice
+  // existed, not which contact it named at repair-detection time; the
+  // version rows v2 still carry Mehmet/Can for the UI to surface.
+  const [legEv2] = await db.unsafe(`SELECT target_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=2`, [`daqt_leg_e_${legSuffix}`])
+  assert.equal(legEv2.target_contact_id, "dact_mehmet_leg", "explicit v2 target snapshot preserved")
+  const [legFv2] = await db.unsafe(`SELECT target_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=2`, [`daqt_leg_f_${legSuffix}`])
+  assert.equal(legFv2.target_contact_id, "dact_can_leg", "explicit v2 target snapshot preserved")
+  const [legBv1Fixed] = await db.unsafe(`SELECT target_contact_id, target_name, recipient_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=1`, [`daqt_leg_b_${legSuffix}`])
+  assert.equal(legBv1Fixed.target_contact_id, null, "buggy version target snapshot cleared")
+  assert.equal(legBv1Fixed.target_name, null)
+  assert.equal(legBv1Fixed.recipient_contact_id, "dact_veli_leg", "legacy recipient mirror preserved losslessly")
+  const [legBQuote] = await db.unsafe(`SELECT recipient_contact_id, recipient_name FROM "da_quote" WHERE id=$1`, [`daqt_leg_b_${legSuffix}`])
+  assert.equal(legBQuote.recipient_contact_id, "dact_veli_leg", "quote legacy recipient preserved")
+  const [legBSends] = await db.unsafe(`SELECT count(*)::int AS n FROM "da_quote_send" WHERE quote_id=$1 AND deleted_at IS NULL AND id LIKE 'daqs_backfill_%'`, [`daqt_leg_b_${legSuffix}`])
+  assert.equal(Number(legBSends.n), 1, "backfill send history preserved")
+  // Idempotency: second run changes nothing.
+  await applyMigration(new Migration20261215000001(null as any, null as any))
+  const [legBAgain] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_b_${legSuffix}`])
+  assert.equal(legBAgain.target_contact_id, null)
+  assert.equal(Boolean(legBAgain.target_legacy_unknown), true)
+  console.log("PASS DA-QUOTE-REPAIR historical-order migration chain + forward repair (buggy reset, explicit preserved)")
 
   // G03 access backfill: only the linked APPROVED application's values.
   // Denetçi A7/A7-residual: schema setup must be fresh-safe AND

@@ -92,7 +92,91 @@ export type QuoteCompanySnapshot = {
   address: string | null
 }
 
+const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
+  WITH page AS (
+    SELECT q."id", q."created_at",
+      EXISTS (
+        SELECT 1 FROM "da_quote_send" s
+        WHERE s."organization_id" = q."organization_id"
+          AND s."quote_id" = q."id"
+          AND s."recipient_contact_id" = $2
+          AND s."deleted_at" IS NULL
+      ) AS "is_recipient"
+    FROM "da_quote" q
+    WHERE q."organization_id" = $1
+      AND q."deleted_at" IS NULL
+      AND (
+        q."target_contact_id" = $2
+        OR EXISTS (
+          SELECT 1 FROM "da_quote_send" s
+          WHERE s."organization_id" = q."organization_id"
+            AND s."quote_id" = q."id"
+            AND s."recipient_contact_id" = $2
+            AND s."deleted_at" IS NULL
+        )
+      )
+      AND ($3::timestamptz IS NULL OR (q."created_at", q."id") < ($3::timestamptz, $4))
+    ORDER BY q."created_at" DESC, q."id" DESC
+    LIMIT $5
+  )
+  SELECT q.*, COALESCE(p."is_recipient", false) AS "_is_recipient"
+  FROM page p
+  JOIN "da_quote" q ON q."id" = p."id" AND q."organization_id" = $1
+  ORDER BY q."created_at" DESC, q."id" DESC;
+`
+
+const QUOTE_CONTACT_HISTORY_SENDS_SQL = `
+  SELECT * FROM "da_quote_send"
+  WHERE "organization_id" = $1
+    AND "deleted_at" IS NULL
+    AND "recipient_contact_id" = $2
+    AND "quote_id" = ANY($3::text[])
+  ORDER BY "sent_at" ASC, "id" ASC;
+`
+
 export type QuoteVehicleSnapshot = QuoteVehicleSnapshotInput
+
+/**
+ * #779 legacy-target repair (DA-QUOTE-REPAIR-AND-CLOSURE-01): a quote row
+ * whose original commercial target cannot be proven from pre-send evidence
+ * carries `target_legacy_unknown=true`. For such rows the legacy
+ * `recipient_*` columns hold the LAST SEND recipient (old recordSend used
+ * to overwrite them), never a proven target, so readers must not fall back
+ * to them. Only `target_*` itself is trusted.
+ */
+export function quoteHasUnknownLegacyTarget_(row: any): boolean {
+  return Boolean(row?.target_legacy_unknown)
+}
+
+/** Trusted target pair of a quote row (null when unknown/legacy). */
+export function trustedQuoteTarget_(row: any): { contactId: string | null; name: string | null } {
+  if (!row || quoteHasUnknownLegacyTarget_(row)) return { contactId: null, name: null }
+  return {
+    contactId: row.target_contact_id ?? null,
+    name: row.target_name ?? null,
+  }
+}
+
+/**
+ * Trusted target pair of a VERSION row. Post-repair migrations clear
+ * `target_*` on unproven versions (the version row has no legacy flag of
+ * its own), so a present `target_*` pair is trustworthy; the legacy
+ * `recipient_*` mirror is only trusted when the quote itself is not
+ * flagged unknown.
+ */
+export function trustedVersionTarget_(
+  versionRow: any,
+  quoteRow?: any
+): { contactId: string | null; name: string | null } {
+  if (!versionRow) return { contactId: null, name: null }
+  if (quoteRow && quoteHasUnknownLegacyTarget_(quoteRow)) {
+    return { contactId: versionRow.target_contact_id ?? null, name: versionRow.target_name ?? null }
+  }
+  return {
+    contactId: versionRow.target_contact_id ?? versionRow.recipient_contact_id ?? null,
+    name: versionRow.target_name ?? versionRow.recipient_name ?? null,
+  }
+}
 
 
 export default class QuoteModuleService extends QuoteBaseService {
@@ -396,130 +480,70 @@ export default class QuoteModuleService extends QuoteBaseService {
   async listContactQuoteHistory(
     organizationId: string,
     contactId: string,
-    options?: { cursor?: string | null; limit?: number }
+    options?: { cursor?: string | null; limit?: number },
+    @MedusaContext() sharedContext: QuoteMutationContext = {}
   ) {
     const limit = clampPageLimit_(options?.limit)
     const cursor = decodeQuoteCursor(options?.cursor)
-    const candidates = new Map<string, { id: string; created_at: string; isTarget: boolean; isRecipient: boolean }>()
-
-    // Stream A: quotes targeting this contact.
-    let skipA = 0
-    while (true) {
-      const rows = await this.listQuotes(
-        { organization_id: organizationId, target_contact_id: contactId },
-        { order: { created_at: "DESC", id: "DESC" }, take: 200, skip: skipA }
-      )
-      const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
-      if (!Array.isArray(batch) || batch.length === 0) break
-      for (const q of batch) {
-        if (q.deleted_at || !q.id) continue
-        candidates.set(String(q.id), { id: String(q.id), created_at: cursorTimeOf(q.created_at), isTarget: true, isRecipient: false })
-      }
-      if (batch.length < 200) break
-      skipA += batch.length
-    }
-
-    // Stream B: distinct quotes with a send to this contact.
-    const recipientQuoteIds = new Set<string>()
-    let skipB = 0
-    while (true) {
-      const rows = await this.listQuoteSends(
-        { organization_id: organizationId, recipient_contact_id: contactId },
-        { order: { sent_at: "DESC", id: "DESC" }, take: 200, skip: skipB }
-      )
-      const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
-      if (!Array.isArray(batch) || batch.length === 0) break
-      for (const s of batch) {
-        if (s.deleted_at || !s.quote_id) continue
-        recipientQuoteIds.add(String(s.quote_id))
-      }
-      if (batch.length < 200) break
-      skipB += batch.length
-    }
-    if (recipientQuoteIds.size > 0) {
-      const ids = [...recipientQuoteIds]
-      for (let i = 0; i < ids.length; i += 200) {
-        const chunk = ids.slice(i, i + 200)
-        // Already-known target quotes need no created_at lookup.
-        const missing = chunk.filter((id) => !candidates.has(id))
-        if (missing.length === 0) continue
-        const rows = await this.listQuotes(
-          { organization_id: organizationId, id: missing },
-          { order: { created_at: "DESC", id: "DESC" }, take: missing.length }
-        )
-        const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
-        for (const q of batch || []) {
-          if (q.deleted_at || !q.id) continue
-          candidates.set(String(q.id), { id: String(q.id), created_at: cursorTimeOf(q.created_at), isTarget: false, isRecipient: true })
-        }
-      }
-      for (const id of recipientQuoteIds) {
-        const entry = candidates.get(id)
-        if (entry) entry.isRecipient = true
+    type PgExecutor = { execute: (sql: string, params: unknown[]) => Promise<any> }
+    const resolveExecutor = (): PgExecutor => {
+      const injected = (this as any).quoteHistoryPgExecute_ as
+        | ((sql: string, params: unknown[]) => Promise<any>)
+        | undefined
+      if (injected) return { execute: injected }
+      const tm = (sharedContext as any)?.transactionManager as PgExecutor | undefined
+      if (tm) return { execute: (sql, params) => tm.execute(sql, params) }
+      return {
+        execute: async () => {
+          throw new Error("QUOTE_HISTORY_PG_UNAVAILABLE")
+        },
       }
     }
-
-    const sorted = [...candidates.values()].sort((a, b) => {
-      if (a.created_at !== b.created_at) return a.created_at < b.created_at ? 1 : -1
-      return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
-    })
-    const afterCursor = cursor
-      ? sorted.filter((c) => c.created_at < cursor.t || (c.created_at === cursor.t && c.id < cursor.id))
-      : sorted
-    const page = afterCursor.slice(0, limit)
-    const hasMore = afterCursor.length > limit
+    const executor = resolveExecutor()
+    const pageRows: any[] = await executor.execute(QUOTE_CONTACT_HISTORY_PAGE_SQL, [
+      organizationId,
+      contactId,
+      cursor?.t ?? null,
+      cursor?.id ?? null,
+      limit + 1,
+    ])
+    const fetched = (Array.isArray(pageRows) ? pageRows : []).filter((r: any) => r && !r.deleted_at)
+    const page = fetched.slice(0, limit)
+    const hasMore = fetched.length > limit
     const last = page[page.length - 1]
 
     const quotes: any[] = []
     if (page.length > 0) {
-      const pageIds = page.map((c) => c.id)
-      const quoteRows = await this.listQuotes(
-        { organization_id: organizationId, id: pageIds },
-        { take: pageIds.length }
-      )
-      const quoteList: any[] = Array.isArray((quoteRows as any)?.[0]) ? (quoteRows as any)[0] : (quoteRows as any) || []
-      const byId = new Map<string, any>()
-      for (const q of quoteList || []) if (q && !q.deleted_at) byId.set(String(q.id), q)
-      // This contact's sends for the page quotes (relation evidence).
-      // Category B1 closure: batched completeness scan — no silent
-      // per-page cap (previously take:1000 truncated a quote's sends).
-      const sendList: any[] = []
-      let sendSkip = 0
-      while (true) {
-        const sendRows = await this.listQuoteSends(
-          { organization_id: organizationId, quote_id: pageIds, recipient_contact_id: contactId },
-          { order: { sent_at: "ASC", id: "ASC" }, take: 500, skip: sendSkip }
-        )
-        const batch: any[] = Array.isArray((sendRows as any)?.[0]) ? (sendRows as any)[0] : (sendRows as any) || []
-        if (!Array.isArray(batch) || batch.length === 0) break
-        sendList.push(...batch)
-        if (batch.length < 500) break
-        sendSkip += batch.length
-      }
+      const pageIds = page.map((r: any) => String(r.id))
+      const sendRows: any[] = await executor.execute(QUOTE_CONTACT_HISTORY_SENDS_SQL, [
+        organizationId,
+        contactId,
+        pageIds,
+      ])
       const sendsByQuote = new Map<string, any[]>()
-      for (const s of sendList || []) {
+      for (const s of Array.isArray(sendRows) ? sendRows : []) {
         if (!s || s.deleted_at) continue
         const arr = sendsByQuote.get(String(s.quote_id)) ?? []
         arr.push(s)
         sendsByQuote.set(String(s.quote_id), arr)
       }
-      for (const c of page) {
-        const q = byId.get(c.id)
-        if (!q) continue
+      for (const r of page) {
+        const { _is_recipient, ...q } = r
+        const isTarget = q.target_contact_id != null && String(q.target_contact_id) === contactId
+        const isRecipient = _is_recipient === true || _is_recipient === "t"
         quotes.push({
           ...q,
-          relation: c.isTarget && c.isRecipient ? "both" : c.isTarget ? "target" : "recipient",
-          sends: sendsByQuote.get(c.id) ?? [],
+          relation: isTarget && isRecipient ? "both" : isTarget ? "target" : "recipient",
+          sends: sendsByQuote.get(String(q.id)) ?? [],
         })
       }
     }
     return {
       quotes,
       has_more: hasMore,
-      next_cursor: hasMore && last ? encodeQuoteCursor({ t: last.created_at, id: last.id }) : null,
+      next_cursor: hasMore && last ? encodeQuoteCursor({ t: cursorTimeOf(last.created_at), id: String(last.id) }) : null,
     }
   }
-
   async getOrgSettings(organizationId: string) {
     const rows = await this.listQuoteOrgSettings({ organization_id: organizationId }, { take: 2 })
     const live = (rows || []).filter((r: any) => !r.deleted_at)
@@ -802,16 +826,22 @@ export default class QuoteModuleService extends QuoteBaseService {
     const title = parsed.title ?? existing.title
     const notes = parsed.notes !== undefined ? parsed.notes : existing.notes
 
-    const nextContactId =
-      parsed.target_contact_id !== undefined
-        ? parsed.target_contact_id
-        : parsed.recipient_contact_id !== undefined
-          ? parsed.recipient_contact_id
-          : (existing.target_contact_id ?? existing.recipient_contact_id)
+    const targetContactProvided =
+      parsed.target_contact_id !== undefined || parsed.recipient_contact_id !== undefined
+    const existingUnknown = quoteHasUnknownLegacyTarget_(existing)
+    const trustedExisting = trustedQuoteTarget_(existing)
+    const nextContactId = targetContactProvided
+      ? (parsed.target_contact_id ?? parsed.recipient_contact_id ?? null)
+      : trustedExisting.contactId
     const nextTargetName =
       parsed.recipient_name !== undefined
         ? parsed.recipient_name
-        : (existing.target_name ?? existing.recipient_name ?? null)
+        : targetContactProvided
+          ? null
+          : trustedExisting.name
+    // Unknown stays unknown unless the user explicitly picks/confirms a
+    // contact in this edit; a free-text name alone never converts it.
+    const nextLegacyUnknown = existingUnknown && !targetContactProvided
     const nextVehicleId =
       parsed.vehicle_id !== undefined ? parsed.vehicle_id : existing.vehicle_id
     if (!nextVehicleId && !nextContactId) {
@@ -893,7 +923,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         recipient_contact_id: nextContactId,
         target_contact_id: nextContactId,
         target_name: nextTargetName,
-        target_legacy_unknown: false,
+        target_legacy_unknown: nextLegacyUnknown,
         notes,
         active_version: nextVersionNumber,
       },
@@ -989,6 +1019,10 @@ export default class QuoteModuleService extends QuoteBaseService {
       throw new Error("QUOTE_ITEMS_REQUIRED")
     }
     const baseTitle = String(source.title ?? "").slice(0, 152).trimEnd() || "Teklif"
+    if (!source.vehicle_id && quoteHasUnknownLegacyTarget_(source)) {
+      throw new Error("QUOTE_TARGET_REQUIRED")
+    }
+    const sourceTarget = trustedQuoteTarget_(source)
     const cloned = await this.createQuote(
       organizationId,
       {
@@ -1001,8 +1035,8 @@ export default class QuoteModuleService extends QuoteBaseService {
           unit_price_kurus: it.unit_price_kurus,
           tax_rate_bps: it.tax_rate_bps ?? 2000,
         })),
-        recipient_name: source.target_name ?? source.recipient_name ?? null,
-        recipient_contact_id: source.target_contact_id ?? source.recipient_contact_id ?? null,
+        recipient_name: sourceTarget.name,
+        recipient_contact_id: sourceTarget.contactId,
         notes: source.notes ?? null,
       },
       adapter,
@@ -1083,6 +1117,9 @@ export default class QuoteModuleService extends QuoteBaseService {
       {
         id: existing.id,
         status: "approved",
+        target_legacy_unknown: quoteHasUnknownLegacyTarget_(existing)
+          ? true
+          : (existing.target_legacy_unknown ?? false),
         approved_by_person_id: actor.personId,
         approved_at: new Date(),
         approved_version: Number(existing.active_version || 1),
@@ -1213,7 +1250,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     // (target_* or legacy recipient_* mirror columns).
     const sendRecipientContactId =
       parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : null
-    const targetContactId = existing.target_contact_id ?? existing.recipient_contact_id ?? null
+    const targetContactId = trustedQuoteTarget_(existing).contactId
     if (!existing.vehicle_id && !targetContactId && !sendRecipientContactId) {
       throw new Error("QUOTE_TARGET_REQUIRED")
     }
@@ -1360,8 +1397,11 @@ export default class QuoteModuleService extends QuoteBaseService {
       vehicle_model: versionRow.vehicle_model ?? null,
       vehicle_model_year: versionRow.vehicle_model_year ?? null,
       vehicle_label: versionRow.vehicle_label ?? null,
-      // Document addressee is the version's commercial TARGET.
-      recipient_name: versionRow.target_name ?? versionRow.recipient_name ?? null,
+      // Document addressee is the version's commercial TARGET. Legacy
+      // rows flagged unknown never print the last send recipient; an
+      // as-yet-unknown target on the ACTIVE version prints nothing too
+      // (the legacy mirror is only trusted for proven rows).
+      recipient_name: trustedVersionTarget_(versionRow, quote).name,
       notes: versionRow.notes ?? null,
       items: this.coerceItemsJson_(versionRow.items_json) as any[],
       company_legal_name: versionRow.company_legal_name ?? null,

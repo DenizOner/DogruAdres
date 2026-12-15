@@ -509,6 +509,40 @@ describe("#779 G04 cursor pagination", () => {
       }
       return paged(rows, cfg)
     }
+    // DA-QUOTE-REPAIR: history is DB-keyset paginated now; the stub
+    // executor emulates QUOTE_CONTACT_HISTORY_PAGE_SQL/SENDS_SQL over
+    // the same fixture (org scope + (created_at,id) DESC keyset +
+    // target/recipient union + limit+1 has_more probe).
+    svc.quoteHistoryPgExecute_ = async (sql: string, params: unknown[]) => {
+      if (sql.includes("FROM page")) {
+        const [orgP, contactP, cursorT, cursorId, lim] = params as any[]
+        const recipientIds = new Set(contactSends.filter((s) => s.recipient_contact_id === contactP && s.organization_id === orgP).map((s) => s.quote_id))
+        let rows = allQuotes
+          .filter((q) => q.organization_id === orgP && !q.deleted_at && (q.target_contact_id === contactP || recipientIds.has(q.id)))
+          .map((q) => ({ ...q, _is_recipient: recipientIds.has(q.id) }))
+          .sort((a: any, b: any) => {
+            const ta = String(a.created_at)
+            const tb = String(b.created_at)
+            if (ta !== tb) return ta < tb ? 1 : -1
+            return String(a.id) < String(b.id) ? 1 : String(a.id) > String(b.id) ? -1 : 0
+          })
+        if (cursorT != null) {
+          rows = rows.filter((r: any) => {
+            const t = String(r.created_at)
+            return t < String(cursorT) || (t === String(cursorT) && String(r.id) < String(cursorId))
+          })
+        }
+        return rows.slice(0, Number(lim))
+      }
+      if (sql.includes('"da_quote_send"')) {
+        const [orgP, contactP, ids] = params as any[]
+        return contactSends
+          .filter((s) => s.organization_id === orgP && s.recipient_contact_id === contactP && ids.includes(s.quote_id) && !s.deleted_at)
+          .sort((a: any, b: any) => String(a.sent_at).localeCompare(String(b.sent_at)) || String(a.id).localeCompare(String(b.id)))
+      }
+      return []
+    }
+    svc.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
 
     const seen = new Map<string, any>()
     let cursor: string | null = null
@@ -533,6 +567,8 @@ describe("#779 G04 cursor pagination", () => {
     const emptySvc = makeSvc()
     emptySvc.listQuotes = async () => []
     emptySvc.listQuoteSends = async () => []
+    emptySvc.quoteHistoryPgExecute_ = async () => []
+    emptySvc.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
     const empty = await emptySvc.listContactQuoteHistory(ORG, "dacnt_nobody1", {})
     expect(empty.quotes).toEqual([])
     expect(empty.has_more).toBe(false)
