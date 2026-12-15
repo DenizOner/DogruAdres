@@ -25,3 +25,5 @@ Kabul için yalnız görsel görüntü yeterli değildir: izinli ve reddedilen P
 ## Bağımlılık notu: tek PostCSS sürümü
 
 Storefront kapanışında tek bir güvenli PostCSS kurulumu kullanılır. Next.js 15.5.29, kendi PostCSS bağımlılığını eski sürümde sabitler; bu nedenle kök `package.json` içinde yalnızca Next.js'e yönelik dar kapsamlı bir Bun nested override (`next>postcss`) vardır ve Next.js'in PostCSS'i, Storefront/Tailwind'in zaten kullandığı güvenli sürüme çözülür. Global `postcss` override yoktur; diğer workspace'lerin PostCSS bağımlılıkları bu kuraldan etkilenmez. Next.js güncellendiğinde override yeniden değerlendirilir: yeni Next.js güvenli PostCSS'i doğal getiriyorsa ve tüm tüketiciler uyumluysa override kaldırılabilir; eski/açıklı sürüm sabitliyorsa korunur veya yeni sürümle uyumlu hâle getirilir. Major Next.js yükseltmesi bu notun kapsamında değildir ve Storybook uyumluluğu ayrıca doğrulanmadan yapılmaz.
+
+<!-- TEMP-VALIDATION-159: gecici dogrulama dali isareti; urun davranisi/lock degismez. Dogrulama bitince dal silinecek. -->
