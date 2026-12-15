@@ -90,7 +90,21 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     try{const data=await api('organizations',{headers:{'x-da-observe':'1'}});
       if(epoch!==viewEpoch)return;
       if(loadedScope&&JSON.stringify(data)!==loadedScope){concealPrivateView();status('Erişim değişti. Güncel çalışma alanı için sayfayı yenileyin.')}
-    }catch{if(epoch===viewEpoch){concealPrivateView();setHidden('login',false);status('Erişim yeniden doğrulanmalı')}}
+    }catch{if(epoch===viewEpoch){concealPrivateView();
+      // concealPrivateView advances viewEpoch; snapshot the post-conceal
+      // epoch so the lock check below still applies to this denial.
+      const denialEpoch=viewEpoch;
+      // DA-FOUNDATION-COMPLETE-02 §2.2: a locked session observed by the
+      // poll must go to the canonical lock screen, not the in-page
+      // email+password form. The lock GET is awaited before any form is
+      // painted; only anonymous/expired visitors see the login form.
+      let redirected=false;
+      try{
+        const lr=await fetch('/personal/lock',{credentials:'same-origin'});
+        if(lr.ok){const ld=await lr.json();if(denialEpoch===viewEpoch&&ld&&ld.locked===true&&typeof location.assign==='function'){location.assign('/lock-screen?return_to='+encodeURIComponent(currentReturnPath()));redirected=true}}
+      }catch{}
+      if(denialEpoch===viewEpoch&&!redirected){setHidden('login',false);status('Erişim yeniden doğrulanmalı')}
+    }}
     finally{observing=false}
   }
   if(typeof window!=='undefined'&&typeof window.addEventListener==='function'){
@@ -171,15 +185,16 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       if(typeof refreshStoreRenameReviews==='function')void refreshStoreRenameReviews();
       if(typeof refreshOrganizationReviews==='function')void refreshOrganizationReviews();
       if(typeof loadPlatformLauncher==='function')void loadPlatformLauncher();
-    }}catch{
+    }    }catch{
       if(epoch!==viewEpoch)return;
       // Preserve only a never-opened notice while anonymous; clear authenticated
       // private state before any further lock-status network request.
       concealPrivateView(!currentPersonId);
       const failureEpoch=viewEpoch;
-      setHidden('login',false);setHidden('register-details',false);
-      if(el('register-details')&&(new URLSearchParams(location.search).get('action')==='register'||location.hash==='#register-details'||location.hash==='#register'))el('register-details').open=true;
-      setHidden('mfa-seed-region',true);setHidden('mfa-management',true);setHidden('mfa-person',true);setHidden('mfa-platform',true);
+      // DA-FOUNDATION-COMPLETE-02 §2.2: check the lock state BEFORE
+      // painting any credential form. A locked session goes straight to
+      // the canonical password-only lock screen; only a genuinely
+      // anonymous/expired visitor sees the in-page login/register forms.
       if(typeof location.assign==='function'){
         try{
           const lr=await fetch('/personal/lock',{credentials:'same-origin'});
@@ -191,6 +206,9 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
         }catch{}
       }
       if(failureEpoch!==viewEpoch)return;
+      setHidden('login',false);setHidden('register-details',false);
+      if(el('register-details')&&(new URLSearchParams(location.search).get('action')==='register'||location.hash==='#register-details'||location.hash==='#register'))el('register-details').open=true;
+      setHidden('mfa-seed-region',true);setHidden('mfa-management',true);setHidden('mfa-person',true);setHidden('mfa-platform',true);
       if(invitationToken){setHidden('invitation-section',false);setHidden('invitation-card',true);setHidden('invitation-mismatch-banner',false);setText('invitation-mismatch-text','Bu bağlantıyla mevcut oturumda devam edilemiyor. Uygun hesapla giriş yapın veya yeni davet isteyin.');}
       else setHidden('invitation-section',true);
       status('Giriş gerekli');
@@ -431,7 +449,9 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     const requestCsrf=csrf;
     clearIdleTimer();
     concealPrivateView();
-    el('login').reset();el('login').hidden=false;
+    // DA-FOUNDATION-COMPLETE-02 §2.2: never paint the in-page
+    // email+password login form while the lock PUT is in flight; a
+    // confirmed lock navigates straight to the canonical lock screen.
     let locked=false;
     try{
       const response=await fetch('/personal/lock',{
@@ -449,16 +469,21 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       :'Kilitleme doğrulanamadı. Yeniden giriş yapın.');
     if(locked&&typeof location.assign==='function'){
       location.assign('/lock-screen?return_to='+encodeURIComponent(returnTo));
+    }else if(!locked){
+      el('login').reset();el('login').hidden=false;
     }
   }
   async function lockCurrentSession(){
     const button=el('session-lock');
     if(button.hidden||button.disabled)return;
     const requestCsrf=csrf;
+    const returnTo=currentReturnPath();
     clearIdleTimer();
     button.disabled=true;
     concealPrivateView();
-    el('login').reset();el('login').hidden=false;
+    // DA-FOUNDATION-COMPLETE-02 §2.2: manual lock must land on the single
+    // canonical lock screen (password-only, no username), exactly like
+    // the idle-lock path — never on the in-page email+password login form.
     let locked=false;
     try{
       const response=await fetch('/personal/session?action=lock',{
@@ -470,8 +495,13 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       // An uncertain revoke must never be reported as a completed lock.
     }
     status(locked
-      ?'Oturum kilitlendi. Yeniden açmak için parola ve ikinci faktörle giriş yapın.'
+      ?'Oturum kilitlendi. Kilit ekranına yönlendiriliyorsunuz…'
       :'Kilitleme doğrulanamadı. Sunucu oturumu hâlâ açık olabilir; yeniden giriş yapıp oturumu sonlandırın.');
+    if(locked&&typeof location.assign==='function'){
+      location.assign('/lock-screen?return_to='+encodeURIComponent(returnTo));
+    }else if(!locked){
+      el('login').reset();el('login').hidden=false;
+    }
   }
   
   let smtpSettings=null;

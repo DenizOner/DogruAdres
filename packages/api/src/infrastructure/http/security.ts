@@ -1,6 +1,7 @@
 import type { MedusaRequest, MedusaResponse, MedusaNextFunction } from "@medusajs/framework/http"
 import { timingSafeEqual } from "node:crypto"
 import { digest } from "../../modules/dogruadres-access/sessions/identity-session"
+import { isStrongPassword } from "./password-policy"
 import { VISITOR_RATE_HEADER, verifyVisitorRateSource } from "./visitor-rate-source"
 import Access from "../../modules/dogruadres-access/service"
 
@@ -67,6 +68,20 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
   let path:string
   try { path=decodeURIComponent(req.originalUrl.split("?")[0]).replace(/\/{2,}/g,"/").replace(/\/$/,"").toLowerCase() }
   catch { return res.status(400).json({message:"Invalid path"}) }
+  // Canonical password policy gate (DA-FOUNDATION-COMPLETE-02 §2.1): every
+  // password-setting native reset completion (`/update`) must satisfy the
+  // same server-side policy as registration before the native reset token
+  // is consumed. The gate runs on the SAME normalized path the allowlist
+  // below uses, so trailing-slash / double-slash / encoded variants of
+  // the route cannot skip it. Direct API callers cannot bypass it.
+  // The parsed body is judged raw (never trimmed); the value itself is
+  // never logged or echoed.
+  if (req.method === "POST" && /^\/auth\/(user|member|customer)\/emailpass\/update$/.test(path)) {
+    const candidate = (req.body as { password?: unknown } | undefined)?.password
+    if (typeof candidate !== "string" || !isStrongPassword(candidate)) {
+      return res.status(400).json({message:"Invalid password"})
+    }
+  }
   const authorization=req.headers.authorization??""
   const nativeSession = "session" in req && !!(req.session as {auth_context?:unknown}|undefined)?.auth_context
   const anonymous = !authorization && !nativeSession && !("auth_context" in req && req.auth_context)
