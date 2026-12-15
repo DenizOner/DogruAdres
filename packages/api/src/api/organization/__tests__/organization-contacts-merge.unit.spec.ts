@@ -53,7 +53,7 @@ describe("/organization/contacts/merge route (REH-047)", () => {
   })
 
   it("unmerge branch is reachable over HTTP and forwards keep_canonical resolution", async () => {
-    const unmergeContacts = jest.fn(async () => ({ merge: { id: "dacmrg_1", unmerged_at: "2026-12-15T00:00:00Z" } }))
+    const unmergeContacts = jest.fn(async (..._args: any[]) => ({ merge: { id: "dacmrg_1", unmerged_at: "2026-12-15T00:00:00Z" } }))
     const req: any = setup({ unmergeContacts })
     req.body = { action: "unmerge", organization_id: ORG, merge_id: "dacmrg_1", conflict_resolution: "keep_canonical" }
     const res = makeRes()
