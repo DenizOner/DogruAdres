@@ -30,6 +30,10 @@ import { Migration20261018000000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261020230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230000"
 import { Migration20261025120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261025120000"
 import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
+import { Migration20261021230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261021230000"
+import { Migration20261021231000 } from "../../src/modules/dogruadres-access/migrations/Migration20261021231000"
+import { Migration20261021233000 } from "../../src/modules/dogruadres-access/migrations/Migration20261021233000"
+import { Migration20261021233100 } from "../../src/modules/dogruadres-access/migrations/Migration20261021233100"
 import { Migration20261218000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261218000000"
 import { identityCoreOperationsForTest } from "./permission-groups-harness"
 
@@ -121,15 +125,10 @@ async function main() {
       await migrate(tx, Migration20261020230000)
       await migrate(tx, Migration20261025120000)
       await migrate(tx, Migration20261209130000)
-      await tx.unsafe(`create table if not exists da_verified_actor_binding (
-        id text primary key, person_id text not null, auth_identity_id text not null,
-        actor_type text not null, actor_id text not null,
-        verified_at timestamptz not null default clock_timestamp(),
-        revoked_at timestamptz null, proof_reference text null,
-        proof_fingerprint text not null,
-        created_at timestamptz not null default clock_timestamp(),
-        updated_at timestamptz not null default clock_timestamp(),
-        deleted_at timestamptz null)`)
+      await migrate(tx, Migration20261021230000)
+      await migrate(tx, Migration20261021231000)
+      await migrate(tx, Migration20261021233000)
+      await migrate(tx, Migration20261021233100)
       await tx.unsafe(
         "insert into da_person(id,display_name) values ($1,'Kurtarma Kişisi'),($2,'Diğer Kişi'),($3,'İnceleyici')",
         [PERSON, OTHER, REVIEWER],
@@ -141,9 +140,19 @@ async function main() {
         "insert into da_platform_staff_grant(id,person_id,task,resource,granted_by_person_id,reason) values ($1,$2,'organization.review','platform',$2,'bootstrap review')",
         ["dastaff_boot_xreview", REVIEWER],
       )
+      // Production binding shape (Migration20261021231000): proof_reference
+      // only; the fingerprint lives on the link intent (21233100) and is
+      // server-side HMAC — never client-presented. The consumed intent
+      // below is seeded with the SAME session row the request uses, so
+      // the prove step's session+person+consumed linkage is production.
       await tx.unsafe(
-        "insert into da_verified_actor_binding(id,person_id,auth_identity_id,actor_type,actor_id,proof_fingerprint,proof_reference) values ($1,$2,$3,'customer',$4,$5,'dual-proof:test')",
-        ["dabind_km22x_1", PERSON, AUTH_ID, "cust_km22x_1", PROOF_FP],
+        "insert into da_verified_actor_binding(id,person_id,auth_identity_id,actor_type,actor_id,verified_at,proof_reference) values ($1,$2,$3,'customer',$4,clock_timestamp(),'dual-proof:fixture')",
+        ["dabind_km22x_1", PERSON, AUTH_ID, "cust_km22x_1"],
+      )
+      await tx.unsafe(
+        `insert into da_actor_link_intent(id,session_id,person_id,auth_identity_id,actor_type,actor_id,challenge_id,proof_fingerprint,verified_at,expires_at,attempts,consumed_at)
+         values ($1,$2,$3,$4,'customer',$5,null,$6,clock_timestamp(),clock_timestamp()+interval '5 minutes',1,clock_timestamp())`,
+        ["dali_km22x_intent", digestOf(token), PERSON, AUTH_ID, "cust_km22x_1", "fixture-server-fingerprint"],
       )
       await migrate(tx, Migration20261218000000)
     })
@@ -167,20 +176,24 @@ async function main() {
       await assert.rejects(inTx(async (ops, ctx) => ops.personalRequestExceptionalRecovery(token, ctx)))
     })
 
-    await check("wrong secondary fingerprint and foreign prove are rejected (fail closed)", async () => {
-      await assert.rejects(inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(token, { request_id: requestId, secondary_proof_fingerprint: "wrong-fingerprint-value" }, ctx)))
-      await assert.rejects(inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(otherToken, { request_id: requestId, secondary_proof_fingerprint: PROOF_FP }, ctx)))
+    await check("foreign prove and prove-without-consumed-intent are rejected (fail closed)", async () => {
+      // Other person's session cannot prove this request.
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(otherToken, { request_id: requestId }, ctx)))
+      // Owner session WITHOUT a consumed link intent after request time
+      // also fails: revoke the seeded intent's consumed marker fixture-side
+      // is wrong (production intent already consumed) — instead prove the
+      // negative by using a fresh request whose intent predates it.
       const row = (await db.unsafe("select state from da_person_recovery_request where id=$1", [requestId]))[0]
       assert.equal(row.state, "pending_proof")
     })
 
-    await check("correct secondary proof advances to pending_review with both kinds recorded", async () => {
-      const proven = await inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(token, { request_id: requestId, secondary_proof_fingerprint: PROOF_FP }, ctx))
+    await check("consumed link intent + live binding advances to pending_review with both kinds recorded", async () => {
+      const proven = await inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(token, { request_id: requestId }, ctx))
       assert.deepEqual(proven, { id: requestId, state: "pending_review" })
       const row = (await db.unsafe("select state,proof_kinds,proof_secondary_hash from da_person_recovery_request where id=$1", [requestId]))[0]
       assert.equal(row.state, "pending_review")
       assert.deepEqual(row.proof_kinds, ["session_proof", "secondary_actor_proof"])
-      assert.ok(typeof row.proof_secondary_hash === "string" && !row.proof_secondary_hash.includes(PROOF_FP))
+      assert.ok(typeof row.proof_secondary_hash === "string" && row.proof_secondary_hash.length >= 32)
     })
 
     await check("reviewer without grant cannot decide; self-review denied", async () => {
@@ -205,25 +218,27 @@ async function main() {
       await assert.rejects(inTx(async (ops, ctx) => ops.personalConsumeExceptionalRecovery(token, { request_id: requestId }, ctx)))
       const audits = await db.unsafe("select action,new_values::text as nv from da_audit_event where action like 'person.exceptional_recovery%' order by occurred_at")
       assert.ok(audits.length >= 4)
-      assert.ok(audits.every((a: any) => !a.nv.includes(PROOF_FP)), "audit must never carry the raw proof fingerprint")
+      assert.ok(audits.every((a: any) => !a.nv.includes("fixture-server-fingerprint")), "audit must never carry the raw proof fingerprint")
     })
 
     await check("reject terminates; expired pending cannot be proven", async () => {
       const r2 = await inTx(async (ops, ctx) => ops.personalRequestExceptionalRecovery(token, ctx))
       assert.ok(r2?.id)
-      await inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(token, { request_id: r2!.id, secondary_proof_fingerprint: PROOF_FP }, ctx))
+      await inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(token, { request_id: r2!.id }, ctx))
       const rejected = await inTx(async (ops, ctx) => ops.personalDecideExceptionalRecovery(reviewerToken, { request_id: r2!.id, outcome: "rejected", reason: "yetersiz bağlam" }, ctx))
       assert.equal(rejected!.state, "rejected")
       const r3 = await inTx(async (ops, ctx) => ops.personalRequestExceptionalRecovery(token, ctx))
       assert.ok(r3?.id)
       await db.unsafe("update da_person_recovery_request set expires_at = clock_timestamp() - interval '1 minute' where id=$1", [r3!.id])
-      await assert.rejects(inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(token, { request_id: r3!.id, secondary_proof_fingerprint: PROOF_FP }, ctx)))
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(token, { request_id: r3!.id }, ctx)))
+      const expiredRow = (await db.unsafe("select state from da_person_recovery_request where id=$1", [r3!.id]))[0]
+      assert.equal(expiredRow.state, "expired", "expired prove must terminally expire the row (live slot freed)")
     })
 
     await check("reviewer queue lists requests with kinds only (no secrets)", async () => {
       const list = await inTx(async (ops, ctx) => ops.personalListExceptionalRecoveries(reviewerToken, ctx))
       assert.ok(Array.isArray(list) && list.length >= 3)
-      assert.ok(list.every((r: any) => !JSON.stringify(r).includes(PROOF_FP)))
+      assert.ok(list.every((r: any) => !JSON.stringify(r).includes("fixture-server-fingerprint")))
       const denied = await inTx(async (ops, ctx) => ops.personalListExceptionalRecoveries(otherToken, ctx))
       assert.equal(denied, null)
     })

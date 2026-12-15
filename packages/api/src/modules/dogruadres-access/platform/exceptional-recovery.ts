@@ -1,10 +1,9 @@
 import { randomBytes, createHash } from "node:crypto"
 import type { Context } from "@medusajs/framework/types"
-import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
+import { Modules } from "@medusajs/framework/utils"
 import {
   IdentitySessions,
   securitySql,
-  digest,
   IdentityAccessDenied,
   type SecuritySql,
 } from "../sessions/identity-session"
@@ -109,16 +108,20 @@ export class ExceptionalRecoveryOperations {
     return { id, state: "pending_proof" as const, expires_at: expiresAt.toISOString() }
   }
 
-  /** Step 2: the second independent proof. The caller presents the
-   * fingerprint of an externally verified secondary actor binding
-   * (same dual-proof mechanism as account linking). Only a match
-   * against THIS Person's live binding advances to pending_review. */
+  /** Step 2: second independent proof via the EXISTING dual-proof
+   * actor-linking flow (unchanged from #217): the caller completes the
+   * standard links begin/complete ceremony with their secondary actor
+   * (server-side HMAC fingerprint, never client-presented), which
+   * consumes a link intent and creates a verified binding for THIS
+   * Person. We then require a consumed intent for this session+Person
+   * (created after this recovery request) plus a live verified binding
+   * for that actor. No client ever presents a fingerprint. */
   async personalProveExceptionalRecovery(
     token: string,
-    input: { request_id: string; secondary_proof_fingerprint: string },
+    input: { request_id: string },
     ctx: Context = {},
   ) {
-    if (!REQUEST_RE.test(input.request_id) || typeof input.secondary_proof_fingerprint !== "string" || !input.secondary_proof_fingerprint) {
+    if (!REQUEST_RE.test(input.request_id)) {
       throw new IdentityAccessDenied()
     }
     const db = securitySql(ctx.transactionManager)
@@ -126,7 +129,7 @@ export class ExceptionalRecoveryOperations {
     const current = await sessions.current(token, true, false)
     if (!current) return null
     const rows = await db.execute(
-      `select id, person_id, state, expires_at, version from da_person_recovery_request
+      `select id, person_id, state, expires_at, created_at from da_person_recovery_request
        where id = ? and deleted_at is null for update`,
       [input.request_id],
     )
@@ -135,14 +138,32 @@ export class ExceptionalRecoveryOperations {
     if (row.person_id !== current.person_id || row.state !== "pending_proof") {
       throw new IdentityAccessDenied()
     }
-    if (Date.now() > new Date(row.expires_at).getTime()) throw new IdentityAccessDenied()
+    if (Date.now() > new Date(row.expires_at).getTime()) {
+      await db.execute(
+        `update da_person_recovery_request set state='expired', version=version+1, updated_at=clock_timestamp()
+         where id = ? and state = 'pending_proof' and deleted_at is null`,
+        [row.id],
+      )
+      throw new IdentityAccessDenied()
+    }
+    // Proof 2 = a link intent consumed BY THIS SESSION after the request
+    // was opened, whose actor is now actively bound to this Person.
+    const intents = await db.execute(
+      `select i.id, i.actor_type, i.actor_id from da_actor_link_intent i
+       where i.session_id = ? and i.person_id = ? and i.consumed_at is not null
+         and i.verified_at is not null and i.created_at >= ?
+       order by i.consumed_at desc limit 1 for update of i`,
+      [current.id, current.person_id, row.created_at],
+    )
+    if (intents.length !== 1) throw new IdentityAccessDenied()
+    const intent = intents[0]
     const bindings = await db.execute(
       `select id from da_verified_actor_binding
-       where person_id = ? and revoked_at is null and proof_fingerprint = ?`,
-      [current.person_id, input.secondary_proof_fingerprint],
+       where person_id = ? and actor_type = ? and actor_id = ? and revoked_at is null`,
+      [current.person_id, intent.actor_type, intent.actor_id],
     )
     if (bindings.length !== 1) throw new IdentityAccessDenied()
-    const secondaryHash = hashOf(input.secondary_proof_fingerprint)
+    const secondaryHash = hashOf(intent.id)
     const audit = await this.auditAndFlush(db, ctx, {
       actor_person_id: current.person_id,
       actor_type: current.actor_type,

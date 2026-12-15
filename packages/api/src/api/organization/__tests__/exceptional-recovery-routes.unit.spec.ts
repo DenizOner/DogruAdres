@@ -40,12 +40,10 @@ describe("DR-03 exceptional-recovery route contracts (mock-only)", () => {
     expect(res.status).toHaveBeenCalledWith(201)
   })
 
-  it("personal prove delegates fingerprint (never echoed back)", async () => {
-    req.body = { action: "prove", request_id: "r1", secondary_proof_fingerprint: "fp-123" }
+  it("personal prove delegates request id only (no client fingerprint)", async () => {
+    req.body = { action: "prove", request_id: "r1" }
     await personalPOST(req, res)
-    expect(service.personalProveExceptionalRecovery).toHaveBeenCalledWith("synthetic-token", { request_id: "r1", secondary_proof_fingerprint: "fp-123" })
-    const body = (res.json as jest.Mock).mock.calls.at(-1)[0]
-    expect(JSON.stringify(body)).not.toContain("fp-123")
+    expect(service.personalProveExceptionalRecovery).toHaveBeenCalledWith("synthetic-token", { request_id: "r1" })
   })
 
   it("staff decide delegates outcome+reason under organization.review gate", async () => {
@@ -69,7 +67,7 @@ describe("DR-03 exceptional-recovery route contracts (mock-only)", () => {
   })
 
   it("personal POST rejects malformed bodies at the edge", async () => {
-    req.body = { action: "prove", request_id: "r1" }
+    req.body = { action: "prove" }
     await personalPOST(req, res)
     expect(res.status).toHaveBeenCalledWith(400)
     expect(service.personalProveExceptionalRecovery).not.toHaveBeenCalled()

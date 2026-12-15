@@ -18,7 +18,7 @@ export const PersonRecoveryRequest = model
       "expired",
       "cancelled",
     ]).default("pending_proof"),
-    proof_kinds: model.json().default("[]"),
+    proof_kinds: model.json().default([]),
     proof_session_hash: model.text().nullable(),
     proof_secondary_hash: model.text().nullable(),
     decided_by_person_id: model.text().nullable(),

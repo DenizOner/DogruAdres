@@ -14,7 +14,6 @@ const requestBody = z.object({ action: z.literal("request") }).strict()
 const proveBody = z.object({
   action: z.literal("prove"),
   request_id: z.string().min(1).max(128),
-  secondary_proof_fingerprint: z.string().min(1).max(512),
 }).strict()
 const consumeBody = z.object({
   action: z.literal("consume"),
@@ -54,7 +53,6 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     if (data.action === "prove") {
       const result = await service.personalProveExceptionalRecovery(token, {
         request_id: data.request_id,
-        secondary_proof_fingerprint: data.secondary_proof_fingerprint,
       })
       if (!result) return res.status(403).json({ message: "Access denied" })
       return res.json({ result })
