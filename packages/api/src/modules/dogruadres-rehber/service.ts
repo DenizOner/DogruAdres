@@ -1240,6 +1240,28 @@ export default class RehberModuleService extends RehberBaseService {
       .filter((r: any) => r && !r.deleted_at)
     const contacts = fetched.slice(0, limit)
     const hasMore = fetched.length > limit
+    // S6b/A5: bounded relationship-state projection for the page so UIs
+    // derive depart/badge from real relationships, not legacy columns.
+    if (contacts.length > 0) {
+      const pageIds = contacts.map((c: any) => String(c.id))
+      const rels = await this.listOrgContactRelationships(
+        { organization_id: organizationId, deleted_at: null, contact_id: { $in: pageIds } },
+        { take: 500 },
+        sharedContext
+      )
+      const byContact = new Map<string, any[]>()
+      for (const r of rels as any[]) {
+        const key = String(r.contact_id)
+        const arr = byContact.get(key) ?? []
+        arr.push(r)
+        byContact.set(key, arr)
+      }
+      for (const c of contacts as any[]) {
+        const list = byContact.get(String(c.id)) ?? []
+        c.active_relationship_types = [...new Set(list.filter((r: any) => !r.ends_at).map((r: any) => String(r.relationship_type)))]
+        c.employee_relationship_ended = list.some((r: any) => r.relationship_type === "employee" && r.ends_at)
+      }
+    }
     const last = contacts[contacts.length - 1]
     const lastTime = last?.created_at instanceof Date ? last.created_at.toISOString() : String(last?.created_at ?? "")
     return {
