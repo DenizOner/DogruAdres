@@ -153,7 +153,7 @@ async function main() {
       )
       await tx.unsafe(
         `insert into da_actor_link_intent(id,session_id,person_id,auth_identity_id,actor_type,actor_id,challenge_id,proof_fingerprint,verified_at,expires_at,attempts,consumed_at,created_at)
-         values ($1,$2,$3,$4,'customer',$5,null,$6,clock_timestamp(),clock_timestamp()+interval '5 minutes',1,clock_timestamp(),clock_timestamp())`,
+         values ($1,$2,$3,$4,'customer',$5,null,$6,clock_timestamp(),clock_timestamp()+interval '5 minutes',1,clock_timestamp()+interval '2 seconds',clock_timestamp())`,
         ["dali_km22x_intent", digestOf(token), PERSON, AUTH_ID, "cust_km22x_1", "fixture-server-fingerprint"],
       )
       await migrate(tx, Migration20261218000000)
