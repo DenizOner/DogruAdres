@@ -10028,6 +10028,8 @@ export default async function({container}:any){
       correctedTitle.copy(correctedPdf,titleOffset)
       assert.notEqual(createHash("sha256").update(correctedPdf).digest("hex"),
         createHash("sha256").update(Buffer.from(twoPagePdfBase64,"base64")).digest("hex"))
+      // Wizard: document selection is only honored on the document step.
+      await foreignDraftChrome.click('#organization-step-to-document')
       const correctionSelection=await foreignDraftChrome.eval(`(()=>{
         const raw=atob(${JSON.stringify(correctedPdf.toString("base64"))});
         const file=new File([Uint8Array.from(raw,c=>c.charCodeAt(0))],
