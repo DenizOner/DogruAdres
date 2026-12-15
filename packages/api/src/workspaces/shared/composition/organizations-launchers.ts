@@ -359,7 +359,7 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
       <label class="da-label" id="company-contact-legal-name-label" hidden>Ticari Unvan<input class="da-input" name="legal_name" maxlength="160"></label>
       <label class="da-label">Görünen Ad<input class="da-input" name="display_name" maxlength="160"></label>
       <label class="da-label">Tür
-        <select class="da-input" name="contact_type">
+        <select class="da-input" name="contact_type" id="company-contact-type">
           <option value="customer">Müşteri</option>
           <option value="supplier">Tedarikçi</option>
           <option value="employee">Çalışan</option>
@@ -369,7 +369,21 @@ export const htmlCompanyModules: string = `  <section id="company-vehicles-panel
       <label class="da-label">İş E-postası<input class="da-input" name="business_email" type="email"></label>
       <label class="da-label">İş Telefonu<input class="da-input" name="business_phone" maxlength="40"></label>
       <button type="submit" class="da-btn da-btn-primary da-btn-sm">Rehbere ekle</button>
+      <button type="button" id="company-contact-cancel-edit" class="da-btn da-btn-sm" hidden>Düzenlemeyi İptal Et</button>
     </form>
+    <div class="da-action-row" style="margin-bottom:.75rem">
+      <label class="da-label">Ara
+        <input class="da-input" id="company-contacts-search" type="search" maxlength="100" placeholder="Ad, e-posta, telefon, rol…">
+      </label>
+      <button type="button" id="company-contacts-search-btn" class="da-btn da-btn-sm">Ara</button>
+      <button type="button" id="company-contacts-duplicates-btn" class="da-btn da-btn-sm">Tekrarlayanları Bul</button>
+      <label class="da-label">CSV / Excel İçe Aktar
+        <input class="da-input" id="company-contact-import-file" type="file" accept=".csv,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+      </label>
+    </div>
+    <p id="company-contacts-import-status" role="status" aria-live="polite" class="da-status-text"></p>
+    <div id="company-contact-import-area" hidden></div>
+    <div id="company-contacts-duplicates" hidden></div>
     <div id="company-contacts-list" class="da-list-container"></div>
   </section>
 
