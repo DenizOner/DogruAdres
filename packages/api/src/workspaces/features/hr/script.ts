@@ -484,12 +484,31 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
         for(const t of hrSelfTypesCache){ const o=document.createElement('option');o.value=t.id;o.textContent=hrLeaveTypeLabel(t);typeSel.append(o); }
       }
       hrSyncLeaveQuantity('hr-self-leave-type','hr-self-leave-half-wrap','hr-self-leave-minutes-wrap','hr-self-leave-unit-hint',hrSelfTypesCache);
-    }catch(err){ /* hesapsız veya bağlı olmayan çalışanlarda panel gizli kalır */ }
+    }catch(err){
+      // #657: a failed/denied self load must never leave the previous
+      // organization's personal data (or another employee's) on screen.
+      const body=el('hr-self-body'); if(body)body.replaceChildren();
+      hrSelfTypesCache=[];
+      const typeSel=el('hr-self-leave-type'); if(typeSel)typeSel.replaceChildren();
+      const panel=el('hr-self-panel'); if(panel)panel.hidden=true;
+    }
+  }
+  function hrClearSensitivePanels(){
+    // #657: switching organization (or losing access) drops every
+    // employee-scoped rendering immediately — amounts and documents from
+    // the previous context must not linger until the next fetch settles.
+    hrSelectedEmployee=null;
+    const detailBody=el('hr-detail-body'); if(detailBody)detailBody.replaceChildren();
+    const detailStatus=el('hr-detail-status'); if(detailStatus)detailStatus.textContent='';
+    const selfBody=el('hr-self-body'); if(selfBody)selfBody.replaceChildren();
+    hrSelfTypesCache=[];
+    const typeSel=el('hr-self-leave-type'); if(typeSel)typeSel.replaceChildren();
+    const docPeriod=el('hr-doc-period'); if(docPeriod)docPeriod.replaceChildren();
   }
   function initHr(){
     const org=hrOrg();
-    if(!org)return;
-    if(document.getElementById('hr-panel')&&hrLoadedFor!==org){ hrLoadedFor=org; hrResetList(org); loadHrContacts(org); loadHrGroupMembers(org); loadHrGroups(org); loadHrLookups(org); loadHrStores(org); }
+    if(!org){ hrClearSensitivePanels(); return; }
+    if(document.getElementById('hr-panel')&&hrLoadedFor!==org){ hrLoadedFor=org; hrClearSensitivePanels(); hrResetList(org); loadHrContacts(org); loadHrGroupMembers(org); loadHrGroups(org); loadHrLookups(org); loadHrStores(org); }
     if(document.getElementById('hr-self-panel')&&org!==initHr._selfFor){ initHr._selfFor=org; loadHrSelf(org); }
   }
   if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('DOMContentLoaded',()=>{

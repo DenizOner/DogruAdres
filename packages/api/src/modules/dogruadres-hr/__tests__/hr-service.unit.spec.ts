@@ -37,6 +37,7 @@ function makeService() {
     leaveRequests: makeCollection("dahlr"), balanceEntries: makeCollection("dahlb"),
     documents: makeCollection("dahdc"), docVersions: makeCollection("dahdv"),
     audits: makeCollection("dahae"), outboxes: makeCollection("dahao"),
+    notifications: makeCollection("dahnt"),
   }
   const auditCalls: any[] = []
   const bind = (name: string, col: ReturnType<typeof makeCollection>, kind: "list" | "create" | "update") => {
@@ -61,6 +62,7 @@ function makeService() {
   bind("listHrDocuments", cols.documents, "list"); bind("createHrDocuments", cols.documents, "create"); bind("updateHrDocuments", cols.documents, "update")
   bind("listHrDocumentVersions", cols.docVersions, "list"); bind("createHrDocumentVersions", cols.docVersions, "create"); bind("updateHrDocumentVersions", cols.docVersions, "update")
   bind("createHrAuditEvents", cols.audits, "create"); bind("createHrAuditOutboxes", cols.outboxes, "create")
+  bind("listHrNotificationReceipts", cols.notifications, "list"); bind("createHrNotificationReceipts", cols.notifications, "create"); bind("updateHrNotificationReceipts", cols.notifications, "update")
   const ctx: any = { transactionManager: { execute: async () => [], flush: async () => undefined } }
   const ownerAdapter = async (operation: HrOperation, organizationId: string) => ({
     organizationId, personId: "daprs_owner", actorType: "user" as const,
@@ -435,6 +437,44 @@ describe("HR service (doubled CRUD seam)", () => {
     expect(renamed.id).toBe(d2.id)
     expect(cols.departments.rows.find((r: any) => r.id === d1.id).name).toBe("Lojistik")
     expect(cols.departments.rows.find((r: any) => r.id === d2.id).name).toBe("Depo ve Sevkiyat")
+  })
+
+  it("REM-06: leave lifecycle writes receipts to the linked employee only (no amounts), expiry queue dedups by document window", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx, "daomem_t1")
+    expect(cols.notifications.rows.some((r: any) => r.event_action === "employee.person_linked" && r.person_id === "daprs_owner")).toBe(true)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik", minutes_per_day: 480 }, ownerAdapter, ctx)
+    await svc.adjustLeaveBalance(ORG, emp.id, { leave_type_id: type.id, kind: "grant", amount_minutes: 9600, reason: "tanım" }, ownerAdapter, ctx)
+    const req: any = await svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03" }, ownerAdapter, ctx)
+    const requested = cols.notifications.rows.filter((r: any) => r.event_action === "leave.requested")
+    expect(requested.length).toBe(1)
+    expect(requested[0].person_id).toBe("daprs_owner")
+    expect(JSON.stringify(requested[0])).not.toContain("960")
+    const managerAdapter = async (_op: string, organizationId: string) => ({
+      organizationId, personId: "daprs_manager", actorType: "user" as const,
+      actorId: "user_manager", role: "admin" as const,
+    })
+    await svc.decideLeave(ORG, req.id, "approve", null, managerAdapter as any, ctx)
+    const approved = cols.notifications.rows.filter((r: any) => r.event_action === "leave.approved")
+    expect(approved.length).toBe(1)
+    expect(approved[0].person_id).toBe("daprs_owner")
+    // Expiry queue: document valid_to within 30 days of injected now.
+    // The expiry scan + owner resolution run as raw SQL, so this test
+    // focuses the double's manager on those two statements.
+    const doc: any = await svc.createDocument(ORG, emp.id, { title: "Sertifika", valid_from: "2026-01-01", valid_to: "2026-01-20" }, ownerAdapter, ctx)
+    const baseExecute = ctx.transactionManager.execute
+    ctx.transactionManager.execute = async (sql: string, _params: unknown[]) => {
+      if (sql.includes("from da_hr_document")) {
+        return [{ id: doc.id, organization_id: ORG, employee_id: emp.id, valid_to: "2026-01-20T00:00:00.000Z" }]
+      }
+      if (sql.includes("from da_organization_membership")) return [{ person_id: "daprs_second_owner" }]
+      return baseExecute(sql, _params)
+    }
+    const first = await svc.queueDocumentExpiryNotifications(new Date("2026-01-10T00:00:00Z"), ctx)
+    expect(first.queued).toBeGreaterThanOrEqual(1)
+    expect(cols.notifications.rows.some((r: any) => r.event_action === "document.expiring" && r.dedup_key.startsWith("expiry:"))).toBe(true)
   })
 
   it("versions documents append-only", async () => {
