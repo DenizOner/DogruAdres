@@ -5,7 +5,8 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
     <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Çalışan kartları şirket Rehberi'ndeki ortak kişi kaydına bağlanır. Hesabı olmayan çalışan için giriş hesabı oluşturulmaz. Ücret ve özel belgelere yalnız ilgili izni olan kişiler erişir.</p>
     <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-bottom:.75rem">
       <form id="hr-create-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end">
-        <label>Rehber kişi kimliği<input id="hr-contact-id" name="org_contact_id" maxlength="128" required placeholder="dacnt_…" autocomplete="off"></label>
+        <label>Rehber kişisi<select id="hr-contact-id" name="org_contact_id" required><option value="">Rehber kişisi seçin</option></select></label>
+        <label>Kişi ara<input id="hr-contact-filter" name="contact_filter" maxlength="120" autocomplete="off" placeholder="Ad, mahlas, e-posta veya telefon"></label>
         <label>Çalışan numarası<input id="hr-employee-number" name="employee_number" maxlength="64" required autocomplete="off"></label>
         <button type="submit">Çalışan ekle</button>
       </form>
@@ -30,7 +31,16 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
         <button type="submit">Arşive kaldır</button>
       </form>
     </div>
+    <form id="hr-search-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-bottom:.5rem">
+      <label>Çalışan ara (ad, mahlas, numara, e-posta, telefon)<input id="hr-search" name="search" maxlength="120" autocomplete="off"></label>
+      <button type="submit">Ara</button>
+      <button type="button" id="hr-search-clear">Aramayı temizle</button>
+    </form>
     <div id="hr-employees" aria-busy="false"></div>
+    <div style="display:flex;gap:.5rem;margin-top:.5rem">
+      <button type="button" id="hr-prev" disabled>Önceki sayfa</button>
+      <button type="button" id="hr-next" disabled>Sonraki sayfa</button>
+    </div>
     <p id="hr-status" role="status" aria-live="polite" style="font-size:.875rem;color:var(--da-ink-muted);min-height:1.25rem;margin-top:.5rem"></p>
     <div id="hr-detail" hidden style="margin-top:.75rem;border-top:1px solid var(--da-line-light);padding-top:.75rem">
       <h4 style="margin:0 0 .5rem;font-size:.875rem;font-weight:700;color:var(--da-ink)">Çalışan detayı</h4>

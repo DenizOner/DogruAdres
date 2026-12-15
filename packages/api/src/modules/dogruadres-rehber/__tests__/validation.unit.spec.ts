@@ -30,11 +30,24 @@ describe("dogruadres-rehber validation", () => {
       linked_membership_id: null,
       business_email: "ahmet@tedarik.com",
       business_phone: "+90 555 111 22 33",
+      company_alias: null,
       tax_office: "Kadıköy",
       tax_number: "1234567890",
       notes: "Ana yedek parça tedarikçisi",
       status: "active",
     })
+  })
+
+  it("normalizes company_alias (trim, blank to null) on create and update", () => {
+    const created = validateCreateContact({ display_name: "Test", company_alias: "  muhasebe-ali  " })
+    expect(created.company_alias).toBe("muhasebe-ali")
+    const blank = validateCreateContact({ display_name: "Test", company_alias: "   " })
+    expect(blank.company_alias).toBeNull()
+    const updated = validateUpdateContact({ company_alias: "yeni-mahlas" }, created)
+    expect(updated.company_alias).toBe("yeni-mahlas")
+    const preserved = validateUpdateContact({ notes: "x" }, created)
+    expect(preserved.company_alias).toBe("muhasebe-ali")
+    expect(changedContactFields(created, updated)).toEqual(["company_alias"])
   })
 
   it("rejects empty display_name and invalid email", () => {
