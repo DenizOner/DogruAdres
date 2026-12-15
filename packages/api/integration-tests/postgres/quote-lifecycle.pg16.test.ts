@@ -646,6 +646,15 @@ async function run() {
   // column is added by the ALTER below, so the stamp rides the same
   // pre-11100001 flush queue as the overwrites.
   await overwriteVersionRecipient(`daqt_leg_k_${legSuffix}`, 1, "dact_ahmet_leg", "Ahmet Legacy")
+  // E/F v2 explicit retargets: seedVersionFull intentionally drops the
+  // contact id (column did not exist pre-11100001); the deliberate v2
+  // recipient must be stamped explicitly, otherwise 12120000's version
+  // backfill (recipient_contact_id IS NOT NULL) never fills target and
+  // the explicit-v2 assertions below fail on NULL — which is exactly
+  // what CI runs 49539785540/49564693405/49571599554 proved. The stamps
+  // ride the same flush queue (executed just before 11100001).
+  await overwriteVersionRecipient(`daqt_leg_e_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy")
+  await overwriteVersionRecipient(`daqt_leg_f_${legSuffix}`, 2, "dact_can_leg", "Can Legacy")
   await seedAudit(`daqt_leg_k_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
   // L: EQUALITY case — first send audit timestamp == earliest version
   // created_at (both t1). Ordering cannot be proven, so the repair must
