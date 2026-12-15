@@ -86,4 +86,24 @@ describe("/organization/contacts/merge route (REH-047)", () => {
     expect(res._status).toBe(400)
     expect(unmergeContacts).not.toHaveBeenCalled()
   })
+
+  it("S6a/A1: merge branch is reachable with action discriminator", async () => {
+    const mergeContacts = jest.fn(async (..._args: any[]) => ({
+      merge: { id: "dacmrg_9" },
+      canonical: { id: "dacnt_1" },
+      source: { id: "dacnt_2" },
+    }))
+    const req: any = setup({ mergeContacts })
+    req.body = {
+      action: "merge",
+      organization_id: ORG,
+      canonical_contact_id: "dacnt_1",
+      source_contact_id: "dacnt_2",
+      preserved_fields: {},
+    }
+    const res = makeRes()
+    await POST(req, res)
+    expect(res._status).toBe(200)
+    expect(mergeContacts).toHaveBeenCalledTimes(1)
+  })
 })
