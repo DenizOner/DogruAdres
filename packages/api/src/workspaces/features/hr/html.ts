@@ -83,12 +83,15 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
       <form id="hr-doc-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
         <label>Belge başlığı<input id="hr-doc-title" name="title" maxlength="200" required autocomplete="off"></label>
         <label>Kategori<select id="hr-doc-category" name="category"><option value="contract">Sözleşme</option><option value="certificate">Belge</option><option value="policy_ack">Politika onayı</option><option value="other">Diğer</option></select></label>
-        <label>Saklama anahtarı<input id="hr-doc-storage" name="storage_key" maxlength="500" autocomplete="off"></label>
-        <label>SHA-256 (64 hex, isteğe bağlı)<input id="hr-doc-sha" name="sha256" maxlength="64" autocomplete="off"></label>
+        <label>Belge dosyası (PDF/JPG/PNG, en çok 10 MB)<input id="hr-doc-file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png" required></label>
+        <label>Dönem (isteğe bağlı)<select id="hr-doc-period" name="employment_period_id"><option value="">(bağlama)</option></select></label>
+        <label>Geçerlilik başlangıcı<input id="hr-doc-valid-from" name="valid_from" type="date"></label>
+        <label>Geçerlilik bitişi<input id="hr-doc-valid-to" name="valid_to" type="date"></label>
         <button type="submit">Belge ekle</button>
       </form>
       <form id="hr-doc-action-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
         <label>Belge kimliği<input id="hr-doc-action-id" name="document_id" maxlength="128" required autocomplete="off"></label>
+        <label>Yeni dosya<input id="hr-doc-version-file" name="version_file" type="file" accept=".pdf,.jpg,.jpeg,.png"></label>
         <button type="submit" id="hr-doc-version-btn">Yeni versiyon ekle</button>
         <button type="button" id="hr-doc-archive-btn">Arşivle</button>
         <button type="button" id="hr-doc-restore-btn">Geri yükle</button>

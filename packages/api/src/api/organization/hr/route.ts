@@ -9,6 +9,9 @@ import { HR_OPERATION_ACTIONS, type HrAuthorizationAdapter, type HrContactResolv
 import { HrInputError } from "../../../modules/dogruadres-hr/validation"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
+import { InvalidTaxCertificate, TAX_CERTIFICATE_MAX_BYTES, prepareTaxCertificate } from "../../../modules/dogruadres-access/organizations/documents/tax-certificate-policy"
+import { TaxCertificateScannerUnavailable, verifyTaxCertificateWithClamd } from "../../../modules/dogruadres-access/organizations/documents/tax-certificate-scanner"
+import { readPrivateTaxCertificate, writePrivateTaxCertificate } from "../../../modules/dogruadres-access/organizations/documents/private-tax-certificate-store"
 
 // HR workspace API (product-owner approved scope). Every operation goes
 // through a fresh Policy-A style HR decision in the access module and the
@@ -89,20 +92,23 @@ const adjustBalance = z.object({
   kind: z.enum(["grant", "adjustment"]), amount_minutes: z.number().int().min(-999999).max(999999),
   reason: z.string().trim().min(1).max(1000),
 }).strict()
-const fileMeta = {
-  storage_key: z.string().trim().max(500).nullable().optional(),
-  content_type: z.string().trim().max(120).nullable().optional(),
-  size_bytes: z.number().int().min(0).max(1073741824).nullable().optional(),
-  sha256,
+// HR-REM-04: real uploads only — the client sends bytes (base64 JSON, the
+// platform pattern); storage key, hash, size and scan identity are always
+// server-computed from the actual bytes, never client-asserted.
+const documentUpload = {
+  filename: z.string().trim().min(5).max(160),
+  file_base64: z.string().min(16).max(Math.ceil(TAX_CERTIFICATE_MAX_BYTES * 4 / 3) + 64),
 }
 const createDocument = z.object({
   action: z.literal("create_document"), organization_id: org, employee_id: id128,
   title: z.string().trim().min(1).max(200),
   category: z.enum(["contract", "certificate", "policy_ack", "other"]).optional(),
-  employment_period_id: id128.nullable().optional(), ...fileMeta,
+  employment_period_id: id128.nullable().optional(),
+  valid_from: dateOnly.nullable().optional(), valid_to: dateOnly.nullable().optional(),
+  ...documentUpload,
 }).strict()
 const addDocumentVersion = z.object({
-  action: z.literal("add_document_version"), organization_id: org, document_id: id128, ...fileMeta,
+  action: z.literal("add_document_version"), organization_id: org, document_id: id128, ...documentUpload,
 }).strict()
 const archiveDocument = z.object({
   action: z.literal("archive_document"), organization_id: org, document_id: id128,
@@ -120,6 +126,8 @@ const input = z.union([
 
 function statusForError(error: unknown): { status: number; message: string } {
   if (error instanceof IdentityAccessDenied) return { status: 403, message: "Access denied" }
+  if (error instanceof InvalidTaxCertificate) return { status: 400, message: "Invalid input" }
+  if (error instanceof TaxCertificateScannerUnavailable) return { status: 503, message: "Unavailable" }
   if (typeof (error as any)?.message === "string" && String((error as any).message).startsWith("HR_ACCESS_DENIED")) {
     return { status: 403, message: "Access denied" }
   }
@@ -218,6 +226,39 @@ function buildOffboardingPort(req: MedusaRequest, token: string): HrOffboardingP
   }
 }
 
+/** HR-REM-04 upload preparation, reusing the Organization Application
+ * private-store pipeline: authorize FIRST (no CPU on untrusted bytes for
+ * unauthorized callers), bound-check base64 length, decode, structural
+ * PDF/JPEG/PNG inspection, real ClamAV INSTREAM scan (fail-closed), then
+ * private storage. Returns server-computed version metadata only — the
+ * client never supplies storage keys, hashes or sizes. */
+async function prepareHrUpload(
+  req: MedusaRequest, token: string, organizationId: string,
+  input: { filename: string; file_base64: string },
+) {
+  const decision = await access(req).personalAuthorizedHrDecision(token, organizationId, "hr.documents.manage")
+    .catch(() => null)
+  if (!decision || decision.organization_id !== organizationId) throw new Error("HR_ACCESS_DENIED")
+  if (input.file_base64.length > Math.ceil(TAX_CERTIFICATE_MAX_BYTES * 4 / 3) + 64) {
+    throw new InvalidTaxCertificate()
+  }
+  const bytes = Buffer.from(input.file_base64, "base64")
+  const prepared = prepareTaxCertificate(input.filename, bytes)
+  const scanIdentity = await verifyTaxCertificateWithClamd(bytes)
+  const rootDir = process.env.DOGRUADRES_TAX_CERTIFICATE_DIR
+  if (!rootDir) throw new Error("HR_DOCUMENT_STORE_UNAVAILABLE")
+  const stored = await writePrivateTaxCertificate(rootDir, prepared)
+  return {
+    storage_key: stored.storageKey,
+    content_type: stored.mimeType,
+    size_bytes: stored.originalByteLength,
+    sha256: stored.originalSha256,
+    scanned_clamav_identity: scanIdentity,
+    compression: stored.compression,
+    stored_byte_length: stored.storedByteLength,
+  }
+}
+
 function buildContactResolver(req: MedusaRequest): HrContactResolver {
   return async (organizationId, contactId) => {
     const rehber = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
@@ -236,8 +277,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!enabled()) return res.status(503).json({ message: "Unavailable" })
   const parsed = z.object({
     organization: org,
-    mode: z.enum(["list", "detail", "lookups", "leave", "self"]).optional(),
+    mode: z.enum(["list", "detail", "lookups", "leave", "self", "document"]).optional(),
     employee_id: id128.optional(),
+    document_id: id128.optional(),
+    version: z.coerce.number().int().min(1).max(100000).optional(),
     search: z.string().trim().min(1).max(120).optional(),
     cursor: z.string().min(1).max(128).optional(),
     limit: z.coerce.number().int().min(1).max(100).optional(),
@@ -254,6 +297,23 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       if (!verified) return res.status(403).json({ message: "Access denied" })
       const self = await hr.getSelfService(orgId, verified)
       return res.json(self)
+    }
+    if (mode === "document") {
+      if (!parsed.data.document_id) return res.status(400).json({ message: "Invalid input" })
+      const content = await hr.getDocumentContent(orgId, parsed.data.document_id, parsed.data.version ?? null, adapter)
+      const rootDir = process.env.DOGRUADRES_TAX_CERTIFICATE_DIR
+      if (!rootDir) return res.status(503).json({ message: "Unavailable" })
+      let bytes: Buffer
+      try {
+        bytes = await readPrivateTaxCertificate(rootDir, content.record)
+      } catch {
+        return res.status(503).json({ message: "Unavailable" })
+      }
+      return res.json({
+        document_id: content.document_id, title: content.title,
+        version_number: content.version_number, mime_type: content.record.mimeType,
+        content_base64: bytes.toString("base64"),
+      })
     }
     if (mode === "detail") {
       if (!employeeId) return res.status(400).json({ message: "Invalid input" })
@@ -369,11 +429,13 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         return res.json({ entry: pick(entry, ["id", "employee_id", "leave_type_id", "kind", "amount_minutes"]) })
       }
       case "create_document": {
-        const document = await hr.createDocument(orgId, data.employee_id, data, adapter)
-        return res.json({ document: pick(document, ["id", "employee_id", "category", "title", "status", "current_version_number"]) })
+        const meta = await prepareHrUpload(req, token, orgId, data)
+        const document = await hr.createDocument(orgId, data.employee_id, { ...data, ...meta }, adapter)
+        return res.json({ document: pick(document, ["id", "employee_id", "category", "title", "status", "current_version_number", "valid_from", "valid_to"]) })
       }
       case "add_document_version": {
-        const version = await hr.addDocumentVersion(orgId, data.document_id, data, adapter)
+        const meta = await prepareHrUpload(req, token, orgId, data)
+        const version = await hr.addDocumentVersion(orgId, data.document_id, { ...data, ...meta }, adapter)
         return res.json({ version: pick(version, ["id", "document_id", "version_number", "content_type", "size_bytes"]) })
       }
       case "archive_document": {
