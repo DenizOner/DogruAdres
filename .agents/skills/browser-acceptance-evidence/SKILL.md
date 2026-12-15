@@ -7,7 +7,7 @@ description: Executes or plans isolated real-browser and server-state acceptance
 
 Read root `AGENTS.md` (§13), [#147](https://github.com/DenizOner/DogruAdres/issues/147), the exact B01–B21 scenario Issue, and current environment ownership. A synthetic Chromium/Playwright smoke test is **NOT** a DoğruAdres user-journey PASS.
 
-In the **Lead Agent + Subagents** architecture, mutating real-browser interactions and E2E acceptance suites are executed by the **Test ve Doğrulama Alt Ajanı (QA & Verification Subagent)** on isolated resources. The **Bağımsız Denetçi Subagent** remains strictly read-only and verifies the recorded test evidence.
+Under the single **Task Lead** model, mutating real-browser interactions and E2E acceptance suites are executed by a temporary helper execution tasked for test and verification on isolated resources. The independent read-only reviewer remains strictly read-only and verifies the recorded test evidence.
 
 ## Verification Protocol
 

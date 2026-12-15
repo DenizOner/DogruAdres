@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -77,4 +77,85 @@ test('technical debt standard keeps separated axes and bounded acceptance', () =
 test('reuse skills remain present and singular', () => {
   assert.ok(read('.agents/skills/task-approach-challenge/SKILL.md').length > 500)
   assert.ok(read('.agents/skills/mercur-medusa-reuse-check/SKILL.md').length > 500)
+})
+
+function operationalDocs() {
+  const files = ['AGENTS.md', 'README.md',
+    'docs/engineering/technical-debt-and-risk-management.md',
+    'quality/automation/review-gate.mjs']
+  for (const entry of readdirSync(join(root, '.agents', 'skills'), { withFileTypes: true }))
+    if (entry.isDirectory()) files.push(join('.agents/skills', entry.name, 'SKILL.md'))
+  return files.filter(f => existsSync(join(root, f)))
+}
+
+test('exactly one current Task Lead accountability model; no obsolete role models', () => {
+  const agents = read('AGENTS.md')
+  assert.equal(agents.split('**Task Lead (first receiving agent):**').length - 1, 1,
+    'single Task Lead definition')
+  assert.ok(agents.includes('a helper never replaces the Task Lead as overall accountable owner'))
+  assert.ok(agents.includes('No permanent named roster or standing specialist positions exist'))
+  assert.ok(agents.includes('No separate Coordinator role or MERGE GO step exists'))
+  assert.ok(agents.includes('Optional feedback only, never a required approval or merge gate'))
+  const banned = ['Lead Agent + Subagents', 'Lead Full-Stack', 'Ana / Lider Mühendis Ajan',
+    'Lider Ajan', 'One User Outcome, One Accountable Execution', 'designated Worker Subagent',
+    'Worker Subagent', 'Specialized Subagents:', 'Alt Ajanlar (Specialized Subagents)',
+    'Uzman Geliştirici Alt Ajan', 'Araştırmacı Alt Ajan', 'Test ve Doğrulama Alt Ajanı',
+    'Lead Agent', 'Effective November 2026', '29 October 2026', 'Product Owner clarification',
+    'legacy multi-chat', 'manual copy-paste handoffs', '#211']
+  for (const rel of operationalDocs()) {
+    const text = read(rel)
+    for (const phrase of banned)
+      assert.ok(!text.includes(phrase), rel + ' must not contain obsolete model text: ' + phrase)
+    assert.ok(!/Coordinator (?:has|must|issues?) (?:approved|issued)/i.test(text), rel + ' Coordinator gate')
+    assert.ok(!/MERGE GO (?:approval )?(?:is )?(?:required|granted)/i.test(text), rel + ' MERGE GO gate')
+  }
+})
+
+test('absolute force-push prohibition is the only force-push rule in operational docs', () => {
+  const agents = read('AGENTS.md')
+  assert.ok(agents.includes('Force-push to any branch is forbidden, without exception. Explicit approval cannot authorize it.'))
+  assert.ok(agents.includes('`--force-with-lease` is also force-push'))
+  for (const rel of operationalDocs()) {
+    const text = read(rel)
+    assert.ok(!/force-push without explicit approval/i.test(text), rel)
+    assert.ok(!/no force-push without/i.test(text), rel)
+    assert.ok(!/force-push (?:is )?(?:allowed|permitted) (?:with|if|upon)/i.test(text), rel)
+    assert.ok(!/force[- ]push[^\n.]{0,60}\bwith (?:explicit )?approval\b/i.test(text), rel)
+  }
+})
+
+test('current-only wording: no dated policy narratives in operative headings or gate comments', () => {
+  const agents = read('AGENTS.md')
+  for (const phrase of ['(Product Owner approval, 2026-', '(Product Owner directive, 2026-',
+    '22 November 2026', '10 Kasım 2026', '29 October 2026'])
+    assert.ok(!agents.includes(phrase), phrase)
+  const gate = read('quality/automation/review-gate.mjs')
+  assert.ok(gate.includes('Compatibility contract'))
+  for (const phrase of ['#735', 'initial implementation Draft PR', 'sentinel used before'])
+    assert.ok(!gate.includes(phrase), phrase)
+  const debt = read('docs/engineering/technical-debt-and-risk-management.md')
+  assert.ok(!debt.includes('Historical debt volume is never presented as zero'))
+  assert.ok(debt.includes('reported from current canonical records'))
+})
+
+test('AGENTS relative internal links resolve to existing files', () => {
+  const agents = read('AGENTS.md')
+  const links = [...agents.matchAll(/\]\(([^)\s]+)\)/g)].map(m => m[1])
+    .filter(u => !u.startsWith('http') && !u.startsWith('#') && !u.startsWith('mailto:'))
+  assert.ok(links.length > 5, 'expected internal links to check')
+  for (const link of links) {
+    const target = link.split('#')[0]
+    if (!target) continue
+    assert.ok(existsSync(join(root, target)), 'unresolved internal link: ' + link)
+  }
+})
+
+test('active technical evidence and single debt standard preserved; no history archive created', () => {
+  assert.equal(existsSync(join(root, 'quality/security/osv-evaluation.md')), true)
+  assert.equal(existsSync(join(root, 'docs/engineering/technical-debt-and-risk-management.md')), true)
+  const engineering = readdirSync(join(root, 'docs/engineering'))
+  const debtFiles = engineering.filter(f => /debt|borç/i.test(f))
+  assert.deepEqual(debtFiles, ['technical-debt-and-risk-management.md'])
+  assert.ok(!engineering.some(f => /history|archive|gecmis|geçmiş/i.test(f)), 'no history archive in docs/engineering')
+  assert.ok(!readdirSync(root).some(f => /history|archive/i.test(f) && f.endsWith('.md')), 'no root history archive')
 })

@@ -72,7 +72,7 @@ Real risk requiring faster action shortens these intervals.
 
 ## 6. CI and security principles
 
-New preventable CRITICAL/HIGH findings must be blocked. Existing security protections are preserved. Accepted risk, scanner ignores or baselines must never hide findings; security controls are never disabled by this standard. A development-only classification requires technical proof. Expired risk acceptance returns the record to re-evaluation. Historical debt volume is never presented as zero. Automation that would bind this standard tighter into CI is reported as separate follow-up work; this standard alone changes no CI or application code.
+New preventable CRITICAL/HIGH findings must be blocked. Existing security protections are preserved. Accepted risk, scanner ignores or baselines must never hide findings; security controls are never disabled by this standard. A development-only classification requires technical proof. Expired risk acceptance returns the record to re-evaluation. Open debt volume is reported from current canonical records with owner, risk level and next re-evaluation date; no aggregate count substitutes for record-level state. Automation that would bind this standard tighter into CI is reported as separate follow-up work; this standard alone changes no CI or application code.
 
 ## 7. Success measures
 
