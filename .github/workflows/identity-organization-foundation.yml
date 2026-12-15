@@ -916,8 +916,8 @@ jobs:
           export COOKIE_SECRET
           DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
           export DOGRUADRES_INVITATION_SECRET
-        # Compile only: never launch a server, create a database, migrate or deploy.
-        timeout 420s bunx medusa build
+          # Compile only: never launch a server, create a database, migrate or deploy.
+          timeout 420s bunx medusa build
       - name: Emit reusable CI proof (api_build)
         if: ${{ success() && github.event_name == 'pull_request' && (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') }}
         continue-on-error: true
