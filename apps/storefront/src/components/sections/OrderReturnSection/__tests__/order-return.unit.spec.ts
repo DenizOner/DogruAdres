@@ -194,7 +194,7 @@ describe("Storefront Return Submission & Double-Submit Protection (IR-10)", () =
           submitError = "Return request could not be processed. Please try again."
           return
         }
-      } catch (err) {
+      } catch {
         submitError = "Network error"
       } finally {
         isSubmitting = false
