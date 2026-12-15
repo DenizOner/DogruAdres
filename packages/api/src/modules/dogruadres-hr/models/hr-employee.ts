@@ -13,6 +13,10 @@ export const HrEmployee = model
     organization_id: model.text(),
     org_contact_id: model.text(),
     linked_person_id: model.text().nullable(),
+    // Explicit canonical User Management membership for DR-11 offboarding:
+    // set only from a server-resolved membership (never client-asserted);
+    // HR never writes membership rows itself.
+    linked_membership_id: model.text().nullable(),
     employee_number: model.text(),
     status: model.enum(["active", "left"]).default("active"),
     notes: model.text().nullable(),

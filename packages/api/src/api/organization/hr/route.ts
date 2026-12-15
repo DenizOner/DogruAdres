@@ -5,7 +5,7 @@ import { IdentityAccessDenied } from "../../../modules/dogruadres-access/session
 import type { HrPermission } from "../../../modules/dogruadres-access/commerce/hr/hr-permission"
 import { DOGRUADRES_HR_MODULE } from "../../../modules/dogruadres-hr"
 import type HrModuleService from "../../../modules/dogruadres-hr/service"
-import { HR_OPERATION_ACTIONS, type HrAuthorizationAdapter, type HrContactResolver } from "../../../modules/dogruadres-hr/service"
+import { HR_OPERATION_ACTIONS, type HrAuthorizationAdapter, type HrContactResolver, type HrOffboardingPort } from "../../../modules/dogruadres-hr/service"
 import { HrInputError } from "../../../modules/dogruadres-hr/validation"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
@@ -126,7 +126,7 @@ function statusForError(error: unknown): { status: number; message: string } {
   if (error instanceof HrInputError) {
     // Concurrent unique-key races (service pre-check passed, DB refused) are
     // conflicts, not server faults.
-    if (/CONFLICT|DUPLICATE|OVERLAP/i.test(error.code)) return { status: 409, message: "Conflict" }
+    if (/CONFLICT|DUPLICATE|OVERLAP|OFFBOARDING/i.test(error.code)) return { status: 409, message: "Conflict" }
     return { status: 400, message: "Invalid input" }
   }
   const message = typeof (error as any)?.message === "string" ? String((error as any).message) : ""
@@ -183,6 +183,39 @@ async function verifiedSelfActor(
 
 function hrService(req: MedusaRequest): HrModuleService {
   return req.scope.resolve<HrModuleService>(DOGRUADRES_HR_MODULE)
+}
+
+/** DR-11 termination port: resolves the target membership server-side under
+ * a fresh hr.periods.manage decision, verifies it matches any stored link,
+ * and revokes it through the canonical User Management operation in the HR
+ * caller's transaction. Already-revoked is idempotent success; every other
+ * failure (protected Owner safety workflow, missing membership.manage,
+ * ambiguous rows) throws and aborts the HR close fail-closed. */
+function buildOffboardingPort(req: MedusaRequest, token: string): HrOffboardingPort {
+  return async ({ organizationId, personId, membershipId, actor, context }) => {
+    const svc = access(req)
+    const target = await svc.personalResolveHrTargetMembership(token, organizationId, personId, context)
+    if (!target) throw new Error("HR_OFFBOARDING_MEMBERSHIP_NOT_FOUND")
+    if (target.person_id !== personId || target.organization_id !== organizationId) {
+      throw new Error("HR_OFFBOARDING_MEMBERSHIP_MISMATCH")
+    }
+    if (membershipId && target.membership_id !== membershipId) {
+      throw new Error("HR_OFFBOARDING_MEMBERSHIP_MISMATCH")
+    }
+    if (target.status === "revoked") {
+      return { membershipId: target.membership_id, alreadyRevoked: true }
+    }
+    if (target.status !== "active") throw new Error("HR_OFFBOARDING_MEMBERSHIP_NOT_FOUND")
+    await svc.changeMembership({
+      organization_id: organizationId,
+      membership_id: target.membership_id,
+      actor_person_id: actor.personId,
+      actor_type: actor.actorType,
+      actor_id: actor.actorId,
+      status: "revoked",
+    }, context)
+    return { membershipId: target.membership_id, alreadyRevoked: false }
+  }
 }
 
 function buildContactResolver(req: MedusaRequest): HrContactResolver {
@@ -269,7 +302,10 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
           decision = await svc.personalAuthorizedHrDecision(token, orgId, "hr.employees.update")
         } catch { return res.status(403).json({ message: "Access denied" }) }
         if (!decision || decision.person_id !== data.person_id) return res.status(403).json({ message: "Access denied" })
-        const employee = await hr.linkEmployeePerson(orgId, data.employee_id, data.person_id, adapter)
+        // Server-resolved membership link for DR-11 (actor is the target
+        // person; verified active membership of the session actor).
+        const selfMembership = await svc.personalVerifiedHrMembership(token, orgId).catch(() => null)
+        const employee = await hr.linkEmployeePerson(orgId, data.employee_id, data.person_id, adapter, {}, selfMembership?.membership_id ?? null)
         return res.json({ employee: pick(employee, ["id", "linked_person_id", "status"]) })
       }
       case "open_period": {
@@ -277,7 +313,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         return res.json({ period: pick(period, ["id", "employee_id", "department_id", "title_id", "start_date", "end_date"]) })
       }
       case "close_period": {
-        const period = await hr.closePeriod(orgId, data.period_id, data, adapter)
+        const period = await hr.closePeriod(orgId, data.period_id, data, adapter, {}, buildOffboardingPort(req, token))
         return res.json({ period: pick(period, ["id", "employee_id", "start_date", "end_date", "end_reason"]) })
       }
       case "create_department": {

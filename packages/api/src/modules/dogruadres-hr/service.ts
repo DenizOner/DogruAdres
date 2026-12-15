@@ -19,8 +19,9 @@ import {
  * HR module service (product-owner approved scope, 2026-12-13).
  * Boundaries: employee cards link to the shared Rehber OrgContact and never
  * create Person/login/membership rows; User Management keeps membership and
- * permission-group ownership (offboarding only emits the HR audit/outbox
- * intent — the membership lifecycle itself runs through UM operations).
+ * permission-group ownership (DR-11 offboarding terminates the linked
+ * membership through the route-supplied port inside the HR transaction —
+ * see closePeriod; the membership lifecycle itself runs through UM).
  * Every mutation is adapter-authorized, org-scoped, and writes its audit
  * event + outbox in the same transaction (ADR-0006 pattern).
  */
@@ -73,6 +74,20 @@ export type HrContactResolver = (
   contactId: string,
   context?: Context,
 ) => Promise<boolean>
+
+/** DR-11 offboarding port (Discussion #563): the route supplies a server-side
+ * adapter that resolves the employee's canonical User Management membership
+ * (exact person + organization) and terminates it through the canonical
+ * changeMembership operation — inside the caller's transaction when the
+ * context carries one. HR never writes membership rows itself and never
+ * accepts a client-asserted membership id as authority. */
+export type HrOffboardingPort = (input: {
+  organizationId: string
+  personId: string
+  membershipId: string | null
+  actor: VerifiedHrActor
+  context: Context
+}) => Promise<{ membershipId: string; alreadyRevoked: boolean }>
 
 type SharedCtx = Context & { transactionManager?: any }
 
@@ -238,11 +253,23 @@ export default class HrModuleService extends HrBaseService {
     organizationId: string, employeeId: string, personId: string,
     adapter?: HrAuthorizationAdapter,
     @MedusaContext() sharedContext: SharedCtx = {},
+    membershipId?: string | null,
   ) {
     const actor = await this.authorize_("employees.link", organizationId, adapter, sharedContext)
     // The route adapter proves the SESSION actor is the target person; the
     // service re-checks so an adapter bug cannot link someone else's account.
     if (actor.personId !== personId) throw new Error("HR_ACCESS_DENIED")
+    // DR-11: the membership link is server-resolved by the route (verified
+    // active membership of this same person in this organization); the
+    // service only shape-checks it. A missing link stays resolvable at
+    // close time through the offboarding port.
+    let resolvedMembershipId: string | null = null
+    if (membershipId !== undefined && membershipId !== null) {
+      if (!/^daomem_[A-Za-z0-9_-]{1,80}$/.test(membershipId)) {
+        throw new HrInputError("HR_INVALID_MEMBERSHIP_ID")
+      }
+      resolvedMembershipId = membershipId
+    }
     const employee = await this.lockEmployee_(organizationId, employeeId, sharedContext)
     if (employee.linked_person_id && employee.linked_person_id !== personId) {
       throw new HrInputError("HR_EMPLOYEE_ALREADY_LINKED")
@@ -252,10 +279,16 @@ export default class HrModuleService extends HrBaseService {
     if (otherCard && otherCard.id !== employee.id) {
       throw new HrInputError("HR_PERSON_ALREADY_LINKED")
     }
-    const updated = await this.updateHrEmployees(
-      { id: employee.id, linked_person_id: personId, updated_by_person_id: actor.personId }, sharedContext)
+    const patch: Record<string, unknown> = {
+      id: employee.id, linked_person_id: personId, updated_by_person_id: actor.personId,
+    }
+    // Same-person relink may refresh the membership link (e.g. after a fresh
+    // invite created a new membership row); a revoked membership row is
+    // never reactivated by HR — UM owns that lifecycle.
+    if (resolvedMembershipId) patch.linked_membership_id = resolvedMembershipId
+    const updated = await this.updateHrEmployees(patch, sharedContext)
     await this.audit_(actor, "employee.person_linked", "hr_employee", employee.id,
-      { fields: ["linked_person_id"] }, sharedContext)
+      { fields: ["linked_person_id", ...(resolvedMembershipId ? ["linked_membership_id"] : [])] }, sharedContext)
     return updated
   }
 
@@ -404,6 +437,7 @@ export default class HrModuleService extends HrBaseService {
     organizationId: string, periodId: string, input: unknown,
     adapter?: HrAuthorizationAdapter,
     @MedusaContext() sharedContext: SharedCtx = {},
+    offboardingPort?: HrOffboardingPort,
   ) {
     const actor = await this.authorize_("periods.manage", organizationId, adapter, sharedContext)
     const manager = this.manager_(sharedContext)
@@ -417,16 +451,49 @@ export default class HrModuleService extends HrBaseService {
     const end = parseDateOnly(input.end_date, "HR_INVALID_END_DATE")
     const reason = optText(input.end_reason, "HR_INVALID_END_REASON", 500)
     assertRange(toDateValue(new Date(period.start_date)), end)
+    // Serialize the last-open-period decision on the employee row: concurrent
+    // closes of different periods cannot both skip or double-fire the
+    // membership termination below.
+    const employee = await this.lockEmployee_(organizationId, period.employee_id, sharedContext)
+    const periods: any[] = await this.fetchAll_(this.listHrEmploymentPeriods.bind(this), { organization_id: organizationId, employee_id: employee.id }, sharedContext)
+    const otherOpen = periods.some(p => !p.deleted_at && p.id !== period.id && p.end_date == null)
+    // DR-11 (#563): closing the LAST open period of a linked employee
+    // terminates exactly that person's membership in THIS organization via
+    // User Management (route port, same transaction). Accountless employees
+    // never touch memberships; a linked employee without the port fails
+    // closed instead of silently claiming offboarding. A port failure
+    // (e.g. protected-Owner safety workflow, missing UM permission) aborts
+    // the close — the period stays open and no false success is reported.
+    let termination = "not-linked"
+    if (!otherOpen && employee.linked_person_id) {
+      if (typeof offboardingPort !== "function") throw new Error("HR_OFFBOARDING_PORT_REQUIRED")
+      let result: { membershipId: string; alreadyRevoked: boolean }
+      try {
+        result = await offboardingPort({
+          organizationId,
+          personId: employee.linked_person_id,
+          membershipId: employee.linked_membership_id ?? null,
+          actor,
+          context: sharedContext,
+        })
+      } catch {
+        throw new HrInputError("HR_OFFBOARDING_FAILED")
+      }
+      const storedMembershipId: string | null = employee.linked_membership_id ?? null
+      if (storedMembershipId && result.membershipId !== storedMembershipId) {
+        throw new HrInputError("HR_OFFBOARDING_MEMBERSHIP_MISMATCH")
+      }
+      termination = result.alreadyRevoked ? "already-revoked" : "completed"
+    } else if (otherOpen) {
+      termination = "other-open-periods"
+    }
     const updated = await this.updateHrEmploymentPeriods(
       { id: period.id, end_date: end, end_reason: reason, updated_by_person_id: actor.personId }, sharedContext)
-    const employee = await this.lockEmployee_(organizationId, period.employee_id, sharedContext)
-    const remaining: any[] = await this.fetchAll_(this.listHrEmploymentPeriods.bind(this), { organization_id: organizationId, employee_id: employee.id }, sharedContext)
-    const hasOpen = remaining.some(p => !p.deleted_at && p.end_date == null)
-    if (!hasOpen && employee.status !== "left") {
+    if (!otherOpen && employee.status !== "left") {
       await this.updateHrEmployees({ id: employee.id, status: "left", updated_by_person_id: actor.personId }, sharedContext)
     }
     await this.audit_(actor, "employment_period.closed", "hr_employment_period", period.id,
-      { fields: ["end_date", "end_reason"], employee_id: employee.id, offboarding_requested: !hasOpen }, sharedContext)
+      { fields: ["end_date", "end_reason"], employee_id: employee.id, membership_termination: termination }, sharedContext)
     return updated
   }
 
@@ -888,6 +955,14 @@ export default class HrModuleService extends HrBaseService {
       { organization_id: organizationId, linked_person_id: personId }, sharedContext)
     if (!employee) throw new HrInputError("HR_EMPLOYEE_NOT_FOUND")
     const periods = await this.periodsWithNames_(organizationId, employee.id, sharedContext)
+    // DR-11 defense in depth (route already proves active membership): a
+    // separated employee loses self-service even if a stale membership row
+    // survived elsewhere. Separated = HR status "left", or recorded periods
+    // with none open. An employee linked before any period exists keeps
+    // access (no employment relation recorded yet to contradict it).
+    if (employee.status === "left" || (periods.length > 0 && !periods.some((p: any) => p.is_open))) {
+      throw new Error("HR_ACCESS_DENIED")
+    }
     const types: any[] = await this.fetchAll_(this.listHrLeaveTypes.bind(this), { organization_id: organizationId }, sharedContext)
     const requests: any[] = await this.fetchAll_(this.listHrLeaveRequests.bind(this), { organization_id: organizationId, employee_id: employee.id }, sharedContext)
     const balances: any[] = []
