@@ -33,7 +33,11 @@
  *   employees (disjoint, complete pages), linked projection prefers live
  *   Person data, accountless projection uses the Rehber company card
  *   (incl. company_alias), separated employee keeps the company snapshot,
- *   search by alias/email/number.
+ *   search by alias/email/number;
+ * - HR-REM-03 permission groups: owner lifecycle (permissionless create,
+ *   optimistic-version update/delete), member ids in group list, live
+ *   effective-permission breakdown (group union, personal deny>allow,
+ *   protected-owner source), non-owner denial.
  */
 import assert from "node:assert/strict"
 import { randomUUID, createHash, randomBytes } from "node:crypto"
@@ -56,6 +60,7 @@ import { Migration20261213130000 } from "../../src/modules/dogruadres-hr/migrati
 import { Migration20261213140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213140000"
 import { Migration20261214120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261214120000"
 import { resolveHrTargetMembership } from "../../src/modules/dogruadres-access/commerce/hr/hr-permission"
+import { PermissionGroupOperations } from "../../src/modules/dogruadres-access/authorization/permission-groups"
 import { securitySql } from "../../src/modules/dogruadres-access/sessions/identity-session"
 import { Migration20261202000000 as RehberMigration20261202000000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261202000000"
 import { Migration20261211100000 as RehberMigration20261211100000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261211100000"
@@ -686,6 +691,87 @@ async function main() {
         const none: any = await hr.service.listEmployees(ORG, { search: "yok-boyle-biri" }, ownerAdapter, hr.context)
         assert.equal(none.employees.length, 0)
         assert.equal(none.has_more, false)
+      })
+    })
+
+    await check("HR-REM-03 permission groups: owner lifecycle with permissionless create, member ids in list, effective breakdown (group union, personal allow/deny precedence, protected-owner source), stale-version and non-owner denial", async () => {
+      await db.begin(async (tx: Query) => {
+        const acc = makeCtx(tx)
+        const ops = new PermissionGroupOperations(acc.service, acc.service.persistAuditEventsWithOutbox_.bind(acc.service))
+        const ctx = acc.context
+        const byAction = (d: any, a: string) => d.permissions.find((p: any) => p.action === a)
+        // Create permissionless, then rename+grant via optimistic version.
+        const created: any = await ops.personalCreatePermissionGroup(ownerToken,
+          { organization_id: ORG, name: "REM03 Grup", actions: [] }, ctx)
+        assert.ok(created?.id, "owner creates a group")
+        assert.deepEqual(created.actions, [], "new group starts with no permissions")
+        const updated: any = await ops.personalUpdatePermissionGroup(ownerToken,
+          { organization_id: ORG, group_id: created.id, name: "REM03 İK Grubu", actions: ["hr.employees.read", "hr.leave.read"], expected_version: created.version }, ctx)
+        assert.equal(updated.version, created.version + 1)
+        assert.equal(updated.name, "REM03 İK Grubu")
+        await assert.rejects(ops.personalUpdatePermissionGroup(ownerToken,
+          { organization_id: ORG, group_id: created.id, name: "REM03 X", expected_version: created.version }, ctx),
+          "stale expected_version must be rejected")
+        await ops.personalChangePermissionGroupMembership(ownerToken,
+          { action: "add", organization_id: ORG, group_id: created.id, membership_id: memberMembership(23) }, ctx)
+        const list: any = await ops.personalListPermissionGroups(ownerToken, ORG, ctx)
+        const row = list.find((g: any) => g.id === created.id)
+        assert.ok(row, "created group is listed")
+        assert.deepEqual(row.member_membership_ids, [memberMembership(23)])
+        // Effective breakdown: group union.
+        const eff1: any = await ops.personalListEffectivePermissions(ownerToken, ORG, memberMembership(23), ctx)
+        assert.equal(byAction(eff1, "hr.employees.read").allowed, true)
+        assert.equal(byAction(eff1, "hr.employees.read").source, "group")
+        assert.deepEqual(byAction(eff1, "hr.employees.read").via_groups.map((g: any) => g.name), ["REM03 İK Grubu"])
+        assert.equal(byAction(eff1, "hr.audit.read").allowed, false)
+        assert.equal(byAction(eff1, "hr.audit.read").source, "none")
+        // Personal deny overrides group allow; personal allow grants outside
+        // groups for DELEGABLE actions only — hr.documents.read is
+        // non-delegable (role-action-policy NON_DELEGABLE_ACTIONS), so an
+        // allow row there records intent but never grants (central parity
+        // with effectiveHrAllowed enforcement).
+        await ops.personalSetPersonalPermission(ownerToken,
+          { organization_id: ORG, membership_id: memberMembership(23), action: "hr.leave.read", mode: "deny" }, ctx)
+        await ops.personalSetPersonalPermission(ownerToken,
+          { organization_id: ORG, membership_id: memberMembership(23), action: "hr.leave.create", mode: "allow" }, ctx)
+        await ops.personalSetPersonalPermission(ownerToken,
+          { organization_id: ORG, membership_id: memberMembership(23), action: "hr.documents.read", mode: "allow" }, ctx)
+        const eff2: any = await ops.personalListEffectivePermissions(ownerToken, ORG, memberMembership(23), ctx)
+        assert.equal(byAction(eff2, "hr.leave.read").allowed, false)
+        assert.equal(byAction(eff2, "hr.leave.read").source, "personal-deny")
+        assert.equal(byAction(eff2, "hr.leave.create").allowed, true)
+        assert.equal(byAction(eff2, "hr.leave.create").source, "personal-allow")
+        assert.equal(byAction(eff2, "hr.documents.read").allowed, false, "non-delegable allow never grants")
+        assert.equal(byAction(eff2, "hr.documents.read").source, "personal-allow")
+        assert.equal(byAction(eff2, "hr.employees.read").allowed, true, "group allow intact beside personal rows")
+        // Member without any grant: every HR action denied with source none.
+        const eff24: any = await ops.personalListEffectivePermissions(ownerToken, ORG, memberMembership(24), ctx)
+        assert.ok(eff24.permissions.filter((p: any) => p.action.startsWith("hr."))
+          .every((p: any) => p.allowed === false && p.source === "none"))
+        // Protected Owner: every HR action allowed with owner source.
+        const effOwner: any = await ops.personalListEffectivePermissions(ownerToken, ORG, OWNER_MEMBERSHIP, ctx)
+        assert.equal(effOwner.protected_owner, true)
+        assert.ok(effOwner.permissions.length >= 16)
+        assert.ok(effOwner.permissions.every((p: any) => p.source === "owner" && p.allowed === true))
+        // Non-owner callers are denied the read surfaces entirely.
+        assert.equal(await ops.personalListEffectivePermissions(memberToken, ORG, memberMembership(23), ctx), null)
+        assert.equal(await ops.personalListPermissionGroups(memberToken, ORG, ctx), null)
+        // Member removal drops the group grant; delete removes the group.
+        await ops.personalChangePermissionGroupMembership(ownerToken,
+          { action: "remove", organization_id: ORG, group_id: created.id, membership_id: memberMembership(23) }, ctx)
+        const list2: any = await ops.personalListPermissionGroups(ownerToken, ORG, ctx)
+        const row2 = list2.find((g: any) => g.id === created.id)
+        assert.deepEqual(row2.member_membership_ids, [])
+        const eff3: any = await ops.personalListEffectivePermissions(ownerToken, ORG, memberMembership(23), ctx)
+        assert.equal(byAction(eff3, "hr.employees.read").allowed, false)
+        assert.equal(byAction(eff3, "hr.employees.read").source, "none")
+        assert.equal(byAction(eff3, "hr.leave.create").allowed, true, "personal allow survives group removal")
+        assert.equal(byAction(eff3, "hr.documents.read").allowed, false, "non-delegable personal allow stays ineffective")
+        const deleted: any = await ops.personalDeletePermissionGroup(ownerToken,
+          { organization_id: ORG, group_id: created.id, expected_version: row2.version }, ctx)
+        assert.equal(deleted.deleted, true)
+        const list3: any = await ops.personalListPermissionGroups(ownerToken, ORG, ctx)
+        assert.ok(!list3.some((g: any) => g.id === created.id), "deleted group no longer listed")
       })
     })
 
