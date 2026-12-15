@@ -1295,11 +1295,14 @@ export default class RehberModuleService extends RehberBaseService {
     adapter?: RehberAuthorizationAdapter,
     @MedusaContext() sharedContext: RehberMutationContext = {}
   ) {
+    // A2-residual: subresource writes run the same domain validation as
+    // create (single-default/date-order/enum discipline), never raw input.
+    const validated = validateRelationships(relationships)
     return this.mutateContactWithChildren_(
       "relationship",
       organizationId,
       contactId,
-      { relationships },
+      { relationships: validated },
       adapter,
       sharedContext
     )
@@ -1313,11 +1316,12 @@ export default class RehberModuleService extends RehberBaseService {
     adapter?: RehberAuthorizationAdapter,
     @MedusaContext() sharedContext: RehberMutationContext = {}
   ) {
+    const validated = validateChannels(channels)
     return this.mutateContactWithChildren_(
       "channel",
       organizationId,
       contactId,
-      { channels },
+      { channels: validated },
       adapter,
       sharedContext
     )
