@@ -70,3 +70,24 @@ ${securityNote("Bu bir güvenlik bildirimidir; işlem doğrulama bağlantısı i
 
   return { subject, text, html: buildEmailHtml({ subtitle: "Güvenlik ve Kimlik Doğrulama", body }) }
 }
+
+export function renderExceptionalRecoveryConsumedEmail() {
+  const subject = "DoğruAdres Hesabınızda İstisnai Kurtarma Tamamlandı"
+
+  const text = [
+    "Merhaba,",
+    "",
+    "Hesabınızda denetimli istisnai kurtarma süreci tamamlandı ve parolanızı yenileme adımına geçebilirsiniz.",
+    "Bu işlemi siz başlatmadıysanız hesabınızın güvenliğini derhal gözden geçirin ve platform destek ekibiyle iletişime geçin.",
+    "",
+    "DoğruAdres Platformu",
+  ].join("\n")
+
+  const body = `
+<h2>İstisnai Kurtarma Tamamlandı</h2>
+<p>Hesabınızda denetimli istisnai kurtarma süreci tamamlandı. Parolanızı yenilemek için hesabınıza giriş yapın.</p>
+<p>Bu işlemi siz başlatmadıysanız hesabınızın güvenliğini derhal gözden geçirin ve platform destek ekibiyle iletişime geçin.</p>
+${securityNote("Bu bir güvenlik bildirimidir; doğrulama bağlantısı veya parola içermez.")}`
+
+  return { subject, text, html: buildEmailHtml({ subtitle: "Güvenlik ve Kimlik Doğrulama", body }) }
+}

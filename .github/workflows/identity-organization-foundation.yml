@@ -902,6 +902,9 @@ jobs:
           # DR-05 (#780): two-step email change on real PG16 (hash-only
           # pending token, collision fail-closed, apply consumes).
           bun integration-tests/postgres/email-change-km22.pg16.test.ts
+          # DR-03 (#780): exceptional recovery two-proof flow on real PG16
+          # (session proof + verified secondary binding + staff review).
+          bun integration-tests/postgres/exceptional-recovery-km22.pg16.test.ts
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts
