@@ -166,6 +166,24 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   if (statusParam !== undefined && (typeof statusParam !== "string" || !statusSchema.safeParse(statusParam).success)) {
     return res.status(400).json({ message: "Invalid status" })
   }
+  // REH-049 (#770): bounded server-side pagination + search. limit is
+  // clamped in the service (max 100); cursor is an opaque keyset token.
+  const limitParam = req.query.limit
+  let limitValue: number | undefined
+  if (limitParam !== undefined) {
+    if (typeof limitParam !== "string" || !/^\d+$/.test(limitParam)) {
+      return res.status(400).json({ message: "Invalid limit" })
+    }
+    limitValue = Number(limitParam)
+  }
+  const cursorParam = req.query.cursor
+  if (cursorParam !== undefined && (typeof cursorParam !== "string" || cursorParam.length > 512)) {
+    return res.status(400).json({ message: "Invalid cursor" })
+  }
+  const qParam = req.query.q
+  if (qParam !== undefined && (typeof qParam !== "string" || qParam.length > 100)) {
+    return res.status(400).json({ message: "Invalid search" })
+  }
 
   const token = sessionToken(req)
   const svc = access(req)
@@ -183,10 +201,22 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   }
 
   const rehberService = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
-  const contacts = await rehberService.listLiveContacts(rehberDecision.organization_id, {
-    contact_type: typeParam,
-    status: statusParam,
-  })
+  let page: Awaited<ReturnType<RehberModuleService["listContactsPage"]>>
+  try {
+    page = await rehberService.listContactsPage(rehberDecision.organization_id, {
+      contact_type: typeParam,
+      status: statusParam,
+      limit: limitValue,
+      cursor: (cursorParam as string | undefined) ?? null,
+      q: (qParam as string | undefined) ?? null,
+    })
+  } catch (error: any) {
+    if (error?.message === "REHBER_CURSOR_INVALID") {
+      return res.status(400).json({ message: "Invalid cursor" })
+    }
+    throw error
+  }
+  const contacts = page.contacts as any[]
   // REH-042 (#770): canonical Person display fields (name/mobile) are
   // GLOBAL Person data. They are projected only for the verified
   // protected Owner of THIS Organization; a plain contacts.read member
@@ -199,7 +229,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
     const rows = await access(req).personalPersonDisplayFields(rehberDecision.organization_id, personIds)
     for (const r of rows) personsById.set(r.id, { display_name: r.display_name, mobile_phone: r.mobile_phone })
   }
-  return res.json({ contacts: contacts.map((c: any) => mapContactResponse(c, c.person_id && isProtectedOwnerLike ? personsById.get(c.person_id) ?? null : null)) })
+  return res.json({
+    contacts: contacts.map((c: any) => mapContactResponse(c, c.person_id && isProtectedOwnerLike ? personsById.get(c.person_id) ?? null : null)),
+    page: { limit: page.limit, has_more: page.has_more, next_cursor: page.next_cursor },
+  })
 }
 
 export const POST = async (req: MedusaRequest, res: MedusaResponse) => {

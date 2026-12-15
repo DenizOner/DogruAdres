@@ -17,14 +17,56 @@ describe("RehberModuleService", () => {
       }),
     }
 
-    svc.listOrgContacts = jest.fn(async (filter: any) => {
-      return store.filter((row) =>
-        Object.entries(filter).every(([k, v]) => {
-          if (v === null) return row[k] == null
-          return row[k] === v
+    // REH-049: operator-aware matcher ($or/$and/$gt/$in/$ilike) + order/take/skip
+    const matchVal = (actual: any, cond: any): boolean => {
+      if (cond === null) return actual == null
+      if (cond && typeof cond === "object" && !(cond instanceof Date)) {
+        if ("$gt" in cond) {
+          if (actual == null) return false
+          return cond.$gt instanceof Date
+            ? new Date(actual).getTime() > cond.$gt.getTime()
+            : String(actual) > String(cond.$gt)
+        }
+        if ("$in" in cond) return cond.$in.includes(actual)
+        if ("$ilike" in cond) {
+          if (actual == null) return false
+          const needle = String(cond.$ilike).replace(/^%/, "").replace(/%$/, "").replace(/\\([%_\\])/g, "$1").toLowerCase()
+          return String(actual).toLowerCase().includes(needle)
+        }
+        return actual === cond
+      }
+      if (cond instanceof Date) return actual instanceof Date && actual.getTime() === cond.getTime()
+      return actual === cond
+    }
+    const matchFilter = (row: any, filter: any): boolean =>
+      Object.entries(filter ?? {}).every(([k, v]: any) => {
+        if (k === "$or") return v.some((f: any) => matchFilter(row, f))
+        if (k === "$and") return v.every((f: any) => matchFilter(row, f))
+        return matchVal(row?.[k], v)
+      })
+    const applyOpts = (rows: any[], options: any) => {
+      let out = [...rows]
+      if (options?.order) {
+        const entries = Object.entries(options.order)
+        out.sort((a: any, b: any) => {
+          for (const [field, dir] of entries) {
+            const av = a[field] instanceof Date ? a[field].getTime() : a[field]
+            const bv = b[field] instanceof Date ? b[field].getTime() : b[field]
+            if (av === bv) continue
+            const cmp = av < bv ? -1 : 1
+            return dir === "DESC" ? -cmp : cmp
+          }
+          return 0
         })
-      )
-    })
+      }
+      if (options?.skip) out = out.slice(options.skip)
+      if (options?.take !== undefined) out = out.slice(0, options.take)
+      return out
+    }
+
+    svc.listOrgContacts = jest.fn(async (filter: any, options?: any) =>
+      applyOpts(store.filter((row) => matchFilter(row, filter)), options)
+    )
     svc.createOrgContacts = jest.fn(async (data: any) => {
       const row = { id: `dacnt_${store.length + 1}`, deleted_at: null, departed_at: null, ...data }
       store.push(row)
@@ -78,16 +120,16 @@ describe("RehberModuleService", () => {
         if (matchId && matchOrg && matchContact) channels.splice(i, 1)
       }
     })
-    svc.listOrgContactRelationships = jest.fn(async (filter: any) =>
-      relationships.filter((r) => Object.entries(filter).every(([k, v]) => (v === null ? r[k] == null : r[k] === v)))
+    svc.listOrgContactRelationships = jest.fn(async (filter: any, options?: any) =>
+      applyOpts(relationships.filter((r) => matchFilter(r, filter)), options)
     )
     svc.updateOrgContactRelationships = jest.fn(async (data: any) => {
       const idx = relationships.findIndex((r: any) => r.id === data.id)
       if (idx >= 0) relationships[idx] = { ...relationships[idx], ...data }
       return relationships[idx]
     })
-    svc.listOrgContactChannels = jest.fn(async (filter: any) =>
-      channels.filter((c) => Object.entries(filter).every(([k, v]) => (v === null ? c[k] == null : c[k] === v)))
+    svc.listOrgContactChannels = jest.fn(async (filter: any, options?: any) =>
+      applyOpts(channels.filter((c) => matchFilter(c, filter)), options)
     )
     svc.createOrgContactMerges = jest.fn(async (data: any) => {
       const m = { id: `dacmrg_${merges.length + 1}`, ...data, unmerged_at: null }
@@ -914,5 +956,107 @@ describe("RehberModuleService", () => {
     expect(store).toHaveLength(0)
     expect(audits).toHaveLength(0)
     expect(outboxes).toHaveLength(0)
+  })
+
+  it("REH-049: keyset pagination walks pages without overlap, clamps limit, rejects bad cursor", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    })
+    const ids: string[] = []
+    for (let i = 0; i < 5; i++) {
+      const c = await svc.createContact(
+        "daorg_1",
+        { display_name: `Kart ${i}`, contact_type: "customer" },
+        adapter as any,
+        { transactionManager: txManager } as any
+      )
+      ids.push(c.id)
+      store.find((r: any) => r.id === c.id).created_at = new Date(Date.UTC(2026, 0, i + 1))
+    }
+    // Foreign-org card must never leak into any page.
+    const foreign = await svc.createContact(
+      "daorg_2",
+      { display_name: "Yabancı Kart", contact_type: "customer" },
+      (async () => ({ organizationId: "daorg_2", personId: "daprs_o2", actorType: "user" as const, actorId: "usr_o2", role: "owner" as const })) as any,
+      { transactionManager: txManager } as any
+    )
+    store.find((r: any) => r.id === foreign.id).created_at = new Date(Date.UTC(2026, 0, 3))
+
+    const seen: string[] = []
+    let cursor: string | null = null
+    let pageCount = 0
+    for (;;) {
+      const page = await svc.listContactsPage("daorg_1", { limit: 2, cursor }, {} as any)
+      pageCount++
+      seen.push(...page.contacts.map((c: any) => c.id))
+      if (!page.has_more) {
+        expect(page.next_cursor).toBeNull()
+        break
+      }
+      expect(page.next_cursor).toBeTruthy()
+      cursor = page.next_cursor
+      if (pageCount > 10) throw new Error("pagination did not terminate")
+    }
+    expect(pageCount).toBe(3)
+    expect(seen).toEqual(ids)
+    expect(seen).not.toContain(foreign.id)
+
+    const clamped = await svc.listContactsPage("daorg_1", { limit: 500 }, {} as any)
+    expect(clamped.limit).toBe(100)
+    await expect(svc.listContactsPage("daorg_1", { cursor: "not-a-cursor!!" }, {} as any)).rejects.toThrow(
+      "REHBER_CURSOR_INVALID"
+    )
+  })
+
+  it("REH-049: org-scoped search matches name, channel value and relationship role; resolveActiveContact is single-card", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    })
+    const target = await svc.createContact(
+      "daorg_1",
+      {
+        display_name: "Yedek Parça A.Ş.",
+        contact_type: "supplier",
+        relationships: [{ relationship_type: "supplier", role_label: "Fren Balata Tedarikçisi" }],
+        channels: [{ channel_kind: "phone", purpose: "general", value: "+90 212 555 01 01" }],
+      },
+      adapter as any,
+      { transactionManager: txManager } as any
+    )
+    const other = await svc.createContact(
+      "daorg_1",
+      { display_name: "Alakasız Kart", contact_type: "customer" },
+      adapter as any,
+      { transactionManager: txManager } as any
+    )
+    // Name (case-insensitive), channel digits, and relationship role searches.
+    for (const q of ["parça", "555 01", "balata"]) {
+      const page = await svc.listContactsPage("daorg_1", { q }, {} as any)
+      expect(page.contacts.map((c: any) => c.id)).toEqual([target.id])
+    }
+    const none = await svc.listContactsPage("daorg_1", { q: "yok-boyle" }, {} as any)
+    expect(none.contacts).toHaveLength(0)
+    void other
+
+    // Wildcard characters in q are literal text, never pattern wideners.
+    const wildcard = await svc.listContactsPage("daorg_1", { q: "%" }, {} as any)
+    expect(wildcard.contacts).toHaveLength(0)
+
+    // Single-card resolver: active only, org-scoped.
+    expect((await svc.resolveActiveContact("daorg_1", target.id, {} as any))?.id).toBe(target.id)
+    expect(await svc.resolveActiveContact("daorg_2", target.id, {} as any)).toBeNull()
+    await svc.archiveContact("daorg_1", target.id, adapter as any, { transactionManager: txManager } as any)
+    expect(await svc.resolveActiveContact("daorg_1", target.id, {} as any)).toBeNull()
+    expect(store.find((r: any) => r.id === target.id).status).toBe("archived")
   })
 })
