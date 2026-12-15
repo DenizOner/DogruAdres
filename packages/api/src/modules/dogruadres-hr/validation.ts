@@ -83,10 +83,13 @@ export function computeLeaveBalanceMinutes(entries: readonly { amount_minutes: n
 export type LeaveQuantity = { unit: "day" | "hour"; minutes: number }
 
 /** Normalises a leave span. Day spans count calendar days of the inclusive
- * range at 480 minutes/day (8h) unless half_day narrows it; hour spans use
- * explicit minutes. This is duration arithmetic, not entitlement accrual. */
+ * range at the leave type's OWN configured minutes_per_day (an explicit
+ * company setting — never a universal 480 assumption); half_day narrows a
+ * single day to exactly half of that factor (even factors only). Hour
+ * spans use explicit minutes. No calendar/weekend/holiday logic and no
+ * entitlement accrual: this is duration arithmetic only. */
 export function leaveQuantity(input: {
-  startsAt: Date; endsAt: Date; unit: "day" | "hour"; halfDay?: "first" | "second" | null; minutes?: number
+  startsAt: Date; endsAt: Date; unit: "day" | "hour"; halfDay?: "first" | "second" | null; minutes?: number; minutesPerDay?: number | null
 }): LeaveQuantity {
   if (input.unit === "hour") {
     const minutes = input.minutes
@@ -96,14 +99,18 @@ export function leaveQuantity(input: {
     if (input.endsAt < input.startsAt) invalid("HR_INVALID_RANGE")
     return { unit: "hour", minutes: minutes as number }
   }
+  const mpd = input.minutesPerDay
+  if (typeof mpd !== "number" || !Number.isInteger(mpd) || mpd < 1 || mpd > 1440) {
+    invalid("HR_INVALID_MINUTES_PER_DAY")
+  }
   const startDay = toDateValue(input.startsAt)
   const endDay = toDateValue(input.endsAt)
   if (endDay < startDay) invalid("HR_INVALID_RANGE")
   const days = Math.round((endDay.getTime() - startDay.getTime()) / 86400000) + 1
-  let minutes = days * 480
+  let minutes = days * (mpd as number)
   if (input.halfDay === "first" || input.halfDay === "second") {
-    if (days !== 1) invalid("HR_INVALID_HALF_DAY")
-    minutes = 240
+    if (days !== 1 || (mpd as number) % 2 !== 0) invalid("HR_INVALID_HALF_DAY")
+    minutes = (mpd as number) / 2
   }
   return { unit: "day", minutes }
 }
@@ -115,12 +122,13 @@ export function validateCompensationInput(v: unknown) {
   const currency = reqText(rec.currency, "HR_INVALID_CURRENCY", 3).toUpperCase()
   if (!/^[A-Z]{3}$/.test(currency)) invalid("HR_INVALID_CURRENCY")
   const kind = reqEnum(rec.kind, ["gross", "net"] as const, "HR_INVALID_COMPENSATION_KIND")
+  const basis = reqEnum(rec.basis, ["hourly", "daily", "weekly", "monthly"] as const, "HR_INVALID_COMPENSATION_BASIS")
   const fromRaw = rec.effective_from ?? rec.effectiveFrom
   const toRaw = rec.effective_to ?? rec.effectiveTo ?? null
   const effectiveFrom = parseDateOnly(fromRaw, "HR_INVALID_EFFECTIVE_FROM")
   const effectiveTo = toRaw === null ? null : parseDateOnly(toRaw, "HR_INVALID_EFFECTIVE_TO")
   assertRange(effectiveFrom, effectiveTo, "HR_INVALID_EFFECTIVE_RANGE")
-  return { amount_minor: amount, currency, kind, effective_from: effectiveFrom, effective_to: effectiveTo }
+  return { amount_minor: amount, currency, kind, basis, effective_from: effectiveFrom, effective_to: effectiveTo }
 }
 
 export function validateSha256(v: unknown): string | null {

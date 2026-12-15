@@ -60,6 +60,7 @@ import { Migration20261213130000 } from "../../src/modules/dogruadres-hr/migrati
 import { Migration20261213140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213140000"
 import { Migration20261214120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261214120000"
 import { Migration20261215130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215130000"
+import { Migration20261215140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215140000"
 import { resolveHrTargetMembership } from "../../src/modules/dogruadres-access/commerce/hr/hr-permission"
 import { PermissionGroupOperations } from "../../src/modules/dogruadres-access/authorization/permission-groups"
 import { securitySql } from "../../src/modules/dogruadres-access/sessions/identity-session"
@@ -332,6 +333,7 @@ async function main() {
       await migrate(tx, Migration20261213140000)
       await migrate(tx, Migration20261214120000)
       await migrate(tx, Migration20261215130000)
+      await migrate(tx, Migration20261215140000)
     })
 
     await db.begin(async (tx: Query) => {
@@ -848,6 +850,84 @@ async function main() {
         await assert.rejects(hr.service.createDocument(ORG, emp.id,
           { title: "Incomplete", ...incomplete }, ownerAdapter, hr.context),
           /HR_INVALID_SCANNED_UPLOAD/)
+      })
+    })
+
+    await check("HR-REM-05 pay/leave/periods: explicit compensation basis persists and detail-gates amounts, type-owned day factor (custom 540 + snapshot, missing factor rejects), hour requests, period work_type/store link via resolver, department/title rename safety", async () => {
+      const ownerAdapter = async (_op: string, organizationId: string) => ({
+        organizationId, personId: OWNER, actorType: "user" as const, actorId: "user_" + OWNER, role: "owner" as const,
+      })
+      const noCompAdapter = async (op: string, organizationId: string) => {
+        if (op === "compensation.read") throw new Error("HR_ACCESS_DENIED")
+        return ownerAdapter(op, organizationId)
+      }
+      await db.unsafe(
+        "insert into da_org_contact(id,organization_id,card_kind,first_name,last_name,display_name,contact_type,created_by_person_id,updated_by_person_id) values ('dacnt_rem05_x',$1,'person','Ucret','Sahibi','Ucret Sahibi','employee',$2,$2)",
+        [ORG, OWNER],
+      )
+      await db.begin(async (tx: Query) => {
+        const hr = makeHrCtx(tx)
+        const emp: any = await hr.service.createEmployee(ORG,
+          { org_contact_id: "dacnt_rem05_x", employee_number: "REM05-1" }, ownerAdapter, hr.context, async () => true)
+        // Compensation basis required + persisted; detail exposes amounts
+        // only under compensation.read.
+        await assert.rejects(hr.service.createCompensation(ORG, emp.id,
+          { kind: "net", amount_minor: 500000, currency: "TRY", effective_from: "2026-01-01" }, ownerAdapter, hr.context),
+          /HR_INVALID_COMPENSATION_BASIS/)
+        await hr.service.createCompensation(ORG, emp.id,
+          { kind: "net", basis: "hourly", amount_minor: 500000, currency: "TRY", effective_from: "2026-01-01" }, ownerAdapter, hr.context)
+        const compRow = (await tx.unsafe("select basis from da_hr_compensation where employee_id=$1", [emp.id]))[0]
+        assert.equal(compRow.basis, "hourly")
+        const detailOk: any = await hr.service.getEmployeeDetail(ORG, emp.id, ownerAdapter, hr.context)
+        assert.equal(detailOk.compensation.length, 1)
+        assert.equal(detailOk.compensation[0].basis, "hourly")
+        assert.equal(detailOk.compensation[0].amount_minor, 500000)
+        const detailDenied: any = await hr.service.getEmployeeDetail(ORG, emp.id, noCompAdapter, hr.context)
+        assert.equal(detailDenied.compensation, null, "amounts hidden without compensation.read")
+        // Leave type-owned day factor: 540 custom, snapshot persisted.
+        const dayType: any = await hr.service.createLeaveType(ORG,
+          { name: "REM05 Gunluk", unit: "days", minutes_per_day: 540 }, ownerAdapter, hr.context)
+        await assert.rejects(hr.service.createLeaveType(ORG, { name: "REM05 Faktorsuz", unit: "days" }, ownerAdapter, hr.context),
+          /HR_INVALID_MINUTES_PER_DAY/)
+        const req: any = await hr.service.createLeaveRequest(ORG, emp.id,
+          { leave_type_id: dayType.id, starts_at: "2026-03-02", ends_at: "2026-03-03", reason: "dinlenme" }, ownerAdapter, hr.context)
+        assert.equal(req.quantity_minutes, 1080)
+        assert.equal(Number(req.minutes_per_day_snapshot), 540)
+        // Legacy day type without factor fails closed at request time.
+        const legacyRow = (await tx.unsafe(
+          "insert into da_hr_leave_type(id,organization_id,name,unit,paid,active,created_by_person_id,updated_by_person_id) values ('dahlt_rem05_legacy',$1,'REM05 Legacy','days',true,true,$2,$2) returning *",
+          [ORG, OWNER]))[0]
+        await assert.rejects(hr.service.createLeaveRequest(ORG, emp.id,
+          { leave_type_id: legacyRow.id, starts_at: "2026-04-01", ends_at: "2026-04-01" }, ownerAdapter, hr.context),
+          /HR_INVALID_MINUTES_PER_DAY/)
+        // Hour type: explicit minutes, unit mismatch rejected.
+        const hourType: any = await hr.service.createLeaveType(ORG,
+          { name: "REM05 Saatlik", unit: "hours" }, ownerAdapter, hr.context)
+        await assert.rejects(hr.service.createLeaveRequest(ORG, emp.id,
+          { leave_type_id: hourType.id, starts_at: "2026-05-01", ends_at: "2026-05-01", unit: "day" }, ownerAdapter, hr.context),
+          /HR_INVALID_LEAVE_UNIT/)
+        const hourReq: any = await hr.service.createLeaveRequest(ORG, emp.id,
+          { leave_type_id: hourType.id, starts_at: "2026-05-01T09:00:00Z", ends_at: "2026-05-01T11:00:00Z", minutes: 120 }, ownerAdapter, hr.context)
+        assert.equal(hourReq.quantity_minutes, 120)
+        assert.equal(hourReq.minutes_per_day_snapshot ?? null, null)
+        // Period work_type + store link via resolver port.
+        const dept: any = await hr.service.createDepartment(ORG, { name: "REM05 Lojistik" }, ownerAdapter, hr.context)
+        const dept2: any = await hr.service.createDepartment(ORG, { name: "REM05 Depo" }, ownerAdapter, hr.context)
+        await assert.rejects(hr.service.openPeriod(ORG, emp.id,
+          { start_date: "2026-01-01", store_id: "sel_rem05_store" }, ownerAdapter, hr.context),
+          /HR_STORE_NOT_OWNED/)
+        const period: any = await hr.service.openPeriod(ORG, emp.id,
+          { start_date: "2026-01-01", department_id: dept.id, work_type: "Tam zamanlı", store_id: "sel_rem05_store" },
+          ownerAdapter, hr.context, async () => true)
+        assert.equal(period.work_type, "Tam zamanlı")
+        assert.equal(period.store_id, "sel_rem05_store")
+        // Rename safety: duplicate rejected, success preserves identity.
+        await assert.rejects(hr.service.renameDepartment(ORG, { id: dept2.id, name: "REM05 Lojistik" }, ownerAdapter, hr.context),
+          /HR_DUPLICATE_DEPARTMENT/)
+        const renamed: any = await hr.service.renameDepartment(ORG, { id: dept2.id, name: "REM05 Depo ve Sevkiyat" }, ownerAdapter, hr.context)
+        assert.equal(renamed.id, dept2.id)
+        const names = await tx.unsafe("select name from da_hr_department where id=$1", [dept2.id])
+        assert.equal(names[0].name, "REM05 Depo ve Sevkiyat")
       })
     })
 

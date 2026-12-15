@@ -23,12 +23,21 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
       </form>
       <form id="hr-leave-type-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end">
         <label>İzin türü adı<input id="hr-leave-type-name" name="name" maxlength="120" required autocomplete="off"></label>
+        <label>Birim<select id="hr-leave-type-unit" name="unit"><option value="days">Gün</option><option value="hours">Saat</option></select></label>
+        <label id="hr-leave-type-mpd-wrap">1 gün kaç dakika?<input id="hr-leave-type-mpd" name="minutes_per_day" type="number" min="1" max="1440" step="1" autocomplete="off"></label>
+        <label style="display:inline-flex;gap:.25rem;align-items:center">Ücretli<input id="hr-leave-type-paid" name="paid" type="checkbox" checked></label>
         <button type="submit">İzin türü ekle</button>
       </form>
       <form id="hr-archive-list-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end">
-        <label>Listeden kaldır (departman/unvan kimliği)<input id="hr-archive-id" name="archive_id" maxlength="128" required autocomplete="off"></label>
         <label>Tür<select id="hr-archive-kind" name="archive_kind"><option value="department">Departman</option><option value="title">Unvan</option></select></label>
+        <label>Liste öğesi<select id="hr-archive-id" name="archive_id" required><option value="">Öğe seçin</option></select></label>
         <button type="submit">Arşive kaldır</button>
+      </form>
+      <form id="hr-rename-list-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.5rem">
+        <label>Tür<select id="hr-rename-kind" name="rename_kind"><option value="department">Departman</option><option value="title">Unvan</option></select></label>
+        <label>Liste öğesi<select id="hr-rename-id" name="rename_id" required><option value="">Öğe seçin</option></select></label>
+        <label>Yeni ad<input id="hr-rename-name" name="rename_name" maxlength="120" required autocomplete="off"></label>
+        <button type="submit">Yeniden adlandır</button>
       </form>
     </div>
     <form id="hr-search-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-bottom:.5rem">
@@ -47,14 +56,20 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
       <div id="hr-detail-body" style="font-size:.875rem;color:var(--da-ink)"></div>
       <form id="hr-period-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
         <label>İstihdam başlangıcı<input id="hr-period-start" name="start_date" type="date" required></label>
-        <label>Departman kimliği (isteğe bağlı)<input id="hr-period-department" name="department_id" maxlength="128" autocomplete="off"></label>
-        <label>Unvan kimliği (isteğe bağlı)<input id="hr-period-title" name="title_id" maxlength="128" autocomplete="off"></label>
+        <label>Departman (isteğe bağlı)<select id="hr-period-department" name="department_id"><option value="">(seçme)</option></select></label>
+        <label>Unvan (isteğe bağlı)<select id="hr-period-title" name="title_id"><option value="">(seçme)</option></select></label>
+        <label>Çalışma türü (şirket etiketi, isteğe bağlı)<input id="hr-period-worktype" name="work_type" maxlength="80" autocomplete="off"></label>
+        <label>İş yeri / mağaza (isteğe bağlı)<select id="hr-period-store" name="store_id"><option value="">(bağlama)</option></select></label>
         <button type="submit">Dönem aç</button>
       </form>
       <form id="hr-leave-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
         <label>İzin türü<select id="hr-leave-type" name="leave_type_id" required></select></label>
         <label>Başlangıç<input id="hr-leave-start" name="starts_at" type="date" required></label>
         <label>Bitiş<input id="hr-leave-end" name="ends_at" type="date" required></label>
+        <span id="hr-leave-unit-hint" style="font-size:.8125rem;color:var(--da-ink-muted)" aria-live="polite"></span>
+        <label id="hr-leave-half-wrap">Yarım gün<select id="hr-leave-half" name="half_day"><option value="">Yok</option><option value="first">İlk yarı</option><option value="second">İkinci yarı</option></select></label>
+        <label id="hr-leave-minutes-wrap" hidden>Miktar (dakika)<input id="hr-leave-minutes" name="minutes" type="number" min="1" max="1440" step="1"></label>
+        <label>Talep gerekçesi<input id="hr-leave-reason" name="reason" maxlength="1000" autocomplete="off"></label>
         <button type="submit">İzin talebi oluştur</button>
       </form>
       <form id="hr-link-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
@@ -70,13 +85,15 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
         <label>Tutar (kuruş)<input id="hr-comp-amount" name="amount_minor" type="number" min="1" step="1" required></label>
         <label>Para birimi<input id="hr-comp-currency" name="currency" maxlength="3" value="TRY" required></label>
         <label>Nitelik<select id="hr-comp-kind" name="kind"><option value="gross">Brüt</option><option value="net">Net</option></select></label>
+        <label>Ücret bazı<select id="hr-comp-basis" name="basis"><option value="monthly">Aylık</option><option value="hourly">Saatlik</option><option value="daily">Günlük</option><option value="weekly">Haftalık</option></select></label>
         <label>Geçerlilik başlangıcı<input id="hr-comp-from" name="effective_from" type="date" required></label>
         <button type="submit">Ücret kaydı ekle</button>
       </form>
       <form id="hr-balance-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
-        <label>İzin türü kimliği<input id="hr-balance-type" name="leave_type_id" maxlength="128" required autocomplete="off"></label>
+        <label>İzin türü<select id="hr-balance-type" name="leave_type_id" required></select></label>
         <label>İşlem<select id="hr-balance-kind" name="kind"><option value="grant">Bakiye tanımla</option><option value="adjustment">Düzeltme</option></select></label>
-        <label>Tutar (dakika)<input id="hr-balance-amount" name="amount_minutes" type="number" step="1" required></label>
+        <label id="hr-balance-amount-label">Miktar<input id="hr-balance-amount" name="amount_value" type="number" step="any" required></label>
+        <span id="hr-balance-unit-hint" style="font-size:.8125rem;color:var(--da-ink-muted)" aria-live="polite"></span>
         <label>Gerekçe<input id="hr-balance-reason" name="reason" maxlength="1000" required autocomplete="off"></label>
         <button type="submit">Bakiyeyi kaydet</button>
       </form>
@@ -166,9 +183,13 @@ export const htmlHrSelf: string = `  <section id="hr-self-panel" hidden style="m
     <h3 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Çalışan bilgilerim</h3>
     <div id="hr-self-body" style="font-size:.875rem;color:var(--da-ink)"></div>
     <form id="hr-self-leave-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
-      <label>İzin türü kimliği<input id="hr-self-leave-type" name="leave_type_id" maxlength="128" required autocomplete="off"></label>
+      <label>İzin türü<select id="hr-self-leave-type" name="leave_type_id" required></select></label>
       <label>Başlangıç<input id="hr-self-leave-start" name="starts_at" type="date" required></label>
       <label>Bitiş<input id="hr-self-leave-end" name="ends_at" type="date" required></label>
+      <span id="hr-self-leave-unit-hint" style="font-size:.8125rem;color:var(--da-ink-muted)" aria-live="polite"></span>
+      <label id="hr-self-leave-half-wrap">Yarım gün<select id="hr-self-leave-half" name="half_day"><option value="">Yok</option><option value="first">İlk yarı</option><option value="second">İkinci yarı</option></select></label>
+      <label id="hr-self-leave-minutes-wrap" hidden>Miktar (dakika)<input id="hr-self-leave-minutes" name="minutes" type="number" min="1" max="1440" step="1"></label>
+      <label>Talep gerekçesi<input id="hr-self-leave-reason" name="reason" maxlength="1000" autocomplete="off"></label>
       <button type="submit">İzin talebi gönder</button>
     </form>
     <p id="hr-self-status" role="status" aria-live="polite" style="font-size:.875rem;color:var(--da-ink-muted);min-height:1.25rem;margin-top:.5rem"></p>

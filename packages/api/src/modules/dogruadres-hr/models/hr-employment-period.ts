@@ -10,6 +10,8 @@ export const HrEmploymentPeriod = model
     employee_id: model.text(),
     department_id: model.text().nullable(),
     title_id: model.text().nullable(),
+    work_type: model.text().nullable(),
+    store_id: model.text().nullable(),
     start_date: model.dateTime(),
     end_date: model.dateTime().nullable(),
     end_reason: model.text().nullable(),

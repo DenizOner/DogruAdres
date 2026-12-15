@@ -10,6 +10,7 @@ export const HrCompensation = model
     organization_id: model.text(),
     employee_id: model.text(),
     kind: model.enum(["gross", "net"]),
+    basis: model.enum(["hourly", "daily", "weekly", "monthly"]).nullable(),
     amount_minor: model.number(),
     currency: model.text(),
     effective_from: model.dateTime(),
