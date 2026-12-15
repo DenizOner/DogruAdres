@@ -41,14 +41,18 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
  *     Denetçi A2 correction: rule 3 must NOT reset when the earliest
  *     version could not have been send-overwritten — i.e. when the
  *     earliest version is NOT the active version AND its
- *     created_at is strictly before the first send (it was never the
- *     send-time active row, so its recipient is genuine pre-send
- *     proof, exactly as 12120000 rule 2 judged). The discriminator is
- *     the strictly-pre-send audit comparison ALONE when ev is
- *     non-active; when ev IS the active version, the audit comparison
- *     cannot exonerate (the overwrite travelled through the active
- *     row), so reset applies. PG16 scenario N (send back to the
- *     original target) proves preservation.
+ *     created_at is strictly before the first send AND it is the ONLY
+ *     version created before the first send (a sole pre-send version
+ *     was necessarily the send-time active row's predecessor chain
+ *     head that the #784 overwrite could not have reached; with a
+ *     second pre-send version present, which of them was active at
+ *     send time is unprovable from timestamps alone, so the exemption
+ *     fails closed and reset applies — PG16 scenario M, where v1 AND
+ *     v2 both predate the send, proves this). When ev IS the active
+ *     version, the audit comparison cannot exonerate (the overwrite
+ *     travelled through the active row), so reset applies. PG16
+ *     scenario N (sole pre-send v1, send back to the original target)
+ *     proves preservation.
  *  4. Version rows of candidates (and any version whose target equals
  *     its own recipient while a backfilled send exists for a quote
  *     whose legacy recipient equals that backfilled send) are cleared
@@ -139,16 +143,29 @@ export class Migration20261215000001 extends Migration {
             WHERE e."quote_id" = q."id" AND e."organization_id" = q."organization_id"
           )
           AND NOT (
-            -- Denetçi A2: never-active earliest version strictly predating
-            -- the first proven send cannot have been overwritten; its
-            -- recipient is genuine proof (12120000 rule 2) and the target
-            -- must survive even when the send went back to that target.
+            -- Denetçi A2: a never-active earliest version strictly
+            -- predating the first proven send, when it is the ONLY
+            -- pre-send version, cannot have been overwritten; its
+            -- recipient is genuine proof (12120000 rule 2) and the
+            -- target must survive even when the send went back to
+            -- that target. With a second pre-send version (scenario
+            -- M), send-time activeness is unprovable and we fail
+            -- closed (reset), exactly as the pre-A2 rule did.
             ev."version_number" <> q."active_version"
             AND EXISTS (
               SELECT 1 FROM sent_audit sa
               WHERE sa."quote_id" = q."id" AND sa."organization_id" = q."organization_id"
                 AND sa."first_sent_audit_at" < '2026-12-13T15:49:00Z'::timestamptz
                 AND sa."first_sent_audit_at" > ev."ev_created_at"
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM "da_quote_version" pv
+              WHERE pv."quote_id" = q."id" AND pv."organization_id" = q."organization_id"
+                AND pv."deleted_at" IS NULL
+                AND pv."version_number" <> ev."version_number"
+                AND pv."created_at" < (SELECT min(sa2."first_sent_audit_at") FROM sent_audit sa2
+                      WHERE sa2."quote_id" = q."id" AND sa2."organization_id" = q."organization_id"
+                        AND sa2."first_sent_audit_at" < '2026-12-13T15:49:00Z'::timestamptz)
             )
           )
       )
