@@ -314,8 +314,10 @@ export const scriptMemberships: string = `  function clearMemberships(){
       el('memberships-status').textContent=data.memberships.length?'Üyelik listesi güncellendi.':'Gösterilecek üyelik bulunmuyor.';
       if(canManageOwners)await loadEmployees(org,request,{});
       // Owner-removal panel is additive: its failure must never clear
-      // the memberships list rendered above.
-      try{if(canManageOwners)await loadOwnerRemovals(org,request);else clearOwnerRemovals();}catch{}
+      // the memberships list rendered above. Load for ANY active member
+      // (server scopes: protected Owner sees all, target sees own rows
+      // only — a demoted target must discover their +20d review window).
+      try{await loadOwnerRemovals(org,request);}catch{clearOwnerRemovals();}
     }catch(e){
       if(request!==organizationRequest||currentOrg!==org)return;
       el('memberships').replaceChildren();

@@ -572,6 +572,30 @@ describe("personal memberships route", () => {
       await select
     })
 
+    it("DR-01: demoted target member reaches panel + review button via memberships() (FND-A2-UI)", async () => {
+      const h = createUiHarness()
+      runInContext("currentPersonId='p_target';currentOrg='" + orgId + "';organizationRequest=1", h.context)
+      const reply = (path: string, data: any) => h.state.pending.filter(p => p.path === path).at(-1)!.resolve(data)
+      const flow = runInContext(`memberships(${JSON.stringify(orgId)}, organizationRequest)`, h.context)
+      await settle()
+      reply(`/organization/memberships?organization=${orgId}`, { memberships: [
+        { id: "mem_owner", person_id: "p_owner", role: "owner", status: "active", protected_owner: true, display_name: "Sahip", mobile_phone: null, invitation_email: null, current_verified_email: null, contact_display_name: null, contact_business_email: null, contact_business_phone: null, contact_status: null },
+        { id: "mem_target", person_id: "p_target", role: "member", status: "active", protected_owner: false, display_name: "Hedef", mobile_phone: null, invitation_email: null, current_verified_email: null, contact_display_name: null, contact_business_email: null, contact_business_phone: null, contact_status: null },
+      ] })
+      await settle()
+      const remGet = h.state.pending.find(p => p.path.startsWith("/organization/owner-removals"))!
+      expect(remGet).toBeDefined()
+      remGet.resolve({ removals: [
+        { id: "rem_executed", state: "executed", target_person_id: "p_target", reason: null, notice_at: null },
+      ] })
+      await flow
+      await settle()
+      expect(h.el("owner-removals-panel").hidden).toBe(false)
+      const flat = h.el("owner-removals").children.flatMap((r: any) => r.children.map((c: any) => c.textContent))
+      expect(flat).toContain("İnceleme iste")
+      expect(flat).not.toContain("İtiraz et")
+    })
+
     it("DR-01: canonical states render object/execute/review buttons only where allowed", async () => {
       const h = createUiHarness()
       runInContext("currentPersonId='p_target'", h.context)
