@@ -57,7 +57,7 @@ Do not rewrite the whole file to make an editorial change. Minimize unrelated li
 
 ## 5. Independent review and evidence
 
-Every AGENTS.md PR requires a genuinely separate, STRICT READ-ONLY Denetçi Subagent. The reviewer must not have authored or modified the proposed diff. The author cannot self-review or manufacture the reviewer receipt.
+Every AGENTS.md PR requires a genuinely separate, STRICT READ-ONLY independent read-only reviewer. The reviewer must not have authored or modified the proposed diff. The author cannot self-review or manufacture the reviewer receipt.
 
 The independent reviewer checks:
 

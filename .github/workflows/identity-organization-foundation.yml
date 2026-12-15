@@ -91,6 +91,27 @@ jobs:
           }
           if(counts.error>0||counts.warning>0)throw Error('CodeQL JS/TS error/warning findings require review')
           JS
+      - name: Setup Node for CI proof emission
+        if: ${{ success() && github.event_name == 'pull_request' }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Emit reusable CI proof (codeql_js_ts)
+        if: ${{ success() && github.event_name == 'pull_request' && (needs.static.outputs.decision_codeql_js_ts == 'RUN' || needs.static.outputs.decision_codeql_js_ts == 'FULL_FALLBACK') }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: node quality/ci/ci-impact-plan.mjs --emit-proof=codeql_js_ts --proof-out="$RUNNER_TEMP/ci-proof-codeql_js_ts.json"
+      - name: Upload CI proof artifact (codeql_js_ts)
+        if: ${{ success() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-impact-proof-codeql_js_ts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-proof-codeql_js_ts.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   r1-windows-authz:
     needs: static
@@ -98,6 +119,9 @@ jobs:
     name: R1 Windows native Authz — synthetic token/ACL only
     runs-on: windows-2025
     timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Checkout exact PR merge ref without credentials
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -169,6 +193,27 @@ jobs:
           $bad[1] = -1
           Assert-Refused $bad 'invalid process ID'
           Write-Output 'PASS: real Windows Authz in-memory allow/deny, private process token and rejected substitutions; protected sandbox NOT TESTED'
+      - name: Setup Node for CI proof emission
+        if: ${{ success() && github.event_name == 'pull_request' }}
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Emit reusable CI proof (r1_windows)
+        if: ${{ success() && github.event_name == 'pull_request' && (needs.static.outputs.decision_r1_windows == 'RUN' || needs.static.outputs.decision_r1_windows == 'FULL_FALLBACK') }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: node quality/ci/ci-impact-plan.mjs --emit-proof=r1_windows --proof-out="$RUNNER_TEMP/ci-proof-r1_windows.json"
+      - name: Upload CI proof artifact (r1_windows)
+        if: ${{ success() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-impact-proof-r1_windows-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-proof-r1_windows.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   static:
     # Required checks must execute even for drafts; a skipped required check can count as success.
@@ -219,6 +264,61 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: .ci_trusted_base
           persist-credentials: false
+      # Untrusted candidate transport only: downloaded proof artifacts are
+      # revalidated against the Actions API by the trusted-base planner
+      # before any REUSED decision. Retrieval failure yields an empty list.
+      - name: Retrieve reusable CI proof candidates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set +e
+          proofs_out="$RUNNER_TEMP/ci-impact-proofs.json"
+          workdir="$RUNNER_TEMP/ci-proofs"
+          mkdir -p "$workdir"
+          : > "$workdir/candidates.ndjson"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name | startswith("ci-impact-proof-")) | .id' > "$workdir/ids.txt" 2>/dev/null
+          count=0
+          while read -r -u 3 id && [ "$count" -lt 20 ]; do
+            [ -n "$id" ] || continue
+            count=$((count + 1))
+            if gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/$id/zip" > "$workdir/$id.zip" 2>/dev/null; then
+              python3 - "$workdir/$id.zip" "$workdir/candidates.ndjson" <<'PYEOF'
+          import json, sys, zipfile
+          zpath, out = sys.argv[1], sys.argv[2]
+          try:
+              z = zipfile.ZipFile(zpath)
+              names = [n for n in z.namelist() if n.endswith(".json")][:5]
+              with open(out, "a", encoding="utf-8") as fh:
+                  for n in names:
+                      if z.getinfo(n).file_size > 1048576:
+                          continue
+                      fh.write(json.dumps(json.loads(z.read(n))) + "\n")
+          except Exception:
+              pass
+          PYEOF
+            fi
+          done 3< "$workdir/ids.txt"
+          python3 - "$workdir/candidates.ndjson" "$proofs_out" <<'PYEOF2'
+          import json, sys
+          src, dst = sys.argv[1], sys.argv[2]
+          items = []
+          try:
+              with open(src, encoding="utf-8") as fh:
+                  for line in fh:
+                      line = line.strip()
+                      if line:
+                          try:
+                              items.append(json.loads(line))
+                          except Exception:
+                              pass
+          except Exception:
+              items = []
+          with open(dst, "w", encoding="utf-8") as fh:
+              json.dump(items[:20], fh)
+          PYEOF2
+          echo "Retrieved CI proof candidates (untrusted until planner revalidation)."
       - name: Classify files with protected-base-only script
         id: docs_classify
         env:
@@ -229,7 +329,11 @@ jobs:
           set -euo pipefail
           test "$(git -C .ci_trusted_base rev-parse HEAD)" = "$EXPECTED_BASE"
           if test -f .ci_trusted_base/quality/ci/ci-impact-plan.mjs; then
-            node .ci_trusted_base/quality/ci/ci-impact-plan.mjs --out="$RUNNER_TEMP/ci-impact-plan.json"
+            if test -f "$RUNNER_TEMP/ci-impact-proofs.json"; then
+              node .ci_trusted_base/quality/ci/ci-impact-plan.mjs --out="$RUNNER_TEMP/ci-impact-plan.json" --proofs="$RUNNER_TEMP/ci-impact-proofs.json"
+            else
+              node .ci_trusted_base/quality/ci/ci-impact-plan.mjs --out="$RUNNER_TEMP/ci-impact-plan.json"
+            fi
           elif test -f .ci_trusted_base/quality/ci/docs-only-classifier.mjs && test -f .ci_trusted_base/quality/ci/docs-only-classifier.test.mjs; then
             # Bootstrap fallback: trusted base predates the impact planner.
             node .ci_trusted_base/quality/ci/docs-only-classifier.mjs
@@ -686,6 +790,9 @@ jobs:
     needs: static
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
     steps:
       - name: Validate API build impact decision is a known enum
         if: ${{ needs.static.result == 'success' && needs.static.outputs.decision_api_build != 'RUN' && needs.static.outputs.decision_api_build != 'FULL_FALLBACK' && needs.static.outputs.decision_api_build != 'NOT_APPLICABLE' && needs.static.outputs.decision_api_build != 'REUSED' }}
@@ -813,6 +920,21 @@ jobs:
           export DOGRUADRES_INVITATION_SECRET
           # Compile only: never launch a server, create a database, migrate or deploy.
           timeout 420s bunx medusa build
+      - name: Emit reusable CI proof (api_build)
+        if: ${{ success() && github.event_name == 'pull_request' && (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: node quality/ci/ci-impact-plan.mjs --emit-proof=api_build --proof-out="$RUNNER_TEMP/ci-proof-api_build.json"
+      - name: Upload CI proof artifact (api_build)
+        if: ${{ success() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-impact-proof-api_build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-proof-api_build.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   mfa-postgres16:
     # Preserve isolated workflow_dispatch even though static intentionally skips on dispatch.
@@ -821,6 +943,9 @@ jobs:
     name: MFA migration and transaction — isolated PostgreSQL 16
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
     services:
       postgres:
         image: postgres:16.15
@@ -1021,6 +1146,21 @@ jobs:
           name: b04-native-http-sql
           path: ${{ runner.temp }}/b04-evidence.log
           if-no-files-found: error
+      - name: Emit reusable CI proof (mfa_postgres)
+        if: ${{ success() && github.event_name == 'pull_request' && (needs.static.outputs.decision_mfa_postgres == 'RUN' || needs.static.outputs.decision_mfa_postgres == 'FULL_FALLBACK') }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: node quality/ci/ci-impact-plan.mjs --emit-proof=mfa_postgres --proof-out="$RUNNER_TEMP/ci-proof-mfa_postgres.json"
+      - name: Upload CI proof artifact (mfa_postgres)
+        if: ${{ success() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-impact-proof-mfa_postgres-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-proof-mfa_postgres.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   b22-browser-core:
     # Dedicated parallel job for real Chrome, WCAG axe-core, ClamAV and UI acceptance.
@@ -1608,6 +1748,21 @@ jobs:
           export ACCEPTANCE_GATE_INPUT
           node --test quality/ci/acceptance-gate.test.mjs
           node quality/ci/acceptance-gate.mjs
+      - name: Emit reusable CI proof (b22_browser)
+        if: ${{ success() && github.event_name == 'pull_request' && (needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK') }}
+        continue-on-error: true
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: node quality/ci/ci-impact-plan.mjs --emit-proof=b22_browser --proof-out="$RUNNER_TEMP/ci-proof-b22_browser.json"
+      - name: Upload CI proof artifact (b22_browser)
+        if: ${{ success() && github.event_name == 'pull_request' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-impact-proof-b22_browser-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-proof-b22_browser.json
+          if-no-files-found: ignore
+          retention-days: 7
 
   closure-20x-vehicle:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
