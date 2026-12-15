@@ -7,7 +7,7 @@ description: Runs evidence-based, risk-proportionate source security checks of D
 
 Follow root `AGENTS.md`, [#244](https://github.com/DenizOner/DogruAdres/issues/244), and the active task decision. OWASP ASVS is a risk-prioritized selection tool, not a blanket compliance claim.
 
-In the **Lead Agent + Subagents** architecture, this skill is executed by the Lead Agent prior to finalizing implementation, or by the **Bağımsız Denetçi Subagent** during independent review.
+Under the single **Task Lead** model, this skill is executed by the Task Lead prior to finalizing implementation, or by the independent read-only reviewer during independent review.
 
 ## Review Protocol
 

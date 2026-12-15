@@ -17,14 +17,56 @@ describe("RehberModuleService", () => {
       }),
     }
 
-    svc.listOrgContacts = jest.fn(async (filter: any) => {
-      return store.filter((row) =>
-        Object.entries(filter).every(([k, v]) => {
-          if (v === null) return row[k] == null
-          return row[k] === v
+    // REH-049: operator-aware matcher ($or/$and/$gt/$in/$ilike) + order/take/skip
+    const matchVal = (actual: any, cond: any): boolean => {
+      if (cond === null) return actual == null
+      if (cond && typeof cond === "object" && !(cond instanceof Date)) {
+        if ("$gt" in cond) {
+          if (actual == null) return false
+          return cond.$gt instanceof Date
+            ? new Date(actual).getTime() > cond.$gt.getTime()
+            : String(actual) > String(cond.$gt)
+        }
+        if ("$in" in cond) return cond.$in.includes(actual)
+        if ("$ilike" in cond) {
+          if (actual == null) return false
+          const needle = String(cond.$ilike).replace(/^%/, "").replace(/%$/, "").replace(/\\([%_\\])/g, "$1").toLowerCase()
+          return String(actual).toLowerCase().includes(needle)
+        }
+        return actual === cond
+      }
+      if (cond instanceof Date) return actual instanceof Date && actual.getTime() === cond.getTime()
+      return actual === cond
+    }
+    const matchFilter = (row: any, filter: any): boolean =>
+      Object.entries(filter ?? {}).every(([k, v]: any) => {
+        if (k === "$or") return v.some((f: any) => matchFilter(row, f))
+        if (k === "$and") return v.every((f: any) => matchFilter(row, f))
+        return matchVal(row?.[k], v)
+      })
+    const applyOpts = (rows: any[], options: any) => {
+      let out = [...rows]
+      if (options?.order) {
+        const entries = Object.entries(options.order)
+        out.sort((a: any, b: any) => {
+          for (const [field, dir] of entries) {
+            const av = a[field] instanceof Date ? a[field].getTime() : a[field]
+            const bv = b[field] instanceof Date ? b[field].getTime() : b[field]
+            if (av === bv) continue
+            const cmp = av < bv ? -1 : 1
+            return dir === "DESC" ? -cmp : cmp
+          }
+          return 0
         })
-      )
-    })
+      }
+      if (options?.skip) out = out.slice(options.skip)
+      if (options?.take !== undefined) out = out.slice(0, options.take)
+      return out
+    }
+
+    svc.listOrgContacts = jest.fn(async (filter: any, options?: any) =>
+      applyOpts(store.filter((row) => matchFilter(row, filter)), options)
+    )
     svc.createOrgContacts = jest.fn(async (data: any) => {
       const row = { id: `dacnt_${store.length + 1}`, deleted_at: null, departed_at: null, ...data }
       store.push(row)
@@ -53,7 +95,7 @@ describe("RehberModuleService", () => {
     let relSeq = 0
     let chSeq = 0
     svc.createOrgContactRelationships = jest.fn(async (data: any) => {
-      const rel = { id: `dacrel_${++relSeq}`, ...data }
+      const rel = { id: `dacrel_${++relSeq}`, ends_at: null, ...data }
       relationships.push(rel)
       return rel
     })
@@ -78,11 +120,16 @@ describe("RehberModuleService", () => {
         if (matchId && matchOrg && matchContact) channels.splice(i, 1)
       }
     })
-    svc.listOrgContactRelationships = jest.fn(async (filter: any) =>
-      relationships.filter((r) => Object.entries(filter).every(([k, v]) => (v === null ? r[k] == null : r[k] === v)))
+    svc.listOrgContactRelationships = jest.fn(async (filter: any, options?: any) =>
+      applyOpts(relationships.filter((r) => matchFilter(r, filter)), options)
     )
-    svc.listOrgContactChannels = jest.fn(async (filter: any) =>
-      channels.filter((c) => Object.entries(filter).every(([k, v]) => (v === null ? c[k] == null : c[k] === v)))
+    svc.updateOrgContactRelationships = jest.fn(async (data: any) => {
+      const idx = relationships.findIndex((r: any) => r.id === data.id)
+      if (idx >= 0) relationships[idx] = { ...relationships[idx], ...data }
+      return relationships[idx]
+    })
+    svc.listOrgContactChannels = jest.fn(async (filter: any, options?: any) =>
+      applyOpts(channels.filter((c) => matchFilter(c, filter)), options)
     )
     svc.createOrgContactMerges = jest.fn(async (data: any) => {
       const m = { id: `dacmrg_${merges.length + 1}`, ...data, unmerged_at: null }
@@ -169,7 +216,7 @@ describe("RehberModuleService", () => {
     )
     expect(secondOrgCard.organization_id).toBe("daorg_2")
 
-    // Departing an employee preserves the card and sets departed_at after FOR UPDATE lock
+    // REH-043: legacy card without relationship rows keeps card-level departed_at
     const departed = await svc.markContactDeparted(
       "daorg_1",
       first.id,
@@ -178,6 +225,113 @@ describe("RehberModuleService", () => {
     )
     expect(departed.departed_at).toBeInstanceOf(Date)
     expect(calls.some((sql) => sql.includes("FOR UPDATE"))).toBe(true)
+  })
+
+  it("REH-043: depart ends only the employee relationship; card, customer/supplier relations and history stay intact; repeat is stable", async () => {
+    const { svc, txManager, store, relationships, audits } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const card = await svc.createContact(
+      "daorg_1",
+      {
+        display_name: "Çok İlişkili Kişi",
+        contact_type: "employee",
+        relationships: [
+          { relationship_type: "employee", role_label: "Teknisyen" },
+          { relationship_type: "customer" },
+          { relationship_type: "supplier" },
+        ],
+      },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const empRel = relationships.find((r: any) => r.relationship_type === "employee")
+    const custRel = relationships.find((r: any) => r.relationship_type === "customer")
+    const suppRel = relationships.find((r: any) => r.relationship_type === "supplier")
+    expect(empRel.ends_at).toBeFalsy()
+
+    await svc.markContactDeparted("daorg_1", card.id, adapter, { transactionManager: txManager } as any)
+    // Only employee relationship ended; card-level departed_at untouched.
+    // (update mock replaces the row object, so re-read from the store.)
+    const relNow = (type: string) => relationships.find((r: any) => r.relationship_type === type)
+    expect(relNow("employee").ends_at).toBeInstanceOf(Date)
+    expect(relNow("customer").ends_at).toBeFalsy()
+    expect(relNow("supplier").ends_at).toBeFalsy()
+    expect(store.find((r: any) => r.id === card.id).departed_at).toBeFalsy()
+    expect(store.find((r: any) => r.id === card.id).status).toBe("active")
+    expect(audits[audits.length - 1].action).toBe("contact.departed")
+
+    // Idempotent repeat: ends_at value does not churn.
+    const firstEnd = relNow("employee").ends_at
+    await svc.markContactDeparted("daorg_1", card.id, adapter, { transactionManager: txManager } as any)
+    expect(relNow("employee").ends_at).toBe(firstEnd)
+  })
+
+  it("REH-046: delete blocked (409) when only a quote-send recipient reference exists, and when channels exist", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const card = await svc.createContact(
+      "daorg_1",
+      { display_name: "Sadece Gönderim Alıcısı", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const originalExecute = txManager.execute as jest.Mock
+    txManager.execute = jest.fn(async (sql: string, params?: any[]) => {
+      if (sql.includes("da_quote_send")) return [{ "?column?": 1 }]
+      return originalExecute(sql as any, params as any)
+    }) as any
+    await expect(
+      svc.deleteContact("daorg_1", card.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_CONTACT_HAS_BUSINESS_REFS")
+    expect(store[0].deleted_at).toBeFalsy()
+
+    // Channels block too (no silent orphans).
+    const card2 = await svc.createContact(
+      "daorg_1",
+      {
+        display_name: "Kanallı Kart",
+        contact_type: "customer",
+        channels: [{ channel_kind: "email", purpose: "general", value: "k@firma.tr" }],
+      },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    txManager.execute = jest.fn(async (sql: string, params?: any[]) => {
+      if (sql.includes("da_org_contact_channel")) return [{ "?column?": 1 }]
+      return originalExecute(sql as any, params as any)
+    }) as any
+    await expect(
+      svc.deleteContact("daorg_1", card2.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_CONTACT_HAS_BUSINESS_REFS")
+    expect(store.find((r: any) => r.id === card2.id).deleted_at).toBeFalsy()
+
+    // HR employee reference blocks too (no orphaned HR record).
+    const card3 = await svc.createContact(
+      "daorg_1",
+      { display_name: "İK Çalışanı Kartı", contact_type: "employee" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    txManager.execute = jest.fn(async (sql: string, params?: any[]) => {
+      if (sql.includes("da_hr_employee")) return [{ "?column?": 1 }]
+      return originalExecute(sql as any, params as any)
+    }) as any
+    await expect(
+      svc.deleteContact("daorg_1", card3.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_CONTACT_HAS_BUSINESS_REFS")
+    expect(store.find((r: any) => r.id === card3.id).deleted_at).toBeFalsy()
   })
 
   it("fails closed when authorization adapter rejects or organization mismatches", async () => {
@@ -564,6 +718,184 @@ describe("RehberModuleService", () => {
     expect(relationships.filter((r: any) => r.contact_id === canonical.id)).toHaveLength(0)
   })
 
+  it("REH-047: merge snapshots canonical fields and unmerge reverts them exactly; person link never merges", async () => {
+    const { svc, txManager, store, merges } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const canonical = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kanonik", contact_type: "customer", business_email: "kanonik@firma.tr" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const source = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kaynak", contact_type: "customer", person_id: "daprs_src" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const merged = await svc.mergeContacts(
+      "daorg_1",
+      canonical.id,
+      source.id,
+      { reason: "tekrar", preserved_fields: { business_email: "ortak@firma.tr" } },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    expect(store.find((r: any) => r.id === canonical.id).business_email).toBe("ortak@firma.tr")
+    expect(merged.merge.canonical_before.fields.business_email).toBe("kanonik@firma.tr")
+    // Person binding is never merged into the canonical card.
+    expect(store.find((r: any) => r.id === canonical.id).person_id).toBeFalsy()
+
+    await svc.unmergeContacts("daorg_1", merged.merge.id, adapter, { transactionManager: txManager } as any)
+    expect(store.find((r: any) => r.id === canonical.id).business_email).toBe("kanonik@firma.tr")
+    expect(merges).toHaveLength(1)
+  })
+
+  it("REH-047: post-merge canonical edit blocks unmerge (409 conflict) until explicit keep_canonical resolution", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const canonical = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kanonik", contact_type: "customer", business_email: "a@firma.tr" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const source = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kaynak", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const merged = await svc.mergeContacts(
+      "daorg_1",
+      canonical.id,
+      source.id,
+      { preserved_fields: { business_email: "b@firma.tr" } },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    // User edits canonical after merge: silent revert would destroy data.
+    store.find((r: any) => r.id === canonical.id).business_email = "c@firma.tr"
+    await expect(
+      svc.unmergeContacts("daorg_1", merged.merge.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_UNMERGE_CONFLICT")
+    expect(store.find((r: any) => r.id === canonical.id).business_email).toBe("c@firma.tr")
+    expect(store.find((r: any) => r.id === source.id).status).toBe("archived")
+
+    const resolved = await svc.unmergeContacts(
+      "daorg_1",
+      merged.merge.id,
+      adapter,
+      { transactionManager: txManager } as any,
+      { conflict_resolution: "keep_canonical" }
+    )
+    expect(resolved.merge.unmerged_at).toBeTruthy()
+    expect(store.find((r: any) => r.id === canonical.id).business_email).toBe("c@firma.tr")
+    expect(store.find((r: any) => r.id === source.id).status).toBe("active")
+  })
+
+  it("REH-047: missing moved provenance fails closed, double merge is idempotent, archived source merge is controlled", async () => {
+    const { svc, txManager, store, channels, merges, audits } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const canonical = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kanonik", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const source = await svc.createContact(
+      "daorg_1",
+      {
+        display_name: "Kaynak",
+        contact_type: "customer",
+        channels: [{ channel_kind: "phone", purpose: "general", value: "0212 000 00 00", is_default: true }],
+      },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const merged = await svc.mergeContacts(
+      "daorg_1",
+      canonical.id,
+      source.id,
+      { preserved_fields: {} },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const auditCount = audits.length
+    // Repeat same merge: idempotent, no second merge row or audit.
+    const repeated = await svc.mergeContacts(
+      "daorg_1",
+      canonical.id,
+      source.id,
+      { preserved_fields: {} },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    expect(repeated.merge.id).toBe(merged.merge.id)
+    expect(merges).toHaveLength(1)
+    expect(audits).toHaveLength(auditCount)
+
+    // Denetci B: repeat with DIFFERENT preserved_fields is a 409 conflict,
+    // never a silent replay of the old provenance.
+    await expect(
+      svc.mergeContacts(
+        "daorg_1",
+        canonical.id,
+        source.id,
+        { preserved_fields: { business_email: "farkli@firma.tr" } },
+        adapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("REHBER_MERGE_ALREADY_EXISTS")
+    expect(merges).toHaveLength(1)
+
+    // Simulate lost provenance row on canonical: unmerge must fail, not skip.
+    const movedId = merged.merge.moved_channel_ids[0]
+    const idx = channels.findIndex((c: any) => c.id === movedId)
+    channels.splice(idx, 1)
+    await expect(
+      svc.unmergeContacts("daorg_1", merged.merge.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_UNMERGE_PROVENANCE_MISSING")
+
+    // Archived card cannot be merged as source.
+    const archived = await svc.createContact(
+      "daorg_1",
+      { display_name: "Arşivli Kaynak", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    await svc.archiveContact("daorg_1", archived.id, adapter, { transactionManager: txManager } as any)
+    await expect(
+      svc.mergeContacts(
+        "daorg_1",
+        canonical.id,
+        archived.id,
+        { preserved_fields: {} },
+        adapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("REHBER_MERGE_INVALID_STATE")
+    expect(store.find((r: any) => r.id === archived.id).status).toBe("archived")
+  })
+
   it("lists duplicate candidates within the same organization only", async () => {
     const { svc, txManager } = makeService()
     const adapter = jest.fn(async () => ({
@@ -624,5 +956,107 @@ describe("RehberModuleService", () => {
     expect(store).toHaveLength(0)
     expect(audits).toHaveLength(0)
     expect(outboxes).toHaveLength(0)
+  })
+
+  it("REH-049: keyset pagination walks pages without overlap, clamps limit, rejects bad cursor", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    })
+    const ids: string[] = []
+    for (let i = 0; i < 5; i++) {
+      const c = await svc.createContact(
+        "daorg_1",
+        { display_name: `Kart ${i}`, contact_type: "customer" },
+        adapter as any,
+        { transactionManager: txManager } as any
+      )
+      ids.push(c.id)
+      store.find((r: any) => r.id === c.id).created_at = new Date(Date.UTC(2026, 0, i + 1))
+    }
+    // Foreign-org card must never leak into any page.
+    const foreign = await svc.createContact(
+      "daorg_2",
+      { display_name: "Yabancı Kart", contact_type: "customer" },
+      (async () => ({ organizationId: "daorg_2", personId: "daprs_o2", actorType: "user" as const, actorId: "usr_o2", role: "owner" as const })) as any,
+      { transactionManager: txManager } as any
+    )
+    store.find((r: any) => r.id === foreign.id).created_at = new Date(Date.UTC(2026, 0, 3))
+
+    const seen: string[] = []
+    let cursor: string | null = null
+    let pageCount = 0
+    for (;;) {
+      const page = await svc.listContactsPage("daorg_1", { limit: 2, cursor }, {} as any)
+      pageCount++
+      seen.push(...page.contacts.map((c: any) => c.id))
+      if (!page.has_more) {
+        expect(page.next_cursor).toBeNull()
+        break
+      }
+      expect(page.next_cursor).toBeTruthy()
+      cursor = page.next_cursor
+      if (pageCount > 10) throw new Error("pagination did not terminate")
+    }
+    expect(pageCount).toBe(3)
+    expect(seen).toEqual(ids)
+    expect(seen).not.toContain(foreign.id)
+
+    const clamped = await svc.listContactsPage("daorg_1", { limit: 500 }, {} as any)
+    expect(clamped.limit).toBe(100)
+    await expect(svc.listContactsPage("daorg_1", { cursor: "not-a-cursor!!" }, {} as any)).rejects.toThrow(
+      "REHBER_CURSOR_INVALID"
+    )
+  })
+
+  it("REH-049: org-scoped search matches name, channel value and relationship role; resolveActiveContact is single-card", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    })
+    const target = await svc.createContact(
+      "daorg_1",
+      {
+        display_name: "Yedek Parça A.Ş.",
+        contact_type: "supplier",
+        relationships: [{ relationship_type: "supplier", role_label: "Fren Balata Tedarikçisi" }],
+        channels: [{ channel_kind: "phone", purpose: "general", value: "+90 212 555 01 01" }],
+      },
+      adapter as any,
+      { transactionManager: txManager } as any
+    )
+    const other = await svc.createContact(
+      "daorg_1",
+      { display_name: "Alakasız Kart", contact_type: "customer" },
+      adapter as any,
+      { transactionManager: txManager } as any
+    )
+    // Name (case-insensitive), channel digits, and relationship role searches.
+    for (const q of ["parça", "555 01", "balata"]) {
+      const page = await svc.listContactsPage("daorg_1", { q }, {} as any)
+      expect(page.contacts.map((c: any) => c.id)).toEqual([target.id])
+    }
+    const none = await svc.listContactsPage("daorg_1", { q: "yok-boyle" }, {} as any)
+    expect(none.contacts).toHaveLength(0)
+    void other
+
+    // Wildcard characters in q are literal text, never pattern wideners.
+    const wildcard = await svc.listContactsPage("daorg_1", { q: "%" }, {} as any)
+    expect(wildcard.contacts).toHaveLength(0)
+
+    // Single-card resolver: active only, org-scoped.
+    expect((await svc.resolveActiveContact("daorg_1", target.id, {} as any))?.id).toBe(target.id)
+    expect(await svc.resolveActiveContact("daorg_2", target.id, {} as any)).toBeNull()
+    await svc.archiveContact("daorg_1", target.id, adapter as any, { transactionManager: txManager } as any)
+    expect(await svc.resolveActiveContact("daorg_1", target.id, {} as any)).toBeNull()
+    expect(store.find((r: any) => r.id === target.id).status).toBe("archived")
   })
 })

@@ -3,32 +3,94 @@
 // yalnız API bunları döndürürse görünür; istemci gizlemek güvenlik değildir.
 export const scriptHr: string = `  let hrSelectedEmployee=null;
   let hrLoadedFor=null;
+  let hrListCursorStack=[];
+  let hrListNextCursor=null;
+  let hrListCurrentCursor=null;
+  let hrListSearch='';
+  let hrContactsCache=[];
+  let hrContactsFor=null;
   async function hrApi(path,opts){ return api(path,opts); }
   function hrOrg(){ try{ return (typeof currentOrg!=='undefined'&&currentOrg)?currentOrg:null; }catch(e){ return null; } }
-  async function loadHr(org){
+  function hrEmployeeLabel(e){
+    const parts=[];
+    parts.push(e.display_name||e.employee_number);
+    if(e.company_alias)parts.push('('+e.company_alias+')');
+    parts.push('No: '+e.employee_number);
+    const roleLine=[e.department_name,e.title_name].filter(Boolean).join(' / ');
+    if(roleLine)parts.push(roleLine);
+    if(e.email)parts.push(e.email);
+    if(e.phone)parts.push(e.phone);
+    parts.push(e.has_account_link?'hesabı bağlı':'hesapsız çalışan');
+    parts.push(e.status==='left'?'ayrıldı':'aktif');
+    return parts.join(' — ');
+  }
+  function hrUpdatePager(){
+    const prev=el('hr-prev'); const next=el('hr-next');
+    if(prev)prev.disabled=hrListCursorStack.length===0;
+    if(next)next.disabled=!hrListNextCursor;
+  }
+  async function loadHr(org,cursor){
     const panel=el('hr-panel'); if(!panel||!org)return;
     panel.hidden=false;
     const list=el('hr-employees'); list.replaceChildren(); list.ariaBusy='true';
     el('hr-status').textContent='Çalışanlar yükleniyor…';
     try{
-      const data=await hrApi('/organization/hr?organization='+encodeURIComponent(org)+'&limit=100');
+      let path='/organization/hr?organization='+encodeURIComponent(org)+'&limit=30';
+      if(cursor)path+='&cursor='+encodeURIComponent(cursor);
+      if(hrListSearch)path+='&search='+encodeURIComponent(hrListSearch);
+      const data=await hrApi(path);
       list.replaceChildren();
       if(!data||!Array.isArray(data.employees))throw new Error('Invalid HR response');
       for(const e of data.employees){
         const row=document.createElement('div');
         row.style.cssText='display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;padding:.5rem 0;border-bottom:1px solid var(--da-line-light)';
         const label=document.createElement('span');
-        label.textContent=e.employee_number+' — '+(e.has_account_link?'hesabı bağlı':'hesapsız çalışan')+' — '+(e.status==='left'?'ayrıldı':'aktif');
+        label.textContent=hrEmployeeLabel(e);
         label.style.flex='1 1 14rem';
         const btn=document.createElement('button');btn.type='button';btn.textContent='Detayı aç';
         btn.onclick=()=>loadHrDetail(org,e.id);
         row.append(label,btn); list.append(row);
       }
+      hrListNextCursor=data.next_cursor||null;
+      hrListCurrentCursor=cursor||null;
+      hrUpdatePager();
       el('hr-status').textContent=data.employees.length?'Çalışan listesi güncellendi.':'Kayıtlı çalışan bulunmuyor.';
     }catch(err){
       list.replaceChildren();
       el('hr-status').textContent=[401,403,404].includes(err.httpStatus)?'İK listesini görüntüleme izniniz yok.':'Çalışan listesi yüklenemedi. Yeniden deneyin.';
     }finally{ list.ariaBusy='false'; }
+  }
+  function hrResetList(org){ hrListCursorStack=[]; hrListNextCursor=null; return loadHr(org,null); }
+  function hrRenderContactOptions(){
+    const sel=el('hr-contact-id'); if(!sel)return;
+    const q=((el('hr-contact-filter')||{}).value||'').trim().toLocaleLowerCase('tr');
+    const current=sel.value;
+    sel.replaceChildren();
+    const ph=document.createElement('option');ph.value='';ph.textContent='Rehber kişisi seçin';sel.append(ph);
+    for(const c of hrContactsCache){
+      const label=[c.display_name,c.company_alias?'('+c.company_alias+')':'',c.business_email||'',c.business_phone||''].filter(Boolean).join(' · ');
+      if(q&&label.toLocaleLowerCase('tr').indexOf(q)<0&&c.id.indexOf(q)<0)continue;
+      const o=document.createElement('option');o.value=c.id;o.textContent=label;sel.append(o);
+    }
+    if(current&&[...sel.options].some(o=>o.value===current))sel.value=current;
+  }
+  async function loadHrContacts(org){
+    if(!org||hrContactsFor===org)return;
+    hrContactsFor=org;
+    hrContactsCache=[];
+    try{
+      let cursor=null;
+      for(let page=0;page<5;page++){
+        let path='/organization/contacts?organization_id='+encodeURIComponent(org)+'&status=active&limit=100';
+        if(cursor)path+='&cursor='+encodeURIComponent(cursor);
+        const data=await hrApi(path);
+        const rows=Array.isArray(data&&data.contacts)?data.contacts:[];
+        for(const c of rows)if(c&&c.id)hrContactsCache.push(c);
+        cursor=data&&data.page&&data.page.next_cursor?data.page.next_cursor:null;
+        if(!cursor||!rows.length)break;
+      }
+    }catch(err){ hrContactsCache=[]; }
+    hrRenderContactOptions();
   }
   async function loadHrLeaveTypes(org){
     const sel=el('hr-leave-type'); if(!sel)return;
@@ -85,18 +147,162 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
     }catch(err){ el('hr-detail-status').textContent='Karar kaydedilemedi.'; }
   }
+  const hrGroupActionLabels={'hr.employees.read':'Çalışanları görme','hr.employees.create':'Çalışan oluşturma','hr.employees.update':'Çalışan güncelleme','hr.periods.manage':'İstihdam dönemleri','hr.departments.manage':'Departmanlar','hr.titles.manage':'Unvanlar','hr.compensation.read':'Ücret kayıtlarını görme','hr.compensation.manage':'Ücret kayıtlarını yönetme','hr.leave.read':'İzinleri görme','hr.leave.create':'İzin talebi','hr.leave.decide':'İzin onaylama','hr.leave.balance':'İzin bakiyesi','hr.documents.read':'Belgeleri görme','hr.documents.manage':'Belgeleri yönetme','hr.config.manage':'İK yapılandırması','hr.audit.read':'İK denetim kayıtları'};
+  let hrGroupsCache=[];
+  let hrGroupMembersCache=[];
+  let hrGroupMembersFor=null;
+  function hrGroupActionLabel(a){ return hrGroupActionLabels[a]||a; }
+  function hrMemberLabel(m){
+    const name=m.display_name||m.person_name||m.name||'';
+    const parts=[name||m.membership_id];
+    if(m.company_alias)parts.push('('+m.company_alias+')');
+    if(m.role==='owner')parts.push('Owner');
+    if(m.status&&m.status!=='active')parts.push('('+m.status+')');
+    return parts.join(' ');
+  }
+  function hrUpdateGroupPreviews(){
+    const createPrev=el('hr-group-create-preview');
+    if(createPrev){ const sel=hrCheckedActions('hr-group-create-actions').map(hrGroupActionLabel); createPrev.textContent=sel.length?('Oluşturulacak yetkiler: '+sel.join(', ')):'Seçili yetki yok — grup yetkisiz oluşturulacak.'; }
+    const editPrev=el('hr-group-edit-preview');
+    if(editPrev){ const sel=hrCheckedActions('hr-group-edit-actions').map(hrGroupActionLabel); editPrev.textContent=sel.length?('Kaydedilecek İK yetkileri: '+sel.join(', ')):'Kaydedilecek İK yetkisi yok — gruptaki tüm İK yetkileri kaldırılacak.'; }
+  }
+  function hrRenderGroupActions(containerId,selected){
+    const host=el(containerId); if(!host)return; host.replaceChildren();
+    for(const key of Object.keys(hrGroupActionLabels)){
+      const lab=document.createElement('label'); lab.style.cssText='display:inline-flex;gap:.25rem;align-items:center;font-size:.8125rem';
+      const cb=document.createElement('input'); cb.type='checkbox'; cb.value=key; cb.checked=selected.includes(key);
+      cb.addEventListener('change',()=>hrUpdateGroupPreviews());
+      const span=document.createElement('span'); span.textContent=hrGroupActionLabel(key);
+      lab.append(cb,span); host.append(lab);
+    }
+    hrUpdateGroupPreviews();
+  }
+  function hrCheckedActions(containerId){
+    const host=el(containerId); if(!host)return [];
+    return [...host.querySelectorAll('input[type=checkbox]')].filter(c=>c.checked).map(c=>c.value);
+  }
+  function hrFillMemberSelect(selectId,placeholder){
+    const sel=el(selectId); if(!sel)return; const cur=sel.value; sel.replaceChildren();
+    const ph=document.createElement('option'); ph.value=''; ph.textContent=placeholder; sel.append(ph);
+    for(const m of hrGroupMembersCache){ const o=document.createElement('option'); o.value=m.membership_id; o.textContent=hrMemberLabel(m); sel.append(o); }
+    if(cur&&[...sel.options].some(o=>o.value===cur))sel.value=cur;
+  }
+  function hrFillGroupSelect(selectId){
+    const sel=el(selectId); if(!sel)return; const cur=sel.value; sel.replaceChildren();
+    const ph=document.createElement('option'); ph.value=''; ph.textContent='Grup seçin'; sel.append(ph);
+    for(const g of hrGroupsCache){
+      const o=document.createElement('option'); o.value=g.id;
+      o.textContent=g.name+(g.is_system_owner_group?' (korunan Owner grubu)':'');
+      if(g.is_system_owner_group)o.disabled=true;
+      sel.append(o);
+    }
+    if(cur&&[...sel.options].some(o=>o.value===cur&&!o.disabled))sel.value=cur;
+  }
+  function hrMemberNameById(mid){
+    const m=hrGroupMembersCache.find(x=>x.membership_id===mid);
+    return m?hrMemberLabel(m):mid;
+  }
+  async function loadHrGroupMembers(org){
+    if(!org||hrGroupMembersFor===org)return;
+    hrGroupMembersFor=org; hrGroupMembersCache=[];
+    try{
+      let cursor=null;
+      for(let page=0;page<3;page++){
+        let path='/organization/memberships?organization='+encodeURIComponent(org)+'&mode=employees&limit=100';
+        if(cursor)path+='&cursor='+encodeURIComponent(cursor);
+        const data=await hrApi(path);
+        const rows=Array.isArray(data&&data.employees)?data.employees:[];
+        for(const r of rows)if(r&&r.membership_id)hrGroupMembersCache.push(r);
+        cursor=data&&data.next_cursor?data.next_cursor:null;
+        if(!cursor||!rows.length)break;
+      }
+    }catch(err){ hrGroupMembersCache=[]; }
+    hrFillMemberSelect('hr-group-member-person','Üye seçin');
+    hrFillMemberSelect('hr-personal-member','Üye seçin');
+    hrFillMemberSelect('hr-effective-member','Üye seçin');
+  }
   async function loadHrGroups(org){
     const host=el('hr-groups-list'); if(!host)return;
     try{
       const data=await hrApi('/organization/permission-groups?organization='+encodeURIComponent(org));
+      hrGroupsCache=Array.isArray(data.groups)?data.groups:[];
       host.replaceChildren();
-      for(const g of (data.groups||[])){
-        const p=document.createElement('p');p.style.margin='.25rem 0';p.style.fontSize='.875rem';
-        p.textContent=g.name+' — '+(g.is_system_owner_group?'korunan Owner grubu':'normal grup')+' — yetkiler: '+((g.actions||[]).filter(a=>String(a).startsWith('hr.')).join(', ')||'İK yetkisi yok');
-        host.append(p);
+      for(const g of hrGroupsCache){
+        const row=document.createElement('div');
+        row.style.cssText='display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;padding:.35rem 0;border-bottom:1px solid var(--da-line-light)';
+        const label=document.createElement('span');
+        const hrActions=(g.actions||[]).filter(a=>String(a).startsWith('hr.'));
+        const members=(g.member_membership_ids||[]).map(hrMemberNameById);
+        label.textContent=g.name+' — '+(g.is_system_owner_group?'korunan Owner grubu':'normal grup')+' — yetkiler: '+(hrActions.map(hrGroupActionLabel).join(', ')||'İK yetkisi yok')+' — üyeler: '+(members.join(', ')||'yok');
+        label.style.flex='1 1 16rem'; label.style.fontSize='.875rem';
+        row.append(label);
+        if(!g.is_system_owner_group){
+          const editBtn=document.createElement('button'); editBtn.type='button'; editBtn.textContent='Düzenle';
+          editBtn.addEventListener('click',()=>{
+            const sel=el('hr-group-edit-select'); if(sel)sel.value=g.id;
+            const nm=el('hr-group-edit-name'); if(nm)nm.value=g.name;
+            hrRenderGroupActions('hr-group-edit-actions',hrActions);
+            if(nm)nm.focus();
+          });
+          const delBtn=document.createElement('button'); delBtn.type='button'; delBtn.textContent='Sil';
+          delBtn.addEventListener('click',async()=>{
+            if(!window.confirm('“'+g.name+'” grubu silinecek. Üyeler bu gruptaki yetkilerini kaybedecek. Emin misiniz?'))return;
+            try{
+              await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'delete_group',organization_id:org,group_id:g.id,expected_version:g.version})});
+              el('hr-groups-status').textContent='Grup silindi.';
+              loadHrGroups(org);
+            }catch(err){ el('hr-groups-status').textContent='Grup silinemedi. Liste yenilendi.'; loadHrGroups(org); }
+          });
+          row.append(editBtn,delBtn);
+        }
+        host.append(row);
       }
-      if(!(data.groups||[]).length)host.textContent='Grup bulunmuyor.';
-    }catch(err){ host.textContent='Yetki grupları yalnız Owner tarafından görüntülenebilir.'; }
+      if(!hrGroupsCache.length)host.textContent='Grup bulunmuyor.';
+      hrFillGroupSelect('hr-group-edit-select');
+      hrFillGroupSelect('hr-group-member-group');
+      // Re-sync the edit form from the fresh cache so a stale tab can never
+      // resubmit outdated name/actions under a fresh optimistic version.
+      const editSel=el('hr-group-edit-select');
+      const editName=el('hr-group-edit-name');
+      const editCurrent=hrGroupsCache.find(x=>x.id===(editSel?editSel.value:''));
+      if(editCurrent){
+        if(editName)editName.value=editCurrent.name;
+        hrRenderGroupActions('hr-group-edit-actions',(editCurrent.actions||[]).filter(a=>String(a).startsWith('hr.')));
+      }else{
+        if(editName)editName.value='';
+        hrRenderGroupActions('hr-group-edit-actions',[]);
+      }
+      const fieldset=el('hr-groups-fieldset'); if(fieldset)fieldset.disabled=false;
+    }catch(err){
+      hrGroupsCache=[];
+      host.textContent='Yetki grupları yalnız Owner tarafından görüntülenebilir.';
+      const fieldset=el('hr-groups-fieldset'); if(fieldset)fieldset.disabled=true;
+    }
+    hrRenderGroupActions('hr-group-create-actions',[]);
+  }
+  async function loadHrEffective(org,membershipId){
+    const host=el('hr-effective-results'); if(!host)return;
+    host.replaceChildren();
+    if(!membershipId){ host.textContent='Önce bir üye seçin.'; return; }
+    try{
+      const data=await hrApi('/organization/permission-groups?organization='+encodeURIComponent(org)+'&membership_id='+encodeURIComponent(membershipId));
+      const eff=data.effective||{};
+      const head=document.createElement('p'); head.style.cssText='margin:.25rem 0;font-weight:700';
+      head.textContent='Etkin yetkiler — '+hrMemberNameById(eff.membership_id||membershipId)+' — kapsam: '+(eff.scope==='organization'?'Şirket':'')+' — durum: '+(eff.status||'')+(eff.protected_owner?' — korunan Owner':'');
+      host.append(head);
+      for(const p of (eff.permissions||[])){
+        const line=document.createElement('p'); line.style.cssText='margin:.15rem 0;font-size:.8125rem';
+        let sourceText='Kaynak yok';
+        if(p.source==='owner')sourceText='Owner koruması';
+        else if(p.source==='personal-deny')sourceText='Kişisel engel';
+        else if(p.source==='personal-allow')sourceText='Kişisel izin';
+        else if(p.source==='group')sourceText='Grup: '+((p.via_groups||[]).map(g=>g.name).join(', '));
+        else if(p.source==='inactive-membership')sourceText='Üyelik aktif değil';
+        line.textContent=hrGroupActionLabel(p.action)+' — '+(p.allowed?'İzinli':'Yetkisiz')+' — '+sourceText+(p.personal_mode?' — kişisel: '+p.personal_mode:'');
+        host.append(line);
+      }
+      if(!(eff.permissions||[]).length)host.textContent='Etkin yetki kaydı bulunamadı.';
+    }catch(err){ host.textContent='Etkin yetkiler görüntülenemedi. Yalnız Owner işlem yapabilir.'; }
   }
   async function loadHrSelf(org){
     const panel=el('hr-self-panel'); if(!panel||!org)return;
@@ -113,7 +319,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
   function initHr(){
     const org=hrOrg();
     if(!org)return;
-    if(document.getElementById('hr-panel')&&hrLoadedFor!==org){ hrLoadedFor=org; loadHr(org); loadHrGroups(org); }
+    if(document.getElementById('hr-panel')&&hrLoadedFor!==org){ hrLoadedFor=org; hrResetList(org); loadHrContacts(org); loadHrGroupMembers(org); loadHrGroups(org); }
     if(document.getElementById('hr-self-panel')&&org!==initHr._selfFor){ initHr._selfFor=org; loadHrSelf(org); }
   }
   if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('DOMContentLoaded',()=>{
@@ -123,11 +329,21 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       try{
         await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'create_employee',organization_id:org,org_contact_id:el('hr-contact-id').value.trim(),employee_number:el('hr-employee-number').value.trim()})});
         el('hr-status').textContent='Çalışan kaydedildi. Giriş hesabı oluşturulmadı.';
-        loadHr(org);
-      }catch(err){ el('hr-status').textContent='Çalışan kaydedilemedi. Rehber kimliğini ve yetkinizi kontrol edin.'; }
+        hrResetList(org);
+      }catch(err){ el('hr-status').textContent='Çalışan kaydedilemedi. Rehber kişisini ve yetkinizi kontrol edin.'; }
     });
     const refresh=el('hr-refresh');
-    if(refresh)refresh.addEventListener('click',()=>{ const org=hrOrg(); if(org)loadHr(org); });
+    if(refresh)refresh.addEventListener('click',()=>{ const org=hrOrg(); if(org){ hrContactsFor=null; loadHrContacts(org); hrGroupMembersFor=null; loadHrGroupMembers(org); hrResetList(org); loadHrGroups(org); } });
+    const searchForm=el('hr-search-form');
+    if(searchForm)searchForm.addEventListener('submit',async(ev)=>{ ev.preventDefault(); const org=hrOrg(); if(!org)return; hrListSearch=((el('hr-search')||{}).value||'').trim(); hrListCursorStack=[]; loadHr(org,null); });
+    const searchClear=el('hr-search-clear');
+    if(searchClear)searchClear.addEventListener('click',()=>{ const org=hrOrg(); const inp=el('hr-search'); if(inp)inp.value=''; hrListSearch=''; hrListCursorStack=[]; if(org)loadHr(org,null); });
+    const prevBtn=el('hr-prev');
+    if(prevBtn)prevBtn.addEventListener('click',()=>{ const org=hrOrg(); if(!org||hrListCursorStack.length===0)return; loadHr(org,hrListCursorStack.pop()); });
+    const nextBtn=el('hr-next');
+    if(nextBtn)nextBtn.addEventListener('click',()=>{ const org=hrOrg(); if(!org||!hrListNextCursor)return; hrListCursorStack.push(hrListCurrentCursor); loadHr(org,hrListNextCursor); });
+    const contactFilter=el('hr-contact-filter');
+    if(contactFilter)contactFilter.addEventListener('input',()=>hrRenderContactOptions());
     const period=el('hr-period-form');
     if(period)period.addEventListener('submit',async(ev)=>{
       ev.preventDefault(); const org=hrOrg(); if(!org||!hrSelectedEmployee)return;
@@ -146,20 +362,42 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
         loadHrDetail(org,hrSelectedEmployee);
       }catch(err){ el('hr-detail-status').textContent='İzin talebi oluşturulamadı.'; }
     });
+    hrRenderGroupActions('hr-group-create-actions',[]);
+    hrRenderGroupActions('hr-group-edit-actions',[]);
+    const groupEditSelect=el('hr-group-edit-select');
+    if(groupEditSelect)groupEditSelect.addEventListener('change',()=>{
+      const g=hrGroupsCache.find(x=>x.id===groupEditSelect.value);
+      const nm=el('hr-group-edit-name'); if(nm)nm.value=g?g.name:'';
+      hrRenderGroupActions('hr-group-edit-actions',g?(g.actions||[]).filter(a=>String(a).startsWith('hr.')):[]);
+    });
     const groupCreate=el('hr-group-create-form');
     if(groupCreate)groupCreate.addEventListener('submit',async(ev)=>{
       ev.preventDefault(); const org=hrOrg(); if(!org)return;
       try{
-        await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'create_group',organization_id:org,name:el('hr-group-name').value.trim(),actions:['hr.employees.read','hr.leave.read','hr.leave.create']})});
+        await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'create_group',organization_id:org,name:el('hr-group-name').value.trim(),actions:hrCheckedActions('hr-group-create-actions')})});
         el('hr-groups-status').textContent='Grup oluşturuldu.';
         loadHrGroups(org);
       }catch(err){ el('hr-groups-status').textContent='Grup oluşturulamadı. Yalnız Owner işlem yapabilir.'; }
+    });
+    const groupEdit=el('hr-group-edit-form');
+    if(groupEdit)groupEdit.addEventListener('submit',async(ev)=>{
+      ev.preventDefault(); const org=hrOrg(); if(!org)return;
+      const groupId=el('hr-group-edit-select').value;
+      const current=hrGroupsCache.find(x=>x.id===groupId);
+      if(!current){ el('hr-groups-status').textContent='Önce bir grup seçin.'; return; }
+      try{
+        const preserved=(current.actions||[]).filter(a=>!String(a).startsWith('hr.'));
+        const actions=[...new Set([...hrCheckedActions('hr-group-edit-actions'),...preserved])];
+        await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'update_group',organization_id:org,group_id:groupId,name:el('hr-group-edit-name').value.trim(),actions:actions,expected_version:current.version})});
+        el('hr-groups-status').textContent='Grup güncellendi.';
+        loadHrGroups(org);
+      }catch(err){ el('hr-groups-status').textContent='Grup güncellenemedi. Liste yenilendi; güncel değerlerle tekrar gönderin.'; loadHrGroups(org); }
     });
     const groupMember=el('hr-group-member-form');
     if(groupMember)groupMember.addEventListener('submit',async(ev)=>{
       ev.preventDefault(); const org=hrOrg(); if(!org)return;
       try{
-        await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'change_group_member',organization_id:org,group_id:el('hr-group-id').value.trim(),membership_id:el('hr-group-membership').value.trim(),change:el('hr-group-change').value})});
+        await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'change_group_member',organization_id:org,group_id:el('hr-group-member-group').value,membership_id:el('hr-group-member-person').value,change:el('hr-group-change').value})});
         el('hr-groups-status').textContent='Grup üyeliği güncellendi.';
         loadHrGroups(org);
       }catch(err){ el('hr-groups-status').textContent='Grup üyeliği güncellenemedi.'; }
@@ -167,11 +405,16 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     const personal=el('hr-personal-form');
     if(personal)personal.addEventListener('submit',async(ev)=>{
       ev.preventDefault(); const org=hrOrg(); if(!org)return;
+      const membershipId=el('hr-personal-member').value;
       try{
-        await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'set_personal_permission',organization_id:org,membership_id:el('hr-personal-membership').value.trim(),permission_action:el('hr-personal-action').value,mode:el('hr-personal-mode').value})});
+        await hrApi('/organization/permission-groups',{method:'POST',body:JSON.stringify({action:'set_personal_permission',organization_id:org,membership_id:membershipId,permission_action:el('hr-personal-action').value,mode:el('hr-personal-mode').value})});
         el('hr-groups-status').textContent='Kişisel istisna kaydedildi.';
+        const effSel=el('hr-effective-member');
+        if(effSel&&effSel.value===membershipId)loadHrEffective(org,membershipId);
       }catch(err){ el('hr-groups-status').textContent='Kişisel istisna kaydedilemedi.'; }
     });
+    const effectiveShow=el('hr-effective-show');
+    if(effectiveShow)effectiveShow.addEventListener('click',()=>{ const org=hrOrg(); if(!org)return; loadHrEffective(org,el('hr-effective-member').value); });
     const selfLeave=el('hr-self-leave-form');
     if(selfLeave)selfLeave.addEventListener('submit',async(ev)=>{
       ev.preventDefault(); const org=hrOrg(); if(!org)return;
@@ -190,7 +433,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     bindHrSubmit('hr-close-form',async(org)=>{
       await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'close_period',organization_id:org,period_id:el('hr-close-period').value.trim(),end_date:el('hr-close-date').value})});
       el('hr-detail-status').textContent='İstihdam dönemi kapatıldı.';
-      loadHr(org); if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
+      hrResetList(org); if(hrSelectedEmployee)loadHrDetail(org,hrSelectedEmployee);
     });
     bindHrSubmit('hr-comp-form',async(org)=>{
       await hrApi('/organization/hr',{method:'POST',body:JSON.stringify({action:'create_compensation',organization_id:org,employee_id:hrSelectedEmployee,kind:el('hr-comp-kind').value,amount_minor:Number(el('hr-comp-amount').value),currency:el('hr-comp-currency').value.trim().toUpperCase(),effective_from:el('hr-comp-from').value})});

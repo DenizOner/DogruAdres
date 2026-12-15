@@ -28,6 +28,7 @@ describe("KM permission-groups route contract (mock-only)", () => {
       personalDeletePermissionGroup: jest.fn(),
       personalChangePermissionGroupMembership: jest.fn(),
       personalSetPersonalPermission: jest.fn().mockResolvedValue({ membership_id: "daomem_1", action: "vehicle.create", mode: "deny" }),
+      personalListEffectivePermissions: jest.fn().mockResolvedValue({ membership_id: "daomem_1", permissions: [] }),
     }
     ;(access as jest.Mock).mockReturnValue(service)
     req = { query: { organization: org }, body: {}, headers: {} }
@@ -44,6 +45,29 @@ describe("KM permission-groups route contract (mock-only)", () => {
     service.personalListPermissionGroups.mockResolvedValue(null)
     await GET(req, res)
     expect(res.status).toHaveBeenCalledWith(403)
+  })
+
+  it("GET with membership_id delegates to the effective-permissions breakdown", async () => {
+    req.query = { organization: org, membership_id: "daomem_1" }
+    await GET(req, res)
+    expect(service.personalListEffectivePermissions).toHaveBeenCalledWith("synthetic-token", org, "daomem_1")
+    expect(service.personalListPermissionGroups).not.toHaveBeenCalled()
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ effective: expect.objectContaining({ membership_id: "daomem_1" }) }))
+  })
+
+  it("GET effective denies (403) when the service refuses (non-Owner)", async () => {
+    service.personalListEffectivePermissions.mockResolvedValue(null)
+    req.query = { organization: org, membership_id: "daomem_1" }
+    await GET(req, res)
+    expect(res.status).toHaveBeenCalledWith(403)
+  })
+
+  it("GET rejects unexpected extra query keys without calling the service", async () => {
+    req.query = { organization: org, membership_id: "daomem_1", extra: "x" }
+    await GET(req, res)
+    expect(res.status).toHaveBeenCalledWith(400)
+    expect(service.personalListEffectivePermissions).not.toHaveBeenCalled()
+    expect(service.personalListPermissionGroups).not.toHaveBeenCalled()
   })
 
   it("GET rejects malformed query shapes without calling the service", async () => {

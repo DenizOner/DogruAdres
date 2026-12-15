@@ -221,8 +221,10 @@ function buildOffboardingPort(req: MedusaRequest, token: string): HrOffboardingP
 function buildContactResolver(req: MedusaRequest): HrContactResolver {
   return async (organizationId, contactId) => {
     const rehber = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
-    const contacts = await rehber.listLiveContacts(organizationId, {})
-    return (contacts as any[]).some((c: any) => c.id === contactId)
+    // REH-049 (#770): single-card org+id+active-status lookup; never a
+    // full Rehber list scan to resolve one contact.
+    const contact = await rehber.resolveActiveContact(organizationId, contactId)
+    return Boolean(contact)
   }
 }
 

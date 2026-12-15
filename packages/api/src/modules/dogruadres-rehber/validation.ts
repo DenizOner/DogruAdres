@@ -211,6 +211,7 @@ const createContactSchema = z
       { message: "Geçerli bir iş e-postası girin" }
     ),
     business_phone: optionalTrimmed(40),
+    company_alias: optionalTrimmed(80),
     tax_office: optionalTrimmed(120),
     tax_number: optionalTrimmed(32),
     notes: optionalTrimmed(1000),
@@ -255,6 +256,7 @@ const updateContactSchema = z
       .refine((v) => v === undefined || v === null || emailRegex.test(v), { message: "Geçerli bir iş e-postası girin" })
       .optional(),
     business_phone: optionalTrimmed(40).optional(),
+    company_alias: optionalTrimmed(80).optional(),
     tax_office: optionalTrimmed(120).optional(),
     tax_number: optionalTrimmed(32).optional(),
     notes: optionalTrimmed(1000).optional(),
@@ -274,6 +276,7 @@ export type ContactValues = {
   linked_membership_id: string | null
   business_email: string | null
   business_phone: string | null
+  company_alias: string | null
   tax_office: string | null
   tax_number: string | null
   notes: string | null
@@ -319,6 +322,7 @@ export function validateCreateContact(input: unknown): ContactValues {
     linked_membership_id: d.linked_membership_id,
     business_email: d.business_email ?? null,
     business_phone: d.business_phone ?? null,
+    company_alias: d.company_alias ?? null,
     tax_office: d.tax_office ?? null,
     tax_number: d.tax_number ?? null,
     notes: d.notes ?? null,
@@ -359,6 +363,7 @@ export function validateUpdateContact(input: unknown, existing: ContactValues): 
     linked_membership_id: existing.linked_membership_id,
     business_email: d.business_email !== undefined ? d.business_email : existing.business_email,
     business_phone: d.business_phone !== undefined ? d.business_phone : existing.business_phone,
+    company_alias: d.company_alias !== undefined ? d.company_alias : existing.company_alias,
     tax_office: d.tax_office !== undefined ? d.tax_office : existing.tax_office,
     tax_number: d.tax_number !== undefined ? d.tax_number : existing.tax_number,
     notes: d.notes !== undefined ? d.notes : existing.notes,
@@ -382,6 +387,7 @@ export function changedContactFields(
     "linked_membership_id",
     "business_email",
     "business_phone",
+    "company_alias",
     "tax_office",
     "tax_number",
     "notes",
