@@ -7,6 +7,10 @@ export const scriptContacts: string = `  let contactsRequest = 0;
     editingContactId = null;
     contactsSearch = '';
     const searchEl=el('company-contacts-search');if(searchEl)searchEl.value='';
+    const importArea=el('company-contact-import-area');if(importArea){importArea.hidden=true;importArea.replaceChildren();}
+    const dupArea=el('company-contacts-duplicates');if(dupArea){dupArea.hidden=true;dupArea.replaceChildren();}
+    const importStatusEl=el('company-contacts-import-status');if(importStatusEl)importStatusEl.textContent='';
+    importState = null;
     el('company-contacts-panel').hidden=true;
     el('company-contacts-list').replaceChildren();
     el('company-contacts-status').textContent='';
@@ -199,7 +203,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
             }
           };
           try{await loadDetail();}
-          catch(err){if(seq===contactsRequest&&orgReq===organizationRequest&&currentOrg===orgId){box.textContent=err?.message||'Detay yüklenemedi.';}}
+          catch(err){if(orgReq===organizationRequest&&currentOrg===orgId){box.textContent=err?.message||'Detay yüklenemedi.';}}
         };
         actions.append(detailBtn);
         const histBtn=document.createElement('button');
@@ -443,6 +447,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
           const mergeBtn=document.createElement('button');mergeBtn.type='button';mergeBtn.className='da-btn da-btn-sm';
           mergeBtn.textContent='"'+src.display_name+'" kartını ilk karta birleştir';
           mergeBtn.onclick=async()=>{
+            if(orgReq!==organizationRequest||currentOrg!==orgId)return;
             if(!confirm(src.display_name+' kartı '+contacts[0].display_name+' kartıyla birleştirilsin mi?'))return;
             try{
               const res=await api('/organization/contacts/merge',{method:'POST',body:JSON.stringify({action:'merge',organization_id:orgId,canonical_contact_id:contacts[0].id,source_contact_id:src.id,preserved_fields:{}})});
@@ -519,6 +524,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
     };
     const confirmBtn=document.createElement('button');confirmBtn.type='button';confirmBtn.className='da-btn da-btn-primary da-btn-sm';confirmBtn.textContent='Onayla ve İçe Aktar';
     confirmBtn.onclick=async()=>{
+      if(currentOrg!==orgId||organizationRequest!==startReq)return;
       if(!importState.contentHash){importStatus().textContent='Önce önizleme oluşturun.';return;}
       if(!confirm('İçe aktarma onaylansın mı?'))return;
       // A3: confirm always sends the currently visible mapping, never a

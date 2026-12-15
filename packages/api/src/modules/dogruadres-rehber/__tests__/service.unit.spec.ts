@@ -1013,6 +1013,35 @@ describe("RehberModuleService", () => {
     )
   })
 
+  it("S6a/A2-residual: upsertContactChannels rejects duplicate defaults", async () => {
+    const { svc, txManager } = makeService()
+    const adapter = async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    })
+    const card = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kanal Test", contact_type: "customer" },
+      adapter as any,
+      { transactionManager: txManager } as any
+    )
+    await expect(
+      svc.upsertContactChannels(
+        "daorg_1",
+        card.id,
+        [
+          { channel_kind: "email", purpose: "general", value: "a@firma.tr", is_default: true },
+          { channel_kind: "email", purpose: "general", value: "b@firma.tr", is_default: true },
+        ] as any,
+        adapter as any,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow()
+  })
+
   it("REH-049: org-scoped search matches name, channel value and relationship role; resolveActiveContact is single-card", async () => {
     const { svc, txManager, store } = makeService()
     const adapter = async () => ({
