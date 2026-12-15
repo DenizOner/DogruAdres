@@ -75,6 +75,12 @@ export type HrContactResolver = (
   context?: Context,
 ) => Promise<boolean>
 
+/** Retention data class for HR personnel documents (DR-09 class-based
+ * retention, #827 HR-REM-04). Classification only: the #589 retention
+ * engine does not exist yet, so NO automatic deletion/anonymisation runs
+ * from this constant; archive/restore stays manual and audited. */
+export const HR_DOCUMENT_RETENTION_CLASS = "hr-sensitive-personnel-documents"
+
 /** DR-11 offboarding port (Discussion #563): the route supplies a server-side
  * adapter that resolves the employee's canonical User Management membership
  * (exact person + organization) and terminates it through the canonical
@@ -466,9 +472,30 @@ export default class HrModuleService extends HrBaseService {
     try {
       await this.authorize_("documents.read", organizationId, adapter, sharedContext)
       const docs: any[] = await this.fetchAll_(this.listHrDocuments.bind(this), { organization_id: organizationId, employee_id: employeeId }, sharedContext)
-      detail.documents = docs.filter(d => !d.deleted_at).map(d => ({
+      const live = docs.filter(d => !d.deleted_at)
+      const versionRows: any[] = live.length
+        ? await this.fetchAll_(this.listHrDocumentVersions.bind(this), { organization_id: organizationId }, sharedContext)
+        : []
+      const versionsByDoc = new Map<string, any[]>()
+      for (const v of versionRows) {
+        if (v.deleted_at) continue
+        const list = versionsByDoc.get(v.document_id) ?? []
+        list.push(v)
+        versionsByDoc.set(v.document_id, list)
+      }
+      detail.documents = live.map(d => ({
         id: d.id, category: d.category, title: d.title, status: d.status,
+        valid_from: d.valid_from ?? null, valid_to: d.valid_to ?? null,
         current_version_number: d.current_version_number, employment_period_id: d.employment_period_id ?? null,
+        retention_class: HR_DOCUMENT_RETENTION_CLASS,
+        versions: (versionsByDoc.get(d.id) ?? [])
+          .sort((a, b) => Number(a.version_number) - Number(b.version_number))
+          .map(v => ({
+            version_number: v.version_number, content_type: v.content_type ?? null,
+            size_bytes: v.size_bytes ?? null, sha256: v.sha256 ?? null,
+            scanned: v.scanned_clamav_identity != null,
+            uploaded_by_person_id: v.uploaded_by_person_id,
+          })),
       }))
     } catch { detail.documents = null }
     return detail
@@ -899,16 +926,47 @@ export default class HrModuleService extends HrBaseService {
 
   // ---------- Documents (metadata + versions; no bulk export anywhere) ----------
 
+  /** HR-REM-04: route-prepared upload metadata (server-computed from the
+   * actual bytes). Legacy partial metadata (no scan identity) remains
+   * storable for internal flows but is never downloadable. A scanned
+   * version must be complete: private-store UUID key, allowlisted content
+   * type, original size + SHA-256, compression mode and stored length —
+   * exactly the record shape the private store restore requires. */
   private validateFileMeta(input: Record<string, unknown>) {
     const storageKey = optText(input.storage_key, "HR_INVALID_STORAGE_KEY", 500)
-    if (storageKey !== null && (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(storageKey) || storageKey.includes(".."))) {
+    const scannedIdentity = optText(input.scanned_clamav_identity, "HR_INVALID_SCAN_IDENTITY", 120)
+    const compression = optText(input.compression, "HR_INVALID_COMPRESSION", 16)
+    const contentType = optText(input.content_type, "HR_INVALID_CONTENT_TYPE", 120)
+    const sizeBytes = validateSizeBytes(input.size_bytes)
+    const sha256 = validateSha256(input.sha256)
+    let storedByteLength: number | null = null
+    if (input.stored_byte_length !== undefined && input.stored_byte_length !== null) {
+      storedByteLength = validateSizeBytes(input.stored_byte_length)
+      if (storedByteLength === null || storedByteLength < 1 || storedByteLength > 10485760) {
+        throw new HrInputError("HR_INVALID_STORED_BYTE_LENGTH")
+      }
+    }
+    if (scannedIdentity !== null) {
+      if (!/^[A-Za-z0-9_.+-]{1,40}\/[1-9][0-9]*\/[0-9]{13}$/.test(scannedIdentity)) {
+        throw new HrInputError("HR_INVALID_SCAN_IDENTITY")
+      }
+      if (!storageKey || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(storageKey) ||
+        !contentType || !["application/pdf", "image/jpeg", "image/png"].includes(contentType) ||
+        sizeBytes === null || sizeBytes < 8 || sizeBytes > 10485760 ||
+        !sha256 || !compression || !["gzip", "none"].includes(compression) || storedByteLength === null) {
+        throw new HrInputError("HR_INVALID_SCANNED_UPLOAD")
+      }
+    } else if (storageKey !== null && (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(storageKey) || storageKey.includes(".."))) {
       throw new HrInputError("HR_INVALID_STORAGE_KEY")
     }
     return {
       storage_key: storageKey,
-      content_type: optText(input.content_type, "HR_INVALID_CONTENT_TYPE", 120),
-      size_bytes: validateSizeBytes(input.size_bytes),
-      sha256: validateSha256(input.sha256),
+      content_type: contentType,
+      size_bytes: sizeBytes,
+      sha256,
+      scanned_clamav_identity: scannedIdentity,
+      compression,
+      stored_byte_length: storedByteLength,
     }
   }
 
@@ -929,19 +987,28 @@ export default class HrModuleService extends HrBaseService {
       const p = await this.findOne_(this.listHrEmploymentPeriods.bind(this), { id: periodId, organization_id: organizationId, employee_id: employeeId }, sharedContext)
       if (!p) throw new HrInputError("HR_PERIOD_NOT_FOUND")
     }
+    const validFromRaw = input.valid_from ?? null
+    const validToRaw = input.valid_to ?? null
+    const validFrom = validFromRaw === null ? null : parseDateOnly(validFromRaw, "HR_INVALID_VALID_FROM")
+    const validTo = validToRaw === null ? null : parseDateOnly(validToRaw, "HR_INVALID_VALID_TO")
+    if (validFrom && validTo && validTo < validFrom) throw new HrInputError("HR_INVALID_VALIDITY_RANGE")
     const meta = this.validateFileMeta(input)
     const doc = await this.createHrDocuments({
       organization_id: organizationId, employee_id: employeeId, employment_period_id: periodId,
-      category, title, status: "active", current_version_number: 1,
+      category, title, valid_from: validFrom, valid_to: validTo,
+      status: "active", current_version_number: 1,
       created_by_person_id: actor.personId, updated_by_person_id: actor.personId,
     }, sharedContext)
     await this.createHrDocumentVersions({
       organization_id: organizationId, document_id: doc.id, version_number: 1,
       storage_key: meta.storage_key, content_type: meta.content_type,
-      size_bytes: meta.size_bytes, sha256: meta.sha256, uploaded_by_person_id: actor.personId,
+      size_bytes: meta.size_bytes, sha256: meta.sha256,
+      scanned_clamav_identity: meta.scanned_clamav_identity,
+      compression: meta.compression, stored_byte_length: meta.stored_byte_length,
+      uploaded_by_person_id: actor.personId,
     }, sharedContext)
     await this.audit_(actor, "document.created", "hr_document", doc.id,
-      { fields: ["category", "title", "version_number"], employee_id: employeeId }, sharedContext)
+      { fields: ["category", "title", "version_number", "valid_from", "valid_to"], employee_id: employeeId }, sharedContext)
     return doc
   }
 
@@ -964,7 +1031,10 @@ export default class HrModuleService extends HrBaseService {
     const version = await this.createHrDocumentVersions({
       organization_id: organizationId, document_id: doc.id, version_number: next,
       storage_key: meta.storage_key, content_type: meta.content_type,
-      size_bytes: meta.size_bytes, sha256: meta.sha256, uploaded_by_person_id: actor.personId,
+      size_bytes: meta.size_bytes, sha256: meta.sha256,
+      scanned_clamav_identity: meta.scanned_clamav_identity,
+      compression: meta.compression, stored_byte_length: meta.stored_byte_length,
+      uploaded_by_person_id: actor.personId,
     }, sharedContext)
     await this.updateHrDocuments({ id: doc.id, current_version_number: next, updated_by_person_id: actor.personId }, sharedContext)
     await this.audit_(actor, "document.version_added", "hr_document", doc.id,
@@ -1019,6 +1089,56 @@ export default class HrModuleService extends HrBaseService {
     await this.audit_(actor, "document.restored", "hr_document", doc.id,
       { fields: ["status"], employee_id: doc.employee_id }, sharedContext)
     return updated
+  }
+
+  /**
+   * HR-REM-04 download authorization record: fresh documents.read decision,
+   * org-scoped document+version resolution, and ONLY scanned private-store
+   * versions are content-readable (legacy metadata-only rows fail closed).
+   * Returns the private-store record shape; the route reads bytes through
+   * the platform store and re-verifies SHA-256 before serving. Archived
+   * documents stay readable by documents.read holders (archive is a
+   * retention hold, not a secrecy state); revocation of the permission
+   * itself ends access on the very next request.
+   */
+  @InjectTransactionManager()
+  async getDocumentContent(
+    organizationId: string, documentId: string, versionNumber: number | null,
+    adapter?: HrAuthorizationAdapter,
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ) {
+    await this.authorize_("documents.read", organizationId, adapter, sharedContext)
+    const doc = await this.findOne_(this.listHrDocuments.bind(this), { id: documentId, organization_id: organizationId }, sharedContext)
+    if (!doc || doc.deleted_at) throw new HrInputError("HR_DOCUMENT_NOT_FOUND")
+    const allVersions: any[] = await this.fetchAll_(this.listHrDocumentVersions.bind(this),
+      { organization_id: organizationId, document_id: doc.id }, sharedContext)
+    const live = allVersions.filter(v => !v.deleted_at)
+    const version = versionNumber === null
+      ? live.find(v => Number(v.version_number) === Number(doc.current_version_number))
+      : live.find(v => Number(v.version_number) === versionNumber)
+    if (!version) throw new HrInputError("HR_DOCUMENT_VERSION_NOT_FOUND")
+    const ext = version.content_type === "application/pdf" ? "pdf"
+      : version.content_type === "image/jpeg" ? "jpg"
+      : version.content_type === "image/png" ? "png" : null
+    if (!ext || !version.scanned_clamav_identity || !version.storage_key ||
+      !version.compression || version.stored_byte_length == null || !version.sha256) {
+      throw new HrInputError("HR_DOCUMENT_CONTENT_UNAVAILABLE")
+    }
+    return {
+      document_id: doc.id,
+      employee_id: doc.employee_id,
+      title: doc.title,
+      version_number: Number(version.version_number),
+      record: {
+        storageKey: version.storage_key,
+        internalName: `${version.storage_key}.${ext}`,
+        mimeType: version.content_type,
+        compression: version.compression,
+        originalByteLength: Number(version.size_bytes),
+        originalSha256: version.sha256,
+        storedByteLength: Number(version.stored_byte_length),
+      },
+    }
   }
 
   // ---------- Self-service (verified linked person only) ----------
