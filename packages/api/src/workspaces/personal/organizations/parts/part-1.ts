@@ -236,7 +236,7 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
             el('organization-document-info').hidden=false;
             el('organization-document-info').textContent='Henüz vergi levhası yüklenmedi (zorunlu).';
             el('organization-application-submit').hidden=true;
-            setOrgStep(2);
+            setOrgStep(1);
           }
           el('organization-draft-status').textContent=item.status==='correction_requested'?
             'Düzeltme istendi. Bilgileri kaydedin veya yeni belge yükleyin; ardından başvuruyu yeniden gönderin.':
