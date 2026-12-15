@@ -11,7 +11,7 @@ Apply the root `AGENTS.md` mandatory reuse-before-build gate and the relevant ap
 
 A user request establishes the desired outcome, not proof that the proposed implementation is necessary or that a framework capability is missing. Separate the outcome from the requested technical solution.
 
-In the **Lead Agent + Subagents** architecture, the Lead Agent may perform this bounded assessment or delegate read-only source/documentation investigation to an Araştırmacı Alt Ajanı. Mutating runtime tests, if genuinely necessary, require the existing approved test scope, isolated resource ownership and QA executor; they are not part of a read-only research delegation.
+Under the single **Task Lead** model, the Task Lead may perform this bounded assessment or delegate read-only source/documentation investigation to a temporary helper execution. Mutating runtime tests, if genuinely necessary, require the existing approved test scope, isolated resource ownership and QA executor; they are not part of a read-only research delegation.
 
 ## Investigation protocol
 

@@ -4,6 +4,8 @@ import { mkdirSync, readFileSync, rmdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { inflateRawSync } from 'node:zlib'
+import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const REPO = 'DenizOner/DogruAdres'
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
@@ -23,11 +25,9 @@ const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
 export const CHALLENGE_VALUES = ['ACCEPTABLE', 'NON-BLOCKING-RECOMMENDATIONS', 'CONFIRMED-FINDINGS']
-// Transition boundary: the authoritative GitHub server timestamp of this mechanism's
-// initial implementation Draft PR (#735 created_at, frozen here before independent review
-// began). Reviews with updated_at >= boundary (inclusive) must carry exactly one valid
-// engineering_challenge line; earlier historical v1 reports remain valid without it.
-// Immutable once frozen; the sentinel used before the Draft PR existed must not reappear.
+// Compatibility contract: reviews with updated_at >= CHALLENGE_REQUIRED_FROM
+// (inclusive) must carry exactly one valid engineering_challenge line; earlier
+// v1 reports remain valid without it. The boundary is immutable.
 export const CHALLENGE_REQUIRED_FROM = '2026-12-09T14:52:54Z'
 export function parseChallengeFrom(value) {
   const s = typeof value === 'string' ? value : ''
@@ -244,21 +244,90 @@ export function gapFeedbackVersion(s) {
   try { withoutGap.body = readSlot(s.body).prefix } catch { /* malformed slot: inventory below fails closed to null */ }
   try { return feedbackInventory(withoutGap).feedbackVersion } catch { return null }
 }
-// Deterministic fingerprint over settled applicable CI evidence only. Pending,
-// failed, cancelled or unknown checks never count as verified evidence; when
-// CI is unsettled this returns a fingerprint of the unsettled state, which no
-// settled GAP report can match because ciSettled() is separately required.
+// Deterministic fingerprint over the actual settled CI evidence identities:
+// exact HEAD, the live ruleset required contexts, check-run IDs/apps/head
+// SHAs, workflow run IDs/paths/events/attempts, target job identity parsed
+// from each Actions check's details URL, the planner artifact's schema and
+// per-check dispositions (including REUSED proof identity), and the GAP
+// gate's independent REUSED re-verification. Pending, failed, cancelled or
+// unknown checks never count as verified evidence; when CI is unsettled this
+// returns a fingerprint of the unsettled state, which no settled GAP report
+// can match because ciSettled() is separately required.
+const CONTEXT_TO_KEY = new Map(REQUIRED_CHECKS.map(r => [r.context, r.key]))
+export function parseActionsJob(detailsUrl) {
+  const m = typeof detailsUrl === 'string'
+    ? detailsUrl.match(/\/actions\/runs\/(\d+)\/job\/(\d+)\/?(?:[?#].*)?$/) : null
+  return m ? { runId: Number(m[1]), jobId: Number(m[2]) } : { runId: null, jobId: null }
+}
+function planEvidence(ci) {
+  if (!ci?.plan || typeof ci.plan !== 'object') return null
+  const jobs = Object.entries(ci.plan.jobs ?? {}).map(([key, j]) => ({
+    key, context: j?.context ?? null, decision: j?.decision ?? null, reason: j?.reason ?? null,
+    fingerprint: j?.fingerprint ?? null, proofRunId: j?.proofRunId ?? null,
+    proofAttempt: j?.proofAttempt ?? null, proofWorkflowId: j?.proofWorkflowId ?? null,
+    proofWorkflowPath: j?.proofWorkflowPath ?? null, proofJobId: j?.proofJobId ?? null,
+    proofJobName: j?.proofJobName ?? null, proofCheckRunId: j?.proofCheckRunId ?? null
+  })).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+  return { schema: ci.plan.schema ?? null, pr: ci.plan.pr ?? null, headSha: ci.plan.headSha ?? null,
+    baseSha: ci.plan.baseSha ?? null, mainSha: ci.plan.mainSha ?? null,
+    mergeTreeId: ci.plan.mergeTreeId ?? null, mode: ci.plan.mode ?? null,
+    reason: ci.plan.reason ?? null, jobs }
+}
+function proofVerificationsFingerprint(ci) {
+  if (!ci?.proofVerifications || typeof ci.proofVerifications !== 'object') return null
+  return Object.entries(ci.proofVerifications).map(([context, v]) => ({
+    context, verified: v?.verified === true, runId: v?.runId ?? null,
+    attempt: v?.attempt ?? null, workflowId: v?.workflowId ?? null,
+    workflowPath: v?.workflowPath ?? null, jobId: v?.jobId ?? null,
+    jobName: v?.jobName ?? null, checkRunId: v?.checkRunId ?? null,
+    status: v?.status ?? null, conclusion: v?.conclusion ?? null
+  })).sort((a, b) => (a.context < b.context ? -1 : a.context > b.context ? 1 : 0))
+}
 export function ciEvidenceFingerprint(ci) {
   if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return null
   const checks = latestBy(ci.checks, x => x.app + ':' + x.name, x => x.started)
-    .map(x => ({ app: x.app, name: x.name, status: x.status, conclusion: x.conclusion }))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .map(x => ({ id: x.id ?? null, app: x.app ?? null, appSlug: x.appSlug ?? null, name: x.name,
+      externalId: x.externalId ?? null, checkSuiteId: x.checkSuiteId ?? null,
+      headSha: x.headSha ?? null, status: x.status, conclusion: x.conclusion ?? null,
+      job: parseActionsJob(x.detailsUrl) }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id - b.id))
   const runs = latestBy(ci.runs, x => x.workflow, x => x.updated)
-    .map(x => ({ workflow: x.workflow, attempt: x.attempt, status: x.status, conclusion: x.conclusion }))
-    .sort((a, b) => a.workflow - b.workflow)
-  const statuses = [...ci.statuses].map(x => ({ context: x.context, state: x.state }))
-    .sort((a, b) => (a.context < b.context ? -1 : a.context > b.context ? 1 : 0))
-  return digest({ checks, runs, statuses })
+    .map(x => ({ id: x.id ?? null, workflow: x.workflow, workflowPath: x.workflowPath ?? null,
+      workflowName: x.workflowName ?? null, event: x.event ?? null, headSha: x.headSha ?? null,
+      attempt: x.attempt, status: x.status, conclusion: x.conclusion ?? null }))
+    .sort((a, b) => a.workflow - b.workflow || a.id - b.id)
+  const statuses = [...ci.statuses].map(x => ({ id: x.id ?? null, context: x.context, state: x.state }))
+    .sort((a, b) => (a.context < b.context ? -1 : a.context > b.context ? 1 : a.id - b.id))
+  const requiredContexts = Array.isArray(ci.requiredContexts) ? [...ci.requiredContexts].sort() : null
+  return digest({ pr: ci.pr ?? null, headSha: ci.headSha ?? null, mergeTreeId: ci.mergeTreeId ?? null,
+    requiredContexts, checks, runs, statuses, plan: planEvidence(ci),
+    proofVerifications: proofVerificationsFingerprint(ci) })
+}
+function validPlan(ci) {
+  const p = ci.plan
+  return !!p && typeof p === 'object' && p.schema === 'CI-IMPACT-PLAN-v1' &&
+    p.repository === REPO && p.pr === ci.pr && p.headSha === ci.headSha &&
+    sha(p.baseSha) && sha(p.mergeTreeId) &&
+    (!ci.mergeTreeId || p.mergeTreeId === ci.mergeTreeId) &&
+    !!p.jobs && typeof p.jobs === 'object' && !Array.isArray(p.jobs)
+}
+function proofIdentityComplete(job) {
+  return !!job && Number.isSafeInteger(Number(job.proofRunId)) && Number(job.proofRunId) >= 1 &&
+    Number.isSafeInteger(job.proofAttempt) && job.proofAttempt >= 1 &&
+    job.proofWorkflowId === FOUNDATION_WORKFLOW_ID &&
+    job.proofWorkflowPath === FOUNDATION_WORKFLOW_PATH &&
+    nonempty(job.proofJobName) &&
+    Number.isSafeInteger(job.proofJobId) && job.proofJobId >= 1 &&
+    Number.isSafeInteger(job.proofCheckRunId) && job.proofCheckRunId >= 1 &&
+    typeof job.fingerprint === 'string' && /^[a-f0-9]{64}$/.test(job.fingerprint)
+}
+function proofVerified(ci, context, job) {
+  const v = ci.proofVerifications?.[context]
+  return !!v && v.verified === true && String(v.runId) === String(job.proofRunId) &&
+    v.attempt === job.proofAttempt && v.workflowId === job.proofWorkflowId &&
+    v.workflowPath === job.proofWorkflowPath && v.jobId === job.proofJobId &&
+    v.jobName === job.proofJobName && v.checkRunId === job.proofCheckRunId &&
+    v.status === 'completed' && v.conclusion === 'success'
 }
 export function analysisContext(s) {
   return { head: s.head, base: s.base, evidenceVersion: evidenceVersion(s) }
@@ -273,14 +342,48 @@ export function ciSettled(ci) {
   if (ci.checks.some(x => !Number.isSafeInteger(x.app) || !nonempty(x.name) || !time(x.started)) ||
       ci.runs.some(x => !Number.isSafeInteger(x.workflow) || !Number.isSafeInteger(x.attempt) || !time(x.updated)) ||
       ci.statuses.some(x => !nonempty(x.context) || !time(x.updated))) return false
+  // GAP evidence must be reconstructable for this exact PR/HEAD: live ruleset
+  // required contexts and the trusted planner artifact are mandatory. Missing
+  // or malformed planner/proof evidence fails closed.
+  if (!Number.isSafeInteger(ci.pr) || ci.pr < 1 || !sha(ci.headSha)) return false
+  if (!Array.isArray(ci.requiredContexts) || !ci.requiredContexts.length ||
+      ci.requiredContexts.some(c => !nonempty(c)) ||
+      new Set(ci.requiredContexts).size !== ci.requiredContexts.length) return false
+  if (!validPlan(ci)) return false
+  const duplicateIds = items => {
+    const ids = items.map(x => x.id).filter(Number.isSafeInteger)
+    return new Set(ids).size !== ids.length
+  }
+  if (duplicateIds(ci.checks) || duplicateIds(ci.runs) || duplicateIds(ci.statuses)) return false
   // A newer successful run cannot prove that a separate active run is superseded.
   if ([...ci.checks, ...ci.runs].some(x => x.status !== 'completed')) return false
   const checks = latestBy(ci.checks, x => x.app + ':' + x.name, x => x.started)
   const runs = latestBy(ci.runs, x => x.workflow, x => x.updated)
   const statuses = latestBy(ci.statuses, x => x.context, x => x.updated)
-  return checks.some(x => x.conclusion === 'success') && runs.some(x => x.conclusion === 'success') &&
-    [...checks, ...runs].every(x => x.status === 'completed' && ['success','skipped','neutral'].includes(x.conclusion)) &&
-    statuses.every(x => x.state === 'success')
+  if (!statuses.every(x => x.state === 'success')) return false
+  if (runs.some(x => x.headSha !== ci.headSha)) return false
+  if (!checks.some(x => x.conclusion === 'success') || !runs.some(x => x.conclusion === 'success')) return false
+  // Every live-ruleset required context needs latest check evidence on this
+  // exact head SHA. Success is executed evidence. Skipped/neutral settles
+  // only with a matching planner NOT_APPLICABLE decision or a REUSED proof
+  // whose identity the gate independently re-verified against the Actions
+  // run/job API; any other skipped required check blocks GAP.
+  for (const context of ci.requiredContexts) {
+    const key = CONTEXT_TO_KEY.get(context)
+    if (!key) return false
+    const job = ci.plan.jobs[key]
+    if (!job || job.context !== context) return false
+    const check = checks.find(x => x.name === context)
+    if (!check || check.headSha !== ci.headSha) return false
+    if (check.conclusion === 'success') continue
+    if (check.conclusion === 'skipped' || check.conclusion === 'neutral') {
+      if (job.decision === 'NOT_APPLICABLE') continue
+      if (job.decision === 'REUSED' && proofIdentityComplete(job) && proofVerified(ci, context, job)) continue
+      return false
+    }
+    return false
+  }
+  return true
 }
 export function readSlot(body) {
   if (typeof body !== 'string') throw Error('Missing PR body')
@@ -466,7 +569,40 @@ export function makeRecord(s, input, phase) {
 function gh(args, input) {
   return JSON.parse(execFileSync('gh', args, { encoding: 'utf8', input, maxBuffer: 32 * 1024 * 1024 }))
 }
-export function client(run = gh) {
+function ghBuffer(args) {
+  return execFileSync('gh', args, { maxBuffer: 32 * 1024 * 1024 })
+}
+// Minimal read-only ZIP reader for a single-entry planner artifact download.
+// Supports stored and deflate entries; anything else fails closed (null).
+export function unzipEntryText(buf, entryName) {
+  if (!Buffer.isBuffer(buf) || buf.length < 22) return null
+  let eocd = -1
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 66000); i--)
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break }
+  if (eocd < 0) return null
+  const total = buf.readUInt16LE(eocd + 10), dirOffset = buf.readUInt32LE(eocd + 16)
+  let off = dirOffset
+  for (let n = 0; n < total; n++) {
+    if (off + 46 > buf.length || buf.readUInt32LE(off) !== 0x02014b50) return null
+    const method = buf.readUInt16LE(off + 10)
+    const compSize = buf.readUInt32LE(off + 20), _uncomp = buf.readUInt32LE(off + 24)
+    const nameLen = buf.readUInt16LE(off + 28), extraLen = buf.readUInt16LE(off + 30)
+    const commentLen = buf.readUInt16LE(off + 32), localOff = buf.readUInt32LE(off + 42)
+    const name = buf.toString('utf8', off + 46, off + 46 + nameLen)
+    if (name === entryName || name.endsWith('/' + entryName)) {
+      if (compSize > 1024 * 1024 || localOff + 30 > buf.length ||
+          buf.readUInt32LE(localOff) !== 0x04034b50) return null
+      const dataStart = localOff + 30 + buf.readUInt16LE(localOff + 26) + buf.readUInt16LE(localOff + 28)
+      if (dataStart + compSize > buf.length) return null
+      const data = buf.subarray(dataStart, dataStart + compSize)
+      const out = method === 8 ? inflateRawSync(data) : method === 0 ? Buffer.from(data) : null
+      return out ? out.toString('utf8') : null
+    }
+    off += 46 + nameLen + extraLen + commentLen
+  }
+  return null
+}
+export function client(run = gh, runBuffer = ghBuffer) {
   const api = path => run(['api', path])
   function unique(items, key, label) {
     const keys = items.map(key)
@@ -516,15 +652,101 @@ export function client(run = gh) {
     const prFiles = pages(root + '/pulls/' + pr + '/files?per_page=100')
     const byId = (a,b) => a.id - b.id
     const checks = pages(root + '/commits/' + p.headRefOid + '/check-runs?per_page=100&filter=all', 'check_runs')
-      .map(x => ({id:x.id, app:x.app?.id, name:x.name, status:x.status, conclusion:x.conclusion,
-        started:x.started_at, completed:x.completed_at})).sort(byId)
+      .map(x => ({id:x.id, app:x.app?.id, appSlug:x.app?.slug ?? null, name:x.name, status:x.status, conclusion:x.conclusion,
+        started:x.started_at, completed:x.completed_at, headSha:x.head_sha ?? null,
+        externalId:x.external_id ?? null, checkSuiteId:x.check_suite?.id ?? null,
+        detailsUrl:x.details_url ?? null})).sort(byId)
     const runs = pages(root + '/actions/runs?head_sha=' + p.headRefOid + '&event=pull_request&per_page=100', 'workflow_runs')
-      .map(x => ({id:x.id, workflow:x.workflow_id, attempt:x.run_attempt, status:x.status,
+      .map(x => ({id:x.id, workflow:x.workflow_id, workflowPath:x.path ?? null, workflowName:x.name ?? null,
+        event:x.event ?? null, headSha:x.head_sha ?? null, attempt:x.run_attempt, status:x.status,
         conclusion:x.conclusion, updated:x.updated_at})).sort(byId)
     const statuses = pages(root + '/commits/' + p.headRefOid + '/statuses?per_page=100')
       .map(x => ({id:x.id,context:x.context,state:x.state,updated:x.updated_at})).sort(byId)
     if ([...checks,...runs,...statuses].some(x => !Number.isSafeInteger(x.id))) throw Error('Invalid CI metadata')
-    const ci = { checks, runs, statuses }
+    // Live required contexts from the active branch rulesets (never hardcoded).
+    function fetchRequiredContexts() {
+      try {
+        const contexts = []
+        const sets = api(root + '/rulesets')
+        if (!Array.isArray(sets)) return null
+        for (const set of sets) {
+          if (set.target !== 'branch') continue
+          const detail = api(root + '/rulesets/' + set.id)
+          for (const rule of detail.rules ?? [])
+            if (rule.type === 'required_status_checks')
+              for (const c of rule.parameters?.required_status_checks ?? [])
+                if (nonempty(c.context)) contexts.push(c.context)
+        }
+        return contexts.length ? [...new Set(contexts)] : null
+      } catch { return null }
+    }
+    // Trusted planner artifact for this exact PR (ci-impact-plan-<merge sha>;
+    // the workflow names it by github.sha, i.e. the PR merge-tree commit).
+    function fetchMergeSha() {
+      try {
+        const detail = api(root + '/pulls/' + pr)
+        return sha(detail?.merge_commit_sha) ? detail.merge_commit_sha : null
+      } catch { return null }
+    }
+    function fetchPlan(mergeSha) {
+      if (!mergeSha) return null
+      try {
+        const name = 'ci-impact-plan-' + mergeSha
+        const list = api(root + '/actions/artifacts?name=' + name + '&per_page=100')
+        const artifacts = (Array.isArray(list?.artifacts) ? list.artifacts : [])
+          .filter(a => a.name === name && a.expired !== true && Number.isSafeInteger(a.id))
+          .sort((a, b) => b.id - a.id)
+        if (!artifacts.length) return null
+        const text = unzipEntryText(runBuffer(['api', root + '/actions/artifacts/' + artifacts[0].id + '/zip']), 'ci-impact-plan.json')
+        return text ? JSON.parse(text) : null
+      } catch { return null }
+    }
+    // Independent REUSED re-verification: every plan REUSED entry is checked
+    // against the real Actions run + attempt job list before GAP can settle.
+    function fetchProofVerifications(planDoc) {
+      const out = {}
+      for (const job of Object.values(planDoc?.jobs ?? {})) {
+        if (job?.decision !== 'REUSED' || !nonempty(job.context)) continue
+        const context = job.context
+        try {
+          const runId = Number(job.proofRunId)
+          const run = api(root + '/actions/runs/' + runId)
+          const found = []
+          for (let page = 1; page <= 10; page++) {
+            const batch = api(root + '/actions/runs/' + runId + '/attempts/' + job.proofAttempt +
+              '/jobs?per_page=100&page=' + page)
+            if (!Array.isArray(batch?.jobs)) break
+            found.push(...batch.jobs)
+            if (!Number.isSafeInteger(batch.total_count) || found.length >= batch.total_count) break
+            if (!batch.jobs.length) break
+          }
+          const matches = found.filter(j => j.name === job.proofJobName)
+          const target = matches.length === 1 ? matches[0] : null
+          const checkMatch = target && typeof target.check_run_url === 'string'
+            ? target.check_run_url.match(/\/check-runs\/(\d+)$/) : null
+          const verified = !!target && run?.id === runId &&
+            run.workflow_id === FOUNDATION_WORKFLOW_ID && run.path === FOUNDATION_WORKFLOW_PATH &&
+            run.name === FOUNDATION_WORKFLOW_NAME && run.event === 'pull_request' &&
+            run.run_attempt === job.proofAttempt && run.status === 'completed' &&
+            run.conclusion === 'success' && run.repository?.full_name === REPO &&
+            run.head_sha === planDoc.mergeTreeId &&
+            target.id === job.proofJobId && target.run_id === runId &&
+            target.run_attempt === job.proofAttempt && target.status === 'completed' &&
+            target.conclusion === 'success' && target.head_sha === planDoc.mergeTreeId &&
+            !!checkMatch && Number(checkMatch[1]) === job.proofCheckRunId
+          out[context] = { verified, runId: run?.id ?? null, attempt: run?.run_attempt ?? null,
+            workflowId: run?.workflow_id ?? null, workflowPath: run?.path ?? null,
+            jobId: target?.id ?? null, jobName: target?.name ?? null,
+            checkRunId: checkMatch ? Number(checkMatch[1]) : null,
+            status: target?.status ?? null, conclusion: target?.conclusion ?? null }
+        } catch { out[context] = { verified: false } }
+      }
+      return out
+    }
+    const mergeSha = fetchMergeSha()
+    const planDoc = fetchPlan(mergeSha)
+    const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha, requiredContexts: fetchRequiredContexts(),
+      checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications(planDoc) }
     if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
     return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,
