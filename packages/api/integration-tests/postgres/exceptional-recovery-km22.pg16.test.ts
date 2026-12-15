@@ -232,7 +232,11 @@ async function main() {
       const r3 = await inTx(async (ops, ctx) => ops.personalRequestExceptionalRecovery(token, ctx))
       assert.ok(r3?.id)
       await db.unsafe("update da_person_recovery_request set expires_at = clock_timestamp() - interval '1 minute' where id=$1", [r3!.id])
-      await assert.rejects(inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(token, { request_id: r3!.id }, ctx)))
+      // Expired prove: service terminalizes the row and returns null
+      // (fail-closed denial that COMMITS the expiry — a throw would roll
+      // the expiry back). Assert the null denial + terminal state.
+      const expiredResult = await inTx(async (ops, ctx) => ops.personalProveExceptionalRecovery(token, { request_id: r3!.id }, ctx))
+      assert.equal(expiredResult, null)
       const expiredRow = (await db.unsafe("select state from da_person_recovery_request where id=$1", [r3!.id]))[0]
       assert.equal(expiredRow.state, "expired", "expired prove must terminally expire the row (live slot freed)")
     })
