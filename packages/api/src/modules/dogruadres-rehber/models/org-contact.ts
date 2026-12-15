@@ -23,6 +23,9 @@ export const OrgContact = model
     display_name: model.text(),
     business_email: model.text().nullable(),
     business_phone: model.text().nullable(),
+    // Company-private alias for accountless employees (canonical owner for
+    // the non-linked state; linked employees use Membership.company_alias).
+    company_alias: model.text().nullable(),
     tax_office: model.text().nullable(),
     tax_number: model.text().nullable(),
     notes: model.text().nullable(),
