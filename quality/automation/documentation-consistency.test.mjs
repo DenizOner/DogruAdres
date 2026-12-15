@@ -150,6 +150,35 @@ test('AGENTS relative internal links resolve to existing files', () => {
   }
 })
 
+test('TASK-GAP-AUDIT-v2 is the single current merge report standard', () => {
+  const agents = read('AGENTS.md')
+  assert.ok(!agents.includes('TASK-GAP-AUDIT-v1'), 'AGENTS.md must not instruct v1 GAP reports')
+  assert.ok(agents.split('TASK-GAP-AUDIT-v2').length - 1 >= 2,
+    'AGENTS.md merge gate and PR-GAP-01 must both require v2')
+  for (const rel of operationalDocs().filter(f => f.endsWith('.md'))) {
+    const text = read(rel)
+    assert.ok(!text.includes('TASK-GAP-AUDIT-v1'), rel + ' operative v1 GAP instruction')
+  }
+  assert.ok(read('.agents/skills/task-completion-audit/SKILL.md').includes('TASK-GAP-AUDIT-v2'))
+  assert.ok(read('.agents/skills/independent-pr-review/SKILL.md').includes('TASK-GAP-AUDIT-v2'))
+  // Legacy v1 parsing may remain in the gate for historical feedback only;
+  // the v2 parser is the merge authority (behavior covered in review-gate tests).
+  assert.ok(read('quality/automation/review-gate.mjs').includes('TASK-GAP-AUDIT-v2'))
+})
+
+test('current-only residuals: no dangling escalation ref, retrospective attribution or standing-role wording', () => {
+  const agents = read('AGENTS.md')
+  for (const phrase of ['the historical escalation list below', '#217 retrospective',
+    'historical Redis or root dependency exceptions'])
+    assert.ok(!agents.includes(phrase), phrase)
+  assert.ok(agents.includes('No standing Redis or root dependency exception applies'))
+  for (const rel of operationalDocs().filter(f => f.endsWith('.md'))) {
+    const text = read(rel)
+    assert.ok(!text.includes('Denetçi Subagent'), rel + ' standing-role wording')
+    assert.ok(!text.includes('Test & Verification Subagent'), rel + ' standing-role wording')
+  }
+})
+
 test('active technical evidence and single debt standard preserved; no history archive created', () => {
   assert.equal(existsSync(join(root, 'quality/security/osv-evaluation.md')), true)
   assert.equal(existsSync(join(root, 'docs/engineering/technical-debt-and-risk-management.md')), true)
