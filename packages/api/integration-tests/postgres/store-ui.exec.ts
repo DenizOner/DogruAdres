@@ -10652,6 +10652,8 @@ export default async function({container}:any){
         await signupChrome.click('#organization-draft-refresh')
         await signupChrome.wait("Array.from(document.querySelectorAll('#organization-draft-list p')).some(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'))")
         await signupChrome.eval("(()=>{const row=Array.from(document.querySelectorAll('#organization-draft-list p')).find(p=>p.textContent.includes('B22 Gap01 Reviewer Fixture'));const button=Array.from(row?.querySelectorAll('button')||[]).find(b=>b.textContent==='Taslağı düzenle');if(!button)throw Error('Gap01 draft edit missing');button.click();return true})()")
+        await signupChrome.click('#organization-step-to-document')
+        await signupChrome.click('#organization-step-to-review')
         await signupChrome.click('#organization-application-submit')
         await signupChrome.wait("document.getElementById('organization-draft-status').textContent.includes('Başvuru platform incelemesine başarıyla gönderildi')")
         assert.deepEqual(await q('select status,version from da_organization_application where id=$1',[gap01ApproveId]),
