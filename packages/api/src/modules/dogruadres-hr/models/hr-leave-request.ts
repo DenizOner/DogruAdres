@@ -13,6 +13,7 @@ export const HrLeaveRequest = model
     ends_at: model.dateTime(),
     unit: model.enum(["day", "hour"]).default("day"),
     quantity_minutes: model.number(),
+    minutes_per_day_snapshot: model.number().nullable(),
     reason: model.text().nullable(),
     status: model.enum(["pending", "approved", "rejected", "cancelled"]).default("pending"),
     decided_by_person_id: model.text().nullable(),

@@ -4,6 +4,11 @@ import { Migration20261130000000 } from "../../src/modules/dogruadres-audit-inde
 import { Migration20261203000000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261203000000"
 import { Migration20261203010000 } from "../../src/modules/dogruadres-audit-index/migrations/Migration20261203010000"
 import { Migration20261202000000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261202000000"
+import { Migration20261211100000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261211100000"
+import { Migration20261211120000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261211120000"
+import { Migration20261214120000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261214120000"
+import { Migration20261214130000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261214130000"
+import { Migration20261215140000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261215140000"
 import { Migration20261202010000 } from "../../src/modules/dogruadres-catalog-merge/migrations/Migration20261202010000"
 import { Migration20261203020000 } from "../../src/modules/dogruadres-inventory/migrations/Migration20261203020000"
 import { Migration20261213010000 } from "../../src/modules/dogruadres-inventory/migrations/Migration20261213010000"
@@ -22,6 +27,20 @@ const migrationSql = async (ctor: new (...args: any[]) => any): Promise<string[]
 
 const apply = async (client: QueryClient, ctor: new (...args: any[]) => any) => {
   for (const statement of await migrationSql(ctor)) {
+    await client.unsafe(statement)
+  }
+}
+
+const migrationDownSql = async (ctor: new (...args: any[]) => any): Promise<string[]> => {
+  const statements: string[] = []
+  const migration = new ctor()
+  migration.addSql = (s: string) => statements.push(s)
+  await migration.down()
+  return statements
+}
+
+const applyDown = async (client: QueryClient, ctor: new (...args: any[]) => any) => {
+  for (const statement of await migrationDownSql(ctor)) {
     await client.unsafe(statement)
   }
 }
@@ -64,6 +83,19 @@ async function main() {
       if (!rehberReg[0]?.tbl) {
         await apply(tx, Migration20261202000000)
       }
+      // REH-054/055 (#770): multi-relationship model, merge provenance,
+      // payload-hash + snapshot columns, and the legacy backfill must all
+      // apply on real PG16 (idempotent guard style like the audit ones).
+      const relReg = await tx.unsafe(`SELECT to_regclass('da_org_contact_relationship') AS tbl`)
+      if (!relReg[0]?.tbl) {
+        await apply(tx, Migration20261211100000)
+      }
+      const mergeTableReg = await tx.unsafe(`SELECT to_regclass('da_org_contact_merge') AS tbl`)
+      if (!mergeTableReg[0]?.tbl) {
+        await apply(tx, Migration20261211120000)
+      }
+      await apply(tx, Migration20261214120000)
+      await apply(tx, Migration20261214130000)
 
       const mergeReg = await tx.unsafe(`SELECT to_regclass('da_canonical_product_mapping') AS tbl`)
       if (!mergeReg[0]?.tbl) {
@@ -91,20 +123,20 @@ async function main() {
     await db.begin(async (tx) => {
       await tx.unsafe("SELECT pg_advisory_xact_lock(hashtext($1))", ["prod_pg_test_1"])
       await tx.unsafe(
-        `INSERT INTO da_org_contact (id, organization_id, person_id, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
-         VALUES ('dacnt_pg1', 'daorg_pg1', 'daprs_pg1', 'employee', 'Test 1', 'active', 'daprs_owner', 'daprs_owner')`
+        `INSERT INTO da_org_contact (id, organization_id, person_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
+         VALUES ('dacnt_pg1', 'daorg_pg1', 'daprs_pg1', 'person', 'Test', 'Kisi', false, 'employee', 'Test 1', 'active', 'daprs_owner', 'daprs_owner')`
       )
       // Different organization can link the same person_id independently
       await tx.unsafe(
-        `INSERT INTO da_org_contact (id, organization_id, person_id, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
-         VALUES ('dacnt_pg2', 'daorg_pg2', 'daprs_pg1', 'customer', 'Test 2', 'active', 'daprs_owner2', 'daprs_owner2')`
+        `INSERT INTO da_org_contact (id, organization_id, person_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
+         VALUES ('dacnt_pg2', 'daorg_pg2', 'daprs_pg1', 'person', 'Test', 'Kisi', false, 'customer', 'Test 2', 'active', 'daprs_owner2', 'daprs_owner2')`
       )
       // Same organization cannot link the same person_id twice
       await tx.unsafe("SAVEPOINT sp_dup_contact")
       await assert.rejects(
         tx.unsafe(
-          `INSERT INTO da_org_contact (id, organization_id, person_id, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
-           VALUES ('dacnt_pg3', 'daorg_pg1', 'daprs_pg1', 'customer', 'Dup', 'active', 'daprs_owner', 'daprs_owner')`
+          `INSERT INTO da_org_contact (id, organization_id, person_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
+           VALUES ('dacnt_pg3', 'daorg_pg1', 'daprs_pg1', 'person', 'Test', 'Kisi', false, 'customer', 'Dup', 'active', 'daprs_owner', 'daprs_owner')`
         )
       )
       await tx.unsafe("ROLLBACK TO SAVEPOINT sp_dup_contact")
@@ -168,6 +200,65 @@ async function main() {
         )
       )
       await tx.unsafe("ROLLBACK TO SAVEPOINT sp_bad_action")
+
+      // 5. REH-048 backfill (#770): legacy employee card with departed_at and
+      // business contact channels converts losslessly and idempotently.
+      await tx.unsafe(
+        `INSERT INTO da_org_contact (id, organization_id, person_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, business_email, business_phone, status, departed_at, created_by_person_id, updated_by_person_id)
+         VALUES ('dacnt_bf1', 'daorg_bf', null, 'person', 'Eski', 'Çalışan', false, 'employee', 'Eski Çalışan', 'eski@firma.tr', '+90 555 000 00 00', 'active', '2026-01-15T00:00:00Z', 'daprs_owner', 'daprs_owner')`
+      )
+      await tx.unsafe(
+        `INSERT INTO da_org_contact (id, organization_id, person_id, card_kind, first_name, last_name, needs_reconciliation, contact_type, display_name, status, created_by_person_id, updated_by_person_id)
+         VALUES ('dacnt_bf2', 'daorg_bf', null, 'person', 'Eski', 'Musteri', false, 'customer', 'Eski Müşteri', 'active', 'daprs_owner', 'daprs_owner')`
+      )
+      await apply(tx, Migration20261215140000)
+      const bfRels = await tx.unsafe(`SELECT relationship_type, ends_at IS NOT NULL AS ended FROM da_org_contact_relationship WHERE contact_id = 'dacnt_bf1' AND deleted_at IS NULL`)
+      assert.equal(bfRels.length, 1)
+      assert.equal(bfRels[0].relationship_type, "employee")
+      assert.equal(bfRels[0].ended, true)
+      const bfChans = await tx.unsafe(`SELECT channel_kind, purpose, is_default FROM da_org_contact_channel WHERE contact_id = 'dacnt_bf1' AND deleted_at IS NULL ORDER BY channel_kind`)
+      assert.equal(bfChans.length, 2)
+      assert.ok(bfChans.every((c: any) => c.purpose === "general" && c.is_default === true))
+      const bfCust = await tx.unsafe(`SELECT relationship_type FROM da_org_contact_relationship WHERE contact_id = 'dacnt_bf2' AND deleted_at IS NULL`)
+      assert.equal(bfCust.length, 1)
+      assert.equal(bfCust[0].relationship_type, "customer")
+      // Idempotent re-run: no duplicate rows.
+      await apply(tx, Migration20261215140000)
+      const bfAgain = await tx.unsafe(`SELECT count(*)::int AS n FROM da_org_contact_relationship WHERE contact_id IN ('dacnt_bf1','dacnt_bf2') AND deleted_at IS NULL`)
+      assert.equal(bfAgain[0].n, 2)
+      const bfChansAgain = await tx.unsafe(`SELECT count(*)::int AS n FROM da_org_contact_channel WHERE contact_id = 'dacnt_bf1' AND deleted_at IS NULL`)
+      assert.equal(bfChansAgain[0].n, 2)
+
+      // 6. REH-054 down() fail-closed: relationship/channel, merge
+      // provenance, snapshot and backfill downs refuse while data lives.
+      await tx.unsafe("SAVEPOINT sp_down_bf")
+      await assert.rejects(applyDown(tx, Migration20261215140000))
+      await tx.unsafe("ROLLBACK TO SAVEPOINT sp_down_bf")
+      await tx.unsafe("SAVEPOINT sp_down_rel")
+      await assert.rejects(applyDown(tx, Migration20261211100000))
+      await tx.unsafe("ROLLBACK TO SAVEPOINT sp_down_rel")
+      await tx.unsafe(
+        `INSERT INTO da_org_contact_merge (id, organization_id, canonical_contact_id, source_contact_id, merged_by_person_id, preserved_fields, moved_relationship_ids, moved_channel_ids)
+         VALUES ('dacmrg_bf1', 'daorg_bf', 'dacnt_bf1', 'dacnt_bf2', 'daprs_owner', '{}'::jsonb, '[]'::jsonb, '[]'::jsonb)`
+      )
+      await tx.unsafe("SAVEPOINT sp_down_merge")
+      await assert.rejects(applyDown(tx, Migration20261211120000))
+      await tx.unsafe("ROLLBACK TO SAVEPOINT sp_down_merge")
+      await tx.unsafe("SAVEPOINT sp_down_snap")
+      await assert.rejects(applyDown(tx, Migration20261214130000))
+      await tx.unsafe("ROLLBACK TO SAVEPOINT sp_down_snap")
+
+      // 7. REH-045/047 columns and audit actions exist on real PG16.
+      const hashCol = await tx.unsafe(`SELECT column_name FROM information_schema.columns WHERE table_name = 'da_org_contact' AND column_name = 'client_payload_hash'`)
+      assert.equal(hashCol.length, 1)
+      const snapCol = await tx.unsafe(`SELECT column_name FROM information_schema.columns WHERE table_name = 'da_org_contact_merge' AND column_name = 'canonical_before'`)
+      assert.equal(snapCol.length, 1)
+      const auditDef = await tx.unsafe(
+        `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'da_org_contact_audit_event_action_check'`
+      )
+      assert.ok(auditDef[0].def.includes("contact.person_linked"))
+      assert.ok(auditDef[0].def.includes("contact.person_unlinked"))
+
       throw new Error("ROLLBACK_TEST_TX")
     }).catch((err: any) => {
       if (err?.message !== "ROLLBACK_TEST_TX") throw err

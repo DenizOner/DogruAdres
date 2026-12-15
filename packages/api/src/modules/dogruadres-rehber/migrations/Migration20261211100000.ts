@@ -69,6 +69,16 @@ export class Migration20261211100000 extends Migration {
   }
 
   override async down(): Promise<void> {
+    // REH-054 (#770): fail closed while live relationship/channel rows
+    // exist — cascade-dropping them would silently destroy business history.
+    this.addSql(
+      `do $$ begin
+         if exists (select 1 from "da_org_contact_relationship" where "deleted_at" is null)
+            or exists (select 1 from "da_org_contact_channel" where "deleted_at" is null) then
+           raise exception 'REHBER_DOWN_REFUSED: relationship/channel rows must be retained';
+         end if;
+       end $$;`
+    )
     this.addSql(`alter table "da_org_contact_audit_event" drop constraint if exists "da_org_contact_audit_event_action_check";`)
     this.addSql(
       `alter table "da_org_contact_audit_event" add constraint "da_org_contact_audit_event_action_check" check ("action" in ('contact.created','contact.updated','contact.departed','contact.deleted'));`
