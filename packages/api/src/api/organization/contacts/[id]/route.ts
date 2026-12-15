@@ -5,7 +5,7 @@ import { IdentityAccessDenied } from "../../../../modules/dogruadres-access/sess
 import { DOGRUADRES_REHBER_MODULE } from "../../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../../modules/dogruadres-rehber/service"
 import type { RehberAuthorizationAdapter } from "../../../../modules/dogruadres-rehber/service"
-import { CONTACT_OPERATION_ACTIONS } from "../../../../modules/dogruadres-rehber/service"
+import { CONTACT_OPERATION_ACTIONS, mapRehberUniqueViolation } from "../../../../modules/dogruadres-rehber/service"
 import { RehberInputError } from "../../../../modules/dogruadres-rehber/validation"
 import { mapContactResponse, mapRelationshipResponse, mapChannelResponse } from "../route"
 
@@ -30,6 +30,22 @@ const updateOrDepartSchema = z
     tax_number: z.string().nullable().optional(),
     notes: z.string().nullable().optional(),
     status: z.enum(["active", "archived"]).optional(),
+  })
+  .strict()
+
+const linkPersonBodySchema = z
+  .object({
+    organization_id: orgIdSchema,
+    action: z.literal("link_person"),
+    person_id: z.string().regex(/^daprs_[A-Za-z0-9_-]{1,80}$/),
+    linked_membership_id: z.string().regex(/^daomem_[A-Za-z0-9_-]{1,80}$/).nullable().optional(),
+  })
+  .strict()
+
+const unlinkPersonBodySchema = z
+  .object({
+    organization_id: orgIdSchema,
+    action: z.literal("unlink_person"),
   })
   .strict()
 
@@ -191,6 +207,60 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         return res.status(403).json({ message: "Access denied" })
       }
       throw error
+    }
+  }
+
+  // REH-044 (#770): controlled Person link/unlink for an EXISTING card.
+  // Both actions require the explicit contacts.identity.link grant via
+  // the Policy A adapter; membership re-verification happens at the L
+  // point inside the service transaction.
+  if (subresource === undefined) {
+    const actionPeek = (req.body as any)?.action
+    if (actionPeek === "link_person" || actionPeek === "unlink_person") {
+      const schema = actionPeek === "link_person" ? linkPersonBodySchema : unlinkPersonBodySchema
+      const parsedLink = schema.safeParse(req.body)
+      if (!parsedLink.success) {
+        return res.status(400).json({ message: "Invalid input" })
+      }
+      const linkOrgId = (parsedLink.data as any).organization_id as string
+      try {
+        const contact =
+          actionPeek === "link_person"
+            ? await rehberService.linkPersonToContact(
+                linkOrgId,
+                contactId,
+                {
+                  person_id: (parsedLink.data as any).person_id,
+                  linked_membership_id: (parsedLink.data as any).linked_membership_id ?? null,
+                },
+                buildPolicyAAdapter(svc, token, linkOrgId)
+              )
+            : await rehberService.unlinkPersonFromContact(linkOrgId, contactId, buildPolicyAAdapter(svc, token, linkOrgId))
+        return res.json({ contact: mapContactResponse(contact) })
+      } catch (error: any) {
+        if (error instanceof RehberInputError) {
+          return res.status(400).json({ message: error.message })
+        }
+        if (error?.message === "REHBER_CONTACT_NOT_FOUND") {
+          return res.status(404).json({ message: "Not found" })
+        }
+        if (error?.message === "REHBER_ACCESS_DENIED") {
+          return res.status(403).json({ message: "Access denied" })
+        }
+        if (error?.message === "REHBER_PERSON_NOT_ACTIVE_MEMBER") {
+          return res.status(403).json({ message: "Person bu kuruluşun aktif üyesi değil" })
+        }
+        if (
+          error?.message === "REHBER_PERSON_ALREADY_LINKED" ||
+          error?.message === "REHBER_PERSON_ALREADY_LINKED_CARD"
+        ) {
+          return res.status(409).json({ message: "Bu kişi kuruluş rehberinde zaten bir karta bağlı" })
+        }
+        if (mapRehberUniqueViolation(error)) {
+          return res.status(409).json({ message: "Bu kişi kuruluş rehberinde zaten bir karta bağlı" })
+        }
+        throw error
+      }
     }
   }
 

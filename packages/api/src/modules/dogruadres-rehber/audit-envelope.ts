@@ -33,6 +33,8 @@ const schema = z
       "contact.restored",
       "contact.merged",
       "contact.unmerged",
+      "contact.person_linked",
+      "contact.person_unlinked",
     ]),
     resource: z.literal("org_contact"),
     target_id: reference,

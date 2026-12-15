@@ -114,6 +114,101 @@ describe("/organization/contacts routes", () => {
     expect(res._body.contacts[0].display_name).toBe("Yedek Parça A.Ş.")
   })
 
+  it("REH-042: non-protected-owner contacts.read never receives canonical Person fields", async () => {
+    const personalPersonDisplayFields = jest.fn(async () => [
+      { id: "daprs_emp", display_name: "Gizli İsim", mobile_phone: "+905551234567" },
+    ])
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: jest.fn(async () => ({
+        person_id: "daprs_member",
+        organization_id: "daorg_1",
+        actor_type: "user",
+        actor_id: "usr_member",
+        role: "member",
+        is_protected_owner: false,
+      })),
+      personalPersonDisplayFields,
+    })
+    const listLiveContacts = jest.fn(async () => [
+      {
+        id: "dacnt_linked",
+        organization_id: "daorg_1",
+        person_id: "daprs_emp",
+        linked_membership_id: "daomem_emp",
+        contact_type: "employee",
+        display_name: "Şirket Kart Adı",
+        business_email: null,
+        business_phone: null,
+        tax_office: null,
+        tax_number: null,
+        notes: null,
+        status: "active",
+        departed_at: null,
+        created_at: "2026-12-02T10:00:00Z",
+        updated_at: "2026-12-02T10:00:00Z",
+      },
+    ])
+    const res = makeRes()
+    await GET(
+      {
+        query: { organization_id: "daorg_1" },
+        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listLiveContacts } : null) },
+      } as any,
+      res
+    )
+    expect(res._status).toBe(200)
+    expect(res._body.contacts[0].canonical_display_name).toBeNull()
+    expect(res._body.contacts[0].canonical_mobile_phone).toBeNull()
+    expect(personalPersonDisplayFields).not.toHaveBeenCalled()
+  })
+
+  it("REH-042: protected owner receives canonical Person fields", async () => {
+    const personalPersonDisplayFields = jest.fn(async () => [
+      { id: "daprs_emp", display_name: "Gizli İsim", mobile_phone: "+905551234567" },
+    ])
+    ;(access as jest.Mock).mockReturnValue({
+      personalAuthorizedRehberDecision: jest.fn(async () => ({
+        person_id: "daprs_owner",
+        organization_id: "daorg_1",
+        actor_type: "user",
+        actor_id: "usr_owner",
+        role: "owner",
+        is_protected_owner: true,
+      })),
+      personalPersonDisplayFields,
+    })
+    const listLiveContacts = jest.fn(async () => [
+      {
+        id: "dacnt_linked",
+        organization_id: "daorg_1",
+        person_id: "daprs_emp",
+        linked_membership_id: "daomem_emp",
+        contact_type: "employee",
+        display_name: "Şirket Kart Adı",
+        business_email: null,
+        business_phone: null,
+        tax_office: null,
+        tax_number: null,
+        notes: null,
+        status: "active",
+        departed_at: null,
+        created_at: "2026-12-02T10:00:00Z",
+        updated_at: "2026-12-02T10:00:00Z",
+      },
+    ])
+    const res = makeRes()
+    await GET(
+      {
+        query: { organization_id: "daorg_1" },
+        scope: { resolve: (k: string) => (k === DOGRUADRES_REHBER_MODULE ? { listLiveContacts } : null) },
+      } as any,
+      res
+    )
+    expect(res._status).toBe(200)
+    expect(res._body.contacts[0].canonical_display_name).toBe("Gizli İsim")
+    expect(res._body.contacts[0].canonical_mobile_phone).toBe("+905551234567")
+  })
+
   it("denies linking a person_id who is not an active member of the organization", async () => {
     ;(access as jest.Mock).mockReturnValue({
       personalMemberships: jest.fn(async () => [

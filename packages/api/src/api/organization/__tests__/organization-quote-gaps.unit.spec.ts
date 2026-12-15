@@ -571,7 +571,8 @@ describe("#779 G03/G04 route surfaces", () => {
       scope: {
         resolve: (name: string) => {
           if (name === "dogruadresAccess") return {
-            personalAuthorizedRehberDecision: async () => ({ organization_id: ORG, person_id: "p1" }),
+            // REH-042 (#770): sender names require the protected-Owner flag.
+            personalAuthorizedRehberDecision: async () => ({ organization_id: ORG, person_id: "p1", is_protected_owner: true }),
           }
           if (name === DOGRUADRES_REHBER_MODULE) return {
             getLiveContact: async () => ({ id: "dacnt_01", organization_id: ORG, display_name: "Ahmet", contact_type: "customer", status: "active" }),
@@ -609,6 +610,42 @@ describe("#779 G03/G04 route surfaces", () => {
     expect(okRes.body.quote_history[0].sends[0].recipient_name).toBe("Ahmet")
     expect(okRes.body.quote_history[0].sends[0].sent_by_display_name).toBe("Gönderen Adı")
     expect(JSON.stringify(okRes.body)).not.toContain("p_sender")
+
+    // REH-042: a non-protected-owner contacts.read caller receives only
+    // the generic label; the sender directory is never queried for them.
+    const nonOwnerRes = makeRes()
+    const nonOwnerReq = {
+      params: { id: "dacnt_01" },
+      query: { organization: ORG },
+      headers: { cookie: "da_session=tok_valid" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === "dogruadresAccess") return {
+            personalAuthorizedRehberDecision: async () => ({ organization_id: ORG, person_id: "p2", is_protected_owner: false }),
+          }
+          if (name === DOGRUADRES_REHBER_MODULE) return {
+            getLiveContact: async () => ({ id: "dacnt_01", organization_id: ORG, display_name: "Ahmet", contact_type: "customer", status: "active" }),
+          }
+          if (name === DOGRUADRES_VEHICLE_MODULE) return { listVehicleContactLinks: async () => [] }
+          if (name === DOGRUADRES_QUOTE_MODULE) return {
+            listContactQuoteHistory: async () => ({
+              quotes: [{
+                id: "daqt_both1", quote_number: "TKL-BOTH", title: "İkili", status: "sent", total_kurus: 200, currency: "TRY",
+                target_contact_id: "dacnt_01", target_name: "Ahmet", relation: "both",
+                sends: [{ version_number: 1, recipient_name: "Ahmet", recipient_channel: "manual", sent_at: "2026-12-01T10:00:00Z", sent_by_person_id: "p_sender" }],
+                created_at: "2026-12-01T09:00:00Z", sent_at: "2026-12-01T10:00:00Z",
+              }],
+              next_cursor: null, has_more: false,
+            }),
+          }
+          if (name === "__pg_connection__") return { raw: async () => { throw new Error("must not be queried for non-owner") } }
+          return {}
+        },
+      },
+    }
+    await contactDetailGet(nonOwnerReq as any, nonOwnerRes)
+    expect(nonOwnerRes.statusCode).toBe(200)
+    expect(nonOwnerRes.body.quote_history[0].sends[0].sent_by_display_name).toBe("Yetkili Gönderici")
   })
 
   test("profile route: owner PATCH succeeds, invalid tax rejected before service, access denied maps to 403", async () => {
