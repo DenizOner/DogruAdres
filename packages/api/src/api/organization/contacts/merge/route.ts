@@ -24,10 +24,24 @@ const mergeBodySchema = z
 
 const unmergeBodySchema = z
   .object({
+    // A1 fix: the POST branch dispatches on body.action === "unmerge";
+    // without this literal the strict schema rejected every unmerge (400)
+    // and the branch was unreachable over HTTP.
+    action: z.literal("unmerge"),
     organization_id: orgIdSchema,
     merge_id: z.string().regex(/^dacmrg_[A-Za-z0-9_-]{1,80}$/),
+    // REH-047: explicit conflict resolution only; default fails closed.
+    conflict_resolution: z.enum(["keep_canonical"]).nullable().optional(),
   })
   .strict()
+
+const MERGE_CONFLICT_MESSAGES: Record<string, string> = {
+  REHBER_MERGE_ALREADY_EXISTS: "Bu kart zaten aktif bir birleştirmenin kaynağı",
+  REHBER_MERGE_INVALID_STATE: "Birleştirme yalnızca aktif kartlarla yapılabilir",
+  REHBER_UNMERGE_CONFLICT: "Kanonik kart birleştirme sonrası değişti; çakışma çözümü gerekli",
+  REHBER_UNMERGE_PROVENANCE_MISSING: "Birleştirme köken kaydı eksik; ayırma güvenli biçimde durduruldu",
+  REHBER_UNMERGE_SNAPSHOT_MISSING: "Eski birleştirmede geri alma kaydı yok; açık çözüm gerekli",
+}
 
 function buildPolicyAAdapter(
   accessSvc: ReturnType<typeof access>,
@@ -94,12 +108,14 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   if (action === "unmerge") {
     const parsed = unmergeBodySchema.safeParse(req.body)
     if (!parsed.success) return res.status(400).json({ message: "Invalid input" })
-    const { organization_id: orgId, merge_id } = parsed.data
+    const { organization_id: orgId, merge_id, conflict_resolution } = parsed.data
     try {
       const result = await rehberService.unmergeContacts(
         orgId,
         merge_id,
-        buildPolicyAAdapter(svc, token, orgId)
+        buildPolicyAAdapter(svc, token, orgId),
+        {},
+        { conflict_resolution: conflict_resolution ?? null }
       )
       return res.json({ merge: result.merge })
     } catch (error: any) {
@@ -108,6 +124,9 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         return res.status(404).json({ message: "Not found" })
       }
       if (error?.message === "REHBER_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
+      if (MERGE_CONFLICT_MESSAGES[String(error?.message ?? "")]) {
+        return res.status(409).json({ message: MERGE_CONFLICT_MESSAGES[String(error.message)] })
+      }
       throw error
     }
   }
@@ -132,6 +151,9 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     if (error instanceof RehberInputError) return res.status(400).json({ message: error.message })
     if (error?.message === "REHBER_CONTACT_NOT_FOUND") return res.status(404).json({ message: "Not found" })
     if (error?.message === "REHBER_ACCESS_DENIED") return res.status(403).json({ message: "Access denied" })
+    if (MERGE_CONFLICT_MESSAGES[String(error?.message ?? "")]) {
+      return res.status(409).json({ message: MERGE_CONFLICT_MESSAGES[String(error.message)] })
+    }
     throw error
   }
 }

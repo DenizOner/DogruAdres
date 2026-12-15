@@ -676,6 +676,184 @@ describe("RehberModuleService", () => {
     expect(relationships.filter((r: any) => r.contact_id === canonical.id)).toHaveLength(0)
   })
 
+  it("REH-047: merge snapshots canonical fields and unmerge reverts them exactly; person link never merges", async () => {
+    const { svc, txManager, store, merges } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const canonical = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kanonik", contact_type: "customer", business_email: "kanonik@firma.tr" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const source = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kaynak", contact_type: "customer", person_id: "daprs_src" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const merged = await svc.mergeContacts(
+      "daorg_1",
+      canonical.id,
+      source.id,
+      { reason: "tekrar", preserved_fields: { business_email: "ortak@firma.tr" } },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    expect(store.find((r: any) => r.id === canonical.id).business_email).toBe("ortak@firma.tr")
+    expect(merged.merge.canonical_before.fields.business_email).toBe("kanonik@firma.tr")
+    // Person binding is never merged into the canonical card.
+    expect(store.find((r: any) => r.id === canonical.id).person_id).toBeFalsy()
+
+    await svc.unmergeContacts("daorg_1", merged.merge.id, adapter, { transactionManager: txManager } as any)
+    expect(store.find((r: any) => r.id === canonical.id).business_email).toBe("kanonik@firma.tr")
+    expect(merges).toHaveLength(1)
+  })
+
+  it("REH-047: post-merge canonical edit blocks unmerge (409 conflict) until explicit keep_canonical resolution", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const canonical = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kanonik", contact_type: "customer", business_email: "a@firma.tr" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const source = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kaynak", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const merged = await svc.mergeContacts(
+      "daorg_1",
+      canonical.id,
+      source.id,
+      { preserved_fields: { business_email: "b@firma.tr" } },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    // User edits canonical after merge: silent revert would destroy data.
+    store.find((r: any) => r.id === canonical.id).business_email = "c@firma.tr"
+    await expect(
+      svc.unmergeContacts("daorg_1", merged.merge.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_UNMERGE_CONFLICT")
+    expect(store.find((r: any) => r.id === canonical.id).business_email).toBe("c@firma.tr")
+    expect(store.find((r: any) => r.id === source.id).status).toBe("archived")
+
+    const resolved = await svc.unmergeContacts(
+      "daorg_1",
+      merged.merge.id,
+      adapter,
+      { transactionManager: txManager } as any,
+      { conflict_resolution: "keep_canonical" }
+    )
+    expect(resolved.merge.unmerged_at).toBeTruthy()
+    expect(store.find((r: any) => r.id === canonical.id).business_email).toBe("c@firma.tr")
+    expect(store.find((r: any) => r.id === source.id).status).toBe("active")
+  })
+
+  it("REH-047: missing moved provenance fails closed, double merge is idempotent, archived source merge is controlled", async () => {
+    const { svc, txManager, store, channels, merges, audits } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const canonical = await svc.createContact(
+      "daorg_1",
+      { display_name: "Kanonik", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const source = await svc.createContact(
+      "daorg_1",
+      {
+        display_name: "Kaynak",
+        contact_type: "customer",
+        channels: [{ channel_kind: "phone", purpose: "general", value: "0212 000 00 00", is_default: true }],
+      },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const merged = await svc.mergeContacts(
+      "daorg_1",
+      canonical.id,
+      source.id,
+      { preserved_fields: {} },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    const auditCount = audits.length
+    // Repeat same merge: idempotent, no second merge row or audit.
+    const repeated = await svc.mergeContacts(
+      "daorg_1",
+      canonical.id,
+      source.id,
+      { preserved_fields: {} },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    expect(repeated.merge.id).toBe(merged.merge.id)
+    expect(merges).toHaveLength(1)
+    expect(audits).toHaveLength(auditCount)
+
+    // Denetci B: repeat with DIFFERENT preserved_fields is a 409 conflict,
+    // never a silent replay of the old provenance.
+    await expect(
+      svc.mergeContacts(
+        "daorg_1",
+        canonical.id,
+        source.id,
+        { preserved_fields: { business_email: "farkli@firma.tr" } },
+        adapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("REHBER_MERGE_ALREADY_EXISTS")
+    expect(merges).toHaveLength(1)
+
+    // Simulate lost provenance row on canonical: unmerge must fail, not skip.
+    const movedId = merged.merge.moved_channel_ids[0]
+    const idx = channels.findIndex((c: any) => c.id === movedId)
+    channels.splice(idx, 1)
+    await expect(
+      svc.unmergeContacts("daorg_1", merged.merge.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_UNMERGE_PROVENANCE_MISSING")
+
+    // Archived card cannot be merged as source.
+    const archived = await svc.createContact(
+      "daorg_1",
+      { display_name: "Arşivli Kaynak", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    await svc.archiveContact("daorg_1", archived.id, adapter, { transactionManager: txManager } as any)
+    await expect(
+      svc.mergeContacts(
+        "daorg_1",
+        canonical.id,
+        archived.id,
+        { preserved_fields: {} },
+        adapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("REHBER_MERGE_INVALID_STATE")
+    expect(store.find((r: any) => r.id === archived.id).status).toBe("archived")
+  })
+
   it("lists duplicate candidates within the same organization only", async () => {
     const { svc, txManager } = makeService()
     const adapter = jest.fn(async () => ({
