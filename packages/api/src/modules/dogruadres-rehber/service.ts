@@ -702,9 +702,10 @@ export default class RehberModuleService extends RehberBaseService {
     organizationId: string,
     mergeId: string,
     adapter?: RehberAuthorizationAdapter,
-    @MedusaContext() sharedContext: RehberMutationContext = {}
+    @MedusaContext() sharedContext: RehberMutationContext = {},
+    options?: { conflict_resolution?: string | null }
   ) {
-    return this.mergeContacts_("unmerge", organizationId, "", "", { merge_id: mergeId }, adapter, sharedContext)
+    return this.mergeContacts_("unmerge", organizationId, "", "", { merge_id: mergeId, conflict_resolution: options?.conflict_resolution ?? null }, adapter, sharedContext)
   }
 
   private async mergeContacts_(
@@ -712,7 +713,7 @@ export default class RehberModuleService extends RehberBaseService {
     organizationId: string,
     canonicalContactId: string,
     sourceContactId: string,
-    input: { reason?: string | null; preserved_fields?: Record<string, unknown>; merge_id?: string },
+    input: { reason?: string | null; preserved_fields?: Record<string, unknown>; merge_id?: string; conflict_resolution?: string | null },
     adapter?: RehberAuthorizationAdapter,
     sharedContext: RehberMutationContext = {}
   ) {
@@ -757,6 +758,28 @@ export default class RehberModuleService extends RehberBaseService {
         !["owner", "admin", "member"].includes(actor.role)
       ) throw new Error("REHBER_ACCESS_DENIED")
 
+      // REH-047 (#770): idempotent repeat of the same merge returns the
+      // existing provenance without a second merge/audit. A source already
+      // consumed by a different active merge, or a non-active card, is a
+      // controlled 409 — never a silent second merge.
+      const activePair = await this.listOrgContactMerges(
+        { organization_id: organizationId, canonical_contact_id: canonicalContactId, source_contact_id: sourceContactId, unmerged_at: null },
+        { take: 1 },
+        sharedContext
+      )
+      if (activePair.length === 1) {
+        return { canonical, source, merge: activePair[0] }
+      }
+      const activeSourceMerge = await this.listOrgContactMerges(
+        { organization_id: organizationId, source_contact_id: sourceContactId, unmerged_at: null },
+        { take: 1 },
+        sharedContext
+      )
+      if (activeSourceMerge.length > 0) throw new Error("REHBER_MERGE_ALREADY_EXISTS")
+      if (canonical.status !== "active" || source.status !== "active") {
+        throw new Error("REHBER_MERGE_INVALID_STATE")
+      }
+
       const sourceRels = await this.listOrgContactRelationships(
         { organization_id: organizationId, contact_id: sourceContactId, deleted_at: null },
         { take: 100 },
@@ -769,6 +792,7 @@ export default class RehberModuleService extends RehberBaseService {
       )
       const movedRelIds: string[] = []
       const movedChannelIds: string[] = []
+      const channelDefaults: Record<string, boolean> = {}
       for (const rel of sourceRels) {
         const created = await this.createOrgContactRelationships(
           {
@@ -803,6 +827,7 @@ export default class RehberModuleService extends RehberBaseService {
           sharedContext
         )
         movedChannelIds.push(String(created.id))
+        channelDefaults[String(created.id)] = Boolean((ch as any).is_default)
       }
       await this.deleteOrgContactRelationships(
         { organization_id: organizationId, contact_id: sourceContactId },
@@ -815,6 +840,13 @@ export default class RehberModuleService extends RehberBaseService {
         sharedContext
       )
       const preserved = input.preserved_fields ?? {}
+      // REH-047 snapshot: canonical patchable-field values BEFORE the merge
+      // patch below, so unmerge can reverse exactly. Person/Membership
+      // bindings are never part of the snapshot or the merge.
+      const canonicalBeforeFields: Record<string, unknown> = {}
+      for (const key of ["business_email", "business_phone", "tax_office", "tax_number", "notes"]) {
+        canonicalBeforeFields[key] = (canonical as any)[key] ?? null
+      }
       const merge = await this.createOrgContactMerges(
         {
           organization_id: organizationId,
@@ -825,6 +857,7 @@ export default class RehberModuleService extends RehberBaseService {
           preserved_fields: preserved,
           moved_relationship_ids: movedRelIds,
           moved_channel_ids: movedChannelIds,
+          canonical_before: { fields: canonicalBeforeFields, channel_defaults: channelDefaults },
         },
         sharedContext
       )
@@ -899,6 +932,51 @@ export default class RehberModuleService extends RehberBaseService {
       !["owner", "admin", "member"].includes(actor.role)
     ) throw new Error("REHBER_ACCESS_DENIED")
 
+    // REH-047 (#770): lock canonical + source cards (deterministic order)
+    // so concurrent edits/merges cannot race the reversal, then decide the
+    // canonical-field conflict BEFORE any write.
+    const lockIds = [String(merge.canonical_contact_id), String(merge.source_contact_id)].sort()
+    await manager.execute(
+      "SELECT id FROM da_org_contact WHERE id IN (?, ?) AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+      [lockIds[0], lockIds[1], organizationId]
+    )
+    const canonicalNowRows = await this.listOrgContacts(
+      { id: merge.canonical_contact_id, organization_id: organizationId },
+      { take: 1 },
+      sharedContext
+    )
+    const canonicalNow = canonicalNowRows[0]
+    if (!canonicalNow || canonicalNow.deleted_at) throw new Error("REHBER_CONTACT_NOT_FOUND")
+
+    const keepCanonical = input.conflict_resolution === "keep_canonical"
+    const preservedFields = (merge.preserved_fields ?? {}) as Record<string, unknown>
+    const patchKeys = ["business_email", "business_phone", "tax_office", "tax_number", "notes"].filter(
+      (k) => k in preservedFields && preservedFields[k] !== undefined
+    )
+    const snapshotFields = ((merge as any).canonical_before?.fields ?? null) as Record<string, unknown> | null
+    const channelDefaults = (((merge as any).canonical_before?.channel_defaults ?? {}) as Record<string, boolean>)
+    const revertPatch: Record<string, unknown> = {}
+    if (patchKeys.length > 0) {
+      if (!snapshotFields) {
+        // Legacy merge without snapshot: never guess prior values.
+        if (!keepCanonical) throw new Error("REHBER_UNMERGE_SNAPSHOT_MISSING")
+      } else {
+        for (const key of patchKeys) {
+          const current = (canonicalNow as any)[key] ?? null
+          const mergedValue = preservedFields[key] ?? null
+          const snapshotValue = snapshotFields[key] ?? null
+          if (current === mergedValue) {
+            revertPatch[key] = snapshotValue
+          } else if (current === snapshotValue) {
+            // Already at snapshot value; nothing to revert for this key.
+          } else if (!keepCanonical) {
+            // Post-merge user edit: never silently overwrite.
+            throw new Error("REHBER_UNMERGE_CONFLICT")
+          }
+        }
+      }
+    }
+
     const movedRelIds = (Array.isArray(merge.moved_relationship_ids) ? merge.moved_relationship_ids : []) as string[]
     const movedChannelIds = (Array.isArray(merge.moved_channel_ids) ? merge.moved_channel_ids : []) as string[]
     for (const relId of movedRelIds) {
@@ -908,7 +986,11 @@ export default class RehberModuleService extends RehberBaseService {
         sharedContext
       )
       const rel = rows[0]
-      if (!rel) continue
+      // REH-047: missing/misplaced provenance fails closed (whole tx rolls
+      // back) — never silently skip a moved row.
+      if (!rel || rel.contact_id !== merge.canonical_contact_id) {
+        throw new Error("REHBER_UNMERGE_PROVENANCE_MISSING")
+      }
       await this.createOrgContactRelationships(
         {
           organization_id: organizationId,
@@ -933,7 +1015,9 @@ export default class RehberModuleService extends RehberBaseService {
         sharedContext
       )
       const ch = rows[0]
-      if (!ch) continue
+      if (!ch || ch.contact_id !== merge.canonical_contact_id) {
+        throw new Error("REHBER_UNMERGE_PROVENANCE_MISSING")
+      }
       await this.createOrgContactChannels(
         {
           organization_id: organizationId,
@@ -942,13 +1026,19 @@ export default class RehberModuleService extends RehberBaseService {
           label: ch.label ?? null,
           purpose: ch.purpose,
           value: ch.value,
-          is_default: ch.is_default ?? false,
+          is_default: typeof channelDefaults[chId] === "boolean" ? channelDefaults[chId] : (ch.is_default ?? false),
           created_by_person_id: actor.personId,
           updated_by_person_id: actor.personId,
         },
         sharedContext
       )
       await this.deleteOrgContactChannels({ id: chId }, {}, sharedContext)
+    }
+    if (Object.keys(revertPatch).length > 0) {
+      await this.updateOrgContacts(
+        { id: merge.canonical_contact_id, ...revertPatch, updated_by_person_id: actor.personId },
+        sharedContext
+      )
     }
     await this.updateOrgContacts(
       { id: merge.source_contact_id, status: "active", updated_by_person_id: actor.personId },
