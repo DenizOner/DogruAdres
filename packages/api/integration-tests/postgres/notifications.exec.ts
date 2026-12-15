@@ -184,9 +184,12 @@ export default async function({container}:any) {
     assert.equal((await call('/personal/session?action=lock&all=true','DELETE',old.cookie,old.csrf)).status,400)
     passed('negative-boundaries',{cross:cross.status,foreignGet:foreignGet.status,foreignPost:foreignPost.status,badCsrf:badCsrf.status,badOrigin:badOrigin.status,badLock:badLock.status,noReceiptWrites:true})
     // Genuine B18 UI lock creates the second distinct durable event.
+    // DA-FOUNDATION-COMPLETE-02 §2.2: a confirmed manual lock now
+    // navigates to the single canonical lock screen instead of staying
+    // on the in-page login form; the status line is set before redirect.
     await a.click('#session-lock')
-    await a.wait("document.getElementById('status').textContent.startsWith('Oturum kilitlendi.')")
-    assert.equal(await a.eval("document.getElementById('notification-panel').hidden && document.getElementById('notification-list').children.length===0 && document.getElementById('notification-bell').hidden"),true)
+    await a.wait("location.pathname.endsWith('/lock-screen') || document.getElementById('status').textContent.startsWith('Oturum kilitlendi.')")
+    assert.equal(await a.eval("document.getElementById('notification-panel') ? document.getElementById('notification-panel').hidden : true"),true)
     const locks=await q("select a.id,a.action,n.id as notification_id,n.read_at,o.id as outbox_id from da_audit_event a join da_notification_receipt n on n.audit_event_id=a.id join da_security_outbox o on o.audit_event_id=a.id where n.person_id=$1 order by n.created_at",[fixtures.a.person]);assert.equal(locks.length,before.data.notifications.length+1)
     const revokedGet=await call('/organization/notifications','GET',old.cookie);assert.ok([401,403].includes(revokedGet.status))
     const revokedPost=await call('/organization/notifications','POST',old.cookie,old.csrf,{id:initialId});assert.ok([401,403].includes(revokedPost.status))
@@ -194,6 +197,13 @@ export default async function({container}:any) {
     await a.screenshot(join(dir,'02-locked.png'))
     const lastCounter=Math.floor(Date.now()/30000)
     await until(async()=>Math.floor(Date.now()/30000)>lastCounter,35000,'fresh reauthentication counter')
+    // DA-FOUNDATION-COMPLETE-02 §2.2: the browser is now on the canonical
+    // lock screen (storefront). Manual lock cleared the da_session cookie,
+    // so the canonical screen mounts unlocked/absent-session and routes
+    // to /login, then back into the workspace login via browserLogin's
+    // in-page form. Navigate there explicitly before re-login.
+    await a.send('Page.navigate',{url:origin+'/personal'})
+    await a.wait("!document.getElementById('login').hidden",15000)
     await browserLogin(a,fixtures.a);const current=await credentials(a)
     assert.notEqual(current.cookie,old.cookie)
     // Keyboard bell and Escape; no menu trap, normal buttons and visible focus.

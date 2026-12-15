@@ -9,7 +9,6 @@ import { Button } from "@/components/atoms"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { LabeledInput } from "@/components/cells"
 import { registerFormSchema, RegisterFormData } from "./schema"
-import { signup } from "@/lib/data/customer"
 import { useState } from "react"
 import { Container } from "@medusajs/ui"
 import Link from "next/link"
@@ -55,21 +54,36 @@ const Form = () => {
     if (!passwordError.isValid) {
       return
     }
-
-    const formData = new FormData()
-    formData.append("email", data.email)
-    formData.append("password", data.password)
-    formData.append("first_name", data.firstName)
-    formData.append("last_name", data.lastName)
-    formData.append("phone", data.phone)
-
-    const res = await signup(formData)
-
-    if (typeof res === 'string' && res) {
-
-      // Temporary solution. Check also for status code when it's fixed by backend
-      const errorMessage = res.toLowerCase().includes('error: identity with email already exists') ? 'It seems the email you entered is already associated with another account. Please log in instead.' : res
-      toast.error({ title: errorMessage})
+    // Canonical registration goes through the server-side
+    // POST /personal/register (backend password-policy enforced there);
+    // the legacy native signup action targets an ingress-blocked route
+    // and is no longer used by this screen.
+    try {
+      const res = await fetch("/personal/register", {
+        method: "POST",
+        credentials: "omit",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          first_name: data.firstName.trim(),
+          last_name: data.lastName.trim(),
+          email: data.email.trim(),
+          mobile_phone: data.phone.trim().replace(/\s+/g, ""),
+          password: data.password,
+        }),
+      })
+      if (res.ok) {
+        toast.success({ title: "Account created. You can now log in." })
+        return
+      }
+      const message =
+        res.status === 429
+          ? "Too many attempts. Please try again later."
+          : res.status === 409
+            ? "This email may already be registered. Please log in instead."
+            : "Registration could not be completed. Please check your details and try again."
+      toast.error({ title: message })
+    } catch {
+      toast.error({ title: "Registration could not be completed. Please check your connection and try again." })
     }
   }
 
