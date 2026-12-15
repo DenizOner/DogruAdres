@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useEffect, useMemo, useState } from "react"
+import React, { useCallback, useEffect, useMemo, useState } from "react"
 import Link from "next/link"
 import { useParams } from "next/navigation"
 import LocalizedClientLink from "@/components/molecules/LocalizedLink/LocalizedLink"
@@ -45,7 +45,7 @@ export function LockScreenClient() {
 
   // Revalidate at the single navigation boundary. The query parameter may
   // select a workspace document, never the destination origin or URL scheme.
-  function returnToWorkspace() {
+  const returnToWorkspace = useCallback(() => {
     const target = new URL(returnTo, window.location.origin)
     if (target.origin === window.location.origin &&
         (target.protocol === "https:" || target.protocol === "http:")) {
@@ -53,7 +53,7 @@ export function LockScreenClient() {
     } else {
       window.location.replace("/personal")
     }
-  }
+  }, [returnTo])
 
   useEffect(() => {
     let active = true
@@ -81,7 +81,7 @@ export function LockScreenClient() {
     return () => {
       active = false
     }
-  }, [])
+  }, [returnToWorkspace])
 
   const handleUnlockSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
