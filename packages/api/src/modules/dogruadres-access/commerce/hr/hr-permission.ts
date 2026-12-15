@@ -101,6 +101,42 @@ export async function verifiedActiveHrMembership(
   }
 }
 
+export type ResolvedHrTargetMembership = {
+  membership_id: string; person_id: string; organization_id: string;
+  status: string; role: string; protected_owner: boolean
+}
+
+/** Offboarding resolution (DR-11, Discussion #563): an actor freshly
+ * authorized for hr.periods.manage in this Organization may resolve the
+ * target employee's canonical membership row (exact person + organization).
+ * Read-only and fail-closed on any ambiguity; the revocation itself always
+ * goes through changeMembership with its own authorization and audit. */
+export async function resolveHrTargetMembership(
+  db: SecuritySql,
+  token: string,
+  organizationId: string,
+  targetPersonId: string,
+): Promise<ResolvedHrTargetMembership | null> {
+  const decision = await authorizedHrOrganizationDecision(db, token, organizationId, "hr.periods.manage")
+  if (!decision) return null
+  if (!/^daprs_[A-Za-z0-9_-]{1,80}$/.test(targetPersonId)) return null
+  const rows = (await db.execute(
+    `select id, role, protected_owner, status from da_organization_membership
+      where person_id = ? and organization_id = ? and deleted_at is null limit 2`,
+    [targetPersonId, organizationId],
+  )) as MembershipRow[]
+  if (rows.length !== 1) return null
+  const m = rows[0]
+  return {
+    membership_id: m.id,
+    person_id: targetPersonId,
+    organization_id: organizationId,
+    status: m.status,
+    role: m.role,
+    protected_owner: m.protected_owner === true,
+  }
+}
+
 /** Single fresh decision for an HR route action. Returns the verified actor
  * context or null (fail closed); identity problems throw IdentityAccessDenied. */
 export async function authorizedHrOrganizationDecision(

@@ -292,6 +292,96 @@ describe("HR service (doubled CRUD seam)", () => {
     expect(cols.audits.rows.filter((a: any) => a.action === "document.restored").length).toBe(1)
   })
 
+  it("DR-11: closing the last open period terminates the linked membership via the port exactly once", async () => {
+    const { svc, cols, ctx, ownerAdapter, auditCalls } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    const linked: any = await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx, "daomem_t1")
+    expect(linked.linked_membership_id).toBe("daomem_t1")
+    const p1: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
+    const calls: any[] = []
+    const port = async (input: any) => { calls.push(input); return { membershipId: input.membershipId, alreadyRevoked: false } }
+    await svc.closePeriod(ORG, p1.id, { end_date: "2026-12-31" }, ownerAdapter, ctx, port as any)
+    expect(calls.length).toBe(1)
+    expect(calls[0].personId).toBe("daprs_owner")
+    expect(calls[0].membershipId).toBe("daomem_t1")
+    expect(calls[0].organizationId).toBe(ORG)
+    expect(cols.employees.rows[0].status).toBe("left")
+    const closeAudit = auditCalls.find(a => a.action === "employment_period.closed")
+    expect((closeAudit.changed_fields as any).membership_termination).toBe("completed")
+  })
+
+  it("DR-11: accountless close never calls the offboarding port", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    const p1: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
+    let called = false
+    const port = async () => { called = true; throw new Error("must not be called for accountless employees") }
+    await svc.closePeriod(ORG, p1.id, { end_date: "2026-12-31" }, ownerAdapter, ctx, port as any)
+    expect(called).toBe(false)
+    expect(cols.employees.rows[0].status).toBe("left")
+  })
+
+  it("DR-11: linked close without port fails closed and keeps the period open", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx, "daomem_t1")
+    const p1: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
+    await expect(svc.closePeriod(ORG, p1.id, { end_date: "2026-12-31" }, ownerAdapter, ctx))
+      .rejects.toThrow(/HR_OFFBOARDING_PORT_REQUIRED/)
+    expect(cols.periods.rows[0].end_date ?? null).toBeNull()
+    expect(cols.employees.rows[0].status).toBe("active")
+  })
+
+  it("DR-11: port failure aborts the close (no false offboarding success)", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx, "daomem_t1")
+    const p1: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
+    const failingPort = async () => { throw new Error("protected owner safety workflow required") }
+    await expect(svc.closePeriod(ORG, p1.id, { end_date: "2026-12-31" }, ownerAdapter, ctx, failingPort as any))
+      .rejects.toThrow(/HR_OFFBOARDING_FAILED/)
+    expect(cols.periods.rows[0].end_date ?? null).toBeNull()
+    expect(cols.employees.rows[0].status).toBe("active")
+  })
+
+  it("DR-11: resolved membership mismatch with the stored link aborts the close", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx, "daomem_t1")
+    const p1: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
+    const wrongPort = async () => ({ membershipId: "daomem_other", alreadyRevoked: false })
+    await expect(svc.closePeriod(ORG, p1.id, { end_date: "2026-12-31" }, ownerAdapter, ctx, wrongPort as any))
+      .rejects.toThrow(/HR_OFFBOARDING_MEMBERSHIP_MISMATCH/)
+    expect(cols.periods.rows[0].end_date ?? null).toBeNull()
+  })
+
+  it("DR-11: rehire close with already-revoked membership completes idempotently; self-service denied after exit", async () => {
+    const { svc, cols, ctx, ownerAdapter, auditCalls } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx, "daomem_t1")
+    const selfActor = { organizationId: ORG, personId: "daprs_owner", actorType: "user" as const, actorId: "user_owner", role: "owner" as const }
+    const p1: any = await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
+    const selfWhileActive: any = await svc.getSelfService(ORG, selfActor, ctx)
+    expect(selfWhileActive.employee.employee_number).toBe("E-1")
+    let revoked = false
+    const port = async (input: any) => {
+      const already = revoked
+      revoked = true
+      return { membershipId: input.membershipId, alreadyRevoked: already }
+    }
+    await svc.closePeriod(ORG, p1.id, { end_date: "2026-06-30" }, ownerAdapter, ctx, port as any)
+    await expect(svc.getSelfService(ORG, selfActor, ctx)).rejects.toThrow(/HR_ACCESS_DENIED/)
+    // Rehire: new period; membership stays revoked at UM layer, so the next
+    // last-close resolves alreadyRevoked and still completes the HR close.
+    const p2: any = await svc.openPeriod(ORG, emp.id, { start_date: "2027-02-01" }, ownerAdapter, ctx)
+    await svc.closePeriod(ORG, p2.id, { end_date: "2027-12-31" }, ownerAdapter, ctx, port as any)
+    expect(cols.employees.rows[0].status).toBe("left")
+    expect(cols.periods.rows.length).toBe(2)
+    const terminations = auditCalls.filter(a => a.action === "employment_period.closed")
+      .map(a => (a.changed_fields as any).membership_termination)
+    expect(terminations).toEqual(["completed", "already-revoked"])
+  })
+
   it("versions documents append-only", async () => {
     const { svc, cols, ctx, ownerAdapter } = makeService()
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)

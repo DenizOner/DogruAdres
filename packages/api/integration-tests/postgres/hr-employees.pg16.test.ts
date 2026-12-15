@@ -24,7 +24,11 @@
  * - revoked memberships excluded by default, included on opt-in;
  * - ordinary member and foreign-Organization owner tokens are denied;
  * - member exit (revoke) retires KM group/personal rows with audit+receipt,
- *   while a member->admin promotion leaves group rows live.
+ *   while a member->admin promotion leaves group rows live;
+ * - DR-11 offboarding: HR last-period close terminates only the linked
+ *   membership in the same transaction (real changeMembership), other-org
+ *   membership untouched, double close rejected, downstream failure rolls
+ *   the whole close back, self-service denied after exit.
  */
 import assert from "node:assert/strict"
 import { randomUUID, createHash, randomBytes } from "node:crypto"
@@ -41,6 +45,13 @@ import { Migration20261028150000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
 import { Migration20261211130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261211130000"
 import { Migration20261212000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212000000"
+import HrModuleService from "../../src/modules/dogruadres-hr/service"
+import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213120000"
+import { Migration20261213130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213130000"
+import { Migration20261213140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213140000"
+import { Migration20261214120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261214120000"
+import { resolveHrTargetMembership } from "../../src/modules/dogruadres-access/commerce/hr/hr-permission"
+import { securitySql } from "../../src/modules/dogruadres-access/sessions/identity-session"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
 if (
@@ -178,6 +189,64 @@ function makeCtx(tx: Query) {
   return { service, core, membershipOps, context }
 }
 
+const HR_TABLES: Record<string, string> = {
+  HrEmployees: "da_hr_employee", HrEmploymentPeriods: "da_hr_employment_period",
+  HrDepartments: "da_hr_department", HrTitles: "da_hr_title",
+  HrCompensations: "da_hr_compensation", HrLeaveTypes: "da_hr_leave_type",
+  HrLeaveRequests: "da_hr_leave_request", HrLeaveBalanceEntries: "da_hr_leave_balance_entry",
+  HrDocuments: "da_hr_document", HrDocumentVersions: "da_hr_document_version",
+  HrAuditEvents: "da_hr_audit_event", HrAuditOutboxes: "da_hr_audit_outbox",
+}
+const HR_PREFIXES: Record<string, string> = {
+  HrEmployees: "dahem", HrEmploymentPeriods: "dahep", HrDepartments: "dahed",
+  HrTitles: "dahet", HrCompensations: "dahcp", HrLeaveTypes: "dahlt",
+  HrLeaveRequests: "dahlr", HrLeaveBalanceEntries: "dahlb", HrDocuments: "dahdc",
+  HrDocumentVersions: "dahdv", HrAuditEvents: "dahae", HrAuditOutboxes: "dahao",
+}
+const hrVal = (v: unknown) =>
+  v instanceof Date ? v.toISOString() : v && typeof v === "object" ? JSON.stringify(v) : v
+
+/** HR CRUD seam double on the same real-SQL transaction (hr-module precedent). */
+function makeHrCtx(tx: Query) {
+  const manager = {
+    execute: (query: string, params: unknown[] = []) => sql(tx, query, params),
+    flush: async () => undefined,
+  }
+  const context: any = { transactionManager: manager }
+  const service: any = Object.create(HrModuleService.prototype)
+  for (const [model, table] of Object.entries(HR_TABLES)) {
+    service[`list${model}`] = async (filter: any = {}, opts: any = {}) => {
+      const entries = Object.entries(filter).filter(([, v]) => v !== undefined)
+      const where = entries.length ? " where " + entries.map(([k], i) => `"${k}"=$${i + 1}`).join(" and ") : ""
+      const limit = Number.isInteger(opts.take) ? ` limit ${Number(opts.take)}` : ""
+      const offset = Number.isInteger(opts.skip) && opts.skip > 0 ? ` offset ${Number(opts.skip)}` : ""
+      return tx.unsafe(
+        `select * from ${table}${where} order by "created_at" asc, "id" asc${limit}${offset}`,
+        entries.map(([, v]) => hrVal(v)),
+      )
+    }
+    service[`create${model}`] = async (data: any) => {
+      const row = { id: `${HR_PREFIXES[model]}_${randomUUID().replace(/-/g, "").slice(0, 20)}`, ...data }
+      const cols = Object.keys(row)
+      const rows = await tx.unsafe(
+        `insert into ${table} (${cols.map(c => `"${c}"`).join(",")}) values (${cols.map((_, i) => "$" + (i + 1)).join(",")}) returning *`,
+        cols.map(c => hrVal(row[c])),
+      )
+      return rows[0]
+    }
+    service[`update${model}`] = async (data: any) => {
+      const { id, ...rest } = data
+      const cols = Object.keys(rest)
+      const rows = await tx.unsafe(
+        `update ${table} set ${cols.map((c, i) => `"${c}"=$${i + 2}`).join(",")} where id=$1 returning *`,
+        [id, ...cols.map(c => hrVal(rest[c]))],
+      )
+      return rows[0]
+    }
+  }
+  return { service, context }
+}
+
 async function main() {
   let count = 0
   const check = async (name: string, fn: () => Promise<void>) => {
@@ -239,6 +308,13 @@ async function main() {
       await seedSession(tx, memberPerson(0), memberToken)
       await seedSession(tx, FOREIGN_OWNER, foreignToken)
       await migrate(tx, Migration20261212000000)
+    })
+
+    await db.begin(async (tx: Query) => {
+      await migrate(tx, Migration20261213120000)
+      await migrate(tx, Migration20261213130000)
+      await migrate(tx, Migration20261213140000)
+      await migrate(tx, Migration20261214120000)
     })
 
     const inTx = async <T,>(fn: (ctx: ReturnType<typeof makeCtx>) => Promise<T>): Promise<T> =>
@@ -328,6 +404,114 @@ async function main() {
         membershipOps.changeMembership({ ...actor, organization_id: ORG, membership_id: promoted, role: "admin" }, context))
       const stillLive = (await db.unsafe("select deleted_at from da_organization_permission_group_member where id='dapgrm_hr_12'"))[0]
       assert.equal(stillLive.deleted_at, null, "promotion must not retire group rows")
+    })
+
+    await check("DR-11 offboarding: last-period close revokes only the linked membership atomically; failure rolls back; self-service denied after exit", async () => {
+      const ownerAdapter = async (_op: string, organizationId: string) => ({
+        organizationId, personId: OWNER, actorType: "user" as const, actorId: "user_" + OWNER, role: "owner" as const,
+      })
+      const targetAdapter = (person: string) => async (_op: string, organizationId: string) => ({
+        organizationId, personId: person, actorType: "user" as const, actorId: "user_" + person, role: "member" as const,
+      })
+      // Person 21 also holds an active membership in the foreign organization:
+      // DR-11 termination must leave it untouched.
+      await db.unsafe(
+        "insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner) values ($1,$2,$3,'member','active',false)",
+        ["daomem_hr_21f", FOREIGN_ORG, memberPerson(21)],
+      )
+      const makePort = (acc: ReturnType<typeof makeCtx>) => async ({ organizationId, personId, membershipId, actor, context }: any) => {
+        const target = await resolveHrTargetMembership(securitySql(context.transactionManager), ownerToken, organizationId, personId)
+        assert.ok(target, "server-side membership resolution must succeed for the owner actor")
+        assert.equal(target.person_id, personId)
+        assert.equal(target.organization_id, organizationId)
+        if (membershipId) assert.equal(target.membership_id, membershipId)
+        if (target.status === "revoked") return { membershipId: target.membership_id, alreadyRevoked: true }
+        assert.equal(target.status, "active")
+        await acc.membershipOps.changeMembership({
+          organization_id: organizationId, membership_id: target.membership_id,
+          actor_person_id: actor.personId, actor_type: actor.actorType, actor_id: actor.actorId, status: "revoked",
+        }, context)
+        return { membershipId: target.membership_id, alreadyRevoked: false }
+      }
+      let employee21 = "", period21 = ""
+      await db.begin(async (tx: Query) => {
+        const hr = makeHrCtx(tx)
+        const acc = makeCtx(tx)
+        const emp: any = await hr.service.createEmployee(ORG,
+          { org_contact_id: "dacnt_hr_rem01_21", employee_number: "REM01-21" }, ownerAdapter, hr.context, async () => true)
+        employee21 = emp.id
+        const linked: any = await hr.service.linkEmployeePerson(ORG, emp.id, memberPerson(21), targetAdapter(memberPerson(21)), hr.context, memberMembership(21))
+        assert.equal(linked.linked_membership_id, memberMembership(21))
+        const p: any = await hr.service.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, hr.context)
+        period21 = p.id
+        await hr.service.closePeriod(ORG, p.id, { end_date: "2026-12-31", end_reason: "left" }, ownerAdapter, hr.context, makePort(acc))
+      })
+      const m21 = (await db.unsafe("select status,revoked_at from da_organization_membership where id=$1", [memberMembership(21)]))[0]
+      assert.equal(m21.status, "revoked")
+      assert.ok(m21.revoked_at)
+      const m21f = (await db.unsafe("select status from da_organization_membership where id='daomem_hr_21f'"))[0]
+      assert.equal(m21f.status, "active", "other-organization membership must be untouched")
+      const emp21 = (await db.unsafe("select status from da_hr_employee where id=$1", [employee21]))[0]
+      assert.equal(emp21.status, "left")
+      const hrAudit = await db.unsafe(
+        "select changed_fields::text as f from da_hr_audit_event where organization_id=$1 and action='employment_period.closed' and target_id=$2",
+        [ORG, period21])
+      assert.equal(hrAudit.length, 1)
+      assert.ok(String(hrAudit[0].f).includes("completed"), "HR audit records completed termination")
+      const hrOutbox = await db.unsafe(
+        "select count(*)::int as n from da_hr_audit_event e join da_hr_audit_outbox x on x.source_audit_event_id=e.id where e.action='employment_period.closed' and e.target_id=$1",
+        [period21])
+      assert.equal(hrOutbox[0].n, 1)
+      const umAudit = await db.unsafe(
+        "select count(*)::int as n from da_audit_event where organization_id=$1 and action='organization.membership_changed' and target_id=$2",
+        [ORG, memberMembership(21)])
+      assert.equal(umAudit[0].n, 1)
+      await db.begin(async (tx: Query) => {
+        const hr = makeHrCtx(tx)
+        // Self-service denied for the separated employee (service-level proof;
+        // the route additionally requires an active membership).
+        await assert.rejects(hr.service.getSelfService(ORG,
+          { organizationId: ORG, personId: memberPerson(21), actorType: "user", actorId: "user_" + memberPerson(21), role: "member" }, hr.context),
+          /HR_ACCESS_DENIED/)
+        // Double close is rejected and cannot revoke twice.
+        await assert.rejects(hr.service.closePeriod(ORG, period21, { end_date: "2027-01-31" }, ownerAdapter, hr.context),
+          /HR_PERIOD_ALREADY_CLOSED/)
+      })
+      const umAuditAfter = await db.unsafe(
+        "select count(*)::int as n from da_audit_event where organization_id=$1 and action='organization.membership_changed' and target_id=$2",
+        [ORG, memberMembership(21)])
+      assert.equal(umAuditAfter[0].n, 1)
+
+      // Failure atomicity: UM-side failure aborts the whole HR close — the
+      // period stays open, the employee stays active, the membership lives.
+      // Setup commits first; only the close runs in the doomed transaction so
+      // its rollback is observable in isolation.
+      let employee22 = "", period22 = ""
+      await db.begin(async (tx: Query) => {
+        const hr = makeHrCtx(tx)
+        const emp: any = await hr.service.createEmployee(ORG,
+          { org_contact_id: "dacnt_hr_rem01_22", employee_number: "REM01-22" }, ownerAdapter, hr.context, async () => true)
+        employee22 = emp.id
+        await hr.service.linkEmployeePerson(ORG, emp.id, memberPerson(22), targetAdapter(memberPerson(22)), hr.context, memberMembership(22))
+        const p: any = await hr.service.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, hr.context)
+        period22 = p.id
+      })
+      await assert.rejects(db.begin(async (tx: Query) => {
+        const hr = makeHrCtx(tx)
+        const acc = makeCtx(tx)
+        const port = makePort(acc)
+        const failingPort = async (input: any) => {
+          await port(input) // resolution + real revocation inside the tx...
+          throw new Error("simulated downstream failure after revocation") // ...then failure must roll everything back
+        }
+        await hr.service.closePeriod(ORG, period22, { end_date: "2026-12-31" }, ownerAdapter, hr.context, failingPort)
+      }), /HR_OFFBOARDING_FAILED/)
+      const p22rows = await db.unsafe("select end_date from da_hr_employment_period where id=$1", [period22])
+      assert.equal(p22rows[0].end_date, null, "rolled-back close must leave the period open")
+      const emp22 = (await db.unsafe("select status from da_hr_employee where id=$1", [employee22]))[0]
+      assert.equal(emp22.status, "active")
+      const m22 = (await db.unsafe("select status from da_organization_membership where id=$1", [memberMembership(22)]))[0]
+      assert.equal(m22.status, "active", "membership revocation must roll back with the HR transaction")
     })
 
     process.stdout.write(`PASS all ${count} real PG16 HR-E2E checks\n`)
