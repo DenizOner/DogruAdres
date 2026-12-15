@@ -10338,6 +10338,7 @@ export default async function({container}:any){
         if(!edit)return false;
         edit.click();return true;
       })()`),true)
+      await signupChrome.click('#organization-step-to-document')
       await signupChrome.wait("!document.getElementById('organization-document-section').hidden")
       const badDrop=await signupChrome.eval(`(()=>{
         const transfer=new DataTransfer();
