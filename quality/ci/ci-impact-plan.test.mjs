@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as planner from "./ci-impact-plan.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
-  classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY,
+  classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY, REUSABLE_JOB_KEYS,
   FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
   TARGET_JOB_NAME_BY_KEY } from "./ci-impact-plan.mjs";
 
@@ -527,11 +527,48 @@ test("foundation workflow wires proof retrieval and per-job proof emission", asy
   assert.ok(wf.includes("Retrieve reusable CI proof candidates"));
   assert.ok(wf.includes('--proofs="$RUNNER_TEMP/ci-impact-proofs.json"'));
   assert.ok(wf.includes('startswith("ci-impact-proof-")'));
-  for (const k of ["api_build", "codeql_js_ts", "r1_windows", "mfa_postgres", "b22_browser"]) {
+  for (const k of ["api_build", "codeql_js_ts", "r1_windows", "mfa_postgres"]) {
     assert.ok(wf.includes(`--emit-proof=${k}`), k + " producer");
     assert.ok(wf.includes(`ci-impact-proof-${k}-`), k + " artifact");
   }
+  assert.ok(!wf.includes("--emit-proof=b22_browser"),
+    "aggregate B22 job must never emit a reusable proof");
   assert.ok(wf.includes("actions: read"));
+});
+
+test("B22 REUSED is disabled: draft aggregate success with skipped producers never reuses", async t => {
+  const files = [F("packages/api/src/a.ts")];
+  const base = plan(files);
+  assert.equal(Object.hasOwn(TARGET_JOB_NAME_BY_KEY, "b22_browser"), false);
+  assert.ok(REUSABLE_JOB_KEYS.includes("api_build"));
+  assert.equal(REUSABLE_JOB_KEYS.includes("b22_browser"), false);
+  // Even a perfectly shaped old-style aggregate proof cannot mint or reuse,
+  // regardless of which "target job" it names.
+  const aggregateName = "B22 browser acceptance and document scanner — Chrome and ClamAV";
+  const oldStyle = { job: "b22_browser", pr: 853, repository: REPOSITORY, runId: "49603112647", attempt: 1,
+    workflowId: FOUNDATION_WORKFLOW_ID, workflowPath: FOUNDATION_WORKFLOW_PATH, event: "pull_request",
+    headSha: HEAD, mergeTreeId: MERGE, jobId: 152757072389, jobName: aggregateName,
+    jobRunId: "49603112647", jobAttempt: 1, checkRunId: 152757072389,
+    conclusion: "success", status: "completed",
+    expiresAt: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+    relevantBlobs: { "packages/api/src/a.ts": BLOB },
+    fingerprint: base.jobs.b22_browser.fingerprint, workflowFingerprint: "wf1", toolchainFingerprint: "tc1" };
+  const api = stubApi({ files });
+  const aggregateJob = name => api.jobFor(name, name === aggregateName ? 152757072389 : 152756184883,
+    name === aggregateName ? {} : { status: "completed", conclusion: "skipped" });
+  api.state.jobs = [
+    api.jobFor("Foundation static checks", 11111),
+    aggregateJob("B22 Chrome Core — Store, Buyer, Seller & ClamAV"),
+    aggregateJob(aggregateName)];
+  api.state.runAttempt = 1;
+  installFetch(t, api.request);
+  const p1 = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: "wf1", toolchainFingerprint: "tc1", previousProofs: [oldStyle] }));
+  assert.equal(dec(p1, "b22_browser"), "RUN");
+  // Producer itself refuses b22_browser outright.
+  const candidate = await buildProofCandidate({ event: ghEvent(files), jobKey: "b22_browser",
+    token: "synthetic-token", runId: "49603112647", attempt: "1" });
+  assert.equal(candidate, null);
 });
 
 test("CLI: malformed event publishes full-fallback decisions; missing output fails in Actions", async () => {

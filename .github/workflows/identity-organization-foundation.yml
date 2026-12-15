@@ -1745,21 +1745,10 @@ jobs:
           export ACCEPTANCE_GATE_INPUT
           node --test quality/ci/acceptance-gate.test.mjs
           node quality/ci/acceptance-gate.mjs
-      - name: Emit reusable CI proof (b22_browser)
-        if: ${{ success() && github.event_name == 'pull_request' && (needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK') }}
-        continue-on-error: true
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        shell: bash
-        run: node quality/ci/ci-impact-plan.mjs --emit-proof=b22_browser --proof-out="$RUNNER_TEMP/ci-proof-b22_browser.json"
-      - name: Upload CI proof artifact (b22_browser)
-        if: ${{ success() && github.event_name == 'pull_request' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-impact-proof-b22_browser-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ci-proof-b22_browser.json
-          if-no-files-found: ignore
-          retention-days: 7
+      # No b22_browser proof emission: the required context names this
+      # aggregate job, whose draft-mode success cannot prove either actual
+      # browser producer ran. B22 REUSED stays disabled until composite
+      # producer evidence exists; relevant B22 always runs for real.
 
   closure-20x-vehicle:
     if: github.event_name == 'workflow_dispatch' && inputs.scope == 'closure-20x'
