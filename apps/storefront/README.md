@@ -21,3 +21,7 @@ bun run dev
 `dev`, `build`, `start`, `lint` komutlarının güncel karşılığı bu klasördeki [package.json](package.json) dosyasındadır. Hazır upstream örnek .env değerleri, gerçek servis anahtarları veya demo ödeme anahtarları kopyalanmamalıdır. Mevcut yerel yapılandırma ve gizli değerler GitHub'a yazılmaz.
 
 Kabul için yalnız görsel görüntü yeterli değildir: izinli ve reddedilen Person/Organization/Store yollarını gerçek UI/HTTP ve izole kalıcı veri üzerinden ilgili görevde test edin. Birim/sentetik Chrome sağlığı, ürünün uçtan uca çalıştığı anlamına gelmez.
+
+## Bağımlılık notu: tek PostCSS sürümü
+
+Storefront kapanışında tek bir güvenli PostCSS kurulumu kullanılır. Next.js 15.5.29, kendi PostCSS bağımlılığını eski sürümde sabitler; bu nedenle kök `package.json` içinde yalnızca Next.js'e yönelik dar kapsamlı bir Bun nested override (`next>postcss`) vardır ve Next.js'in PostCSS'i, Storefront/Tailwind'in zaten kullandığı güvenli sürüme çözülür. Global `postcss` override yoktur; diğer workspace'lerin PostCSS bağımlılıkları bu kuraldan etkilenmez. Next.js güncellendiğinde override yeniden değerlendirilir: yeni Next.js güvenli PostCSS'i doğal getiriyorsa ve tüm tüketiciler uyumluysa override kaldırılabilir; eski/açıklı sürüm sabitliyorsa korunur veya yeni sürümle uyumlu hâle getirilir. Major Next.js yükseltmesi bu notun kapsamında değildir ve Storybook uyumluluğu ayrıca doğrulanmadan yapılmaz.
