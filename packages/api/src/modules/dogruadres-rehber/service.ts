@@ -77,6 +77,41 @@ export type RehberAuthorizationAdapter = (
   context?: Context
 ) => Promise<VerifiedContactMutation>
 
+/** REH-049 (#770): server-side keyset pagination over (created_at ASC, id ASC),
+ * mirroring the quote/audit-index precedent. One bounded query per page
+ * (limit+1 detects has_more); limit clamped to [1,100]. */
+export type RehberCursorKey = { t: string; id: string }
+
+export function clampRehberPageLimit(limit: unknown): number {
+  const n = Number(limit ?? 50)
+  if (!Number.isInteger(n) || n < 1) return 50
+  return Math.min(100, n)
+}
+
+export function encodeRehberCursor(key: RehberCursorKey): string {
+  return Buffer.from(JSON.stringify(key), "utf8").toString("base64url")
+}
+
+export function decodeRehberCursor(raw: unknown): RehberCursorKey | null {
+  if (raw === undefined || raw === null || raw === "") return null
+  try {
+    const decoded = Buffer.from(String(raw), "base64url").toString("utf8")
+    if (Buffer.from(decoded, "utf8").toString("base64url") !== String(raw)) throw new Error("bad cursor")
+    const item = JSON.parse(decoded)
+    if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("bad cursor")
+    if (Object.keys(item).sort().join(",") !== "id,t" || typeof item.t !== "string" || typeof item.id !== "string") throw new Error("bad cursor")
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(item.id) || !Number.isFinite(Date.parse(item.t))) throw new Error("bad cursor")
+    return { t: new Date(item.t).toISOString(), id: item.id }
+  } catch {
+    throw new Error("REHBER_CURSOR_INVALID")
+  }
+}
+
+/** Escape LIKE/ILIKE wildcards so user search text cannot widen the match. */
+export function escapeRehberLike(value: string): string {
+  return value.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")
+}
+
 export type RehberMutationContext = Context
 
 const RehberBaseService = MedusaService({
@@ -1112,6 +1147,10 @@ export default class RehberModuleService extends RehberBaseService {
     filters: { contact_type?: string; status?: string } = {},
     @MedusaContext() sharedContext: Context = {}
   ) {
+    // Internal controlled scan only (duplicate candidates, import preview).
+    // Public routes must use listContactsPage; this scan fails closed
+    // above a hard row cap instead of growing memory without bound.
+    const MAX_INTERNAL_SCAN = 10000
     const query: Record<string, any> = { organization_id: organizationId, deleted_at: null }
     if (filters.contact_type) query.contact_type = filters.contact_type
     if (filters.status) query.status = filters.status
@@ -1124,9 +1163,104 @@ export default class RehberModuleService extends RehberBaseService {
         sharedContext
       )
       all.push(...batch)
+      if (all.length > MAX_INTERNAL_SCAN) throw new Error("REHBER_LIST_TOO_LARGE")
       if (!Array.isArray(batch) || batch.length < pageSize) break
     }
     return all
+  }
+
+  /** REH-049 (#770): real server-side keyset pagination + org-scoped search
+   * for the public Organization list route. Search covers the card's own
+   * name/legal/contact fields plus relationship role/type and channel
+   * values (bounded id resolution); limit is hard-clamped and the cursor
+   * predicate is DB-level, so page size and response size stay bounded. */
+  async listContactsPage(
+    organizationId: string,
+    options: { cursor?: string | null; limit?: number; q?: string | null; contact_type?: string; status?: string } = {},
+    @MedusaContext() sharedContext: Context = {}
+  ) {
+    const limit = clampRehberPageLimit(options.limit)
+    const cursor = decodeRehberCursor(options.cursor)
+    const qRaw = typeof options.q === "string" ? options.q.trim() : ""
+    if (qRaw.length > 100) throw new RehberInputError("Arama metni çok uzun")
+    const filters: Record<string, any> = { organization_id: organizationId, deleted_at: null }
+    if (options.contact_type) filters.contact_type = options.contact_type
+    if (options.status) filters.status = options.status
+    const ands: Record<string, any>[] = []
+    if (cursor) {
+      ands.push({
+        $or: [
+          { created_at: { $gt: new Date(cursor.t) } },
+          { created_at: new Date(cursor.t), id: { $gt: cursor.id } },
+        ],
+      })
+    }
+    if (qRaw) {
+      const pattern = `%${escapeRehberLike(qRaw)}%`
+      const matchedIds = new Set<string>()
+      const rels = await this.listOrgContactRelationships(
+        {
+          organization_id: organizationId,
+          deleted_at: null,
+          $or: [{ role_label: { $ilike: pattern } }, { relationship_type: { $ilike: pattern } }],
+        },
+        { take: 200 },
+        sharedContext
+      )
+      for (const r of rels as any[]) matchedIds.add(String(r.contact_id))
+      const chans = await this.listOrgContactChannels(
+        {
+          organization_id: organizationId,
+          deleted_at: null,
+          $or: [{ value: { $ilike: pattern } }, { label: { $ilike: pattern } }],
+        },
+        { take: 200 },
+        sharedContext
+      )
+      for (const c of chans as any[]) matchedIds.add(String(c.contact_id))
+      const searchOr: Record<string, any>[] = [
+        { display_name: { $ilike: pattern } },
+        { legal_name: { $ilike: pattern } },
+        { company_alias: { $ilike: pattern } },
+        { business_email: { $ilike: pattern } },
+        { business_phone: { $ilike: pattern } },
+      ]
+      if (matchedIds.size > 0) searchOr.push({ id: { $in: [...matchedIds] } })
+      ands.push({ $or: searchOr })
+    }
+    if (ands.length === 1) Object.assign(filters, ands[0])
+    else if (ands.length > 1) filters.$and = ands
+
+    const rows = await this.listOrgContacts(
+      filters,
+      { take: limit + 1, order: { created_at: "ASC", id: "ASC" } },
+      sharedContext
+    )
+    const fetched: any[] = (Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || [])
+      .filter((r: any) => r && !r.deleted_at)
+    const contacts = fetched.slice(0, limit)
+    const hasMore = fetched.length > limit
+    const last = contacts[contacts.length - 1]
+    const lastTime = last?.created_at instanceof Date ? last.created_at.toISOString() : String(last?.created_at ?? "")
+    return {
+      contacts,
+      has_more: hasMore,
+      next_cursor: hasMore && last ? encodeRehberCursor({ t: lastTime, id: String(last.id) }) : null,
+      limit,
+    }
+  }
+
+  /** REH-049 (#770): single-card existence resolution for cross-module
+   * callers (HR contact resolver): one org+id+status scoped lookup, never
+   * a full-list scan. Returns the card only when live AND active. */
+  async resolveActiveContact(
+    organizationId: string,
+    contactId: string,
+    @MedusaContext() sharedContext: Context = {}
+  ) {
+    const row = await this.getLiveContact(organizationId, contactId, sharedContext)
+    if (!row || (row as any).status !== "active") return null
+    return row
   }
 
   async listContactRelationships(
