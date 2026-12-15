@@ -92,6 +92,16 @@ export type QuoteCompanySnapshot = {
   address: string | null
 }
 
+/**
+ * #779 G04 (DA-QUOTE-REPAIR): DB-level keyset history query.
+ * Placeholder style is `?` because this codebase's executors
+ * (transactionManager.execute / __pg_connection__.raw) are MikroORM
+ * connection executors, not pg-style $n binders — claimQuoteAuditOutbox
+ * above uses the same convention. The (created_at, id) tuple comparison
+ * implements the cursor predicate inside the database; LIMIT ? is the
+ * page size + 1 has_more probe. Sends are fetched separately for page
+ * ids only (QUOTE_CONTACT_HISTORY_SENDS_SQL).
+ */
 const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
   WITH page AS (
     SELECT q."id", q."created_at",
@@ -99,38 +109,38 @@ const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
         SELECT 1 FROM "da_quote_send" s
         WHERE s."organization_id" = q."organization_id"
           AND s."quote_id" = q."id"
-          AND s."recipient_contact_id" = $2
+          AND s."recipient_contact_id" = ?
           AND s."deleted_at" IS NULL
       ) AS "is_recipient"
     FROM "da_quote" q
-    WHERE q."organization_id" = $1
+    WHERE q."organization_id" = ?
       AND q."deleted_at" IS NULL
       AND (
-        q."target_contact_id" = $2
+        q."target_contact_id" = ?
         OR EXISTS (
           SELECT 1 FROM "da_quote_send" s
           WHERE s."organization_id" = q."organization_id"
             AND s."quote_id" = q."id"
-            AND s."recipient_contact_id" = $2
+            AND s."recipient_contact_id" = ?
             AND s."deleted_at" IS NULL
         )
       )
-      AND ($3::timestamptz IS NULL OR (q."created_at", q."id") < ($3::timestamptz, $4))
+      AND (? IS NULL OR (q."created_at", q."id") < (?::timestamptz, ?))
     ORDER BY q."created_at" DESC, q."id" DESC
-    LIMIT $5
+    LIMIT ?
   )
   SELECT q.*, COALESCE(p."is_recipient", false) AS "_is_recipient"
   FROM page p
-  JOIN "da_quote" q ON q."id" = p."id" AND q."organization_id" = $1
+  JOIN "da_quote" q ON q."id" = p."id" AND q."organization_id" = ?
   ORDER BY q."created_at" DESC, q."id" DESC;
 `
 
 const QUOTE_CONTACT_HISTORY_SENDS_SQL = `
   SELECT * FROM "da_quote_send"
-  WHERE "organization_id" = $1
+  WHERE "organization_id" = ?
     AND "deleted_at" IS NULL
-    AND "recipient_contact_id" = $2
-    AND "quote_id" = ANY($3::text[])
+    AND "recipient_contact_id" = ?
+    AND "quote_id" = ANY(?::text[])
   ORDER BY "sent_at" ASC, "id" ASC;
 `
 
@@ -477,6 +487,7 @@ export default class QuoteModuleService extends QuoteBaseService {
    * and `sends` carries this contact's send rows for the quote.
    * Cursor pagination over (created_at DESC, id DESC) at quote level.
    */
+  @InjectTransactionManager()
   async listContactQuoteHistory(
     organizationId: string,
     contactId: string,
@@ -500,12 +511,21 @@ export default class QuoteModuleService extends QuoteBaseService {
       }
     }
     const executor = resolveExecutor()
+    const cursorT = cursor?.t ?? null
+    const cursorId = cursor?.id ?? null
+    // Placeholder order mirrors QUOTE_CONTACT_HISTORY_PAGE_SQL exactly:
+    // EXISTS(recipient) / org / target / EXISTS(recipient) / cursor-null /
+    // cursor-ts / cursor-id / limit+1 / outer-join org.
     const pageRows: any[] = await executor.execute(QUOTE_CONTACT_HISTORY_PAGE_SQL, [
+      contactId,
       organizationId,
       contactId,
-      cursor?.t ?? null,
-      cursor?.id ?? null,
+      contactId,
+      cursorT,
+      cursorT,
+      cursorId,
       limit + 1,
+      organizationId,
     ])
     const fetched = (Array.isArray(pageRows) ? pageRows : []).filter((r: any) => r && !r.deleted_at)
     const page = fetched.slice(0, limit)

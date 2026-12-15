@@ -515,7 +515,9 @@ describe("#779 G04 cursor pagination", () => {
     // target/recipient union + limit+1 has_more probe).
     svc.quoteHistoryPgExecute_ = async (sql: string, params: unknown[]) => {
       if (sql.includes("FROM page")) {
-        const [orgP, contactP, cursorT, cursorId, lim] = params as any[]
+        // Placeholder order (see service.ts): contact, org, contact,
+        // contact, cursorT, cursorT, cursorId, limit+1, org.
+        const [contactP, orgP, , , cursorT, , cursorId, lim] = params as any[]
         const recipientIds = new Set(contactSends.filter((s) => s.recipient_contact_id === contactP && s.organization_id === orgP).map((s) => s.quote_id))
         let rows = allQuotes
           .filter((q) => q.organization_id === orgP && !q.deleted_at && (q.target_contact_id === contactP || recipientIds.has(q.id)))

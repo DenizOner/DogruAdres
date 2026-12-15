@@ -416,10 +416,15 @@ async function run() {
     )
   }
   const seedVersion = async (quoteId: string, recipientId: string | null, recipientName: string | null, createdAt: string) => {
+    // Historical schema: da_quote_version.recipient_contact_id did not
+    // exist until Migration20261211000001. Seed INSERTs therefore only
+    // carry columns present at the time; the recipient values are
+    // applied after the simulated overwrite step (see below).
+    void recipientId
     await db.unsafe(
-      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, recipient_contact_id, recipient_name, created_by_person_id, created_at, updated_at)
-       VALUES ($1,$2,$3,1,'Legacy','[]'::jsonb,0,0,0,$4,$5,$6,$7,$8,$8)`,
-      [`daqtv_leg_${quoteId}`, legOrg, quoteId, legValid, recipientId, recipientName, legCreator, createdAt]
+      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, recipient_name, created_by_person_id, created_at, updated_at)
+       VALUES ($1,$2,$3,1,'Legacy','[]'::jsonb,0,0,0,$4,$5,$6,$7,$7)`,
+      [`daqtv_leg_${quoteId}`, legOrg, quoteId, legValid, recipientName, legCreator, createdAt]
     )
   }
   // DA-QUOTE-REPAIR (historical-order proof): the pre-12120000 schema had
@@ -471,11 +476,28 @@ async function run() {
     recipientName: string | null,
     createdAt: string
   ) => {
+    void recipientId
     await db.unsafe(
-      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, recipient_contact_id, recipient_name, created_by_person_id, created_at, updated_at)
-       VALUES ($1,$2,$3,$4,'Legacy','[]'::jsonb,0,0,0,$5,$6,$7,$8,$9,$9)`,
-      [`daqtv_leg_${quoteId}_v${versionNumber}`, legOrg, quoteId, versionNumber, legValid, recipientId, recipientName, legCreator, createdAt]
+      `INSERT INTO "da_quote_version" (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus, valid_until, recipient_name, created_by_person_id, created_at, updated_at)
+       VALUES ($1,$2,$3,$4,'Legacy','[]'::jsonb,0,0,0,$5,$6,$7,$8,$8)`,
+      [`daqtv_leg_${quoteId}_v${versionNumber}`, legOrg, quoteId, versionNumber, legValid, recipientName, legCreator, createdAt]
     )
+  }
+  // #784 recordSend overwrote the ACTIVE version's recipient_* in place.
+  // The version recipient_contact_id column is added by
+  // Migration20261211000001 itself, so the overwrite is applied right
+  // before that migration runs (the column then exists); the VALUE the
+  // migration backfills from the quote row is identical, which is
+  // exactly the production semantics being proven. Registration order is
+  // preserved: helpers are invoked at the "11100001 backfill" point.
+  const pendingVersionOverwrites: Array<() => Promise<void>> = []
+  const overwriteVersionRecipient = async (quoteId: string, versionNumber: number, recipientId: string | null, recipientName: string | null) => {
+    pendingVersionOverwrites.push(async () => {
+      await db.unsafe(
+        `UPDATE "da_quote_version" SET recipient_contact_id=$3, recipient_name=$4, updated_at=$5 WHERE quote_id=$1 AND version_number=$2`,
+        [quoteId, versionNumber, recipientId, recipientName, t2]
+      )
+    })
   }
   const seedAudit = async (
     quoteId: string,
@@ -506,10 +528,7 @@ async function run() {
     `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, updated_at=$3 WHERE id=$1`,
     [`daqt_leg_b_${legSuffix}`, "dact_veli_leg", t2, legCreator]
   )
-  await db.unsafe(
-    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=1`,
-    [`daqt_leg_b_${legSuffix}`, "dact_veli_leg", t2]
-  )
+  await overwriteVersionRecipient(`daqt_leg_b_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy")
   await seedAudit(`daqt_leg_b_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
   // C: sent to Veli, complete legacy send fields; only version postdates
   // the first send -> original target unprovable -> NULL + unknown.
@@ -549,10 +568,7 @@ async function run() {
     [`daqt_leg_e_${legSuffix}`, "dact_veli_leg", t2, legCreator]
   )
   // #784 recordSend overwrote only the ACTIVE version at send time (v1).
-  await db.unsafe(
-    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=1`,
-    [`daqt_leg_e_${legSuffix}`, "dact_veli_leg", t2]
-  )
+  await overwriteVersionRecipient(`daqt_leg_e_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy")
   await seedVersionFull(`daqt_leg_e_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy", t3)
   await db.unsafe(
     `UPDATE "da_quote" SET recipient_contact_id=$2, recipient_name='Mehmet Legacy', updated_at=$3 WHERE id=$1`,
@@ -569,10 +585,7 @@ async function run() {
     `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
     [`daqt_leg_f_${legSuffix}`, "dact_veli_leg", t2, legCreator]
   )
-  await db.unsafe(
-    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=1`,
-    [`daqt_leg_f_${legSuffix}`, "dact_veli_leg", t2]
-  )
+  await overwriteVersionRecipient(`daqt_leg_f_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy")
   await seedVersionFull(`daqt_leg_f_${legSuffix}`, 2, "dact_can_leg", "Can Legacy", t3)
   await db.unsafe(
     `UPDATE "da_quote" SET recipient_contact_id=$2, recipient_name='Can Legacy', updated_at=$3 WHERE id=$1`,
@@ -610,10 +623,7 @@ async function run() {
     `UPDATE "da_quote" SET recipient_contact_id=$2, recipient_name='Mehmet Legacy', sent_at=$3, updated_at=$3 WHERE id=$1`,
     [`daqt_leg_j_${legSuffix}`, "dact_mehmet_leg", t3]
   )
-  await db.unsafe(
-    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Mehmet Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=1`,
-    [`daqt_leg_j_${legSuffix}`, "dact_mehmet_leg", t3]
-  )
+  await overwriteVersionRecipient(`daqt_leg_j_${legSuffix}`, 1, "dact_mehmet_leg", "Mehmet Legacy")
   await seedAudit(`daqt_leg_j_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
   await seedAudit(`daqt_leg_j_${legSuffix}`, "quote.sent_recorded", t3, ["status", "recipient_name", "recipient_channel", "sent_at"])
   // K: earliest version predates the first send by STRICT inequality
@@ -629,10 +639,7 @@ async function run() {
     `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
     [`daqt_leg_k_${legSuffix}`, "dact_veli_leg", t2, legCreator]
   )
-  await db.unsafe(
-    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=2`,
-    [`daqt_leg_k_${legSuffix}`, "dact_veli_leg", t2]
-  )
+  await overwriteVersionRecipient(`daqt_leg_k_${legSuffix}`, 2, "dact_veli_leg", "Veli Legacy")
   await seedAudit(`daqt_leg_k_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
   // L: EQUALITY case — first send audit timestamp == earliest version
   // created_at (both t1). Ordering cannot be proven, so the repair must
@@ -659,10 +666,7 @@ async function run() {
     `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
     [`daqt_leg_m_${legSuffix}`, "dact_veli_leg", t2, legCreator]
   )
-  await db.unsafe(
-    `UPDATE "da_quote_version" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE quote_id=$1 AND version_number=1`,
-    [`daqt_leg_m_${legSuffix}`, "dact_veli_leg", t2]
-  )
+  await overwriteVersionRecipient(`daqt_leg_m_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy")
   await seedVersionFull(`daqt_leg_m_${legSuffix}`, 2, "dact_veli_leg", "Veli Legacy", t3)
   await db.unsafe(
     `UPDATE "da_quote" SET recipient_contact_id=$2, recipient_name='Veli Legacy', updated_at=$3 WHERE id=$1`,
@@ -674,6 +678,12 @@ async function run() {
   // Historical order: 11100001 runs AFTER the legacy sends/edits above,
   // so its active-version backfill + partial daqs_backfill_* insert
   // operate on post-send state exactly as in production.
+  // The version recipient_contact_id column is created BY 11100001, so
+  // the queued #784 active-version overwrites are flushed right before
+  // it (column must exist); the quote-row state they mirror is already
+  // final, which is precisely the production backfill input.
+  await db.unsafe(`ALTER TABLE "da_quote_version" ADD COLUMN IF NOT EXISTS "recipient_contact_id" text`)
+  for (const flush of pendingVersionOverwrites) await flush()
   await applyMigration(new Migration20261211000001(null as any, null as any))
   await applyMigration(new Migration20261212120000(null as any, null as any))
 
