@@ -504,9 +504,18 @@ export default class QuoteModuleService extends QuoteBaseService {
       if (injected) return { execute: injected }
       const tm = (sharedContext as any)?.transactionManager as PgExecutor | undefined
       if (tm) return { execute: (sql, params) => tm.execute(sql, params) }
-      // Runtime fallback: the generated repository manager. Both history
-      // queries filter deleted_at IS NULL explicitly, so raw SQL here is
-      // safe (unlike unfiltered generated-list reads).
+      // Runtime fallback: @InjectTransactionManager normally injects a
+      // transactionManager (baseRepository_.transaction), but a caller
+      // that passes an explicit context object WITHOUT one skips that
+      // branch, and some scope setups never reach the decorator at all.
+      // Fall back to the repository's EntityManager, whose execute()
+      // speaks the same `?` placeholder dialect and runs in the active
+      // transaction context when present (see organization-membership-
+      // operations.ts:273 note — never getConnection().execute autocommit).
+      const em = (this as any).baseRepository_?.__em__ as any
+      if (em && typeof em.execute === "function") {
+        return { execute: (sql, params) => em.execute(sql, params) }
+      }
       const repoConn = (this as any).baseRepository_?.getConnection?.() as any
       if (repoConn && typeof repoConn.execute === "function") {
         return { execute: (sql, params) => repoConn.execute(sql, params) }

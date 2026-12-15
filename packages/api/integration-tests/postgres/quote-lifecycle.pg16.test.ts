@@ -628,10 +628,11 @@ async function run() {
   await seedAudit(`daqt_leg_j_${legSuffix}`, "quote.sent_recorded", t3, ["status", "recipient_name", "recipient_channel", "sent_at"])
   // K: earliest version predates the first send by STRICT inequality
   // with a matching audit (t1 < t2): the ONLY case 12120000 got right —
-  // v1 still carries Ahmet because the version was never the active
-  // version at send time (v2 was created before the send... modelled
-  // here as: v1 untouched=Ahmet, v2 active overwritten=Veli). Earliest
-  // (v1) is NOT the active version, so 11100001 never touched it.
+  // v1 carries Ahmet with a NON-NULL recipient_contact_id because it was
+  // never the active version at send time (v2 was), so neither the #784
+  // overwrite nor the 11100001 backfill touched it. Both versions are
+  // stamped explicitly here: v1 keeps Ahmet (genuine pre-send proof),
+  // v2 carries the post-send overwrite (Veli).
   await seedQuoteFull(`daqt_leg_k_${legSuffix}`, "dact_ahmet_leg", "Ahmet Legacy", t1)
   await seedVersionFull(`daqt_leg_k_${legSuffix}`, 1, "dact_ahmet_leg", "Ahmet Legacy", t1)
   await seedVersionFull(`daqt_leg_k_${legSuffix}`, 2, "dact_ahmet_leg", "Ahmet Legacy", t1)
@@ -640,6 +641,11 @@ async function run() {
     [`daqt_leg_k_${legSuffix}`, "dact_veli_leg", t2, legCreator]
   )
   await overwriteVersionRecipient(`daqt_leg_k_${legSuffix}`, 2, "dact_veli_leg", "Veli Legacy")
+  // v1 was never overwritten: stamp its pre-send recipient explicitly so
+  // the 12120000 earliest-version rule has a real (non-NULL) value. The
+  // column is added by the ALTER below, so the stamp rides the same
+  // pre-11100001 flush queue as the overwrites.
+  await overwriteVersionRecipient(`daqt_leg_k_${legSuffix}`, 1, "dact_ahmet_leg", "Ahmet Legacy")
   await seedAudit(`daqt_leg_k_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
   // L: EQUALITY case — first send audit timestamp == earliest version
   // created_at (both t1). Ordering cannot be proven, so the repair must
