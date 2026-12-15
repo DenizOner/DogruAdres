@@ -12,6 +12,23 @@ export const htmlOrgMemberships: string = `  <form id="invite-member" hidden sty
     <div id="pending-invitations"></div>
     <button id="pending-invitations-refresh" type="button" style="margin-top:.5rem">Davetleri yenile</button>
   </section>
+  <section id="owner-removals-panel" hidden style="margin-top:.875rem;padding:1.125rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
+    <h3 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Korumalı Owner Kaldırma Süreci (DR-01)</h3>
+    <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Korumalı bir Owner ancak bu süreçle kaldırılabilir: bildirimden sonra 10 gün itiraz süresi, itiraz yoksa yürütme, yürütme sonrası 20 gün içinde inceleme talebi. Son faal Owner korumasına dokunulmaz.</p>
+    <div id="owner-removals" aria-busy="false"></div>
+    <p id="owner-removals-status" role="status" aria-live="polite" style="font-size:.875rem;color:var(--da-ink-muted);min-height:1.25rem;margin-top:.5rem"></p>
+    <form id="owner-removal-initiate-form" hidden style="margin-top:.75rem">
+      <label style="display:block;margin-bottom:.5rem;font-size:.875rem;font-weight:600">Kaldırılacak üyelik kimliği<input id="owner-removal-membership-id" name="membership_id" required maxlength="255" autocomplete="off"></label>
+      <label style="display:block;margin-bottom:.5rem;font-size:.875rem;font-weight:600">Gerekçe<input id="owner-removal-reason" name="reason" required minlength="1" maxlength="500" autocomplete="off"></label>
+      <button type="submit">Süreci başlat</button>
+      <button type="button" id="owner-removal-initiate-cancel">Vazgeç</button>
+    </form>
+    <form id="owner-removal-review-form" hidden style="margin-top:.75rem">
+      <label style="display:block;margin-bottom:.5rem;font-size:.875rem;font-weight:600">İnceleme gerekçesi (isteğe bağlı)<input id="owner-removal-review-reason" name="reason" maxlength="500" autocomplete="off"></label>
+      <button type="submit">İnceleme iste</button>
+      <button type="button" id="owner-removal-review-cancel">Vazgeç</button>
+    </form>
+  </section>
   <section id="employees-panel" hidden style="margin-top:.875rem;padding:1.125rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
     <h3 style="margin:0 0 .5rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Çalışanlar</h3>
     <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Çalışan adları, şirket mahlasları ve iletişim bilgileri. Mahlas yalnız bu şirket içinde görünür; yetki vermez.</p>

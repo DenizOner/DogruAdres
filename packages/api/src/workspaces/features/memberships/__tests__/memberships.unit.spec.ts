@@ -289,6 +289,9 @@ describe("personal memberships route", () => {
       }
       const context = createContext({
         el,
+        // DR-01 owner-removal guards read the workspace epoch; the real
+        // page defines it in lifecycle head (outside this harness slice).
+        viewEpoch: 0,
         // Notification transport has its own real-browser coverage; this VM
         // isolates membership response ordering and must provide its boundary.
         clearNotifications: () => { el('notification-list').replaceChildren(); el('notification-bell').hidden = true },
@@ -319,15 +322,26 @@ describe("personal memberships route", () => {
 
     // #778 Slice 5: protected-Owner memberships() also loads the employees
     // panel; owner-flow tests must drain that pending call (empty page).
+    // DR-01: the same flow now also loads owner-removals; drain those too.
     const makeDrainEmployees = (h: ReturnType<typeof createUiHarness>) => {
       const seen = new Set<any>()
       return async () => {
         for (;;) {
-          const p = h.state.pending.find(x => x.path.includes("mode=employees") && !seen.has(x))
-          if (!p) return
-          seen.add(p)
-          p.resolve({ employees: [], has_more: false, next_cursor: null })
-          await settle()
+          const emp = h.state.pending.find(x => x.path.includes("mode=employees") && !seen.has(x))
+          if (emp) {
+            seen.add(emp)
+            emp.resolve({ employees: [], has_more: false, next_cursor: null })
+            await settle()
+            continue
+          }
+          const rem = h.state.pending.find(x => x.path.startsWith("/organization/owner-removals") && !seen.has(x))
+          if (rem) {
+            seen.add(rem)
+            rem.resolve({ removals: [] })
+            await settle()
+            continue
+          }
+          return
         }
       }
     }
@@ -354,6 +368,9 @@ describe("personal memberships route", () => {
       expect(controls.some((x:any)=>x.textContent==="Owner rolünü Admin yap mem_owner")).toBe(false)
       expect(controls.some((x:any)=>x.textContent==="Üyeliği iptal et mem_owner")).toBe(false)
       expect(controls.some((x:any)=>x.textContent.includes("Korunan Owner: kaldırma veya rol düşürme"))).toBe(true)
+      // DR-01: panel visible for protected Owner, initiate button absent for self.
+      expect(h.el("owner-removals-panel").hidden).toBe(false)
+      expect(h.el("owner-removals").children.some((x:any)=>x.textContent?.includes("yürüyen kaldırma süreci yok"))).toBe(true)
       const promote = h.el("memberships").children.find((x: any) => x.textContent === "Korumalı Owner yap mem_ordinary")
       expect(promote).toBeDefined()
       const click = promote.onclick()
@@ -535,6 +552,9 @@ describe("personal memberships route", () => {
       expect(empCall().path).not.toContain("cursor=")
       empCall().resolve({ employees: [emp1], has_more: true, next_cursor: "mem_e1" })
       await settle()
+      // DR-01: drain the additive owner-removals fetch spawned after
+      // employees so it cannot stall the pagination assertions.
+      await makeDrainEmployees(h)()
       expect(h.el("employees").children).toHaveLength(1)
       // Next: fetches with page-1 last-row cursor.
       const nextDone = h.el("employees-next").onclick()
@@ -550,6 +570,58 @@ describe("personal memberships route", () => {
       empCall().resolve({ employees: [emp1], has_more: true, next_cursor: "mem_e1" })
       await prevDone
       await select
+    })
+
+    it("DR-01: demoted target member reaches panel + review button via memberships() (FND-A2-UI)", async () => {
+      const h = createUiHarness()
+      runInContext("currentPersonId='p_target';currentOrg='" + orgId + "';organizationRequest=1", h.context)
+      const reply = (path: string, data: any) => h.state.pending.filter(p => p.path === path).at(-1)!.resolve(data)
+      const flow = runInContext(`memberships(${JSON.stringify(orgId)}, organizationRequest)`, h.context)
+      await settle()
+      reply(`/organization/memberships?organization=${orgId}`, { memberships: [
+        { id: "mem_owner", person_id: "p_owner", role: "owner", status: "active", protected_owner: true, display_name: "Sahip", mobile_phone: null, invitation_email: null, current_verified_email: null, contact_display_name: null, contact_business_email: null, contact_business_phone: null, contact_status: null },
+        { id: "mem_target", person_id: "p_target", role: "member", status: "active", protected_owner: false, display_name: "Hedef", mobile_phone: null, invitation_email: null, current_verified_email: null, contact_display_name: null, contact_business_email: null, contact_business_phone: null, contact_status: null },
+      ] })
+      await settle()
+      const remGet = h.state.pending.find(p => p.path.startsWith("/organization/owner-removals"))!
+      expect(remGet).toBeDefined()
+      remGet.resolve({ removals: [
+        { id: "rem_executed", state: "executed", target_person_id: "p_target", reason: null, notice_at: null },
+      ] })
+      await flow
+      await settle()
+      expect(h.el("owner-removals-panel").hidden).toBe(false)
+      const flat = h.el("owner-removals").children.flatMap((r: any) => r.children.map((c: any) => c.textContent))
+      expect(flat).toContain("İnceleme iste")
+      expect(flat).not.toContain("İtiraz et")
+    })
+
+    it("DR-01: canonical states render object/execute/review buttons only where allowed", async () => {
+      const h = createUiHarness()
+      runInContext("currentPersonId='p_target'", h.context)
+      const done = h.select(orgId)
+      h.state.pending[0].resolve({ organizations: [{ id: orgId, name: "Test Org", role: "member" }] })
+      await settle()
+      const call = runInContext(`loadOwnerRemovals(${JSON.stringify(orgId)}, organizationRequest)`, h.context)
+      await settle()
+      const get = h.state.pending.find(p => p.path.startsWith("/organization/owner-removals") && p.options?.method !== "POST")!
+      expect(get).toBeDefined()
+      get.resolve({ removals: [
+        { id: "rem_pending", state: "pending_objection", target_person_id: "p_target", reason: "güven", notice_at: null },
+        { id: "rem_executed", state: "executed", target_person_id: "p_target", reason: null, notice_at: null },
+        { id: "rem_other_pending", state: "pending_objection", target_person_id: "p_other", reason: null, notice_at: null },
+      ] })
+      await call
+      await settle()
+      const rows = h.el("owner-removals").children
+      const texts = rows.map((r: any) => JSON.stringify(r.children.map((c: any) => c.textContent)))
+      expect(texts.some(t => t.includes("İtiraz et"))).toBe(true)
+      expect(texts.some(t => t.includes("Yürüt (10. gün)"))).toBe(true)
+      expect(texts.some(t => t.includes("İnceleme iste"))).toBe(true)
+      const flat = rows.flatMap((r: any) => r.children.map((c: any) => c.textContent))
+      expect(flat.filter((t: string) => t === "İtiraz et")).toHaveLength(1)
+      expect(flat.filter((t: string) => t === "İnceleme iste")).toHaveLength(1)
+      void done
     })
   })
 })

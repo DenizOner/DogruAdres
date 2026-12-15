@@ -405,19 +405,48 @@ export class OwnerRemovalOperations {
   async personalListOwnerRemovals(token: string, org: string, ctx: Context = {}) {
     if (!ORG_RE.test(org)) throw new IdentityAccessDenied()
     const db = securitySql(ctx.transactionManager)
+    // DR-01 review path (Denetçi FND-07 A2): after execution the target is
+    // demoted to ordinary member, so a protected-Owner-only list gate
+    // would hide their own executed row and make the +20d review request
+    // undiscoverable. The target may list ONLY rows where they are the
+    // target; the protected Owner sees the full organization list and
+    // triggers lazy due-execution (viewing must not mutate for targets).
     const actor = await this.requireProtectedOwner(db, token, org)
-    if (!actor) return null
-    await this.lockOrg(db, org)
-    await this.executeDue(db, ctx, org)
-    const rows = await db.execute(
-      `select id, target_membership_id, target_person_id, initiated_by_person_id, reason,
-              seniority_days_at_initiation, state, effective_at, executed_at,
-              review_requested_at, review_decided_at, review_outcome, version
-       from da_organization_owner_removal
-       where organization_id = ? and deleted_at is null
-       order by created_at desc, id desc limit 200`,
-      [org],
-    )
+    let targetPersonId: string | null = null
+    let isProtectedOwner = false
+    if (actor) {
+      isProtectedOwner = true
+    } else {
+      const sessions = new IdentitySessions(db)
+      const current = await sessions.current(token, false)
+      if (!current) return null
+      const decision = await sessions.organizations(token, org, false)
+      if (!decision || decision.person_id !== current.person_id || decision.organizations.length !== 1) return null
+      targetPersonId = current.person_id
+    }
+    if (isProtectedOwner) {
+      await this.lockOrg(db, org)
+      await this.executeDue(db, ctx, org)
+    }
+    const rows = targetPersonId
+      ? await db.execute(
+          `select id, target_membership_id, target_person_id, initiated_by_person_id, reason,
+                  seniority_days_at_initiation, state, effective_at, executed_at,
+                  review_requested_at, review_decided_at, review_outcome, version
+           from da_organization_owner_removal
+           where organization_id = ? and target_person_id = ? and deleted_at is null
+           order by created_at desc, id desc limit 200`,
+          [org, targetPersonId],
+        )
+      : await db.execute(
+          `select id, target_membership_id, target_person_id, initiated_by_person_id, reason,
+                  seniority_days_at_initiation, state, effective_at, executed_at,
+                  review_requested_at, review_decided_at, review_outcome, version
+           from da_organization_owner_removal
+           where organization_id = ? and deleted_at is null
+           order by created_at desc, id desc limit 200`,
+          [org],
+        )
     return rows.map((r: any) => ({
       id: r.id,
       target_membership_id: r.target_membership_id,
