@@ -1550,6 +1550,7 @@ export default class RehberModuleService extends RehberBaseService {
       linked_membership_id: row.linked_membership_id ?? null,
       business_email: row.business_email ?? null,
       business_phone: row.business_phone ?? null,
+      company_alias: row.company_alias ?? null,
       tax_office: row.tax_office ?? null,
       tax_number: row.tax_number ?? null,
       notes: row.notes ?? null,

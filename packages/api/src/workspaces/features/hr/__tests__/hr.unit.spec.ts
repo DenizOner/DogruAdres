@@ -10,6 +10,8 @@ describe("HR workspace UI composition", () => {
       'id="hr-detail"', 'id="hr-leave-form"', 'id="hr-permission-groups"',
       'id="hr-group-create-form"', 'id="hr-group-member-form"', 'id="hr-personal-form"',
       "giriş hesabı oluşturulmaz",
+      'id="hr-contact-filter"', 'id="hr-search-form"', 'id="hr-search"',
+      'id="hr-prev"', 'id="hr-next"',
       'id="hr-link-form"', 'id="hr-close-form"', 'id="hr-comp-form"',
       'id="hr-balance-form"', 'id="hr-doc-form"', 'id="hr-doc-action-form"',
       'id="hr-dept-form"', 'id="hr-title-form"', 'id="hr-leave-type-form"', 'id="hr-archive-list-form"',
@@ -27,6 +29,8 @@ describe("HR workspace UI composition", () => {
 
   it("HR script uses only session API calls, never renders server HTML", () => {
     expect(scriptHr).toContain("/organization/hr")
+    expect(scriptHr).toContain("/organization/contacts?")
+    expect(scriptHr).toContain("next_cursor")
     expect(scriptHr).toContain("/organization/permission-groups")
     expect(scriptHr).toContain("mode=detail")
     expect(scriptHr).toContain("mode=self")
