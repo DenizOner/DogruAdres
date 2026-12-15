@@ -128,7 +128,7 @@ export const scriptStoresPart2: string = `  async function storeApplications(org
     }catch(e){
       if(request!==organizationRequest||sequence!==applicationRequest||currentOrg!==org)return;
       list.replaceChildren();
-      if(e.httpStatus===401){concealPrivateView();el('login').hidden=false;return}
+      if(e.httpStatus===401){concealPrivateView();if(typeof showLoginAfterLockCheck==='function')void showLoginAfterLockCheck();else el('login').hidden=false;return}
       if(e.httpStatus===403){
         panel.hidden=true;el('store-draft-form').hidden=true;
         el('store-application-form').hidden=true;

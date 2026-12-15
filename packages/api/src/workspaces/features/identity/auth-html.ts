@@ -1,6 +1,7 @@
 // Kişisel konsol HTML parçası: auth.ts (DoğruAdres kurumsal tasarım)
 export const htmlAuth: string = `
-  <form id="login" style="max-width:28rem;margin:1.25rem auto;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;padding:2rem;box-shadow:0 2px 12px rgba(14,102,194,.08)">
+  <p id="da-session-loading" role="status" style="max-width:28rem;margin:1.25rem auto;text-align:center;font-size:.9375rem;color:var(--da-ink-muted)">Oturum durumu kontrol ediliyor…</p>
+  <form id="login" hidden style="max-width:28rem;margin:1.25rem auto;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;padding:2rem;box-shadow:0 2px 12px rgba(14,102,194,.08)">
     <div style="margin-bottom:1.5rem">
       <span style="font-size:.6875rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--da-blue)">Kurumsal AI4B Oturumu</span>
       <h2 style="margin:.25rem 0 .375rem;font-size:1.5rem;font-weight:700;color:var(--da-ink)">Giriş Yap</h2>
@@ -13,7 +14,7 @@ export const htmlAuth: string = `
       <a href="mailto:destek@dogruadres.com.tr" style="color:var(--da-blue);font-weight:600">Yardım veya erişim sorunu mu var?</a>
     </p>
   </form>
-  <details id="register-details" style="max-width:28rem;margin:0 auto 1.5rem;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;overflow:hidden">
+  <details id="register-details" hidden style="max-width:28rem;margin:0 auto 1.5rem;background:var(--da-surface);border:1px solid var(--da-line-light);border-radius:1.125rem;overflow:hidden">
     <summary style="padding:1rem 1.25rem;font-weight:700;font-size:.9375rem;color:var(--da-blue);cursor:pointer;list-style:none;display:flex;align-items:center;gap:.5rem">
       <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
       Yeni kişi hesabı oluştur

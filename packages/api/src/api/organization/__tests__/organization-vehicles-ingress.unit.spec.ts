@@ -5,10 +5,13 @@
  *  - GET /organization/vehicles passes through nativeIngress (session-scoped, no native JWT)
  *  - POST/PATCH/DELETE /organization/vehicles PASS through nativeIngress (Policy A kapısı açıldı)
  *    — route handler'da personalOrganizations() ile tam Foundation yetkilendirmesi yapılır
- *  - GET /personal/vehicles returns 401 at ingress (route removed — not in allow-list)
+ *  - GET /personal/vehicles is a #482 legacy stub: anonymous ingress passes
+ *    it to the stub handler, which answers 410 Gone (no data surface);
+ *    credentialed native requests stay denied at ingress
  *  - Native JWT bearer tokens at ingress: session guard is in route handler
  */
 import { nativeIngress } from "../../../infrastructure/http/security"
+import { GET as legacyVehiclesGet } from "../../personal/vehicles/route"
 
 describe("organization/vehicles — ingress access control", () => {
   beforeEach(() => {
@@ -89,8 +92,19 @@ describe("organization/vehicles — ingress access control", () => {
     expect(next).toHaveBeenCalledTimes(1)
   })
 
-  it("rejects removed /personal/vehicles route at ingress", async () => {
+  it("admits anonymous /personal/vehicles to the #482 stub, which answers 410 Gone", async () => {
     const { next, res } = await probe("/personal/vehicles", "GET")
+    expect(next).toHaveBeenCalledTimes(1)
+    expect(res.status).not.toHaveBeenCalled()
+    const stubRes: any = {}
+    for (const m of ["setHeader", "status", "json"]) stubRes[m] = jest.fn().mockReturnValue(stubRes)
+    await legacyVehiclesGet({} as any, stubRes)
+    expect(stubRes.status).toHaveBeenCalledWith(410)
+    expect(stubRes.json).toHaveBeenCalledWith({ message: "Moved to /organization/vehicles" })
+  })
+
+  it("keeps credentialed native requests to /personal/vehicles denied at ingress", async () => {
+    const { next, res } = await probe("/personal/vehicles", "GET", "Bearer some-token")
     expect(next).not.toHaveBeenCalled()
     expect(res.status).toHaveBeenCalledWith(401)
   })
