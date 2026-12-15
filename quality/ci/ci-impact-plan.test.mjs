@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as planner from "./ci-impact-plan.mjs";
-import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest,
+import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
   classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY,
   FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
   TARGET_JOB_NAME_BY_KEY } from "./ci-impact-plan.mjs";
@@ -206,6 +206,27 @@ test("path tags cover the main surfaces", () => {
   assert.ok(classifyPathTags("packages/api/integration-tests/postgres/x.pg16.test.ts").includes("pg-test"));
   assert.ok(classifyPathTags("docs/guide.md").includes("docs"));
   assert.equal(classifyPathTags("mystery/file.bin")[0], "unknown");
+});
+
+test("safe agent-guidance Markdown is docs-classified; scripts and mixed changes fall back", () => {
+  assert.deepEqual(classifyPathTags(".agents/skills/some-skill/SKILL.md"), ["docs"]);
+  assert.deepEqual(classifyPathTags(".agents/skills/some-skill/references/guide.md"), ["docs"]);
+  assert.equal(classifyPathTags(".agents/skills/some-skill/run.sh")[0], "unknown");
+  assert.equal(classifyPathTags(".agents/skills/some-skill/tool.mjs")[0], "unknown");
+  assert.equal(classifyPathTags(".agents/other/guide.md")[0], "unknown");
+  assert.equal(classifyPathTags(".agents/skills/../escape.md")[0], "unknown");
+  const pure = plan([F(".agents/skills/some-skill/SKILL.md"), F("AGENTS.md")]);
+  assert.equal(pure.docsOnly, true);
+  assert.equal(pure.mode, "impact-scoped");
+  assert.equal(dec(pure, "api_build"), "NOT_APPLICABLE");
+  assert.equal(dec(pure, "foundation_static"), "RUN");
+  assert.equal(dec(pure, "codeql_default_js"), "RUN");
+  const mixed = plan([F(".agents/skills/some-skill/SKILL.md"), F("packages/api/src/a.ts")]);
+  assert.equal(mixed.docsOnly, false);
+  assert.equal(dec(mixed, "api_build"), "RUN");
+  const script = plan([F(".agents/skills/some-skill/run.sh")]);
+  assert.equal(script.mode, "full-fallback");
+  assert.equal(dec(script, "api_build"), "FULL_FALLBACK");
 });
 
 test("fingerprint is order-stable and job-scoped", () => {
@@ -435,6 +456,82 @@ test("GitHub layer: parent success with skipped/failed/absent/ambiguous target j
   assert.equal(await runCase(a => { a.state.jobsTotal = 150; }), "RUN");
   assert.equal(await runCase(a => { a.state.jobs = baseJobs(); a.state.jobsTotal = 150; }), "RUN");
   resetState();
+});
+
+test("proof producer builds an API-bound candidate that the consumer revalidates to REUSED", async t => {
+  const files = [F("packages/api/src/a.ts")];
+  const api = stubApi({ files });
+  const args = { event: ghEvent(files), jobKey: "api_build", token: "synthetic-token", runId: "12345", attempt: "2" };
+  // Producer runs inside the still-running job: candidate claims are emitted
+  // from real run/job identity; completion is revalidated by the consumer.
+  api.state.jobs = [api.jobFor("Foundation static checks", 11111),
+    api.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890, { status: "in_progress", conclusion: null })];
+  installFetch(t, api.request);
+  const candidate = await buildProofCandidate(args);
+  assert.ok(candidate, "candidate emitted");
+  assert.equal(candidate.jobId, 67890);
+  assert.equal(candidate.checkRunId, 67890);
+  assert.equal(candidate.headSha, HEAD);
+  assert.equal(candidate.mergeTreeId, MERGE);
+  assert.equal(candidate.workflowId, FOUNDATION_WORKFLOW_ID);
+  assert.match(candidate.fingerprint, /^[a-f0-9]{64}$/);
+  // By consumption time the job completed successfully: consumer revalidates.
+  api.state.jobs = [api.jobFor("Foundation static checks", 11111),
+    api.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890)];
+  installFetch(t, api.request);
+  const reused = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: candidate.workflowFingerprint,
+    toolchainFingerprint: candidate.toolchainFingerprint, previousProofs: [candidate] }));
+  assert.equal(dec(reused, "api_build"), "REUSED");
+  // A tampered retrieved artifact never reuses.
+  const tampered = { ...candidate, fingerprint: "0".repeat(64) };
+  const p2 = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: candidate.workflowFingerprint,
+    toolchainFingerprint: candidate.toolchainFingerprint, previousProofs: [tampered] }));
+  assert.equal(dec(p2, "api_build"), "RUN");
+  const forgedJob = { ...candidate, jobId: 99999 };
+  const p3 = await classifyGithubPullRequest(ghEvent(files), ghArgs({
+    workflowFingerprint: candidate.workflowFingerprint,
+    toolchainFingerprint: candidate.toolchainFingerprint, previousProofs: [forgedJob] }));
+  assert.equal(dec(p3, "api_build"), "RUN");
+});
+
+test("proof producer fails closed for skipped/failed/wrong-workflow/ambiguous jobs", async t => {
+  const files = [F("packages/api/src/a.ts")];
+  const api = stubApi({ files });
+  const args = { event: ghEvent(files), jobKey: "api_build", token: "synthetic-token", runId: "12345", attempt: "2" };
+  const produce = async mutate => {
+    api.state.jobs = null; api.state.runWorkflowId = FOUNDATION_WORKFLOW_ID;
+    api.state.runStatus = "completed"; api.state.runConclusion = "success";
+    mutate(api);
+    installFetch(t, api.request);
+    return buildProofCandidate(args);
+  };
+  const base = () => [api.jobFor("Foundation static checks", 11111),
+    api.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890)];
+  assert.equal(await produce(a => { a.state.jobs = [
+    api.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890, { status: "completed", conclusion: "skipped" })]; }), null);
+  assert.equal(await produce(a => { a.state.jobs = [
+    api.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67890, { status: "completed", conclusion: "failure" })]; }), null);
+  assert.equal(await produce(a => { a.state.runWorkflowId = 999; a.state.jobs = base(); }), null);
+  assert.equal(await produce(a => { a.state.jobs = [...base(), api.jobFor(TARGET_JOB_NAME_BY_KEY.api_build, 67891)]; }), null);
+  assert.equal(await produce(a => { a.state.jobs = [api.jobFor("Foundation static checks", 11111)]; }), null);
+  assert.equal(await produce(a => { a.state.jobsTotal = 150; a.state.jobs = base(); }), null);
+  assert.equal(await produce(a => { a.state.jobs = base(); a.state.runHeadSha = "9".repeat(40); }), null);
+  api.state.jobs = null; api.state.jobsTotal = null; api.state.runHeadSha = HEAD;
+});
+
+test("foundation workflow wires proof retrieval and per-job proof emission", async () => {
+  const { readFileSync } = await import("node:fs");
+  const wf = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
+  assert.ok(wf.includes("Retrieve reusable CI proof candidates"));
+  assert.ok(wf.includes('--proofs="$RUNNER_TEMP/ci-impact-proofs.json"'));
+  assert.ok(wf.includes('startswith("ci-impact-proof-")'));
+  for (const k of ["api_build", "codeql_js_ts", "r1_windows", "mfa_postgres", "b22_browser"]) {
+    assert.ok(wf.includes(`--emit-proof=${k}`), k + " producer");
+    assert.ok(wf.includes(`ci-impact-proof-${k}-`), k + " artifact");
+  }
+  assert.ok(wf.includes("actions: read"));
 });
 
 test("CLI: malformed event publishes full-fallback decisions; missing output fails in Actions", async () => {
