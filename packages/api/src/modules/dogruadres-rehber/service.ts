@@ -1280,6 +1280,7 @@ export default class RehberModuleService extends RehberBaseService {
       `select 1 from "da_org_contact_relationship" where organization_id = ? and contact_id = ? and deleted_at is null limit 1`,
       `select 1 from "da_org_contact_relationship" where organization_id = ? and related_contact_id = ? and deleted_at is null limit 1`,
       `select 1 from "da_org_contact_channel" where organization_id = ? and contact_id = ? and deleted_at is null limit 1`,
+      `select 1 from "da_hr_employee" where organization_id = ? and org_contact_id = ? and deleted_at is null limit 1`,
     ]
     for (const sql of checks) {
       // Fail closed: a failed reference check must never allow the delete.

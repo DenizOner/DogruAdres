@@ -274,6 +274,22 @@ describe("RehberModuleService", () => {
       svc.deleteContact("daorg_1", card2.id, adapter, { transactionManager: txManager } as any)
     ).rejects.toThrow("REHBER_CONTACT_HAS_BUSINESS_REFS")
     expect(store.find((r: any) => r.id === card2.id).deleted_at).toBeFalsy()
+
+    // HR employee reference blocks too (no orphaned HR record).
+    const card3 = await svc.createContact(
+      "daorg_1",
+      { display_name: "İK Çalışanı Kartı", contact_type: "employee" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    txManager.execute = jest.fn(async (sql: string, params?: any[]) => {
+      if (sql.includes("da_hr_employee")) return [{ "?column?": 1 }]
+      return originalExecute(sql as any, params as any)
+    }) as any
+    await expect(
+      svc.deleteContact("daorg_1", card3.id, adapter, { transactionManager: txManager } as any)
+    ).rejects.toThrow("REHBER_CONTACT_HAS_BUSINESS_REFS")
+    expect(store.find((r: any) => r.id === card3.id).deleted_at).toBeFalsy()
   })
 
   it("fails closed when authorization adapter rejects or organization mismatches", async () => {
