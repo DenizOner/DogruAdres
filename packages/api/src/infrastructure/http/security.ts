@@ -63,6 +63,24 @@ export async function csrfEnrollment(req:MedusaRequest):Promise<boolean>{
  * native actor delegation is CLOSED until a verified credential-binding adapter
  * is implemented. This is NOT a claim of full D9/machine compatibility.
  */
+/** #482: legacy /personal/* company routes moved to /organization/* (and
+ * /personal/platform/* to /platform/*). Their API stubs answer 410 Gone and
+ * export all five methods, so native ingress relays exactly those roots. */
+const LEGACY_GONE_PATHS = new Set([
+  "/personal/vehicles", "/personal/memberships", "/personal/invitations",
+  "/personal/audit-timeline", "/personal/notifications", "/personal/catalog",
+  "/personal/buyer-context", "/personal/buyer-permissions",
+  "/personal/order-groups", "/personal/return-requests", "/personal/stores",
+  "/personal/store-applications", "/personal/store-buyer-blocks",
+  "/personal/store-draft-permissions", "/personal/store-follows",
+  "/personal/store-member-connections", "/personal/store-owner-closing",
+  "/personal/store-owner-pause", "/personal/store-platform-closing",
+  "/personal/store-platform-closing-email-visit",
+  "/personal/store-platform-closing-final-review",
+  "/personal/store-price-groups", "/personal/store-product-permissions",
+  "/personal/store-rename-requests", "/personal/platform",
+])
+
 export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
   // Disabling the personal UI must NEVER reopen the legacy Bearer bypass.
   let path:string
@@ -113,7 +131,8 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
       (path==="/personal/organization-applications" && ["GET","POST"].includes(req.method)) ||
       (path==="/personal/contexts" && req.method==="GET") ||
       (path==="/personal/launcher" && ["GET","POST"].includes(req.method)) ||
-      (path==="/personal/links" && ["GET","POST"].includes(req.method)) ||
+       (path==="/personal/links" && ["GET","POST"].includes(req.method)) ||
+       (anonymous && LEGACY_GONE_PATHS.has(path) && ["GET","POST","PUT","PATCH","DELETE"].includes(req.method)) ||
       (path==="/organization/product-drafts" && ["GET","POST"].includes(req.method)) ||
       (path==="/organization" && req.method==="GET") ||
        (/^\/organization\/(?!(?:store-[a-z0-9-]+|memberships|invitations|vehicles|quotes|profile|launcher|audit-timeline|notifications|catalog|contacts|inventory|buyer-context|buyer-permissions|order-groups|return-requests|product-drafts|stores|permission-groups|owner-removals|hr)$)(?:[a-z0-9][a-z0-9-]{1,58}[a-z0-9]|daorg_[A-Za-z0-9_-]{1,80})$/.test(path) && req.method==="GET") ||
