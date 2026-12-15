@@ -299,8 +299,9 @@ export default class HrModuleService extends HrBaseService {
    * invitation email, and the effective membership alias/status) — HR writes
    * none of those tables. Linked + active employees prefer live Person data;
    * accountless employees use the company contact record; separated ("left")
-   * employees prefer the company's last-known contact snapshot so later
-   * global Person edits never rewrite the former employer's view (#65).
+   * employees use ONLY the company's last-known snapshot fields (no live
+   * Person fallback in display or search) so later global Person edits never
+   * rewrite — or remain searchable in — the former employer's view (#65).
    * Alias ownership is singular: Membership.company_alias when linked,
    * OrgContact.company_alias when accountless. Search covers only fields
    * this same employees.read gate may display (never IDs beyond cursor
@@ -322,14 +323,16 @@ export default class HrModuleService extends HrBaseService {
       const pattern = `%${opts.search.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_")}%`
       where += ` and (
         lower(btrim(e.employee_number)) like lower(?) escape '\\'
-        or lower(btrim(coalesce(p.display_name,''))) like lower(?) escape '\\'
         or lower(btrim(coalesce(c.display_name,''))) like lower(?) escape '\\'
         or lower(btrim(coalesce(m.company_alias, fm.company_alias,''))) like lower(?) escape '\\'
         or lower(btrim(coalesce(c.company_alias,''))) like lower(?) escape '\\'
-        or lower(btrim(coalesce(inv.recipient_email,''))) like lower(?) escape '\\'
         or lower(btrim(coalesce(c.business_email,''))) like lower(?) escape '\\'
-        or lower(btrim(coalesce(p.mobile_phone,''))) like lower(?) escape '\\'
         or lower(btrim(coalesce(c.business_phone,''))) like lower(?) escape '\\'
+        or (e.status <> 'left' and (
+          lower(btrim(coalesce(p.display_name,''))) like lower(?) escape '\\'
+          or lower(btrim(coalesce(inv.recipient_email,''))) like lower(?) escape '\\'
+          or lower(btrim(coalesce(p.mobile_phone,''))) like lower(?) escape '\\'
+        ))
       )`
       params.push(pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern, pattern)
     }
@@ -369,8 +372,8 @@ export default class HrModuleService extends HrBaseService {
          WHERE per.employee_id = e.id AND per.organization_id = e.organization_id AND per.deleted_at IS NULL
          ORDER BY (per.end_date IS NULL) DESC, per.start_date DESC, per.id DESC LIMIT 1
        ) lp ON TRUE
-       LEFT JOIN da_hr_department dep ON dep.id = lp.department_id AND dep.deleted_at IS NULL
-       LEFT JOIN da_hr_title tit ON tit.id = lp.title_id AND tit.deleted_at IS NULL
+       LEFT JOIN da_hr_department dep ON dep.id = lp.department_id AND dep.organization_id = e.organization_id AND dep.deleted_at IS NULL
+       LEFT JOIN da_hr_title tit ON tit.id = lp.title_id AND tit.organization_id = e.organization_id AND tit.deleted_at IS NULL
        WHERE ${where}
        ORDER BY e.id LIMIT ?`,
       params,
@@ -393,13 +396,13 @@ export default class HrModuleService extends HrBaseService {
         has_account_link: linked,
         membership_status: typeof r.membership_status === "string" ? r.membership_status : null,
         display_name: left
-          ? pick(160, r.contact_name, r.person_name)
+          ? pick(160, r.contact_name)
           : pick(160, r.person_name, r.contact_name),
         company_alias: linked
           ? (left ? pick(80, r.contact_alias, r.membership_alias) : pick(80, r.membership_alias, r.contact_alias))
           : pick(80, r.contact_alias),
-        email: left ? pick(254, r.business_email, r.invitation_email) : pick(254, r.invitation_email, r.business_email),
-        phone: left ? pick(40, r.business_phone, r.person_phone) : pick(40, r.person_phone, r.business_phone),
+        email: left ? pick(254, r.business_email) : pick(254, r.invitation_email, r.business_email),
+        phone: left ? pick(40, r.business_phone) : pick(40, r.person_phone, r.business_phone),
         department_name: cleanText(r.department_name, 160),
         title_name: cleanText(r.title_name, 160),
       }

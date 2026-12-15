@@ -544,12 +544,17 @@ async function main() {
       // membership alias; the OrgContact card carries DIFFERENT company data.
       await db.unsafe("insert into da_person(id,display_name,mobile_phone) values ('daprs_rem02_a','Rem02 Person A','+905550000001')")
       await db.unsafe("insert into da_person(id,display_name,mobile_phone) values ('daprs_rem02_c','Canli Profil C','+905550000003')")
+      await db.unsafe("insert into da_person(id,display_name,mobile_phone) values ('daprs_rem02_d','Canli Profil D','+905550000004')")
       await db.unsafe(
         "insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner,company_alias) values ('daomem_rem02_a',$1,'daprs_rem02_a','member','active',false,'patron-yardimcisi')",
         [ORG],
       )
       await db.unsafe(
         "insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner,company_alias,revoked_at) values ('daomem_rem02_c',$1,'daprs_rem02_c','member','revoked',false,'uye-mahlasi-c',now())",
+        [ORG],
+      )
+      await db.unsafe(
+        "insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner,revoked_at) values ('daomem_rem02_d',$1,'daprs_rem02_d','member','revoked',false,now())",
         [ORG],
       )
       await db.unsafe(
@@ -563,8 +568,9 @@ async function main() {
       await insertContact(["dacnt_rem02_a", ORG, "daprs_rem02_a", "Kart", "A", "Kart Adi A", "kart-a@sirket.test", "+905550000009", "kart-mahlasi", OWNER])
       await insertContact(["dacnt_rem02_b", ORG, null, "Hesapsiz", "B", "Hesapsiz B", "hesapsiz-b@sirket.test", "+905550000002", "hesapsiz-mahlas", OWNER])
       await insertContact(["dacnt_rem02_c", ORG, "daprs_rem02_c", "Kart", "C", "Kart Adi C", "kart-c@sirket.test", "+905550000008", "kart-mahlasi-c", OWNER])
+      await insertContact(["dacnt_rem02_d", ORG, "daprs_rem02_d", "Kart", "D", "Kart Adi D", null, null, null, OWNER])
 
-      let employeeA = "", employeeB = "", employeeC = ""
+      let employeeA = "", employeeB = "", employeeC = "", employeeD = ""
       await db.begin(async (tx: Query) => {
         const hr = makeHrCtx(tx)
         const dept: any = await hr.service.createDepartment(ORG, { name: "Lojistik" }, ownerAdapter, hr.context)
@@ -581,12 +587,19 @@ async function main() {
         const empC: any = await hr.service.createEmployee(ORG,
           { org_contact_id: "dacnt_rem02_c", employee_number: "REM02-C" }, ownerAdapter, hr.context, async () => true)
         employeeC = empC.id
+        const empD: any = await hr.service.createEmployee(ORG,
+          { org_contact_id: "dacnt_rem02_d", employee_number: "REM02-D" }, ownerAdapter, hr.context, async () => true)
+        employeeD = empD.id
       })
       // Separated employee C: HR status left + revoked membership (company
       // snapshot must win over the still-live global Person profile).
       await db.unsafe(
         "update da_hr_employee set linked_person_id='daprs_rem02_c', linked_membership_id='daomem_rem02_c', status='left' where id=$1",
         [employeeC],
+      )
+      await db.unsafe(
+        "update da_hr_employee set linked_person_id='daprs_rem02_d', linked_membership_id='daomem_rem02_d', status='left' where id=$1",
+        [employeeD],
       )
       // 105 bulk accountless employees without Rehber rows (join tolerance).
       for (let i = 0; i < 105; i += 1) {
@@ -617,9 +630,9 @@ async function main() {
         }
         assert.equal(pages, 4)
         assert.equal(new Set(seen).size, seen.length, "pages must be disjoint")
-        assert.equal(seen.length, 108)
+        assert.equal(seen.length, 109)
         assert.deepEqual(seen, [...seen].sort(), "keyset order must be id-ascending across pages")
-        for (const id of [employeeA, employeeB, employeeC]) assert.ok(seen.includes(id), `missing employee ${id}`)
+        for (const id of [employeeA, employeeB, employeeC, employeeD]) assert.ok(seen.includes(id), `missing employee ${id}`)
 
         const only = async (search: string) => {
           const res: any = await hr.service.listEmployees(ORG, { search, limit: 10 }, ownerAdapter, hr.context)
@@ -653,6 +666,16 @@ async function main() {
         assert.equal(c.company_alias, "kart-mahlasi-c")
         assert.equal(c.membership_status, "revoked")
         assert.equal(c.status, "left")
+
+        const d = await only("REM02-D")
+        assert.equal(d.id, employeeD)
+        assert.equal(d.display_name, "Kart Adi D", "separated employee without company contact details shows only the card name")
+        assert.equal(d.email, null, "separated employee must not fall back to live Person/invitation email")
+        assert.equal(d.phone, null, "separated employee must not fall back to live Person mobile")
+        assert.equal(d.company_alias, null)
+        assert.equal(d.membership_status, "revoked")
+        const personSearch: any = await hr.service.listEmployees(ORG, { search: "Canli Profil D" }, ownerAdapter, hr.context)
+        assert.equal(personSearch.employees.length, 0, "separated employee must not be searchable by live Person fields")
 
         const byEmail = await only("a@ornek.test")
         assert.equal(byEmail.id, employeeA)
