@@ -100,7 +100,10 @@ export type QuoteCompanySnapshot = {
  * above uses the same convention. The (created_at, id) tuple comparison
  * implements the cursor predicate inside the database; LIMIT ? is the
  * page size + 1 has_more probe. Sends are fetched separately for page
- * ids only (QUOTE_CONTACT_HISTORY_SENDS_SQL).
+ * ids only; the sends query uses a dynamically expanded IN (?,…) list
+ * (QUOTE_CONTACT_HISTORY_SENDS_PREFIX) because MikroORM's formatQuery
+ * expands a JS array parameter into a comma-separated literal list,
+ * which is incompatible with ANY(?::text[]) array binding.
  */
 const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
   WITH page AS (
@@ -135,15 +138,12 @@ const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
   ORDER BY q."created_at" DESC, q."id" DESC;
 `
 
-const QUOTE_CONTACT_HISTORY_SENDS_SQL = `
+const QUOTE_CONTACT_HISTORY_SENDS_PREFIX = `
   SELECT * FROM "da_quote_send"
   WHERE "organization_id" = ?
     AND "deleted_at" IS NULL
     AND "recipient_contact_id" = ?
-    AND "quote_id" = ANY(?::text[])
-  ORDER BY "sent_at" ASC, "id" ASC;
-`
-
+    AND "quote_id" IN (`
 export type QuoteVehicleSnapshot = QuoteVehicleSnapshotInput
 
 /**
@@ -508,13 +508,24 @@ export default class QuoteModuleService extends QuoteBaseService {
       // transactionManager (baseRepository_.transaction), but a caller
       // that passes an explicit context object WITHOUT one skips that
       // branch, and some scope setups never reach the decorator at all.
-      // Fall back to the repository's EntityManager, whose execute()
-      // speaks the same `?` placeholder dialect and runs in the active
-      // transaction context when present (see organization-membership-
-      // operations.ts:273 note — never getConnection().execute autocommit).
+      // Fall back to the Medusa module connection (same ? dialect as
+      // __pg_connection__.raw, proven in this repo), then the driver
+      // connection's execute(). NOTE: MikroORM v6's EntityManager has NO
+      // execute() method at all (verified in @mikro-orm/core 6.6.17
+      // EntityManager.js — em.execute is dead code); raw SQL belongs on
+      // AbstractSqlConnection.execute(queryOrKnex, params, 'all', ctx)
+      // reached via em.getConnection(). Concrete ordering is
+      // tm -> __pg_connection__ -> connection.execute.
+      const pgConn = (this as any).__pg_connection__ as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
+      if (pgConn && typeof pgConn.raw === "function") {
+        return {
+          execute: async (sql, params) => (await pgConn.raw!(sql, params))?.rows ?? [],
+        }
+      }
       const em = (this as any).baseRepository_?.__em__ as any
-      if (em && typeof em.execute === "function") {
-        return { execute: (sql, params) => em.execute(sql, params) }
+      const conn = typeof em?.getConnection === "function" ? em.getConnection() : undefined
+      if (conn && typeof conn.execute === "function") {
+        return { execute: (sql, params) => conn.execute(sql, params) }
       }
       const repoConn = (this as any).baseRepository_?.getConnection?.() as any
       if (repoConn && typeof repoConn.execute === "function") {
@@ -551,10 +562,16 @@ export default class QuoteModuleService extends QuoteBaseService {
     const quotes: any[] = []
     if (page.length > 0) {
       const pageIds = page.map((r: any) => String(r.id))
-      const sendRows: any[] = await executor.execute(QUOTE_CONTACT_HISTORY_SENDS_SQL, [
+      // Dynamic IN (?,…) expansion: MikroORM formatQuery would expand a
+      // JS array param into a comma list, breaking ANY(?::text[]).
+      const sendsSql =
+        QUOTE_CONTACT_HISTORY_SENDS_PREFIX +
+        pageIds.map(() => "?").join(",") +
+        `) ORDER BY "sent_at" ASC, "id" ASC;`
+      const sendRows: any[] = await executor.execute(sendsSql, [
         organizationId,
         contactId,
-        pageIds,
+        ...pageIds,
       ])
       const sendsByQuote = new Map<string, any[]>()
       for (const s of Array.isArray(sendRows) ? sendRows : []) {

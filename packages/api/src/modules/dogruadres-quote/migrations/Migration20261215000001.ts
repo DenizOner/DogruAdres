@@ -27,16 +27,17 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
  *     and a `quote.sent_recorded` audit proves a send happened before
  *     the G02 migration. These are reset to unknown.
  *  3. Earliest-version-buggy candidates: target equals the earliest
- *     version's recipient, that version is the ACTIVE version
- *     (version_number = active_version, so Migration20261211000001
- *     could have overwritten it), a `daqs_backfill_*` send exists, the
- *     quote's own recipient_contact_id equals the backfilled send
- *     recipient (the overwrite travelled quote -> active version ->
- *     backfill send), and NO `quote.sent_recorded` audit predates the
- *     boundary with the version's created_at strictly before the
- *     earliest proven send (the "equality" case is unprovable because
- *     an audit at the same instant cannot order the overwrite).
- *     These are reset to unknown.
+ *     version's recipient (or the quote's own legacy recipient), a
+ *     `daqs_backfill_*` send exists whose recipient EQUALS the target,
+ *     and NO `quote.sent_recorded` audit predates the boundary with the
+ *     earliest version's created_at strictly before the earliest proven
+ *     send (the "equality" case is unprovable because an audit at the
+ *     same instant cannot order the overwrite). These are reset to
+ *     unknown. The 11100001 active-version backfill condition from the
+ *     original draft (`version_number = active_version`) was dropped:
+ *     a post-send edit that BUMPS active_version (creating v2) leaves
+ *     the overwritten earliest version non-active, yet 12120000 still
+ *     promoted it — PG16 scenario M proved this path must reset.
  *  4. Version rows of candidates (and any version whose target equals
  *     its own recipient while a backfilled send exists for a quote
  *     whose legacy recipient equals that backfilled send) are cleared
@@ -109,11 +110,10 @@ export class Migration20261215000001 extends Migration {
          AND bs."organization_id" = q."organization_id"
          AND bs."deleted_at" IS NULL
          AND bs."id" LIKE 'daqs_backfill_%'
+         AND bs."recipient_contact_id" = q."target_contact_id"
         WHERE q."deleted_at" IS NULL
           AND q."target_contact_id" IS NOT NULL
           AND q."target_contact_id" = ev."recipient_contact_id"
-          AND ev."version_number" = q."active_version"
-          AND q."recipient_contact_id" = bs."recipient_contact_id"
           AND NOT EXISTS (
             SELECT 1 FROM explicit e
             WHERE e."quote_id" = q."id" AND e."organization_id" = q."organization_id"

@@ -537,7 +537,9 @@ describe("#779 G04 cursor pagination", () => {
         return rows.slice(0, Number(lim))
       }
       if (sql.includes('"da_quote_send"')) {
-        const [orgP, contactP, ids] = params as any[]
+        // Sends query now spreads page ids ([org, contact, ...ids], see
+        // service.ts dynamic IN expansion).
+        const [orgP, contactP, ...ids] = params as any[]
         return contactSends
           .filter((s) => s.organization_id === orgP && s.recipient_contact_id === contactP && ids.includes(s.quote_id) && !s.deleted_at)
           .sort((a: any, b: any) => String(a.sent_at).localeCompare(String(b.sent_at)) || String(a.id).localeCompare(String(b.id)))
