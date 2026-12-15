@@ -97,20 +97,36 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
     </div>
     <section id="hr-permission-groups" style="margin-top:1rem;border-top:1px solid var(--da-line-light);padding-top:.75rem">
       <h4 style="margin:0 0 .5rem;font-size:.875rem;font-weight:700;color:var(--da-ink)">Yetki grupları (yalnız Owner yönetir)</h4>
-      <p style="margin:0 0 .5rem;font-size:.8125rem;color:var(--da-ink-muted)">Grup üyeliği ve kişisel izin istisnaları kullanıcının etkin yetkisini belirler. İK Yönetici gibi adlar gizli rol değildir; normal yapılandırılabilir gruplardır.</p>
+      <p style="margin:0 0 .5rem;font-size:.8125rem;color:var(--da-ink-muted)">Grup üyeliği ve kişisel izin istisnaları kullanıcının etkin yetkisini belirler. İK Yönetici gibi adlar gizli rol değildir; normal yapılandırılabilir gruplardır. Yeni grup yetkisiz başlar; yetkiler açıkça seçilir.</p>
       <div id="hr-groups-list"></div>
-      <form id="hr-group-create-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.5rem">
-        <label>Grup adı<input id="hr-group-name" name="name" maxlength="120" required autocomplete="off"></label>
-        <button type="submit">Grup oluştur</button>
+      <fieldset id="hr-groups-fieldset" style="border:0;padding:0;margin:0">
+      <form id="hr-group-create-form" style="margin-top:.75rem">
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end">
+          <label>Grup adı<input id="hr-group-name" name="name" maxlength="120" required autocomplete="off"></label>
+          <button type="submit">Grup oluştur</button>
+        </div>
+        <p style="margin:.5rem 0 .25rem;font-size:.8125rem;color:var(--da-ink-muted)">İK yetkileri (yalnızca işaretledikleriniz verilir; hiçbiri zorunlu değildir):</p>
+        <div id="hr-group-create-actions" style="display:flex;flex-wrap:wrap;gap:.5rem"></div>
+        <p id="hr-group-create-preview" style="margin:.25rem 0 0;font-size:.8125rem;color:var(--da-ink-muted)">Seçili yetki yok — grup yetkisiz oluşturulacak.</p>
       </form>
-      <form id="hr-group-member-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.5rem">
-        <label>Grup kimliği<input id="hr-group-id" name="group_id" maxlength="255" required autocomplete="off"></label>
-        <label>Üyelik kimliği<input id="hr-group-membership" name="membership_id" maxlength="255" required autocomplete="off"></label>
+      <form id="hr-group-edit-form" style="margin-top:.75rem">
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end">
+          <label>Grup seç<select id="hr-group-edit-select" name="group_id" required><option value="">Grup seçin</option></select></label>
+          <label>Yeni ad<input id="hr-group-edit-name" name="name" maxlength="120" autocomplete="off"></label>
+          <button type="submit">Grubu kaydet</button>
+        </div>
+        <p style="margin:.5rem 0 .25rem;font-size:.8125rem;color:var(--da-ink-muted)">İK yetkileri:</p>
+        <div id="hr-group-edit-actions" style="display:flex;flex-wrap:wrap;gap:.5rem"></div>
+        <p id="hr-group-edit-preview" style="margin:.25rem 0 0;font-size:.8125rem;color:var(--da-ink-muted)"></p>
+      </form>
+      <form id="hr-group-member-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
+        <label>Grup<select id="hr-group-member-group" name="group_id" required><option value="">Grup seçin</option></select></label>
+        <label>Üye<select id="hr-group-member-person" name="membership_id" required><option value="">Üye seçin</option></select></label>
         <label>İşlem<select id="hr-group-change" name="change"><option value="add">Ekle</option><option value="remove">Çıkar</option></select></label>
         <button type="submit">Uygula</button>
       </form>
-      <form id="hr-personal-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.5rem">
-        <label>Üyelik kimliği<input id="hr-personal-membership" name="membership_id" maxlength="255" required autocomplete="off"></label>
+      <form id="hr-personal-form" style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
+        <label>Üye<select id="hr-personal-member" name="membership_id" required><option value="">Üye seçin</option></select></label>
         <label>Yetki<select id="hr-personal-action" name="permission_action">
           <option value="hr.employees.read">Çalışanları görme</option>
           <option value="hr.employees.create">Çalışan oluşturma</option>
@@ -132,6 +148,12 @@ export const htmlHrOrg: string = `  <section id="hr-panel" hidden style="margin-
         <label>Kişisel istisna<select id="hr-personal-mode" name="mode"><option value="allow">İzin ver</option><option value="deny">Engelle</option><option value="inherit">Grup yetkisine bırak</option></select></label>
         <button type="submit">Kaydet</button>
       </form>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:end;margin-top:.75rem">
+        <label>Etkin yetkilerini görmek için üye seç<select id="hr-effective-member"><option value="">Üye seçin</option></select></label>
+        <button type="button" id="hr-effective-show">Etkin yetkileri göster</button>
+      </div>
+      <div id="hr-effective-results" style="margin-top:.5rem;font-size:.875rem"></div>
+      </fieldset>
       <p id="hr-groups-status" role="status" aria-live="polite" style="font-size:.875rem;color:var(--da-ink-muted);min-height:1.25rem;margin-top:.5rem"></p>
     </section>
   </section>

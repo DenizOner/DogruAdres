@@ -205,6 +205,32 @@ export class AccountLifecycleOperations {
     return { id, person_id: current.person_id, state: "requested" }
   }
 
+  /** The caller's OWN deletion requests (FND-08): never another
+   *  Person's. Own reason text is returned to its author only. */
+  async personalListOwnAccountDeletions(token: string, ctx: Context = {}) {
+    const db = securitySql(ctx.transactionManager)
+    const sessions = new IdentitySessions(db)
+    const current = await sessions.current(token, false)
+    if (!current) return null
+    const rows = await db.execute(
+      `select id, state, reason, assessment, assessed_at, executed_at, version, created_at
+       from da_person_deletion_request
+       where person_id = ? and deleted_at is null
+       order by created_at desc, id desc limit 20`,
+      [current.person_id],
+    )
+    return rows.map((r: any) => ({
+      id: r.id,
+      state: r.state,
+      reason: r.reason ?? null,
+      assessment: r.assessment ?? null,
+      assessed_at: r.assessed_at ?? null,
+      executed_at: r.executed_at ?? null,
+      version: Number(r.version),
+      created_at: r.created_at,
+    }))
+  }
+
   async personalCancelAccountDeletion(
     token: string,
     input: { request_id: string },

@@ -75,8 +75,19 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")
   if (!enabled()) return res.status(503).json({ message: "Unavailable" })
   const parsed = org.safeParse(req.query.organization)
-  if (!parsed.success || Object.keys(req.query).length !== 1) return res.status(400).json({ message: "Invalid input" })
+  const membershipParsed = req.query.membership_id === undefined
+    ? null
+    : id.safeParse(req.query.membership_id)
+  if (!parsed.success || (membershipParsed !== null && !membershipParsed.success) ||
+    Object.keys(req.query).length !== (membershipParsed ? 2 : 1)) {
+    return res.status(400).json({ message: "Invalid input" })
+  }
   try {
+    if (membershipParsed) {
+      const detail = await access(req).personalListEffectivePermissions(sessionToken(req), parsed.data, membershipParsed.data)
+      if (!detail) return res.status(403).json({ message: "Access denied" })
+      return res.json({ effective: detail })
+    }
     const groups = await access(req).personalListPermissionGroups(sessionToken(req), parsed.data)
     if (!groups) return res.status(403).json({ message: "Access denied" })
     return res.json({ groups })

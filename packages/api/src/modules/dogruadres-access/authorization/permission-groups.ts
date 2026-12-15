@@ -173,7 +173,10 @@ export class PermissionGroupOperations {
     const rows = await db.execute(
       `select g.id, g.name, g.is_system_owner_group, g.actions, g.version,
          (select count(*)::int from da_organization_permission_group_member gm
-           where gm.group_id = g.id and gm.deleted_at is null) as member_count
+           where gm.group_id = g.id and gm.deleted_at is null) as member_count,
+         (select coalesce(array_agg(gm.membership_id order by gm.membership_id), '{}'::text[])
+           from da_organization_permission_group_member gm
+           where gm.group_id = g.id and gm.deleted_at is null) as member_membership_ids
        from da_organization_permission_group g
        where g.organization_id = ? and g.deleted_at is null
        order by g.is_system_owner_group desc, g.name, g.id`,
@@ -186,6 +189,9 @@ export class PermissionGroupOperations {
       actions: Array.isArray(r.actions) ? r.actions : [],
       version: Number(r.version),
       member_count: Number(r.member_count ?? 0),
+      member_membership_ids: Array.isArray(r.member_membership_ids)
+        ? r.member_membership_ids.filter((v: unknown) => typeof v === "string")
+        : [],
       system_group_id: system.id,
     }))
   }
@@ -535,5 +541,97 @@ export class PermissionGroupOperations {
       }
     }
     return effectiveGroupOrPersonalAllowed({ action, personalMode: mode, groupActions })
+  }
+
+  /** HR-REM-03 (#253): per-action effective-permission breakdown for ONE
+   * membership, derived live from the same central evaluation used by
+   * personalEffectivePermission (protected Owner via catalog; else
+   * deny > allow > normal-group union). Protected-Owner callers only;
+   * read-only (no audit, no notification). Scope is the Organization —
+   * the catalog has no per-Store dimension at this layer. HR actions are
+   * reported because this surface is consumed by the HR panel; the
+   * evaluation itself is catalog-wide. */
+  async personalListEffectivePermissions(
+    token: string,
+    org: string,
+    membershipId: string,
+    ctx: Context = {},
+  ) {
+    assertOrg(org)
+    if (!MEMBERSHIP_RE.test(membershipId)) throw new IdentityAccessDenied()
+    const db = securitySql(ctx.transactionManager)
+    const owner = await this.requireProtectedOwner(db, token, org, "membership.list")
+    if (!owner) return null
+    await this.lockOrg(db, org)
+    await this.systemGroup(db, org, owner.current.person_id)
+    const target = await this.resolveTargetMembership(db, org, membershipId)
+    const hrActions = (Object.keys(PERMISSION_CATALOG) as OrganizationAction[])
+      .filter((a) => a.startsWith("hr."))
+    const isProtectedOwner = target.role === "owner" && target.protected_owner === true
+    const active = target.status === "active"
+    type Row = { action: OrganizationAction; allowed: boolean; source: string; personal_mode: PersonalPermissionMode | null; via_groups: { id: string; name: string }[] }
+    const permissions: Row[] = []
+    if (isProtectedOwner) {
+      for (const action of hrActions) {
+        permissions.push({
+          action,
+          allowed: active && organizationActionAllowed("owner", action, true, false),
+          source: "owner",
+          personal_mode: null,
+          via_groups: [],
+        })
+      }
+    } else if (!active) {
+      for (const action of hrActions) {
+        permissions.push({ action, allowed: false, source: "inactive-membership", personal_mode: null, via_groups: [] })
+      }
+    } else {
+      const personalRows = await db.execute(
+        `select action, mode from da_organization_personal_permission
+          where membership_id = ? and deleted_at is null`,
+        [membershipId],
+      )
+      const personalByAction = new Map<string, PersonalPermissionMode>()
+      for (const r of personalRows) {
+        if (typeof r.action === "string" && ["allow", "deny", "inherit"].includes(r.mode)) {
+          personalByAction.set(r.action, r.mode as PersonalPermissionMode)
+        }
+      }
+      const groupRows = await db.execute(
+        `select g.id, g.name, g.actions from da_organization_permission_group_member gm
+          join da_organization_permission_group g on g.id = gm.group_id
+          where gm.membership_id = ? and gm.deleted_at is null and g.deleted_at is null
+            and g.is_system_owner_group = false`,
+        [membershipId],
+      )
+      const groups = groupRows.map((g: any) => ({
+        id: String(g.id),
+        name: String(g.name),
+        actions: (Array.isArray(g.actions) ? g.actions : []).filter(
+          (a: unknown) => typeof a === "string" && PERMISSION_CATALOG[a as OrganizationAction],
+        ) as OrganizationAction[],
+      }))
+      for (const action of hrActions) {
+        const mode = personalByAction.get(action) ?? null
+        const via = groups.filter((g) => g.actions.includes(action)).map((g) => ({ id: g.id, name: g.name }))
+        const allowed = effectiveGroupOrPersonalAllowed({
+          action, personalMode: mode, groupActions: groups.flatMap((g) => g.actions),
+        })
+        const source = mode === "deny" ? "personal-deny"
+          : mode === "allow" ? "personal-allow"
+          : via.length ? "group" : "none"
+        permissions.push({ action, allowed, source, personal_mode: mode, via_groups: via })
+      }
+    }
+    return {
+      membership_id: target.id,
+      person_id: target.person_id,
+      organization_id: org,
+      role: target.role,
+      protected_owner: isProtectedOwner,
+      status: target.status,
+      scope: "organization",
+      permissions,
+    }
   }
 }
