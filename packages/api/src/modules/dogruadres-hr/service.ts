@@ -804,7 +804,7 @@ export default class HrModuleService extends HrBaseService {
   async listLeaveTypes(organizationId: string, adapter?: HrAuthorizationAdapter, @MedusaContext() ctx: SharedCtx = {}) {
     await this.authorize_("leave.read", organizationId, adapter, ctx)
     const rows: any[] = await this.fetchAll_(this.listHrLeaveTypes.bind(this), { organization_id: organizationId }, ctx)
-    return rows.filter(r => !r.deleted_at).map(r => ({ id: r.id, name: r.name, unit: r.unit, minutes_per_day: r.minutes_per_day ?? null, paid: r.paid, active: r.active }))
+    return rows.filter(r => !r.deleted_at).map(r => ({ id: r.id, name: r.name, unit: r.unit, minutes_per_day: r.minutes_per_day == null ? null : Number(r.minutes_per_day), paid: r.paid, active: r.active }))
   }
 
   /** Creates a pending request. `selfPersonId` mode (self-service) requires
@@ -836,7 +836,7 @@ export default class HrModuleService extends HrBaseService {
     const unit = typeUnit
     const halfDay = input.half_day === undefined || input.half_day === null ? null
       : reqEnum(input.half_day, ["first", "second"] as const, "HR_INVALID_HALF_DAY")
-    const minutesPerDay = unit === "day" ? (type.minutes_per_day ?? null) : null
+    const minutesPerDay = unit === "day" ? (type.minutes_per_day == null ? null : Number(type.minutes_per_day)) : null
     const quantity = leaveQuantity({ startsAt, endsAt, unit, halfDay, minutes: typeof input.minutes === "number" ? input.minutes : undefined, minutesPerDay })
     const existingRequests: any[] = await this.fetchAll_(this.listHrLeaveRequests.bind(this),
       { organization_id: organizationId, employee_id: employeeId }, sharedContext)
@@ -983,7 +983,7 @@ export default class HrModuleService extends HrBaseService {
       balances.push({
         leave_type_id: t.id, leave_type_name: t.name,
         unit: t.unit === "hours" ? "hour" : "day",
-        minutes_per_day: t.minutes_per_day ?? null,
+        minutes_per_day: t.minutes_per_day == null ? null : Number(t.minutes_per_day),
         balance_minutes: await this.balanceMinutes_(organizationId, employeeId, t.id, sharedContext),
       })
     }
@@ -1265,7 +1265,7 @@ export default class HrModuleService extends HrBaseService {
         balances,
         types: types.filter(x => !x.deleted_at && x.active === true).map(t => ({
           id: t.id, name: t.name, unit: t.unit === "hours" ? "hour" : "day",
-          minutes_per_day: t.minutes_per_day ?? null, paid: t.paid,
+          minutes_per_day: t.minutes_per_day == null ? null : Number(t.minutes_per_day), paid: t.paid,
         })),
         requests: requests.filter(r => !r.deleted_at).map(r => ({
           id: r.id, leave_type_id: r.leave_type_id, starts_at: r.starts_at, ends_at: r.ends_at,
