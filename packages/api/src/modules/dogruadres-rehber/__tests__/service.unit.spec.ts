@@ -395,6 +395,121 @@ describe("RehberModuleService", () => {
     expect(store).toHaveLength(1)
   })
 
+  it("REH-045: same client_mutation_id with different payload conflicts (409), same payload replays", async () => {
+    const { svc, txManager, store } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    await svc.createContact(
+      "daorg_1",
+      { display_name: "Orijinal", client_mutation_id: "mut-x" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    await expect(
+      svc.createContact(
+        "daorg_1",
+        { display_name: "Farklı İçerik", client_mutation_id: "mut-x" },
+        adapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("REHBER_IDEMPOTENCY_CONFLICT")
+    expect(store).toHaveLength(1)
+    // Legacy rows without a hash are never trusted as equal-payload replays.
+    ;(store[0] as any).client_payload_hash = null
+    await expect(
+      svc.createContact(
+        "daorg_1",
+        { display_name: "Orijinal", client_mutation_id: "mut-x" },
+        adapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("REHBER_IDEMPOTENCY_CONFLICT")
+
+    // REH-045: a REVOKED caller (L-point adapter rejects) can never replay
+    // the prior record; the idempotent return is gated by fresh auth.
+    const revokedAdapter = jest.fn(async () => {
+      throw new Error("REHBER_ACCESS_DENIED")
+    })
+    await expect(
+      svc.createContact(
+        "daorg_1",
+        { display_name: "Orijinal", client_mutation_id: "mut-x" },
+        revokedAdapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("REHBER_ACCESS_DENIED")
+  })
+
+  it("REH-044: linkPersonToContact re-verifies active membership at L point and writes audit/outbox", async () => {
+    const { svc, txManager, store, audits, outboxes } = makeService()
+    const adapter = jest.fn(async () => ({
+      organizationId: "daorg_1",
+      personId: "daprs_owner",
+      actorType: "user" as const,
+      actorId: "usr_owner",
+      role: "owner" as const,
+    }))
+    const card = await svc.createContact(
+      "daorg_1",
+      { display_name: "Bağlantısız Kart", contact_type: "employee" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    // Wire the L-point membership check: active member in THIS org.
+    ;(txManager.execute as jest.Mock).mockImplementation(async (sql: string, params?: any[]) => {
+      if (sql.includes("da_organization_membership")) {
+        return params?.[1] === "daprs_target"
+          ? [{ id: "daomem_target", person_id: "daprs_target" }]
+          : []
+      }
+      return []
+    })
+    const linked = await svc.linkPersonToContact(
+      "daorg_1",
+      card.id,
+      { person_id: "daprs_target" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    expect(linked.person_id).toBe("daprs_target")
+    expect(linked.linked_membership_id).toBe("daomem_target")
+    expect(audits[audits.length - 1].action).toBe("contact.person_linked")
+    expect(outboxes[outboxes.length - 1].status).toBe("pending")
+
+    // Non-member Person: rejected, no write.
+    const card2 = await svc.createContact(
+      "daorg_1",
+      { display_name: "İkinci Kart", contact_type: "customer" },
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    await expect(
+      svc.linkPersonToContact(
+        "daorg_1",
+        card2.id,
+        { person_id: "daprs_stranger" },
+        adapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("REHBER_PERSON_NOT_ACTIVE_MEMBER")
+    expect(store.find((r: any) => r.id === card2.id).person_id).toBeFalsy()
+
+    // Unlink clears the binding but keeps the card.
+    const unlinked = await svc.unlinkPersonFromContact(
+      "daorg_1",
+      card.id,
+      adapter,
+      { transactionManager: txManager } as any
+    )
+    expect(unlinked.person_id).toBeFalsy()
+    expect(audits[audits.length - 1].action).toBe("contact.person_unlinked")
+  })
+
   it("merges a source card into canonical and unmerges it back", async () => {
     const { svc, txManager, store, relationships, channels, merges } = makeService()
     const adapter = jest.fn(async () => ({
