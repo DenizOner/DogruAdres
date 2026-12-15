@@ -664,8 +664,9 @@ export default async function ({ container }: any) {
       }
     }
     // ── Revoked session rejection ─────────────────────────────────────────────
+    // Real logout revokes the session (a lock would keep it unlockable).
     await chromeA.eval(
-      `(async()=>{await fetch('/personal/session?action=lock',{method:'DELETE',credentials:'same-origin',
+      `(async()=>{await fetch('/personal/session',{method:'DELETE',credentials:'same-origin',
         headers:{'Content-Type':'application/json','x-csrf-token':'${csrfA2}'}})})()`
     )
     await chromeA.wait("!document.getElementById('login').hidden")

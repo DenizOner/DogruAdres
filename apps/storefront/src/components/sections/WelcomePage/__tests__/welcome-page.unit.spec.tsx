@@ -186,14 +186,17 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
   })
 
   describe("Bölüm 8: Ayrı /login ve /register Sayfaları (Stitch Split-Screen)", () => {
-    it("renders LoginClient with login form only and link to /register", async () => {
+    it("paints no credential form before the server session check settles", async () => {
       const { LoginClient } = await import(
         "../../../../app/[locale]/(auth)/login/LoginClient"
       )
+      // SSR/initial paint is the checking state only: an authenticated or
+      // locked visitor must never see the credential form, even briefly.
+      // The effect then routes authenticated -> /personal, locked ->
+      // lock screen, anonymous -> the form.
       const html = renderToString(<LoginClient />)
-      expect(html).toContain('data-testid="login-form"')
-      expect(html).toContain('data-testid="login-to-register-link"')
-      expect(html).toContain('href="/register"')
+      expect(html).toContain("Oturum durumu kontrol ediliyor")
+      expect(html).not.toContain('data-testid="login-form"')
       expect(html).not.toContain('data-testid="register-form"')
     })
 

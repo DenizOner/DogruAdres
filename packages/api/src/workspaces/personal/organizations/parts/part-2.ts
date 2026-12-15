@@ -23,6 +23,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
       el('organization-application-submit').hidden=true;
       el('organization-document-section').hidden=true;
       el('organization-draft-form').reset();
+      applyOrganizationTaxRules(el('organization-draft-form').elements?.business_kind?.value);
       {const slugInput=el('organization-draft-form').elements.requested_slug;if(slugInput)delete slugInput.dataset.touched;if(el('organization-slug-status'))el('organization-slug-status').textContent='';organizationSlugCheckSeq++;if(organizationSlugTimer)clearTimeout(organizationSlugTimer);}
       setOrgStep(1);
       await refreshOrganizationDrafts();
@@ -56,6 +57,15 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
     if(!selectedActivities.length||!selectedActivities.includes(primaryActivity)){
       el('organization-draft-status').textContent=
         'En az bir faaliyet ve bu faaliyetlerden birini ana faaliyet olarak seçin.';
+      return;
+    }
+    const taxValue=String(form.elements.tax_identifier.value||'').trim();
+    const taxKind=form.elements.business_kind.value;
+    if(taxValue&&!(taxKind==='legal_company'?/^[0-9]{10}$/.test(taxValue):/^[0-9]{10,11}$/.test(taxValue))){
+      el('organization-draft-status').textContent=taxKind==='legal_company'?
+        (typeof orgT==='function'?orgT('orgTaxInvalidLegal'):'Tüzel şirket için 10 haneli VKN girin.'):
+        (typeof orgT==='function'?orgT('orgTaxInvalidIndiv'):'10 haneli VKN veya 11 haneli TCKN girin.');
+      form.elements.tax_identifier.focus();
       return;
     }
     // Capture the exact payload before disabling fields, then block selection
@@ -101,6 +111,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
           'Yeni belge seçildi ancak henüz yüklenmedi; yüklemek için düğmeye basın.':
           'Önceki belge korundu; virüs taraması güncel imzalarla erişimde doğrulanır.';
         el('organization-application-submit').hidden=!!organizationDocumentSelection;
+        if(!organizationDocumentSelection)buildOrganizationReview();
         setOrgStep(organizationDocumentSelection?2:3);
         el('organization-draft-status').textContent=organizationDocumentSelection?
           'Taslak kaydedildi; seçilen yeni belgeyi yükleyin.':
@@ -168,6 +179,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
       el('organization-document-info').hidden=false;
       el('organization-document-info').textContent='Yüklü vergi levhası: v'+result.document.version+' ('+result.document.mime_type+', '+result.document.original_byte_length+' bayt)';
       el('organization-application-submit').hidden=false;
+      buildOrganizationReview();
       setOrgStep(3);
       organizationDocumentSelection=null;
       fileInput.value='';
@@ -298,6 +310,7 @@ export const scriptOrganizationsDraftsPart2: string = `  if(el('organization-dra
       el('organization-application-submit').hidden=true;
       el('organization-document-section').hidden=true;
       el('organization-draft-form').reset();
+      applyOrganizationTaxRules(el('organization-draft-form').elements?.business_kind?.value);
       {const slugInput=el('organization-draft-form').elements.requested_slug;if(slugInput)delete slugInput.dataset.touched;if(el('organization-slug-status'))el('organization-slug-status').textContent='';organizationSlugCheckSeq++;if(organizationSlugTimer)clearTimeout(organizationSlugTimer);}
       setOrgStep(1);
       await refreshOrganizationDrafts();
