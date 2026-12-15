@@ -24,6 +24,10 @@ const mergeBodySchema = z
 
 const unmergeBodySchema = z
   .object({
+    // A1 fix: the POST branch dispatches on body.action === "unmerge";
+    // without this literal the strict schema rejected every unmerge (400)
+    // and the branch was unreachable over HTTP.
+    action: z.literal("unmerge"),
     organization_id: orgIdSchema,
     merge_id: z.string().regex(/^dacmrg_[A-Za-z0-9_-]{1,80}$/),
     // REH-047: explicit conflict resolution only; default fails closed.

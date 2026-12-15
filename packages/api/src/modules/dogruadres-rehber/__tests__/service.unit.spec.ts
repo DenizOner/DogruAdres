@@ -811,6 +811,20 @@ describe("RehberModuleService", () => {
     expect(merges).toHaveLength(1)
     expect(audits).toHaveLength(auditCount)
 
+    // Denetci B: repeat with DIFFERENT preserved_fields is a 409 conflict,
+    // never a silent replay of the old provenance.
+    await expect(
+      svc.mergeContacts(
+        "daorg_1",
+        canonical.id,
+        source.id,
+        { preserved_fields: { business_email: "farkli@firma.tr" } },
+        adapter,
+        { transactionManager: txManager } as any
+      )
+    ).rejects.toThrow("REHBER_MERGE_ALREADY_EXISTS")
+    expect(merges).toHaveLength(1)
+
     // Simulate lost provenance row on canonical: unmerge must fail, not skip.
     const movedId = merged.merge.moved_channel_ids[0]
     const idx = channels.findIndex((c: any) => c.id === movedId)

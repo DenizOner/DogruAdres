@@ -768,7 +768,27 @@ export default class RehberModuleService extends RehberBaseService {
         sharedContext
       )
       if (activePair.length === 1) {
-        return { canonical, source, merge: activePair[0] }
+        // Denetci B (REH-047): a repeat whose reason/preserved_fields differ
+        // from the stored merge is a conflict (409), not a silent replay —
+        // mirrors the REH-045 create-replay pattern.
+        const existing = activePair[0] as any
+        const stable = (v: unknown): string => {
+          if (Array.isArray(v)) return `[${v.map(stable).join(",")}]`
+          if (v && typeof v === "object") {
+            return `{${Object.entries(v as Record<string, unknown>)
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([k, val]) => `${JSON.stringify(k)}:${stable(val)}`)
+              .join(",")}}`
+          }
+          return JSON.stringify(v) ?? "null"
+        }
+        if (
+          (existing.reason ?? null) !== (input.reason ?? null) ||
+          stable(existing.preserved_fields ?? {}) !== stable(input.preserved_fields ?? {})
+        ) {
+          throw new Error("REHBER_MERGE_ALREADY_EXISTS")
+        }
+        return { canonical, source, merge: existing }
       }
       const activeSourceMerge = await this.listOrgContactMerges(
         { organization_id: organizationId, source_contact_id: sourceContactId, unmerged_at: null },
