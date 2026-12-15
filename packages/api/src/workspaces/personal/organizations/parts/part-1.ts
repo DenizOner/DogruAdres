@@ -228,11 +228,10 @@ export const scriptOrganizationsDraftsPart1: string = `  function setOrgStep(n){
           if(item.has_document){
             el('organization-document-info').hidden=false;
             el('organization-document-info').textContent='Yüklü vergi levhası: v'+item.document.version+' ('+item.document.mime_type+', '+item.document.original_byte_length+' bayt)';
-            // A correction must be saved or replaced before resubmission;
-            // land on the editing step, a ready draft lands on review.
+            // Editing always lands on the fields step; review is reached
+            // again via save/upload completion or explicit navigation.
             el('organization-application-submit').hidden=item.status!=='draft';
-            if(item.status==='draft')buildOrganizationReview();
-            setOrgStep(item.status==='draft'?3:1);
+            setOrgStep(1);
           } else {
             el('organization-document-info').hidden=false;
             el('organization-document-info').textContent='Henüz vergi levhası yüklenmedi (zorunlu).';
