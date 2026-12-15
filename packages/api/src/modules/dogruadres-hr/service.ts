@@ -198,17 +198,17 @@ export default class HrModuleService extends HrBaseService {
       if (!/^daprs_[A-Za-z0-9_-]{1,80}$/.test(personId) || seen.has(personId)) continue
       seen.add(personId)
       const dedupKey = `${dedupBase}:${personId}`
-      let inserted = false
-      try {
-        const created = await this.createHrNotificationReceipts({
-          organization_id: organizationId, person_id: personId,
-          hr_audit_event_id: auditRow?.id ?? null, event_action: eventAction,
-          dedup_key: dedupKey,
-        }, ctx)
-        inserted = !!created?.id
-      } catch (error) {
-        if (!/duplicate|unique|conflict|23505/i.test(String((error as any)?.message ?? error))) throw error
-      }
+      // ON CONFLICT in-database: a caught unique violation would leave the
+      // PostgreSQL transaction aborted, so dedup must never raise.
+      const insertedRows = await manager.execute(
+        `insert into da_hr_notification_receipt
+           (id, organization_id, person_id, hr_audit_event_id, event_action, dedup_key)
+         values (?, ?, ?, ?, ?, ?)
+         on conflict (dedup_key) do nothing returning id`,
+        [`dahnt_${randomBytes(16).toString("hex")}`, organizationId, personId,
+          auditRow?.id ?? null, eventAction, dedupKey],
+      ) as any[]
+      const inserted = Array.isArray(insertedRows) && insertedRows.length === 1 && !!insertedRows[0]?.id
       if (!inserted) continue
       try {
         const prefPresent = await manager.execute(
@@ -233,7 +233,11 @@ export default class HrModuleService extends HrBaseService {
   }
 
   private async protectedOwnerIds_(organizationId: string, ctx: SharedCtx): Promise<string[]> {
-    const rows = await this.manager_(ctx).execute(
+    const manager = this.manager_(ctx)
+    const present = await manager.execute(
+      `select to_regclass('public.da_organization_membership') is not null as present`, []) as any[]
+    if (present.length !== 1 || present[0]?.present !== true) return []
+    const rows = await manager.execute(
       `select person_id from da_organization_membership
         where organization_id = ? and role = 'owner' and protected_owner = true
           and status = 'active' and revoked_at is null and deleted_at is null`,

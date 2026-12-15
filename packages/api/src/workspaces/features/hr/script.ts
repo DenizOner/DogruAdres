@@ -146,6 +146,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     hrLookupsFor=org;
     try{
       const data=await hrApi('/organization/hr?organization='+encodeURIComponent(org)+'&mode=lookups');
+      if(hrOrg()!==org)return;
       hrLookupsCache={
         departments:Array.isArray(data.departments)?data.departments:[],
         titles:Array.isArray(data.titles)?data.titles:[],
@@ -215,6 +216,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     try{
       const detail=await hrApi('/organization/hr?organization='+encodeURIComponent(org)+'&mode=detail&employee_id='+encodeURIComponent(employeeId));
       const leave=await hrApi('/organization/hr?organization='+encodeURIComponent(org)+'&mode=leave&employee_id='+encodeURIComponent(employeeId)).catch(()=>null);
+      if(hrOrg()!==org)return;
       body.replaceChildren();
       const lines=[];
       lines.push('Çalışan numarası: '+detail.employee_number);
@@ -374,6 +376,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     const host=el('hr-groups-list'); if(!host)return;
     try{
       const data=await hrApi('/organization/permission-groups?organization='+encodeURIComponent(org));
+      if(hrOrg()!==org)return;
       hrGroupsCache=Array.isArray(data.groups)?data.groups:[];
       host.replaceChildren();
       for(const g of hrGroupsCache){
@@ -435,6 +438,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     if(!membershipId){ host.textContent='Önce bir üye seçin.'; return; }
     try{
       const data=await hrApi('/organization/permission-groups?organization='+encodeURIComponent(org)+'&membership_id='+encodeURIComponent(membershipId));
+      if(hrOrg()!==org)return;
       const eff=data.effective||{};
       const head=document.createElement('p'); head.style.cssText='margin:.25rem 0;font-weight:700';
       head.textContent='Etkin yetkiler — '+hrMemberNameById(eff.membership_id||membershipId)+' — kapsam: '+(eff.scope==='organization'?'Şirket':'')+' — durum: '+(eff.status||'')+(eff.protected_owner?' — korunan Owner':'');
@@ -457,6 +461,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     const panel=el('hr-self-panel'); if(!panel||!org)return;
     try{
       const data=await hrApi('/organization/hr?organization='+encodeURIComponent(org)+'&mode=self');
+      if(hrOrg()!==org)return;
       panel.hidden=false;
       const body=el('hr-self-body'); body.replaceChildren();
       const e=data.employee||{};
@@ -497,6 +502,8 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     // #657: switching organization (or losing access) drops every
     // employee-scoped rendering immediately — amounts and documents from
     // the previous context must not linger until the next fetch settles.
+    // Loaders additionally discard completions whose captured org no
+    // longer matches the workspace org (generation guard below).
     hrSelectedEmployee=null;
     const detailBody=el('hr-detail-body'); if(detailBody)detailBody.replaceChildren();
     const detailStatus=el('hr-detail-status'); if(detailStatus)detailStatus.textContent='';
@@ -504,6 +511,14 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     hrSelfTypesCache=[];
     const typeSel=el('hr-self-leave-type'); if(typeSel)typeSel.replaceChildren();
     const docPeriod=el('hr-doc-period'); if(docPeriod)docPeriod.replaceChildren();
+    const groupsList=el('hr-groups-list'); if(groupsList)groupsList.replaceChildren();
+    const effResults=el('hr-effective-results'); if(effResults)effResults.replaceChildren();
+    hrGroupsCache=[];
+    hrGroupMembersCache=[]; hrGroupMembersFor=null;
+    hrLookupsCache={departments:[],titles:[],leaveTypes:[]}; hrLookupsFor=null;
+    for(const sid of ['hr-group-edit-select','hr-group-member-group','hr-group-member-person','hr-personal-member','hr-effective-member','hr-period-department','hr-period-title','hr-period-store','hr-leave-type','hr-balance-type','hr-archive-id','hr-rename-id']){
+      const s=el(sid); if(s)s.replaceChildren();
+    }
   }
   function initHr(){
     const org=hrOrg();

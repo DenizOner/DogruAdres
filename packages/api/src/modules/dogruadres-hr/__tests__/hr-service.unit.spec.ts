@@ -441,6 +441,20 @@ describe("HR service (doubled CRUD seam)", () => {
 
   it("REM-06: leave lifecycle writes receipts to the linked employee only (no amounts), expiry queue dedups by document window", async () => {
     const { svc, cols, ctx, ownerAdapter } = makeService()
+    // Raw-SQL dispatcher: receipt INSERT ... ON CONFLICT RETURNING through
+    // the doubled manager records into the notifications collection.
+    const baseExecute2 = ctx.transactionManager.execute
+    ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
+      if (sql.includes("to_regclass")) return [{ present: true }]
+      if (sql.includes("insert into da_hr_notification_receipt")) {
+        const row: any = { id: params[0], organization_id: params[1], person_id: params[2], hr_audit_event_id: params[3], event_action: params[4], dedup_key: params[5] }
+        cols.notifications.rows.push(row)
+        return [row]
+      }
+      if (sql.includes("da_notification_digest_queue") || sql.includes("da_person_notification_preference")) return []
+      if (sql.includes("from da_organization_membership")) return [{ person_id: "daprs_second_owner" }]
+      return baseExecute2(sql, params)
+    }
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
     await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx, "daomem_t1")
     expect(cols.notifications.rows.some((r: any) => r.event_action === "employee.person_linked" && r.person_id === "daprs_owner")).toBe(true)
@@ -449,9 +463,8 @@ describe("HR service (doubled CRUD seam)", () => {
     const req: any = await svc.createLeaveRequest(ORG, emp.id,
       { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03" }, ownerAdapter, ctx)
     const requested = cols.notifications.rows.filter((r: any) => r.event_action === "leave.requested")
-    expect(requested.length).toBe(1)
-    expect(requested[0].person_id).toBe("daprs_owner")
-    expect(JSON.stringify(requested[0])).not.toContain("960")
+    expect(requested.map((r: any) => r.person_id).sort()).toEqual(["daprs_owner", "daprs_second_owner"])
+    expect(JSON.stringify(requested)).not.toContain("960")
     const managerAdapter = async (_op: string, organizationId: string) => ({
       organizationId, personId: "daprs_manager", actorType: "user" as const,
       actorId: "user_manager", role: "admin" as const,
@@ -469,7 +482,6 @@ describe("HR service (doubled CRUD seam)", () => {
       if (sql.includes("from da_hr_document")) {
         return [{ id: doc.id, organization_id: ORG, employee_id: emp.id, valid_to: "2026-01-20T00:00:00.000Z" }]
       }
-      if (sql.includes("from da_organization_membership")) return [{ person_id: "daprs_second_owner" }]
       return baseExecute(sql, _params)
     }
     const first = await svc.queueDocumentExpiryNotifications(new Date("2026-01-10T00:00:00Z"), ctx)

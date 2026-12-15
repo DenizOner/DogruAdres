@@ -215,12 +215,14 @@ const HR_TABLES: Record<string, string> = {
   HrLeaveRequests: "da_hr_leave_request", HrLeaveBalanceEntries: "da_hr_leave_balance_entry",
   HrDocuments: "da_hr_document", HrDocumentVersions: "da_hr_document_version",
   HrAuditEvents: "da_hr_audit_event", HrAuditOutboxes: "da_hr_audit_outbox",
+  HrNotificationReceipts: "da_hr_notification_receipt",
 }
 const HR_PREFIXES: Record<string, string> = {
   HrEmployees: "dahem", HrEmploymentPeriods: "dahep", HrDepartments: "dahed",
   HrTitles: "dahet", HrCompensations: "dahcp", HrLeaveTypes: "dahlt",
   HrLeaveRequests: "dahlr", HrLeaveBalanceEntries: "dahlb", HrDocuments: "dahdc",
   HrDocumentVersions: "dahdv", HrAuditEvents: "dahae", HrAuditOutboxes: "dahao",
+  HrNotificationReceipts: "dahnt",
 }
 const hrVal = (v: unknown) =>
   v instanceof Date ? v.toISOString() : v && typeof v === "object" ? JSON.stringify(v) : v

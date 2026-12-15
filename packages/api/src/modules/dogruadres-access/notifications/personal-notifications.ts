@@ -287,7 +287,7 @@ export class PersonalNotifications {
        organization ?? '', organization ?? '',
        s.person_id,
        organization ?? '', organization ?? '',
-       s.person_id, organization ?? '', organization ?? '', offset])
+       s.person_id, s.person_id, organization ?? '', organization ?? '', offset])
     // Exactly one SQL statement determines the list, unread count and page.
     // A stored reason, actor identifier or staff grant never crosses the API.
     return {
