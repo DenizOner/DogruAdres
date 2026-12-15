@@ -121,6 +121,17 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     expect(service.personalRegisterCustomer).toHaveBeenCalledTimes(1)
     expect(res.status).toHaveBeenCalledWith(200)
   })
+  it("rejects passwords violating the canonical policy before any native write",async()=>{
+    // Canonical policy (DA-FOUNDATION-COMPLETE-02 §2.1): 8–128 + upper +
+    // lower + digit + special. Frontend bypass must not save a weak one.
+    for(const password of ["Aa1!bcd","aaaaaaa1!","AAAAAAA1!","Abcdefgh!","Abcdefg1","Abcdefg1 ","12345678","Abcdefghij1!".repeat(10)+"Abcdefghi","Sifre123!"]){
+      req.body={...valid,password}
+      await POST(req,res)
+      expect(res.status).toHaveBeenLastCalledWith(400)
+    }
+    expect(auth.register).not.toHaveBeenCalled()
+    expect(service.personalRegisterCustomer).not.toHaveBeenCalled()
+  })
   it("never auto-merges an existing User/Member identity into a Person from email equality",async()=>{
     auth.authenticate.mockResolvedValue({success:true,authIdentity:{
       id:"authid_own",app_metadata:{user_id:"usr_other"},

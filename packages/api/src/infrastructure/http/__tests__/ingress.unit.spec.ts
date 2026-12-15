@@ -5,7 +5,7 @@ const routeContracts = require("../../../../integration-tests/session-vertical/p
 describe("personal ingress (unit contract only)",()=>{
   beforeEach(()=>{process.env.DOGRUADRES_IDENTITY_ENABLED="true";process.env.DOGRUADRES_PUBLIC_ORIGIN="https://example.invalid"})
   afterEach(()=>{delete process.env.DOGRUADRES_IDENTITY_ENABLED;delete process.env.DOGRUADRES_PUBLIC_ORIGIN})
-  async function probe(path:string,method="GET",authorization?:string,bound=false){const next=jest.fn();const res:any={status:jest.fn().mockReturnThis(),json:jest.fn()};await nativeIngress({originalUrl:path,method,headers:{authorization},...(authorization?.startsWith('Basic ')?{auth_context:{actor_type:'api-key',actor_id:'key'}}:{}),scope:{resolve:()=>({personalNativeCredential:async()=>bound?{}:null,personalMachineGrant:async()=>true})}} as any,res,next);return {next,res}}
+  async function probe(path:string,method="GET",authorization?:string,bound=false,body?:unknown){const next=jest.fn();const res:any={status:jest.fn().mockReturnThis(),json:jest.fn()};await nativeIngress({originalUrl:path,method,headers:{authorization},...(authorization?.startsWith('Basic ')?{auth_context:{actor_type:'api-key',actor_id:'key'}}:{}),body,scope:{resolve:()=>({personalNativeCredential:async()=>bound?{}:null,personalMachineGrant:async()=>true})}} as any,res,next);return {next,res}}
   it("matches scoped route exports at native ingress and denies unexported methods",async()=>{
     const routes = routeContracts.publicRouteContracts("native") as Array<{path:string,methods:string[]}>
     for(const route of routes){
@@ -221,8 +221,38 @@ describe("personal ingress (unit contract only)",()=>{
     expect(next).not.toHaveBeenCalled();expect(res.status).toHaveBeenCalledWith(401)
   })
   it("leaves purpose-bound reset credentials to Medusa's single-use purpose validator",async()=>{
-    expect((await probe("/auth/customer/emailpass/update","POST","Bearer reset-purpose")).next).toHaveBeenCalled()
+    // Canonical policy gate (DA-FOUNDATION-COMPLETE-02 §2.1): a compliant
+    // new password passes ingress to the native single-use validator;
+    // a weak one is refused BEFORE the native token can be consumed.
+    expect((await probe("/auth/customer/emailpass/update","POST","Bearer reset-purpose",false,{password:"Kamyon9!Oto"})).next).toHaveBeenCalled()
     expect((await probe("/auth/customer/emailpass/reset-password","POST")).next).toHaveBeenCalled()
+    for(const actor of ["customer","user","member"]){
+      for(const password of ["short","alllowercase1!","ALLUPPERCASE1!","NoDigitHere!","NoSpecial123","Abcdefg1 ","Abcdefghij1!".repeat(10)+"Abcdefghi"]){
+        const denied=await probe(`/auth/${actor}/emailpass/update`,"POST","Bearer reset-purpose",false,{password})
+        expect(denied.next).not.toHaveBeenCalled()
+        expect(denied.res.status).toHaveBeenCalledWith(400)
+      }
+      const noBody=await probe(`/auth/${actor}/emailpass/update`,"POST","Bearer reset-purpose")
+      expect(noBody.next).not.toHaveBeenCalled()
+      expect(noBody.res.status).toHaveBeenCalledWith(400)
+      // Normalization variants admitted by the allowlist must hit the
+      // same gate (Denetçi Finding 1): trailing slash, double slash,
+      // URL-encoded and mixed-case spellings.
+      for(const variant of [`/auth/${actor}/emailpass/update/`,`//auth/${actor}/emailpass/update`,`/auth/${actor}/emailpass/%75pdate`,`/AUTH/${actor.toUpperCase()}/EMAILPASS/UPDATE`]){
+        const denied=await probe(variant,"POST","Bearer reset-purpose",false,{password:"short"})
+        expect(denied.next).not.toHaveBeenCalled()
+        expect(denied.res.status).toHaveBeenCalledWith(400)
+      }
+    }
+  })
+  it("keeps native emailpass register closed for every actor and credential",async()=>{
+    for(const actor of ["customer","user","member"]){
+      for(const credential of [undefined,"Bearer stolen","Basic invalid"]){
+        const denied=await probe(`/auth/${actor}/emailpass/register`,"POST",credential,true,{email:"a@b.invalid",password:"Kamyon9!Oto"})
+        expect(denied.next).not.toHaveBeenCalled()
+        expect(denied.res.status).toHaveBeenCalledWith(401)
+      }
+    }
   })
   it.each(["/hooks/private","/hooks/payment/provider/extra","/cloud/auth/users","/plugin/private","/personal-future","/personal/private","/static/private","/dashboard/api/private"])("unknown/native namespaces fail closed: %s",async path=>{
     expect((await probe(path,"POST","Bearer stolen")).res.status).toHaveBeenCalledWith(401)

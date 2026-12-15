@@ -249,6 +249,32 @@ export const updateCustomerAddress = async (formData: FormData): Promise<Custome
 };
 
 export const updateCustomerPassword = async (password: string, token: string): Promise<CustomerActionResult> => {
+  // Canonical password policy (DA-FOUNDATION-COMPLETE-02 §2.1) is
+  // enforced server-side by the project-layer gate in front of the
+  // native /update endpoint; this action additionally refuses to
+  // forward a password that cannot satisfy it. The backend remains the
+  // authority — a direct API caller cannot bypass the gate.
+  const codePoints = [...password].length
+  let hasLower = false
+  let hasUpper = false
+  let hasDigit = false
+  let hasSpecial = false
+  for (const ch of password) {
+    if (ch >= '0' && ch <= '9') { hasDigit = true; continue }
+    if (/\s/.test(ch)) continue
+    const lower = ch.toLowerCase()
+    const upper = ch.toUpperCase()
+    if (ch !== lower) hasUpper = true
+    else if (ch !== upper) hasLower = true
+    const isCasedLetter = ch !== lower || ch !== upper
+    const isCaselessLetter =
+      /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\u1100-\u11FF\u0400-\u04FF\u0590-\u05FF\u05F3-\u05FF\u0600-\u06FF\u0900-\u097F\u0E01-\u0E7F\u0370-\u03FF\u10A0-\u10FF\u1E00-\u1EFF]/.test(ch)
+    if (!isCasedLetter && !isCaselessLetter) hasSpecial = true
+  }
+  const policyOk = codePoints >= 8 && codePoints <= 128 && hasUpper && hasLower && hasDigit && hasSpecial
+  if (!policyOk) {
+    return { success: false, error: 'Parola politikası karşılanmıyor. Lütfen koşulları kontrol edin.' }
+  }
   // KM-11 (#780): the reset token is bound by the native Auth workflow to
   // its issuing identity (customer/user/member primary). The storefront
   // reset form must therefore try the actor the link was issued for —

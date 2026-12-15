@@ -4,7 +4,7 @@ import { z } from "@medusajs/framework/zod"
 import { createCustomerAccountWorkflow } from "@medusajs/medusa/core-flows"
 import { access, enabled, trustedOrigin, visitorRateAddress } from "../../../infrastructure/http/security"
 import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
-import { isStrongPassword } from "./password-policy"
+import { isStrongPassword } from "../../../infrastructure/http/password-policy"
 
 export const AUTHENTICATE = false
 
@@ -14,7 +14,7 @@ const form = z.object({
   first_name:z.string().trim().min(1).max(50),
   last_name:z.string().trim().min(1).max(50),
   email:z.string().trim().email().max(254),
-  password:z.string().min(1).max(128),
+  password:z.string().min(1),
   mobile_phone:z.string().regex(/^\+?[0-9]{6,20}$/),
 }).strict()
 
@@ -28,6 +28,10 @@ export const POST = async (req:MedusaRequest,res:MedusaResponse) => {
   const parsed=form.safeParse(req.body)
   if(!parsed.success)return res.status(400).json({message:"Invalid registration information"})
   const {first_name,last_name,password,mobile_phone}=parsed.data
+  // Canonical policy counts Unicode code points; the zod schema above
+  // intentionally has no UTF-16 .max(128) so astral-bearing passwords
+  // are judged by the same rule on both sides.
+  if(!isStrongPassword(password))return res.status(400).json({message:"Invalid registration information"})
   const email=parsed.data.email.trim().toLowerCase()
   const source=visitorRateAddress(req)
   if(!source)return res.status(403).json({message:"Access denied"})
@@ -36,7 +40,6 @@ export const POST = async (req:MedusaRequest,res:MedusaResponse) => {
     if(!await service.personalLoginAttempt(digest("person-register:"+email),source))
       return res.status(429).json({message:"Try again later"})
   }catch{return res.status(503).json({message:"Service unavailable"})}
-  if(!isStrongPassword(password))return res.status(400).json({message:"Invalid registration information"})
 
   const auth:IAuthModuleService=req.scope.resolve("auth")
   const proof={body:{email,password},headers:{},query:{},url:req.url,protocol:req.protocol}

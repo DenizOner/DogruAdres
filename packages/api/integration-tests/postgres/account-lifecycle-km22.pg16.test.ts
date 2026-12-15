@@ -36,6 +36,12 @@ import { Migration20261028150000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261103200000 } from "../../src/modules/dogruadres-access/migrations/Migration20261103200000"
 import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
 import { Migration20261216000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261216000000"
+import { Migration20261021231000 } from "../../src/modules/dogruadres-access/migrations/Migration20261021231000"
+import { Migration20261104090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261104090000"
+import { Migration20261020230300 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230300"
+import { Migration20261021230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261021230000"
+import { Migration20261202000000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261202000000"
+import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213120000"
 import { IdentitySessions } from "../../src/modules/dogruadres-access/sessions/identity-session"
 import { identityCoreOperationsForTest } from "./permission-groups-harness"
 
@@ -126,6 +132,16 @@ async function main() {
       await migrate(tx, Migration20261028150000)
       await migrate(tx, Migration20261103200000)
       await migrate(tx, Migration20261209130000)
+      await migrate(tx, Migration20261104090000)
+      await migrate(tx, Migration20261021231000)
+      await migrate(tx, Migration20261020230300)
+      await migrate(tx, Migration20261021230000)
+      await migrate(tx, Migration20261202000000)
+      await migrate(tx, Migration20261213120000)
+      // Medusa core "order" stub: the retained-orders class counts
+      // customer_id rows; the real core DDL is covered by the full
+      // Medusa migration suites. Absence must fail closed (FND-02).
+      await tx.unsafe(`create table "order" (id text primary key, customer_id text)`)
       await tx.unsafe(
         "insert into da_person(id,display_name,mobile_phone) values ($1,'Platform Görevlisi',null),($2,'Hedef Kişi','+905551112233'),($3,'Üye Kişi',null),($4,'Taze Kayıt','+905554443322')",
         [STAFF, TARGET, MEMBER, FRESH],
@@ -204,6 +220,7 @@ async function main() {
       // MEMBER has an org membership (retained company history).
       const memberToken = opaqueToken()
       await db.begin(async (tx: Query) => { await seedSession(tx, MEMBER, memberToken) })
+      ;(globalThis as Record<string, unknown>).__km22dMemberToken = memberToken
       const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(memberToken, {}, ctx))
       assert.ok(req?.id)
       const processed = await inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: req!.id }, ctx))
@@ -238,6 +255,40 @@ async function main() {
       assert.equal(oldSessionAlive, false, "anonymized person's old session must fail closed")
       const audits = await db.unsafe("select count(*)::int as n from da_audit_event where action='person.deletion_anonymized'")
       assert.equal(audits[0].n, 1)
+    })
+
+    await check("anonymized person cannot be reactivated (FND-05)", async () => {
+      // FRESH was anonymized above and has disabled_at set; suspension
+      // reactivation must refuse and leave the person disabled.
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalReactivateAccount(staffToken, { person_id: FRESH, reason: "geri getirme denemesi" }, ctx)))
+      const row = (await db.unsafe("select disabled_at from da_person where id=$1", [FRESH]))[0]
+      assert.ok(row.disabled_at !== null, "anonymized person must stay disabled")
+    })
+
+    await check("missing retained table fails closed without anonymizing (FND-02)", async () => {
+      // MEMBER's membership row is removed so it would otherwise be
+      // anonymizable; then the rehber retention table is dropped to
+      // simulate schema drift — processing must refuse (fail closed),
+      // leave the person untouched and write no anonymize audit.
+      await db.unsafe("delete from da_organization_membership where person_id=$1", [MEMBER])
+      const before = (await db.unsafe("select display_name from da_person where id=$1", [MEMBER]))[0]
+      // Reuse the session seeded by the blocked-retention check above;
+      // seeding again would collide on the actor-mapping primary key.
+      const reqToken = (globalThis as Record<string, unknown>).__km22dMemberToken as string
+      assert.ok(reqToken, "member session token must be retained from the previous check")
+      const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(reqToken, {}, ctx))
+      assert.ok(req?.id)
+      const requestId = req.id
+      await db.unsafe(`drop table "da_org_contact"`)
+      await assert.rejects(
+        inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: requestId }, ctx)),
+        "missing retention table must block processing fail-closed",
+      )
+      const after = (await db.unsafe("select display_name,disabled_at from da_person where id=$1", [MEMBER]))[0]
+      assert.equal(after.display_name, before.display_name, "person must not be anonymized on schema drift")
+      assert.equal(after.disabled_at, null, "person must not be disabled on schema drift")
+      const audits = await db.unsafe("select count(*)::int as n from da_audit_event where action='person.deletion_anonymized' and target_id=$1", [MEMBER])
+      assert.equal(audits[0].n, 0)
     })
 
     process.stdout.write(`PASS DR-04 account-lifecycle PG16 acceptance executed ${count} checks\n`)
