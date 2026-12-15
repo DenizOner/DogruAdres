@@ -126,11 +126,6 @@ async function main() {
       await migrate(tx, Migration20261020230000)
       await migrate(tx, Migration20261025120000)
       await migrate(tx, Migration20261209130000)
-      // Credential ledger table exists in production migrations before
-      // Migration20261021230000 alters it; the subset chain needs it.
-      await tx.unsafe(`create table if not exists da_native_credential (
-        token_hash text primary key, session_id text not null references da_browser_session(id),
-        ciphertext text not null, created_at timestamptz not null default clock_timestamp())`)
       await migrate(tx, Migration20261021230000)
       await migrate(tx, Migration20261021231000)
       await migrate(tx, Migration20261021233000)
