@@ -7,6 +7,7 @@ export const scriptMemberships: string = `  function clearMemberships(){
     if(el('employees-status'))el('employees-status').textContent='';
     if(el('employee-alias-form'))el('employee-alias-form').hidden=true;
     if(el('employees-panel'))el('employees-panel').hidden=true;
+    clearOwnerRemovals();
     employeesState={currentCursor:null,nextCursor:null,search:'',hasMore:false,stack:[]};
   }
   // currentCursor = cursor used to fetch the visible page (null = first page);
@@ -130,6 +131,120 @@ export const scriptMemberships: string = `  function clearMemberships(){
   };
   if(el('employee-alias-cancel'))el('employee-alias-cancel').onclick=()=>{el('employee-alias-form').hidden=true;aliasTarget=null;};
 
+  // DR-01 (#780) owner-removal process UI. Server enforces every
+  // transition (seniority, last-owner, 10+20 windows, staff review);
+  // the buttons below are navigation only.
+  let ownerRemovalSeq=0,ownerRemovalTarget=null;
+  function clearOwnerRemovals(){
+    ownerRemovalSeq++;ownerRemovalTarget=null;
+    if(el('owner-removals')){el('owner-removals').replaceChildren();el('owner-removals').ariaBusy='false';}
+    if(el('owner-removals-status'))el('owner-removals-status').textContent='';
+    if(el('owner-removals-panel'))el('owner-removals-panel').hidden=true;
+    if(el('owner-removal-initiate-form'))el('owner-removal-initiate-form').hidden=true;
+    if(el('owner-removal-review-form'))el('owner-removal-review-form').hidden=true;
+  }
+  globalThis.clearOwnerRemovals=clearOwnerRemovals;
+  async function actOnOwnerRemoval(action,removalId,extra){
+    const org=currentOrg,orgRequest=organizationRequest,epoch=viewEpoch,person=currentPersonId;
+    if(!org||!person||document.hidden||el('workspace').hidden)return null;
+    const seq=++ownerRemovalSeq;
+    const current=()=>seq===ownerRemovalSeq&&epoch===viewEpoch&&person===currentPersonId&&org===currentOrg&&!document.hidden&&!el('workspace').hidden;
+    el('owner-removals-status').textContent='İşlem gönderiliyor…';
+    try{
+      const body=Object.assign({action,removal_id:removalId},extra||{});
+      const res=await api('/organization/owner-removals',{method:'POST',body:JSON.stringify(body)});
+      if(!current())return null;
+      el('owner-removals-status').textContent='İşlem tamamlandı.';
+      await loadOwnerRemovals(org,orgRequest);
+      return res;
+    }catch(err){
+      if(!current())return null;
+      el('owner-removals-status').textContent='İşlem tamamlanamadı: '+err.message;
+      return null;
+    }
+  }
+  globalThis.actOnOwnerRemoval=actOnOwnerRemoval;
+  async function loadOwnerRemovals(org,request){
+    if(request!==organizationRequest||currentOrg!==org)return;
+    const panel=el('owner-removals-panel');if(!panel)return;
+    let epoch=0,person='';
+    try{epoch=viewEpoch;person=currentPersonId;}catch{return;}
+    if(!person)return;
+    const seq=++ownerRemovalSeq;
+    const current=()=>seq===ownerRemovalSeq&&epoch===viewEpoch&&person===currentPersonId&&org===currentOrg&&!document.hidden&&!el('workspace').hidden;
+    panel.hidden=false;
+    el('owner-removals').replaceChildren();el('owner-removals').ariaBusy='true';
+    el('owner-removals-status').textContent='Kaldırma süreçleri yükleniyor…';
+    try{
+      const data=await api('/organization/owner-removals?organization='+encodeURIComponent(org));
+      if(!current())return;
+      if(!Array.isArray(data.removals))throw new Error('Invalid owner-removal response');
+      el('owner-removals').replaceChildren();
+      if(!data.removals.length){
+        const p=document.createElement('p');p.textContent='Bu kuruluşta yürüyen kaldırma süreci yok.';el('owner-removals').append(p);
+      }
+      for(const r of data.removals){
+        const row=document.createElement('div');
+        row.style.cssText='display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;padding:.5rem 0;border-bottom:1px solid var(--da-line-light)';
+        const label=document.createElement('span');
+        const when=r.notice_at?'Bildirim: '+String(r.notice_at):'';
+        label.textContent='Kaldırma '+r.state+(when?' — '+when:'')+(r.reason?' — Gerekçe: '+r.reason:'');
+        label.style.flex='1 1 14rem';
+        row.append(label);
+        const mine=r.target_person_id===currentPersonId;
+        const addBtn=(text,fn)=>{
+          const b=document.createElement('button');b.type='button';b.textContent=text;
+          b.onclick=async()=>{b.disabled=true;await fn();};
+          row.append(b);return b;
+        };
+        if(mine&&r.state==='notice_sent')addBtn('İtiraz et',async()=>{await actOnOwnerRemoval('object',r.id,{})});
+        if(r.state==='notice_sent'||r.state==='objected')addBtn('Yürüt (10. gün)',async()=>{await actOnOwnerRemoval('execute',r.id,{})});
+        if(mine&&r.state==='removed')addBtn('İnceleme iste',async()=>{ownerRemovalTarget=r.id;el('owner-removal-review-form').hidden=false;el('owner-removal-review-reason').focus();});
+        el('owner-removals').append(row);
+      }
+      el('owner-removals-status').textContent=data.removals.length?'Kaldırma süreçleri güncellendi.':'Gösterilecek süreç bulunmuyor.';
+    }catch(err){
+      if(!current())return;
+      el('owner-removals').replaceChildren();
+      el('owner-removals-status').textContent=[401,403,404].includes(err.httpStatus)?'Kaldırma süreçlerini görüntüleme izniniz yok.':'Kaldırma süreçleri yüklenemedi. Yeniden deneyin.';
+    }finally{
+      if(seq===ownerRemovalSeq&&epoch===viewEpoch&&person===currentPersonId){el('owner-removals').ariaBusy='false';}
+    }
+  }
+  globalThis.loadOwnerRemovals=loadOwnerRemovals;
+  if(el('owner-removal-initiate-form'))el('owner-removal-initiate-form').onsubmit=async e=>{
+    e.preventDefault();
+    const org=currentOrg,orgRequest=organizationRequest,epoch=viewEpoch,person=currentPersonId;
+    if(!org||!person||document.hidden||el('workspace').hidden)return;
+    const membershipId=el('owner-removal-membership-id').value.trim();
+    const reason=el('owner-removal-reason').value.trim();
+    if(!membershipId||!reason)return;
+    const btn=e.target.querySelector('button[type=submit]');if(btn&&btn.disabled)return;if(btn)btn.disabled=true;
+    try{
+      const res=await api('/organization/owner-removals',{method:'POST',body:JSON.stringify({action:'initiate',organization_id:org,membership_id:membershipId,reason})});
+      if(epoch!==viewEpoch||person!==currentPersonId||org!==currentOrg)return;
+      el('owner-removal-initiate-form').hidden=true;
+      el('owner-removal-membership-id').value='';el('owner-removal-reason').value='';
+      el('owner-removals-status').textContent='Süreç başlatıldı.';
+      await loadOwnerRemovals(org,orgRequest);
+    }catch(err){
+      if(epoch===viewEpoch&&person===currentPersonId&&org===currentOrg)el('owner-removals-status').textContent='Süreç başlatılamadı: '+err.message;
+    }finally{if(btn)btn.disabled=false;}
+  };
+  if(el('owner-removal-initiate-cancel'))el('owner-removal-initiate-cancel').onclick=()=>{el('owner-removal-initiate-form').hidden=true;};
+  if(el('owner-removal-review-form'))el('owner-removal-review-form').onsubmit=async e=>{
+    e.preventDefault();
+    const target=ownerRemovalTarget;if(!target)return;
+    const reason=el('owner-removal-review-reason').value.trim();
+    const btn=e.target.querySelector('button[type=submit]');if(btn&&btn.disabled)return;if(btn)btn.disabled=true;
+    try{
+      await actOnOwnerRemoval('request_review',target,reason?{reason}:{});
+      el('owner-removal-review-form').hidden=true;el('owner-removal-review-reason').value='';
+      ownerRemovalTarget=null;
+    }finally{if(btn)btn.disabled=false;}
+  };
+  if(el('owner-removal-review-cancel'))el('owner-removal-review-cancel').onclick=()=>{el('owner-removal-review-form').hidden=true;ownerRemovalTarget=null;};
+
   function membershipError(e){return [401,403,404].includes(e.httpStatus)?'Üyelik listesini görüntüleme izniniz yok.':'Üyelik listesi yüklenemedi. Yeniden deneyin.'}
   async function memberships(org,request){
     if(request!==organizationRequest||currentOrg!==org)return;el('memberships').replaceChildren();
@@ -171,11 +286,21 @@ export const scriptMemberships: string = `  function clearMemberships(){
             el('memberships').append(ob);
           }
           // Protected Owner removal/reduction is NOT an ordinary member action.
-          // It needs the approved notice/appeal workflow; no unsafe button.
+          // It needs the approved notice/appeal workflow (panel above).
           if(m.protected_owner || m.role==='owner'){
             const note=document.createElement('span');
             note.textContent=' Korunan Owner: kaldırma veya rol düşürme için güvenli inceleme süreci gereklidir.';
             el('memberships').append(note);
+            if(canManageOwners && m.person_id!==currentPersonId){
+              const ib=document.createElement('button');ib.type='button';ib.textContent='Kaldırma süreci başlat';
+              ib.onclick=()=>{
+                if(request!==organizationRequest||currentOrg!==org)return;
+                el('owner-removal-membership-id').value=m.id;
+                el('owner-removal-initiate-form').hidden=false;
+                el('owner-removal-reason').focus();
+              };
+              el('memberships').append(ib);
+            }
           }else{
             const b=document.createElement('button');b.textContent='Üyeliği iptal et '+m.id;b.onclick=async()=>{
               if(request!==organizationRequest||currentOrg!==org)return;b.disabled=true;
@@ -186,6 +311,9 @@ export const scriptMemberships: string = `  function clearMemberships(){
       }
       el('memberships-status').textContent=data.memberships.length?'Üyelik listesi güncellendi.':'Gösterilecek üyelik bulunmuyor.';
       if(canManageOwners)await loadEmployees(org,request,{});
+      // Owner-removal panel is additive: its failure must never clear
+      // the memberships list rendered above.
+      try{if(canManageOwners)await loadOwnerRemovals(org,request);else clearOwnerRemovals();}catch{}
     }catch(e){
       if(request!==organizationRequest||currentOrg!==org)return;
       el('memberships').replaceChildren();

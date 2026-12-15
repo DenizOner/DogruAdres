@@ -289,6 +289,9 @@ describe("personal memberships route", () => {
       }
       const context = createContext({
         el,
+        // DR-01 owner-removal guards read the workspace epoch; the real
+        // page defines it in lifecycle head (outside this harness slice).
+        viewEpoch: 0,
         // Notification transport has its own real-browser coverage; this VM
         // isolates membership response ordering and must provide its boundary.
         clearNotifications: () => { el('notification-list').replaceChildren(); el('notification-bell').hidden = true },
@@ -319,15 +322,26 @@ describe("personal memberships route", () => {
 
     // #778 Slice 5: protected-Owner memberships() also loads the employees
     // panel; owner-flow tests must drain that pending call (empty page).
+    // DR-01: the same flow now also loads owner-removals; drain those too.
     const makeDrainEmployees = (h: ReturnType<typeof createUiHarness>) => {
       const seen = new Set<any>()
       return async () => {
         for (;;) {
-          const p = h.state.pending.find(x => x.path.includes("mode=employees") && !seen.has(x))
-          if (!p) return
-          seen.add(p)
-          p.resolve({ employees: [], has_more: false, next_cursor: null })
-          await settle()
+          const emp = h.state.pending.find(x => x.path.includes("mode=employees") && !seen.has(x))
+          if (emp) {
+            seen.add(emp)
+            emp.resolve({ employees: [], has_more: false, next_cursor: null })
+            await settle()
+            continue
+          }
+          const rem = h.state.pending.find(x => x.path.startsWith("/organization/owner-removals") && !seen.has(x))
+          if (rem) {
+            seen.add(rem)
+            rem.resolve({ removals: [] })
+            await settle()
+            continue
+          }
+          return
         }
       }
     }
@@ -354,6 +368,9 @@ describe("personal memberships route", () => {
       expect(controls.some((x:any)=>x.textContent==="Owner rolünü Admin yap mem_owner")).toBe(false)
       expect(controls.some((x:any)=>x.textContent==="Üyeliği iptal et mem_owner")).toBe(false)
       expect(controls.some((x:any)=>x.textContent.includes("Korunan Owner: kaldırma veya rol düşürme"))).toBe(true)
+      // DR-01: panel visible for protected Owner, initiate button absent for self.
+      expect(h.el("owner-removals-panel").hidden).toBe(false)
+      expect(h.el("owner-removals").children.some((x:any)=>x.textContent?.includes("yürüyen kaldırma süreci yok"))).toBe(true)
       const promote = h.el("memberships").children.find((x: any) => x.textContent === "Korumalı Owner yap mem_ordinary")
       expect(promote).toBeDefined()
       const click = promote.onclick()
@@ -535,6 +552,9 @@ describe("personal memberships route", () => {
       expect(empCall().path).not.toContain("cursor=")
       empCall().resolve({ employees: [emp1], has_more: true, next_cursor: "mem_e1" })
       await settle()
+      // DR-01: drain the additive owner-removals fetch spawned after
+      // employees so it cannot stall the pagination assertions.
+      await makeDrainEmployees(h)()
       expect(h.el("employees").children).toHaveLength(1)
       // Next: fetches with page-1 last-row cursor.
       const nextDone = h.el("employees-next").onclick()

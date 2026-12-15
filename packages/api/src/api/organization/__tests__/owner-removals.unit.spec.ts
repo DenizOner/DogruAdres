@@ -1,74 +1,102 @@
 import { GET, POST } from "../owner-removals/route"
-import { access, csrf, enabled } from "../../../infrastructure/http/security"
+import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 
 jest.mock("../../../infrastructure/http/security", () => ({
   access: jest.fn(),
-  csrf: jest.fn(async () => true),
-  enabled: jest.fn(() => true),
+  csrf: jest.fn(),
+  enabled: jest.fn(),
   sessionToken: jest.fn(() => "synthetic-token"),
 }))
 
-/** DR-01 (#780) route contract: shape validation + delegation only;
- * all process authorization lives in the service. */
-describe("DR-01 owner-removals route contract (mock-only)", () => {
-  const org = "daorg_testorg"
-  let service: any
-  let req: any
+const ORG = "daorg_01M0TESTORGANIZATION123456"
+const MEM = "daomem_01M0TESTMEMBERSHIP12345"
+const REM = "daorem_01M0TESTREMOVAL123456"
+
+describe("owner-removals route (DR-01 FND-07)", () => {
   let res: any
+  let service: any
+  const makeRes = () => {
+    const r: any = {}
+    r.setHeader = jest.fn()
+    r.status = jest.fn(() => r)
+    r.json = jest.fn(() => r)
+    return r
+  }
 
   beforeEach(() => {
     jest.clearAllMocks()
-    ;(enabled as jest.Mock).mockReturnValue(true)
-    ;(csrf as jest.Mock).mockResolvedValue(true)
+    res = makeRes()
     service = {
-      personalListOwnerRemovals: jest.fn().mockResolvedValue([{ id: "r1", state: "pending_objection" }]),
-      personalInitiateOwnerRemoval: jest.fn().mockResolvedValue({ id: "r1", state: "pending_objection", seniority_days: 40 }),
-      personalObjectOwnerRemoval: jest.fn().mockResolvedValue({ id: "r1", state: "objected" }),
-      personalExecuteOwnerRemoval: jest.fn().mockResolvedValue({ id: "r1", state: "executed" }),
-      personalRequestOwnerRemovalReview: jest.fn().mockResolvedValue({ id: "r1", state: "review_requested" }),
-      personalDecideOwnerRemovalReview: jest.fn().mockResolvedValue({ id: "r1", outcome: "reversed", state: "review_reversed" }),
+      personalListOwnerRemovals: jest.fn(),
+      personalInitiateOwnerRemoval: jest.fn(),
+      personalObjectOwnerRemoval: jest.fn(),
+      personalExecuteOwnerRemoval: jest.fn(),
+      personalRequestOwnerRemovalReview: jest.fn(),
+      personalDecideOwnerRemovalReview: jest.fn(),
     }
     ;(access as jest.Mock).mockReturnValue(service)
-    req = { query: { organization: org }, body: {}, headers: {} }
-    res = { setHeader: jest.fn(), status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() }
+    ;(enabled as jest.Mock).mockReturnValue(true)
+    ;(csrf as jest.Mock).mockResolvedValue(true)
+    ;(sessionToken as jest.Mock).mockReturnValue("synthetic-token")
   })
 
-  it("GET lists removals for an authorized Owner", async () => {
-    await GET(req, res)
-    expect(service.personalListOwnerRemovals).toHaveBeenCalledWith("synthetic-token", org)
-    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ removals: expect.any(Array) }))
-  })
+  it("GET lists removals for the organization; 403 when scope denies", async () => {
+    service.personalListOwnerRemovals.mockResolvedValue([
+      { id: REM, state: "notice_sent", target_person_id: "daprs_t" },
+    ])
+    await GET({ headers: {}, query: { organization: ORG } } as never, res)
+    expect(service.personalListOwnerRemovals).toHaveBeenCalledWith("synthetic-token", ORG)
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ removals: [expect.objectContaining({ id: REM })] }))
 
-  it("GET denies (403) when the service refuses", async () => {
+    res = makeRes()
     service.personalListOwnerRemovals.mockResolvedValue(null)
-    await GET(req, res)
+    await GET({ headers: {}, query: { organization: ORG } } as never, res)
     expect(res.status).toHaveBeenCalledWith(403)
   })
 
-  it("POST initiate delegates with membership_id only", async () => {
-    req.body = { action: "initiate", organization_id: org, membership_id: "daomem_x", reason: "Süreç" }
-    await POST(req, res)
-    expect(service.personalInitiateOwnerRemoval).toHaveBeenCalledWith("synthetic-token", { organization_id: org, membership_id: "daomem_x", reason: "Süreç" })
+  it("POST initiate delegates with organization/membership/reason and returns 201", async () => {
+    service.personalInitiateOwnerRemoval.mockResolvedValue({ id: REM, state: "notice_sent" })
+    await POST({ headers: {}, body: { action: "initiate", organization_id: ORG, membership_id: MEM, reason: "güven kaybı" } } as never, res)
+    expect(service.personalInitiateOwnerRemoval).toHaveBeenCalledWith("synthetic-token", {
+      organization_id: ORG, membership_id: MEM, reason: "güven kaybı",
+    })
     expect(res.status).toHaveBeenCalledWith(201)
   })
 
-  it("POST decide_review delegates outcome", async () => {
-    req.body = { action: "decide_review", removal_id: "r1", outcome: "reversed" }
-    await POST(req, res)
-    expect(service.personalDecideOwnerRemovalReview).toHaveBeenCalledWith("synthetic-token", { removal_id: "r1", outcome: "reversed", reason: undefined })
-  })
+  it("POST object/execute/review delegate; invalid body and CSRF fail closed", async () => {
+    service.personalObjectOwnerRemoval.mockResolvedValue({ state: "objected" })
+    await POST({ headers: {}, body: { action: "object", removal_id: REM } } as never, res)
+    expect(service.personalObjectOwnerRemoval).toHaveBeenCalledWith("synthetic-token", { removal_id: REM })
 
-  it("POST rejects unknown actions at the edge", async () => {
-    req.body = { action: "demote_now", removal_id: "r1" }
-    await POST(req, res)
+    res = makeRes()
+    service.personalExecuteOwnerRemoval.mockResolvedValue({ state: "removed" })
+    await POST({ headers: {}, body: { action: "execute", removal_id: REM } } as never, res)
+    expect(service.personalExecuteOwnerRemoval).toHaveBeenCalledWith("synthetic-token", { removal_id: REM })
+
+    res = makeRes()
+    service.personalRequestOwnerRemovalReview.mockResolvedValue({ state: "review_requested" })
+    await POST({ headers: {}, body: { action: "request_review", removal_id: REM, reason: "haksız" } } as never, res)
+    expect(service.personalRequestOwnerRemovalReview).toHaveBeenCalledWith("synthetic-token", { removal_id: REM, reason: "haksız" })
+
+    res = makeRes()
+    await POST({ headers: {}, body: { action: "nope", removal_id: REM } } as never, res)
     expect(res.status).toHaveBeenCalledWith(400)
+
+    res = makeRes()
+    ;(csrf as jest.Mock).mockResolvedValue(false)
+    await POST({ headers: {}, body: { action: "object", removal_id: REM } } as never, res)
+    expect(res.status).toHaveBeenCalledWith(403)
+    expect(service.personalObjectOwnerRemoval).toHaveBeenCalledTimes(1)
   })
 
-  it("POST requires CSRF before any service call", async () => {
-    ;(csrf as jest.Mock).mockResolvedValue(false)
-    req.body = { action: "object", removal_id: "r1" }
-    await POST(req, res)
-    expect(res.status).toHaveBeenCalledWith(403)
-    expect(service.personalObjectOwnerRemoval).not.toHaveBeenCalled()
+  it("POST decide_review requires outcome upheld|reversed and delegates", async () => {
+    service.personalDecideOwnerRemovalReview.mockResolvedValue({ state: "removed" })
+    await POST({ headers: {}, body: { action: "decide_review", removal_id: REM, outcome: "reversed", reason: "kanıt yetersiz" } } as never, res)
+    expect(service.personalDecideOwnerRemovalReview).toHaveBeenCalledWith("synthetic-token", {
+      removal_id: REM, outcome: "reversed", reason: "kanıt yetersiz",
+    })
+    res = makeRes()
+    await POST({ headers: {}, body: { action: "decide_review", removal_id: REM, outcome: "maybe" } } as never, res)
+    expect(res.status).toHaveBeenCalledWith(400)
   })
 })
