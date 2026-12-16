@@ -20,6 +20,7 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import HrModuleService from "../../src/modules/dogruadres-hr/service"
+import { Migration20261020230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230000"
 import { Migration20261111110000 } from "../../src/modules/dogruadres-access/migrations/Migration20261111110000"
 import { Migration20261111170000 } from "../../src/modules/dogruadres-access/migrations/Migration20261111170000"
 import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213120000"
@@ -144,6 +145,7 @@ async function main() {
     await db.unsafe("create schema public")
     await db.begin(async (tx: Query) => {
       await migrate(tx, Migration20261213120000)
+      await migrate(tx, Migration20261020230000)
       await migrate(tx, Migration20261111110000)
       await migrate(tx, Migration20261111170000)
       await migrate(tx, Migration20261213130000)
