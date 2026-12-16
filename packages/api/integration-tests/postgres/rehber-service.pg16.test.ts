@@ -558,7 +558,7 @@ async function run() {
           (c: any) => ({ ok: true, id: c.id }),
           (e: any) => ({ ok: false, error: String(e?.message ?? e) })
         )
-      const base = { display_name: "Eşzamanlı", contact_type: "customer", client_mutation_id: "conc-1" }
+      const base = { display_name: "Eşzamanlı", card_kind: "person", first_name: "Eşzamanlı", last_name: "First", contact_type: "customer", client_mutation_id: "conc-1" }
       const [a, b] = await Promise.all([attempt(base), attempt(base)])
       // A6: concurrent inserts serialize on the partial unique index; the
       // loser aborts with a unique violation (route maps it to 409), the
