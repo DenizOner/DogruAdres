@@ -1497,4 +1497,73 @@ test('review gate: invalid maxAttempts / backoffMs throw', () => {
   assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), backoffMs: NaN }), /Invalid backoffMs/)
 })
 
+test('review gate: outer 403 + nested ECONNRESET is NOT retried (outer status takes precedence)', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => {
+      calls++
+      const cause = Object.assign(new Error('connect ECONNRESET 127.0.0.1:443'), { code: 'ECONNRESET' })
+      throw Object.assign(new Error('GitHub Actions API HTTP 403'), { status: 403, cause })
+    },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+
+test('review gate: outer 503 + nested generic cause IS retried (outer transient status takes precedence)', () => {
+  let runCalls = 0, jobsCalls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) {
+        runCalls++
+        if (runCalls === 1) {
+          const cause = new Error('some generic failure')
+          throw Object.assign(new Error('GitHub Actions API HTTP 503'), { status: 503, cause })
+        }
+        return runDoc
+      }
+      if (path.includes('/attempts/1/jobs')) {
+        jobsCalls++
+        return { jobs: [jobDoc], total_count: 1 }
+      }
+      throw new Error('unexpected path: ' + path)
+    },
+  })
+  assert.equal(runCalls, 2)
+  assert.equal(jobsCalls, 1)
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+
+test('review gate: outer 403 with nested transient network cause does NOT retry', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => {
+      calls++
+      const cause = Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' })
+      throw Object.assign(new Error('forbidden'), { status: 403, cause })
+    },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+
+test('review gate: circular nested cause chain terminates safely', () => {
+  let calls = 0
+  const a = new Error('a')
+  const b = Object.assign(new Error('b'), { cause: a })
+  a.cause = b // circular
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => {
+      calls++
+      throw a
+    },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+
 

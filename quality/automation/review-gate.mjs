@@ -710,20 +710,26 @@ export function fetchProofVerifications({ planDoc, apiImpl, sleepImpl, maxAttemp
   const sleepSync = typeof sleepImpl === 'function' ? sleepImpl : (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
   const isTransientApiError = (err, depth = 0) => {
     if (depth > 6) return false
-    // Walk nested `error.cause` chains for real network/timeout codes, with a
-    // depth cap so circular references terminate safely.
+    const msg = String(err?.message ?? err ?? '').toLowerCase()
+    const code = String(err?.code ?? '').toUpperCase()
+    // 1. The outer error's decisive HTTP status takes precedence over any nested
+    //    cause. A permanent outer status (e.g. 403) is not retried even when a
+    //    nested cause looks transient; a transient outer status (e.g. 503) is
+    //    retried regardless of a non-transitive nested cause.
+    const status = err?.status ?? err?.statusCode ?? (err?.response && err.response?.status)
+    if (Number.isFinite(status)) {
+      if (/^(?:408|425|429|500|502|503|504)$/.test(String(status))) return true
+      return false
+    }
+    // 2. Outer real network/timeout code.
+    if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|EPIPE|ECONNRESET|EAI_AGAIN/.test(code)) return true
+    // 3. Outer narrow message fallback: only genuine transport/timeout wording.
+    if (/econnrefused|etimedout|enotfound|enetunreach|ehostunreach|epipe|econnreset|socket hang up|connection (refused|reset|timed out)|timed out/.test(msg)) return true
+    // 4. Outer has no decisive info: consult nested cause (bounded depth,
+    //    cycle-safe so circular references terminate).
     if (err && err.cause && typeof err.cause === 'object') {
       return isTransientApiError(err.cause, depth + 1)
     }
-    const msg = String(err?.message ?? err ?? '').toLowerCase()
-    const code = String(err?.code ?? '').toUpperCase()
-    // Real network/timeout codes (walked via cause above).
-    if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|EPIPE|ECONNRESET|EAI_AGAIN/.test(code)) return true
-    // HTTP status fields carried on the error, its response, or response.status.
-    const status = err?.status ?? err?.statusCode ?? (err?.response && err.response?.status)
-    if (Number.isFinite(status) && /^(?:408|425|429|500|502|503|504)$/.test(String(status))) return true
-    // Narrow message fallback: only genuine transport/timeout wording.
-    if (/econnrefused|etimedout|enotfound|enetunreach|ehostunreach|epipe|econnreset|socket hang up|connection (refused|reset|timed out)|timed out/.test(msg)) return true
     return false
   }
   const apiWithRetry = (path) => {

@@ -79,7 +79,8 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
   }
 
   if (!attemptProof || typeof attemptProof !== "object" || attemptProof.error) {
-    errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification${attemptProof?.code ? ` [${attemptProof.code}]` : ''}: ${attemptProof?.error ?? "missing"}`)
+    const code = attemptProof?.code ?? "MISSING_PRODUCER_EVIDENCE"
+    errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification [${code}]: ${attemptProof?.error ?? "missing"}`)
   } else {
     if (String(attemptProof.runId) !== String(ctx.runId)) {
       errors.push(`Producer '${jobId}' API attempt runId mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${ctx.runId}' actual='${attemptProof.runId ?? "none"}'`)
@@ -91,8 +92,17 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
       errors.push(`Producer '${jobId}' API jobWorkflowName mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${def.jobWorkflowName}' actual='${attemptProof.jobWorkflowName ?? "none"}'`)
     }
     if (attemptProof.status !== "completed" || attemptProof.conclusion !== "success") {
-      const code = attemptProof.code || (attemptProof.status !== "completed"
-        ? "MISSING_PRODUCER_EVIDENCE" : "TEST_FAILURE")
+      let code = attemptProof.code
+      if (!code) {
+        if (attemptProof.status !== "completed") {
+          code = "MISSING_PRODUCER_EVIDENCE"
+        } else if (attemptProof.conclusion === "failure") {
+          code = "TEST_FAILURE"
+        } else {
+          // cancelled, skipped, neutral, action_required, etc.: no success evidence.
+          code = "MISSING_PRODUCER_EVIDENCE"
+        }
+      }
       errors.push(`Producer '${jobId}' API job attempt=${manifestAttempt} did not succeed [${code}] (status=${attemptProof.status ?? "none"}, conclusion=${attemptProof.conclusion ?? "none"})`)
     }
   }
@@ -214,7 +224,7 @@ export function evaluateAcceptanceGate(input) {
     const producerJob = producerJobByArtifact[artifact]
     if (producerJob && legitSkip(producerJob)) continue
     if (!presentArtifacts.includes(artifact)) {
-      errors.push(`Mandatory acceptance artifact missing: ${artifact}`)
+      errors.push(`Mandatory acceptance artifact missing: ${artifact} [MISSING_PRODUCER_EVIDENCE]`)
       continue
     }
     const integrity = artifactIntegrity[artifact]
@@ -517,8 +527,11 @@ export async function fetchProducerAttemptProvenance({
       }
       if (job.status !== "completed") {
         proof.code = "MISSING_PRODUCER_EVIDENCE"
-      } else if (job.conclusion !== "success") {
+      } else if (job.conclusion === "failure") {
         proof.code = "TEST_FAILURE"
+      } else if (job.conclusion !== "success") {
+        // cancelled, skipped, neutral, action_required, etc.: no success evidence.
+        proof.code = "MISSING_PRODUCER_EVIDENCE"
       }
       proofs[jobId] = proof
     } catch (err) {

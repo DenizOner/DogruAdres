@@ -1117,4 +1117,40 @@ test("acceptance-gate CLI: INFRA_VERIFICATION_ERROR surfaces on stderr", async (
   assert.match(stderr, /\[INFRA_VERIFICATION_ERROR\]/)
 })
 
+test("acceptance-gate CLI: missing attempt proof surfaces MISSING_PRODUCER_EVIDENCE on stderr", async () => {
+  const input = cliInput({
+    producerAttemptProofs: {
+      "b22-browser-core": undefined,
+    },
+  })
+  const { code, stderr } = await runCli(input)
+  assert.equal(code, 1)
+  assert.match(stderr, /\[MISSING_PRODUCER_EVIDENCE\]/)
+})
+
+test("acceptance-gate: cancelled / skipped / neutral producer conclusion is MISSING_PRODUCER_EVIDENCE, not TEST_FAILURE", () => {
+  for (const conclusion of ["cancelled", "skipped", "neutral"]) {
+    const coreProof = {
+      "b22-browser-core": {
+        jobId: "b22-browser-core",
+        jobWorkflowName: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+        runId: "999999", runAttempt: 1, status: "completed", conclusion,
+      },
+    }
+    const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+    assert.equal(res.passed, false, `${conclusion} should fail closed`)
+    assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), `${conclusion} should be MISSING_PRODUCER_EVIDENCE: ${res.errors.join("; ")}`)
+    assert.ok(!res.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), `${conclusion} should not be TEST_FAILURE: ${res.errors.join("; ")}`)
+  }
+})
+
+test("acceptance-gate: missing required artifact is MISSING_PRODUCER_EVIDENCE", () => {
+  const res = evaluateAcceptanceGate(
+    validInput({ presentArtifacts: ["b22-core-provenance", "b22-admin-vehicle-provenance"] })
+  )
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), res.errors.join("; "))
+})
+
+
 
