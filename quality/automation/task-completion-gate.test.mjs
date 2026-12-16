@@ -461,3 +461,66 @@ test('F2: resolutionEvidence rejects long prose without verifiable refs and sour
   cEmpty.reportVersion = reportVersion(rEmpty)
   assert.throws(() => checkTask(fx.localScope, rEmpty, cEmpty, fx.localOpts()), /Generic or missing verifiable resolutionEvidence/)
 })
+
+// Section 4.6: Fail-closed adversarial legacy v1 parser matrix
+test('Section 4.6: unknown or missing row/criterion status and missing criteria fail closed as UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT', () => {
+  const validV1Pass = {
+    schema: 'TASK-COMPLETION-PROVENANCE-v1',
+    reportId: 'v1-pass-strict',
+    task: 'parent-1',
+    verdict: 'PASS',
+    findings: [],
+    rows: [
+      { id: 'R1', sources: ['S1', 'S3'], status: 'COMPLETE', criteria: [{ id: 'C1', status: 'VERIFIED', proof: 'executed' }, { id: 'C2', status: 'VERIFIED', proof: 'independent-executed' }] },
+      { id: 'R2', sources: ['S1', 'S2'], status: 'AUTHORIZED EXCLUSION', criteria: [] },
+    ],
+  }
+
+  // Unknown row status
+  const unknownRowStatus = structuredClone(validV1Pass)
+  unknownRowStatus.rows[0].status = 'DONE_MAYBE'
+  assert.throws(() => extractPriorReportFindings(unknownRowStatus, { id: 'v1-pass-strict', sha256: 'a'.repeat(64) }), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+
+  // Missing row status
+  const missingRowStatus = structuredClone(validV1Pass)
+  delete missingRowStatus.rows[0].status
+  assert.throws(() => extractPriorReportFindings(missingRowStatus, { id: 'v1-pass-strict', sha256: 'a'.repeat(64) }), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+
+  // Unknown criterion status
+  const unknownCritStatus = structuredClone(validV1Pass)
+  unknownCritStatus.rows[0].criteria[0].status = 'MAYBE_OK'
+  assert.throws(() => extractPriorReportFindings(unknownCritStatus, { id: 'v1-pass-strict', sha256: 'a'.repeat(64) }), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+
+  // Missing criterion status
+  const missingCritStatus = structuredClone(validV1Pass)
+  delete missingCritStatus.rows[0].criteria[0].status
+  assert.throws(() => extractPriorReportFindings(missingCritStatus, { id: 'v1-pass-strict', sha256: 'a'.repeat(64) }), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+
+  // Missing criteria array on PASS report
+  const missingCriteriaOnPass = structuredClone(validV1Pass)
+  delete missingCriteriaOnPass.rows[0].criteria
+  assert.throws(() => extractPriorReportFindings(missingCriteriaOnPass, { id: 'v1-pass-strict', sha256: 'a'.repeat(64) }), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+
+  // PASS verdict with negative row status or negative criterion status MUST extract findings (never zero findings)
+  const passWithNegRow = structuredClone(validV1Pass)
+  passWithNegRow.rows[0].status = 'PARTIAL'
+  const invNegRow = extractPriorReportFindings(passWithNegRow, { id: 'v1-pass-strict', sha256: 'a'.repeat(64) })
+  assert.equal(invNegRow.status, 'HAS_FINDINGS')
+  assert.equal(invNegRow.findings.length, 1)
+
+  const passWithNegCrit = structuredClone(validV1Pass)
+  passWithNegCrit.rows[0].criteria[1].status = 'UNVERIFIED'
+  const invNegCrit = extractPriorReportFindings(passWithNegCrit, { id: 'v1-pass-strict', sha256: 'a'.repeat(64) })
+  assert.equal(invNegCrit.status, 'HAS_FINDINGS')
+  assert.equal(invNegCrit.findings.length, 1)
+
+  // Missing/unknown schema -> fail closed
+  const missingSchema = structuredClone(validV1Pass)
+  delete missingSchema.schema
+  assert.throws(() => extractPriorReportFindings(missingSchema, { id: 'v1-pass-strict', sha256: 'a'.repeat(64) }), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+
+  // checkTask() integration: corrupt legacy v1 report in priorReports cannot pass snapshot or checkTask
+  const fx = makeHistoricalFixture()
+  fx.savePrior(unknownRowStatus)
+  assert.throws(() => taskSnapshot(fx.localScope, fx.localOpts()), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+})

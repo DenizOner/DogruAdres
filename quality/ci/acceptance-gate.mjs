@@ -55,6 +55,10 @@ export function normalizeAcceptanceError(err, fallbackCode = "INFRA_VERIFICATION
   return { code, causeCode, message }
 }
 
+function isPositiveInteger(v) {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1
+}
+
 function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attemptProof, ctx, errors) {
   if (!manifest || typeof manifest !== "object") {
     errors.push(`Producer manifest missing for '${jobId}' [MISSING_PRODUCER_EVIDENCE]`)
@@ -94,10 +98,12 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
   if (!manifest.runId || String(manifest.runId) !== String(ctx.runId)) {
     errors.push(`Producer '${jobId}' runId mismatch (stale/foreign run): expected='${ctx.runId}' actual='${manifest.runId ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  const manifestAttempt = Number(manifest.runAttempt)
-  const currentAttempt = Number(ctx.runAttempt)
-  if (!Number.isInteger(manifestAttempt) || manifestAttempt < 1) {
-    errors.push(`Producer '${jobId}' missing or invalid runAttempt=${manifest.runAttempt ?? "none"} [MISSING_PRODUCER_EVIDENCE]`)
+  const manifestAttempt = manifest.runAttempt
+  const currentAttempt = isPositiveInteger(ctx.runAttempt)
+    ? ctx.runAttempt
+    : (typeof ctx.runAttempt === "string" && /^\d+$/.test(ctx.runAttempt) ? Number(ctx.runAttempt) : NaN)
+  if (!isPositiveInteger(manifestAttempt)) {
+    errors.push(`Producer '${jobId}' missing or invalid runAttempt=${String(manifestAttempt ?? "none")} (expected positive integer) [MISSING_PRODUCER_EVIDENCE]`)
   } else if (Number.isInteger(currentAttempt) && manifestAttempt > currentAttempt) {
     errors.push(`Producer '${jobId}' future/foreign runAttempt=${manifestAttempt} exceeds currentAttempt=${currentAttempt} [PROVENANCE_IDENTITY_MISMATCH]`)
   }
@@ -111,8 +117,8 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
       errors.push(`Producer '${jobId}' API attempt runId mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${ctx.runId}' actual='${attemptProof.runId ?? "none"}'`)
       identityMismatch = true
     }
-    if (Number(attemptProof.runAttempt) !== manifestAttempt) {
-      errors.push(`Producer '${jobId}' API attempt mismatch [PROVENANCE_IDENTITY_MISMATCH]: manifest=${manifestAttempt} api=${attemptProof.runAttempt ?? "none"}`)
+    if (typeof attemptProof.runAttempt !== "number" || attemptProof.runAttempt !== manifestAttempt) {
+      errors.push(`Producer '${jobId}' API attempt mismatch [PROVENANCE_IDENTITY_MISMATCH]: manifest=${String(manifestAttempt)} api=${attemptProof.runAttempt ?? "none"}`)
       identityMismatch = true
     }
     if (attemptProof.jobWorkflowName !== def.jobWorkflowName) {
@@ -662,9 +668,9 @@ export async function fetchProducerAttemptProvenance({
 
   for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
     const manifest = producerManifests[jobId]
-    const attempt = Number(manifest?.runAttempt)
-    if (!Number.isInteger(attempt) || attempt < 1) {
-      proofs[jobId] = { error: `Invalid manifest runAttempt=${manifest?.runAttempt ?? "none"}`, code: "MISSING_PRODUCER_EVIDENCE" }
+    const attempt = manifest?.runAttempt
+    if (!isPositiveInteger(attempt)) {
+      proofs[jobId] = { error: `Invalid manifest runAttempt=${String(attempt ?? "none")}`, code: "MISSING_PRODUCER_EVIDENCE" }
       continue
     }
     try {

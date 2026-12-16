@@ -18,7 +18,9 @@ const need = (ok, message) => { if (!ok) throw Error(message) }
 const setEqual = (a,b) => Array.isArray(a) && a.length === b.length &&
   new Set(a).size === a.length && b.every(x => a.includes(x))
 const evidence = v => Array.isArray(v) && v.length > 0 && v.every(text)
-const NEGATIVE_STATUSES = new Set(['PARTIAL', 'MISSING', 'INCORRECT', 'UNVERIFIED', 'BLOCKED', 'FAILED', 'CHANGES REQUIRED'])
+const NEGATIVE_STATUSES = new Set(['PARTIAL', 'MISSING', 'INCORRECT', 'UNVERIFIED', 'BLOCKED', 'FAILED', 'FAIL', 'CHANGES REQUIRED'])
+const ALLOWED_ROW_STATUSES = new Set(['COMPLETE', 'AUTHORIZED EXCLUSION', ...NEGATIVE_STATUSES])
+const ALLOWED_CRITERION_STATUSES = new Set(['VERIFIED', 'AUTHORIZED EXCLUSION', ...NEGATIVE_STATUSES])
 const GENERIC_RESOLUTION_RE = /^(?:fixed|düzeltildi|resolved|done|ok|verified|closed|addressed|completed|tamamlandı|çözüldü|pass|passed|n\/a)\.?$/i
 const SOURCE_OR_CHANGE_REF_RE = /(?:(?:packages|apps|quality|\.github|\.agents|docs|src)\/[^\s,;]+|[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts|tsx|py|md|yml|yaml|json)(?::\d+(?:-\d+)?)?|#L\d+|\bcommit\s+[a-f0-9]{7,40}\b|\bPR\s*#\d+\b)/i
 const VERIFICATION_REF_RE = /(?:\.test\.[a-z]+|\bnode\s+--test\b|\bbun\s+test\b|\bjest\b|\bpytest\b|\bvitest\b|\bplaywright\b|actions\/runs\/\d+|\bcheck-run\b|\b(?:exit\s*0|PASS)\b|regression\s+test)/i
@@ -113,8 +115,11 @@ export function extractPriorReportFindings(old, priorEntry) {
   }
 
   for (const row of old.rows) {
-    if (!row || typeof row !== 'object' || !text(row.id)) {
+    if (!row || typeof row !== 'object' || Array.isArray(row) || !text(row.id)) {
       throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Malformed row in prior report: ' + label)
+    }
+    if (typeof row.status !== 'string' || !ALLOWED_ROW_STATUSES.has(row.status)) {
+      throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid or missing row status '${String(row.status)}' for ${row.id} in prior report: ${label}`)
     }
     if (NEGATIVE_STATUSES.has(row.status)) {
       addFinding({
@@ -129,13 +134,17 @@ export function extractPriorReportFindings(old, priorEntry) {
       }
       extractList(row.findings, 'row_finding', { requirementId: row.id })
     }
-    if (row.criteria !== undefined) {
+    const allowLegacyNoCriteria = old.verdict !== 'PASS' && old.historyVersion == null && row.criteria === undefined
+    if (!allowLegacyNoCriteria) {
       if (!Array.isArray(row.criteria)) {
-        throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Non-array row.criteria in prior report: ' + label)
+        throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Missing prior criterion array for row ${row.id} in prior report: ${label}`)
       }
       for (const c of row.criteria) {
-        if (!c || typeof c !== 'object' || !text(c.id)) {
+        if (!c || typeof c !== 'object' || Array.isArray(c) || !text(c.id)) {
           throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Malformed criterion in prior report: ' + label)
+        }
+        if (typeof c.status !== 'string' || !ALLOWED_CRITERION_STATUSES.has(c.status)) {
+          throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid or missing criterion status '${String(c.status)}' for ${row.id}/${c.id} in prior report: ${label}`)
         }
         if (NEGATIVE_STATUSES.has(c.status)) {
           addFinding({

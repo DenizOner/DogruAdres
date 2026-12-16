@@ -1507,5 +1507,28 @@ test("F4: simultaneous real TEST_FAILURE and MISSING_PRODUCER_EVIDENCE preserve 
   assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), res.errors.join("; "))
 })
 
+// Section 5.1: runAttempt strict type safety (no string/boolean/null/float/NaN/Infinity coercion)
+test("Section 5.1: manifest.runAttempt rejects string, boolean, null, float, NaN, Infinity, 0, and negative values", async () => {
+  for (const badAttempt of ["1", true, false, null, undefined, NaN, Infinity, 1.5, 0, -1]) {
+    const evalRes = evaluateAcceptanceGate(validInput({
+      producerManifests: validManifests({ "b22-browser-core": { runAttempt: badAttempt } }),
+    }))
+    assert.equal(evalRes.passed, false, `evaluateAcceptanceGate must reject runAttempt=${String(badAttempt)}`)
+    assert.ok(
+      evalRes.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)),
+      `Expected MISSING_PRODUCER_EVIDENCE for runAttempt=${String(badAttempt)}: ${evalRes.errors.join("; ")}`
+    )
+
+    const proofs = await fetchProducerAttemptProvenance({
+      repo: "DenizOner/DogruAdres",
+      runId: "999999",
+      token: "ghs_test",
+      producerManifests: validManifests({ "b22-browser-core": { runAttempt: badAttempt } }),
+      fetchImpl: async () => new Response(allProducerSuccessJobs(), { status: 200 }),
+    })
+    assert.equal(proofs["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE", `fetchProducerAttemptProvenance must reject runAttempt=${String(badAttempt)}`)
+  }
+})
+
 
 
