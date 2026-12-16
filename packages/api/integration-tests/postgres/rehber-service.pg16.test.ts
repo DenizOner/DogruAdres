@@ -343,6 +343,9 @@ async function run() {
         ORG,
         {
           display_name: "Çok İlişkili",
+          card_kind: "person",
+          first_name: "Çok",
+          last_name: "İlişkili",
           contact_type: "employee",
           relationships: [
             { relationship_type: "employee", role_label: "Teknisyen" },
@@ -371,7 +374,18 @@ async function run() {
       await assert.rejects(svc.deleteContact(ORG, card.id, adapter, ctx), /HAS_BUSINESS_REFS/)
 
       // A7: quote-send-recipient-only card (no channels/relationships) also blocks.
-      const sendOnly = await svc.createContact(ORG, { display_name: "Sadece Gönderim", contact_type: "customer" }, adapter, ctx)
+      const sendOnly = await svc.createContact(
+        ORG,
+        {
+          display_name: "Sadece Gönderim",
+          card_kind: "person",
+          first_name: "Sadece",
+          last_name: "Gönderim",
+          contact_type: "customer",
+        },
+        adapter,
+        ctx
+      )
       await tx.unsafe(
         `insert into da_quote (id, organization_id, quote_number, title, valid_until, created_by_person_id)
          values ('daqt_s9b1', $1, 'TKL-S9B1', 'Test Teklif', now() + interval '7 days', 'daprs_owner')`,
@@ -385,21 +399,36 @@ async function run() {
       await assert.rejects(svc.deleteContact(ORG, sendOnly.id, adapter, ctx), /HAS_BUSINESS_REFS/)
 
       // Sequential idempotency: same key+payload replays, different 409s.
-      const first = await svc.createContact(ORG, { display_name: "İdempotent", contact_type: "customer", client_mutation_id: "mut-s9b-1" }, adapter, ctx)
-      const replay = await svc.createContact(ORG, { display_name: "İdempotent", contact_type: "customer", client_mutation_id: "mut-s9b-1" }, adapter, ctx)
+      const first = await svc.createContact(
+        ORG,
+        { display_name: "İdempotent", card_kind: "person", first_name: "İdempotent", last_name: "First", contact_type: "customer", client_mutation_id: "mut-s9b-1" },
+        adapter,
+        ctx
+      )
+      const replay = await svc.createContact(
+        ORG,
+        { display_name: "İdempotent", card_kind: "person", first_name: "İdempotent", last_name: "First", contact_type: "customer", client_mutation_id: "mut-s9b-1" },
+        adapter,
+        ctx
+      )
       assert.equal(replay.id, first.id)
       await assert.rejects(
-        svc.createContact(ORG, { display_name: "Farklı", contact_type: "customer", client_mutation_id: "mut-s9b-1" }, adapter, ctx),
+        svc.createContact(ORG, { display_name: "Farklı", card_kind: "person", first_name: "Farklı", last_name: "Second", contact_type: "customer", client_mutation_id: "mut-s9b-1" }, adapter, ctx),
         /IDEMPOTENCY_CONFLICT/
       )
       const idemCount = await tx.unsafe(`select count(*)::int as n from da_org_contact where organization_id = $1 and client_mutation_id = 'mut-s9b-1' and deleted_at is null`, [ORG])
       assert.equal(idemCount[0].n, 1)
 
       // Merge snapshot + unmerge revert on real rows.
-      const canonical = await svc.createContact(ORG, { display_name: "Kanonik", contact_type: "customer", business_email: "kanonik@firma.tr" }, adapter, ctx)
+      const canonical = await svc.createContact(
+        ORG,
+        { display_name: "Kanonik", card_kind: "person", first_name: "Kanonik", last_name: "First", contact_type: "customer", business_email: "kanonik@firma.tr" },
+        adapter,
+        ctx
+      )
       const source = await svc.createContact(
         ORG,
-        { display_name: "Kaynak", contact_type: "customer", channels: [{ channel_kind: "phone", purpose: "general", value: "+90 212 000 00 00", is_default: true }] },
+        { display_name: "Kaynak", card_kind: "person", first_name: "Kaynak", last_name: "Source", contact_type: "customer", channels: [{ channel_kind: "phone", purpose: "general", value: "+90 212 000 00 00", is_default: true }] },
         adapter,
         ctx
       )
@@ -415,7 +444,12 @@ async function run() {
       assert.equal(srcRow.status, "active")
 
       // Soft-delete restore round-trip (F5 raw-SQL path on real PG16).
-      const plain = await svc.createContact(ORG, { display_name: "Silinecek", contact_type: "customer" }, adapter, ctx)
+      const plain = await svc.createContact(
+        ORG,
+        { display_name: "Silinecek", card_kind: "person", first_name: "Silinecek", last_name: "Plain", contact_type: "customer" },
+        adapter,
+        ctx
+      )
       await svc.deleteContact(ORG, plain.id, adapter, ctx)
       const deletedRow = (await tx.unsafe(`select deleted_at from da_org_contact where id = $1`, [plain.id]))[0]
       assert.ok(deletedRow.deleted_at)
@@ -434,10 +468,20 @@ async function run() {
         `insert into da_organization_membership (id, organization_id, person_id, role, status, protected_owner) values ('daomem_s9b1', $1, 'daprs_link1', 'member', 'active', false)`,
         [ORG]
       )
-      const linkCard = await svc.createContact(ORG, { display_name: "Bağlantı Kartı", contact_type: "employee" }, adapter, ctx)
+      const linkCard = await svc.createContact(
+        ORG,
+        { display_name: "Bağlantı Kartı", card_kind: "person", first_name: "Bağlantı", last_name: "Kartı", contact_type: "employee" },
+        adapter,
+        ctx
+      )
       const linked = await svc.linkPersonToContact(ORG, linkCard.id, { person_id: "daprs_link1", linked_membership_id: "daomem_s9b1" }, adapter, ctx)
       assert.equal(linked.person_id, "daprs_link1")
-      const otherCard = await svc.createContact(ORG, { display_name: "Diğer Kart", contact_type: "customer" }, adapter, ctx)
+      const otherCard = await svc.createContact(
+        ORG,
+        { display_name: "Diğer Kart", card_kind: "person", first_name: "Diğer", last_name: "Kart", contact_type: "customer" },
+        adapter,
+        ctx
+      )
       await assert.rejects(
         svc.linkPersonToContact(ORG, otherCard.id, { person_id: "daprs_link1" }, adapter, ctx),
         /ALREADY_LINKED/
