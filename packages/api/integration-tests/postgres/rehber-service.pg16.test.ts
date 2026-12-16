@@ -126,25 +126,25 @@ async function insertRow(tx: Query, table: string, data: Record<string, any>): P
   const meta = TABLES[table]
   const id = data.id ?? meta.prefix + randomUUID()
   const cols: string[] = []
-  const placeholders: string[] = []
-  const params: unknown[] = []
-  for (const col of meta.columns) {
-    if (col === "id") {
-      cols.push(col)
-      placeholders.push(`$${params.length + 1}`)
-      params.push(id)
-    } else if (data[col] != null) {
-      cols.push(col)
-      const p = `$${params.length + 1}`
-      placeholders.push(JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : p)
-      params.push(bindValue(col, data[col]))
-    } else if (col === "created_at" || col === "updated_at") {
-      cols.push(col)
-      placeholders.push("now()")
+    const placeholders: string[] = []
+    const params: unknown[] = []
+    for (const col of meta.columns) {
+      if (col === "id") {
+        cols.push(col)
+        placeholders.push(`$${params.length + 1}::text`)
+        params.push(id)
+      } else if (data[col] != null) {
+        cols.push(col)
+        const p = `$${params.length + 1}`
+        placeholders.push(JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : `${p}::text`)
+        params.push(bindValue(col, data[col]))
+      } else if (col === "created_at" || col === "updated_at") {
+        cols.push(col)
+        placeholders.push("now()")
+      }
     }
-  }
-  const rows = await tx.unsafe(`insert into ${table} (${cols.join(",")}) values (${placeholders.join(",")}) returning *`, params)
-  return normalizeRow(rows[0])
+    const rows = await tx.unsafe(`insert into ${table} (${cols.join(",")}) values (${placeholders.join(",")}) returning *`, params)
+    return normalizeRow(rows[0])
 }
 
 function whereClause(filter: Record<string, any>, meta: { columns: string[] }, params: unknown[]): string {
@@ -206,17 +206,17 @@ async function selectRows(tx: Query, table: string, filter: any, options: any): 
 async function updateRow(tx: Query, table: string, data: Record<string, any>): Promise<any> {
   const meta = TABLES[table]
   const params: unknown[] = []
-  const sets: string[] = []
-  for (const col of meta.columns) {
-    if (col === "id" || data[col] == null) continue
-    const p = `$${params.length + 1}`
-    sets.push(`"${col}" = ${JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : p}`)
-    params.push(bindValue(col, data[col]))
-  }
-  if (!sets.some((s) => s.startsWith('"updated_at"'))) sets.push(`"updated_at" = now()`)
-  params.push(data.id)
-  const rows = await tx.unsafe(`update ${table} set ${sets.join(", ")} where id = $${params.length} returning *`, params)
-  return normalizeRow(rows[0])
+    const sets: string[] = []
+    for (const col of meta.columns) {
+      if (col === "id" || data[col] == null) continue
+      const p = `$${params.length + 1}::text`
+      sets.push(`"${col}" = ${JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : p}`)
+      params.push(bindValue(col, data[col]))
+    }
+    if (!sets.some((s) => s.startsWith('"updated_at"'))) sets.push(`"updated_at" = now()`)
+    params.push(data.id)
+    const rows = await tx.unsafe(`update ${table} set ${sets.join(", ")} where id = $${params.length}::text returning *`, params)
+    return normalizeRow(rows[0])
 }
 
 function makeService(tx: Query) {
