@@ -7,7 +7,7 @@ import { model } from "@medusajs/framework/utils"
  * No audit payload is copied here — visibility re-derives from the
  * canonical HR audit row at read time. */
 export const HrNotificationReceipt = model.define("da_hr_notification_receipt", {
-  id: model.id({ prefix: "dahnt" }),
+  id: model.id({ prefix: "dahnt" }).primaryKey(),
   organization_id: model.text(),
   person_id: model.text(),
   hr_audit_event_id: model.text().nullable(),
