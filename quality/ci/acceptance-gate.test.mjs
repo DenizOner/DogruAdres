@@ -784,24 +784,24 @@ test("fetchProducerAttemptProvenance: HTTP 404 is not retried, MISSING_PRODUCER_
   assert.equal(proofs["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
 })
 
-test("fetchProducerAttemptProvenance: malformed JSON is not retried, MISSING_PRODUCER_EVIDENCE", async () => {
+test("fetchProducerAttemptProvenance: malformed JSON is not retried, INFRA_VERIFICATION_ERROR", async () => {
   const calls = []
   const proofs = await fetchSingleWith(async (url) => {
     calls.push(url)
     return new Response("{not-json", { status: 200 })
   })
   assert.equal(calls.length, 1)
-  assert.equal(proofs["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
 })
 
-test("fetchProducerAttemptProvenance: empty jobs list is not retried, PROVENANCE_IDENTITY_MISMATCH", async () => {
+test("fetchProducerAttemptProvenance: empty jobs list is not retried, MISSING_PRODUCER_EVIDENCE", async () => {
   const calls = []
   const proofs = await fetchSingleWith(async (url) => {
     calls.push(url)
     return new Response(JSON.stringify({ jobs: [] }), { status: 200 })
   })
   assert.equal(calls.length, 1)
-  assert.equal(proofs["b22-browser-core"].code, "PROVENANCE_IDENTITY_MISMATCH")
+  assert.equal(proofs["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
 })
 
 test("acceptance-gate: retry-resolved producer provenance passes the gate", async () => {
@@ -1150,6 +1150,274 @@ test("acceptance-gate: missing required artifact is MISSING_PRODUCER_EVIDENCE", 
   )
   assert.equal(res.passed, false)
   assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), res.errors.join("; "))
+})
+
+// F1: Artifact presence vs hash mismatch vs path/symlink vs I/O errors
+function buildDiskArtifactsFixture() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-f1-"))
+  const coreDir = path.join(dir, "b22-core-provenance")
+  const verifyDir = path.join(dir, "b22-admin-vehicle-provenance")
+  const smtpDir = path.join(dir, "b22-admin-smtp-chrome-http-pg16")
+  fs.mkdirSync(coreDir, { recursive: true })
+  fs.mkdirSync(verifyDir, { recursive: true })
+  fs.mkdirSync(smtpDir, { recursive: true })
+  fs.writeFileSync(path.join(smtpDir, "evidence.log"), "smtp-ok\n")
+  fs.writeFileSync(
+    path.join(coreDir, "b22-core.log"),
+    PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
+  )
+  for (const spec of PRODUCER_DEFINITIONS["b22-browser-admin-vehicle-verify"].tests) {
+    fs.writeFileSync(path.join(verifyDir, spec.logFile), spec.markers.join("\n") + "\n")
+  }
+  const common = {
+    workflowName: "Identity Organization Foundation",
+    gitHeadSha: "merge1234",
+    prHeadSha: "prhead1234",
+    baseSha: "base1234",
+    mergeRef: "refs/pull/716/merge",
+    runId: "999999",
+    runAttempt: 1,
+  }
+  const coreManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-core", artifactDir: coreDir })
+  const verifyManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-admin-vehicle-verify", artifactDir: verifyDir })
+  fs.writeFileSync(path.join(coreDir, "provenance.json"), JSON.stringify(coreManifest, null, 2))
+  fs.writeFileSync(path.join(verifyDir, "provenance.json"), JSON.stringify(verifyManifest, null, 2))
+  return { dir, coreDir, verifyDir, smtpDir, coreManifest, verifyManifest }
+}
+
+test("F1: loadArtifactDirectoryState separates missing files, hash mismatches, and infra errors", () => {
+  const fx = buildDiskArtifactsFixture()
+  try {
+    // 1. Valid baseline
+    const okState = loadArtifactDirectoryState(fx.dir)
+    assert.deepEqual(okState.artifactIntegrity["b22-core-provenance"].missingArtifacts, [])
+    assert.deepEqual(okState.artifactIntegrity["b22-core-provenance"].hashMismatches, [])
+    assert.deepEqual(okState.artifactIntegrity["b22-core-provenance"].infrastructureErrors, [])
+
+    // 2. Physical file missing -> missingArtifacts ONLY (never hashMismatches / PROVENANCE_IDENTITY_MISMATCH)
+    fs.unlinkSync(path.join(fx.coreDir, "b22-core.log"))
+    const missingState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(missingState.artifactIntegrity["b22-core-provenance"].missingArtifacts.some((x) => x.includes("b22-core.log:missing")))
+    assert.deepEqual(missingState.artifactIntegrity["b22-core-provenance"].hashMismatches, [])
+    const missingEval = evaluateAcceptanceGate(validInput({
+      presentArtifacts: missingState.presentArtifacts,
+      artifactIntegrity: missingState.artifactIntegrity,
+      producerManifests: missingState.producerManifests,
+    }))
+    assert.equal(missingEval.passed, false)
+    assert.ok(missingEval.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
+    assert.ok(!missingEval.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)), missingEval.errors.join("; "))
+
+    // 3. Not a normal file (directory instead of file) -> missingArtifacts ONLY
+    fs.mkdirSync(path.join(fx.coreDir, "b22-core.log"))
+    const dirState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(dirState.artifactIntegrity["b22-core-provenance"].missingArtifacts.some((x) => x.includes("b22-core.log:not_a_file")))
+    assert.deepEqual(dirState.artifactIntegrity["b22-core-provenance"].hashMismatches, [])
+    fs.rmSync(path.join(fx.coreDir, "b22-core.log"), { recursive: true, force: true })
+
+    // 4. File exists with wrong hash -> hashMismatches (PROVENANCE_IDENTITY_MISMATCH)
+    fs.writeFileSync(path.join(fx.coreDir, "b22-core.log"), PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\ntampered\n")
+    const mismatchState = loadArtifactDirectoryState(fx.dir)
+    assert.deepEqual(mismatchState.artifactIntegrity["b22-core-provenance"].missingArtifacts, [])
+    assert.ok(mismatchState.artifactIntegrity["b22-core-provenance"].hashMismatches.some((x) => x.includes("b22-core.log:sha256_mismatch")))
+    const mismatchEval = evaluateAcceptanceGate(validInput({
+      presentArtifacts: mismatchState.presentArtifacts,
+      artifactIntegrity: mismatchState.artifactIntegrity,
+      producerManifests: mismatchState.producerManifests,
+    }))
+    assert.equal(mismatchEval.passed, false)
+    assert.ok(mismatchEval.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+
+    // 5. Missing hash & invalid hash format -> missingArtifacts (MISSING_PRODUCER_EVIDENCE)
+    const badHashManifest = { ...fx.coreManifest, fileHashes: { "b22-core.log": "not-a-sha256" } }
+    fs.writeFileSync(path.join(fx.coreDir, "provenance.json"), JSON.stringify(badHashManifest))
+    const badHashState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(badHashState.artifactIntegrity["b22-core-provenance"].missingArtifacts.some((x) => x.includes("invalid_hash_format")))
+    assert.deepEqual(badHashState.artifactIntegrity["b22-core-provenance"].hashMismatches, [])
+
+    const noHashManifest = { ...fx.coreManifest, fileHashes: { "b22-core.log": "" } }
+    fs.writeFileSync(path.join(fx.coreDir, "provenance.json"), JSON.stringify(noHashManifest))
+    const noHashState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(noHashState.artifactIntegrity["b22-core-provenance"].missingArtifacts.some((x) => x.includes("missing_hash")))
+
+    // 6. Path traversal in fileHashes -> securityViolations (PROVENANCE_IDENTITY_MISMATCH), never read
+    const travManifest = { ...fx.coreManifest, fileHashes: { "../outside.txt": fakeSha256("b") } }
+    fs.writeFileSync(path.join(fx.coreDir, "provenance.json"), JSON.stringify(travManifest))
+    const travState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(travState.artifactIntegrity["b22-core-provenance"].securityViolations.some((x) => x.includes("path_traversal")))
+
+    // 7. Simultaneous missing file + hash mismatch -> both recorded in separate arrays
+    const bothManifest = {
+      ...fx.verifyManifest,
+      fileHashes: {
+        ...fx.verifyManifest.fileHashes,
+        "missing-extra.log": fakeSha256("c"),
+        "vehicle-axe.log": fakeSha256("d"),
+      },
+    }
+    fs.writeFileSync(path.join(fx.verifyDir, "provenance.json"), JSON.stringify(bothManifest))
+    const bothState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(bothState.artifactIntegrity["b22-admin-vehicle-provenance"].missingArtifacts.some((x) => x.includes("missing-extra.log:missing")))
+    assert.ok(bothState.artifactIntegrity["b22-admin-vehicle-provenance"].hashMismatches.some((x) => x.includes("vehicle-axe.log:sha256_mismatch")))
+  } finally {
+    fs.rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test("F1: symlink boundary violation fails closed without reading target", () => {
+  const fx = buildDiskArtifactsFixture()
+  const outsideFile = path.join(fx.dir, "secret.txt")
+  fs.writeFileSync(outsideFile, "do-not-read")
+  let readCalledOnTarget = false
+  const fakeFs = {
+    ...fs,
+    lstatSync(p) {
+      if (String(p).endsWith("b22-core.log")) {
+        return { isSymbolicLink: () => true, isFile: () => false, size: 10 }
+      }
+      return fs.lstatSync(p)
+    },
+    readFileSync(p, enc) {
+      if (String(p).endsWith("b22-core.log")) readCalledOnTarget = true
+      return fs.readFileSync(p, enc)
+    },
+  }
+  try {
+    const state = loadArtifactDirectoryState(fx.dir, { fsImpl: fakeFs })
+    assert.equal(readCalledOnTarget, false, "symlink target must never be read")
+    assert.ok(state.artifactIntegrity["b22-core-provenance"].securityViolations.some((x) => x.includes("symlink_forbidden")))
+  } finally {
+    fs.rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test("F1: permission / disk I/O error classifies as INFRA_VERIFICATION_ERROR", () => {
+  const fx = buildDiskArtifactsFixture()
+  const fakeFs = {
+    ...fs,
+    readFileSync(p, enc) {
+      if (String(p).endsWith("b22-core.log")) {
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+      }
+      return fs.readFileSync(p, enc)
+    },
+  }
+  try {
+    const state = loadArtifactDirectoryState(fx.dir, { fsImpl: fakeFs })
+    assert.ok(state.artifactIntegrity["b22-core-provenance"].infrastructureErrors.some((x) => x.includes("EACCES")))
+    assert.deepEqual(state.artifactIntegrity["b22-core-provenance"].hashMismatches, [])
+    const res = evaluateAcceptanceGate(validInput({
+      presentArtifacts: state.presentArtifacts,
+      artifactIntegrity: state.artifactIntegrity,
+      producerManifests: state.producerManifests,
+    }))
+    assert.equal(res.passed, false)
+    assert.ok(res.errors.some((e) => /\[INFRA_VERIFICATION_ERROR\]/.test(e)), res.errors.join("; "))
+  } finally {
+    fs.rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test("F1: duplicate evidenceFiles in manifest rejected with PROVENANCE_IDENTITY_MISMATCH", () => {
+  const res = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({
+      "b22-browser-core": { evidenceFiles: ["b22-core.log", "b22-core.log"] },
+    }),
+  }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /duplicate evidenceFiles.*\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)), res.errors.join("; "))
+})
+
+// F2: Job match count (0 vs 1 vs >1) and conclusion matrix + identity-before-failure
+test("F2: zero jobs vs single job vs duplicate jobs classification", async () => {
+  const zero = await fetchSingleWith(async () => new Response(JSON.stringify({ jobs: [] }), { status: 200 }))
+  assert.equal(zero["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
+
+  const single = await fetchSingleWith(async () => new Response(singleSuccessJobs(), { status: 200 }))
+  assert.equal(single["b22-browser-core"].conclusion, "success")
+  assert.equal(single["b22-browser-core"].code, undefined)
+
+  const dup = await fetchSingleWith(async () => new Response(JSON.stringify({
+    jobs: [
+      { id: 101, name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName, run_id: 999999, run_attempt: 1, status: "completed", conclusion: "success" },
+      { id: 102, name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName, run_id: 999999, run_attempt: 1, status: "completed", conclusion: "success" },
+    ],
+  }), { status: 200 }))
+  assert.equal(dup["b22-browser-core"].code, "PROVENANCE_IDENTITY_MISMATCH")
+})
+
+test("F2: full conclusion and status matrix classification", async () => {
+  const cases = [
+    { status: "completed", conclusion: "failure", expected: "TEST_FAILURE" },
+    { status: "completed", conclusion: "cancelled", expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "completed", conclusion: "skipped", expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "completed", conclusion: "neutral", expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "completed", conclusion: "action_required", expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "completed", conclusion: "unknown_future_value", expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "completed", conclusion: "timed_out", expected: "INFRA_VERIFICATION_ERROR" },
+    { status: "in_progress", conclusion: null, expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "queued", conclusion: null, expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "waiting", conclusion: null, expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "timed_out", conclusion: null, expected: "INFRA_VERIFICATION_ERROR" },
+    { status: undefined, conclusion: null, expected: "MISSING_PRODUCER_EVIDENCE" },
+  ]
+  for (const c of cases) {
+    const proofs = await fetchSingleWith(async () => new Response(JSON.stringify({
+      jobs: [{
+        id: 101,
+        name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+        run_id: 999999,
+        run_attempt: 1,
+        status: c.status,
+        conclusion: c.conclusion,
+      }],
+    }), { status: 200 }))
+    assert.equal(proofs["b22-browser-core"].code, c.expected, `status=${c.status} conclusion=${c.conclusion}`)
+  }
+})
+
+test("F2: wrong attempt + failure conclusion prioritizes PROVENANCE_IDENTITY_MISMATCH, not TEST_FAILURE", () => {
+  const res = evaluateAcceptanceGate(validInput({
+    runAttempt: 2,
+    producerManifests: validManifests({ "b22-browser-core": { runAttempt: 1 } }),
+    producerAttemptProofs: validAttemptProofs({
+      "b22-browser-core": { runAttempt: 2, status: "completed", conclusion: "failure" },
+    }),
+  }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+  assert.ok(!res.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), "foreign attempt failure must not emit TEST_FAILURE")
+})
+
+// F3: Raw Node error codes never leak; HTTP 404 access-hidden vs missing; malformed API JSON vs manifest JSON
+test("F3: raw Node error codes (ECONNRESET, ENOTFOUND, ETIMEDOUT) normalize to INFRA_VERIFICATION_ERROR", async () => {
+  for (const rawCode of ["ECONNRESET", "ENOTFOUND", "ETIMEDOUT"]) {
+    const proofs = await fetchSingleWith(async () => {
+      throw Object.assign(new Error(`socket ${rawCode}`), { code: rawCode })
+    })
+    assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+    assert.equal(proofs["b22-browser-core"].causeCode, rawCode)
+  }
+})
+
+test("F3: HTTP 401/403/404-hidden/404-missing/429/5xx semantics", async () => {
+  const p401 = await fetchSingleWith(async () => new Response("unauthorized", { status: 401 }))
+  assert.equal(p401["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+
+  const p404Hidden = await fetchSingleWith(async () => new Response(JSON.stringify({ message: "Resource not accessible by integration" }), {
+    status: 404,
+    headers: { "x-github-sso": "required" },
+  }))
+  assert.equal(p404Hidden["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+
+  const p404Missing = await fetchSingleWith(async () => new Response(JSON.stringify({ message: "Not Found" }), { status: 404 }))
+  assert.equal(p404Missing["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
+})
+
+test("F3: malformed producer manifest JSON classifies as MISSING_PRODUCER_EVIDENCE", () => {
+  const res = evaluateAcceptanceGate(validInput({ invalidManifestFiles: ["b22-core-provenance"] }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
 })
 
 

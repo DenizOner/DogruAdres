@@ -658,11 +658,84 @@ export function makeRecord(s, input, phase) {
     dedupChecked: true, disposition: input.disposition, summary: input.summary, search: input.search,
     ...(input.disposition === 'no-proposal' ? {} : { mechanism: input.mechanism, proposal: input.proposal }) }
 }
-function gh(args, input) {
-  return JSON.parse(execFileSync('gh', args, { encoding: 'utf8', input, maxBuffer: 32 * 1024 * 1024 }))
+const GH_NETWORK_CODES = new Set([
+  'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'ENETUNREACH',
+  'EHOSTUNREACH', 'EPIPE', 'ECONNRESET', 'EAI_AGAIN',
+])
+
+function sanitizeGhStderr(text) {
+  return String(text ?? '')
+    .replace(/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g, '[REDACTED]')
+    .replace(/(Authorization:\s*Bearer\s+)[^\s]+/gi, '$1[REDACTED]')
+    .replace(/(token=)[^\s&]+/gi, '$1[REDACTED]')
+    .slice(0, 500)
 }
+
+export function normalizeGhCliError(err) {
+  const processExitCode = Number.isInteger(err?.status) ? err.status : null
+  const signal = typeof err?.signal === 'string' ? err.signal : null
+  const rawCode = typeof err?.code === 'string' ? err.code : null
+  const stderrText = Buffer.isBuffer(err?.stderr)
+    ? err.stderr.toString('utf8')
+    : (typeof err?.stderr === 'string' ? err.stderr : '')
+  const stdoutText = Buffer.isBuffer(err?.stdout)
+    ? err.stdout.toString('utf8')
+    : (typeof err?.stdout === 'string' ? err.stdout : '')
+
+  let httpStatus = Number.isInteger(err?.httpStatus) && err.httpStatus >= 100 && err.httpStatus <= 599
+    ? err.httpStatus : null
+  if (httpStatus === null && stdoutText.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(stdoutText)
+      const s = Number(parsed?.status)
+      if (Number.isInteger(s) && s >= 100 && s <= 599) httpStatus = s
+    } catch { /* ignore non-JSON stdout */ }
+  }
+  if (httpStatus === null) {
+    const src = stderrText + '\n' + String(err?.message ?? '')
+    const m = src.match(/\(HTTP\s+([1-5]\d{2})\)|\bHTTP\s+([1-5]\d{2})\b|\bhttp\s+status\s*[:=]?\s*([1-5]\d{2})\b/i)
+    if (m) httpStatus = Number(m[1] ?? m[2] ?? m[3])
+  }
+
+  const upperCode = rawCode ? rawCode.toUpperCase() : null
+  const networkCode = upperCode && GH_NETWORK_CODES.has(upperCode) ? upperCode : null
+  const sanitizedStderr = sanitizeGhStderr(stderrText)
+  const summary = sanitizedStderr.trim() || String(err?.message ?? 'gh CLI failed')
+  const normErr = new Error(summary)
+  normErr.name = 'GhCliError'
+  normErr.processExitCode = processExitCode
+  normErr.httpStatus = httpStatus
+  normErr.networkCode = networkCode
+  normErr.code = networkCode ?? (upperCode === 'ENOENT' ? 'ENOENT' : null)
+  normErr.signal = signal
+  normErr.stderr = sanitizedStderr
+  normErr.cause = err
+  return normErr
+}
+
+export function createGhRunner(execFileSyncImpl = execFileSync) {
+  return function runGh(args, input) {
+    let raw
+    try {
+      raw = execFileSyncImpl('gh', args, { encoding: 'utf8', input, maxBuffer: 32 * 1024 * 1024 })
+    } catch (err) {
+      throw normalizeGhCliError(err)
+    }
+    try {
+      return JSON.parse(raw)
+    } catch (err) {
+      return (() => { throw Object.assign(new SyntaxError('Malformed JSON from gh CLI'), { cause: err, isMalformedJson: true }) })()
+    }
+  }
+}
+
+const gh = createGhRunner(execFileSync)
 function ghBuffer(args) {
-  return execFileSync('gh', args, { maxBuffer: 32 * 1024 * 1024 })
+  try {
+    return execFileSync('gh', args, { maxBuffer: 32 * 1024 * 1024 })
+  } catch (err) {
+    throw normalizeGhCliError(err)
+  }
 }
 // Minimal read-only ZIP reader for a single-entry planner artifact download.
 // Supports stored and deflate entries; anything else fails closed (null).
@@ -699,46 +772,55 @@ export function unzipEntryText(buf, entryName) {
 // `apiImpl`/`sleepImpl` are injectable so the bounded, fail-closed retry can be
 // exercised directly in tests without hitting GitHub; production passes the
 // real `api`/`sleepSync` from `client()`.
-export function fetchProofVerifications({ planDoc, apiImpl, sleepImpl, maxAttempts = 3, backoffMs = 400 } = {}) {
+export function fetchProofVerifications({ planDoc, apiImpl, sleepImpl, maxAttempts = 3, backoffMs = 400, maxTotalWaitMs = 120000 } = {}) {
   const out = {}
   const root = 'repos/' + REPO
-  // Absolute caps: no configuration may exceed four attempts or 30 s per sleep.
+  // Absolute caps: no configuration may exceed four attempts, 30 s per sleep, or 120 s total wait.
   const ma = maxAttempts
   if (typeof ma !== 'number' || !Number.isFinite(ma) || !Number.isInteger(ma) || ma < 1 || ma > 4) throw Error('Invalid maxAttempts')
   const bb = backoffMs
   if (typeof bb !== 'number' || !Number.isFinite(bb) || bb <= 0 || bb > 30000) throw Error('Invalid backoffMs')
+  const mtw = maxTotalWaitMs
+  if (typeof mtw !== 'number' || !Number.isFinite(mtw) || mtw <= 0 || mtw > 120000) throw Error('Invalid maxTotalWaitMs')
   const sleepSync = typeof sleepImpl === 'function' ? sleepImpl : (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
-  const isTransientApiError = (err, depth = 0) => {
-    if (depth > 6) return false
+  const isTransientApiError = (err, depth = 0, seen = new Set()) => {
+    if (!err || typeof err !== 'object' || depth > 6 || seen.has(err)) return false
+    seen.add(err)
     const msg = String(err?.message ?? err ?? '').toLowerCase()
-    const code = String(err?.code ?? '').toUpperCase()
+    const code = String(err?.networkCode ?? err?.code ?? '').toUpperCase()
     // 1. The outer error's decisive HTTP status takes precedence over any nested
-    //    cause. A permanent outer status (e.g. 403) is not retried even when a
-    //    nested cause looks transient; a transient outer status (e.g. 503) is
-    //    retried regardless of a non-transitive nested cause.
-    const status = err?.status ?? err?.statusCode ?? (err?.response && err.response?.status)
+    //    cause. Never mistake a child process exit code (e.g. status=1) for an
+    //    HTTP status.
+    const status = err?.httpStatus ?? err?.statusCode ?? (err?.response && err.response?.status) ??
+      (err?.processExitCode === undefined && Number.isInteger(err?.status) && err.status >= 100 && err.status <= 599 ? err.status : undefined)
     if (Number.isFinite(status)) {
       if (/^(?:408|425|429|500|502|503|504)$/.test(String(status))) return true
       return false
     }
-    // 2. Outer real network/timeout code.
-    if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|EPIPE|ECONNRESET|EAI_AGAIN/.test(code)) return true
+    // 2. Outer real network/timeout code (ENOENT / malformed JSON are never transient).
+    if (code === 'ENOENT' || err?.isMalformedJson || err instanceof SyntaxError) return false
+    if (GH_NETWORK_CODES.has(code)) return true
     // 3. Outer narrow message fallback: only genuine transport/timeout wording.
     if (/econnrefused|etimedout|enotfound|enetunreach|ehostunreach|epipe|econnreset|socket hang up|connection (refused|reset|timed out)|timed out/.test(msg)) return true
     // 4. Outer has no decisive info: consult nested cause (bounded depth,
     //    cycle-safe so circular references terminate).
-    if (err && err.cause && typeof err.cause === 'object') {
-      return isTransientApiError(err.cause, depth + 1)
+    if (err.cause && typeof err.cause === 'object') {
+      return isTransientApiError(err.cause, depth + 1, seen)
     }
     return false
   }
+  let totalWaited = 0
   const apiWithRetry = (path) => {
     let lastErr
-    for (let i = 0; i < maxAttempts; i++) {
+    for (let i = 0; i < ma; i++) {
       try { return apiImpl(path) } catch (err) {
         lastErr = err
         if (!isTransientApiError(err)) throw err
-        if (i < maxAttempts - 1) sleepSync(backoffMs)
+        if (i < ma - 1) {
+          if (totalWaited + bb > mtw) throw Object.assign(new Error('Retry wait budget exhausted'), { code: 'RETRY_BUDGET_EXHAUSTED' })
+          totalWaited += bb
+          sleepSync(bb)
+        }
       }
     }
     throw lastErr

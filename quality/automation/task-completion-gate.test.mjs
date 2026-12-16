@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { taskSnapshot, checkTask, reportVersion } from './task-completion-gate.mjs'
+import { taskSnapshot, checkTask, reportVersion, extractPriorReportFindings } from './task-completion-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40), tree = 'c'.repeat(40)
@@ -144,4 +144,231 @@ test('task completion v2: stale or mismatched prior report blocks reconciliation
   const f = make()
   f.scope.priorReports = [{ id: 'prior-1', file: '/private/prior-1', sha256: '0'.repeat(64) }]
   taskBlock(f, /Wrong prior report|Missing file|Input file changed/)
+})
+
+// Section 7.6: Historical v1 reports per-finding reconciliation test matrix
+function makeHistoricalFixture() {
+  const localBytes = new Map(fileBytes)
+  const localDigest = file => sha256(localBytes.get(file))
+  const localScope = JSON.parse(JSON.stringify(scope))
+  localScope.priorReports = []
+  const localHistory = { schema: 'TASK-HISTORY-v1', task: localScope.task, scopes: [], reports: [] }
+  const anchor = () => {
+    const ser = JSON.stringify(localScope)
+    if (localHistory.scopes.length === 0 || localBytes.get(localHistory.scopes.at(-1).file) !== ser) {
+      const id = 'scope-' + (localHistory.scopes.length + 1), file = '/private/' + id
+      localBytes.set(file, Buffer.from(ser))
+      localHistory.scopes.push({ id, file, sha256: localDigest(file) })
+    }
+    localBytes.set('/private/history', Buffer.from(JSON.stringify(localHistory)))
+  }
+  anchor()
+  const localOpts = () => ({
+    read: file => { if (!localBytes.has(file)) throw Error('Missing file: ' + file); return Buffer.from(localBytes.get(file)) },
+    target: () => ({ repository: 'DenizOner/DogruAdres', ref: localScope.ref, head, tree }),
+    history: { file: '/private/history', sha256: localDigest('/private/history') },
+  })
+  const savePrior = (rawPrior) => {
+    const priorObj = { scopeVersion: reportVersion(localScope), ...rawPrior }
+    const file = '/private/prior-' + priorObj.reportId
+    localBytes.set(file, Buffer.from(JSON.stringify(priorObj)))
+    const entry = { id: priorObj.reportId, file, sha256: localDigest(file) }
+    localScope.priorReports.push(entry)
+    localHistory.reports.push({ ...entry })
+    anchor()
+    return entry
+  }
+  const makeV2 = () => {
+    const snap = taskSnapshot(localScope, localOpts())
+    const reconciles = localScope.priorReports.map(p => {
+      const old = JSON.parse(localBytes.get(p.file).toString('utf8'))
+      const inv = extractPriorReportFindings(old, p)
+      return {
+        priorReportId: p.id,
+        priorSchema: old.schema,
+        priorReportSha256: p.sha256,
+        evidence: ['Reconciled ' + p.id],
+        findings: inv.findings.map(f => ({
+          findingId: f.findingId,
+          fingerprint: f.fingerprint,
+          status: 'RESOLVED',
+          resolutionEvidence: ['Resolved in packages/api/src/index.ts with regression test for ' + f.findingId],
+        })),
+      }
+    })
+    const report = {
+      ...JSON.parse(JSON.stringify(baseReport)),
+      reportId: 'audit-v2-current',
+      ...snap,
+      reconciles,
+    }
+    const closure = { ...JSON.parse(JSON.stringify(baseClosure)), ...snap, reportVersion: reportVersion(report) }
+    return { report, closure }
+  }
+  return { localBytes, localScope, localHistory, localOpts, savePrior, makeV2, anchor }
+}
+
+function makeV1Prior(overrides = {}) {
+  return {
+    schema: 'TASK-COMPLETION-PROVENANCE-v1',
+    reportId: 'v1-audit-1',
+    task: 'parent-1',
+    verdict: 'BLOCKED',
+    findings: [{ id: 'TOP-1', description: 'Top-level missing authorization check in endpoint' }],
+    rows: [
+      {
+        id: 'R1',
+        sources: ['S1', 'S3'],
+        status: 'PARTIAL',
+        findings: [{ id: 'ROW-1', description: 'Row-level missing negative test for R1' }],
+        criteria: [
+          { id: 'C1', status: 'VERIFIED', proof: 'executed' },
+          { id: 'C2', status: 'UNVERIFIED', proof: 'independent-executed' },
+        ],
+      },
+      { id: 'R2', sources: ['S1', 'S2'], status: 'AUTHORIZED EXCLUSION', criteria: [] },
+    ],
+    required_proof: 'INCOMPLETE',
+    risks: ['Unresolved concurrency risk on state transition'],
+    ...overrides,
+  }
+}
+
+test('historical v1: parses valid v1 report, preserves SHA/schema, and inventories top-level, row-level, criterion, required_proof, and risks', () => {
+  const fx = makeHistoricalFixture()
+  const v1 = makeV1Prior()
+  const entry = fx.savePrior(v1)
+  const inv = extractPriorReportFindings(v1, entry)
+  assert.equal(inv.status, 'HAS_FINDINGS')
+  assert.equal(inv.priorSchema, 'TASK-COMPLETION-PROVENANCE-v1')
+  assert.equal(inv.priorReportSha256, entry.sha256)
+  // Expect 6 findings: TOP-1, row_status R1, ROW-1, criterion_status R1/C2, required_proof, open_risk
+  assert.equal(inv.findings.length, 6)
+  assert.ok(inv.findings.some(f => f.findingId === 'TOP-1' && f.sourceType === 'top_level_finding'))
+  assert.ok(inv.findings.some(f => f.findingId === 'ROW-1' && f.sourceType === 'row_finding'))
+  assert.ok(inv.findings.some(f => f.sourceType === 'criterion_status' && f.criterionId === 'C2'))
+  assert.ok(inv.findings.some(f => f.sourceType === 'required_proof'))
+  assert.ok(inv.findings.some(f => f.sourceType === 'open_risk'))
+
+  // Deterministic fingerprint
+  const inv2 = extractPriorReportFindings(v1, entry)
+  assert.deepEqual(inv.findings.map(f => f.fingerprint), inv2.findings.map(f => f.fingerprint))
+})
+
+test('historical v1: all findings resolved with substantive evidence + v2 session independence => PASS', () => {
+  const fx = makeHistoricalFixture()
+  fx.savePrior(makeV1Prior())
+  const { report, closure } = fx.makeV2()
+  assert.equal(checkTask(fx.localScope, report, closure, fx.localOpts()).result, 'TASK COMPLETION METADATA VERIFIED')
+})
+
+test('historical v1: leaving one finding unreconciled blocks PASS', () => {
+  const fx = makeHistoricalFixture()
+  fx.savePrior(makeV1Prior())
+  const { report, closure } = fx.makeV2()
+  report.reconciles[0].findings.pop()
+  closure.reportVersion = reportVersion(report)
+  assert.throws(() => checkTask(fx.localScope, report, closure, fx.localOpts()), /findingId set mismatch/)
+})
+
+test('historical v1: generic or unrelated resolution evidence is rejected', () => {
+  const fx = makeHistoricalFixture()
+  fx.savePrior(makeV1Prior())
+  const { report, closure } = fx.makeV2()
+  report.reconciles[0].findings[0].resolutionEvidence = ['düzeltildi']
+  closure.reportVersion = reportVersion(report)
+  assert.throws(() => checkTask(fx.localScope, report, closure, fx.localOpts()), /Generic or missing resolutionEvidence/)
+
+  const { report: r2, closure: c2 } = fx.makeV2()
+  const rowFinding = r2.reconciles[0].findings.find(f => f.findingId === 'ROW-1')
+  rowFinding.relatedRequirementId = 'R2' // wrong requirement
+  c2.reportVersion = reportVersion(r2)
+  assert.throws(() => checkTask(fx.localScope, r2, c2, fx.localOpts()), /Unrelated requirement evidence/)
+})
+
+test('historical v1: duplicate findingId and unknown findingId are rejected', () => {
+  const fx = makeHistoricalFixture()
+  fx.savePrior(makeV1Prior())
+  const { report, closure } = fx.makeV2()
+  report.reconciles[0].findings[1] = { ...report.reconciles[0].findings[0] }
+  closure.reportVersion = reportVersion(report)
+  assert.throws(() => checkTask(fx.localScope, report, closure, fx.localOpts()), /Invalid or duplicate findingId/)
+
+  const { report: r2, closure: c2 } = fx.makeV2()
+  r2.reconciles[0].findings[0].findingId = 'UNKNOWN-ID'
+  c2.reportVersion = reportVersion(r2)
+  assert.throws(() => checkTask(fx.localScope, r2, c2, fx.localOpts()), /findingId set mismatch/)
+})
+
+test('historical v1: prior SHA change or finding content change (fingerprint mismatch) is rejected', () => {
+  const fx = makeHistoricalFixture()
+  fx.savePrior(makeV1Prior())
+  const { report, closure } = fx.makeV2()
+  report.reconciles[0].priorReportSha256 = 'f'.repeat(64)
+  closure.reportVersion = reportVersion(report)
+  assert.throws(() => checkTask(fx.localScope, report, closure, fx.localOpts()), /Stale or missing reconciliation/)
+
+  const { report: r2, closure: c2 } = fx.makeV2()
+  r2.reconciles[0].findings[0].fingerprint = 'f'.repeat(64)
+  c2.reportVersion = reportVersion(r2)
+  assert.throws(() => checkTask(fx.localScope, r2, c2, fx.localOpts()), /fingerprint mismatch/)
+})
+
+test('historical v1: unreadable/corrupt v1 report is never treated as zero-findings (fail-closed)', () => {
+  const fx = makeHistoricalFixture()
+  const badV1 = makeV1Prior({ verdict: 'BLOCKED', findings: [], rows: [{ id: 'R1', sources: ['S1', 'S3'], status: 'COMPLETE', criteria: [{ id: 'C1', status: 'VERIFIED', proof: 'executed' }] }], required_proof: 'VERIFIED', risks: [] })
+  fx.savePrior(badV1)
+  assert.throws(() => taskSnapshot(fx.localScope, fx.localOpts()), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+
+  const fx2 = makeHistoricalFixture()
+  const nonArrayFindings = makeV1Prior({ findings: 'not-an-array' })
+  fx2.savePrior(nonArrayFindings)
+  assert.throws(() => taskSnapshot(fx2.localScope, fx2.localOpts()), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+})
+
+test('historical v1: genuine zero-findings v1 PASS is accepted historically but cannot authorize new v2 PASS', () => {
+  const fx = makeHistoricalFixture()
+  const v1Pass = {
+    schema: 'TASK-COMPLETION-PROVENANCE-v1',
+    reportId: 'v1-pass-1',
+    task: 'parent-1',
+    verdict: 'PASS',
+    findings: [],
+    rows: [
+      { id: 'R1', sources: ['S1', 'S3'], status: 'COMPLETE', criteria: [{ id: 'C1', status: 'VERIFIED', proof: 'executed' }, { id: 'C2', status: 'VERIFIED', proof: 'independent-executed' }] },
+      { id: 'R2', sources: ['S1', 'S2'], status: 'AUTHORIZED EXCLUSION', criteria: [] },
+    ],
+  }
+  const entry = fx.savePrior(v1Pass)
+  const inv = extractPriorReportFindings(v1Pass, entry)
+  assert.equal(inv.status, 'VALID_HISTORICAL_ZERO_FINDINGS')
+  assert.equal(inv.findings.length, 0)
+
+  // Cannot use v1 PASS as current report
+  const v1AsCurrent = { ...JSON.parse(JSON.stringify(baseReport)), ...taskSnapshot(fx.localScope, fx.localOpts()), schema: 'TASK-COMPLETION-PROVENANCE-v1' }
+  assert.throws(() => checkTask(fx.localScope, v1AsCurrent, baseClosure, fx.localOpts()), /Stale or wrong task audit/)
+
+  // Valid v2 report with reconciliation of historical v1 PASS passes
+  const { report, closure } = fx.makeV2()
+  assert.equal(checkTask(fx.localScope, report, closure, fx.localOpts()).reconciledReports, 1)
+})
+
+test('historical v1: multiple prior v1 reports keep separate finding sets and v1 BLOCKED findings never disappear', () => {
+  const fx = makeHistoricalFixture()
+  fx.savePrior(makeV1Prior({ reportId: 'v1-r1' }))
+  fx.savePrior(makeV1Prior({ reportId: 'v1-r2', verdict: 'CHANGES REQUIRED', findings: [{ id: 'R2-TOP', description: 'Second v1 report finding' }], rows: [{ id: 'R1', sources: ['S1', 'S3'], status: 'COMPLETE', criteria: [{ id: 'C1', status: 'VERIFIED', proof: 'executed' }] }], required_proof: 'VERIFIED', risks: [] }))
+  const { report, closure } = fx.makeV2()
+  assert.equal(report.reconciles.length, 2)
+  assert.equal(checkTask(fx.localScope, report, closure, fx.localOpts()).reconciledReports, 2)
+
+  // Dropping one finding from v1-r2 blocks
+  report.reconciles[1].findings = []
+  closure.reportVersion = reportVersion(report)
+  assert.throws(() => checkTask(fx.localScope, report, closure, fx.localOpts()), /Per-finding reconciliation required/)
+
+  // Same writer/reviewer session still blocks even when all v1 findings are reconciled
+  const { report: r3, closure: c3 } = fx.makeV2()
+  r3.reviewerSessionId = r3.writerSessionIds[0]
+  c3.reportVersion = reportVersion(r3)
+  assert.throws(() => checkTask(fx.localScope, r3, c3, fx.localOpts()), /reviewer provenance/)
 })

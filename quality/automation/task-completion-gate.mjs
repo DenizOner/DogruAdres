@@ -18,6 +18,173 @@ const need = (ok, message) => { if (!ok) throw Error(message) }
 const setEqual = (a,b) => Array.isArray(a) && a.length === b.length &&
   new Set(a).size === a.length && b.every(x => a.includes(x))
 const evidence = v => Array.isArray(v) && v.length > 0 && v.every(text)
+const NEGATIVE_STATUSES = new Set(['PARTIAL', 'MISSING', 'INCORRECT', 'UNVERIFIED', 'BLOCKED', 'FAILED', 'CHANGES REQUIRED'])
+const GENERIC_RESOLUTION_RE = /^(?:fixed|düzeltildi|resolved|done|ok|verified|closed|addressed|completed|tamamlandı|çözüldü|pass|passed|n\/a)\.?$/i
+function isSubstantiveResolutionEvidence(items) {
+  if (!evidence(items)) return false
+  return items.some(item => {
+    const t = item.trim()
+    return t.length >= 8 && !GENERIC_RESOLUTION_RE.test(t)
+  })
+}
+
+export function extractPriorReportFindings(old, priorEntry) {
+  const label = priorEntry?.id ?? old?.reportId ?? 'unknown'
+  if (!old || typeof old !== 'object' || Array.isArray(old)) {
+    throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid prior report object: ' + label)
+  }
+  if ((old.schema !== FORMAT && old.schema !== LEGACY_FORMAT) || !text(old.task) || !text(old.reportId) ||
+      !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(old.verdict)) {
+    throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Unsupported or invalid prior report header: ' + label)
+  }
+  if (!Array.isArray(old.rows)) {
+    throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Missing rows in prior report: ' + label)
+  }
+  if (old.findings !== undefined && !Array.isArray(old.findings)) {
+    throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Non-array findings in prior report: ' + label)
+  }
+
+  const priorReportSha256 = priorEntry?.sha256 ?? null
+  const findings = []
+  const seenIds = new Set()
+
+  const addFinding = ({ sourceType, explicitId, requirementId = null, criterionId = null, description, requiredProof = null }) => {
+    if (!text(description)) {
+      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Empty finding description in prior report: ' + label)
+    }
+    const desc = description.trim()
+    const findingId = text(explicitId)
+      ? explicitId.trim()
+      : 'F-' + digest(JSON.stringify({ sourceType, requirementId, criterionId, description: desc })).slice(0, 12)
+    if (seenIds.has(findingId)) {
+      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Duplicate findingId ' + findingId + ' in prior report: ' + label)
+    }
+    seenIds.add(findingId)
+    const fingerprint = digest(JSON.stringify({
+      priorReportId: old.reportId,
+      priorSchema: old.schema,
+      priorReportSha256,
+      findingId,
+      sourceType,
+      requirementId,
+      criterionId,
+      previousVerdict: old.verdict,
+      description: desc,
+    }))
+    findings.push({
+      priorReportId: old.reportId,
+      priorSchema: old.schema,
+      priorReportSha256,
+      findingId,
+      fingerprint,
+      sourceType,
+      requirementId,
+      criterionId,
+      previousVerdict: old.verdict,
+      description: desc,
+      requiredProof,
+    })
+  }
+
+  const extractList = (list, sourceType, defaults = {}) => {
+    for (const item of list) {
+      if (typeof item === 'string') {
+        addFinding({ sourceType, ...defaults, description: item })
+      } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+        const desc = item.description ?? item.message ?? item.finding ?? item.summary
+        addFinding({
+          sourceType,
+          explicitId: item.id,
+          requirementId: item.requirementId ?? defaults.requirementId ?? null,
+          criterionId: item.criterionId ?? defaults.criterionId ?? null,
+          description: desc,
+          requiredProof: item.requiredProof ?? item.required_proof ?? null,
+        })
+      } else {
+        throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Malformed finding entry in prior report: ' + label)
+      }
+    }
+  }
+
+  if (Array.isArray(old.findings)) {
+    extractList(old.findings, 'top_level_finding')
+  }
+
+  for (const row of old.rows) {
+    if (!row || typeof row !== 'object' || !text(row.id)) {
+      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Malformed row in prior report: ' + label)
+    }
+    if (NEGATIVE_STATUSES.has(row.status)) {
+      addFinding({
+        sourceType: 'row_status',
+        requirementId: row.id,
+        description: `Requirement ${row.id} status=${row.status}`,
+      })
+    }
+    if (row.findings !== undefined) {
+      if (!Array.isArray(row.findings)) {
+        throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Non-array row.findings in prior report: ' + label)
+      }
+      extractList(row.findings, 'row_finding', { requirementId: row.id })
+    }
+    if (row.criteria !== undefined) {
+      if (!Array.isArray(row.criteria)) {
+        throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Non-array row.criteria in prior report: ' + label)
+      }
+      for (const c of row.criteria) {
+        if (!c || typeof c !== 'object' || !text(c.id)) {
+          throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Malformed criterion in prior report: ' + label)
+        }
+        if (NEGATIVE_STATUSES.has(c.status)) {
+          addFinding({
+            sourceType: 'criterion_status',
+            requirementId: row.id,
+            criterionId: c.id,
+            description: `Criterion ${row.id}/${c.id} status=${c.status}`,
+          })
+        }
+        if (c.findings !== undefined) {
+          if (!Array.isArray(c.findings)) {
+            throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Non-array criterion.findings in prior report: ' + label)
+          }
+          extractList(c.findings, 'criterion_finding', { requirementId: row.id, criterionId: c.id })
+        }
+      }
+    }
+  }
+
+  const reqProof = old.required_proof ?? old.requiredProof
+  if (reqProof !== undefined) {
+    if (reqProof === 'INCOMPLETE') {
+      addFinding({ sourceType: 'required_proof', description: 'Prior report required_proof=INCOMPLETE' })
+    } else if (Array.isArray(reqProof)) {
+      extractList(reqProof, 'required_proof')
+    } else if (reqProof !== 'VERIFIED') {
+      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Unrecognized required_proof in prior report: ' + label)
+    }
+  }
+
+  for (const riskField of ['risks', 'openRisks']) {
+    if (old[riskField] !== undefined) {
+      if (!Array.isArray(old[riskField])) {
+        throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Non-array ' + riskField + ' in prior report: ' + label)
+      }
+      extractList(old[riskField], 'open_risk')
+    }
+  }
+
+  if (old.verdict !== 'PASS' && findings.length === 0) {
+    throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Non-PASS prior report has zero identifiable findings: ' + label)
+  }
+
+  return {
+    status: findings.length === 0 ? 'VALID_HISTORICAL_ZERO_FINDINGS' : 'HAS_FINDINGS',
+    priorReportId: old.reportId,
+    priorSchema: old.schema,
+    priorReportSha256,
+    findings,
+  }
+}
 function index(records, label) {
   need(Array.isArray(records), 'Missing ' + label)
   const result = new Map()
@@ -294,9 +461,10 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
   for (const p of prior.values()) {
     const old = JSON.parse(checkedFile(p,read))
     // Tarihsel v1 raporları salt-okunur olarak okunur; yeni v2 PASS yetkisini
-    // tek başlarına vermezler (checkTaskقرير şemasıyla ayrı denetlenir).
+    // tek başlarına vermezler (checkTask şemasıyla ayrı denetlenir).
     need((old.schema === FORMAT || old.schema === LEGACY_FORMAT) && old.task === scope.task && old.reportId === p.id &&
       ['PASS','CHANGES REQUIRED','BLOCKED'].includes(old.verdict), 'Wrong prior report: ' + p.id)
+    extractPriorReportFindings(old, p)
     const rows = index(old.rows,'prior requirement')
     // Do not lose previously discovered obligations on a new scope revision.
     for (const row of rows.values()) {
@@ -374,11 +542,53 @@ export function checkTask(scope, report, closure, options = {}) {
     }
   }
   const prior = index(scope.priorReports,'prior report')
-  const reconciled = index(report.reconciles,'prior reconciliation')
+  const normalizedReconciles = Array.isArray(report.reconciles)
+    ? report.reconciles.map(x => ({ ...x, id: x?.id ?? x?.priorReportId }))
+    : report.reconciles
+  const reconciled = index(normalizedReconciles,'prior reconciliation')
   need(!prior.has(report.reportId) && setEqual([...reconciled.keys()],[...prior.keys()]), 'Missing prior-report reconciliation')
   for (const p of prior.values()) {
     const r = reconciled.get(p.id)
-    need(r.sha256 === p.sha256 && evidence(r.evidence), 'Stale or missing reconciliation: ' + p.id)
+    const rSha = r.priorReportSha256 ?? r.sha256
+    need(rSha === p.sha256 && (r.sha256 === undefined || r.sha256 === p.sha256), 'Stale or missing reconciliation: ' + p.id)
+    const old = JSON.parse(checkedFile(p, options.read ?? readFileSync))
+    if (r.priorSchema !== undefined) {
+      need(r.priorSchema === old.schema, 'Prior schema mismatch in reconciliation: ' + p.id)
+    }
+    const inv = extractPriorReportFindings(old, p)
+    if (inv.findings.length === 0) {
+      need(evidence(r.evidence), 'Missing reconciliation evidence for zero-finding prior report: ' + p.id)
+    } else {
+      need(Array.isArray(r.findings) && r.findings.length > 0,
+        'Per-finding reconciliation required for prior report: ' + p.id)
+      const byFindingId = new Map()
+      for (const rf of r.findings) {
+        need(text(rf?.findingId) && !byFindingId.has(rf.findingId),
+          'Invalid or duplicate findingId in reconciliation for ' + p.id)
+        byFindingId.set(rf.findingId, rf)
+      }
+      need(setEqual([...byFindingId.keys()], inv.findings.map(f => f.findingId)),
+        'Reconciliation findingId set mismatch for ' + p.id)
+      for (const expected of inv.findings) {
+        const rf = byFindingId.get(expected.findingId)
+        need(rf.status === 'RESOLVED',
+          'Unresolved prior finding ' + expected.findingId + ' in ' + p.id)
+        if (rf.fingerprint !== undefined) {
+          need(rf.fingerprint === expected.fingerprint,
+            'Finding fingerprint mismatch for ' + expected.findingId + ' in ' + p.id)
+        }
+        need(isSubstantiveResolutionEvidence(rf.resolutionEvidence),
+          'Generic or missing resolutionEvidence for ' + expected.findingId + ' in ' + p.id)
+        if (rf.relatedRequirementId !== undefined && expected.requirementId !== null) {
+          need(rf.relatedRequirementId === expected.requirementId,
+            'Unrelated requirement evidence for finding ' + expected.findingId + ' in ' + p.id)
+        }
+        if (rf.relatedCriterionId !== undefined && expected.criterionId !== null) {
+          need(rf.relatedCriterionId === expected.criterionId,
+            'Unrelated criterion evidence for finding ' + expected.findingId + ' in ' + p.id)
+        }
+      }
+    }
   }
   need(identity(closure) && closure.reportVersion === version(report) &&
     closure.learning?.status === 'COMPLETE' && evidence(closure.learning.evidence), 'Missing current learning/closure evidence')

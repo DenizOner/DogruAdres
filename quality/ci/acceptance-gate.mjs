@@ -37,6 +37,24 @@ export const JOB_TO_PLANNER_KEY = {
   "b22-browser-admin-vehicle-verify": "b22_browser",
 }
 
+export const CANONICAL_ACCEPTANCE_ERRORS = new Set([
+  "MISSING_PRODUCER_EVIDENCE",
+  "PROVENANCE_IDENTITY_MISMATCH",
+  "TEST_FAILURE",
+  "INFRA_VERIFICATION_ERROR",
+])
+
+export function normalizeAcceptanceError(err, fallbackCode = "INFRA_VERIFICATION_ERROR") {
+  const safeFallback = CANONICAL_ACCEPTANCE_ERRORS.has(fallbackCode) ? fallbackCode : "INFRA_VERIFICATION_ERROR"
+  const rawCode = err && typeof err === "object" && err.code ? String(err.code) : null
+  const existingCause = err && typeof err === "object" && err.causeCode ? String(err.causeCode) : null
+  const isCanonical = rawCode !== null && CANONICAL_ACCEPTANCE_ERRORS.has(rawCode)
+  const code = isCanonical ? rawCode : safeFallback
+  const causeCode = existingCause ?? (!isCanonical && rawCode ? rawCode : null)
+  const message = String(err && typeof err === "object" && "message" in err ? err.message : (err && typeof err === "object" && "error" in err ? err.error : err ?? "Verification error"))
+  return { code, causeCode, message }
+}
+
 function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attemptProof, ctx, errors) {
   if (!manifest || typeof manifest !== "object") {
     errors.push(`Producer manifest missing for '${jobId}' [MISSING_PRODUCER_EVIDENCE]`)
@@ -79,27 +97,33 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
   }
 
   if (!attemptProof || typeof attemptProof !== "object" || attemptProof.error) {
-    const code = attemptProof?.code ?? "MISSING_PRODUCER_EVIDENCE"
-    errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification [${code}]: ${attemptProof?.error ?? "missing"}`)
+    const normalized = normalizeAcceptanceError(attemptProof, "MISSING_PRODUCER_EVIDENCE")
+    errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification [${normalized.code}]: ${attemptProof?.error ?? "missing"}`)
   } else {
+    let identityMismatch = false
     if (String(attemptProof.runId) !== String(ctx.runId)) {
       errors.push(`Producer '${jobId}' API attempt runId mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${ctx.runId}' actual='${attemptProof.runId ?? "none"}'`)
+      identityMismatch = true
     }
     if (Number(attemptProof.runAttempt) !== manifestAttempt) {
       errors.push(`Producer '${jobId}' API attempt mismatch [PROVENANCE_IDENTITY_MISMATCH]: manifest=${manifestAttempt} api=${attemptProof.runAttempt ?? "none"}`)
+      identityMismatch = true
     }
     if (attemptProof.jobWorkflowName !== def.jobWorkflowName) {
       errors.push(`Producer '${jobId}' API jobWorkflowName mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${def.jobWorkflowName}' actual='${attemptProof.jobWorkflowName ?? "none"}'`)
+      identityMismatch = true
     }
-    if (attemptProof.status !== "completed" || attemptProof.conclusion !== "success") {
-      let code = attemptProof.code
+    if (!identityMismatch && (attemptProof.status !== "completed" || attemptProof.conclusion !== "success")) {
+      let code = attemptProof.code && CANONICAL_ACCEPTANCE_ERRORS.has(attemptProof.code) ? attemptProof.code : null
       if (!code) {
-        if (attemptProof.status !== "completed") {
+        if (attemptProof.status === "timed_out" || attemptProof.conclusion === "timed_out") {
+          code = "INFRA_VERIFICATION_ERROR"
+        } else if (attemptProof.status !== "completed") {
           code = "MISSING_PRODUCER_EVIDENCE"
         } else if (attemptProof.conclusion === "failure") {
           code = "TEST_FAILURE"
         } else {
-          // cancelled, skipped, neutral, action_required, etc.: no success evidence.
+          // cancelled, skipped, neutral, action_required, unknown, etc.: no success evidence.
           code = "MISSING_PRODUCER_EVIDENCE"
         }
       }
@@ -113,6 +137,13 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
   const evidenceFiles = Array.isArray(manifest.evidenceFiles) ? manifest.evidenceFiles : []
   const fileHashes = manifest.fileHashes && typeof manifest.fileHashes === "object" ? manifest.fileHashes : {}
   const gateLogMarkers = artifactIntegrity?.[def.artifactName]?.verifiedLogMarkers?.[jobId]
+
+  if (new Set(evidenceFiles).size !== evidenceFiles.length) {
+    errors.push(`Producer '${jobId}' duplicate evidenceFiles entries detected [PROVENANCE_IDENTITY_MISMATCH]`)
+  }
+  if (new Set(executedTests).size !== executedTests.length) {
+    errors.push(`Producer '${jobId}' duplicate executedTests entries detected [PROVENANCE_IDENTITY_MISMATCH]`)
+  }
 
   for (const spec of def.tests) {
     if (!executedTests.includes(spec.id)) {
@@ -231,6 +262,15 @@ export function evaluateAcceptanceGate(input) {
     if (!integrity || integrity.exists !== true || !(Number(integrity.byteLength) > 0)) {
       errors.push(`Mandatory acceptance artifact '${artifact}' failed integrity/non-empty check [MISSING_PRODUCER_EVIDENCE]`)
     }
+    if (Array.isArray(integrity?.missingArtifacts) && integrity.missingArtifacts.length > 0) {
+      errors.push(`Artifact '${artifact}' missing or invalid evidence file(s): ${integrity.missingArtifacts.join(", ")} [MISSING_PRODUCER_EVIDENCE]`)
+    }
+    if (Array.isArray(integrity?.infrastructureErrors) && integrity.infrastructureErrors.length > 0) {
+      errors.push(`Artifact '${artifact}' verification I/O error(s): ${integrity.infrastructureErrors.join(", ")} [INFRA_VERIFICATION_ERROR]`)
+    }
+    if (Array.isArray(integrity?.securityViolations) && integrity.securityViolations.length > 0) {
+      errors.push(`Artifact '${artifact}' path/symlink boundary violation(s): ${integrity.securityViolations.join(", ")} [PROVENANCE_IDENTITY_MISMATCH]`)
+    }
     if (Array.isArray(integrity?.hashMismatches) && integrity.hashMismatches.length > 0) {
       errors.push(`Artifact '${artifact}' SHA-256 content mismatch: ${integrity.hashMismatches.join(", ")} [PROVENANCE_IDENTITY_MISMATCH]`)
     }
@@ -257,70 +297,169 @@ export function evaluateAcceptanceGate(input) {
   }
 }
 
-function sha256File(filePath) {
+function sha256File(filePath, fsImpl = fs) {
   const hash = createHash("sha256")
-  hash.update(fs.readFileSync(filePath))
+  hash.update(fsImpl.readFileSync(filePath))
   return hash.digest("hex")
 }
 
-export function loadArtifactDirectoryState(gateArtifactsDir) {
+function safeInspectArtifactFile(dirPath, realDirPath, relName, fsImpl = fs) {
+  if (typeof relName !== "string" || relName.length === 0 || relName.includes("\0") || path.isAbsolute(relName)) {
+    return { status: "security_violation", reason: `${String(relName)}:path_traversal` }
+  }
+  const resolvedDir = path.resolve(dirPath)
+  const target = path.resolve(resolvedDir, relName)
+  const prefix = resolvedDir.endsWith(path.sep) ? resolvedDir : resolvedDir + path.sep
+  if (!target.startsWith(prefix)) {
+    return { status: "security_violation", reason: `${relName}:path_traversal` }
+  }
+  let lst
+  try {
+    lst = fsImpl.lstatSync(target)
+  } catch (err) {
+    if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
+      return { status: "missing", reason: `${relName}:missing` }
+    }
+    return { status: "infra_error", reason: `${relName}:${err?.code ?? "IO_ERROR"}` }
+  }
+  if (lst.isSymbolicLink()) {
+    return { status: "security_violation", reason: `${relName}:symlink_forbidden` }
+  }
+  if (!lst.isFile()) {
+    return { status: "missing", reason: `${relName}:not_a_file` }
+  }
+  try {
+    const realTarget = fsImpl.realpathSync(target)
+    const realPrefix = realDirPath.endsWith(path.sep) ? realDirPath : realDirPath + path.sep
+    if (!realTarget.startsWith(realPrefix)) {
+      return { status: "security_violation", reason: `${relName}:symlink_escape` }
+    }
+  } catch (err) {
+    return { status: "infra_error", reason: `${relName}:${err?.code ?? "IO_ERROR"}` }
+  }
+  return { status: "ok", target }
+}
+
+export function loadArtifactDirectoryState(gateArtifactsDir, { fsImpl = fs } = {}) {
   const presentArtifacts = []
   const artifactIntegrity = {}
   const producerManifests = {}
   const duplicateProducerManifests = []
   const invalidManifestFiles = []
 
-  if (!gateArtifactsDir || !fs.existsSync(gateArtifactsDir)) {
+  if (!gateArtifactsDir || !fsImpl.existsSync(gateArtifactsDir)) {
     return { presentArtifacts, artifactIntegrity, producerManifests, duplicateProducerManifests, invalidManifestFiles }
   }
 
-  for (const entry of fs.readdirSync(gateArtifactsDir, { withFileTypes: true })) {
+  for (const entry of fsImpl.readdirSync(gateArtifactsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
     const dirPath = path.join(gateArtifactsDir, entry.name)
-    const files = fs.readdirSync(dirPath, { recursive: true })
-      .map((f) => path.join(dirPath, String(f)))
-      .filter((p) => fs.statSync(p).isFile())
-    const totalBytes = files.reduce((acc, f) => acc + fs.statSync(f).size, 0)
+    const missingArtifacts = []
     const hashMismatches = []
+    const securityViolations = []
+    const infrastructureErrors = []
     const verifiedLogMarkers = {}
+    let files = []
+    let totalBytes = 0
+    let realDirPath = path.resolve(dirPath)
 
-    const manifestPath = path.join(dirPath, "provenance.json")
-    if (fs.existsSync(manifestPath)) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
-        if (parsed && typeof parsed.jobId === "string") {
-          parsed._sourceArtifact = entry.name
-          if (producerManifests[parsed.jobId]) {
-            duplicateProducerManifests.push(parsed.jobId)
-          } else {
-            producerManifests[parsed.jobId] = parsed
-          }
-          if (parsed.fileHashes && typeof parsed.fileHashes === "object") {
-            for (const [relName, expectedHash] of Object.entries(parsed.fileHashes)) {
-              const target = path.join(dirPath, relName)
-              if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
-                hashMismatches.push(`${relName}:missing`)
-              } else if (sha256File(target) !== expectedHash) {
-                hashMismatches.push(`${relName}:sha256_mismatch`)
-              }
-            }
-          }
-          const def = PRODUCER_DEFINITIONS[parsed.jobId]
-          if (def) {
-            verifiedLogMarkers[parsed.jobId] = {}
-            for (const spec of def.tests) {
-              const target = path.join(dirPath, spec.logFile)
-              if (fs.existsSync(target) && fs.statSync(target).isFile()) {
-                const content = fs.readFileSync(target, "utf8")
-                verifiedLogMarkers[parsed.jobId][spec.logFile] = findLineStartMarkers(content, spec.markers).matched
-              } else {
-                verifiedLogMarkers[parsed.jobId][spec.logFile] = []
-              }
-            }
-          }
+    try {
+      realDirPath = fsImpl.realpathSync(dirPath)
+      const rawEntries = fsImpl.readdirSync(dirPath, { recursive: true })
+      for (const f of rawEntries) {
+        const p = path.join(dirPath, String(f))
+        const lst = fsImpl.lstatSync(p)
+        if (!lst.isSymbolicLink() && lst.isFile()) {
+          files.push(p)
+          totalBytes += lst.size
         }
-      } catch {
-        invalidManifestFiles.push(entry.name)
+      }
+    } catch (err) {
+      infrastructureErrors.push(`${entry.name}:${err?.code ?? "IO_ERROR"}`)
+    }
+
+    const manifestInspect = safeInspectArtifactFile(dirPath, realDirPath, "provenance.json", fsImpl)
+    if (manifestInspect.status === "security_violation") {
+      securityViolations.push(manifestInspect.reason)
+    } else if (manifestInspect.status === "infra_error") {
+      infrastructureErrors.push(manifestInspect.reason)
+    } else if (manifestInspect.status === "ok") {
+      let rawManifest
+      try {
+        rawManifest = fsImpl.readFileSync(manifestInspect.target, "utf8")
+      } catch (err) {
+        infrastructureErrors.push(`provenance.json:${err?.code ?? "IO_ERROR"}`)
+      }
+      if (rawManifest !== undefined) {
+        try {
+          const parsed = JSON.parse(rawManifest)
+          if (parsed && typeof parsed.jobId === "string") {
+            parsed._sourceArtifact = entry.name
+            if (producerManifests[parsed.jobId]) {
+              duplicateProducerManifests.push(parsed.jobId)
+            } else {
+              producerManifests[parsed.jobId] = parsed
+            }
+            if (parsed.fileHashes && typeof parsed.fileHashes === "object") {
+              for (const [relName, expectedHash] of Object.entries(parsed.fileHashes)) {
+                const inspected = safeInspectArtifactFile(dirPath, realDirPath, relName, fsImpl)
+                if (inspected.status === "security_violation") {
+                  securityViolations.push(inspected.reason)
+                  continue
+                }
+                if (inspected.status === "infra_error") {
+                  infrastructureErrors.push(inspected.reason)
+                  continue
+                }
+                if (inspected.status === "missing") {
+                  missingArtifacts.push(inspected.reason)
+                  continue
+                }
+                if (expectedHash == null || String(expectedHash).trim() === "") {
+                  missingArtifacts.push(`${relName}:missing_hash`)
+                  continue
+                }
+                if (!/^[a-f0-9]{64}$/.test(String(expectedHash))) {
+                  missingArtifacts.push(`${relName}:invalid_hash_format`)
+                  continue
+                }
+                try {
+                  if (sha256File(inspected.target, fsImpl) !== expectedHash) {
+                    hashMismatches.push(`${relName}:sha256_mismatch`)
+                  }
+                } catch (err) {
+                  infrastructureErrors.push(`${relName}:${err?.code ?? "IO_ERROR"}`)
+                }
+              }
+            }
+            const def = PRODUCER_DEFINITIONS[parsed.jobId]
+            if (def) {
+              verifiedLogMarkers[parsed.jobId] = {}
+              for (const spec of def.tests) {
+                const logInspect = safeInspectArtifactFile(dirPath, realDirPath, spec.logFile, fsImpl)
+                if (logInspect.status === "security_violation") {
+                  securityViolations.push(logInspect.reason)
+                  verifiedLogMarkers[parsed.jobId][spec.logFile] = []
+                } else if (logInspect.status === "infra_error") {
+                  infrastructureErrors.push(logInspect.reason)
+                  verifiedLogMarkers[parsed.jobId][spec.logFile] = []
+                } else if (logInspect.status === "ok") {
+                  try {
+                    const content = fsImpl.readFileSync(logInspect.target, "utf8")
+                    verifiedLogMarkers[parsed.jobId][spec.logFile] = findLineStartMarkers(content, spec.markers).matched
+                  } catch (err) {
+                    infrastructureErrors.push(`${spec.logFile}:${err?.code ?? "IO_ERROR"}`)
+                    verifiedLogMarkers[parsed.jobId][spec.logFile] = []
+                  }
+                } else {
+                  verifiedLogMarkers[parsed.jobId][spec.logFile] = []
+                }
+              }
+            }
+          }
+        } catch {
+          invalidManifestFiles.push(entry.name)
+        }
       }
     }
 
@@ -329,7 +468,10 @@ export function loadArtifactDirectoryState(gateArtifactsDir) {
       exists: files.length > 0,
       fileCount: files.length,
       byteLength: totalBytes,
+      missingArtifacts,
       hashMismatches,
+      securityViolations,
+      infrastructureErrors,
       verifiedLogMarkers,
     }
   }
@@ -349,17 +491,19 @@ const MAX_TOTAL_WAIT_MS = 120000
 // malformed payloads and real producer test outcomes are never retried.
 // Nested `error.cause` chains are walked so a wrapped network/timeout failure
 // (e.g. TypeError wrapping ECONNRESET) is still classified as transient.
-function isTransientException(err, depth = 0) {
-  if (depth > 6) return false
-  if (err && err.code) {
+function isTransientException(err, depth = 0, seen = new Set()) {
+  if (!err || typeof err !== "object" || depth > 6 || seen.has(err)) return false
+  seen.add(err)
+  if (err.code) {
     const c = String(err.code).toUpperCase()
     if (c === 'ECONNREFUSED' || c === 'ETIMEDOUT' || c === 'ENOTFOUND' ||
         c === 'ESOCKETTIMEDOUT' || c === 'ECONNRESET' || c === 'EAI_AGAIN' ||
+        c === 'ENETUNREACH' || c === 'EHOSTUNREACH' || c === 'EPIPE' ||
         c === 'UND_ERR' || c === 'ERR_HTTP_INVALID_RESPONSE') return true
   }
   const msg = String(err?.message ?? '').toLowerCase()
   if (/network|connect|timeout|timed out|etimedout|socket hang up|econn|eai_|und_err/.test(msg)) return true
-  if (err && err.cause) return isTransientException(err.cause, depth + 1)
+  if (err.cause) return isTransientException(err.cause, depth + 1, seen)
   return false
 }
 
@@ -426,12 +570,19 @@ export async function fetchProducerAttemptProvenance({
           },
         })
       } catch (err) {
+        const normalized = normalizeAcceptanceError(err, "INFRA_VERIFICATION_ERROR")
         if (!isTransientException(err)) {
-          err.code = err.code ?? "INFRA_VERIFICATION_ERROR"
-          throw err
+          throw Object.assign(new Error(normalized.message), {
+            code: normalized.code,
+            causeCode: normalized.causeCode,
+            cause: err,
+          })
         }
-        lastErr = err
-        lastErr.code = lastErr.code ?? "INFRA_VERIFICATION_ERROR"
+        lastErr = Object.assign(new Error(normalized.message), {
+          code: "INFRA_VERIFICATION_ERROR",
+          causeCode: normalized.causeCode,
+          cause: err,
+        })
         if (attempt < ma - 1) {
           const b = backoffMs(attempt)
           if (!waitBudget(b)) throw Object.assign(new Error('Retry wait budget exhausted'), { code: 'INFRA_VERIFICATION_ERROR' })
@@ -444,7 +595,16 @@ export async function fetchProducerAttemptProvenance({
       lastErr = new Error(`GitHub Actions API HTTP ${res.status} for ${url}`)
       lastErr.status = res.status
       if (res.status === 404) {
-        lastErr.code = "MISSING_PRODUCER_EVIDENCE"
+        let accessHidden = Boolean(res.headers?.get?.("x-github-sso"))
+        if (!accessHidden) {
+          try {
+            const bodyText = await res.text()
+            if (/must have admin rights|not accessible|bad credentials|saml|sso|permission|forbidden|requires authentication/i.test(bodyText)) {
+              accessHidden = true
+            }
+          } catch { /* ignore body read errors on 404 */ }
+        }
+        lastErr.code = accessHidden ? "INFRA_VERIFICATION_ERROR" : "MISSING_PRODUCER_EVIDENCE"
         throw lastErr
       }
       if (res.status === 400 || res.status === 401 || res.status === 403) {
@@ -494,24 +654,40 @@ export async function fetchProducerAttemptProvenance({
     }
     try {
       if (!attemptCache.has(attempt)) {
-        const url = `https://api.github.com/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
-        const res = await fetchOkWithRetry(url)
-        let json
-        try {
-          json = await res.json()
-        } catch (err) {
-          proofs[jobId] = { error: `Malformed GitHub Actions API JSON response for attempt ${attempt}`, code: "MISSING_PRODUCER_EVIDENCE" }
+        const allJobs = []
+        let malformedApiError = null
+        for (let page = 1; page <= 10; page++) {
+          const url = `https://api.github.com/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100${page > 1 ? `&page=${page}` : ""}`
+          const res = await fetchOkWithRetry(url)
+          let json
+          try {
+            json = await res.json()
+          } catch {
+            malformedApiError = `Malformed GitHub Actions API JSON response for attempt ${attempt}`
+            break
+          }
+          if (!json || !Array.isArray(json.jobs)) {
+            malformedApiError = `Malformed GitHub Actions API jobs response for attempt ${attempt}`
+            break
+          }
+          allJobs.push(...json.jobs)
+          if (!Number.isSafeInteger(json.total_count) || allJobs.length >= json.total_count || json.jobs.length === 0) {
+            break
+          }
+        }
+        if (malformedApiError) {
+          proofs[jobId] = { error: malformedApiError, code: "INFRA_VERIFICATION_ERROR" }
           continue
         }
-        if (!json || !Array.isArray(json.jobs)) {
-          proofs[jobId] = { error: `Malformed GitHub Actions API jobs response for attempt ${attempt}`, code: "MISSING_PRODUCER_EVIDENCE" }
-          continue
-        }
-        attemptCache.set(attempt, json.jobs)
+        attemptCache.set(attempt, allJobs)
       }
       const jobs = attemptCache.get(attempt)
       const matches = jobs.filter((j) => j?.name === def.jobWorkflowName)
-      if (matches.length !== 1) {
+      if (matches.length === 0) {
+        proofs[jobId] = { error: `Expected 1 job named '${def.jobWorkflowName}' in attempt ${attempt}, found 0`, code: "MISSING_PRODUCER_EVIDENCE" }
+        continue
+      }
+      if (matches.length > 1) {
         proofs[jobId] = { error: `Expected 1 job named '${def.jobWorkflowName}' in attempt ${attempt}, found ${matches.length}`, code: "PROVENANCE_IDENTITY_MISMATCH" }
         continue
       }
@@ -525,18 +701,24 @@ export async function fetchProducerAttemptProvenance({
         status: job.status,
         conclusion: job.conclusion,
       }
-      if (job.status !== "completed") {
+      if (job.status === "timed_out" || job.conclusion === "timed_out") {
+        proof.code = "INFRA_VERIFICATION_ERROR"
+      } else if (job.status !== "completed") {
         proof.code = "MISSING_PRODUCER_EVIDENCE"
       } else if (job.conclusion === "failure") {
         proof.code = "TEST_FAILURE"
       } else if (job.conclusion !== "success") {
-        // cancelled, skipped, neutral, action_required, etc.: no success evidence.
+        // cancelled, skipped, neutral, action_required, unknown, etc.: no success evidence.
         proof.code = "MISSING_PRODUCER_EVIDENCE"
       }
       proofs[jobId] = proof
     } catch (err) {
-      const code = err && err.code ? err.code : (err && err.status === 404 ? "MISSING_PRODUCER_EVIDENCE" : "INFRA_VERIFICATION_ERROR")
-      proofs[jobId] = { error: String(err?.message ?? err), code }
+      const normalized = normalizeAcceptanceError(err, err && err.status === 404 ? "MISSING_PRODUCER_EVIDENCE" : "INFRA_VERIFICATION_ERROR")
+      proofs[jobId] = {
+        error: normalized.message,
+        code: normalized.code,
+        ...(normalized.causeCode ? { causeCode: normalized.causeCode } : {}),
+      }
     }
   }
 

@@ -1,13 +1,13 @@
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { deflateRawSync } from 'node:zlib'
-import { taskSnapshot, checkTask, reportVersion, readIntegratedTarget } from './task-completion-gate.mjs'
+import { taskSnapshot, checkTask, reportVersion, readIntegratedTarget, extractPriorReportFindings } from './task-completion-gate.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, fetchProofVerifications } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
@@ -724,7 +724,12 @@ function taskFixture() {
           criteria:r.criteria.map(c=>c.disposition==='excluded'?
             {id:c.id,status:'AUTHORIZED EXCLUSION',authorizationSource:c.exclusion.source,rationale:'Explicit owner decision'}:
             {id:c.id,status:'VERIFIED',proof:c.proof,evidence:['actual proof']})}),
-      reconciles:scope.priorReports.map(x=>({id:x.id,sha256:x.sha256,evidence:['Verified correction and retention']})),
+      reconciles:scope.priorReports.map(x=>{
+        const old=JSON.parse(bytes.get(x.file))
+        const inv=extractPriorReportFindings(old,x)
+        return {id:x.id,priorSchema:old.schema,sha256:x.sha256,evidence:['Verified correction and retention'],
+          findings:inv.findings.map(f=>({findingId:f.findingId,fingerprint:f.fingerprint,status:'RESOLVED',resolutionEvidence:['Fixed in source and verified with regression test for '+f.findingId]}))}
+      }),
       findings:[],verdict:'PASS'}
     const closure = {...identity,reportVersion:reportVersion(report),learning:{status:'COMPLETE',evidence:['Existing learning checkpoint']},
       deliveries:scope.deliveries.map(x=>({id:x.id,status:'VERIFIED',evidence:['Exact accepted delivery']}))}
@@ -1564,6 +1569,189 @@ test('review gate: circular nested cause chain terminates safely', () => {
   })
   assert.equal(calls, 1)
   assert.equal(out['b22-browser-core'].verified, false)
+})
+
+// F4: Production GitHub CLI adapter normalization + retry path via createGhRunner
+test('F4: real execFileSync HTTP 502 (exit status=1, stderr HTTP 502) retries and succeeds via createGhRunner', () => {
+  let runCalls = 0
+  const sleeps = []
+  const ghRun = createGhRunner((cmd, args) => {
+    assert.equal(cmd, 'gh')
+    const apiPath = args[1]
+    if (apiPath.endsWith('/actions/runs/777')) {
+      runCalls++
+      if (runCalls === 1) {
+        throw Object.assign(new Error('Command failed: gh api ...'), {
+          status: 1,
+          stderr: 'gh: Bad Gateway (HTTP 502)\n',
+          stdout: '',
+        })
+      }
+      return JSON.stringify(runDoc)
+    }
+    if (apiPath.includes('/attempts/1/jobs')) {
+      return JSON.stringify({ jobs: [jobDoc], total_count: 1 })
+    }
+    throw new Error('unexpected path: ' + apiPath)
+  })
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => ghRun(['api', p]),
+    sleepImpl: (ms) => sleeps.push(ms),
+    backoffMs: 250,
+  })
+  assert.equal(runCalls, 2)
+  assert.deepEqual(sleeps, [250])
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+
+test('F4: real execFileSync Buffer stderr HTTP 503 retries and succeeds via createGhRunner', () => {
+  let runCalls = 0
+  const sleeps = []
+  const ghRun = createGhRunner((cmd, args) => {
+    const apiPath = args[1]
+    if (apiPath.endsWith('/actions/runs/777')) {
+      runCalls++
+      if (runCalls === 1) {
+        throw Object.assign(new Error('Command failed'), {
+          status: 1,
+          stderr: Buffer.from('gh: Service Unavailable (HTTP 503)\n'),
+          stdout: Buffer.alloc(0),
+        })
+      }
+      return JSON.stringify(runDoc)
+    }
+    return JSON.stringify({ jobs: [jobDoc], total_count: 1 })
+  })
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => ghRun(['api', p]),
+    sleepImpl: (ms) => sleeps.push(ms),
+    backoffMs: 100,
+  })
+  assert.equal(runCalls, 2)
+  assert.deepEqual(sleeps, [100])
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+
+test('F4: real execFileSync HTTP 403 (exit status=1, stderr HTTP 403) does NOT retry', () => {
+  let calls = 0
+  const sleeps = []
+  const ghRun = createGhRunner(() => {
+    calls++
+    throw Object.assign(new Error('Command failed'), {
+      status: 1,
+      stderr: 'gh: Resource not accessible by integration (HTTP 403)\n',
+      cause: Object.assign(new Error('ECONNRESET'), { code: 'ECONNRESET' }),
+    })
+  })
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => ghRun(['api', p]),
+    sleepImpl: (ms) => sleeps.push(ms),
+  })
+  assert.equal(calls, 1)
+  assert.deepEqual(sleeps, [])
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+
+test('F4: ENOENT, SIGTERM, malformed JSON, and empty stdout do NOT retry', () => {
+  for (const fixtureErr of [
+    Object.assign(new Error('spawnSync gh ENOENT'), { code: 'ENOENT' }),
+    Object.assign(new Error('killed'), { status: null, signal: 'SIGTERM', stderr: '' }),
+  ]) {
+    let calls = 0
+    const ghRun = createGhRunner(() => { calls++; throw fixtureErr })
+    const out = fetchProofVerifications({
+      planDoc: reusedPlan(),
+      apiImpl: (p) => ghRun(['api', p]),
+      sleepImpl: () => { throw new Error('must not sleep') },
+    })
+    assert.equal(calls, 1)
+    assert.equal(out['b22-browser-core'].verified, false)
+  }
+  for (const badStdout of ['{not-json', '']) {
+    let calls = 0
+    const ghRun = createGhRunner(() => { calls++; return badStdout })
+    const out = fetchProofVerifications({
+      planDoc: reusedPlan(),
+      apiImpl: (p) => ghRun(['api', p]),
+      sleepImpl: () => { throw new Error('must not sleep') },
+    })
+    assert.equal(calls, 1)
+    assert.equal(out['b22-browser-core'].verified, false)
+  }
+})
+
+test('F4: normalizeGhCliError separates processExitCode from httpStatus and redacts tokens in stderr', () => {
+  const norm = normalizeGhCliError(Object.assign(new Error('failed'), {
+    status: 1,
+    stderr: 'gh: Bad Gateway (HTTP 502) token=ghp_1234567890abcdef Authorization: Bearer secret123',
+  }))
+  assert.equal(norm.processExitCode, 1)
+  assert.equal(norm.httpStatus, 502)
+  assert.ok(!norm.stderr.includes('ghp_1234567890abcdef'))
+  assert.ok(!norm.stderr.includes('secret123'))
+  assert.ok(norm.stderr.includes('[REDACTED]'))
+})
+
+test('F4: maxTotalWaitMs validation and total wait budget exhaustion fail closed', () => {
+  for (const mtw of [0, -1, NaN, Infinity, 120001, '120000', true]) {
+    assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), maxTotalWaitMs: mtw }), /Invalid maxTotalWaitMs/)
+  }
+  let calls = 0
+  const sleeps = []
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    maxAttempts: 4,
+    backoffMs: 500,
+    maxTotalWaitMs: 600,
+    sleepImpl: (ms) => sleeps.push(ms),
+    apiImpl: () => {
+      calls++
+      throw Object.assign(new Error('HTTP 502'), { status: 502 })
+    },
+  })
+  assert.equal(calls, 2)
+  assert.deepEqual(sleeps, [500])
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+
+test('F4: pagination completeness and duplicate job across pages', () => {
+  const page1 = { jobs: [{ id: 1, name: 'other-job' }], total_count: 2 }
+  const page2 = { jobs: [jobDoc], total_count: 2 }
+  const okOut = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => {
+      if (p.endsWith('/actions/runs/777')) return runDoc
+      if (p.endsWith('page=1')) return page1
+      if (p.endsWith('page=2')) return page2
+      throw new Error('unexpected')
+    },
+  })
+  assert.equal(okOut['b22-browser-core'].verified, true)
+
+  const incompleteOut = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => {
+      if (p.endsWith('/actions/runs/777')) return runDoc
+      if (p.endsWith('page=1')) return page1
+      if (p.endsWith('page=2')) return { jobs: [], total_count: 2 }
+      throw new Error('unexpected')
+    },
+  })
+  assert.equal(incompleteOut['b22-browser-core'].verified, false)
+
+  const dupOut = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => {
+      if (p.endsWith('/actions/runs/777')) return runDoc
+      if (p.endsWith('page=1')) return { jobs: [jobDoc], total_count: 2 }
+      if (p.endsWith('page=2')) return { jobs: [jobDoc], total_count: 2 }
+      throw new Error('unexpected')
+    },
+  })
+  assert.equal(dupOut['b22-browser-core'].verified, false)
 })
 
 
