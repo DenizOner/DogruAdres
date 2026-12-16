@@ -39,6 +39,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       if(cursor)path+='&cursor='+encodeURIComponent(cursor);
       if(hrListSearch)path+='&search='+encodeURIComponent(hrListSearch);
       const data=await hrApi(path);
+      if(hrOrg()!==org)return;
       list.replaceChildren();
       if(!data||!Array.isArray(data.employees))throw new Error('Invalid HR response');
       for(const e of data.employees){
@@ -90,6 +91,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
         if(!cursor||!rows.length)break;
       }
     }catch(err){ hrContactsCache=[]; }
+    if(hrOrg()!==org)return;
     hrRenderContactOptions();
   }
   let hrLookupsCache={departments:[],titles:[],leaveTypes:[]};
@@ -129,6 +131,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     const sel=el('hr-period-store'); if(!sel||!org)return;
     try{
       const data=await hrApi('/organization/stores?organization='+encodeURIComponent(org));
+      if(hrOrg()!==org)return;
       const rows=Array.isArray(data&&data.stores)?data.stores:[];
       sel.replaceChildren();
       const none=document.createElement('option');none.value='';none.textContent='(bağlama)';sel.append(none);
@@ -368,6 +371,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
         if(!cursor||!rows.length)break;
       }
     }catch(err){ hrGroupMembersCache=[]; }
+    if(hrOrg()!==org){ hrGroupMembersCache=[]; hrGroupMembersFor=null; return; }
     hrFillMemberSelect('hr-group-member-person','Üye seçin');
     hrFillMemberSelect('hr-personal-member','Üye seçin');
     hrFillMemberSelect('hr-effective-member','Üye seçin');
