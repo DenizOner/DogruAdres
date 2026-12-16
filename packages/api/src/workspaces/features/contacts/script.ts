@@ -40,10 +40,12 @@ export const scriptContacts: string = `  let contactsRequest = 0;
         title.textContent=c.display_name+' ('+kindLabel+' · '+c.contact_type+')'+(c.needs_reconciliation?' [sınıflandırma gerekli]':'');
         const meta=document.createElement('span');
         meta.className='da-muted-note';
-        meta.textContent=[c.business_email,c.business_phone,c.departed_at?'Ayrıldı':c.status==='archived'?'Arşivli':''].filter(Boolean).join(' · ');
+        const employeeEnded=c.employee_relationship_ended??(Array.isArray(c.active_relationship_types)?false:Boolean(c.departed_at));
+        const hasActiveEmployee=Array.isArray(c.active_relationship_types)?c.active_relationship_types.includes('employee'):(c.contact_type==='employee'&&!c.departed_at);
+        meta.textContent=[c.business_email,c.business_phone,employeeEnded?'Ayrıldı':c.status==='archived'?'Arşivli':''].filter(Boolean).join(' · ');
         const actions=document.createElement('div');
         actions.className='da-action-row';
-        if(!c.departed_at&&typeof startQuoteForContact==='function'){
+        if(!employeeEnded&&typeof startQuoteForContact==='function'){
           const qBtn=document.createElement('button');
           qBtn.type='button';qBtn.className='da-btn da-btn-sm';
           qBtn.textContent='Teklif Oluştur';
@@ -277,7 +279,7 @@ export const scriptContacts: string = `  let contactsRequest = 0;
           }
         };
         actions.append(histBtn);
-        if(c.contact_type==='employee'&&!c.departed_at){
+        if(hasActiveEmployee){
           const departBtn=document.createElement('button');
           departBtn.type='button';departBtn.className='da-btn da-btn-sm';
           departBtn.textContent='Ayrıldı İşaretle';

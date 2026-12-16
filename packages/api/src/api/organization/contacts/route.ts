@@ -7,6 +7,7 @@ import type RehberModuleService from "../../../modules/dogruadres-rehber/service
 import type { RehberAuthorizationAdapter } from "../../../modules/dogruadres-rehber/service"
 import { CONTACT_OPERATION_ACTIONS, mapRehberUniqueViolation } from "../../../modules/dogruadres-rehber/service"
 import { RehberInputError } from "../../../modules/dogruadres-rehber/validation"
+import { contactsRateAllow } from "./rate-limit"
 
 export const AUTHENTICATE = false
 
@@ -204,6 +205,10 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   }
   if (!rehberDecision) {
     return res.status(403).json({ message: "Access denied" })
+  }
+  // F4 (#770): bounded list/search rate per organization+person.
+  if (!contactsRateAllow(`list:${rehberDecision.organization_id}:${rehberDecision.person_id}`, 240)) {
+    return res.status(429).json({ message: "Çok fazla istek; biraz bekleyin" })
   }
 
   const rehberService = req.scope.resolve<RehberModuleService>(DOGRUADRES_REHBER_MODULE)
