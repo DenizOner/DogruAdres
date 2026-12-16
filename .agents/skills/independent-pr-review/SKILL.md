@@ -30,9 +30,9 @@ For task-wide GAP acceptance, use [task-completion-audit](../task-completion-aud
    - `target: DenizOner/DogruAdres PR #<number>`
    - `HEAD_SHA: <full SHA>`
    - `base_SHA: <full SHA>`
-   - `writers:` actual authoring context or UNVERIFIED
-   - `reviewer:` distinct read-only context, date, execution reference where available
-   - `transport:` actual shared credential / relay
+   - `writers:` actual authoring execution session ID(s), comma-separated when multiple writer sessions (never the GitHub login)
+   - `reviewer:` distinct read-only reviewer session ID, date, execution reference where available; must differ from every writer session ID even when the transport account (`denizoner`) is identical
+   - `transport:` actual shared credential / relay (denizoner), never used as the writer/reviewer distinction
    - `inspected:` full diff, relevant whole files, affected unchanged dependencies and decision boundaries
    - `coverage:` scenario-to-evidence mapping for all three passes (acceptance, adversarial, engineering challenge), each applicable dimension checked or explicitly NOT TESTED/BLOCKED, justified N/A; required missing proof blocks PASS
    - `engineering_challenge:` exactly one line. Value precedence: `CONFIRMED-FINDINGS` if any Category A item exists, else `NON-BLOCKING-RECOMMENDATIONS` if any Category B item exists, else `ACCEPTABLE`. `CONFIRMED-FINDINGS` is inconsistent with `findings: none` (the parser rejects it). When the value is `NON-BLOCKING-RECOMMENDATIONS`, at least one non-empty indented detail line must immediately follow this field (two-space indent, Category B template); the parser checks presence/non-emptiness only, never semantic quality. Mandatory when the review's `updated_at` is on/after the transition boundary in `quality/automation/review-gate.mjs` (`CHALLENGE_REQUIRED_FROM`, inclusive); optional-but-validated in earlier historical v1 reports. GitHub `updated_at` is server-generated when the report comment is created or edited; an edit advances it and changes the report version (`review-gate.mjs` hashes `[updated_at, body]`), so an edited historical report crossing the boundary is classified by its current version's timestamp and must carry the field, and exact-version reconciliation detects the replacement rather than silently overwriting the earlier version. The parser enforces field presence, shape and consistency only; performing the pass itself remains a procedural duty of this skill.

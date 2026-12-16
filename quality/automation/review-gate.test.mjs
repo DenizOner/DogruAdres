@@ -8,6 +8,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { client, evaluate, parseReview, parseGapReport, parseGapReportV2, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
+import { validateSessionIndependence } from './session-contract.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
@@ -1177,4 +1178,58 @@ test('PH1-14 scenario declaration is mandatory: absent or empty inventory withou
   const strayRows=ok.make(); strayRows.report.scenarioRows=[{id:'E2E-99',status:'VERIFIED',evidence:['fabricated']}]; strayRows.closure.reportVersion=reportVersion(strayRows.report); taskBlock(ok,strayRows,/Unexpected scenario evidence/)
   const emptyRows=ok.make(); emptyRows.report.scenarioRows=[]; emptyRows.closure.reportVersion=reportVersion(emptyRows.report); taskPass(ok,emptyRows)
 })
+
+// Session-independence contract (canonical): transport account denizoner is
+// shared; independence is distinct real session IDs, never account/human/model/agent.
+test('session contract: same denizoner account + different real sessions => PASS', () => {
+  assert.equal(validateSessionIndependence('session-A', 'session-B').valid, true)
+  assert.equal(validateSessionIndependence('session-A,session-C', 'session-B').valid, true)
+  assert.deepEqual(validateSessionIndependence('session-A,session-C', 'session-B').writers, ['session-A', 'session-C'])
+  assert.equal(validateSessionIndependence('session-A', 'session-B').reviewer, 'session-B')
+  assert.deepEqual(validateSessionIndependence('session-A', 'session-B').reasons, [])
+})
+test('session contract: same session writer/reviewer => BLOCKED', () => {
+  assert.equal(validateSessionIndependence('session-A', 'session-A').valid, false)
+  assert.ok(validateSessionIndependence('session-A', 'session-A').reasons.includes('REVIEWER_IS_WRITER'))
+  assert.equal(validateSessionIndependence('session-A,session-B', 'session-B').valid, false)
+  assert.ok(validateSessionIndependence('session-A,session-B', 'session-B').reasons.includes('REVIEWER_IS_WRITER'))
+})
+test('session contract: empty writers or reviewer => BLOCKED', () => {
+  assert.equal(validateSessionIndependence('', 'session-B').valid, false)
+  assert.ok(validateSessionIndependence('', 'session-B').reasons.includes('EMPTY_WRITER_SESSIONS'))
+  assert.equal(validateSessionIndependence('session-A', '').valid, false)
+  assert.ok(validateSessionIndependence('session-A', '').reasons.includes('EMPTY_REVIEWER_SESSION'))
+  assert.equal(validateSessionIndependence('', '').valid, false)
+})
+test('session contract: duplicate writer session => BLOCKED', () => {
+  assert.equal(validateSessionIndependence('session-A,session-A', 'session-B').valid, false)
+  assert.ok(validateSessionIndependence('session-A,session-A', 'session-B').reasons.includes('DUPLICATE_WRITER_SESSION'))
+})
+test('session contract: UNVERIFIED / UNKNOWN / BLOCKED tokens => BLOCKED', () => {
+  for (const token of ['UNVERIFIED', 'UNKNOWN', 'BLOCKED']) {
+    assert.equal(validateSessionIndependence(token, 'session-B').valid, false)
+    assert.equal(validateSessionIndependence('session-A', token).valid, false)
+  }
+})
+test('session contract: malformed/missing session fields => BLOCKED', () => {
+  assert.equal(validateSessionIndependence(undefined, 'session-B').valid, false)
+  assert.equal(validateSessionIndependence('session-A', undefined).valid, false)
+  assert.equal(validateSessionIndependence(null, null).valid, false)
+})
+test('review gate: same session as writer and reviewer does not authorize PASS (PR-READY-03)', () => {
+  const s = good(); s.comments[0] = review({ writers: 'shared-session', reviewer: 'shared-session' }); blocked(s, 'PR-READY-03')
+  const dup = good(); dup.comments[0] = review({ writers: 'writer-session,writer-session', reviewer: 'reviewer-session' }); blocked(dup, 'PR-READY-03')
+  const empty = good(); empty.comments[0] = review({ writers: '', reviewer: 'reviewer-session' }); blocked(empty, 'PR-READY-03')
+  const unverified = good(); unverified.comments[0] = review({ writers: 'UNVERIFIED', reviewer: 'reviewer-session' }); blocked(unverified, 'PR-READY-03')
+})
+test('review gate: same denizoner account with distinct sessions still passes PR-READY-03', () => {
+  const s = good(); s.comments[0] = review({ writers: 'writer-session-A', reviewer: 'reviewer-session-B' })
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+})
+test('gap gate: same session writer/reviewer does not authorize GAP PASS (PR-GAP-01)', () => {
+  const s = good(); s.comments[1] = gap({ writers: 'shared-session', reviewer: 'shared-session' }); blocked(s, 'PR-GAP-01')
+  const distinct = good(); distinct.comments[1] = gap({ writers: 'writer-session-A', reviewer: 'reviewer-session-B' })
+  assert.ok(!evaluate(distinct, { requireLearning: false }).failures.includes('PR-GAP-01'))
+})
+
 

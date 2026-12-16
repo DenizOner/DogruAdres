@@ -323,53 +323,114 @@ export function loadArtifactDirectoryState(gateArtifactsDir) {
   return { presentArtifacts, artifactIntegrity, producerManifests, duplicateProducerManifests, invalidManifestFiles }
 }
 
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504])
+const DEFAULT_MAX_ATTEMPTS = 4
+const DEFAULT_BASE_BACKOFF_MS = 250
+const MAX_BACKOFF_MS = 30000
+
 export async function fetchProducerAttemptProvenance({
   repo,
   runId,
   token,
   producerManifests = {},
   fetchImpl = fetch,
-}) {
+  sleepImpl,
+  maxAttempts = DEFAULT_MAX_ATTEMPTS,
+  baseBackoffMs = DEFAULT_BASE_BACKOFF_MS,
+} = {}) {
   const proofs = {}
   const attemptCache = new Map()
 
   if (!repo || !runId || !token) {
     for (const jobId of Object.keys(PRODUCER_DEFINITIONS)) {
-      proofs[jobId] = { error: "Missing GITHUB_REPOSITORY, runId, or GITHUB_TOKEN for attempt provenance" }
+      proofs[jobId] = { error: "Missing GITHUB_REPOSITORY, runId, or GITHUB_TOKEN for attempt provenance", code: "MISSING_PRODUCER_EVIDENCE" }
     }
     return proofs
   }
 
-  for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
-    const manifest = producerManifests[jobId]
-    const attempt = Number(manifest?.runAttempt)
-    if (!Number.isInteger(attempt) || attempt < 1) {
-      proofs[jobId] = { error: `Invalid manifest runAttempt=${manifest?.runAttempt ?? "none"}` }
-      continue
-    }
-    try {
-      if (!attemptCache.has(attempt)) {
-        const url = `https://api.github.com/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
-        const res = await fetchImpl(url, {
+  const sleep = typeof sleepImpl === "function" ? sleepImpl : (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const backoffMs = (attemptIndex) => {
+    const jitter = Math.floor(Math.random() * Math.max(1, baseBackoffMs))
+    return Math.min(Math.max(1, baseBackoffMs) * Math.pow(2, attemptIndex) + jitter, MAX_BACKOFF_MS)
+  }
+
+  // Fetch a single attempt's job list with bounded retries for transient
+  // infrastructure errors only. Permanent client errors (400/401/403/404) and
+  // malformed payloads are never retried.
+  async function fetchOkWithRetry(url) {
+    let lastErr
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      let res
+      try {
+        res = await fetchImpl(url, {
           headers: {
             Authorization: `Bearer ${token}`,
             Accept: "application/vnd.github+json",
             "User-Agent": "dogruadres-acceptance-gate",
           },
         })
-        if (!res.ok) {
-          throw new Error(`GitHub Actions API HTTP ${res.status} for attempt ${attempt}`)
+      } catch (err) {
+        lastErr = err
+        lastErr.code = lastErr.code ?? "INFRA_VERIFICATION_ERROR"
+        if (attempt < maxAttempts - 1) {
+          await sleep(backoffMs(attempt))
+          continue
         }
-        const json = await res.json()
+        throw lastErr
+      }
+      if (res.ok) return res
+      lastErr = new Error(`GitHub Actions API HTTP ${res.status} for ${url}`)
+      lastErr.status = res.status
+      if (RETRYABLE_STATUS.has(res.status)) {
+        const retryAfter = res.headers.get("retry-after")
+        if (retryAfter) {
+          const ms = Number(retryAfter)
+          if (Number.isFinite(ms) && ms > 0) {
+            await sleep(ms * 1000)
+            continue
+          }
+        }
+        if (attempt < maxAttempts - 1) {
+          await sleep(backoffMs(attempt))
+          continue
+        }
+        throw lastErr
+      }
+      // Permanent client error: do not retry, classify by status.
+      lastErr.code = res.status === 404 ? "MISSING_PRODUCER_EVIDENCE" : res.status === 403 ? "PROVENANCE_IDENTITY_MISMATCH" : "INFRA_VERIFICATION_ERROR"
+      throw lastErr
+    }
+    throw lastErr
+  }
+
+  for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
+    const manifest = producerManifests[jobId]
+    const attempt = Number(manifest?.runAttempt)
+    if (!Number.isInteger(attempt) || attempt < 1) {
+      proofs[jobId] = { error: `Invalid manifest runAttempt=${manifest?.runAttempt ?? "none"}`, code: "MISSING_PRODUCER_EVIDENCE" }
+      continue
+    }
+    try {
+      if (!attemptCache.has(attempt)) {
+        const url = `https://api.github.com/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
+        const res = await fetchOkWithRetry(url)
+        let json
+        try {
+          json = await res.json()
+        } catch (err) {
+          proofs[jobId] = { error: `Malformed GitHub Actions API JSON response for attempt ${attempt}`, code: "MISSING_PRODUCER_EVIDENCE" }
+          continue
+        }
         if (!json || !Array.isArray(json.jobs)) {
-          throw new Error(`Malformed GitHub Actions API jobs response for attempt ${attempt}`)
+          proofs[jobId] = { error: `Malformed GitHub Actions API jobs response for attempt ${attempt}`, code: "MISSING_PRODUCER_EVIDENCE" }
+          continue
         }
         attemptCache.set(attempt, json.jobs)
       }
       const jobs = attemptCache.get(attempt)
       const matches = jobs.filter((j) => j?.name === def.jobWorkflowName)
       if (matches.length !== 1) {
-        proofs[jobId] = { error: `Expected 1 job named '${def.jobWorkflowName}' in attempt ${attempt}, found ${matches.length}` }
+        proofs[jobId] = { error: `Expected 1 job named '${def.jobWorkflowName}' in attempt ${attempt}, found ${matches.length}`, code: "PROVENANCE_IDENTITY_MISMATCH" }
         continue
       }
       const job = matches[0]
@@ -383,7 +444,8 @@ export async function fetchProducerAttemptProvenance({
         conclusion: job.conclusion,
       }
     } catch (err) {
-      proofs[jobId] = { error: String(err?.message ?? err) }
+      const code = err && err.code ? err.code : err && err.status === 404 ? "MISSING_PRODUCER_EVIDENCE" : err && err.status === 403 ? "PROVENANCE_IDENTITY_MISMATCH" : "INFRA_VERIFICATION_ERROR"
+      proofs[jobId] = { error: String(err?.message ?? err), code }
     }
   }
 

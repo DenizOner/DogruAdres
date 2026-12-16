@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
+import { validateSessionIndependence } from './session-contract.mjs'
 
 const REPO = 'DenizOner/DogruAdres'
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
@@ -136,6 +137,7 @@ function reviewState(s) {
   const validPass = ({ r }) => r?.target === target && r.verdict === 'PASS' &&
     r.required_proof === 'VERIFIED' && r.findings === 'none' &&
     r.reviewFingerprint === reviewDiffFingerprint(s) &&
+    validateSessionIndependence(r.writers, r.reviewer).valid &&
     !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
   const passes = current.filter(validPass)
   if (!passes.length) return null
@@ -202,6 +204,7 @@ function gapState(s) {
     r.required_proof === 'VERIFIED' && r.findings === 'none' &&
     r.independence === 'VERIFIED' && r.read_only === 'true' && ciSettled(s.ci) &&
     r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi &&
+    validateSessionIndependence(r.writers, r.reviewer).valid &&
     !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
   const passes = current.filter(validPass)
   if (!passes.length) return null
