@@ -32,7 +32,8 @@ export class PersonalNotifications {
       from da_notification_receipt n
       join da_audit_event a on a.id=n.audit_event_id
       left join da_organization o on o.id=a.organization_id
-      where n.person_id=? and a.deleted_at is null and a.module='dogruadres-access'
+      where n.person_id=? and a.deleted_at is null
+        and (a.module='dogruadres-access' or a.module='dogruadres-hr')
       and not exists (
         select 1 from da_person_notification_preference pref
         where pref.person_id = n.person_id
@@ -72,6 +73,10 @@ export class PersonalNotifications {
       and (
         (a.action='session.locked' and a.actor_person_id=n.person_id
           and a.resource='identity-session' and a.organization_id is null
+          and exists(select 1 from da_security_outbox x where x.audit_event_id=a.id))
+        or
+        -- HR leave request notices are personal for the linked employee
+        (a.action='leave.requested' and a.resource='hr_leave_request'
           and exists(select 1 from da_security_outbox x where x.audit_event_id=a.id))
         or
         -- #800: organization-application review decisions are personal
