@@ -390,7 +390,8 @@ async function run() {
       )
       const merged = await svc.mergeContacts(ORG, canonical.id, source.id, { preserved_fields: { business_email: "ortak@firma.tr" } }, adapter, ctx)
       const mergeRow = (await tx.unsafe(`select canonical_before from da_org_contact_merge where id = $1`, [merged.merge.id]))[0]
-      assert.equal(mergeRow.canonical_before.fields.business_email, "kanonik@firma.tr")
+      const canonicalBefore = typeof mergeRow.canonical_before === "string" ? JSON.parse(mergeRow.canonical_before) : mergeRow.canonical_before
+      assert.equal(canonicalBefore.fields.business_email, "kanonik@firma.tr")
       await svc.unmergeContacts(ORG, merged.merge.id, adapter, ctx)
       const canonRow = (await tx.unsafe(`select business_email from da_org_contact where id = $1`, [canonical.id]))[0]
       assert.equal(canonRow.business_email, "kanonik@firma.tr")
