@@ -106,6 +106,22 @@ function bindValue(col: string, v: unknown): unknown {
   return v as any
 }
 
+// Bun.SQL returns jsonb as text; MikroORM (production) parses it. Normalize
+// at the seam so production service code sees the same shapes either way.
+function normalizeRow(row: any): any {
+  if (!row || typeof row !== "object") return row
+  for (const col of JSON_COLS) {
+    if (typeof row[col] === "string") {
+      try {
+        row[col] = JSON.parse(row[col])
+      } catch {
+        // leave as-is; assertions will fail loudly on the wrong shape
+      }
+    }
+  }
+  return row
+}
+
 async function insertRow(tx: Query, table: string, data: Record<string, any>): Promise<any> {
   const meta = TABLES[table]
   const id = data.id ?? meta.prefix + randomUUID()
@@ -128,9 +144,7 @@ async function insertRow(tx: Query, table: string, data: Record<string, any>): P
     }
   }
   const rows = await tx.unsafe(`insert into ${table} (${cols.join(",")}) values (${placeholders.join(",")}) returning *`, params)
-  const row = rows[0]
-  // Bun.SQL may return Date objects for timestamptz; normalize to Date for service code.
-  return row
+  return normalizeRow(rows[0])
 }
 
 function whereClause(filter: Record<string, any>, meta: { columns: string[] }, params: unknown[]): string {
@@ -185,7 +199,8 @@ async function selectRows(tx: Query, table: string, filter: any, options: any): 
   }
   if (Number.isInteger(options?.take)) sqlText += ` limit ${options.take}`
   if (Number.isInteger(options?.skip) && options.skip > 0) sqlText += ` offset ${options.skip}`
-  return tx.unsafe(sqlText, params)
+  const rows = await tx.unsafe(sqlText, params)
+  return rows.map(normalizeRow)
 }
 
 async function updateRow(tx: Query, table: string, data: Record<string, any>): Promise<any> {
@@ -201,7 +216,7 @@ async function updateRow(tx: Query, table: string, data: Record<string, any>): P
   if (!sets.some((s) => s.startsWith('"updated_at"'))) sets.push(`"updated_at" = now()`)
   params.push(data.id)
   const rows = await tx.unsafe(`update ${table} set ${sets.join(", ")} where id = $${params.length} returning *`, params)
-  return rows[0]
+  return normalizeRow(rows[0])
 }
 
 function makeService(tx: Query) {
