@@ -900,9 +900,11 @@ export function client(run = gh, runBuffer = ghBuffer) {
   }
   function graphqlConnection(query, pr, fieldPath) {
     const result = run(['api', 'graphql', '--paginate', '--slurp', '-f', 'query=' + query, '-f', 'owner=DenizOner', '-f', 'repo=DogruAdres', '-F', 'pr=' + pr])
-    if (!Array.isArray(result) || !result.length || result.some(x => x.errors)) throw Error('Incomplete graphql pages: ' + fieldPath)
-    const data = result.map(x => x.data.repository.pullRequest[fieldPath])
-    if (data.some((x, i) => !Array.isArray(x.nodes) || x.pageInfo.hasNextPage !== (i < data.length - 1) ||
+    if (!Array.isArray(result) || !result.length) throw Error('Incomplete graphql pages: ' + fieldPath)
+    if (result.some(x => x.errors)) throw Error('Incomplete graphql pages: ' + fieldPath)
+    const data = result.map(x => x.data?.repository?.pullRequest?.[fieldPath])
+    if (!data.every(x => Array.isArray(x?.nodes))) throw Error('Incomplete graphql pagination: ' + fieldPath)
+    if (data.some((x, i) => x.pageInfo.hasNextPage !== (i < data.length - 1) ||
         (i < data.length - 1 && (!x.nodes.length || !nonempty(x.pageInfo.endCursor))))) throw Error('Incomplete graphql pagination: ' + fieldPath)
     unique(data.map(x => x.pageInfo.endCursor).filter(nonempty), x => x, fieldPath + ' cursor')
     return data.flatMap(x => x.nodes)
