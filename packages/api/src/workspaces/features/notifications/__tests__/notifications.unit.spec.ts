@@ -100,7 +100,7 @@ describe("notification bell workspace isolation (SQL contract; real PG/browser N
       expect(params).toEqual([
         person, selected ?? "", selected ?? "", selected ?? "", selected ?? "", selected ?? "",
         selected ?? "", selected ?? "", selected ?? "", selected ?? "", selected ?? "",
-        person, selected ?? "", selected ?? "", person, 0,
+        person, selected ?? "", selected ?? "", person, person, selected ?? "", selected ?? "", 0,
       ])
       // Revocation after membership exit is a personal notice in ALL
       // workspaces, with no former Organization name disclosed.
