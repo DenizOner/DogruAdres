@@ -1358,5 +1358,143 @@ test('review gate: malformed JSON / bad batch → verified:false', () => {
   })
   assert.equal(out['b22-browser-core'].verified, false)
 })
+test('review gate: 503 → 200 verifies producer (retry)', () => {
+  let runCalls = 0, jobsCalls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) {
+        runCalls++
+        if (runCalls === 1) throw Object.assign(new Error('GitHub Actions API HTTP 503'), { status: 503 })
+        return runDoc
+      }
+      if (path.includes('/attempts/1/jobs')) {
+        jobsCalls++
+        if (jobsCalls === 1) throw Object.assign(new Error('GitHub Actions API HTTP 503'), { status: 503 })
+        return { jobs: [jobDoc], total_count: 1 }
+      }
+      throw new Error('unexpected path: ' + path)
+    },
+  })
+  assert.equal(runCalls, 2)
+  assert.equal(jobsCalls, 2)
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+test('review gate: network reset → retried and verified', () => {
+  let runCalls = 0, jobsCalls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) {
+        runCalls++
+        if (runCalls === 1) throw Object.assign(new Error('connect ECONNRESET 127.0.0.1:443'), { code: 'ECONNRESET' })
+        return runDoc
+      }
+      if (path.includes('/attempts/1/jobs')) {
+        jobsCalls++
+        return { jobs: [jobDoc], total_count: 1 }
+      }
+      throw new Error('unexpected path: ' + path)
+    },
+  })
+  assert.equal(runCalls, 2)
+  assert.equal(jobsCalls, 1)
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+test('review gate: continuous 503 exhausts retry → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('GitHub Actions API HTTP 503'), { status: 503 }) },
+  })
+  assert.equal(calls, 3)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: HTTP 400 is not retried → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('GitHub Actions API HTTP 400'), { status: 400 }) },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: HTTP 401 is not retried → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('GitHub Actions API HTTP 401'), { status: 401 }) },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: HTTP 404 is not retried → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('GitHub Actions API HTTP 404'), { status: 404 }) },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: wrong workflow ID/path → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return runDoc
+      return { jobs: [{ ...jobDoc, name: 'other-workflow-name' }], total_count: 1 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: wrong attempt → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return { ...runDoc, run_attempt: 2 }
+      return { jobs: [jobDoc], total_count: 1 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: wrong job ID/name → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return runDoc
+      return { jobs: [{ ...jobDoc, id: 999, head_sha: 'z'.repeat(40) }], total_count: 1 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: missing pagination → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return runDoc
+      if (path.includes('page=1')) return { jobs: [jobDoc], total_count: 2 }
+      return { jobs: [], total_count: 2 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: sleepImpl called bounded times (no unbounded sleep)', () => {
+  let sleeps = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { throw Object.assign(new Error('GitHub Actions API HTTP 502'), { status: 502 }) },
+    sleepImpl: () => { sleeps++ },
+  })
+  assert.equal(sleeps, 2, 'sleep called exactly maxAttempts-1 times')
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: invalid maxAttempts / backoffMs throw', () => {
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), maxAttempts: 0 }), /Invalid maxAttempts/)
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), maxAttempts: 5 }), /Invalid maxAttempts/)
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), maxAttempts: NaN }), /Invalid maxAttempts/)
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), backoffMs: 0 }), /Invalid backoffMs/)
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), backoffMs: 30001 }), /Invalid backoffMs/)
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), backoffMs: NaN }), /Invalid backoffMs/)
+})
 
 

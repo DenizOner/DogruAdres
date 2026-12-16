@@ -39,43 +39,43 @@ export const JOB_TO_PLANNER_KEY = {
 
 function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attemptProof, ctx, errors) {
   if (!manifest || typeof manifest !== "object") {
-    errors.push(`Producer manifest missing for '${jobId}'`)
+    errors.push(`Producer manifest missing for '${jobId}' [MISSING_PRODUCER_EVIDENCE]`)
     return
   }
   if (manifest.schema !== "PRODUCER-PROVENANCE-v2") {
-    errors.push(`Producer '${jobId}' schema mismatch: expected='PRODUCER-PROVENANCE-v2' actual='${manifest.schema ?? "none"}'`)
+    errors.push(`Producer '${jobId}' schema mismatch: expected='PRODUCER-PROVENANCE-v2' actual='${manifest.schema ?? "none"}' [MISSING_PRODUCER_EVIDENCE]`)
   }
   if (manifest.jobId !== jobId) {
-    errors.push(`Producer manifest jobId mismatch: expected='${jobId}' actual='${manifest.jobId ?? "none"}'`)
+    errors.push(`Producer manifest jobId mismatch: expected='${jobId}' actual='${manifest.jobId ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (manifest.jobWorkflowName && manifest.jobWorkflowName !== def.jobWorkflowName) {
-    errors.push(`Producer '${jobId}' jobWorkflowName mismatch: expected='${def.jobWorkflowName}' actual='${manifest.jobWorkflowName}'`)
+    errors.push(`Producer '${jobId}' jobWorkflowName mismatch: expected='${def.jobWorkflowName}' actual='${manifest.jobWorkflowName}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (manifest.artifactName && manifest.artifactName !== def.artifactName) {
-    errors.push(`Producer '${jobId}' artifactName mismatch: expected='${def.artifactName}' actual='${manifest.artifactName}'`)
+    errors.push(`Producer '${jobId}' artifactName mismatch: expected='${def.artifactName}' actual='${manifest.artifactName}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (manifest._sourceArtifact && manifest._sourceArtifact !== def.artifactName) {
-    errors.push(`Producer '${jobId}' loaded from wrong artifact '${manifest._sourceArtifact}' (expected '${def.artifactName}')`)
+    errors.push(`Producer '${jobId}' loaded from wrong artifact '${manifest._sourceArtifact}' (expected '${def.artifactName}') [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (!manifest.gitHeadSha || manifest.gitHeadSha !== ctx.actualHeadSha) {
-    errors.push(`Producer '${jobId}' gitHeadSha mismatch: expected='${ctx.actualHeadSha}' actual='${manifest.gitHeadSha ?? "none"}'`)
+    errors.push(`Producer '${jobId}' gitHeadSha mismatch: expected='${ctx.actualHeadSha}' actual='${manifest.gitHeadSha ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (ctx.prHeadSha && manifest.prHeadSha !== ctx.prHeadSha) {
-    errors.push(`Producer '${jobId}' prHeadSha mismatch: expected='${ctx.prHeadSha}' actual='${manifest.prHeadSha ?? "none"}'`)
+    errors.push(`Producer '${jobId}' prHeadSha mismatch: expected='${ctx.prHeadSha}' actual='${manifest.prHeadSha ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (ctx.baseSha && manifest.baseSha !== ctx.baseSha) {
-    errors.push(`Producer '${jobId}' baseSha mismatch: expected='${ctx.baseSha}' actual='${manifest.baseSha ?? "none"}'`)
+    errors.push(`Producer '${jobId}' baseSha mismatch: expected='${ctx.baseSha}' actual='${manifest.baseSha ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (ctx.mergeRef && manifest.mergeRef !== ctx.mergeRef) {
-    errors.push(`Producer '${jobId}' mergeRef mismatch: expected='${ctx.mergeRef}' actual='${manifest.mergeRef ?? "none"}'`)
+    errors.push(`Producer '${jobId}' mergeRef mismatch: expected='${ctx.mergeRef}' actual='${manifest.mergeRef ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (!manifest.runId || String(manifest.runId) !== String(ctx.runId)) {
-    errors.push(`Producer '${jobId}' runId mismatch (stale/foreign run): expected='${ctx.runId}' actual='${manifest.runId ?? "none"}'`)
+    errors.push(`Producer '${jobId}' runId mismatch (stale/foreign run): expected='${ctx.runId}' actual='${manifest.runId ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   const manifestAttempt = Number(manifest.runAttempt)
   const currentAttempt = Number(ctx.runAttempt)
   if (!Number.isInteger(manifestAttempt) || manifestAttempt < 1 || manifestAttempt > currentAttempt) {
-    errors.push(`Producer '${jobId}' invalid runAttempt=${manifest.runAttempt ?? "none"} for currentAttempt=${ctx.runAttempt}`)
+    errors.push(`Producer '${jobId}' invalid runAttempt=${manifest.runAttempt ?? "none"} for currentAttempt=${ctx.runAttempt} [MISSING_PRODUCER_EVIDENCE]`)
   }
 
   if (!attemptProof || typeof attemptProof !== "object" || attemptProof.error) {
@@ -106,23 +106,25 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
 
   for (const spec of def.tests) {
     if (!executedTests.includes(spec.id)) {
-      errors.push(`Producer '${jobId}' missing mandatory test '${spec.id}'`)
+      errors.push(`Producer '${jobId}' missing mandatory test '${spec.id}' [MISSING_PRODUCER_EVIDENCE]`)
     }
-    if (actualResults[spec.id] !== "PASS") {
-      errors.push(`Producer '${jobId}' test '${spec.id}' did not PASS (actual=${actualResults[spec.id] ?? "missing"})`)
+    if (!(spec.id in actualResults)) {
+      errors.push(`Producer '${jobId}' test '${spec.id}' not executed [MISSING_PRODUCER_EVIDENCE]`)
+    } else if (actualResults[spec.id] !== "PASS") {
+      errors.push(`Producer '${jobId}' test '${spec.id}' did not PASS [TEST_FAILURE] (actual=${actualResults[spec.id]})`)
     }
     for (const marker of spec.markers) {
       if (!markers.includes(marker)) {
-        errors.push(`Producer '${jobId}' missing mandatory acceptance marker '${marker}'`)
+        errors.push(`Producer '${jobId}' missing mandatory acceptance marker '${marker}' [MISSING_PRODUCER_EVIDENCE]`)
       }
       if (gateLogMarkers && Array.isArray(gateLogMarkers[spec.logFile]) && !gateLogMarkers[spec.logFile].includes(marker)) {
-        errors.push(`Gate log verification failed for '${jobId}' (${spec.logFile}): missing real line-start marker '${marker}'`)
+        errors.push(`Gate log verification failed for '${jobId}' (${spec.logFile}): missing real line-start marker '${marker}' [MISSING_PRODUCER_EVIDENCE]`)
       }
     }
     if (!evidenceFiles.includes(spec.logFile)) {
-      errors.push(`Producer '${jobId}' missing evidence file '${spec.logFile}' in manifest`)
+      errors.push(`Producer '${jobId}' missing evidence file '${spec.logFile}' in manifest [MISSING_PRODUCER_EVIDENCE]`)
     } else if (!/^[a-f0-9]{64}$/.test(String(fileHashes[spec.logFile] ?? ""))) {
-      errors.push(`Producer '${jobId}' missing valid SHA-256 hash for '${spec.logFile}'`)
+      errors.push(`Producer '${jobId}' missing valid SHA-256 hash for '${spec.logFile}' [MISSING_PRODUCER_EVIDENCE]`)
     }
   }
 }
@@ -217,18 +219,18 @@ export function evaluateAcceptanceGate(input) {
     }
     const integrity = artifactIntegrity[artifact]
     if (!integrity || integrity.exists !== true || !(Number(integrity.byteLength) > 0)) {
-      errors.push(`Mandatory acceptance artifact '${artifact}' failed integrity/non-empty check`)
+      errors.push(`Mandatory acceptance artifact '${artifact}' failed integrity/non-empty check [MISSING_PRODUCER_EVIDENCE]`)
     }
     if (Array.isArray(integrity?.hashMismatches) && integrity.hashMismatches.length > 0) {
-      errors.push(`Artifact '${artifact}' SHA-256 content mismatch: ${integrity.hashMismatches.join(", ")}`)
+      errors.push(`Artifact '${artifact}' SHA-256 content mismatch: ${integrity.hashMismatches.join(", ")} [PROVENANCE_IDENTITY_MISMATCH]`)
     }
   }
 
   if (duplicateProducerManifests.length > 0) {
-    errors.push(`Conflicting duplicate producer manifests detected for: ${duplicateProducerManifests.join(", ")}`)
+    errors.push(`Conflicting duplicate producer manifests detected for: ${duplicateProducerManifests.join(", ")} [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (invalidManifestFiles.length > 0) {
-    errors.push(`Malformed producer manifest JSON in: ${invalidManifestFiles.join(", ")}`)
+    errors.push(`Malformed producer manifest JSON in: ${invalidManifestFiles.join(", ")} [MISSING_PRODUCER_EVIDENCE]`)
   }
 
   const ctx = { actualHeadSha, prHeadSha, baseSha, mergeRef, runId, runAttempt }

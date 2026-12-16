@@ -6,6 +6,8 @@ import { validateSessionIndependence } from './session-contract.mjs'
 
 const REPO = 'DenizOner/DogruAdres'
 const FORMAT = 'TASK-COMPLETION-PROVENANCE-v2'
+// Tarihsel kayıt olarak okunabilen, ancak yeni v2 PASS yetkisini vermeyen eski şema.
+const LEGACY_FORMAT = 'TASK-COMPLETION-PROVENANCE-v1'
 const text = v => typeof v === 'string' && v.trim().length > 0
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const hash = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
@@ -291,7 +293,9 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
   const prior = index(scope.priorReports,'prior report')
   for (const p of prior.values()) {
     const old = JSON.parse(checkedFile(p,read))
-    need(old.schema === FORMAT && old.task === scope.task && old.reportId === p.id &&
+    // Tarihsel v1 raporları salt-okunur olarak okunur; yeni v2 PASS yetkisini
+    // tek başlarına vermezler (checkTaskقرير şemasıyla ayrı denetlenir).
+    need((old.schema === FORMAT || old.schema === LEGACY_FORMAT) && old.task === scope.task && old.reportId === p.id &&
       ['PASS','CHANGES REQUIRED','BLOCKED'].includes(old.verdict), 'Wrong prior report: ' + p.id)
     const rows = index(old.rows,'prior requirement')
     // Do not lose previously discovered obligations on a new scope revision.

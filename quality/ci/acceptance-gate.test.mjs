@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { spawn } from "node:child_process"
 import {
   evaluateAcceptanceGate,
   fetchProducerAttemptProvenance,
@@ -1024,4 +1025,96 @@ test("acceptance-gate: circular cause chain terminates safely", async () => {
   assert.equal(calls.length, 1)
   assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
 })
+
+// CLI integration: error codes reach stderr and non-zero exit on failure.
+function cliInput(overrides = {}) {
+  const base = {
+    eventName: "pull_request",
+    isDraft: false,
+    docsOnly: false,
+    expectedHeadSha: "merge1234",
+    actualHeadSha: "merge1234",
+    prHeadSha: "prhead1234",
+    baseSha: "base1234",
+    mergeRef: "refs/pull/716/merge",
+    runId: "999999",
+    runAttempt: 1,
+    jobs: allSuccessJobs(),
+    requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    presentArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    artifactIntegrity: {
+      "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
+      "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 4096, hashMismatches: [] },
+      "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
+    },
+    producerManifests: validManifests(),
+    producerAttemptProofs: validAttemptProofs(),
+    ...overrides,
+  }
+  return JSON.stringify(base)
+}
+
+function runCli(inputJson) {
+  return new Promise((resolve) => {
+    const proc = spawn(process.execPath, ["quality/ci/acceptance-gate.mjs"], {
+      env: { ...process.env, ACCEPTANCE_GATE_INPUT: inputJson },
+      encoding: "utf8",
+    })
+    let stdout = "", stderr = ""
+    proc.stdout.on("data", (d) => (stdout += d))
+    proc.stderr.on("data", (d) => (stderr += d))
+    proc.on("close", (code) => resolve({ code, stdout, stderr }))
+  })
+}
+
+test("acceptance-gate CLI: valid input exits 0", async () => {
+  const { code, stdout, stderr } = await runCli(cliInput())
+  assert.equal(code, 0, `unexpected stderr: ${stderr}`)
+  assert.match(stdout, /PASS acceptance-gate/)
+})
+
+test("acceptance-gate CLI: TEST_FAILURE surfaces on stderr", async () => {
+  const input = cliInput({
+    producerAttemptProofs: validAttemptProofs({
+      "b22-browser-core": { conclusion: "failure" },
+    }),
+  })
+  const { code, stderr } = await runCli(input)
+  assert.equal(code, 1)
+  assert.match(stderr, /\[TEST_FAILURE\]/)
+})
+
+test("acceptance-gate CLI: MISSING_PRODUCER_EVIDENCE surfaces on stderr", async () => {
+  const input = cliInput({
+    producerAttemptProofs: validAttemptProofs({
+      "b22-browser-core": { status: "in_progress", conclusion: null },
+    }),
+  })
+  const { code, stderr } = await runCli(input)
+  assert.equal(code, 1)
+  assert.match(stderr, /\[MISSING_PRODUCER_EVIDENCE\]/)
+})
+
+test("acceptance-gate CLI: PROVENANCE_IDENTITY_MISMATCH surfaces on stderr", async () => {
+  const input = cliInput({
+    producerAttemptProofs: validAttemptProofs({
+      "b22-browser-core": { jobWorkflowName: "wrong-job-name" },
+    }),
+  })
+  const { code, stderr } = await runCli(input)
+  assert.equal(code, 1)
+  assert.match(stderr, /\[PROVENANCE_IDENTITY_MISMATCH\]/)
+})
+
+test("acceptance-gate CLI: INFRA_VERIFICATION_ERROR surfaces on stderr", async () => {
+  const input = cliInput({
+    producerAttemptProofs: validAttemptProofs({
+      "b22-browser-core": { error: "GitHub Actions API HTTP 403 for ...", code: "INFRA_VERIFICATION_ERROR", status: 403 },
+    }),
+  })
+  const { code, stderr } = await runCli(input)
+  assert.equal(code, 1)
+  assert.match(stderr, /\[INFRA_VERIFICATION_ERROR\]/)
+})
+
 

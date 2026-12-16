@@ -702,13 +702,29 @@ export function unzipEntryText(buf, entryName) {
 export function fetchProofVerifications({ planDoc, apiImpl, sleepImpl, maxAttempts = 3, backoffMs = 400 } = {}) {
   const out = {}
   const root = 'repos/' + REPO
+  // Absolute caps: no configuration may exceed four attempts or 30 s per sleep.
+  const ma = maxAttempts
+  if (typeof ma !== 'number' || !Number.isFinite(ma) || !Number.isInteger(ma) || ma < 1 || ma > 4) throw Error('Invalid maxAttempts')
+  const bb = backoffMs
+  if (typeof bb !== 'number' || !Number.isFinite(bb) || bb <= 0 || bb > 30000) throw Error('Invalid backoffMs')
   const sleepSync = typeof sleepImpl === 'function' ? sleepImpl : (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
-  const isTransientApiError = (err) => {
+  const isTransientApiError = (err, depth = 0) => {
+    if (depth > 6) return false
+    // Walk nested `error.cause` chains for real network/timeout codes, with a
+    // depth cap so circular references terminate safely.
+    if (err && err.cause && typeof err.cause === 'object') {
+      return isTransientApiError(err.cause, depth + 1)
+    }
     const msg = String(err?.message ?? err ?? '').toLowerCase()
     const code = String(err?.code ?? '').toUpperCase()
-    if (/econnrefused|etimedown|etimedout|enotfound|econnreset|eai_|network|connect|timeout|timed out|socket hang up/.test(msg)) return true
-    if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET|EAI_/.test(code)) return true
-    return /\b(?:408|429|500|502|503|504)\b/.test(msg)
+    // Real network/timeout codes (walked via cause above).
+    if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|EPIPE|ECONNRESET|EAI_AGAIN/.test(code)) return true
+    // HTTP status fields carried on the error, its response, or response.status.
+    const status = err?.status ?? err?.statusCode ?? (err?.response && err.response?.status)
+    if (Number.isFinite(status) && /^(?:408|425|429|500|502|503|504)$/.test(String(status))) return true
+    // Narrow message fallback: only genuine transport/timeout wording.
+    if (/econnrefused|etimedout|enotfound|enetunreach|ehostunreach|epipe|econnreset|socket hang up|connection (refused|reset|timed out)|timed out/.test(msg)) return true
+    return false
   }
   const apiWithRetry = (path) => {
     let lastErr
