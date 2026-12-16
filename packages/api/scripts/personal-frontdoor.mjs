@@ -47,7 +47,7 @@ export function allowedPublicRequest(method,path){
     '/personal/lock':['GET','POST','PUT','DELETE'],
     '/personal/challenge':['POST'], '/personal/register':['POST'], '/personal/organizations':['GET'],
     '/personal/profile':['GET','POST'],
-    '/personal/account-deletion':['GET','POST'], '/personal/email-change':['POST'],
+    '/personal/account-deletion':['GET','POST'], '/personal/email-change':['POST'], '/personal/exceptional-recovery':['POST'],
     '/personal/notification-preferences':['GET','POST'],
     '/personal/organization-applications':['GET','POST'],
     '/personal/mfa':['GET','POST'], '/personal/mfa/enroll':['GET','POST'], '/personal/mfa/manage':['POST'],
