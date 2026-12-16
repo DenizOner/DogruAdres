@@ -8,7 +8,7 @@ import { inflateRawSync } from 'node:zlib'
 import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 
-const REPO = 'DenizOner/DogruAdres'
+export const REPO = 'DenizOner/DogruAdres'
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
 const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', REPORT2 = 'REVIEW-PROVENANCE-v2', GAP = 'TASK-GAP-AUDIT-v1', GAP2 = 'TASK-GAP-AUDIT-v2', GAP3 = 'TASK-GAP-AUDIT-v3'
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
@@ -36,6 +36,7 @@ const gap3Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvid
   'writer_session_ids', 'reviewer_session_id', 'reviewer_provenance', 'transport',
   'inspected', 'coverage', 'evidence', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
+export { fields2, gap2Fields, gap3Fields }
 export const CHALLENGE_VALUES = ['ACCEPTABLE', 'NON-BLOCKING-RECOMMENDATIONS', 'CONFIRMED-FINDINGS']
 // Compatibility contract: reviews with updated_at >= CHALLENGE_REQUIRED_FROM
 // (inclusive) must carry exactly one valid engineering_challenge line; earlier
@@ -693,6 +694,77 @@ export function unzipEntryText(buf, entryName) {
   }
   return null
 }
+// Independent REUSED re-verification: every plan REUSED entry is checked
+// against the real Actions run + attempt job list before GAP can settle.
+// `apiImpl`/`sleepImpl` are injectable so the bounded, fail-closed retry can be
+// exercised directly in tests without hitting GitHub; production passes the
+// real `api`/`sleepSync` from `client()`.
+export function fetchProofVerifications({ planDoc, apiImpl, sleepImpl, maxAttempts = 3, backoffMs = 400 } = {}) {
+  const out = {}
+  const root = 'repos/' + REPO
+  const sleepSync = typeof sleepImpl === 'function' ? sleepImpl : (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+  const isTransientApiError = (err) => {
+    const msg = String(err?.message ?? err ?? '').toLowerCase()
+    const code = String(err?.code ?? '').toUpperCase()
+    if (/econnrefused|etimedown|etimedout|enotfound|econnreset|eai_|network|connect|timeout|timed out|socket hang up/.test(msg)) return true
+    if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET|EAI_/.test(code)) return true
+    return /\b(?:408|429|500|502|503|504)\b/.test(msg)
+  }
+  const apiWithRetry = (path) => {
+    let lastErr
+    for (let i = 0; i < maxAttempts; i++) {
+      try { return apiImpl(path) } catch (err) {
+        lastErr = err
+        if (!isTransientApiError(err)) throw err
+        if (i < maxAttempts - 1) sleepSync(backoffMs)
+      }
+    }
+    throw lastErr
+  }
+  for (const job of Object.values(planDoc?.jobs ?? {})) {
+    if (job?.decision !== 'REUSED' || !nonempty(job.context)) continue
+    const context = job.context
+    try {
+      const runId = Number(job.proofRunId)
+      const run = apiWithRetry(root + '/actions/runs/' + runId)
+      const found = [], seenIds = new Set()
+      let complete = false, duplicate = false
+      for (let page = 1; page <= 10; page++) {
+        const batch = apiWithRetry(root + '/actions/runs/' + runId + '/attempts/' + job.proofAttempt +
+          '/jobs?per_page=100&page=' + page)
+        if (!Array.isArray(batch?.jobs) || !Number.isSafeInteger(batch.total_count)) break
+        for (const j of batch.jobs) {
+          if (seenIds.has(j.id)) duplicate = true
+          seenIds.add(j.id); found.push(j)
+        }
+        if (found.length >= batch.total_count) { complete = found.length === batch.total_count && !duplicate; break }
+        if (!batch.jobs.length) break
+      }
+      const matches = found.filter(j => j.name === job.proofJobName)
+      const target = matches.length === 1 ? matches[0] : null
+      const checkMatch = target && typeof target.check_run_url === 'string'
+        ? target.check_run_url.match(/\/check-runs\/(\d+)$/) : null
+      const verified = complete && !!target && run?.id === runId &&
+        run.workflow_id === FOUNDATION_WORKFLOW_ID && run.path === FOUNDATION_WORKFLOW_PATH &&
+        run.name === FOUNDATION_WORKFLOW_NAME && run.event === 'pull_request' &&
+        run.run_attempt === job.proofAttempt && run.status === 'completed' &&
+        run.conclusion === 'success' && run.repository?.full_name === REPO &&
+        run.head_sha === job.proofHeadSha &&
+        target.id === job.proofJobId && target.run_id === runId &&
+        target.run_attempt === job.proofAttempt && target.status === 'completed' &&
+        target.conclusion === 'success' && target.head_sha === job.proofHeadSha &&
+        target.workflow_name === FOUNDATION_WORKFLOW_NAME &&
+        !!checkMatch && Number(checkMatch[1]) === job.proofCheckRunId
+      out[context] = { verified, runId: run?.id ?? null, attempt: run?.run_attempt ?? null,
+        workflowId: run?.workflow_id ?? null, workflowPath: run?.path ?? null,
+        headSha: run?.head_sha ?? null,
+        jobId: target?.id ?? null, jobName: target?.name ?? null,
+        checkRunId: checkMatch ? Number(checkMatch[1]) : null,
+        status: target?.status ?? null, conclusion: target?.conclusion ?? null }
+    } catch { out[context] = { verified: false } }
+  }
+  return out
+}
 export function client(run = gh, runBuffer = ghBuffer) {
   const api = path => run(['api', path])
   function unique(items, key, label) {
@@ -794,82 +866,11 @@ export function client(run = gh, runBuffer = ghBuffer) {
     }
     // Independent REUSED re-verification: every plan REUSED entry is checked
     // against the real Actions run + attempt job list before GAP can settle.
-    function fetchProofVerifications(planDoc) {
-      const out = {}
-      // Bounded, fail-closed retry for the read-only Actions API calls below.
-      // Only transient gh/API failures are retried; permanent client errors
-      // (400/401/403/404) and semantic mismatches leave verified: false.
-      // Busy-wait is avoided: sleeps use Atomics.wait (no CPU spin).
-      const PROOF_MAX_ATTEMPTS = 3
-      const PROOF_BACKOFF_MS = 400
-      const sleepSync = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
-      const isTransientApiError = (err) => {
-        const msg = String(err?.message ?? err ?? '').toLowerCase()
-        const code = String(err?.code ?? '').toUpperCase()
-        if (/econnrefused|etimedown|etimedout|enotfound|econnreset|eai_|network|connect|timeout|timed out|socket hang up/.test(msg)) return true
-        if (/ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET|EAI_/.test(code)) return true
-        // gh CLI propagates HTTP status in its error text.
-        return /\b(?:408|429|500|502|503|504)\b/.test(msg)
-      }
-      const apiWithRetry = (path) => {
-        let lastErr
-        for (let i = 0; i < PROOF_MAX_ATTEMPTS; i++) {
-          try { return api(path) } catch (err) {
-            lastErr = err
-            if (!isTransientApiError(err)) throw err
-            if (i < PROOF_MAX_ATTEMPTS - 1) sleepSync(PROOF_BACKOFF_MS)
-          }
-        }
-        throw lastErr
-      }
-      for (const job of Object.values(planDoc?.jobs ?? {})) {
-        if (job?.decision !== 'REUSED' || !nonempty(job.context)) continue
-        const context = job.context
-        try {
-          const runId = Number(job.proofRunId)
-          const run = apiWithRetry(root + '/actions/runs/' + runId)
-          const found = [], seenIds = new Set()
-          let complete = false, duplicate = false
-          for (let page = 1; page <= 10; page++) {
-            const batch = apiWithRetry(root + '/actions/runs/' + runId + '/attempts/' + job.proofAttempt +
-              '/jobs?per_page=100&page=' + page)
-            if (!Array.isArray(batch?.jobs) || !Number.isSafeInteger(batch.total_count)) break
-            for (const j of batch.jobs) {
-              if (seenIds.has(j.id)) duplicate = true
-              seenIds.add(j.id); found.push(j)
-            }
-            if (found.length >= batch.total_count) { complete = found.length === batch.total_count && !duplicate; break }
-            if (!batch.jobs.length) break
-          }
-          const matches = found.filter(j => j.name === job.proofJobName)
-          const target = matches.length === 1 ? matches[0] : null
-          const checkMatch = target && typeof target.check_run_url === 'string'
-            ? target.check_run_url.match(/\/check-runs\/(\d+)$/) : null
-          const verified = complete && !!target && run?.id === runId &&
-            run.workflow_id === FOUNDATION_WORKFLOW_ID && run.path === FOUNDATION_WORKFLOW_PATH &&
-            run.name === FOUNDATION_WORKFLOW_NAME && run.event === 'pull_request' &&
-            run.run_attempt === job.proofAttempt && run.status === 'completed' &&
-            run.conclusion === 'success' && run.repository?.full_name === REPO &&
-            run.head_sha === job.proofHeadSha &&
-            target.id === job.proofJobId && target.run_id === runId &&
-            target.run_attempt === job.proofAttempt && target.status === 'completed' &&
-            target.conclusion === 'success' && target.head_sha === job.proofHeadSha &&
-            target.workflow_name === FOUNDATION_WORKFLOW_NAME &&
-            !!checkMatch && Number(checkMatch[1]) === job.proofCheckRunId
-          out[context] = { verified, runId: run?.id ?? null, attempt: run?.run_attempt ?? null,
-            workflowId: run?.workflow_id ?? null, workflowPath: run?.path ?? null,
-            headSha: run?.head_sha ?? null,
-            jobId: target?.id ?? null, jobName: target?.name ?? null,
-            checkRunId: checkMatch ? Number(checkMatch[1]) : null,
-            status: target?.status ?? null, conclusion: target?.conclusion ?? null }
-        } catch { out[context] = { verified: false } }
-      }
-      return out
-    }
     const mergeSha = fetchMergeSha()
     const planDoc = fetchPlan(mergeSha)
     const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha, requiredContexts: fetchRequiredContexts(),
-      checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications(planDoc) }
+      checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
+        sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
     if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
     return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,

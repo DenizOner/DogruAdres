@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, fetchProofVerifications } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
@@ -1261,6 +1261,102 @@ test('gap gate: reviewer field with same session ID + execution URL is BLOCKED (
 test('gap gate: distinct opaque sessions pass PR-GAP-01', () => {
   const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
+})
+
+// F5: Review Gate retry mechanism exercised in the real fetchProofVerifications decision flow.
+// Production's `api` is sync (gh execFileSync), so the injected apiImpl is sync here to mirror it.
+function reusedPlan(overrides = {}) {
+  const job = {
+    context: 'b22-browser-core',
+    decision: 'REUSED',
+    proofRunId: '777',
+    proofAttempt: 1,
+    proofJobName: 'B22 browser acceptance and document scanner — Chrome and ClamAV',
+    proofHeadSha: head,
+    proofJobId: 555,
+    proofCheckRunId: 666,
+    ...overrides,
+  }
+  return { schema: 'CI-IMPACT-PLAN-v1', repository: 'DenizOner/DogruAdres', pr: 1, headSha: head,
+    baseSha: base, mainSha: base, mergeTreeId: 'e'.repeat(40), mode: 'impact-scoped',
+    reason: 'impact_classified', jobs: { 'b22-browser-core': job } }
+}
+const runDoc = { id: 777, workflow_id: FOUNDATION_WORKFLOW_ID, path: FOUNDATION_WORKFLOW_PATH,
+  name: FOUNDATION_WORKFLOW_NAME, event: 'pull_request', run_attempt: 1, status: 'completed',
+  conclusion: 'success', repository: { full_name: 'DenizOner/DogruAdres' }, head_sha: head }
+const jobDoc = { id: 555, name: 'B22 browser acceptance and document scanner — Chrome and ClamAV',
+  check_run_url: 'https://api.github.com/repos/DenizOner/DogruAdres/check-runs/666',
+  run_id: 777, run_attempt: 1, status: 'completed', conclusion: 'success', head_sha: head,
+  workflow_name: FOUNDATION_WORKFLOW_NAME }
+test('review gate: retry 502 → 200 verifies producer (real fetchProofVerifications flow)', () => {
+  let runCalls = 0, jobsCalls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) {
+        runCalls++
+        if (runCalls === 1) throw Object.assign(new Error('GitHub Actions API HTTP 502'), { status: 502 })
+        return runDoc
+      }
+      if (path.includes('/attempts/1/jobs')) {
+        jobsCalls++
+        if (jobsCalls === 1) throw Object.assign(new Error('GitHub Actions API HTTP 502'), { status: 502 })
+        return { jobs: [jobDoc], total_count: 1 }
+      }
+      throw new Error('unexpected path: ' + path)
+    },
+  })
+  assert.equal(runCalls, 2)
+  assert.equal(jobsCalls, 2)
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+test('review gate: continuous 502 exhausts retry → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('GitHub Actions API HTTP 502'), { status: 502 }) },
+  })
+  assert.equal(calls, 3) // maxAttempts = 3
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: HTTP 403 is not retried → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('forbidden'), { status: 403 }) },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: wrong run identity is not retried → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return { ...runDoc, id: 999 }
+      return { jobs: [jobDoc], total_count: 1 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: duplicate job → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return runDoc
+      return { jobs: [jobDoc, { ...jobDoc, id: 556 }], total_count: 2 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: malformed JSON / bad batch → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return runDoc
+      throw new SyntaxError('Unexpected token')
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
 })
 
 

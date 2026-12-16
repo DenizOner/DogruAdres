@@ -20,8 +20,9 @@ HEAD_SHA: <full SHA>
 base_SHA: <full SHA>
 feedbackVersion: <64-hex from review-gate snapshot, GAP-excluded>
 ciEvidenceFingerprint: <64-hex from review-gate snapshot, settled CI only>
-writers: <actual authoring execution identity or UNVERIFIED>
-reviewer: <actual separate execution identity>
+writer_session_ids: <gerçek writer session ID'leri, yalnızca virgülle ayrılmış>
+reviewer_session_id: <gerçek ve bağımsız reviewer session ID'si>
+reviewer_provenance: <tarih, execution referansı ve ayrı oturum kanıtı>
 transport: <access path>
 inspected: <complete coverage incl. unchanged dependencies>
 coverage: <requirement-by-requirement GAP coverage>

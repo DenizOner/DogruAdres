@@ -82,16 +82,18 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
     errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification${attemptProof?.code ? ` [${attemptProof.code}]` : ''}: ${attemptProof?.error ?? "missing"}`)
   } else {
     if (String(attemptProof.runId) !== String(ctx.runId)) {
-      errors.push(`Producer '${jobId}' API attempt runId mismatch: expected='${ctx.runId}' actual='${attemptProof.runId ?? "none"}'`)
+      errors.push(`Producer '${jobId}' API attempt runId mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${ctx.runId}' actual='${attemptProof.runId ?? "none"}'`)
     }
     if (Number(attemptProof.runAttempt) !== manifestAttempt) {
-      errors.push(`Producer '${jobId}' API attempt mismatch: manifest=${manifestAttempt} api=${attemptProof.runAttempt ?? "none"}`)
+      errors.push(`Producer '${jobId}' API attempt mismatch [PROVENANCE_IDENTITY_MISMATCH]: manifest=${manifestAttempt} api=${attemptProof.runAttempt ?? "none"}`)
     }
     if (attemptProof.jobWorkflowName !== def.jobWorkflowName) {
-      errors.push(`Producer '${jobId}' API jobWorkflowName mismatch: expected='${def.jobWorkflowName}' actual='${attemptProof.jobWorkflowName ?? "none"}'`)
+      errors.push(`Producer '${jobId}' API jobWorkflowName mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${def.jobWorkflowName}' actual='${attemptProof.jobWorkflowName ?? "none"}'`)
     }
     if (attemptProof.status !== "completed" || attemptProof.conclusion !== "success") {
-      errors.push(`Producer '${jobId}' API job attempt=${manifestAttempt} did not succeed (status=${attemptProof.status ?? "none"}, conclusion=${attemptProof.conclusion ?? "none"})`)
+      const code = attemptProof.code || (attemptProof.status !== "completed"
+        ? "MISSING_PRODUCER_EVIDENCE" : "TEST_FAILURE")
+      errors.push(`Producer '${jobId}' API job attempt=${manifestAttempt} did not succeed [${code}] (status=${attemptProof.status ?? "none"}, conclusion=${attemptProof.conclusion ?? "none"})`)
     }
   }
 
@@ -325,13 +327,18 @@ export function loadArtifactDirectoryState(gateArtifactsDir) {
 
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504])
 const DEFAULT_MAX_ATTEMPTS = 4
+const MAX_ATTEMPTS = 4
 const DEFAULT_BASE_BACKOFF_MS = 250
 const MAX_BACKOFF_MS = 30000
 const DEFAULT_MAX_TOTAL_WAIT_MS = 120000
+const MAX_TOTAL_WAIT_MS = 120000
 
 // Transient infrastructure errors only. Permanent client errors (400/401/403/404),
 // malformed payloads and real producer test outcomes are never retried.
-function isTransientException(err) {
+// Nested `error.cause` chains are walked so a wrapped network/timeout failure
+// (e.g. TypeError wrapping ECONNRESET) is still classified as transient.
+function isTransientException(err, depth = 0) {
+  if (depth > 6) return false
   if (err && err.code) {
     const c = String(err.code).toUpperCase()
     if (c === 'ECONNREFUSED' || c === 'ETIMEDOUT' || c === 'ENOTFOUND' ||
@@ -339,7 +346,9 @@ function isTransientException(err) {
         c === 'UND_ERR' || c === 'ERR_HTTP_INVALID_RESPONSE') return true
   }
   const msg = String(err?.message ?? '').toLowerCase()
-  return /network|connect|timeout|timed out|etimedout|socket hang up|econn|eai_|und_err/.test(msg)
+  if (/network|connect|timeout|timed out|etimedout|socket hang up|econn|eai_|und_err/.test(msg)) return true
+  if (err && err.cause) return isTransientException(err.cause, depth + 1)
+  return false
 }
 
 export async function fetchProducerAttemptProvenance({
@@ -359,12 +368,14 @@ export async function fetchProducerAttemptProvenance({
 
   // Parameter validation: reject values that could cause unbounded loops,
   // silent zero-attempt passes or unbounded waits. Fail fast (caller fails closed).
-  const ma = Number(maxAttempts)
-  if (!Number.isInteger(ma) || ma < 1 || !Number.isFinite(ma)) throw Error('Invalid maxAttempts')
-  const bb = Number(baseBackoffMs)
-  if (!Number.isFinite(bb) || bb <= 0) throw Error('Invalid baseBackoffMs')
-  const mtw = Number(maxTotalWaitMs)
-  if (!Number.isFinite(mtw) || mtw <= 0) throw Error('Invalid maxTotalWaitMs')
+  // Absolute caps: no configuration may exceed four attempts, 30 s per sleep, or
+  // 120 s total retry wait budget.
+  const ma = maxAttempts
+  if (typeof ma !== 'number' || !Number.isFinite(ma) || !Number.isInteger(ma) || ma < 1 || ma > MAX_ATTEMPTS) throw Error('Invalid maxAttempts')
+  const bb = baseBackoffMs
+  if (typeof bb !== 'number' || !Number.isFinite(bb) || bb <= 0 || bb > MAX_BACKOFF_MS) throw Error('Invalid baseBackoffMs')
+  const mtw = maxTotalWaitMs
+  if (typeof mtw !== 'number' || !Number.isFinite(mtw) || mtw <= 0 || mtw > MAX_TOTAL_WAIT_MS) throw Error('Invalid maxTotalWaitMs')
 
   if (!repo || !runId || !token) {
     for (const jobId of Object.keys(PRODUCER_DEFINITIONS)) {
@@ -438,7 +449,7 @@ export async function fetchProducerAttemptProvenance({
             ms = asSeconds * 1000
           } else {
             const dateMs = Date.parse(trimmed)
-            ms = Number.isFinite(dateMs) ? dateMs - nowImpl() : NaN
+            ms = Number.isFinite(dateMs) ? Math.max(0, dateMs - nowImpl()) : NaN
           }
         }
         if (Number.isFinite(ms) && ms >= 0) {

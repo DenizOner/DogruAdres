@@ -854,3 +854,174 @@ test("acceptance-gate: one producer success, other missing proof => aggregate BL
   assert.ok(res.errors.some((e) => e.includes("attempt provenance missing or failed API verification")), res.errors.join("; "))
 })
 
+// F2: Error taxonomy end-to-end — codes survive validateProducerManifest and
+// reach evaluateAcceptanceGate() errors (and thus CLI stderr).
+test("acceptance-gate: TEST_FAILURE code surfaces for completed-but-failed producer", () => {
+  const coreProof = {
+    "b22-browser-core": {
+      jobId: "b22-browser-core",
+      jobWorkflowName: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+      runId: "999999", runAttempt: 1, status: "completed", conclusion: "failure",
+    },
+  }
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), res.errors.join("; "))
+})
+
+test("acceptance-gate: MISSING_PRODUCER_EVIDENCE code surfaces for incomplete producer", () => {
+  const coreProof = {
+    "b22-browser-core": {
+      jobId: "b22-browser-core",
+      jobWorkflowName: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+      runId: "999999", runAttempt: 1, status: "in_progress", conclusion: null,
+    },
+  }
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), res.errors.join("; "))
+})
+
+test("acceptance-gate: PROVENANCE_IDENTITY_MISMATCH code surfaces for wrong job identity", () => {
+  const coreProof = {
+    "b22-browser-core": {
+      jobId: "b22-browser-core",
+      jobWorkflowName: "wrong-job-name",
+      runId: "999999", runAttempt: 1, status: "completed", conclusion: "success",
+    },
+  }
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)), res.errors.join("; "))
+})
+
+test("acceptance-gate: INFRA_VERIFICATION_ERROR code surfaces for API access failure", () => {
+  const coreProof = {
+    "b22-browser-core": {
+      error: "GitHub Actions API HTTP 403 for ...", code: "INFRA_VERIFICATION_ERROR", status: 403,
+    },
+  }
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[INFRA_VERIFICATION_ERROR\]/.test(e)), res.errors.join("; "))
+})
+
+// F4: Absolute retry limits.
+test("acceptance-gate: retry absolute limits reject out-of-range parameters", async () => {
+  const base = { repo: "r", runId: "1", token: "t" }
+  for (const ma of [0, -1, 5, 100, NaN, Infinity, "4", true, null]) {
+    await assert.rejects(
+      () => fetchProducerAttemptProvenance({ ...base, maxAttempts: ma }), /Invalid maxAttempts/)
+  }
+  for (const bb of [0, -1, 30001, NaN, Infinity, "250", true]) {
+    await assert.rejects(
+      () => fetchProducerAttemptProvenance({ ...base, baseBackoffMs: bb }), /Invalid baseBackoffMs/)
+  }
+  for (const mtw of [0, -1, 120001, NaN, Infinity, "120000", true]) {
+    await assert.rejects(
+      () => fetchProducerAttemptProvenance({ ...base, maxTotalWaitMs: mtw }), /Invalid maxTotalWaitMs/)
+  }
+  // Boundary values are accepted.
+  await fetchProducerAttemptProvenance({ ...base, maxAttempts: 4, baseBackoffMs: 30000, maxTotalWaitMs: 120000,
+    fetchImpl: async () => new Response("ok", { status: 404 }) })
+})
+
+// F3 (enhanced): past-date Retry-After sleeps 0 ms (deterministic clock + sleep injection).
+test("fetchProducerAttemptProvenance: past-date Retry-After sleeps exactly 0 ms", async () => {
+  let now = 1000000
+  let sleptMs = null
+  const calls = []
+  const proofs = await fetchProducerAttemptProvenance({
+    repo: "DenizOner/DogruAdres", runId: "999999", token: "ghs_test",
+    producerManifests: singleManifest,
+    fetchImpl: async (url) => {
+      calls.push(url)
+      if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": new Date(now - 1000).toUTCString() } })
+      return new Response(singleSuccessJobs(), { status: 200 })
+    },
+    sleepImpl: (ms) => { sleptMs = ms },
+    nowImpl: () => now,
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(sleptMs, 0)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+// F6: Nested network error cause chain classification.
+test("acceptance-gate: nested cause ECONNRESET is transient and retried", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) {
+      const cause = Object.assign(new Error('connect ECONNRESET 127.0.0.1:443'), { code: 'ECONNRESET' })
+      throw Object.assign(new TypeError('fetch failed'), { cause })
+    }
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("acceptance-gate: nested cause ETIMEDOUT is transient and retried", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) {
+      const cause = Object.assign(new Error('client socket timeout'), { code: 'ETIMEDOUT' })
+      throw new TypeError('fetch failed', { cause })
+    }
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("acceptance-gate: multi-level nested cause chain is still transient", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) {
+      const leaf = Object.assign(new Error('reset'), { code: 'ECONNRESET' })
+      const mid = Object.assign(new Error('wrapped'), { cause: leaf })
+      throw Object.assign(new Error('outer'), { cause: mid })
+    }
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("acceptance-gate: ordinary programmatic error is not transient (no retry)", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    throw new TypeError('Invalid URL')
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("acceptance-gate: nested schema/malformed-JSON cause is not transient", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    const cause = new SyntaxError('Unexpected token')
+    throw Object.assign(new Error('parse failed'), { cause })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("acceptance-gate: circular cause chain terminates safely", async () => {
+  const calls = []
+  const a = new Error('a')
+  const b = Object.assign(new Error('b'), { cause: a })
+  a.cause = b // circular
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    throw a
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
