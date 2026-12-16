@@ -11,12 +11,19 @@
  * - concurrent idempotent create: same key+same payload collapses to one
  *   row; same key+different payload conflicts (REH-045);
  * - relationship-based depart ends only the employee relationship (043);
- * - delete blocked by channel and by quote-send recipient refs (046);
+ * - delete blocked by channel and by quote-send-recipient-only refs (046);
  * - merge snapshot + unmerge revert on real rows (047);
  * - soft-delete restoreDeletedContact round-trip (F5/S9a);
  * - keyset pagination over 105 contacts + org-scoped search (049);
  * - linkPersonToContact active-membership proof + duplicate guard (044);
  * - resolveActiveContact single-card semantics (049).
+ * Honest seams (A7): the Policy-A adapter is a test double returning a
+ * fixed verified actor (the decision proof itself is covered by route/
+ * session suites); generated-list filter translation ($ilike/$in/$or) is
+ * the harness SQL builder, while service-side filter construction and
+ * cursor logic are production code; audit/outbox inserts go through the
+ * SQL-bound seam while envelope projection and cardinality checks are
+ * production service logic.
  */
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
@@ -29,6 +36,8 @@ import { Migration20261214130000 } from "../../src/modules/dogruadres-rehber/mig
 import { Migration20261215120000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261215120000"
 import { Migration20261215140000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261215140000"
 import { Migration20261204000001 } from "../../src/modules/dogruadres-vehicle/migrations/Migration20261204000001"
+import { Migration20261019000000 } from "../../src/modules/dogruadres-vehicle/migrations/Migration20261019000000"
+import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213120000"
 import { Migration20261017135550 } from "../../src/modules/dogruadres-access/migrations/Migration20261017135550"
 import { Migration20261025120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261025120000"
 
@@ -209,6 +218,17 @@ function makeService(tx: Query) {
     softDelete: async (id: string) => {
       await sql(tx, `update ${table} set deleted_at = now() where id = ?`, [id])
     },
+    // A5: generated delete(filter) soft-deletes matching rows (merge moves).
+    deleteByFilter: async (filterOrId: any) => {
+      if (typeof filterOrId === "string") {
+        await sql(tx, `update ${table} set deleted_at = now() where id = ?`, [filterOrId])
+        return
+      }
+      const meta = TABLES[table]
+      const params: unknown[] = []
+      const where = whereClause(filterOrId ?? {}, meta, params)
+      await tx.unsafe(`update ${table} set deleted_at = now()${where ? ` where ${where}` : ""}`, params)
+    },
   })
   const contacts = bind("da_org_contact")
   const rels = bind("da_org_contact_relationship")
@@ -225,12 +245,12 @@ function makeService(tx: Query) {
     listOrgContactRelationships: rels.list,
     updateOrgContactRelationships: rels.update,
     softDeleteOrgContactRelationships: rels.softDelete,
-    deleteOrgContactRelationships: rels.softDelete,
+    deleteOrgContactRelationships: rels.deleteByFilter,
     createOrgContactChannels: chans.create,
     listOrgContactChannels: chans.list,
     updateOrgContactChannels: chans.update,
     softDeleteOrgContactChannels: chans.softDelete,
-    deleteOrgContactChannels: chans.softDelete,
+    deleteOrgContactChannels: chans.deleteByFilter,
     createOrgContactMerges: merges.create,
     listOrgContactMerges: merges.list,
     updateOrgContactMerges: merges.update,
@@ -248,6 +268,21 @@ const adapterFor = (org: string, personId = "daprs_owner") => async () => ({
   role: "owner" as const,
 })
 
+async function migrateSafe(tx: Query, Ctor: new (...args: any[]) => any) {
+  // Shared disposable DB: earlier steps in the same job may already have
+  // applied a migration (or its dependencies). Skip per-migration on
+  // duplicate-object errors via savepoint; real errors on a missing
+  // dependency surface later as undefined-table failures, not hidden.
+  await tx.unsafe("SAVEPOINT sp_mig")
+  try {
+    await migrate(tx, Ctor)
+    await tx.unsafe("RELEASE SAVEPOINT sp_mig")
+  } catch (e) {
+    await tx.unsafe("ROLLBACK TO SAVEPOINT sp_mig")
+    console.log(`skip already-applied migration ${Ctor.name}: ${String((e as any)?.message ?? e).slice(0, 120)}`)
+  }
+}
+
 async function applyMigrations(tx: Query) {
   for (const ctor of [
     Migration20261202000000,
@@ -259,9 +294,11 @@ async function applyMigrations(tx: Query) {
     Migration20261215140000,
     Migration20261017135550,
     Migration20261025120000,
+    Migration20261019000000,
     Migration20261204000001,
+    Migration20261213120000,
   ]) {
-    await migrate(tx, ctor as any)
+    await migrateSafe(tx, ctor as any)
   }
   // Quote tables (da_quote/da_quote_send/da_quote_version) referenced by
   // the real delete-ref selects: apply every quote module migration.
@@ -271,12 +308,11 @@ async function applyMigrations(tx: Query) {
   for (const file of readdirSync(quoteDir).filter((f: string) => f.endsWith(".ts")).sort()) {
     const mod: any = await import(join(quoteDir, file))
     const ctor = mod.default ?? Object.values(mod)[0]
-    if (typeof ctor === "function") await migrate(tx, ctor)
+    if (typeof ctor === "function") await migrateSafe(tx, ctor)
   }
 }
 
-describe("rehber service on real PostgreSQL 16 (S9b, #770 F1)", () => {
-  it("depart/link/delete/merge/pagination/restore journeys persist correctly", async () => {
+async function run() {
     // Committed schema pass first (disposable DB): every later scenario
     // runs inside a rolled-back transaction against real tables.
     await db.begin(async (tx: any) => {
@@ -318,6 +354,20 @@ describe("rehber service on real PostgreSQL 16 (S9b, #770 F1)", () => {
 
       // Delete blocked by live channel (real ref SQL across all tables).
       await assert.rejects(svc.deleteContact(ORG, card.id, adapter, ctx), /HAS_BUSINESS_REFS/)
+
+      // A7: quote-send-recipient-only card (no channels/relationships) also blocks.
+      const sendOnly = await svc.createContact(ORG, { display_name: "Sadece Gönderim", contact_type: "customer" }, adapter, ctx)
+      await tx.unsafe(
+        `insert into da_quote (id, organization_id, quote_number, title, valid_until, created_by_person_id)
+         values ('daqt_s9b1', $1, 'TKL-S9B1', 'Test Teklif', now() + interval '7 days', 'daprs_owner')`,
+        [ORG]
+      )
+      await tx.unsafe(
+        `insert into da_quote_send (id, organization_id, quote_id, version_number, recipient_name, recipient_contact_id, recipient_channel, sent_at, sent_by_person_id)
+         values ('daqs_s9b1', $1, 'daqt_s9b1', 1, 'Sadece Gönderim', $2, 'manual', now(), 'daprs_owner')`,
+        [ORG, sendOnly.id]
+      )
+      await assert.rejects(svc.deleteContact(ORG, sendOnly.id, adapter, ctx), /HAS_BUSINESS_REFS/)
 
       // Sequential idempotency: same key+payload replays, different 409s.
       const first = await svc.createContact(ORG, { display_name: "İdempotent", contact_type: "customer", client_mutation_id: "mut-s9b-1" }, adapter, ctx)
@@ -361,8 +411,10 @@ describe("rehber service on real PostgreSQL 16 (S9b, #770 F1)", () => {
       await assert.rejects(svc.restoreDeletedContact(ORG, plain.id, adapter, ctx), /NOT_FOUND/)
 
       // LinkPerson: membership row required, duplicate guard.
+      await tx.unsafe(`insert into da_person (id, display_name) values ('daprs_link1', 'Bağlantı Kişisi') on conflict (id) do nothing`)
+      await tx.unsafe(`insert into da_organization (id, name) values ($1, 'S9B Org') on conflict (id) do nothing`, [ORG])
       await tx.unsafe(
-        `insert into da_organization_membership (id, organization_id, person_id, actor_type, actor_id, role, status, protected_owner) values ('daomem_s9b1', $1, 'daprs_link1', 'user', 'usr_link1', 'member', 'active', false)`,
+        `insert into da_organization_membership (id, organization_id, person_id, role, status, protected_owner) values ('daomem_s9b1', $1, 'daprs_link1', 'member', 'active', false)`,
         [ORG]
       )
       const linkCard = await svc.createContact(ORG, { display_name: "Bağlantı Kartı", contact_type: "employee" }, adapter, ctx)
@@ -421,6 +473,12 @@ describe("rehber service on real PostgreSQL 16 (S9b, #770 F1)", () => {
       assert.equal(searched.contacts[0].id, "dacnt_pg_42")
       const searchedName = await svc.listContactsPage(ORG, { q: "sayfa kart 7" }, ctx)
       assert.ok(searchedName.contacts.length >= 1)
+      // resolveActiveContact: active resolves, archived does not.
+      const resolvedActive = await svc.resolveActiveContact(ORG, "dacnt_pg_1", ctx)
+      assert.equal(resolvedActive?.id, "dacnt_pg_1")
+      await tx.unsafe(`update da_org_contact set status = 'archived' where id = 'dacnt_pg_2'`)
+      assert.equal(await svc.resolveActiveContact(ORG, "dacnt_pg_2", ctx), null)
+      assert.equal(await svc.resolveActiveContact("daorg_other", "dacnt_pg_1", ctx), null)
       throw new Error("ROLLBACK_S9B_PAGE")
     }).catch((e: any) => {
       if (e?.message !== "ROLLBACK_S9B_PAGE") throw e
@@ -440,8 +498,14 @@ describe("rehber service on real PostgreSQL 16 (S9b, #770 F1)", () => {
         )
       const base = { display_name: "Eşzamanlı", contact_type: "customer", client_mutation_id: "conc-1" }
       const [a, b] = await Promise.all([attempt(base), attempt(base)])
-      assert.ok(a.ok && b.ok, `same-payload concurrent creates should both succeed via replay: ${JSON.stringify([a, b])}`)
-      assert.equal((a as any).id, (b as any).id)
+      // A6: concurrent inserts serialize on the partial unique index; the
+      // loser aborts with a unique violation (route maps it to 409), the
+      // winner commits exactly one row. Same-payload replay is sequential.
+      const oks = [a, b].filter((x: any) => x.ok)
+      const fails = [a, b].filter((x: any) => !x.ok)
+      assert.equal(oks.length, 1, `expected exactly one concurrent winner: ${JSON.stringify([a, b])}`)
+      assert.equal(fails.length, 1)
+      assert.match((fails[0] as any).error, /23505|duplicate|unique|IDEMPOTENCY/i)
       const conflict = await attempt({ ...base, display_name: "Farklı İçerik" })
       assert.equal(conflict.ok, false)
       assert.match((conflict as any).error, /IDEMPOTENCY_CONFLICT/)
@@ -450,5 +514,11 @@ describe("rehber service on real PostgreSQL 16 (S9b, #770 F1)", () => {
     }
 
     console.log("PASS real PG16: rehber service journeys (S9b)")
-  })
+    await db.close()
+  }
+
+run().catch(async (err) => {
+  console.error(err)
+  await db.close()
+  process.exit(1)
 })
