@@ -48,7 +48,15 @@ const processDeletionBody = z.object({
   request_id: z.string().min(1).max(128),
 }).strict()
 
-const postBody = z.union([assignBody, revokeBody, suspendBody, reactivateBody, processDeletionBody])
+// DR-03 (#780): exceptional-recovery review decision (organization.review gate in service).
+const decideRecoveryBody = z.object({
+  action: z.literal("decide_exceptional_recovery"),
+  request_id: z.string().min(1).max(128),
+  outcome: z.enum(["approved", "rejected"]),
+  reason: z.string().trim().max(500).optional(),
+}).strict()
+
+const postBody = z.union([assignBody, revokeBody, suspendBody, reactivateBody, processDeletionBody, decideRecoveryBody])
 
 function statusForError(error: unknown): { status: number; message: string } {
   if (error instanceof IdentityAccessDenied) return { status: 403, message: "Access denied" }
@@ -81,11 +89,16 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
       if (!result) return res.status(403).json({ message: "Access denied" })
       return res.json(result)
     }
-    if (view !== "" && view !== "grants" && view !== "deletions") return res.status(400).json({ message: "Invalid input" })
+    if (view !== "" && view !== "grants" && view !== "deletions" && view !== "recoveries") return res.status(400).json({ message: "Invalid input" })
     if (view === "deletions") {
       const deletions = await access(req).personalListAccountDeletions(sessionToken(req))
       if (!deletions) return res.status(403).json({ message: "Access denied" })
       return res.json({ deletions })
+    }
+    if (view === "recoveries") {
+      const recoveries = await access(req).personalListExceptionalRecoveries(sessionToken(req))
+      if (!recoveries) return res.status(403).json({ message: "Access denied" })
+      return res.json({ recoveries })
     }
     const grants = await access(req).personalListStaffGrants(sessionToken(req))
     if (!grants) return res.status(403).json({ message: "Access denied" })
@@ -132,6 +145,15 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     if (data.action === "process_deletion") {
       const result = await access(req).personalProcessAccountDeletion(sessionToken(req), {
         request_id: data.request_id,
+      })
+      if (!result) return res.status(403).json({ message: "Access denied" })
+      return res.json({ result })
+    }
+    if (data.action === "decide_exceptional_recovery") {
+      const result = await access(req).personalDecideExceptionalRecovery(sessionToken(req), {
+        request_id: data.request_id,
+        outcome: data.outcome,
+        reason: data.reason,
       })
       if (!result) return res.status(403).json({ message: "Access denied" })
       return res.json({ result })
