@@ -117,6 +117,22 @@ test('GAP skill separates PR GAP from parent GAP and mandates the decision ledge
   assert.ok(skill.includes('proofKinds'))
   assert.ok(skill.includes('semanticGuarantee'))
   assert.ok(skill.includes('scenarioRows'))
+  // F3: reconciliation schema in SKILL.md matches task-completion-gate.mjs
+  for (const token of [
+    'priorReportId',
+    'priorSchema',
+    'priorReportSha256',
+    'findingId',
+    'fingerprint',
+    'relatedRequirementId',
+    'relatedCriterionId',
+    'resolutionEvidence',
+    'VALID_HISTORICAL_ZERO_FINDINGS',
+    'UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT',
+  ]) {
+    assert.ok(skill.includes(token), 'SKILL.md reconciliation docs must include: ' + token)
+  }
+  assert.ok(!skill.includes('reconciles: [{id,sha256,evidence:[...]}]'), 'legacy flat reconciles shorthand must not remain')
 })
 
 test('technical debt standard keeps separated axes and bounded acceptance', () => {

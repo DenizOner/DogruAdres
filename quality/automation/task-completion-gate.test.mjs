@@ -192,7 +192,9 @@ function makeHistoricalFixture() {
           findingId: f.findingId,
           fingerprint: f.fingerprint,
           status: 'RESOLVED',
-          resolutionEvidence: ['Resolved in packages/api/src/index.ts with regression test for ' + f.findingId],
+          ...(f.requirementId !== null ? { relatedRequirementId: f.requirementId } : {}),
+          ...(f.criterionId !== null ? { relatedCriterionId: f.criterionId } : {}),
+          resolutionEvidence: ['Resolved in packages/api/src/index.ts; verified with node --test packages/api/src/index.test.ts (PASS) for ' + f.findingId],
         })),
       }
     })
@@ -277,7 +279,7 @@ test('historical v1: generic or unrelated resolution evidence is rejected', () =
   const { report, closure } = fx.makeV2()
   report.reconciles[0].findings[0].resolutionEvidence = ['düzeltildi']
   closure.reportVersion = reportVersion(report)
-  assert.throws(() => checkTask(fx.localScope, report, closure, fx.localOpts()), /Generic or missing resolutionEvidence/)
+  assert.throws(() => checkTask(fx.localScope, report, closure, fx.localOpts()), /Generic or missing verifiable resolutionEvidence/)
 
   const { report: r2, closure: c2 } = fx.makeV2()
   const rowFinding = r2.reconciles[0].findings.find(f => f.findingId === 'ROW-1')
@@ -371,4 +373,91 @@ test('historical v1: multiple prior v1 reports keep separate finding sets and v1
   r3.reviewerSessionId = r3.writerSessionIds[0]
   c3.reportVersion = reportVersion(r3)
   assert.throws(() => checkTask(fx.localScope, r3, c3, fx.localOpts()), /reviewer provenance/)
+})
+
+// F1: Mandatory fingerprint verification (missing, empty, wrong, swapped)
+test('F1: missing, empty, invalid, wrong, or another-finding fingerprint is rejected', () => {
+  const fx = makeHistoricalFixture()
+  fx.savePrior(makeV1Prior())
+
+  // Missing fingerprint
+  const { report: rMissing, closure: cMissing } = fx.makeV2()
+  delete rMissing.reconciles[0].findings[0].fingerprint
+  cMissing.reportVersion = reportVersion(rMissing)
+  assert.throws(() => checkTask(fx.localScope, rMissing, cMissing, fx.localOpts()), /Missing or invalid finding fingerprint/)
+
+  // Empty fingerprint
+  const { report: rEmpty, closure: cEmpty } = fx.makeV2()
+  rEmpty.reconciles[0].findings[0].fingerprint = ''
+  cEmpty.reportVersion = reportVersion(rEmpty)
+  assert.throws(() => checkTask(fx.localScope, rEmpty, cEmpty, fx.localOpts()), /Missing or invalid finding fingerprint/)
+
+  // Wrong fingerprint
+  const { report: rWrong, closure: cWrong } = fx.makeV2()
+  rWrong.reconciles[0].findings[0].fingerprint = '0'.repeat(64)
+  cWrong.reportVersion = reportVersion(rWrong)
+  assert.throws(() => checkTask(fx.localScope, rWrong, cWrong, fx.localOpts()), /Finding fingerprint mismatch/)
+
+  // Another finding's fingerprint
+  const { report: rSwap, closure: cSwap } = fx.makeV2()
+  rSwap.reconciles[0].findings[0].fingerprint = rSwap.reconciles[0].findings[1].fingerprint
+  cSwap.reportVersion = reportVersion(rSwap)
+  assert.throws(() => checkTask(fx.localScope, rSwap, cSwap, fx.localOpts()), /Finding fingerprint mismatch/)
+})
+
+// F2: Mandatory relatedRequirementId / relatedCriterionId + verifiable resolutionEvidence
+test('F2: omitted or empty relatedRequirementId / relatedCriterionId is rejected when expected', () => {
+  const fx = makeHistoricalFixture()
+  fx.savePrior(makeV1Prior())
+
+  // Omitted relatedRequirementId on ROW-1
+  const { report: r1, closure: c1 } = fx.makeV2()
+  const rowFinding = r1.reconciles[0].findings.find(f => f.findingId === 'ROW-1')
+  delete rowFinding.relatedRequirementId
+  c1.reportVersion = reportVersion(r1)
+  assert.throws(() => checkTask(fx.localScope, r1, c1, fx.localOpts()), /Missing relatedRequirementId/)
+
+  // Empty relatedRequirementId
+  const { report: r1b, closure: c1b } = fx.makeV2()
+  r1b.reconciles[0].findings.find(f => f.findingId === 'ROW-1').relatedRequirementId = '   '
+  c1b.reportVersion = reportVersion(r1b)
+  assert.throws(() => checkTask(fx.localScope, r1b, c1b, fx.localOpts()), /Missing relatedRequirementId/)
+
+  // Omitted relatedCriterionId on criterion_status (C2)
+  const { report: r2, closure: c2 } = fx.makeV2()
+  const critFinding = r2.reconciles[0].findings.find(f => f.relatedCriterionId === 'C2')
+  delete critFinding.relatedCriterionId
+  c2.reportVersion = reportVersion(r2)
+  assert.throws(() => checkTask(fx.localScope, r2, c2, fx.localOpts()), /Missing relatedCriterionId/)
+
+  // Wrong relatedCriterionId
+  const { report: r3, closure: c3 } = fx.makeV2()
+  r3.reconciles[0].findings.find(f => f.relatedCriterionId === 'C2').relatedCriterionId = 'C1'
+  c3.reportVersion = reportVersion(r3)
+  assert.throws(() => checkTask(fx.localScope, r3, c3, fx.localOpts()), /Unrelated criterion evidence/)
+})
+
+test('F2: resolutionEvidence rejects long prose without verifiable refs and source-only ref without verification ref', () => {
+  const fx = makeHistoricalFixture()
+  fx.savePrior(makeV1Prior())
+
+  // Long prose without any verifiable source or test reference
+  const { report: rProse, closure: cProse } = fx.makeV2()
+  rProse.reconciles[0].findings[0].resolutionEvidence = [
+    'This authorization gap was carefully reviewed and completely addressed in the codebase.',
+  ]
+  cProse.reportVersion = reportVersion(rProse)
+  assert.throws(() => checkTask(fx.localScope, rProse, cProse, fx.localOpts()), /Generic or missing verifiable resolutionEvidence/)
+
+  // Source file path only without any verification/test/CI reference
+  const { report: rSrcOnly, closure: cSrcOnly } = fx.makeV2()
+  rSrcOnly.reconciles[0].findings[0].resolutionEvidence = ['Updated packages/api/src/index.ts']
+  cSrcOnly.reportVersion = reportVersion(rSrcOnly)
+  assert.throws(() => checkTask(fx.localScope, rSrcOnly, cSrcOnly, fx.localOpts()), /Generic or missing verifiable resolutionEvidence/)
+
+  // Empty or malformed evidence
+  const { report: rEmpty, closure: cEmpty } = fx.makeV2()
+  rEmpty.reconciles[0].findings[0].resolutionEvidence = []
+  cEmpty.reportVersion = reportVersion(rEmpty)
+  assert.throws(() => checkTask(fx.localScope, rEmpty, cEmpty, fx.localOpts()), /Generic or missing verifiable resolutionEvidence/)
 })

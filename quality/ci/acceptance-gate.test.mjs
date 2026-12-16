@@ -35,6 +35,8 @@ function validManifests(overrides = {}) {
     result[jobId] = {
       ...base,
       jobId,
+      jobWorkflowName: def.jobWorkflowName,
+      artifactName: def.artifactName,
       expectedTests: def.tests.map((t) => t.id),
       executedTests: def.tests.map((t) => t.id),
       actualResults: Object.fromEntries(def.tests.map((t) => [t.id, "PASS"])),
@@ -1418,6 +1420,91 @@ test("F3: malformed producer manifest JSON classifies as MISSING_PRODUCER_EVIDEN
   const res = evaluateAcceptanceGate(validInput({ invalidManifestFiles: ["b22-core-provenance"] }))
   assert.equal(res.passed, false)
   assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
+})
+
+// F4 (reassessment): actualResults taxonomy & missing vs foreign provenance identities
+test("F4: actualResults separates PASS, FAIL/FAILED (TEST_FAILURE), and NOT RUN/SKIPPED/UNKNOWN/null/invalid-type (MISSING_PRODUCER_EVIDENCE)", () => {
+  // Explicit FAIL -> TEST_FAILURE
+  const failRes = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({
+      "b22-browser-core": { actualResults: { "foundation-medusa-cli:b22": "FAIL" } },
+    }),
+  }))
+  assert.equal(failRes.passed, false)
+  assert.ok(failRes.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), failRes.errors.join("; "))
+
+  // Missing actualResults entry, NOT RUN, SKIPPED, UNKNOWN, null, unrecognized string, wrong type -> MISSING_PRODUCER_EVIDENCE (never TEST_FAILURE)
+  const nonFailureCases = [
+    {},
+    { "foundation-medusa-cli:b22": "NOT RUN" },
+    { "foundation-medusa-cli:b22": "SKIPPED" },
+    { "foundation-medusa-cli:b22": "UNKNOWN" },
+    { "foundation-medusa-cli:b22": null },
+    { "foundation-medusa-cli:b22": "UNRECOGNIZED_STATUS" },
+    { "foundation-medusa-cli:b22": 123 },
+  ]
+  for (const actualResults of nonFailureCases) {
+    const res = evaluateAcceptanceGate(validInput({
+      producerManifests: validManifests({ "b22-browser-core": { actualResults } }),
+    }))
+    assert.equal(res.passed, false, `Must fail closed for actualResults=${JSON.stringify(actualResults)}`)
+    assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), `Expected MISSING_PRODUCER_EVIDENCE for ${JSON.stringify(actualResults)}: ${res.errors.join("; ")}`)
+    assert.ok(!res.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), `Must not emit TEST_FAILURE for ${JSON.stringify(actualResults)}: ${res.errors.join("; ")}`)
+  }
+})
+
+test("F4: missing workflow/artifact identity vs wrong workflow/artifact/run/future-attempt identity", () => {
+  // Missing workflow/artifact -> MISSING_PRODUCER_EVIDENCE
+  const missingWorkflow = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({ "b22-browser-core": { jobWorkflowName: "" } }),
+  }))
+  assert.equal(missingWorkflow.passed, false)
+  assert.ok(missingWorkflow.errors.some((e) => /missing jobWorkflowName.*\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
+
+  const missingArtifact = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({ "b22-browser-core": { artifactName: "" } }),
+  }))
+  assert.equal(missingArtifact.passed, false)
+  assert.ok(missingArtifact.errors.some((e) => /missing artifactName.*\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
+
+  // Wrong workflow / foreign run / future runAttempt -> PROVENANCE_IDENTITY_MISMATCH
+  const wrongWorkflow = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({ "b22-browser-core": { jobWorkflowName: "Foreign Workflow" } }),
+  }))
+  assert.equal(wrongWorkflow.passed, false)
+  assert.ok(wrongWorkflow.errors.some((e) => /jobWorkflowName mismatch.*\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+
+  const foreignRun = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({ "b22-browser-core": { runId: "888888" } }),
+  }))
+  assert.equal(foreignRun.passed, false)
+  assert.ok(foreignRun.errors.some((e) => /runId mismatch.*\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+
+  const futureAttempt = evaluateAcceptanceGate(validInput({
+    runAttempt: 1,
+    producerManifests: validManifests({ "b22-browser-core": { runAttempt: 2 } }),
+  }))
+  assert.equal(futureAttempt.passed, false)
+  assert.ok(futureAttempt.errors.some((e) => /future\/foreign runAttempt.*\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+})
+
+test("F4: simultaneous real TEST_FAILURE and MISSING_PRODUCER_EVIDENCE preserve both classes", () => {
+  const res = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({
+      "b22-browser-core": { actualResults: { "foundation-medusa-cli:b22": "FAIL" } },
+      "b22-browser-admin-vehicle-verify": {
+        actualResults: {
+          "vehicle-browser-axe": "PASS",
+          "admin-smtp-chrome": "SKIPPED",
+          "foundation-medusa-cli:verification": "PASS",
+          "b19-notifications-pg16": "PASS",
+        },
+      },
+    }),
+  }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), res.errors.join("; "))
+  assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), res.errors.join("; "))
 })
 
 

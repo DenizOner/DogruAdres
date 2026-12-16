@@ -728,7 +728,10 @@ function taskFixture() {
         const old=JSON.parse(bytes.get(x.file))
         const inv=extractPriorReportFindings(old,x)
         return {id:x.id,priorSchema:old.schema,sha256:x.sha256,evidence:['Verified correction and retention'],
-          findings:inv.findings.map(f=>({findingId:f.findingId,fingerprint:f.fingerprint,status:'RESOLVED',resolutionEvidence:['Fixed in source and verified with regression test for '+f.findingId]}))}
+          findings:inv.findings.map(f=>({findingId:f.findingId,fingerprint:f.fingerprint,status:'RESOLVED',
+            ...(f.requirementId!==null?{relatedRequirementId:f.requirementId}:{}),
+            ...(f.criterionId!==null?{relatedCriterionId:f.criterionId}:{}),
+            resolutionEvidence:['Fixed in quality/automation/task-completion-gate.mjs; verified with node --test quality/automation/task-completion-gate.test.mjs (PASS) for '+f.findingId]}))}
       }),
       findings:[],verdict:'PASS'}
     const closure = {...identity,reportVersion:reportVersion(report),learning:{status:'COMPLETE',evidence:['Existing learning checkpoint']},

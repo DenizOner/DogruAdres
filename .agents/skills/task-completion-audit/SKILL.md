@@ -140,7 +140,24 @@ Independent report JSON (`TASK-COMPLETION-PROVENANCE-v2`):
   "reviewerProvenance":"<execution reference and actual separation evidence>",
   "sources":["S1"],
   "rows":[{"id":"R1","sources":["S1"],"status":"COMPLETE","implementation":["<exact source lines or artifact evidence>"],"criteria":[{"id":"C1","status":"VERIFIED","proof":"executed","evidence":["<exact target, actual command/run, exit/result and assertions>"]}]}],
-  "reconciles":[],
+  "reconciles":[
+    {
+      "priorReportId":"<prior report ID>",
+      "priorSchema":"TASK-COMPLETION-PROVENANCE-v1",
+      "priorReportSha256":"<64 hex SHA-256 of prior report bytes>",
+      "evidence":["<summary reconciliation reference>"],
+      "findings":[
+        {
+          "findingId":"<canonical or derived findingId from extractPriorReportFindings>",
+          "fingerprint":"<mandatory 64 hex finding fingerprint>",
+          "status":"RESOLVED",
+          "relatedRequirementId":"<required when prior finding has requirementId>",
+          "relatedCriterionId":"<required when prior finding has criterionId>",
+          "resolutionEvidence":["<source/commit/PR locator AND test/CI verification locator>"]
+        }
+      ]
+    }
+  ],
   "findings":[],
   "engineeringRecommendations":[],
   "verdict":"PASS"
@@ -149,7 +166,17 @@ Independent report JSON (`TASK-COMPLETION-PROVENANCE-v2`):
 
 `engineeringRecommendations` is optional, shape-validated by the gate when present (each entry: `decision`, `evidence`, `optionalBenefit`, `scenario`, `whyCurrentAcceptable`, `alternative`, `tradeOffs[]`, optional `status` (`VERIFIED`/`UNVERIFIED`)), and covered by `reportVersion`; omitting it never blocks an otherwise valid PASS.
 
-Each mandatory requirement has exactly one row with all authoritative source IDs and all criteria. Non-PASS rows use PARTIAL, MISSING, INCORRECT or UNVERIFIED with precise findings/remaining proof; keep criteria IDs even if unverified. Excluded rows use AUTHORIZED EXCLUSION, `authorizationSource`, `rationale` and empty criteria. Include all original sources even those not mapped to a new requirement, explaining material exclusions or supersessions in the detailed report. For each prior report include `reconciles: [{id,sha256,evidence:[...]}]` showing disposition of every old finding and retained valid proof, not merely a new verdict. Old requirements/criteria must not disappear or change meaning/proof under the same ID. Preserve historical source IDs, versions and captured bytes, writers and delivery obligations. New source revisions get new IDs rather than overwrite old ones; maintain original mapping. For a genuine owner-approved changed requirement/criterion, retain its old ID/description and explicitly exclude it with the newly applicable authorization source (a new source association relative to the prior requirement), then add a new ID for changed meaning/proof. Reactivation likewise needs an applicable additional authority. The reviewer verifies actual authorization, not just source kind. Explicit exclusion of an obsolete requirement is recorded, not deletion; the original criteria remain in the anchored scope history. A superseded individual criterion retains its ID/description with `disposition: "excluded"`, `exclusion: {source, reason}`, no `proof`, and its authorizing source among the parent requirement sources; its report criterion uses `status: "AUTHORIZED EXCLUSION"`, `authorizationSource` and `rationale`. At least one applicable criterion must remain for a required requirement. The report writer identities must exactly match the accountable scope writer inventory. The reviewer supplies the actual separate execution receipt; the Task Lead may serialize it losslessly but must not invent, edit or self-approve a PASS.
+Each mandatory requirement has exactly one row with all authoritative source IDs and all criteria. Non-PASS rows use PARTIAL, MISSING, INCORRECT or UNVERIFIED with precise findings/remaining proof; keep criteria IDs even if unverified. Excluded rows use AUTHORIZED EXCLUSION, `authorizationSource`, `rationale` and empty criteria. Include all original sources even those not mapped to a new requirement, explaining material exclusions or supersessions in the detailed report.
+
+**Prior-report & historical v1 reconciliation (`reconciles[]`):** Every entry in `scope.priorReports` must have a matching entry in `report.reconciles[]` (`id`/`priorReportId` and exact `sha256`/`priorReportSha256`, plus optional `priorSchema` matching the prior report's schema). Historical `TASK-COMPLETION-PROVENANCE-v1` reports are read-only historical records: a `v1 PASS` never substitutes for a `v2 PASS`, and unreadable/malformed or findingless non-PASS legacy reports fail closed (`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT`). When a prior report has zero findings (`VALID_HISTORICAL_ZERO_FINDINGS`), `evidence: [...]` is required. When a prior report has any findings (extracted from top-level `findings`, row `status`/`findings`, criterion `status`/`findings`, `required_proof`, or `risks`/`openRisks`), `findings: [...]` is **mandatory** with an exact 1-to-1 set of `findingId`s (no omissions, duplicates, or unknown IDs), each requiring:
+- `findingId` (exact match)
+- `fingerprint` (mandatory 64-hex SHA-256 matching `extractPriorReportFindings`)
+- `status: "RESOLVED"`
+- `relatedRequirementId` (mandatory when the prior finding is bound to a requirement; must match)
+- `relatedCriterionId` (mandatory when the prior finding is bound to a criterion; must match)
+- `resolutionEvidence`: non-empty string array containing **both** a concrete source/change locator (file path, line/diff, commit SHA, or PR `#`) **and** a concrete verification locator (test file/command, `PASS`/`exit 0`, or CI run/check reference). Generic prose alone (e.g. `"düzeltildi"`, `"fixed"`, or unreferenced sentences) and source-only paths without verification evidence are rejected.
+
+Old requirements/criteria must not disappear or change meaning/proof under the same ID. Preserve historical source IDs, versions and captured bytes, writers and delivery obligations. New source revisions get new IDs rather than overwrite old ones; maintain original mapping. For a genuine owner-approved changed requirement/criterion, retain its old ID/description and explicitly exclude it with the newly applicable authorization source (a new source association relative to the prior requirement), then add a new ID for changed meaning/proof. Reactivation likewise needs an applicable additional authority. The reviewer verifies actual authorization, not just source kind. Explicit exclusion of an obsolete requirement is recorded, not deletion; the original criteria remain in the anchored scope history. A superseded individual criterion retains its ID/description with `disposition: "excluded"`, `exclusion: {source, reason}`, no `proof`, and its authorizing source among the parent requirement sources; its report criterion uses `status: "AUTHORIZED EXCLUSION"`, `authorizationSource` and `rationale`. At least one applicable criterion must remain for a required requirement. The report writer identities must exactly match the accountable scope writer inventory. The reviewer supplies the actual separate execution receipt; the Task Lead may serialize it losslessly but must not invent, edit or self-approve a PASS.
 
 For the exact report version, run `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reportVersion} from './quality/automation/task-completion-gate.mjs'; console.log(reportVersion(JSON.parse(readFileSync(process.argv[1], 'utf8'))))" <report.json>` from the authorized checkout.
 

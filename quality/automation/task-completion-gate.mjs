@@ -20,12 +20,14 @@ const setEqual = (a,b) => Array.isArray(a) && a.length === b.length &&
 const evidence = v => Array.isArray(v) && v.length > 0 && v.every(text)
 const NEGATIVE_STATUSES = new Set(['PARTIAL', 'MISSING', 'INCORRECT', 'UNVERIFIED', 'BLOCKED', 'FAILED', 'CHANGES REQUIRED'])
 const GENERIC_RESOLUTION_RE = /^(?:fixed|düzeltildi|resolved|done|ok|verified|closed|addressed|completed|tamamlandı|çözüldü|pass|passed|n\/a)\.?$/i
+const SOURCE_OR_CHANGE_REF_RE = /(?:(?:packages|apps|quality|\.github|\.agents|docs|src)\/[^\s,;]+|[A-Za-z0-9_.-]+\.(?:mjs|cjs|js|ts|tsx|py|md|yml|yaml|json)(?::\d+(?:-\d+)?)?|#L\d+|\bcommit\s+[a-f0-9]{7,40}\b|\bPR\s*#\d+\b)/i
+const VERIFICATION_REF_RE = /(?:\.test\.[a-z]+|\bnode\s+--test\b|\bbun\s+test\b|\bjest\b|\bpytest\b|\bvitest\b|\bplaywright\b|actions\/runs\/\d+|\bcheck-run\b|\b(?:exit\s*0|PASS)\b|regression\s+test)/i
 function isSubstantiveResolutionEvidence(items) {
   if (!evidence(items)) return false
-  return items.some(item => {
-    const t = item.trim()
-    return t.length >= 8 && !GENERIC_RESOLUTION_RE.test(t)
-  })
+  if (items.some(item => GENERIC_RESOLUTION_RE.test(item.trim()))) return false
+  const joined = items.map(x => x.trim()).join(' ')
+  if (joined.length < 12) return false
+  return SOURCE_OR_CHANGE_REF_RE.test(joined) && VERIFICATION_REF_RE.test(joined)
 }
 
 export function extractPriorReportFindings(old, priorEntry) {
@@ -573,17 +575,21 @@ export function checkTask(scope, report, closure, options = {}) {
         const rf = byFindingId.get(expected.findingId)
         need(rf.status === 'RESOLVED',
           'Unresolved prior finding ' + expected.findingId + ' in ' + p.id)
-        if (rf.fingerprint !== undefined) {
-          need(rf.fingerprint === expected.fingerprint,
-            'Finding fingerprint mismatch for ' + expected.findingId + ' in ' + p.id)
-        }
+        need(hash(rf.fingerprint),
+          'Missing or invalid finding fingerprint for ' + expected.findingId + ' in ' + p.id)
+        need(rf.fingerprint === expected.fingerprint,
+          'Finding fingerprint mismatch for ' + expected.findingId + ' in ' + p.id)
         need(isSubstantiveResolutionEvidence(rf.resolutionEvidence),
-          'Generic or missing resolutionEvidence for ' + expected.findingId + ' in ' + p.id)
-        if (rf.relatedRequirementId !== undefined && expected.requirementId !== null) {
+          'Generic or missing verifiable resolutionEvidence for ' + expected.findingId + ' in ' + p.id)
+        if (expected.requirementId !== null) {
+          need(text(rf.relatedRequirementId),
+            'Missing relatedRequirementId for finding ' + expected.findingId + ' in ' + p.id)
           need(rf.relatedRequirementId === expected.requirementId,
             'Unrelated requirement evidence for finding ' + expected.findingId + ' in ' + p.id)
         }
-        if (rf.relatedCriterionId !== undefined && expected.criterionId !== null) {
+        if (expected.criterionId !== null) {
+          need(text(rf.relatedCriterionId),
+            'Missing relatedCriterionId for finding ' + expected.findingId + ' in ' + p.id)
           need(rf.relatedCriterionId === expected.criterionId,
             'Unrelated criterion evidence for finding ' + expected.findingId + ' in ' + p.id)
         }

@@ -66,10 +66,14 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
   if (manifest.jobId !== jobId) {
     errors.push(`Producer manifest jobId mismatch: expected='${jobId}' actual='${manifest.jobId ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  if (manifest.jobWorkflowName && manifest.jobWorkflowName !== def.jobWorkflowName) {
+  if (!manifest.jobWorkflowName) {
+    errors.push(`Producer '${jobId}' missing jobWorkflowName [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (manifest.jobWorkflowName !== def.jobWorkflowName) {
     errors.push(`Producer '${jobId}' jobWorkflowName mismatch: expected='${def.jobWorkflowName}' actual='${manifest.jobWorkflowName}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  if (manifest.artifactName && manifest.artifactName !== def.artifactName) {
+  if (!manifest.artifactName) {
+    errors.push(`Producer '${jobId}' missing artifactName [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (manifest.artifactName !== def.artifactName) {
     errors.push(`Producer '${jobId}' artifactName mismatch: expected='${def.artifactName}' actual='${manifest.artifactName}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (manifest._sourceArtifact && manifest._sourceArtifact !== def.artifactName) {
@@ -92,8 +96,10 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
   }
   const manifestAttempt = Number(manifest.runAttempt)
   const currentAttempt = Number(ctx.runAttempt)
-  if (!Number.isInteger(manifestAttempt) || manifestAttempt < 1 || manifestAttempt > currentAttempt) {
-    errors.push(`Producer '${jobId}' invalid runAttempt=${manifest.runAttempt ?? "none"} for currentAttempt=${ctx.runAttempt} [MISSING_PRODUCER_EVIDENCE]`)
+  if (!Number.isInteger(manifestAttempt) || manifestAttempt < 1) {
+    errors.push(`Producer '${jobId}' missing or invalid runAttempt=${manifest.runAttempt ?? "none"} [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (Number.isInteger(currentAttempt) && manifestAttempt > currentAttempt) {
+    errors.push(`Producer '${jobId}' future/foreign runAttempt=${manifestAttempt} exceeds currentAttempt=${currentAttempt} [PROVENANCE_IDENTITY_MISMATCH]`)
   }
 
   if (!attemptProof || typeof attemptProof !== "object" || attemptProof.error) {
@@ -151,8 +157,17 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
     }
     if (!(spec.id in actualResults)) {
       errors.push(`Producer '${jobId}' test '${spec.id}' not executed [MISSING_PRODUCER_EVIDENCE]`)
-    } else if (actualResults[spec.id] !== "PASS") {
-      errors.push(`Producer '${jobId}' test '${spec.id}' did not PASS [TEST_FAILURE] (actual=${actualResults[spec.id]})`)
+    } else {
+      const actual = actualResults[spec.id]
+      if (actual === "PASS") {
+        // valid
+      } else if (actual === "FAIL" || actual === "FAILED") {
+        errors.push(`Producer '${jobId}' test '${spec.id}' failed [TEST_FAILURE] (actual=${actual})`)
+      } else if (actual === null || actual === undefined || ["NOT RUN", "NOT_RUN", "SKIPPED", "PENDING", "CANCELLED"].includes(actual)) {
+        errors.push(`Producer '${jobId}' test '${spec.id}' not executed or skipped [MISSING_PRODUCER_EVIDENCE] (actual=${String(actual)})`)
+      } else {
+        errors.push(`Producer '${jobId}' test '${spec.id}' has invalid/unrecognized result value [MISSING_PRODUCER_EVIDENCE] (actual=${typeof actual === "string" ? actual : typeof actual})`)
+      }
     }
     for (const marker of spec.markers) {
       if (!markers.includes(marker)) {
