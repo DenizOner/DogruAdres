@@ -189,7 +189,9 @@ export default async function({container}:any) {
     // no OR fallback to the in-page status text — and that screen must
     // ask only for the password (no username/email input).
     await a.click('#session-lock')
-    await a.wait("location.pathname.endsWith('/lock-screen')",15000)
+    // Wait for the password stage itself (pathname commits before the
+    // async stage render; a pathname-only wait would race the inputs).
+    await a.wait("location.pathname.endsWith('/lock-screen') && document.querySelectorAll('input').length===1 && document.querySelector('input[type=password]')!==null",15000)
     assert.equal(await a.eval("location.pathname.endsWith('/lock-screen')"),true)
     assert.equal(await a.eval("document.querySelectorAll('input').length===1 && document.querySelector('input[type=password]')!==null && document.querySelector('input[type=email]')===null"),true)
     assert.equal(await a.eval("document.getElementById('notification-panel') ? document.getElementById('notification-panel').hidden : true"),true)
