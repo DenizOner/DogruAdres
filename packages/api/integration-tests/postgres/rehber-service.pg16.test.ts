@@ -77,7 +77,7 @@ const JSON_COLS = new Set(["preserved_fields", "canonical_before", "moved_relati
 const TABLES: Record<string, { columns: string[]; prefix: string }> = {
   da_org_contact: {
     prefix: "dacnt_",
-    columns: ["id", "organization_id", "person_id", "linked_membership_id", "card_kind", "first_name", "last_name", "legal_name", "company_alias", "needs_reconciliation", "contact_type", "display_name", "business_email", "business_phone", "tax_office", "tax_number", "notes", "status", "departed_at", "client_mutation_id", "client_payload_hash", "created_by_person_id", "updated_by_person_id", "created_at", "updated_at", "deleted_at"],
+    columns: ["id", "organization_id", "person_id", "linked_membership_id", "contact_type", "display_name", "business_email", "business_phone", "tax_office", "tax_number", "notes", "status", "departed_at", "created_by_person_id", "updated_by_person_id", "created_at", "updated_at", "deleted_at"],
   },
   da_org_contact_relationship: {
     prefix: "dacrel_",
@@ -209,8 +209,8 @@ async function updateRow(tx: Query, table: string, data: Record<string, any>): P
     const sets: string[] = []
     for (const col of meta.columns) {
       if (col === "id" || data[col] == null) continue
-      const p = `$${params.length + 1}::text`
-      sets.push(`"${col}" = ${JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : p}`)
+      const p = `$${params.length + 1}`
+      sets.push(`"${col}" = ${JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : `${p}::text`}`)
       params.push(bindValue(col, data[col]))
     }
     if (!sets.some((s) => s.startsWith('"updated_at"'))) sets.push(`"updated_at" = now()`)
