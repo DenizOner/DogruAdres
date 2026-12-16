@@ -23,7 +23,10 @@ export const REQUIRED_READY_JOBS = [
 // Both B22 producer jobs share the b22_browser decision. A job may be
 // legitimately skipped only when its planner decision is NOT_APPLICABLE or
 // REUSED; REUSED is trusted only as a planner output (verified previous
-// proof), never inferred here from a skipped result alone.
+// proof), never inferred here from a skipped result alone. Exception: B22
+// REUSED is never legitimate — the planner disables it because the b22
+// context names the aggregate job, not the producers — so a REUSED string
+// for b22_browser fails closed here as defense in depth.
 export const JOB_TO_PLANNER_KEY = {
   "static": "foundation_static",
   "build": "api_build",
@@ -152,7 +155,8 @@ export function evaluateAcceptanceGate(input) {
     return ["RUN", "REUSED", "NOT_APPLICABLE", "FULL_FALLBACK"].includes(v) ? v : null
   }
   const legitSkip = (jobId) =>
-    jobs[jobId] === "skipped" && ["NOT_APPLICABLE", "REUSED"].includes(decisionFor(jobId))
+    jobs[jobId] === "skipped" && ["NOT_APPLICABLE", "REUSED"].includes(decisionFor(jobId)) &&
+    !(JOB_TO_PLANNER_KEY[jobId] === "b22_browser" && decisionFor(jobId) === "REUSED")
 
   const errors = []
 

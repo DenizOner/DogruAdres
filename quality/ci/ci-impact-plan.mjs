@@ -35,8 +35,16 @@ export const FOUNDATION_WORKFLOW_PATH = ".github/workflows/identity-organization
 export const FOUNDATION_WORKFLOW_NAME = "Identity Organization Foundation";
 // Planner job key -> exact target job/check name in the Foundation workflow.
 // The context string is the ruleset check name and the Actions job name.
+// b22_browser is deliberately ABSENT: its required context names the
+// AGGREGATE acceptance job, not either actual browser producer job
+// (b22-browser-core / b22-browser-admin-vehicle-verify). Aggregate success
+// cannot prove producer execution (draft-mode aggregate passes with both
+// producers skipped), so B22 REUSED stays disabled and relevant B22 always
+// runs. Re-enabling requires composite proof evidence for BOTH producers.
+export const REUSABLE_JOB_KEYS = Object.freeze(["api_build", "codeql_js_ts", "r1_windows", "mfa_postgres"]);
 export const TARGET_JOB_NAME_BY_KEY = Object.freeze(
-  Object.fromEntries(REQUIRED_CHECKS.filter(r => r.controllable).map(r => [r.key, r.context])));
+  Object.fromEntries(REQUIRED_CHECKS.filter(r => r.controllable && REUSABLE_JOB_KEYS.includes(r.key))
+    .map(r => [r.key, r.context])));
 
 // Proof-minting trust boundary (module-private). The registry and minter are
 // not exported; no other module can mint, import, or inject a trusted proof.
@@ -197,6 +205,7 @@ const PROOF_MAX_TTL_MS = 7 * 24 * 3600 * 1000;
 // self-asserted JSON alone is never sufficient there. All binding fields are
 // mandatory and fail closed when absent.
 function proofReusable(proof, jobKey, currentFingerprint, relevant, ctx) {
+  if (!REUSABLE_JOB_KEYS.includes(jobKey)) return false;
   if (!proof || typeof proof !== "object" || proof.job !== jobKey) return false;
   if (proof.conclusion !== "success" || proof.status !== "completed") return false;
   if (!Number.isSafeInteger(proof.attempt) || proof.attempt < 1) return false;
@@ -298,6 +307,10 @@ async function verifyProofsViaApi(proofs, { token } = {}) {
       const matches = jobs.filter(j => j.name === TARGET_JOB_NAME_BY_KEY[p.job]);
       if (matches.length !== 1) continue;
       const job = matches[0];
+      // Producer jobs (api_build/codeql/r1/mfa) may be in_progress at emission
+      // inside their own job; the consumer requires completed+success here.
+      // The aggregate B22 job can never satisfy this: its producers are not
+      // the named target job, and its draft-mode success proves nothing.
       const checkMatch = typeof job.check_run_url === "string"
         ? job.check_run_url.match(/\/check-runs\/(\d+)$/) : null;
       if (job.id !== p.jobId || job.run_id !== runIdInt || job.run_attempt !== p.attempt ||
