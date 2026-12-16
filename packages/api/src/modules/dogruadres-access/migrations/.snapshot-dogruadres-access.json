@@ -3584,12 +3584,28 @@
     },
     {
       "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": true,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "'dapap_' || gen_random_uuid()::text",
+          "comment": null,
+          "enumItems": [],
+          "mappedType": "text"
+        },
         "person_id": {
           "name": "person_id",
           "type": "text",
           "unsigned": false,
           "autoincrement": false,
-          "primary": true,
+          "primary": false,
           "nullable": false,
           "unique": false,
           "length": null,
@@ -3756,12 +3772,21 @@
         {
           "keyName": "da_person_appearance_pkey",
           "columnNames": [
-            "person_id"
+            "id"
           ],
           "composite": false,
           "constraint": true,
           "primary": true,
           "unique": true
+        },
+        {
+          "keyName": "IDX_da_person_appearance_person_id",
+          "columnNames": [],
+          "composite": false,
+          "constraint": false,
+          "primary": false,
+          "unique": true,
+          "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_da_person_appearance_person_id\" ON \"da_person_appearance\" (\"person_id\") WHERE deleted_at IS NULL"
         }
       ],
       "checks": [

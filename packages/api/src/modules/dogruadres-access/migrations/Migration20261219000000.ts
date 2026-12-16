@@ -11,7 +11,8 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
 export class Migration20261219000000 extends Migration {
   override async up(): Promise<void> {
     this.addSql(`create table if not exists da_person_appearance (
-      person_id text primary key references da_person(id),
+      id text primary key default ('dapap_' || gen_random_uuid()::text),
+      person_id text not null unique references da_person(id),
       ui_locale text not null default 'tr' check (ui_locale in ('tr','en','ar')),
       display_currency text not null default 'TRY' check (display_currency in ('TRY','USD','EUR')),
       navigation_country text not null default 'TR' check (navigation_country ~ '^[A-Z]{2}$'),
