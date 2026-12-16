@@ -347,6 +347,7 @@ async function run() {
           first_name: "Çok",
           last_name: "İlişkili",
           contact_type: "employee",
+          needs_reconciliation: true,
           relationships: [
             { relationship_type: "employee", role_label: "Teknisyen" },
             { relationship_type: "customer" },
