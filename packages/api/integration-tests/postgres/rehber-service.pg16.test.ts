@@ -163,23 +163,23 @@ function whereClause(filter: Record<string, any>, meta: { columns: string[] }, p
       parts.push(`"${key}" is null`)
     } else if (value && typeof value === "object" && !(value instanceof Date) && !Array.isArray(value)) {
       if ("$gt" in value) {
-        parts.push(`"${key}" > $${params.length + 1}`)
+        parts.push(`"${key}" > $${params.length + 1}::text`)
         params.push(value.$gt)
       } else if ("$in" in value) {
         const ph = value.$in.map((v: unknown) => {
           params.push(v)
-          return `$${params.length}`
+          return `$${params.length}::text`
         })
         parts.push(`"${key}" in (${ph.join(",")})`)
       } else if ("$ilike" in value) {
-        parts.push(`"${key}" ilike $${params.length + 1}`)
+        parts.push(`"${key}" ilike $${params.length + 1}::text`)
         params.push(value.$ilike)
       } else {
-        parts.push(`"${key}" = $${params.length + 1}`)
+        parts.push(`"${key}" = $${params.length + 1}::text`)
         params.push(bindValue(key, value))
       }
     } else {
-      parts.push(`"${key}" = $${params.length + 1}`)
+      parts.push(`"${key}" = $${params.length + 1}::text`)
       params.push(bindValue(key, value))
     }
   }
