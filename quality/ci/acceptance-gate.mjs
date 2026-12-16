@@ -352,6 +352,7 @@ export async function fetchProducerAttemptProvenance({
   maxAttempts = DEFAULT_MAX_ATTEMPTS,
   baseBackoffMs = DEFAULT_BASE_BACKOFF_MS,
   maxTotalWaitMs = DEFAULT_MAX_TOTAL_WAIT_MS,
+  nowImpl = () => Date.now(),
 } = {}) {
   const proofs = {}
   const attemptCache = new Map()
@@ -437,7 +438,7 @@ export async function fetchProducerAttemptProvenance({
             ms = asSeconds * 1000
           } else {
             const dateMs = Date.parse(trimmed)
-            ms = Number.isFinite(dateMs) ? dateMs - Date.now() : NaN
+            ms = Number.isFinite(dateMs) ? dateMs - nowImpl() : NaN
           }
         }
         if (Number.isFinite(ms) && ms >= 0) {

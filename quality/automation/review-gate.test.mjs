@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseGapReport, parseGapReportV2, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
@@ -17,6 +17,15 @@ const early = '2026-01-01T00:00:00Z', done = '2026-01-01T00:01:00Z', late = '202
 const comment = (body, id = 1, updated_at = early) => ({ id, body, updated_at, user, author_association: 'OWNER' })
 const reviewFp = reviewDiffFingerprint({ prFiles: [] })
 const review = (overrides = {}, id = 1, stamp = early) => {
+  const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
+    writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'source',
+    coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
+    verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
+  return comment(['REVIEW-PROVENANCE-v2', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
+}
+// v1-format review report: used only by the legacy parseReview() transition tests
+// (R1-R12). v1 reports do NOT authorize a new merge under the v2 gate.
+const reviewV1 = (overrides = {}, id = 1, stamp = early) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     writers: 'writer-session', reviewer: 'reviewer-session', transport: 'relay', inspected: 'source',
     coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
@@ -35,11 +44,11 @@ const gap = (overrides = {}, id = 2, stamp = done) => {
     comments: [review()], timeline: [], ci: ciFixture(), createdAt: early, author: user.login, body: 'Scope' }
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     feedbackVersion: gapFeedbackVersion(baseSnap), ciEvidenceFingerprint: ciEvidenceFingerprint(baseSnap.ci),
-    writers: 'writer-session', reviewer: 'gap-session', transport: 'relay', inspected: 'complete diff',
+    writer_session_ids: 'writer-session', reviewer_session_id: 'gap-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'complete diff',
     coverage: 'requirements traced end to end', evidence: 'executed tests and CI', findings: 'none',
     required_proof: 'VERIFIED', independence: 'VERIFIED', read_only: 'true', resolves: 'none',
     verdict: 'GAP PASS', ...overrides }
-  return comment(['TASK-GAP-AUDIT-v2', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
+  return comment(['TASK-GAP-AUDIT-v3', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
 function planFixture(decisions = {}) {
   const jobs = {}
@@ -90,7 +99,7 @@ test('absence of Codex never blocks; unresolved Codex findings stay adverse inve
 })
 
 test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
-  assert.notEqual(parseGapReportV2(gap()), null)
+  assert.notEqual(parseGapReportV3(gap()), null)
   assert.equal(parseGapReport(gap()), null)
   assert.equal(parseGapReportV2({ ...gap(), author_association: 'NONE' }), null)
   assert.deepEqual(evaluate(good()).failures, [])
@@ -100,7 +109,7 @@ test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
     gap({ HEAD_SHA: base }), gap({ base_SHA: head }), gap({ target: 'DenizOner/DogruAdres PR #2' }),
     gap({ required_proof: 'INCOMPLETE' }), gap({ findings: 'Open defect' }),
     gap({ independence: 'UNVERIFIED' }), gap({ read_only: 'false' }),
-    gap({ writers: 'UNVERIFIED writer' }), gap({ reviewer: 'UNKNOWN' }),
+    gap({ writer_session_ids: 'UNVERIFIED' }), gap({ reviewer_session_id: 'UNKNOWN' }),
     gap({ feedbackVersion: '0'.repeat(64) }), gap({ ciEvidenceFingerprint: '0'.repeat(64) }),
     { ...gap(), author_association: 'NONE' },
     comment('TASK-GAP-AUDIT-v2\ntarget: malformed', 2, done)
@@ -251,7 +260,7 @@ test('GAP is required only at final check stage, not pre-ci/pre-ready', () => {
 test('independent proof must be current and explicit', () => {
   for (const r of [review({ verdict:'BLOCKED' }), review({ verdict:'CHANGES REQUIRED' }),
     review({ HEAD_SHA:head.slice(0,7) }), review({ HEAD_SHA:base }), review({ base_SHA:head }),
-    review({ required_proof:'INCOMPLETE' }), review({ writers:'UNVERIFIED' }), review({ findings:'Open defect' }),
+    review({ required_proof:'INCOMPLETE' }), review({ writer_session_ids:'UNVERIFIED' }), review({ findings:'Open defect' }),
     comment(review().body.replace('coverage: tested scenarios\n', '')),
     { ...review(), author_association:'NONE' }]) {
     const s = good(); s.comments[0] = r; blocked(s, 'PR-READY-03')
@@ -707,8 +716,8 @@ function taskFixture() {
   anchorScope()
   const make = () => {
     const identity = taskSnapshot(scope,options)
-    const report = {schema:'TASK-COMPLETION-PROVENANCE-v1',kind:'parent-task',reportId:'audit-1',...identity,
-      reviewer:'independent-3',writers:[...scope.writers],independence:'VERIFIED',readOnly:true,provenance:'Separate actual execution',
+    const report = {schema:'TASK-COMPLETION-PROVENANCE-v2',kind:'parent-task',reportId:'audit-1',...identity,
+      reviewerSessionId:'independent-3',writerSessionIds:[...scope.writers],independence:'VERIFIED',readOnly:true,reviewerProvenance:'Separate actual execution',
       sources:scope.sources.map(x=>x.id),rows:scope.requirements.map(r=>r.disposition==='excluded'?
         {id:r.id,sources:r.sources,status:'AUTHORIZED EXCLUSION',authorizationSource:r.exclusion.source,rationale:'Explicit owner decision',criteria:[]}:
         {id:r.id,sources:r.sources,status:'COMPLETE',implementation:['exact source'],
@@ -750,9 +759,9 @@ test('task completion validates the complete independent matrix and separate lea
 test('task completion requires actual writer inventory, separate reviewer and verified read-only provenance',()=>{
   const f=taskFixture()
   for(const change of [
-    r=>r.report.reviewer='author-1',r=>r.report.writers=['worker-2'],r=>r.report.writers.push('worker-2'),
-    r=>r.report.independence='UNVERIFIED',r=>r.report.readOnly=false,r=>r.report.provenance='UNKNOWN',
-    r=>r.report.reviewer='UNVERIFIED'
+    r=>r.report.reviewerSessionId='author-1',r=>r.report.writerSessionIds=['worker-2'],r=>r.report.writerSessionIds.push('worker-2'),
+    r=>r.report.independence='UNVERIFIED',r=>r.report.readOnly=false,r=>r.report.reviewerProvenance='UNKNOWN',
+    r=>r.report.reviewerSessionId='UNVERIFIED'
   ]){
     const r=f.make();change(r);r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r,/reviewer provenance/)
   }
@@ -950,7 +959,7 @@ test('R3 post-transition report without engineering_challenge is rejected', () =
 test('R4 historical compatibility and edited-report boundary', () => {
   const present = good(); present.comments[0] = challenged({ engineering_challenge: 'ACCEPTABLE' }, beforeBoundary)
   assert.ok(!evaluate(present).failures.includes('PR-READY-03'))
-  const original = review({}, 7, beforeBoundary)
+  const original = reviewV1({}, 7, beforeBoundary)
   assert.notEqual(parseReview(original), null)
   const edited = { ...original, updated_at: afterBoundary, body: original.body + '\n  Edited after the boundary' }
   assert.equal(parseReview(edited), null)
@@ -975,7 +984,8 @@ test('R7 duplicate, malformed or inconsistent engineering_challenge values are r
   assert.equal(parseReview(challenged({ engineering_challenge: 'PREFERENCE' }, afterBoundary)), null)
 })
 test('R8 Category A and B coexist with A in findings and B detail preserved', () => {
-  const c = challenged({ verdict: 'CHANGES REQUIRED', findings: 'Category A: unjustified duplication creates maintenance risk', engineering_challenge: 'CONFIRMED-FINDINGS' }, afterBoundary, 'Category B: optional extraction could simplify a future change; current structure remains acceptable.')
+  const c = reviewV1({ verdict: 'CHANGES REQUIRED', findings: 'Category A: unjustified duplication creates maintenance risk', engineering_challenge: 'CONFIRMED-FINDINGS' }, 8, afterBoundary)
+  c.body += '\n  Category B: optional extraction could simplify a future change; current structure remains acceptable.'
   const parsed = parseReview(c)
   assert.notEqual(parsed, null)
   assert.equal(parsed.engineering_challenge, 'CONFIRMED-FINDINGS')
@@ -1217,39 +1227,39 @@ test('session contract: malformed/missing session fields => BLOCKED', () => {
   assert.equal(validateSessionIndependence(null, null).valid, false)
 })
 test('review gate: same session as writer and reviewer does not authorize PASS (PR-READY-03)', () => {
-  const s = good(); s.comments[0] = review({ writers: 'shared-session', reviewer: 'shared-session' }); blocked(s, 'PR-READY-03')
-  const dup = good(); dup.comments[0] = review({ writers: 'writer-session,writer-session', reviewer: 'reviewer-session' }); blocked(dup, 'PR-READY-03')
-  const empty = good(); empty.comments[0] = review({ writers: '', reviewer: 'reviewer-session' }); blocked(empty, 'PR-READY-03')
-  const unverified = good(); unverified.comments[0] = review({ writers: 'UNVERIFIED', reviewer: 'reviewer-session' }); blocked(unverified, 'PR-READY-03')
+  const s = good(); s.comments[0] = review({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' }); blocked(s, 'PR-READY-03')
+  const dup = good(); dup.comments[0] = review({ writer_session_ids: 'writer-session,writer-session', reviewer_session_id: 'reviewer-session' }); blocked(dup, 'PR-READY-03')
+  const empty = good(); empty.comments[0] = review({ writer_session_ids: '', reviewer_session_id: 'reviewer-session' }); blocked(empty, 'PR-READY-03')
+  const unverified = good(); unverified.comments[0] = review({ writer_session_ids: 'UNVERIFIED', reviewer_session_id: 'reviewer-session' }); blocked(unverified, 'PR-READY-03')
 })
 test('review gate: same denizoner account with distinct sessions still passes PR-READY-03', () => {
-  const s = good(); s.comments[0] = review({ writers: 'writer-session-A', reviewer: 'reviewer-session-B' })
+  const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
 test('gap gate: same session writer/reviewer does not authorize GAP PASS (PR-GAP-01)', () => {
-  const s = good(); s.comments[1] = gap({ writers: 'shared-session', reviewer: 'shared-session' }); blocked(s, 'PR-GAP-01')
-  const distinct = good(); distinct.comments[1] = gap({ writers: 'writer-session-A', reviewer: 'reviewer-session-B' })
+  const s = good(); s.comments[1] = gap({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' }); blocked(s, 'PR-GAP-01')
+  const distinct = good(); distinct.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(distinct, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 
 test('review gate: reviewer field with same session ID + date suffix is BLOCKED (identity must be opaque)', () => {
-  const s = good(); s.comments[0] = review({ writers: 'writer-session', reviewer: 'writer-session — 16.12.2026' }); blocked(s, 'PR-READY-03')
-  const u = good(); u.comments[0] = review({ writers: 'writer-session', reviewer: 'writer-session | execution-reference' }); blocked(u, 'PR-READY-03')
+  const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session — 16.12.2026' }); blocked(s, 'PR-READY-03')
+  const u = good(); u.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session | execution-reference' }); blocked(u, 'PR-READY-03')
 })
 test('review gate: reviewer field with two IDs is BLOCKED', () => {
-  const s = good(); s.comments[0] = review({ writers: 'writer-session', reviewer: 'reviewer-session,other-session' }); blocked(s, 'PR-READY-03')
+  const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session,other-session' }); blocked(s, 'PR-READY-03')
 })
 test('review gate: reviewer description in separate provenance field with clean ID passes PR-READY-03', () => {
   const s = good()
-  s.comments[0] = review({ writers: 'writer-session', reviewer: 'reviewer-session', transport: 'relay' })
+  s.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', transport: 'relay' })
   // provenance/execution reference is carried outside the identity field; identity stays opaque.
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
 test('gap gate: reviewer field with same session ID + execution URL is BLOCKED (PR-GAP-01)', () => {
-  const s = good(); s.comments[1] = gap({ writers: 'writer-session', reviewer: 'writer-session https://ci.example.com/exec/123' }); blocked(s, 'PR-GAP-01')
+  const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session https://ci.example.com/exec/123' }); blocked(s, 'PR-GAP-01')
 })
 test('gap gate: distinct opaque sessions pass PR-GAP-01', () => {
-  const s = good(); s.comments[1] = gap({ writers: 'writer-session-A', reviewer: 'reviewer-session-B' })
+  const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 

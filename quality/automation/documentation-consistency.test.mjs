@@ -42,9 +42,9 @@ test('OSV per-advisory evaluation record for the current lockfile remains presen
     'quality/security/osv-evaluation.md must exist for the current lockfile')
 })
 
-test('GAP skill documents the bound v2 format', () => {
+test('GAP skill documents the bound v3 format', () => {
   const skill = read('.agents/skills/task-completion-audit/SKILL.md')
-  assert.ok(skill.includes('TASK-GAP-AUDIT-v2'))
+  assert.ok(skill.includes('TASK-GAP-AUDIT-v3'))
   assert.ok(skill.includes('feedbackVersion'))
   assert.ok(skill.includes('ciEvidenceFingerprint'))
 })
@@ -150,20 +150,20 @@ test('AGENTS relative internal links resolve to existing files', () => {
   }
 })
 
-test('TASK-GAP-AUDIT-v2 is the single current merge report standard', () => {
+test('TASK-GAP-AUDIT-v3 is the single current merge report standard', () => {
   const agents = read('AGENTS.md')
   assert.ok(!agents.includes('TASK-GAP-AUDIT-v1'), 'AGENTS.md must not instruct v1 GAP reports')
-  assert.ok(agents.split('TASK-GAP-AUDIT-v2').length - 1 >= 2,
-    'AGENTS.md merge gate and PR-GAP-01 must both require v2')
+  assert.ok(agents.split('TASK-GAP-AUDIT-v3').length - 1 >= 2,
+    'AGENTS.md merge gate and PR-GAP-01 must both require v3')
   for (const rel of operationalDocs().filter(f => f.endsWith('.md'))) {
     const text = read(rel)
     assert.ok(!text.includes('TASK-GAP-AUDIT-v1'), rel + ' operative v1 GAP instruction')
   }
-  assert.ok(read('.agents/skills/task-completion-audit/SKILL.md').includes('TASK-GAP-AUDIT-v2'))
-  assert.ok(read('.agents/skills/independent-pr-review/SKILL.md').includes('TASK-GAP-AUDIT-v2'))
-  // Legacy v1 parsing may remain in the gate for historical feedback only;
-  // the v2 parser is the merge authority (behavior covered in review-gate tests).
-  assert.ok(read('quality/automation/review-gate.mjs').includes('TASK-GAP-AUDIT-v2'))
+  assert.ok(read('.agents/skills/task-completion-audit/SKILL.md').includes('TASK-GAP-AUDIT-v3'))
+  assert.ok(read('.agents/skills/independent-pr-review/SKILL.md').includes('TASK-GAP-AUDIT-v3'))
+  // Legacy v1/v2 parsing may remain in the gate for historical feedback only;
+  // the v3 parser is the merge authority (behavior covered in review-gate tests).
+  assert.ok(read('quality/automation/review-gate.mjs').includes('TASK-GAP-AUDIT-v3'))
 })
 
 test('current-only residuals: no dangling escalation ref, retrospective attribution or standing-role wording', () => {

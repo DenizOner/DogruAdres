@@ -17,4 +17,4 @@ Under the single **Task Lead** model, this skill is executed by the Task Lead pr
 4. **Evidence Standard:** Distinguish `SOURCE VERIFIED`, `EXECUTED AND PASSED`, `FAILED`, `NOT TESTED`, and `ENVIRONMENT BLOCKED`. Existing CodeQL and unit tests are complementary, not proof of real browser/API/database behavior.
 5. **Read-Only Independence:** When executed by independent read-only reviewer, the reviewer outputs sanitized findings only, and never edits source code, runs mutating tests, creates resources, or bypasses review gates.
 
-A security review cannot supersede the full `REVIEW-PROVENANCE-v1` independent review gate in [#208](https://github.com/DenizOner/DogruAdres/issues/208) or authorize deployment, destructive operations, or new architecture.
+A security review cannot supersede the full `REVIEW-PROVENANCE-v2` independent review gate in [#208](https://github.com/DenizOner/DogruAdres/issues/208) or authorize deployment, destructive operations, or new architecture.

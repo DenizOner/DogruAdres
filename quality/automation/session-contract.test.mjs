@@ -55,12 +55,16 @@ test("session contract: duplicate writer session ID => BLOCKED", () => {
   assert.equal(validateSessionIndependence("session-A,session-A", "session-B").valid, false)
   assert.ok(validateSessionIndependence("session-A,session-A", "session-B").reasons.includes("DUPLICATE_WRITER_SESSION"))
 })
-test("session contract: writer list with blank element / malformed separator => BLOCKED", () => {
-  // Blank elements are filtered: 'session-A,,session-B' => ['session-A','session-B'] (valid).
-  assert.equal(validateSessionIndependence("session-A,,session-B", "session-C").valid, true)
-  // A writer containing whitespace (e.g. a date appended) is malformed.
-  assert.equal(validateSessionIndependence("session-A — extra", "session-B").valid, false)
-  assert.ok(validateSessionIndependence("session-A — extra", "session-B").reasons.includes("MALFORMED_WRITER_SESSION"))
+test("session contract: blank elements in writer list => BLOCKED", () => {
+  // Double comma, leading comma, trailing comma, and space-only elements are malformed.
+  for (const bad of ["session-A,,session-B", "session-A, ,session-B", ",session-A,session-B", "session-A,session-B,", " ,session-A", "session-A, "]) {
+    assert.equal(validateSessionIndependence(bad, "session-C").valid, false, `expected BLOCKED for '${bad}'`)
+    assert.ok(validateSessionIndependence(bad, "session-C").reasons.includes("MALFORMED_WRITER_SESSION"), `expected MALFORMED_WRITER_SESSION for '${bad}'`)
+  }
+})
+test("session contract: semicolon delimiter is not accepted => BLOCKED", () => {
+  assert.equal(validateSessionIndependence("session-A;session-B", "session-C").valid, false)
+  assert.ok(validateSessionIndependence("session-A;session-B", "session-C").reasons.includes("MALFORMED_WRITER_SESSION"))
 })
 test("session contract: placeholder IDs (UNVERIFIED / UNKNOWN / BLOCKED) => BLOCKED", () => {
   for (const token of ["UNVERIFIED", "UNKNOWN", "BLOCKED", "unverified"]) {

@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url'
 import { validateSessionIndependence } from './session-contract.mjs'
 
 const REPO = 'DenizOner/DogruAdres'
-const FORMAT = 'TASK-COMPLETION-PROVENANCE-v1'
+const FORMAT = 'TASK-COMPLETION-PROVENANCE-v2'
 const text = v => typeof v === 'string' && v.trim().length > 0
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const hash = v => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v)
@@ -330,9 +330,13 @@ export function checkTask(scope, report, closure, options = {}) {
   need(report.verdict === 'PASS' && Array.isArray(report.findings) && report.findings.length === 0, 'Unresolved GAP findings or non-PASS audit')
   const rec = r => text(r?.decision) && text(r?.evidence) && text(r?.optionalBenefit) && text(r?.scenario) && text(r?.whyCurrentAcceptable) && text(r?.alternative) && Array.isArray(r?.tradeOffs) && r.tradeOffs.every(text) && (r.status === undefined || ['VERIFIED', 'UNVERIFIED'].includes(r.status))
   need(report.engineeringRecommendations === undefined || (Array.isArray(report.engineeringRecommendations) && report.engineeringRecommendations.every(rec)), 'Invalid engineering recommendations')
-  need(text(report.reviewer) && setEqual(report.writers,scope.writers) && validateSessionIndependence(report.writers, report.reviewer).valid &&
-    report.independence === 'VERIFIED' && report.readOnly === true && text(report.provenance) &&
-    !/\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\b/i.test(report.provenance),
+  const ws = report.writerSessionIds
+  const wsOk = Array.isArray(ws) && ws.length > 0 && new Set(ws).size === ws.length &&
+    ws.every(w => typeof w === 'string' && /^[^\s,;]+$/.test(w) && !/^(?:UNVERIFIED|UNKNOWN|BLOCKED)$/i.test(w))
+  need(text(report.reviewerSessionId) && wsOk && setEqual(ws,scope.writers) &&
+    validateSessionIndependence(ws.join(','), report.reviewerSessionId).valid &&
+    report.independence === 'VERIFIED' && report.readOnly === true && text(report.reviewerProvenance) &&
+    !/\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\b/i.test(report.reviewerProvenance),
     'Missing independent reviewer provenance')
   const sources = index(scope.sources,'source')
   need(setEqual(report.sources,[...sources.keys()]), 'Incomplete authoritative source coverage')

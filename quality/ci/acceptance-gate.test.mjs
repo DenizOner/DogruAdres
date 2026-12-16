@@ -722,6 +722,49 @@ test("fetchProducerAttemptProvenance: Retry-After exceeding per-sleep cap fails 
   assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
 })
 
+async function fetchSingleWithClock(fetchImpl, nowImpl) {
+  return fetchProducerAttemptProvenance({
+    repo: "DenizOner/DogruAdres", runId: "999999", token: "ghs_test",
+    producerManifests: singleManifest, fetchImpl, nowImpl,
+  })
+}
+
+test("fetchProducerAttemptProvenance: HTTP-date Retry-After in the future retries then succeeds (deterministic clock)", async () => {
+  let now = 1000000
+  const calls = []
+  const proofs = await fetchSingleWithClock(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": new Date(now + 100).toUTCString() } })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  }, () => now)
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: HTTP-date Retry-After in the past retries immediately", async () => {
+  let now = 1000000
+  const calls = []
+  const proofs = await fetchSingleWithClock(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": new Date(now - 1000).toUTCString() } })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  }, () => now)
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: invalid HTTP-date Retry-After falls back to bounded backoff", async () => {
+  let now = 1000000
+  const calls = []
+  const proofs = await fetchSingleWithClock(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": "not-a-date" } })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  }, () => now)
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
 test("fetchProducerAttemptProvenance: invalid maxAttempts / baseBackoffMs / maxTotalWaitMs fail fast", async () => {
   await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", maxAttempts: 0 }), /Invalid maxAttempts/)
   await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", maxAttempts: -3 }), /Invalid maxAttempts/)

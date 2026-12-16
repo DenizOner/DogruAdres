@@ -20,17 +20,23 @@
 const BLOCKED_TOKEN = /^(?:UNVERIFIED|UNKNOWN|BLOCKED)$/i
 // Opaque session ID: one non-empty token with no whitespace or list separators.
 const OPAQUE_ID = /^[^\s,;]+$/
+// A writer list: comma-separated opaque IDs, no leading/trailing/double commas,
+// no blank elements.
+const WRITER_LIST = /^[^\s,;]+(?:,[^\s,;]+)*$/
 
 export function parseSessionIds(writersRaw) {
-  return String(writersRaw ?? '')
-    .split(/[,;]\s*/)
-    .map((s) => s.trim())
-    .filter(Boolean)
+  if (typeof writersRaw !== 'string' || writersRaw.length === 0) return { writers: null, reasons: ['EMPTY_WRITER_SESSIONS'] }
+  const trimmed = writersRaw.trim()
+  if (!WRITER_LIST.test(trimmed)) return { writers: null, reasons: ['MALFORMED_WRITER_SESSION'] }
+  const writers = trimmed.split(',').map((s) => s.trim())
+  return { writers, reasons: [] }
 }
 
 export function validateWriterSessionIds(writersRaw) {
-  const writers = parseSessionIds(writersRaw)
-  const reasons = []
+  const parsed = parseSessionIds(writersRaw)
+  if (parsed.writers === null) return { writers: [], reasons: parsed.reasons }
+  const writers = parsed.writers
+  const reasons = [...parsed.reasons]
   if (writers.length === 0) reasons.push('EMPTY_WRITER_SESSIONS')
   if (new Set(writers).size !== writers.length) reasons.push('DUPLICATE_WRITER_SESSION')
   for (const w of writers) {
@@ -41,7 +47,7 @@ export function validateWriterSessionIds(writersRaw) {
 }
 
 export function parseReviewerId(reviewerRaw) {
-  const v = String(reviewerRaw ?? '').trim()
+  const v = typeof reviewerRaw === 'string' ? reviewerRaw.trim() : ''
   const reasons = []
   if (!v) return { id: null, reasons: ['EMPTY_REVIEWER_SESSION'] }
   if (BLOCKED_TOKEN.test(v)) return { id: null, reasons: ['BLOCKED_REVIEWER_SESSION_TOKEN'] }
