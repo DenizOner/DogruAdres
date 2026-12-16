@@ -15,6 +15,7 @@ import { OwnerRemovalOperations } from "../../src/modules/dogruadres-access/auth
 import { AccountLifecycleOperations } from "../../src/modules/dogruadres-access/platform/account-lifecycle"
 import { EmailChangeOperations } from "../../src/modules/dogruadres-access/platform/email-change"
 import { ExceptionalRecoveryOperations } from "../../src/modules/dogruadres-access/platform/exceptional-recovery"
+import { AppearancePreferencesOperations } from "../../src/modules/dogruadres-access/platform/appearance-preferences"
 import { randomUUID } from "node:crypto"
 
 export function identityCoreOperationsForTest(tx: any, sqlBind: (tx: any, text: string, params?: unknown[]) => Promise<any[]>) {
@@ -62,6 +63,7 @@ export function identityCoreOperationsForTest(tx: any, sqlBind: (tx: any, text: 
   const accountLifecycle = new AccountLifecycleOperations(service, persist)
   const emailChange = new EmailChangeOperations(service, persist)
   const exceptionalRecovery = new ExceptionalRecoveryOperations(service, persist)
+  const appearance = new AppearancePreferencesOperations(service)
   const securityDb = { execute: (q: string, p: unknown[] = []) => sqlBind(tx, q, p) }
-  return { service, ops, staffOps, ownerRemovals, accountLifecycle, emailChange, exceptionalRecovery, context, securityDb }
+  return { service, ops, staffOps, ownerRemovals, accountLifecycle, emailChange, exceptionalRecovery, appearance, context, securityDb }
 }

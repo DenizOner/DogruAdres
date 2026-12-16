@@ -127,6 +127,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
        (path==="/personal/account-deletion" && ["GET","POST"].includes(req.method)) ||
        (path==="/personal/email-change" && req.method==="POST") ||
        (path==="/personal/exceptional-recovery" && req.method==="POST") ||
+       (path==="/personal/appearance" && ["GET","POST"].includes(req.method)) ||
       (path==="/personal/notification-preferences" && ["GET","POST"].includes(req.method)) ||
       (path==="/personal/organizations" && req.method==="GET") ||
       (path==="/personal/organization-applications" && ["GET","POST"].includes(req.method)) ||

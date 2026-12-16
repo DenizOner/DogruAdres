@@ -46,8 +46,17 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     try{return JSON.parse(decodeURIComponent(hit.slice(14)));}catch{return null;}
   }
   {const saved=readAppearanceCookie();if(saved)applyPersonalAppearance(saved);}
+  // KM-20 (#780): server-authoritative preferences win after login.
+  // Cookie above is only the pre-login helper; once a session exists we
+  // fetch canonical preferences and re-apply (same Person, any device).
+  if(typeof fetch==='function'){
+    fetch('/personal/appearance',{credentials:'same-origin'})
+      .then(r=>r.ok?r.json():null)
+      .then(d=>{if(d&&d.preferences)applyPersonalAppearance(d.preferences);})
+      .catch(()=>{});
+  }
   if(el('personal-appearance-panel')){
-    el('personal-appearance-panel').onsubmit=e=>{
+    el('personal-appearance-panel').onsubmit=async e=>{
       e.preventDefault();
       const f=e.target;
       const prefs={
@@ -60,7 +69,16 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
         document.cookie='da_appearance='+encodeURIComponent(JSON.stringify(prefs))+'; Path=/; Max-Age=31536000; SameSite=Lax';
       }
       applyPersonalAppearance(prefs);
-      el('personal-appearance-status').textContent='Kişisel görünüm tercihleri kaydedildi.';
+      const statusEl=el('personal-appearance-status');
+      try{
+        const r=await fetch('/personal/appearance',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf-token':csrf},body:JSON.stringify(prefs)});
+        if(!r.ok)throw new Error('save-failed');
+        const d=await r.json().catch(()=>({}));
+        if(d&&d.preferences)applyPersonalAppearance(d.preferences);
+        statusEl.textContent='Kişisel görünüm tercihleri kaydedildi.';
+      }catch{
+        statusEl.textContent='Tercihler sunucuya kaydedilemedi. Oturumunuzun güncel olduğundan emin olup yeniden deneyin.';
+      }
     };
   }
   if(el('account-deletion-request-form')){

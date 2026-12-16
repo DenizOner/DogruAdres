@@ -1,0 +1,156 @@
+/**
+ * KM-20 (#780): canonical appearance preferences on REAL disposable
+ * PostgreSQL 16.15 — real migration DDL (Migration20261219000000),
+ * real AppearancePreferencesOperations SQL, real browser sessions.
+ * Server row is authoritative; defaults apply before first save;
+ * values are per-Person (never Organization authority).
+ *
+ * Measured here (all in PG16):
+ * - defaults returned before any save (tr/TRY/TR/system);
+ * - save ar persists and version bumps on update;
+ * - second session (different device token) reads the same saved values;
+ * - unknown/invalid inputs normalize to safe defaults (never stored raw);
+ * - another Person's row is fully isolated.
+ */
+import assert from "node:assert/strict"
+import { createHash, randomBytes } from "node:crypto"
+import { Migration20261017135550 } from "../../src/modules/dogruadres-access/migrations/Migration20261017135550"
+import { Migration20261017150237 } from "../../src/modules/dogruadres-access/migrations/Migration20261017150237"
+import { Migration20261018000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261018000000"
+import { Migration20261020230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230000"
+import { Migration20261025120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261025120000"
+import { Migration20261219000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261219000000"
+import { identityCoreOperationsForTest } from "./permission-groups-harness"
+
+const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
+if (
+  process.env.CI !== "true" ||
+  process.env.PG_MFA_TEST_SENTINEL !== "mfa-pg16-disposable-ci-v1" ||
+  url.protocol !== "postgres:" ||
+  url.hostname !== "127.0.0.1" ||
+  url.port !== "5432" ||
+  url.username !== "mfa_test" ||
+  url.pathname !== "/mfa_ci_ephemeral"
+) {
+  throw Error("REFUSED: only the task-owned disposable PG16 CI service is permitted")
+}
+const SQL = (globalThis as any).Bun?.SQL
+if (typeof SQL !== "function") throw Error("Bun PostgreSQL driver unavailable")
+const db = new SQL(url.toString())
+type Query = { unsafe(sql: string, params?: readonly unknown[]): Promise<any[]> }
+
+const PERSON = "daprs_km22a_person"
+const OTHER = "daprs_km22a_other"
+
+const opaqueToken = () => randomBytes(32).toString("base64url")
+const digestOf = (value: string) => createHash("sha256").update(value).digest("hex")
+
+const sql = (tx: Query, text: string, params: unknown[] = []) => {
+  let n = 0
+  const statement = text.replace(/\?/g, () => "$" + ++n)
+  assert.equal(n, params.length, "SQL bind count")
+  return tx.unsafe(statement, params)
+}
+async function migrate(tx: Query, Ctor: new (...args: any[]) => any) {
+  const m = new Ctor(), statements: string[] = []
+  m.addSql = (s: string) => statements.push(s)
+  await m.up()
+  for (const s of statements) await tx.unsafe(s)
+}
+
+async function seedSession(tx: Query, person: string, token: string) {
+  const actorId = "user_" + person
+  const authId = "auth_km22a_" + person
+  await tx.unsafe(
+    "insert into da_actor_mapping(id,actor_type,actor_id,person_id,created_by_actor_type,created_by_actor_id) values ($1,'user',$2,$3,'user',$2)",
+    ["daact_km22a_" + person, actorId, person],
+  )
+  await tx.unsafe(
+    "insert into da_login_binding(auth_identity_id,person_id,actor_type,actor_id,verified_at) values ($1,$2,'user',$3,now())",
+    [authId, person, actorId],
+  )
+  await tx.unsafe("insert into da_person_security(person_id,epoch) values ($1,0)", [person])
+  await tx.unsafe(
+    `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
+     values ($1,$2,$3,'user',$4,0,'km22a-csrf-fixture','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+    [digestOf(token), person, authId, actorId],
+  )
+}
+
+async function main() {
+  let count = 0
+  const check = async (name: string, fn: () => Promise<void>) => {
+    await fn()
+    count++
+    process.stdout.write("PASS real PG16 KM-20 appearance: " + name + "\n")
+  }
+  try {
+    const identity = (await db.unsafe("select current_database() as name,current_setting('server_version_num') as ver"))[0]
+    assert.equal(identity.name, "mfa_ci_ephemeral")
+    assert.match(identity.ver, /^16\d{4}$/)
+    await db.unsafe("drop schema if exists public cascade")
+    await db.unsafe("create schema public")
+    assert.equal((await db.unsafe("select to_regclass('da_person') as t"))[0].t, null)
+
+    const token = opaqueToken()
+    const token2 = opaqueToken()
+    const otherToken = opaqueToken()
+
+    await db.begin(async (tx: Query) => {
+      await migrate(tx, Migration20261017135550)
+      await migrate(tx, Migration20261017150237)
+      await migrate(tx, Migration20261018000000)
+      await migrate(tx, Migration20261020230000)
+      await migrate(tx, Migration20261025120000)
+      await tx.unsafe(
+        "insert into da_person(id,display_name) values ($1,'Tercih Kişisi'),($2,'Diğer Kişi')",
+        [PERSON, OTHER],
+      )
+      await seedSession(tx, PERSON, token)
+      await seedSession(tx, PERSON, token2)
+      await seedSession(tx, OTHER, otherToken)
+      await migrate(tx, Migration20261219000000)
+    })
+
+    const inTx = async <T,>(fn: (ops: any, ctx: any) => Promise<T>): Promise<T> =>
+      db.begin(async (tx: Query) => {
+        const { appearance, context } = identityCoreOperationsForTest(tx, sql)
+        return fn(appearance, context)
+      })
+
+    await check("defaults before first save (tr/TRY/TR/system)", async () => {
+      const prefs = await inTx(async (ops, ctx) => ops.personalAppearance(token, ctx))
+      assert.deepEqual(prefs, { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" })
+    })
+
+    await check("save persists, version bumps, second device session reads same values", async () => {
+      const saved = await inTx(async (ops, ctx) => ops.personalSaveAppearance(token, { ui_locale: "ar", display_currency: "EUR", navigation_country: "DE", theme_mode: "dark" }, ctx))
+      assert.deepEqual(saved, { ui_locale: "ar", display_currency: "EUR", navigation_country: "DE", theme_mode: "dark" })
+      const reread = await inTx(async (ops, ctx) => ops.personalAppearance(token2, ctx))
+      assert.deepEqual(reread, saved, "server row must be authoritative across sessions")
+      const row = (await db.unsafe("select version from da_person_appearance where person_id=$1", [PERSON]))[0]
+      assert.equal(Number(row.version), 1)
+      const updated = await inTx(async (ops, ctx) => ops.personalSaveAppearance(token, { ui_locale: "en", display_currency: "USD", navigation_country: "US", theme_mode: "light" }, ctx))
+      assert.equal(updated!.ui_locale, "en")
+      const row2 = (await db.unsafe("select version from da_person_appearance where person_id=$1", [PERSON]))[0]
+      assert.equal(Number(row2.version), 2)
+    })
+
+    await check("invalid inputs normalize to safe defaults (never stored raw)", async () => {
+      const saved = await inTx(async (ops, ctx) => ops.personalSaveAppearance(token, { ui_locale: "xx" as never, display_currency: "BTC" as never, navigation_country: "TOOLONG" as never, theme_mode: "neon" as never }, ctx))
+      assert.deepEqual(saved, { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" })
+    })
+
+    await check("preferences are per-Person isolated", async () => {
+      const other = await inTx(async (ops, ctx) => ops.personalAppearance(otherToken, ctx))
+      assert.deepEqual(other, { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" })
+      const denied = await inTx(async (ops, ctx) => ops.personalAppearance("not-a-real-token-value-0000000000", ctx))
+      assert.equal(denied, null)
+    })
+
+    process.stdout.write(`PASS KM-20 appearance PG16 acceptance executed ${count} checks\n`)
+  } finally {
+    await db.close()
+  }
+}
+main().then(() => process.exit(0), (e) => { console.error(e); process.exit(1) })
