@@ -898,6 +898,41 @@ export function client(run = gh, runBuffer = ghBuffer) {
     if (nodes.some(x => !nonempty(x.id))) throw Error('Missing node ID: ' + name)
     return unique(nodes, x => x.id, name + ' node')
   }
+  function graphqlConnection(query, pr, fieldPath) {
+    const result = run(['api', 'graphql', '--paginate', '--slurp', '-f', 'query=' + query, '-f', 'owner=DenizOner', '-f', 'repo=DogruAdres', '-F', 'pr=' + pr])
+    if (!Array.isArray(result) || !result.length || result.some(x => x.errors)) throw Error('Incomplete graphql pages: ' + fieldPath)
+    const data = result.map(x => x.data.repository.pullRequest[fieldPath])
+    if (data.some((x, i) => !Array.isArray(x.nodes) || x.pageInfo.hasNextPage !== (i < data.length - 1) ||
+        (i < data.length - 1 && (!x.nodes.length || !nonempty(x.pageInfo.endCursor))))) throw Error('Incomplete graphql pagination: ' + fieldPath)
+    unique(data.map(x => x.pageInfo.endCursor).filter(nonempty), x => x, fieldPath + ' cursor')
+    return data.flatMap(x => x.nodes)
+  }
+  function normalizeGraphqlComment(c) {
+    return {
+      id: c.databaseId ?? null,
+      databaseId: c.databaseId ?? null,
+      body: c.body ?? null,
+      user: c.author ? { type: c.author.__typename === 'Bot' ? 'Bot' : 'User', login: c.author.login ?? null } : null,
+      author_association: c.authorAssociation ?? null,
+      created_at: c.createdAt ?? null,
+      updated_at: c.updatedAt ?? c.createdAt ?? null,
+    }
+  }
+  function issueComments(pr) {
+    const query = 'query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){comments(first:100,after:$endCursor){nodes{id databaseId body author{login __typename} authorAssociation createdAt updatedAt} pageInfo{hasNextPage endCursor}}}}}'
+    return graphqlConnection(query, pr, 'comments').map(normalizeGraphqlComment)
+  }
+  function inlineComments(pr) {
+    const query = 'query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){nodes{id isResolved comments(first:100){nodes{id databaseId body author{login __typename} authorAssociation createdAt}}} pageInfo{hasNextPage endCursor}}}}}'
+    const raw = graphqlConnection(query, pr, 'reviewThreads')
+    const flat = []
+    for (const t of raw) {
+      for (const c of (t.comments ?? { nodes: [] }).nodes) {
+        flat.push(normalizeGraphqlComment(c))
+      }
+    }
+    return flat
+  }
   function read(pr) {
     const p = run(['pr', 'view', String(pr), '--repo', REPO, '--json',
       'headRefOid,baseRefOid,baseRefName,isDraft,mergeable,state,reviewDecision,body,author,createdAt'])
@@ -905,15 +940,19 @@ export function client(run = gh, runBuffer = ghBuffer) {
     const root = 'repos/' + REPO
     const main = api(root + '/branches/main').commit.sha
     const comparison = api(root + '/compare/' + p.baseRefOid + '...' + p.headRefOid)
-    const comments = pages(root + '/issues/' + pr + '/comments?per_page=100')
+    const comments = issueComments(pr)
     const timeline = pages(root + '/issues/' + pr + '/timeline?per_page=100')
-    const inline = pages(root + '/pulls/' + pr + '/comments?per_page=100')
+    const inline = inlineComments(pr)
     const submitted = pages(root + '/pulls/' + pr + '/reviews?per_page=100')
     const reactions = pages(root + '/issues/' + pr + '/reactions?per_page=100')
-    for (const comment of comments.filter(trigger))
-      reactions.push(...pages(root + '/issues/comments/' + comment.id + '/reactions?per_page=100'))
-    for (const comment of inline.filter(trigger))
-      reactions.push(...pages(root + '/pulls/comments/' + comment.id + '/reactions?per_page=100'))
+    for (const comment of comments.filter(trigger)) {
+      if (comment.databaseId)
+        reactions.push(...pages(root + '/issues/comments/' + comment.databaseId + '/reactions?per_page=100'))
+    }
+    for (const comment of inline.filter(trigger)) {
+      if (comment.databaseId)
+        reactions.push(...pages(root + '/pulls/comments/' + comment.databaseId + '/reactions?per_page=100'))
+    }
     const threads = connection(pr, 'reviewThreads', 'id isResolved')
     const reviews = connection(pr, 'latestOpinionatedReviews', 'id state submittedAt')
     const prFiles = pages(root + '/pulls/' + pr + '/files?per_page=100')
