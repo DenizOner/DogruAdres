@@ -5,6 +5,7 @@ import { Person } from "./person"
  * Server-authoritative after login; cookie is pre-login helper only. */
 export const PersonAppearance = model
   .define("da_person_appearance", {
+    id: model.id({ prefix: "dapap" }).primaryKey(),
     person: model.belongsTo(() => Person),
     ui_locale: model.enum(["tr", "en", "ar"]).default("tr"),
     display_currency: model.enum(["TRY", "USD", "EUR"]).default("TRY"),
