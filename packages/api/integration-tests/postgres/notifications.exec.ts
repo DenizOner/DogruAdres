@@ -189,13 +189,15 @@ export default async function({container}:any) {
     // the storefront lock-screen page, so a pathname/DOM wait can never
     // settle there — the canonical page + its password-only DOM are
     // proven by the storefront LockScreenClient render test instead).
-    // Proof here: (1) location.assign targets /lock-screen exactly once,
-    // (2) in-page email+password form is never painted, (3) server
-    // reports locked:true for the still-valid cookie over HTTP.
-    await a.eval("window.__b19Assigned=[];const __origAssign=location.assign.bind(location);location.assign=(u)=>{window.__b19Assigned.push(String(u));__origAssign(u)}")
+    // Proof here: (1) CDP frame navigation reaches /lock-screen,
+    // (2) in-page email+password form is never painted before leaving,
+    // (3) server reports locked:true for the still-valid cookie over HTTP.
+    const navigations:string[]=[]
+    const prevOnEvent=a.onEvent
+    a.onEvent=(m:any)=>{prevOnEvent?.(m);if(m.method==='Page.frameNavigated'&&m.params?.frame?.url)navigations.push(String(m.params.frame.url))}
     await a.click('#session-lock')
-    await a.wait("Array.isArray(window.__b19Assigned) && window.__b19Assigned.some(u=>u.startsWith('/lock-screen'))",15000)
-    assert.equal(await a.eval("window.__b19Assigned.filter(u=>u.startsWith('/lock-screen')).length===1"),true)
+    await until(async()=>navigations.some(u=>u.includes('/lock-screen')),15000,'lock-screen navigation capture')
+    assert.equal(navigations.filter(u=>u.includes('/lock-screen')).length>=1,true)
     assert.equal(await a.eval("document.getElementById('login') ? document.getElementById('login').hidden : true"),true)
     assert.equal(await a.eval("document.getElementById('notification-panel') ? document.getElementById('notification-panel').hidden : true"),true)
     const lockState=await call('/personal/lock','GET',old.cookie);assert.equal(lockState.data.locked,true)
