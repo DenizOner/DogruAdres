@@ -55,6 +55,8 @@ import { Migration20261209130000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261211130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261211130000"
 import { Migration20261212000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212000000"
 import { Migration20261125120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261125120000"
+import { Migration20261111110000 } from "../../src/modules/dogruadres-access/migrations/Migration20261111110000"
+import { Migration20261111170000 } from "../../src/modules/dogruadres-access/migrations/Migration20261111170000"
 import HrModuleService from "../../src/modules/dogruadres-hr/service"
 import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213120000"
 import { Migration20261213130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213130000"
@@ -301,6 +303,8 @@ async function main() {
       await migrate(tx, Migration20261103200000)
       await migrate(tx, Migration20261209130000)
       await migrate(tx, Migration20261211130000)
+      await migrate(tx, Migration20261111110000)
+      await migrate(tx, Migration20261111170000)
       await migrate(tx, Migration20261125120000)
       const people: string[] = [OWNER, REVOKED_PERSON, FOREIGN_OWNER]
       for (let i = 0; i < MEMBER_COUNT; i++) people.push(memberPerson(i))
