@@ -133,7 +133,7 @@ async function insertRow(tx: Query, table: string, data: Record<string, any>): P
       cols.push(col)
       placeholders.push(`$${params.length + 1}`)
       params.push(id)
-    } else if (data[col] !== undefined) {
+    } else if (data[col] != null) {
       cols.push(col)
       const p = `$${params.length + 1}`
       placeholders.push(JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : p)
@@ -208,7 +208,7 @@ async function updateRow(tx: Query, table: string, data: Record<string, any>): P
   const params: unknown[] = []
   const sets: string[] = []
   for (const col of meta.columns) {
-    if (col === "id" || data[col] === undefined) continue
+    if (col === "id" || data[col] == null) continue
     const p = `$${params.length + 1}`
     sets.push(`"${col}" = ${JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : p}`)
     params.push(bindValue(col, data[col]))
