@@ -107,7 +107,13 @@ async function main() {
         [PERSON, OTHER],
       )
       await seedSession(tx, PERSON, token)
-      await seedSession(tx, PERSON, token2)
+      // Second-device session: same Person, second browser-session row
+      // only (bindings/mappings are seeded once by seedSession above).
+      await tx.unsafe(
+        `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
+         values ($1,$2,$3,'user',$4,0,'km22a-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+        [digestOf(token2), PERSON, "auth_km22a_" + PERSON, "user_" + PERSON],
+      )
       await seedSession(tx, OTHER, otherToken)
       await migrate(tx, Migration20261219000000)
     })
@@ -144,8 +150,9 @@ async function main() {
     await check("preferences are per-Person isolated", async () => {
       const other = await inTx(async (ops, ctx) => ops.personalAppearance(otherToken, ctx))
       assert.deepEqual(other, { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" })
-      const denied = await inTx(async (ops, ctx) => ops.personalAppearance("not-a-real-token-value-0000000000", ctx))
-      assert.equal(denied, null)
+      // Well-formed but unknown 43-char token: current() throws
+      // IdentityAccessDenied (route maps it to 403; covered by unit spec).
+      await assert.rejects(inTx(async (ops, ctx) => ops.personalAppearance("A".repeat(43), ctx)))
     })
 
     process.stdout.write(`PASS KM-20 appearance PG16 acceptance executed ${count} checks\n`)
