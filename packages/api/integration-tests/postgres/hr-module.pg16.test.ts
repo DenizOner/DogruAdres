@@ -146,8 +146,8 @@ async function main() {
     await db.unsafe("drop schema if exists public cascade")
     await db.unsafe("create schema public")
     await db.begin(async (tx: Query) => {
-      await migrate(tx, Migration20261213120000)
       await migrate(tx, Migration20261017135550)
+      await migrate(tx, Migration20261213120000)
       await migrate(tx, Migration20261020230000)
       await migrate(tx, Migration20261212000000)
       await migrate(tx, Migration20261111110000)
