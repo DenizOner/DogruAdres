@@ -24,7 +24,7 @@ export type VerifiedContactMutation = {
   role: "owner" | "admin" | "member"
 }
 
-export type ContactOperation = "create" | "update" | "depart" | "delete" | "relationship" | "channel" | "archive" | "restore" | "merge" | "unmerge" | "link_person" | "unlink_person"
+export type ContactOperation = "create" | "update" | "depart" | "delete" | "relationship" | "channel" | "archive" | "restore" | "restore_deleted" | "merge" | "unmerge" | "link_person" | "unlink_person"
 
 /** REH-K11 (#772 Denetçi bulgusu): each Rehber operation maps to exactly its
  * granular contacts.* permission. Legacy `contacts.manage` is never used by
@@ -39,6 +39,7 @@ export const CONTACT_OPERATION_ACTIONS: Record<ContactOperation, string> = {
   channel: "contacts.update",
   archive: "contacts.archive",
   restore: "contacts.archive",
+  restore_deleted: "contacts.delete",
   merge: "contacts.merge",
   unmerge: "contacts.merge",
   link_person: "contacts.identity.link",
@@ -176,19 +177,35 @@ export default class RehberModuleService extends RehberBaseService {
     let existing: any
     if (operation !== "create") {
       if (!contactId) throw new Error("REHBER_CONTACT_NOT_FOUND")
-      await manager.execute(
-        "SELECT id FROM da_org_contact WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
-        [contactId, organizationId]
-      )
-      const rows = await this.listOrgContacts(
-        { id: contactId, organization_id: organizationId },
-        { take: 2 },
-        sharedContext
-      )
-      if (rows.length !== 1 || rows[0].deleted_at) {
-        throw new Error("REHBER_CONTACT_NOT_FOUND")
+      if (operation === "restore_deleted") {
+        // F5 (#770): soft-delete reversal loads the deleted row under lock.
+        // Generated list/update filter deleted_at IS NULL (soft-deletable
+        // filter), so both load and clear MUST go through raw SQL on the
+        // transaction manager in this same transaction (Denetci A1).
+        const lockedRows = (await manager.execute(
+          "SELECT * FROM da_org_contact WHERE id = ? AND organization_id = ? FOR UPDATE",
+          [contactId, organizationId]
+        )) as any[]
+        const lockedRow = Array.isArray(lockedRows) ? lockedRows[0] : ((lockedRows as any)?.rows ?? [])[0]
+        if (!lockedRow || !lockedRow.deleted_at) {
+          throw new Error("REHBER_CONTACT_NOT_FOUND")
+        }
+        existing = lockedRow
+      } else {
+        await manager.execute(
+          "SELECT id FROM da_org_contact WHERE id = ? AND organization_id = ? AND deleted_at IS NULL FOR UPDATE",
+          [contactId, organizationId]
+        )
+        const rows = await this.listOrgContacts(
+          { id: contactId, organization_id: organizationId },
+          { take: 2 },
+          sharedContext
+        )
+        if (rows.length !== 1 || rows[0].deleted_at) {
+          throw new Error("REHBER_CONTACT_NOT_FOUND")
+        }
+        existing = rows[0]
       }
-      existing = rows[0]
     }
 
     const values =
@@ -379,6 +396,16 @@ export default class RehberModuleService extends RehberBaseService {
         { id: existing.id, status: "active", updated_by_person_id: actor.personId },
         sharedContext
       )
+    } else if (operation === "restore_deleted") {
+      // F5 (#770) + A1: generated update cannot reach soft-deleted rows;
+      // clear deleted_at with raw SQL in this transaction. A live
+      // replacement card holding the same person/mutation unique keys
+      // surfaces as a PG unique violation mapped to 409 by the route.
+      await manager.execute(
+        "UPDATE da_org_contact SET deleted_at = NULL, status = 'active', updated_by_person_id = ?, updated_at = now() WHERE id = ? AND organization_id = ?",
+        [actor.personId, existing.id, organizationId]
+      )
+      contact = { ...existing, deleted_at: null, status: "active", updated_by_person_id: actor.personId }
     } else {
       // Controlled delete (REH-K07, REH-046 #770): cards with live business
       // references (vehicle links, quote target/legacy/send recipients) or
@@ -401,7 +428,7 @@ export default class RehberModuleService extends RehberBaseService {
             ? "contact.departed"
             : operation === "archive"
               ? "contact.archived"
-              : operation === "restore"
+              : operation === "restore" || operation === "restore_deleted"
                 ? "contact.restored"
                 : "contact.deleted"
 
@@ -410,9 +437,11 @@ export default class RehberModuleService extends RehberBaseService {
         ? ["deleted_at"]
         : operation === "depart"
           ? ["relationships(employee.ends_at)"]
-          : operation === "archive" || operation === "restore"
-            ? ["status"]
-            : changedContactFields(existing ? this.values_(existing) : undefined, values)
+          : operation === "restore_deleted"
+            ? ["deleted_at", "status"]
+            : operation === "archive" || operation === "restore"
+              ? ["status"]
+              : changedContactFields(existing ? this.values_(existing) : undefined, values)
 
     const audit = await this.createOrgContactAuditEvents(
       {
@@ -516,6 +545,18 @@ export default class RehberModuleService extends RehberBaseService {
     @MedusaContext() sharedContext: RehberMutationContext = {}
   ) {
     return this.mutateContact_("restore", organizationId, {}, contactId, adapter, sharedContext)
+  }
+
+  /** F5 (#770): reverse a soft delete (deleted_at=null, status=active) in
+   * the same Policy A + audit/outbox transaction family as delete. */
+  @InjectTransactionManager()
+  async restoreDeletedContact(
+    organizationId: string,
+    contactId: string,
+    adapter?: RehberAuthorizationAdapter,
+    @MedusaContext() sharedContext: RehberMutationContext = {}
+  ) {
+    return this.mutateContact_("restore_deleted", organizationId, {}, contactId, adapter, sharedContext)
   }
 
   /** REH-044 (#770): controlled binding of an existing card to a verified

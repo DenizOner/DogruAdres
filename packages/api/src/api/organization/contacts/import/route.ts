@@ -15,6 +15,7 @@ import {
   type ImportColumnMap,
 } from "../../../../modules/dogruadres-rehber/import-csv"
 import { parseXlsxToRows } from "../../../../modules/dogruadres-rehber/import-xlsx"
+import { contactsRateAllow } from "../rate-limit"
 
 export const AUTHENTICATE = false
 
@@ -132,6 +133,10 @@ async function runImport(
   }
   if (!importDecision) {
     return res.status(403).json({ message: "Access denied" })
+  }
+  // F4 (#770): bounded import/preview rate per organization+person.
+  if (!contactsRateAllow(`import:${orgId}:${importDecision.person_id}`, 30)) {
+    return res.status(429).json({ message: "Çok fazla istek; biraz bekleyin" })
   }
   const { buffer, byteLength, contentHash } = decodeContent(body)
   if (byteLength > IMPORT_MAX_BYTES) {
