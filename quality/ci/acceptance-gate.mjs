@@ -79,7 +79,7 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
   }
 
   if (!attemptProof || typeof attemptProof !== "object" || attemptProof.error) {
-    errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification: ${attemptProof?.error ?? "missing"}`)
+    errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification${attemptProof?.code ? ` [${attemptProof.code}]` : ''}: ${attemptProof?.error ?? "missing"}`)
   } else {
     if (String(attemptProof.runId) !== String(ctx.runId)) {
       errors.push(`Producer '${jobId}' API attempt runId mismatch: expected='${ctx.runId}' actual='${attemptProof.runId ?? "none"}'`)
@@ -327,6 +327,20 @@ const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504])
 const DEFAULT_MAX_ATTEMPTS = 4
 const DEFAULT_BASE_BACKOFF_MS = 250
 const MAX_BACKOFF_MS = 30000
+const DEFAULT_MAX_TOTAL_WAIT_MS = 120000
+
+// Transient infrastructure errors only. Permanent client errors (400/401/403/404),
+// malformed payloads and real producer test outcomes are never retried.
+function isTransientException(err) {
+  if (err && err.code) {
+    const c = String(err.code).toUpperCase()
+    if (c === 'ECONNREFUSED' || c === 'ETIMEDOUT' || c === 'ENOTFOUND' ||
+        c === 'ESOCKETTIMEDOUT' || c === 'ECONNRESET' || c === 'EAI_AGAIN' ||
+        c === 'UND_ERR' || c === 'ERR_HTTP_INVALID_RESPONSE') return true
+  }
+  const msg = String(err?.message ?? '').toLowerCase()
+  return /network|connect|timeout|timed out|etimedout|socket hang up|econn|eai_|und_err/.test(msg)
+}
 
 export async function fetchProducerAttemptProvenance({
   repo,
@@ -337,9 +351,19 @@ export async function fetchProducerAttemptProvenance({
   sleepImpl,
   maxAttempts = DEFAULT_MAX_ATTEMPTS,
   baseBackoffMs = DEFAULT_BASE_BACKOFF_MS,
+  maxTotalWaitMs = DEFAULT_MAX_TOTAL_WAIT_MS,
 } = {}) {
   const proofs = {}
   const attemptCache = new Map()
+
+  // Parameter validation: reject values that could cause unbounded loops,
+  // silent zero-attempt passes or unbounded waits. Fail fast (caller fails closed).
+  const ma = Number(maxAttempts)
+  if (!Number.isInteger(ma) || ma < 1 || !Number.isFinite(ma)) throw Error('Invalid maxAttempts')
+  const bb = Number(baseBackoffMs)
+  if (!Number.isFinite(bb) || bb <= 0) throw Error('Invalid baseBackoffMs')
+  const mtw = Number(maxTotalWaitMs)
+  if (!Number.isFinite(mtw) || mtw <= 0) throw Error('Invalid maxTotalWaitMs')
 
   if (!repo || !runId || !token) {
     for (const jobId of Object.keys(PRODUCER_DEFINITIONS)) {
@@ -350,16 +374,24 @@ export async function fetchProducerAttemptProvenance({
 
   const sleep = typeof sleepImpl === "function" ? sleepImpl : (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   const backoffMs = (attemptIndex) => {
-    const jitter = Math.floor(Math.random() * Math.max(1, baseBackoffMs))
-    return Math.min(Math.max(1, baseBackoffMs) * Math.pow(2, attemptIndex) + jitter, MAX_BACKOFF_MS)
+    const jitter = Math.floor(Math.random() * Math.max(1, bb))
+    return Math.min(Math.max(1, bb) * Math.pow(2, attemptIndex) + jitter, MAX_BACKOFF_MS)
+  }
+  let totalWaited = 0
+  const waitBudget = (ms) => {
+    if (!Number.isFinite(ms) || ms < 0) return false
+    if (totalWaited + ms > mtw) return false
+    totalWaited += ms
+    return true
   }
 
   // Fetch a single attempt's job list with bounded retries for transient
-  // infrastructure errors only. Permanent client errors (400/401/403/404) and
-  // malformed payloads are never retried.
+  // infrastructure errors only. Retry-After is honoured but capped; a server
+  // suggestion that exceeds the per-sleep cap or the remaining total budget
+  // fails closed instead of sleeping for an unbounded duration.
   async function fetchOkWithRetry(url) {
     let lastErr
-    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    for (let attempt = 0; attempt < ma; attempt++) {
       let res
       try {
         res = await fetchImpl(url, {
@@ -370,10 +402,16 @@ export async function fetchProducerAttemptProvenance({
           },
         })
       } catch (err) {
+        if (!isTransientException(err)) {
+          err.code = err.code ?? "INFRA_VERIFICATION_ERROR"
+          throw err
+        }
         lastErr = err
         lastErr.code = lastErr.code ?? "INFRA_VERIFICATION_ERROR"
-        if (attempt < maxAttempts - 1) {
-          await sleep(backoffMs(attempt))
+        if (attempt < ma - 1) {
+          const b = backoffMs(attempt)
+          if (!waitBudget(b)) throw Object.assign(new Error('Retry wait budget exhausted'), { code: 'INFRA_VERIFICATION_ERROR' })
+          await sleep(b)
           continue
         }
         throw lastErr
@@ -381,23 +419,43 @@ export async function fetchProducerAttemptProvenance({
       if (res.ok) return res
       lastErr = new Error(`GitHub Actions API HTTP ${res.status} for ${url}`)
       lastErr.status = res.status
+      if (res.status === 404) {
+        lastErr.code = "MISSING_PRODUCER_EVIDENCE"
+        throw lastErr
+      }
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        lastErr.code = "INFRA_VERIFICATION_ERROR"
+        throw lastErr
+      }
       if (RETRYABLE_STATUS.has(res.status)) {
         const retryAfter = res.headers.get("retry-after")
-        if (retryAfter) {
-          const ms = Number(retryAfter)
-          if (Number.isFinite(ms) && ms > 0) {
-            await sleep(ms * 1000)
-            continue
+        let ms = NaN
+        if (retryAfter !== null) {
+          const trimmed = String(retryAfter).trim()
+          const asSeconds = Number(trimmed)
+          if (/^\d+(\.\d+)?$/.test(trimmed) && Number.isFinite(asSeconds)) {
+            ms = asSeconds * 1000
+          } else {
+            const dateMs = Date.parse(trimmed)
+            ms = Number.isFinite(dateMs) ? dateMs - Date.now() : NaN
           }
         }
-        if (attempt < maxAttempts - 1) {
-          await sleep(backoffMs(attempt))
+        if (Number.isFinite(ms) && ms >= 0) {
+          if (ms > MAX_BACKOFF_MS) throw Object.assign(new Error(`Retry-After ${ms}ms exceeds per-sleep cap`), { code: 'INFRA_VERIFICATION_ERROR', status: res.status })
+          if (!waitBudget(ms)) throw Object.assign(new Error('Retry-After budget exhausted'), { code: 'INFRA_VERIFICATION_ERROR', status: res.status })
+          await sleep(ms)
+          continue
+        }
+        if (attempt < ma - 1) {
+          const b = backoffMs(attempt)
+          if (!waitBudget(b)) throw Object.assign(new Error('Retry wait budget exhausted'), { code: 'INFRA_VERIFICATION_ERROR' })
+          await sleep(b)
           continue
         }
         throw lastErr
       }
-      // Permanent client error: do not retry, classify by status.
-      lastErr.code = res.status === 404 ? "MISSING_PRODUCER_EVIDENCE" : res.status === 403 ? "PROVENANCE_IDENTITY_MISMATCH" : "INFRA_VERIFICATION_ERROR"
+      // Any other permanent status: fail closed without retry.
+      lastErr.code = "INFRA_VERIFICATION_ERROR"
       throw lastErr
     }
     throw lastErr
@@ -434,7 +492,7 @@ export async function fetchProducerAttemptProvenance({
         continue
       }
       const job = matches[0]
-      proofs[jobId] = {
+      const proof = {
         jobId,
         jobWorkflowName: job.name,
         githubJobId: job.id,
@@ -443,8 +501,14 @@ export async function fetchProducerAttemptProvenance({
         status: job.status,
         conclusion: job.conclusion,
       }
+      if (job.status !== "completed") {
+        proof.code = "MISSING_PRODUCER_EVIDENCE"
+      } else if (job.conclusion !== "success") {
+        proof.code = "TEST_FAILURE"
+      }
+      proofs[jobId] = proof
     } catch (err) {
-      const code = err && err.code ? err.code : err && err.status === 404 ? "MISSING_PRODUCER_EVIDENCE" : err && err.status === 403 ? "PROVENANCE_IDENTITY_MISMATCH" : "INFRA_VERIFICATION_ERROR"
+      const code = err && err.code ? err.code : (err && err.status === 404 ? "MISSING_PRODUCER_EVIDENCE" : "INFRA_VERIFICATION_ERROR")
       proofs[jobId] = { error: String(err?.message ?? err), code }
     }
   }

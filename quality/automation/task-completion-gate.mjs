@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { validateSessionIndependence } from './session-contract.mjs'
 
 const REPO = 'DenizOner/DogruAdres'
 const FORMAT = 'TASK-COMPLETION-PROVENANCE-v1'
@@ -329,9 +330,9 @@ export function checkTask(scope, report, closure, options = {}) {
   need(report.verdict === 'PASS' && Array.isArray(report.findings) && report.findings.length === 0, 'Unresolved GAP findings or non-PASS audit')
   const rec = r => text(r?.decision) && text(r?.evidence) && text(r?.optionalBenefit) && text(r?.scenario) && text(r?.whyCurrentAcceptable) && text(r?.alternative) && Array.isArray(r?.tradeOffs) && r.tradeOffs.every(text) && (r.status === undefined || ['VERIFIED', 'UNVERIFIED'].includes(r.status))
   need(report.engineeringRecommendations === undefined || (Array.isArray(report.engineeringRecommendations) && report.engineeringRecommendations.every(rec)), 'Invalid engineering recommendations')
-  need(text(report.reviewer) && setEqual(report.writers,scope.writers) && !report.writers.includes(report.reviewer) &&
+  need(text(report.reviewer) && setEqual(report.writers,scope.writers) && validateSessionIndependence(report.writers, report.reviewer).valid &&
     report.independence === 'VERIFIED' && report.readOnly === true && text(report.provenance) &&
-    ![report.reviewer,...report.writers,report.provenance].some(x => /\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\b/i.test(x)),
+    !/\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\b/i.test(report.provenance),
     'Missing independent reviewer provenance')
   const sources = index(scope.sources,'source')
   need(setEqual(report.sources,[...sources.keys()]), 'Incomplete authoritative source coverage')

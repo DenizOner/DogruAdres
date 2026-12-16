@@ -9,10 +9,17 @@
 //   - Same human / model / agent + different real session => PASS
 //   - Same session as writer and reviewer => BLOCKED
 //
-// A report field missing, empty, duplicated, or holding a blocked token
-// (UNVERIFIED / UNKNOWN / BLOCKED) is BLOCKED.
+// A report field missing, empty, duplicated, malformed, or holding a blocked
+// token (UNVERIFIED / UNKNOWN / BLOCKED) is BLOCKED.
+//
+// A session ID is an opaque token: it carries identity only. Dates, URLs,
+// execution descriptions, GitHub logins, model/agent/role names and free text
+// must never be placed in a session-ID field; they belong in separate
+// provenance fields (e.g. reviewer_provenance / reviewerProvenance).
 
 const BLOCKED_TOKEN = /^(?:UNVERIFIED|UNKNOWN|BLOCKED)$/i
+// Opaque session ID: one non-empty token with no whitespace or list separators.
+const OPAQUE_ID = /^[^\s,;]+$/
 
 export function parseSessionIds(writersRaw) {
   return String(writersRaw ?? '')
@@ -21,22 +28,36 @@ export function parseSessionIds(writersRaw) {
     .filter(Boolean)
 }
 
-export function validateSessionIndependence(writersRaw, reviewerRaw) {
+export function validateWriterSessionIds(writersRaw) {
   const writers = parseSessionIds(writersRaw)
-  const reviewer = String(reviewerRaw ?? '').trim()
   const reasons = []
-
   if (writers.length === 0) reasons.push('EMPTY_WRITER_SESSIONS')
   if (new Set(writers).size !== writers.length) reasons.push('DUPLICATE_WRITER_SESSION')
-  if (writers.some((w) => BLOCKED_TOKEN.test(w))) reasons.push('BLOCKED_WRITER_SESSION_TOKEN')
-  if (!reviewer) reasons.push('EMPTY_REVIEWER_SESSION')
-  else if (BLOCKED_TOKEN.test(reviewer)) reasons.push('BLOCKED_REVIEWER_SESSION_TOKEN')
-  if (reviewer && writers.includes(reviewer)) reasons.push('REVIEWER_IS_WRITER')
+  for (const w of writers) {
+    if (BLOCKED_TOKEN.test(w)) reasons.push('BLOCKED_WRITER_SESSION_TOKEN')
+    if (!OPAQUE_ID.test(w)) reasons.push('MALFORMED_WRITER_SESSION')
+  }
+  return { writers, reasons }
+}
 
+export function parseReviewerId(reviewerRaw) {
+  const v = String(reviewerRaw ?? '').trim()
+  const reasons = []
+  if (!v) return { id: null, reasons: ['EMPTY_REVIEWER_SESSION'] }
+  if (BLOCKED_TOKEN.test(v)) return { id: null, reasons: ['BLOCKED_REVIEWER_SESSION_TOKEN'] }
+  if (!OPAQUE_ID.test(v)) return { id: null, reasons: ['MALFORMED_REVIEWER_SESSION'] }
+  return { id: v, reasons: [] }
+}
+
+export function validateSessionIndependence(writersRaw, reviewerRaw) {
+  const { writers, reasons: wReasons } = validateWriterSessionIds(writersRaw)
+  const reviewer = parseReviewerId(reviewerRaw)
+  const reasons = [...wReasons, ...reviewer.reasons]
+  if (reviewer.id && writers.includes(reviewer.id)) reasons.push('REVIEWER_IS_WRITER')
   return {
     valid: reasons.length === 0,
     writers,
-    reviewer,
+    reviewer: reviewer.id,
     reasons,
   }
 }

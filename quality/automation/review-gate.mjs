@@ -715,16 +715,29 @@ export function client(run = gh, runBuffer = ghBuffer) {
     // against the real Actions run + attempt job list before GAP can settle.
     function fetchProofVerifications(planDoc) {
       const out = {}
+      // Bounded, fail-closed retry for the read-only Actions API calls below.
+      // Transient gh/API failures are retried a small number of times; any
+      // semantic mismatch or budget exhaustion leaves verified: false.
+      const PROOF_MAX_ATTEMPTS = 3
+      const PROOF_BACKOFF_MS = 400
+      const sleepSync = (ms) => { const until = Date.now() + ms; while (Date.now() < until) {} }
+      const apiWithRetry = (path) => {
+        let lastErr
+        for (let i = 0; i < PROOF_MAX_ATTEMPTS; i++) {
+          try { return api(path) } catch (err) { lastErr = err; if (i < PROOF_MAX_ATTEMPTS - 1) sleepSync(PROOF_BACKOFF_MS) }
+        }
+        throw lastErr
+      }
       for (const job of Object.values(planDoc?.jobs ?? {})) {
         if (job?.decision !== 'REUSED' || !nonempty(job.context)) continue
         const context = job.context
         try {
           const runId = Number(job.proofRunId)
-          const run = api(root + '/actions/runs/' + runId)
+          const run = apiWithRetry(root + '/actions/runs/' + runId)
           const found = [], seenIds = new Set()
           let complete = false, duplicate = false
           for (let page = 1; page <= 10; page++) {
-            const batch = api(root + '/actions/runs/' + runId + '/attempts/' + job.proofAttempt +
+            const batch = apiWithRetry(root + '/actions/runs/' + runId + '/attempts/' + job.proofAttempt +
               '/jobs?per_page=100&page=' + page)
             if (!Array.isArray(batch?.jobs) || !Number.isSafeInteger(batch.total_count)) break
             for (const j of batch.jobs) {

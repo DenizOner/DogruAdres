@@ -660,14 +660,74 @@ test("fetchProducerAttemptProvenance: continuous 502 exhausts retries, BLOCKED w
   assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
 })
 
-test("fetchProducerAttemptProvenance: HTTP 403 is not retried, PROVENANCE_IDENTITY_MISMATCH", async () => {
+test("fetchProducerAttemptProvenance: HTTP 403 is not retried, INFRA_VERIFICATION_ERROR (access/denied, not identity mismatch)", async () => {
   const calls = []
   const proofs = await fetchSingleWith(async (url) => {
     calls.push(url)
     return new Response("forbidden", { status: 403 })
   })
   assert.equal(calls.length, 1)
-  assert.equal(proofs["b22-browser-core"].code, "PROVENANCE_IDENTITY_MISMATCH")
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("fetchProducerAttemptProvenance: HTTP 400 is not retried, INFRA_VERIFICATION_ERROR", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response("bad request", { status: 400 })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("fetchProducerAttemptProvenance: completed job with conclusion failure is TEST_FAILURE, not retried or converted", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response(JSON.stringify({ jobs: [{ id: 101, name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName, run_id: 999999, run_attempt: 1, status: "completed", conclusion: "failure" }] }), { status: 200 })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "TEST_FAILURE")
+  assert.equal(proofs["b22-browser-core"].conclusion, "failure")
+})
+
+test("fetchProducerAttemptProvenance: non-completed job (in_progress/queued) is incomplete proof, MISSING_PRODUCER_EVIDENCE", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response(JSON.stringify({ jobs: [{ id: 101, name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName, run_id: 999999, run_attempt: 1, status: "in_progress", conclusion: null }] }), { status: 200 })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
+})
+
+test("fetchProducerAttemptProvenance: Retry-After: 0 is valid and retries immediately", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": "0" } })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: Retry-After exceeding per-sleep cap fails closed, INFRA_VERIFICATION_ERROR", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response("too many", { status: 429, headers: { "retry-after": "3600" } })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("fetchProducerAttemptProvenance: invalid maxAttempts / baseBackoffMs / maxTotalWaitMs fail fast", async () => {
+  await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", maxAttempts: 0 }), /Invalid maxAttempts/)
+  await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", maxAttempts: -3 }), /Invalid maxAttempts/)
+  await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", baseBackoffMs: 0 }), /Invalid baseBackoffMs/)
+  await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", baseBackoffMs: NaN }), /Invalid baseBackoffMs/)
+  await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", maxTotalWaitMs: Infinity }), /Invalid maxTotalWaitMs/)
 })
 
 test("fetchProducerAttemptProvenance: HTTP 404 is not retried, MISSING_PRODUCER_EVIDENCE", async () => {
@@ -718,11 +778,11 @@ test("acceptance-gate: transient infra error that cannot be resolved blocks with
   assert.ok(res.errors.some((e) => e.includes("INFRA_VERIFICATION_ERROR") || e.includes("502")), res.errors.join("; "))
 })
 
-test("acceptance-gate: permanent 403 blocks without retry, PROVENANCE_IDENTITY_MISMATCH", async () => {
+test("acceptance-gate: permanent 403 blocks without retry, INFRA_VERIFICATION_ERROR", async () => {
   const proofs = await fetchAllWith(async () => new Response("forbidden", { status: 403 }))
   const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: proofs }))
   assert.equal(res.passed, false)
-  assert.ok(res.errors.some((e) => e.includes("PROVENANCE_IDENTITY_MISMATCH") || e.includes("403")), res.errors.join("; "))
+  assert.ok(res.errors.some((e) => e.includes("INFRA_VERIFICATION_ERROR") || e.includes("403")), res.errors.join("; "))
 })
 
 test("acceptance-gate: real producer test failure is not converted to success by retry", () => {
