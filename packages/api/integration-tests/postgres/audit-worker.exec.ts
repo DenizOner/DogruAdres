@@ -15,11 +15,10 @@ export default async function({container}:any){
   const isB22UiDispatch=process.env.GITHUB_EVENT_NAME==="workflow_dispatch"&&process.env.B22_UI_DISPATCH_SCOPE==="b22-ui"
   const isB22AuditAuto=process.env.GITHUB_EVENT_NAME==="pull_request"&&process.env.B22_AUDIT_AUTO_SCOPE==="b22-audit"
   const isB22AuditDispatch=process.env.GITHUB_EVENT_NAME==="workflow_dispatch"&&process.env.B22_AUDIT_DISPATCH_SCOPE==="b22-audit"
-  const isAllowedScope=process.env.PG_MFA_TEST_SCOPE==="b22-ui"||process.env.PG_MFA_TEST_SCOPE==="b22-audit"
-  assert.ok(process.env.GITHUB_ACTIONS==="true"&&process.env.CI==="true"&&
-    ((isB22UiAuto||isB22UiDispatch&&process.env.PG_MFA_TEST_SCOPE==="b22-ui")||
-      (isB22AuditAuto||isB22AuditDispatch)&&process.env.PG_MFA_TEST_SCOPE==="b22-audit")&&
-    isAllowedScope&&
+  const isAllowedScope=
+    ((isB22UiAuto||isB22UiDispatch)&&process.env.PG_MFA_TEST_SCOPE==="b22-ui")||
+    ((isB22AuditAuto||isB22AuditDispatch)&&process.env.PG_MFA_TEST_SCOPE==="b22-audit")
+  assert.ok(process.env.GITHUB_ACTIONS==="true"&&process.env.CI==="true"&&isAllowedScope&&
     process.env.PG_MFA_TEST_SENTINEL==="mfa-pg16-disposable-ci-v1"&&
     process.env.PG_MFA_NATIVE_TEST_DATABASE===u.pathname.slice(1)&&
     (process.env.PG_MFA_TEST_SCOPE!=="b22-ui"||process.env.DOGRUADRES_B22_PG_LOCK_TEST==="true")&&
