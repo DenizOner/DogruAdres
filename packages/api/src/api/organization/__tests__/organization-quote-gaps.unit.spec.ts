@@ -613,7 +613,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
   it("__pg_connection__.raw is the second executor and unwraps .rows", async () => {
     const calls: string[] = []
     const executor = resolveQuoteHistoryExecutor_({}, { raw: async (sql: string) => { calls.push(sql); return { rows: await executeRows(sql) } } }, {})
-    const page = await executor.execute("WITH page AS (SELECT 1)", [])
+    const page = await executor.execute("SELECT * FROM page", [])
     const sends = await executor.execute("SELECT * FROM da_quote_send", [])
     expect(calls).toHaveLength(2)
     expect(page).toEqual(makePage())
@@ -624,7 +624,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     const calls: string[] = []
     const baseRepository = { __em__: { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) } }
     const executor = resolveQuoteHistoryExecutor_({}, undefined, baseRepository)
-    const page = await executor.execute("WITH page AS (SELECT 1)", [])
+    const page = await executor.execute("SELECT * FROM page", [])
     const sends = await executor.execute("SELECT * FROM da_quote_send", [])
     expect(calls).toHaveLength(2)
     expect(page).toEqual(makePage())
@@ -635,7 +635,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     const calls: string[] = []
     const baseRepository = { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) }
     const executor = resolveQuoteHistoryExecutor_({}, undefined, baseRepository)
-    const page = await executor.execute("WITH page AS (SELECT 1)", [])
+    const page = await executor.execute("SELECT * FROM page", [])
     const sends = await executor.execute("SELECT * FROM da_quote_send", [])
     expect(calls).toHaveLength(2)
     expect(page).toEqual(makePage())
