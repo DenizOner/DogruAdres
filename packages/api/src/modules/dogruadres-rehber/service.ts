@@ -653,7 +653,7 @@ export default class RehberModuleService extends RehberBaseService {
         `SELECT m.id, m.person_id FROM da_organization_membership m
          WHERE m.organization_id = ? AND m.person_id = ?
            AND m.status = 'active' AND m.deleted_at IS NULL AND m.revoked_at IS NULL
-           AND (? IS NULL OR m.id = ?)
+           AND (?::text IS NULL OR m.id = ?)
          LIMIT 2`,
         [organizationId, personId, membershipId, membershipId]
       )) as any[]
