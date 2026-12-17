@@ -547,7 +547,7 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
 })
 
 test("impact decisions: proven NOT_APPLICABLE skips need no job success or artifacts", () => {
-  const jobs = { ...allSuccessJobs(), "r1-windows-authz": "skipped", "mfa-postgres16": "skipped", "b22-browser-core": "skipped", "b22-browser-admin-vehicle-verify": "skipped" }
+  const jobs = { ...allSuccessJobs(), "r1-windows-authz": "skipped", "mfa-postgres16": "skipped", "b22-browser-core": "skipped", "b22-audit-recovery": "skipped", "b22-browser-admin-vehicle-verify": "skipped" }
   const result = evaluateAcceptanceGate(validInput({
     jobs,
     impactDecisions: { foundation_static: "RUN", api_build: "RUN", codeql_js_ts: "RUN", r1_windows: "NOT_APPLICABLE", mfa_postgres: "NOT_APPLICABLE", b22_browser: "NOT_APPLICABLE" },
