@@ -165,7 +165,7 @@ test("S5: new executable line with count 0 → UNCOVERED", () => {
     head: { "packages/api/src/modules/x/service.ts": "export const a = 1\nexport const b = 2\n" },
   })
   try {
-    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/service.ts", lines: [[1, 5], [2, 5], [3, 0]] }])
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/service.ts", lines: [[1, 5], [2, 0]] }])
     const result = runChecker(dir, base, head, [lcov])
     assert.equal(result.exit, 1, `expected FAIL, got ${result.exit}: ${result.combined}`)
     assert.ok(result.stdout.includes("UNCOVERED"), `expected UNCOVERED: ${result.stdout}`)

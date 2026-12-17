@@ -47,9 +47,15 @@ test("PG16 migration evidence fails closed when its exact test or workflow comma
     const workflowFile = ".github/workflows/identity-organization-foundation.yml"
     mkdirSync(join(root, "packages/api/integration-tests/postgres"), { recursive: true })
     mkdirSync(join(root, ".github/workflows"), { recursive: true })
-    writeFileSync(join(root, testFile), "assert real migration")
+    writeFileSync(join(root, testFile), [
+  'import { Migration20261215000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261215000001"',
+  "await applyMigration(new Migration20261215000001(null, null))",
+].join("\\n"))
     writeFileSync(join(root, workflowFile), "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts")
     assert.deepEqual(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", root), [])
+    writeFileSync(join(root, workflowFile), "workflow exists but does not run quote-lifecycle PG16 test")
+    assert.ok(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", root).some(v => v.includes("MISSING_REQUIRED_WORKFLOW_EVIDENCE")))
+    writeFileSync(join(root, workflowFile), "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts")
     rmSync(join(root, testFile))
     assert.ok(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", root).some(v => v.includes("MISSING_REQUIRED_TEST_FILE")))
   } finally { rmSync(root, { recursive: true, force: true }) }
