@@ -63,8 +63,19 @@ function isNonEmptyId(v) {
   return (typeof v === "string" && v.trim().length > 0) || (typeof v === "number" && Number.isSafeInteger(v))
 }
 
+function parseStrictPositiveInt(v) {
+  if (typeof v === "number") {
+    return Number.isSafeInteger(v) && v >= 1 ? v : null
+  }
+  if (typeof v === "string" && /^[1-9]\d*$/.test(v)) {
+    const n = Number(v)
+    return Number.isSafeInteger(n) && n >= 1 ? n : null
+  }
+  return null
+}
+
 function isPositiveInteger(v) {
-  return typeof v === "number" && Number.isInteger(v) && v >= 1
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 1
 }
 
 function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attemptProof, ctx, errors) {
@@ -127,12 +138,10 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
     errors.push(`Producer '${jobId}' runId mismatch (stale/foreign run): expected='${ctx.runId}' actual='${manifest.runId}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   const manifestAttempt = manifest.runAttempt
-  const currentAttempt = isPositiveInteger(ctx.runAttempt)
-    ? ctx.runAttempt
-    : (typeof ctx.runAttempt === "string" && /^[1-9]\d*$/.test(ctx.runAttempt) ? Number(ctx.runAttempt) : NaN)
+  const currentAttempt = parseStrictPositiveInt(ctx.runAttempt)
   if (!isPositiveInteger(manifestAttempt)) {
-    errors.push(`Producer '${jobId}' missing or invalid runAttempt=${String(manifestAttempt ?? "none")} (expected positive integer) [MISSING_PRODUCER_EVIDENCE]`)
-  } else if (Number.isInteger(currentAttempt) && manifestAttempt > currentAttempt) {
+    errors.push(`Producer '${jobId}' missing or invalid runAttempt=${String(manifestAttempt ?? "none")} (expected positive safe integer) [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (currentAttempt !== null && manifestAttempt > currentAttempt) {
     errors.push(`Producer '${jobId}' future/foreign runAttempt=${manifestAttempt} exceeds currentAttempt=${currentAttempt} [PROVENANCE_IDENTITY_MISMATCH]`)
   }
 
@@ -275,9 +284,10 @@ export function evaluateAcceptanceGate(input) {
     }
   }
 
-  if (!prHeadSha || !baseSha || !mergeRef || !runId || !runAttempt) {
+  const parsedRunAttempt = parseStrictPositiveInt(runAttempt)
+  if (!prHeadSha || !baseSha || !mergeRef || !runId || parsedRunAttempt === null) {
     errors.push(
-      `Incomplete PR provenance: prHeadSha=${prHeadSha ?? "none"} baseSha=${baseSha ?? "none"} mergeRef=${mergeRef ?? "none"} runId=${runId ?? "none"} runAttempt=${runAttempt ?? "none"}`
+      `Incomplete PR provenance: prHeadSha=${prHeadSha ?? "none"} baseSha=${baseSha ?? "none"} mergeRef=${mergeRef ?? "none"} runId=${runId ?? "none"} runAttempt=${String(runAttempt ?? "none")}`
     )
   }
 
@@ -750,12 +760,26 @@ export async function fetchProducerAttemptProvenance({
         continue
       }
       const job = matches[0]
+      let resolvedRunAttempt
+      if (job.run_attempt === undefined) {
+        // Attempt-scoped endpoint (/actions/runs/{runId}/attempts/{attempt}/jobs)
+        // may omit job.run_attempt per GitHub REST schema; only undefined falls back.
+        resolvedRunAttempt = attempt
+      } else if (isPositiveInteger(job.run_attempt)) {
+        resolvedRunAttempt = job.run_attempt
+      } else {
+        proofs[jobId] = {
+          error: `Invalid GitHub API job.run_attempt=${String(job.run_attempt)} for attempt ${attempt}`,
+          code: "PROVENANCE_IDENTITY_MISMATCH",
+        }
+        continue
+      }
       const proof = {
         jobId,
         jobWorkflowName: job.name,
         githubJobId: job.id,
         runId: String(job.run_id),
-        runAttempt: job.run_attempt !== undefined && job.run_attempt !== null ? Number(job.run_attempt) : attempt,
+        runAttempt: resolvedRunAttempt,
         status: job.status,
         conclusion: job.conclusion,
       }

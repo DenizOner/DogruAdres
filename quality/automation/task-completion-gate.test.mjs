@@ -338,7 +338,7 @@ test('historical v1: genuine zero-findings v1 PASS is accepted historically but 
     findings: [],
     rows: [
       { id: 'R1', sources: ['S1', 'S3'], status: 'COMPLETE', criteria: [{ id: 'C1', status: 'VERIFIED', proof: 'executed' }, { id: 'C2', status: 'VERIFIED', proof: 'independent-executed' }] },
-      { id: 'R2', sources: ['S1', 'S2'], status: 'AUTHORIZED EXCLUSION', criteria: [] },
+      { id: 'R2', sources: ['S1', 'S2'], status: 'AUTHORIZED EXCLUSION', authorizationSource: 'S2', rationale: 'Owner explicitly excluded this requirement', criteria: [] },
     ],
   }
   const entry = fx.savePrior(v1Pass)
@@ -548,7 +548,7 @@ test('Critical Finding 1: historical v1 PASS validates full historical scope row
           { id: 'C2', status: 'VERIFIED', proof: 'independent-executed' },
         ],
       },
-      { id: 'R2', sources: ['S1', 'S2'], status: 'AUTHORIZED EXCLUSION', authorizationSource: 'S2', criteria: [] },
+      { id: 'R2', sources: ['S1', 'S2'], status: 'AUTHORIZED EXCLUSION', authorizationSource: 'S2', rationale: 'Owner explicitly excluded this requirement', criteria: [] },
     ],
   }
 
@@ -623,4 +623,82 @@ test('Critical Finding 1: historical v1 PASS validates full historical scope row
   fxOk.savePrior(fullV1Pass)
   const { report, closure } = fxOk.makeV2()
   assert.equal(checkTask(fxOk.localScope, report, closure, fxOk.localOpts()).reconciledReports, 1)
+})
+
+// Section 4.1: Historical scope semantic validation, exclusion transitions, and PASS proof/exclusion provenance
+test('Section 4.1: historical scope disposition, exclusion authority chain, and PASS exclusion/proof provenance', () => {
+  const fx = makeHistoricalFixture()
+  const histScope = JSON.parse(JSON.stringify(fx.localScope))
+  const histScopeVersion = reportVersion(histScope)
+  const basePass = {
+    schema: 'TASK-COMPLETION-PROVENANCE-v1',
+    reportId: 'v1-sec41',
+    task: histScope.task,
+    scopeVersion: histScopeVersion,
+    verdict: 'PASS',
+    findings: [],
+    rows: [
+      { id: 'R1', sources: ['S1', 'S3'], status: 'COMPLETE', criteria: [{ id: 'C1', status: 'VERIFIED', proof: 'executed' }, { id: 'C2', status: 'VERIFIED', proof: 'independent-executed' }] },
+      { id: 'R2', sources: ['S1', 'S2'], status: 'AUTHORIZED EXCLUSION', authorizationSource: 'S2', rationale: 'Owner explicitly excluded this requirement', criteria: [] },
+    ],
+  }
+
+  // Historical scope disposition missing / unknown -> UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT
+  for (const badDisp of [undefined, null, '', 'optional']) {
+    const badScope = structuredClone(histScope)
+    badScope.requirements[0].disposition = badDisp
+    const rep = { ...structuredClone(basePass), scopeVersion: reportVersion(badScope) }
+    assert.throws(() => extractPriorReportFindings(rep, { id: 'v1-sec41', sha256: 'a'.repeat(64) }, badScope), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+  }
+  const badCritDispScope = structuredClone(histScope)
+  badCritDispScope.requirements[0].criteria[0].disposition = 'optional'
+  assert.throws(
+    () => extractPriorReportFindings({ ...structuredClone(basePass), scopeVersion: reportVersion(badCritDispScope) }, { id: 'v1-sec41', sha256: 'a'.repeat(64) }, badCritDispScope),
+    /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/
+  )
+
+  // Historical exclusion source missing / not in sources / wrong kind / missing rationale
+  for (const mutateExcl of [
+    s => { delete s.requirements[1].exclusion.source },
+    s => { s.requirements[1].exclusion.source = 'S999' },
+    s => { s.requirements[1].sources.push('S3'); s.requirements[1].exclusion.source = 'S3' }, // kind='issue' not in authorizationKinds
+    s => { s.requirements[1].exclusion.reason = '' },
+  ]) {
+    const badScope = structuredClone(histScope)
+    mutateExcl(badScope)
+    assert.throws(
+      () => extractPriorReportFindings({ ...structuredClone(basePass), scopeVersion: reportVersion(badScope) }, { id: 'v1-sec41', sha256: 'a'.repeat(64) }, badScope),
+      /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/
+    )
+  }
+
+  // Historical PASS excluded row missing authorizationSource or rationale -> rejected
+  const noAuthSrc = structuredClone(basePass)
+  delete noAuthSrc.rows[1].authorizationSource
+  assert.throws(() => extractPriorReportFindings(noAuthSrc, { id: 'v1-sec41', sha256: 'a'.repeat(64) }, histScope), /Missing or wrong exclusion authorizationSource/)
+
+  const noRationale = structuredClone(basePass)
+  delete noRationale.rows[1].rationale
+  assert.throws(() => extractPriorReportFindings(noRationale, { id: 'v1-sec41', sha256: 'a'.repeat(64) }, histScope), /Missing exclusion rationale/)
+
+  // Historical PASS VERIFIED criterion missing proof -> rejected
+  const noProof = structuredClone(basePass)
+  delete noProof.rows[0].criteria[0].proof
+  assert.throws(() => extractPriorReportFindings(noProof, { id: 'v1-sec41', sha256: 'a'.repeat(64) }, histScope), /Missing proof for verified criterion/)
+
+  // proofKinds allow-list match succeeds
+  const pkScope = structuredClone(histScope)
+  pkScope.requirements[0].criteria[0].proofKinds = ['executed', 'postgres-executed']
+  const pkPass = { ...structuredClone(basePass), scopeVersion: reportVersion(pkScope) }
+  pkPass.rows[0].criteria[0].proof = 'postgres-executed'
+  assert.equal(extractPriorReportFindings(pkPass, { id: 'v1-sec41', sha256: 'a'.repeat(64) }, pkScope).status, 'VALID_HISTORICAL_ZERO_FINDINGS')
+
+  // Excluded -> excluded transition: unchanged source+reason passes without new authority; changed reason without new authority fails
+  const fxTrans = makeHistoricalFixture()
+  const unchangedPass = checkTask(fxTrans.localScope, fxTrans.makeV2().report, fxTrans.makeV2().closure, fxTrans.localOpts())
+  assert.equal(unchangedPass.result, 'TASK COMPLETION METADATA VERIFIED')
+
+  fxTrans.localScope.requirements[1].exclusion.reason = 'Silently changed reason without new authority'
+  fxTrans.anchor()
+  assert.throws(() => taskSnapshot(fxTrans.localScope, fxTrans.localOpts()), /Requirement exclusion change lacks additional authority/)
 })

@@ -1626,5 +1626,31 @@ test("Section 6: parseStrictRunAttempt & buildProducerProvenance reject invalid 
   }
 })
 
+// Section 4.2: evaluateAcceptanceGate input.runAttempt & API job.run_attempt strict validation
+test("Section 4.2: evaluateAcceptanceGate rejects malformed input.runAttempt and API job.run_attempt", async () => {
+  for (const bad of ["1a", "01", " 1", "1 ", "1.0", "1e2", 1.5, true, false, 0, -1, null, undefined, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    const res = evaluateAcceptanceGate(validInput({ runAttempt: bad }))
+    assert.equal(res.passed, false, `evaluateAcceptanceGate must reject input.runAttempt=${String(bad)}`)
+  }
+  for (const good of [1, 2, 10, "1", "12"]) {
+    const res = evaluateAcceptanceGate(validInput({ runAttempt: good }))
+    assert.equal(res.passed, true, `evaluateAcceptanceGate must accept runAttempt=${String(good)}: ${res.errors.join("; ")}`)
+  }
+
+  for (const badApiAttempt of ["1", true, 1.5, null, Number.MAX_SAFE_INTEGER + 1]) {
+    const proofs = await fetchSingleWith(async () => new Response(JSON.stringify({
+      jobs: [{
+        id: 101,
+        name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+        run_id: 999999,
+        run_attempt: badApiAttempt,
+        status: "completed",
+        conclusion: "success",
+      }],
+    }), { status: 200 }))
+    assert.equal(proofs["b22-browser-core"].code, "PROVENANCE_IDENTITY_MISMATCH", `API job.run_attempt=${String(badApiAttempt)} must fail closed`)
+  }
+})
+
 
 

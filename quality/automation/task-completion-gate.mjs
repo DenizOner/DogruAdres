@@ -32,6 +32,84 @@ function isSubstantiveResolutionEvidence(items) {
   return SOURCE_OR_CHANGE_REF_RE.test(joined) && VERIFICATION_REF_RE.test(joined)
 }
 
+function validateHistoricalScope(histScope, expectedTask, label) {
+  if (!histScope || typeof histScope !== 'object' || Array.isArray(histScope) ||
+      histScope.schema !== 'TASK-SCOPE-v1' || histScope.task !== expectedTask) {
+    throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid or mismatched historical scope for prior report: ' + label)
+  }
+  if (!Array.isArray(histScope.sources) || histScope.sources.length === 0) {
+    throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Missing historical scope sources for prior report: ' + label)
+  }
+  const histSources = new Map()
+  for (const s of histScope.sources) {
+    if (!s || typeof s !== 'object' || !text(s.id) || histSources.has(s.id) ||
+        !sourceKinds.includes(s.kind) || !text(s.reference) || !text(s.revision) || !hash(s.sha256)) {
+      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical scope source for prior report: ' + label)
+    }
+    histSources.set(s.id, s)
+  }
+  if (!Array.isArray(histScope.requirements) || histScope.requirements.length === 0) {
+    throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Empty historical scope requirements for prior report: ' + label)
+  }
+  const histReqMap = new Map()
+  for (const hr of histScope.requirements) {
+    if (!hr || typeof hr !== 'object' || !text(hr.id) || histReqMap.has(hr.id)) {
+      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical scope requirement for prior report: ' + label)
+    }
+    if (!['required', 'excluded'].includes(hr.disposition)) {
+      throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical requirement disposition '${String(hr.disposition)}' for ${hr.id} in prior report: ${label}`)
+    }
+    if (!Array.isArray(hr.sources) || hr.sources.length === 0 || new Set(hr.sources).size !== hr.sources.length ||
+        !hr.sources.every(id => histSources.has(id))) {
+      throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical requirement sources for ${hr.id} in prior report: ${label}`)
+    }
+    if (hr.disposition === 'excluded') {
+      if (!text(hr.exclusion?.reason) || !hr.sources.includes(hr.exclusion?.source) ||
+          !authorizationKinds.includes(histSources.get(hr.exclusion?.source)?.kind) ||
+          !Array.isArray(hr.criteria) || hr.criteria.length > 0) {
+        throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical exclusion authority for ${hr.id} in prior report: ${label}`)
+      }
+    } else {
+      if (hr.exclusion || !Array.isArray(hr.criteria) || hr.criteria.length === 0) {
+        throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical criteria for required requirement ${hr.id} in prior report: ${label}`)
+      }
+      const histCritIds = new Set()
+      let applicable = 0
+      for (const hc of hr.criteria) {
+        if (!hc || typeof hc !== 'object' || !text(hc.id) || histCritIds.has(hc.id) || !text(hc.description)) {
+          throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical criterion for ${hr.id} in prior report: ${label}`)
+        }
+        histCritIds.add(hc.id)
+        if (hc.disposition !== undefined && !['required', 'excluded'].includes(hc.disposition)) {
+          throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical criterion disposition '${String(hc.disposition)}' for ${hr.id}/${hc.id} in prior report: ${label}`)
+        }
+        if (hc.disposition === 'excluded') {
+          if (!text(hc.exclusion?.reason) || !hr.sources.includes(hc.exclusion?.source) ||
+              !authorizationKinds.includes(histSources.get(hc.exclusion?.source)?.kind) ||
+              hc.proof != null) {
+            throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical criterion exclusion authority for ${hr.id}/${hc.id} in prior report: ${label}`)
+          }
+        } else {
+          applicable++
+          if (hc.exclusion || !proofKinds.includes(hc.proof)) {
+            throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical criterion proof for ${hr.id}/${hc.id} in prior report: ${label}`)
+          }
+          if (hc.proofKinds !== undefined && (!Array.isArray(hc.proofKinds) || hc.proofKinds.length === 0 ||
+              new Set(hc.proofKinds).size !== hc.proofKinds.length ||
+              !hc.proofKinds.every(k => proofKinds.includes(k)) || !hc.proofKinds.includes(hc.proof))) {
+            throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical criterion proofKinds for ${hr.id}/${hc.id} in prior report: ${label}`)
+          }
+        }
+      }
+      if (applicable === 0) {
+        throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: No applicable historical criterion for ${hr.id} in prior report: ${label}`)
+      }
+    }
+    histReqMap.set(hr.id, hr)
+  }
+  return { histReqMap }
+}
+
 export function extractPriorReportFindings(old, priorEntry, historicalScope = null) {
   const label = priorEntry?.id ?? old?.reportId ?? 'unknown'
   if (!old || typeof old !== 'object' || Array.isArray(old)) {
@@ -179,22 +257,9 @@ export function extractPriorReportFindings(old, priorEntry, historicalScope = nu
   }
 
   if (historicalScope !== null) {
-    if (!historicalScope || typeof historicalScope !== 'object' || Array.isArray(historicalScope) ||
-        historicalScope.schema !== 'TASK-SCOPE-v1' || historicalScope.task !== old.task) {
-      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid or mismatched historical scope for prior report: ' + label)
-    }
+    const { histReqMap } = validateHistoricalScope(historicalScope, old.task, label)
     if (old.scopeVersion !== undefined && old.scopeVersion !== version(historicalScope)) {
       throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Historical scopeVersion mismatch for prior report: ' + label)
-    }
-    if (!Array.isArray(historicalScope.requirements) || historicalScope.requirements.length === 0) {
-      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Empty historical scope requirements for prior report: ' + label)
-    }
-    const histReqMap = new Map()
-    for (const hr of historicalScope.requirements) {
-      if (!hr || typeof hr !== 'object' || !text(hr.id) || histReqMap.has(hr.id)) {
-        throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical scope requirement for prior report: ' + label)
-      }
-      histReqMap.set(hr.id, hr)
     }
     const rowMap = new Map(old.rows.map(r => [r.id, r]))
     // For a PASS report, row IDs must match historical scope requirements 1-to-1.
@@ -224,7 +289,14 @@ export function extractPriorReportFindings(old, priorEntry, historicalScope = nu
         if (row.status !== 'AUTHORIZED EXCLUSION') {
           throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Excluded requirement ${hr.id} has non-exclusion status '${row.status}' in prior report: ${label}`)
         }
-        if (row.authorizationSource !== undefined && row.authorizationSource !== hr.exclusion?.source) {
+        if (old.verdict === 'PASS') {
+          if (!text(row.authorizationSource) || row.authorizationSource !== hr.exclusion?.source) {
+            throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Missing or wrong exclusion authorizationSource for ${hr.id} in prior PASS report: ${label}`)
+          }
+          if (!text(row.rationale)) {
+            throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Missing exclusion rationale for ${hr.id} in prior PASS report: ${label}`)
+          }
+        } else if (row.authorizationSource !== undefined && row.authorizationSource !== hr.exclusion?.source) {
           throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Wrong exclusion source for ${hr.id} in prior report: ${label}`)
         }
         if (Array.isArray(row.criteria) && row.criteria.length > 0) {
@@ -236,9 +308,6 @@ export function extractPriorReportFindings(old, priorEntry, historicalScope = nu
         throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Unauthorized exclusion of required requirement ${hr.id} in prior report: ${label}`)
       }
       const histCriteria = Array.isArray(hr.criteria) ? hr.criteria : []
-      if (histCriteria.length === 0) {
-        throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Historical required requirement ${hr.id} has no criteria in prior report: ${label}`)
-      }
       const allowLegacyNoCriteria = old.verdict !== 'PASS' && old.historyVersion == null && row.criteria === undefined
       if (!allowLegacyNoCriteria) {
         const critMap = new Map(row.criteria.map(c => [c.id, c]))
@@ -252,14 +321,24 @@ export function extractPriorReportFindings(old, priorEntry, historicalScope = nu
             if (c.status !== 'AUTHORIZED EXCLUSION') {
               throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Excluded criterion ${hr.id}/${hc.id} has non-exclusion status '${c.status}' in prior report: ${label}`)
             }
-            if (c.authorizationSource !== undefined && c.authorizationSource !== hc.exclusion?.source) {
+            if (old.verdict === 'PASS') {
+              if (!text(c.authorizationSource) || c.authorizationSource !== hc.exclusion?.source) {
+                throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Missing or wrong criterion exclusion authorizationSource for ${hr.id}/${hc.id} in prior PASS report: ${label}`)
+              }
+              if (!text(c.rationale)) {
+                throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Missing criterion exclusion rationale for ${hr.id}/${hc.id} in prior PASS report: ${label}`)
+              }
+            } else if (c.authorizationSource !== undefined && c.authorizationSource !== hc.exclusion?.source) {
               throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Wrong criterion exclusion source for ${hr.id}/${hc.id} in prior report: ${label}`)
             }
           } else {
             if (c.status === 'AUTHORIZED EXCLUSION') {
               throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Unauthorized exclusion of required criterion ${hr.id}/${hc.id} in prior report: ${label}`)
             }
-            if (old.verdict === 'PASS' && c.status === 'VERIFIED' && c.proof !== undefined) {
+            if (old.verdict === 'PASS' && c.status === 'VERIFIED') {
+              if (!text(c.proof)) {
+                throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Missing proof for verified criterion ${hr.id}/${hc.id} in prior PASS report: ${label}`)
+              }
               const proofOk = hc.proofKinds !== undefined ? hc.proofKinds.includes(c.proof) : c.proof === hc.proof
               if (!proofOk) {
                 throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Proof mismatch for ${hr.id}/${hc.id} in prior PASS report: ${label}`)
@@ -411,6 +490,12 @@ function readHistory(scope, history, read) {
         need(authorityAdded(cur.exclusion,r,cur), 'Requirement exclusion lacks additional authority: ' + r.id)
         continue
       }
+      if (r.disposition === 'excluded' && cur.disposition === 'excluded') {
+        if (cur.exclusion?.source !== r.exclusion?.source || cur.exclusion?.reason !== r.exclusion?.reason) {
+          need(authorityAdded(cur.exclusion,r,cur), 'Requirement exclusion change lacks additional authority: ' + r.id)
+        }
+        continue
+      }
       if (r.disposition === 'excluded' && cur.disposition === 'required')
         need(newAuthority(r,cur), 'Requirement reactivation lacks additional authority: ' + r.id)
       const criteria = index(cur.criteria,'current criterion')
@@ -419,6 +504,11 @@ function readHistory(scope, history, read) {
         need(now && now.description === c.description, 'Historical criterion omitted or redefined: ' + r.id + '/' + c.id)
         if (c.disposition !== 'excluded' && now.disposition === 'excluded')
           need(authorityAdded(now.exclusion,r,cur), 'Criterion exclusion lacks additional authority: ' + r.id + '/' + c.id)
+        else if (c.disposition === 'excluded' && now.disposition === 'excluded') {
+          if (now.exclusion?.source !== c.exclusion?.source || now.exclusion?.reason !== c.exclusion?.reason) {
+            need(authorityAdded(now.exclusion,r,cur), 'Criterion exclusion change lacks additional authority: ' + r.id + '/' + c.id)
+          }
+        }
         else if (c.disposition === 'excluded' && now.disposition !== 'excluded')
           need(newAuthority(r,cur), 'Criterion reactivation lacks additional authority: ' + r.id + '/' + c.id)
         else if (c.disposition !== 'excluded') {
