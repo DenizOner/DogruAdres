@@ -44,8 +44,8 @@
     {
       "id": "quote-migrations",
       "match": "^packages/api/src/modules/dogruadres-quote/migrations/.+\\.ts$",
-      "mode": "lcov-ast",
-      "proof": "AST-derived LCOV plus real PostgreSQL 16 migration/service acceptance",
+      "mode": "alternative",
+      "proof": "The exact quote repair migration is applied and asserted on disposable PostgreSQL 16; its SQL impact report is separately executed read-only against synthetic fixtures. Migration statements are runtime SQL, so line-only LCOV is not accepted as migration proof.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
       "requiredFiles": [
         "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"
@@ -57,8 +57,8 @@
     {
       "id": "hr-migrations",
       "match": "^packages/api/src/modules/dogruadres-hr/migrations/.+\\.ts$",
-      "mode": "lcov-ast",
-      "proof": "AST-derived LCOV plus real PostgreSQL 16 HR migration/service acceptance",
+      "mode": "alternative",
+      "proof": "The exact HR receipt migration is applied and its table, FK, unique dedup index and Person-history index are asserted on disposable PostgreSQL 16. Unit LCOV alone is not migration proof.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
       "requiredFiles": [
         "packages/api/integration-tests/postgres/hr-module.pg16.test.ts"
@@ -70,8 +70,8 @@
     {
       "id": "appearance-migration",
       "match": "^packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000\\.ts$",
-      "mode": "lcov-ast",
-      "proof": "AST LCOV plus KM-20 appearance-specific PostgreSQL 16 migration/behavior acceptance",
+      "mode": "alternative",
+      "proof": "The exact KM-20 appearance migration is applied and its Person-scoped defaults, constraints and rollback policy are asserted on disposable PostgreSQL 16. Unit LCOV alone is not migration proof.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
       "requiredFiles": [
         "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts"

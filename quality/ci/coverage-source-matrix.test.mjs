@@ -23,6 +23,37 @@ test("production TS/JS uses AST-derived LCOV", () => {
   assert.equal(classifyCoverageSource("apps/storefront/src/lib/pricing.ts").mode, "lcov-ast")
 })
 
+
+test("real PostgreSQL 16 migration acceptance is the executable evidence for DB migration sources", () => {
+  const cases = [
+    ["packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", "quote-migrations", "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts", "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"],
+    ["packages/api/src/modules/dogruadres-hr/migrations/Migration20261215150000.ts", "hr-migrations", "packages/api/integration-tests/postgres/hr-module.pg16.test.ts", "bun integration-tests/postgres/hr-module.pg16.test.ts"],
+    ["packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts", "appearance-migration", "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts", "bun integration-tests/postgres/appearance-km22.pg16.test.ts"],
+  ]
+  for (const [path, id, testFile, command] of cases) {
+    const rule = classifyCoverageSource(path)
+    assert.equal(rule.id, id, path)
+    assert.equal(rule.mode, "alternative", path)
+    assert.ok(rule.requiredFiles.includes(testFile), path)
+    assert.ok(rule.requiredWorkflowText.includes(command), path)
+  }
+  assert.equal(classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261017135550.ts").mode, "lcov-ast")
+})
+
+test("PG16 migration evidence fails closed when its exact test or workflow command is missing", () => {
+  const root = mkdtempSync(join(tmpdir(), "coverage-pg16-matrix-"))
+  try {
+    const testFile = "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+    const workflowFile = ".github/workflows/identity-organization-foundation.yml"
+    mkdirSync(join(root, "packages/api/integration-tests/postgres"), { recursive: true })
+    mkdirSync(join(root, ".github/workflows"), { recursive: true })
+    writeFileSync(join(root, testFile), "assert real migration")
+    writeFileSync(join(root, workflowFile), "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts")
+    assert.deepEqual(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", root), [])
+    rmSync(join(root, testFile))
+    assert.ok(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", root).some(v => v.includes("MISSING_REQUIRED_TEST_FILE")))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
 test("read-only quote SQL has a PostgreSQL 16 evidence rule", () => {
   const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql")
   assert.equal(rule.id, "quote-legacy-target-analysis-sql")
