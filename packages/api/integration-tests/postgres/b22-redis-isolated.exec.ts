@@ -246,6 +246,98 @@ export default async function({container}:any) {
     assert.equal(approved[0].status,"open")
     assert.ok(approved[0].approved_at)
 
+    // Real native Region/Sales Channel/Product/Variant/Shipping Profile and
+    // Mercur Offer. A zero-EUR price plus requires_shipping=false keeps this
+    // recovery proof entirely outside payment collection and capture.
+    const regions=container.resolve("region") as any
+    const region=await regions.createRegions({
+      name:"B22 Redis Region "+suffix,currency_code:"eur",countries:[]
+    })
+    const sales=container.resolve("sales_channel") as any
+    const market=await sales.createSalesChannels({
+      name:"B22 Redis Sales Channel "+suffix
+    })
+    const {result:[profile]}=await createShippingProfilesWorkflow(container).run({
+      input:{data:[{name:"B22 Redis Offer Profile "+suffix,type:"default"}]}
+    })
+    assert.match(profile.id,/^sp_[A-Za-z0-9_-]+$/)
+    await linkSellerRegionsWorkflow(container).run({
+      input:{add:[{seller_id:nativeSeller.id,region_id:region.id}]}
+    })
+    const sku="B22-REDIS-"+suffix
+    const {result:[product]}=await createProductsWorkflow(container).run({
+      input:{
+        created_by:nativeSeller.id,
+        products:[{
+          title:"B22 Redis Product "+suffix,
+          status:"published",
+          variants:[{title:"Default",sku}]
+        }]
+      }
+    })
+    assert.ok(product?.id)
+    const persistedVariants=await container.resolve("product").listProductVariants({
+      product_id:product.id
+    })
+    assert.equal(persistedVariants.length,1)
+    const [variant]=persistedVariants
+    assert.ok(variant?.id)
+    const {result:[offer]}=await createOffersWorkflow(container).run({
+      input:{
+        offers:[{
+          seller_id:nativeSeller.id,
+          created_by:member.id,
+          sku,
+          variant_id:variant.id,
+          shipping_profile_id:profile.id,
+          inventory_items:[{sku,stock_levels:[]}],
+          prices:[{amount:0,currency_code:"eur"}],
+          manage_inventory:false,
+          allow_backorder:true
+        }]
+      }
+    })
+    assert.ok(offer?.id)
+    assert.equal(offer.seller_id,nativeSeller.id)
+
+    const claimCart=async(organizationId:string,cartId:string)=>{
+      const attributed=await foundation.personalClaimBuyerCart(
+        sessionToken,organizationId,cartId,nativeCustomer.id
+      )
+      return attributed
+        ? {status:200,body:{...attributed,checkout_ready:false}}
+        : {status:403,body:{}}
+    }
+    const redisKey="b22-redis-process-exit:"+suffix
+    const redisEnv:NodeJS.ProcessEnv={
+      ...process.env,
+      REDIS_URL:undefined,
+      PG_MFA_TEST_SCOPE:"b22-redis",
+      B22_REDIS_AUTO_SCOPE:process.env.B22_REDIS_AUTO_SCOPE,
+      B22_REDIS_DISPATCH_SCOPE:process.env.B22_REDIS_DISPATCH_SCOPE,
+      DOGRUADRES_B22_PG_LOCK_TEST:"false",
+      DOGRUADRES_B22_REDIS_LOCK_TEST:"true",
+      LOCKING_REDIS_URL:"redis://127.0.0.1:6379",
+      B22_REDIS_PROBE_KEY:redisKey,
+      B22_REDIS_PROBE_MODE:"native-complete",
+      B22_REDIS_NATIVE_CART_ID:"cart_b22_placeholder"
+    }
+    const cmd=[
+      "run","medusa","exec",
+      "./integration-tests/postgres/store-ui.exec.ts"
+    ]
+    process.stdout.write(
+      "PASS B22 isolated Redis fixture: strong native TOTP Owner session, dual-proof Member and Customer, protected legal Buyer, audited Store ownership, approved Seller and zero-price native Mercur Offer\\n"
+    )
+    const outcome=await runB22NativeRedisCartCrashRecovery(
+      container,u,cartService,nativeCustomer,organizations,foundation,
+      q,query,region,market,variant,offer,nativeSeller.id,
+      claimCart,redisKey,redisEnv,cmd
+    )
+    process.stdout.write(
+      "PASS B22 isolated Redis crash containment: exact detached native Cart worker SIGKILLed before OrderGroup INSERT, active Redis lock denied, real 120s TTL elapsed, zero payment invariant held; native retry outcome="+outcome+"\\n"
+    )
+
   } finally {
     if(server) await new Promise<void>(resolve=>server!.close(()=>resolve()))
     if(app) await app.close()
