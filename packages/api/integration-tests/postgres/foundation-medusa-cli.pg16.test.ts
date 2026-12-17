@@ -410,7 +410,7 @@ async function run(){
                 elapsedMs,
                 sincePreviousMs:elapsedMs-previousScenarioElapsedMs,
                 marker:line.slice(0,400)
-              })+"\\n")
+              })+"\n")
               previousScenarioElapsedMs=elapsedMs
             }
           }
