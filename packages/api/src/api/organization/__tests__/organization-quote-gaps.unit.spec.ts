@@ -638,71 +638,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     expect(calls).toHaveLength(2)
     expect(result.quotes[0].sends[0].recipient_contact_id).toBe(CONTACT)
   })
-  test("clone route retains a proven target for an established quote", async () => {
-    const csrfToken = "k".repeat(43)
-    const source = {
-      id: "daqt_proven_clone", organization_id: ORG, vehicle_id: null, target_legacy_unknown: false,
-      target_contact_id: "dacnt_proven", target_name: "Kanıtlı Kişi", recipient_contact_id: "dacnt_proven", deleted_at: null,
-    }
-    const quoteSvc = {
-      listQuotes: jest.fn().mockResolvedValue([source]),
-      cloneQuote: jest.fn().mockResolvedValue({ id: "daqt_proven_clone_result", quote_number: "TKL-PROVEN-CLONE", created_by_person_id: "p_owner" }),
-    }
-    const accessSvc = {
-      personalSession: async () => ({ csrf_hash: digest(csrfToken) }),
-      personalOrganizations: async () => ({ organizations: [{ id: ORG, role: "owner" }], actor_type: "customer", actor_id: "c_owner", person_id: "p_owner" }),
-    }
-    const rehberSvc = { listOrgContacts: jest.fn().mockResolvedValue([{ id: "dacnt_proven", organization_id: ORG, status: "active" }]) }
-    const req: any = {
-      method: "POST", query: { organization: ORG }, body: { action: "clone", source_quote_id: source.id },
-      headers: { cookie: "da_session=tok_valid", "x-csrf-token": csrfToken, origin: "http://127.0.0.1:9000" },
-      scope: { resolve: (name: string) => {
-        if (name === "dogruadresAccess") return accessSvc
-        if (name === DOGRUADRES_QUOTE_MODULE) return quoteSvc
-        if (name === DOGRUADRES_REHBER_MODULE) return rehberSvc
-        if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
-        return {}
-      } },
-    }
-    const res = makeRes()
-    await quotePost(req, res)
-    expect(rehberSvc.listOrgContacts).toHaveBeenCalledWith({ id: "dacnt_proven", organization_id: ORG, deleted_at: null })
-    expect(quoteSvc.cloneQuote).toHaveBeenCalledTimes(1)
-    expect(res.statusCode).toBe(201)
-  })
 
-  test("PATCH does not fall back to the last recipient when an existing legacy target is unknown", async () => {
-    const csrfToken = "m".repeat(43)
-    const existing = {
-      id: "daqt_unknown_patch", organization_id: ORG, vehicle_id: null, target_legacy_unknown: true,
-      target_contact_id: null, target_name: null, recipient_contact_id: "dacnt_last_sender", recipient_name: "Son Alıcı", deleted_at: null,
-    }
-    const quoteSvc = {
-      listQuotes: jest.fn().mockResolvedValue([existing]),
-      updateQuoteVersion: jest.fn().mockResolvedValue({ id: existing.id, title: "Güncellendi", created_by_person_id: "p_owner" }),
-    }
-    const accessSvc = {
-      personalSession: async () => ({ csrf_hash: digest(csrfToken) }),
-      personalOrganizations: async () => ({ organizations: [{ id: ORG, role: "owner" }], actor_type: "customer", actor_id: "c_owner", person_id: "p_owner" }),
-    }
-    const rehberSvc = { listOrgContacts: jest.fn() }
-    const req: any = {
-      query: { organization: ORG, quote_id: existing.id }, body: { title: "Güncellendi" },
-      headers: { cookie: "da_session=tok_valid", "x-csrf-token": csrfToken, origin: "http://127.0.0.1:9000" },
-      scope: { resolve: (name: string) => {
-        if (name === "dogruadresAccess") return accessSvc
-        if (name === DOGRUADRES_QUOTE_MODULE) return quoteSvc
-        if (name === DOGRUADRES_REHBER_MODULE) return rehberSvc
-        if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
-        return {}
-      } },
-    }
-    const res = makeRes()
-    await quotePatch(req, res)
-    expect(quoteSvc.updateQuoteVersion).toHaveBeenCalledWith(ORG, existing.id, { title: "Güncellendi" }, expect.any(Function), {}, expect.any(Object), undefined)
-    expect(rehberSvc.listOrgContacts).not.toHaveBeenCalled()
-    expect(res.statusCode).toBe(200)
-  })
 })
 describe("#779 G03/G04 route surfaces", () => {
   const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
@@ -963,5 +899,70 @@ describe("DA-QUOTE-REPAIR clone route contract", () => {
     expect(quoteSvc.cloneQuote).toHaveBeenCalledWith(ORG, "daqt_source", expect.any(Function), {}, expect.objectContaining({ companySnapshot: expect.any(Object) }))
     expect(res.statusCode).toBe(201)
     expect(res.body.quote.id).toBe("daqt_clone")
+  })
+  test("clone route retains a proven target for an established quote", async () => {
+    const csrfToken = "k".repeat(43)
+    const source = {
+      id: "daqt_proven_clone", organization_id: ORG, vehicle_id: null, target_legacy_unknown: false,
+      target_contact_id: "dacnt_proven", target_name: "Kanıtlı Kişi", recipient_contact_id: "dacnt_proven", deleted_at: null,
+    }
+    const quoteSvc = {
+      listQuotes: jest.fn().mockResolvedValue([source]),
+      cloneQuote: jest.fn().mockResolvedValue({ id: "daqt_proven_clone_result", quote_number: "TKL-PROVEN-CLONE", created_by_person_id: "p_owner" }),
+    }
+    const accessSvc = {
+      personalSession: async () => ({ csrf_hash: digest(csrfToken) }),
+      personalOrganizations: async () => ({ organizations: [{ id: ORG, role: "owner" }], actor_type: "customer", actor_id: "c_owner", person_id: "p_owner" }),
+    }
+    const rehberSvc = { listOrgContacts: jest.fn().mockResolvedValue([{ id: "dacnt_proven", organization_id: ORG, status: "active" }]) }
+    const req: any = {
+      method: "POST", query: { organization: ORG }, body: { action: "clone", source_quote_id: source.id },
+      headers: { cookie: "da_session=tok_valid", "x-csrf-token": csrfToken, origin: "http://127.0.0.1:9000" },
+      scope: { resolve: (name: string) => {
+        if (name === "dogruadresAccess") return accessSvc
+        if (name === DOGRUADRES_QUOTE_MODULE) return quoteSvc
+        if (name === DOGRUADRES_REHBER_MODULE) return rehberSvc
+        if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
+        return {}
+      } },
+    }
+    const res = makeResponse()
+    await quotePost(req, res)
+    expect(rehberSvc.listOrgContacts).toHaveBeenCalledWith({ id: "dacnt_proven", organization_id: ORG, deleted_at: null })
+    expect(quoteSvc.cloneQuote).toHaveBeenCalledTimes(1)
+    expect(res.statusCode).toBe(201)
+  })
+
+  test("PATCH does not fall back to the last recipient when an existing legacy target is unknown", async () => {
+    const csrfToken = "m".repeat(43)
+    const existing = {
+      id: "daqt_unknown_patch", organization_id: ORG, vehicle_id: null, target_legacy_unknown: true,
+      target_contact_id: null, target_name: null, recipient_contact_id: "dacnt_last_sender", recipient_name: "Son Alıcı", deleted_at: null,
+    }
+    const quoteSvc = {
+      listQuotes: jest.fn().mockResolvedValue([existing]),
+      updateQuoteVersion: jest.fn().mockResolvedValue({ id: existing.id, title: "Güncellendi", created_by_person_id: "p_owner" }),
+    }
+    const accessSvc = {
+      personalSession: async () => ({ csrf_hash: digest(csrfToken) }),
+      personalOrganizations: async () => ({ organizations: [{ id: ORG, role: "owner" }], actor_type: "customer", actor_id: "c_owner", person_id: "p_owner" }),
+    }
+    const rehberSvc = { listOrgContacts: jest.fn() }
+    const req: any = {
+      query: { organization: ORG, quote_id: existing.id }, body: { title: "Güncellendi" },
+      headers: { cookie: "da_session=tok_valid", "x-csrf-token": csrfToken, origin: "http://127.0.0.1:9000" },
+      scope: { resolve: (name: string) => {
+        if (name === "dogruadresAccess") return accessSvc
+        if (name === DOGRUADRES_QUOTE_MODULE) return quoteSvc
+        if (name === DOGRUADRES_REHBER_MODULE) return rehberSvc
+        if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
+        return {}
+      } },
+    }
+    const res = makeResponse()
+    await quotePatch(req, res)
+    expect(quoteSvc.updateQuoteVersion).toHaveBeenCalledWith(ORG, existing.id, { title: "Güncellendi" }, expect.any(Function), {}, expect.any(Object), undefined)
+    expect(rehberSvc.listOrgContacts).not.toHaveBeenCalled()
+    expect(res.statusCode).toBe(200)
   })
 })
