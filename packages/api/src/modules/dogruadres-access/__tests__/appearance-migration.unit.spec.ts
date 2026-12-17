@@ -2,7 +2,7 @@ import { Migration20261219000000 } from "../migrations/Migration20261219000000"
 
 describe("KM-20 appearance migration SQL contract", () => {
   it("creates the Person-scoped canonical preference table and strict checks", async () => {
-    const migration = new Migration20261219000000() as any
+    const migration = new Migration20261219000000(null as any, null as any) as any
     const statements: string[] = []
     migration.addSql = (sql: string) => statements.push(sql)
     await migration.up()
@@ -17,7 +17,7 @@ describe("KM-20 appearance migration SQL contract", () => {
   })
 
   it("keeps destructive rollback blocked until a lossless plan is approved", async () => {
-    const migration = new Migration20261219000000()
+    const migration = new Migration20261219000000(null as any, null as any)
     await expect(migration.down()).rejects.toThrow("separately approved lossless rollback")
   })
 })
