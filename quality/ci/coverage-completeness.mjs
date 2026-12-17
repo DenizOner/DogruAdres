@@ -266,6 +266,8 @@ function getChangedNewLines(baseSha, headSha, file) {
 function isTypeScriptStructuralLine(trimmed) {
   if (/^[})\]]+[;,]?$/.test(trimmed)) return true
   if (/^(?:export\s+)?(?:abstract\s+)?class\s+[A-Za-z_$][\w$]*(?:\s+extends\s+[^{}]+)?\s*\{$/.test(trimmed)) return true
+  // Control-flow headers are executable coverage points, not method signatures.
+  if (/^(?:if|for|while|switch|catch|with)\b/.test(trimmed)) return false
   if (/^(?:(?:public|private|protected|static|override|readonly|abstract|declare|async)\s+)*[A-Za-z_$][\w$]*\s*\([^;{}]*\)\s*(?::\s*[^={]+)?\s*\{$/.test(trimmed)) return true
   return false
 }

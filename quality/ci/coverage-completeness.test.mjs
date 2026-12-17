@@ -387,3 +387,47 @@ test("S17: executable TypeScript method body without LCOV DA record still fails 
     assert.ok(result.stdout.includes("Migration.ts:4"))
   } finally { cleanup(dir) }
 })
+
+
+test("S18: control-flow headers remain executable and require LCOV coverage", () => {
+  const source = [
+    "export class Migration extends BaseMigration {",
+    "  override async up(): Promise<void> {",
+    "    if (shouldRun) {",
+    '      this.addSql("alter table example add column value text")',
+    "    }",
+    "    for (const item of items) {",
+    "      processItem(item)",
+    "    }",
+    "    while (shouldContinue) {",
+    "      continueWork()",
+    "    }",
+    "    switch (status) {",
+    '      case "ready": performReady(); break',
+    "    }",
+    "    catch (error) {",
+    "      handle(error)",
+    "    }",
+    "  }",
+    "}",
+  ].join("\n") + "\n"
+  const { base, head, dir } = makeRepo({
+    base: {},
+    head: { "packages/api/src/modules/x/Migration.ts": source },
+  })
+  try {
+    // Method signature/body lines are measured; the five control-flow
+    // headers intentionally have no DA records and must fail closed.
+    const lcov = writeLcov(dir, [{
+      sf: "packages/api/src/modules/x/Migration.ts",
+      lines: [[4, 1], [7, 1], [10, 1], [13, 1], [16, 1]],
+    }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 1, `expected uncovered control-flow headers to fail: ${result.combined}`)
+    assert.ok(result.stdout.includes("UNCOVERED"))
+    for (const line of [3, 6, 9, 12, 15]) {
+      assert.ok(result.stdout.includes(`Migration.ts:${line} (no DA record)`),
+        `expected executable control-flow line ${line} to remain coverage-required: ${result.stdout}`)
+    }
+  } finally { cleanup(dir) }
+})
