@@ -384,6 +384,16 @@ async function run(){
           const timeoutMs=file.includes("store-ui.exec.ts")&&
             env.B22_UI_PREPARE!=="true"&&env.B22_ADMIN_SMTP!=="true"
             ?1740000:file.includes("audit-worker.exec.ts")?360000:210000
+          // Emit sanitized timing deltas for every fixed B22 scenario marker.
+          // These deltas are diagnostic measurements between source-authored
+          // PASS boundaries, not a substitute for test assertions or job PASS.
+          // They let the baseline inventory identify expensive phases without
+          // changing test order, fixtures, clocks, leases or workflow behavior.
+          const scenarioTiming=file.endsWith("store-ui.exec.ts")&&
+            env.B22_UI_PREPARE!=="true"&&env.B22_ADMIN_SMTP!=="true"
+          const scenarioStartedAt=process.hrtime.bigint()
+          let previousScenarioMarkerAt=scenarioStartedAt
+          let scenarioMarkerCount=0
           const relayed=new Set<string>()
           let lastProof="none"
           const relayLine=(line:string)=>{
@@ -391,6 +401,17 @@ async function run(){
             if(!/^(PASS B22|PASS B06|OBSERVED B22|NOT TESTED B22|CLEANUP:)/.test(line))return
             relayed.add(line);lastProof=line.slice(0,160)
             process.stdout.write(line+"\n")
+            if(scenarioTiming&&line.startsWith("PASS B22")){
+              const observedAt=process.hrtime.bigint()
+              scenarioMarkerCount+=1
+              process.stdout.write("B22_SCENARIO_TIMING "+JSON.stringify({
+                version:1,index:scenarioMarkerCount,
+                elapsedMs:Math.round(Number(observedAt-scenarioStartedAt)/1e6),
+                sincePreviousMs:Math.round(Number(observedAt-previousScenarioMarkerAt)/1e6),
+                marker:line.slice(0,400)
+              })+"\n")
+              previousScenarioMarkerAt=observedAt
+            }
           }
           const startedAt=Date.now()
           const heartbeat=setInterval(()=>{
@@ -420,6 +441,13 @@ async function run(){
             proc.on("close",(code:number|null,signal:string|null)=>resolve([code,signal]))})
           clearTimeout(killTimer);clearInterval(heartbeat)
           if(pending)relayLine(pending.replace(/\r$/,""))
+          if(scenarioTiming){
+            process.stdout.write("B22_SCENARIO_TIMING_SUMMARY "+JSON.stringify({
+              version:1,markerCount:scenarioMarkerCount,
+              durationMs:Math.round(Number(process.hrtime.bigint()-scenarioStartedAt)/1e6),
+              exitCode,exitSignal
+            })+"\n")
+          }
           const childError:Error|null=timedOut
             ?Object.assign(Error("spawnSync "+process.execPath+" ETIMEDOUT"),{code:"ETIMEDOUT"})
             :overflow?Object.assign(Error("spawnSync maxBuffer exceeded"),{code:"ERR_CHILD_PROCESS_STDIO_MAXBUFFER"})
