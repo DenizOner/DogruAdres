@@ -21,7 +21,7 @@ export const REQUIRED_READY_JOBS = [
 ]
 
 // CI impact planner keys (ci-impact-plan.mjs) mapped to workflow job ids.
-// Both B22 producer jobs share the b22_browser decision. A job may be
+// All B22 producer jobs share the b22_browser decision. A job may be
 // legitimately skipped only when its planner decision is NOT_APPLICABLE or
 // REUSED; REUSED is trusted only as a planner output (verified previous
 // proof), never inferred here from a skipped result alone. Exception: B22
