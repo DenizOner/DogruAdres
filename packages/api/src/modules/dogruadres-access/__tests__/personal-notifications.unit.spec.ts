@@ -55,7 +55,7 @@ describe("PersonalNotifications HR projection", () => {
     expect(result.notifications[0].id).toBe("dahnt_receipt")
     expect(JSON.stringify(result)).not.toMatch(/salary|amount|reason|compensation|staff_payload/i)
     expect(db.execute).toHaveBeenCalledTimes(1)
-    expect(db.execute.mock.calls[0][1][0]).toBe(PERSON)
+    expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("with authorized as"), expect.arrayContaining([PERSON]))
   })
 
   it("keeps offboarding closure notices personal and masks the former organization name", async () => {
