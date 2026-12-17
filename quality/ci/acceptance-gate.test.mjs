@@ -11,7 +11,7 @@ import {
   loadArtifactDirectoryState,
   REQUIRED_READY_JOBS,
 } from "./acceptance-gate.mjs"
-import { buildProducerProvenance, parseStrictRunAttempt, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
+import { buildProducerProvenance, parseB22ScenarioTiming, parseStrictRunAttempt, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
 
 function allSuccessJobs() {
   return Object.fromEntries(REQUIRED_READY_JOBS.map((j) => [j, "success"]))
@@ -96,7 +96,17 @@ function validInput(overrides = {}) {
 test("produce-provenance: parses real logs, computes SHA-256 hashes, and fails closed on missing markers", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prov-test-"))
   try {
-    const coreLog = PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
+    const timingEvents = [
+      { version: 1, index: 1, elapsedMs: 100, sincePreviousMs: 100, marker: "PASS B22 scenario one" },
+      { version: 1, index: 2, elapsedMs: 260, sincePreviousMs: 160, marker: "PASS B22 scenario two" },
+    ]
+    const timingLog = [
+      ...timingEvents.map((event) => "B22_SCENARIO_TIMING " + JSON.stringify(event)),
+      "B22_SCENARIO_TIMING_SUMMARY " + JSON.stringify({
+        version: 1, markerCount: timingEvents.length, durationMs: 300, exitCode: 0, exitSignal: null,
+      }),
+    ].join("\n")
+    const coreLog = PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n" + timingLog + "\n"
     fs.writeFileSync(path.join(dir, "b22-core.log"), coreLog)
 
     const manifest = buildProducerProvenance({
@@ -113,6 +123,18 @@ test("produce-provenance: parses real logs, computes SHA-256 hashes, and fails c
     assert.equal(manifest.schema, "PRODUCER-PROVENANCE-v2")
     assert.equal(manifest.actualResults["foundation-medusa-cli:b22"], "PASS")
     assert.match(manifest.fileHashes["b22-core.log"], /^[a-f0-9]{64}$/)
+    assert.equal(manifest.performance.scenarioTiming.schema, "B22-SCENARIO-TIMING-v1")
+    assert.equal(manifest.performance.scenarioTiming.markerCount, 2)
+    assert.equal(manifest.performance.scenarioTiming.durationMs, 300)
+
+    assert.throws(
+      () => parseB22ScenarioTiming(timingLog.replace('"index":2', '"index":3')),
+      /event invalid/
+    )
+    assert.throws(
+      () => parseB22ScenarioTiming(timingLog.replace('"markerCount":2', '"markerCount":3')),
+      /summary invalid/
+    )
 
     fs.writeFileSync(path.join(dir, "b22-core.log"), "PASS B22 test fixture:\n")
     assert.throws(
