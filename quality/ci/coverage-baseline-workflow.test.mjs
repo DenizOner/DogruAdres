@@ -1,0 +1,19 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import test from "node:test"
+
+const workflow = readFileSync(new URL("../../.github/workflows/coverage-main-baseline.yml", import.meta.url), "utf8")
+
+test("main baseline runs only on trusted main pushes and manual main dispatches", () => {
+  assert.ok(workflow.includes("push:"))
+  assert.ok(workflow.includes("branches: [main]"))
+  assert.ok(workflow.includes("workflow_dispatch:"))
+  assert.ok(workflow.includes("refs/heads/main"))
+  assert.equal(workflow.includes("pull_request:"), false)
+})
+
+test("main baseline executes locked source suites and requires all normalized reports", () => {
+  for (const part of ["bun-version", "1.4.2", "bun install --frozen-lockfile", "coverageDirectory=coverage/main-baseline", "bun-storefront-main-baseline", "bun-admin-main-baseline", "bun-vendor-main-baseline", "CODECOV_TOKEN", "fail_ci_if_error", "dogruadres-main-baseline"]) {
+    assert.ok(workflow.includes(part), "missing trusted baseline requirement: " + part)
+  }
+})
