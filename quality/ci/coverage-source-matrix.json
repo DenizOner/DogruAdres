@@ -240,14 +240,14 @@
       "id": "vendor-i18n-json",
       "match": "^apps/vendor/src/i18n/(?:en|tr)\\.json$",
       "mode": "alternative",
-      "proof": "Existing vendor unit suite verifies EN/TR key parity and the real Vendor Vite build consumes both locale resources",
+      "proof": "Dedicated Vendor EN/TR locale parity test validates identical leaf keys and non-empty string values; the Vendor Vite build also consumes both resources",
       "requiredCheck": "Foundation static checks",
       "requiredFiles": [
-        "apps/vendor/src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts"
+        "apps/vendor/src/i18n/__tests__/resource-parity.unit.spec.ts"
       ],
       "requiredWorkflowText": [
         "Vendor DogruAdres unit coverage (first CI execution)",
-        "vehicles-page.unit.spec.ts"
+        "src/i18n/__tests__/resource-parity.unit.spec.ts"
       ]
     },
     {
