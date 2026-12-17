@@ -69,7 +69,7 @@ export function resolveQuoteHistoryExecutor_(
   type PgExecutor = { execute: (sql: string, params: unknown[]) => Promise<any> }
   if (injected) return { execute: injected } as PgExecutor
   const tm = sharedContext?.transactionManager as PgExecutor | undefined
-  if (tm) return { execute: (sql: string, params: unknown[]) => tm.execute(sql, params) } as PgExecutor
+  if (tm && typeof tm.execute === "function") return { execute: (sql: string, params: unknown[]) => tm.execute(sql, params) } as PgExecutor
   // Runtime fallback: @InjectTransactionManager normally injects a
   // transactionManager (baseRepository_.transaction), but a caller
   // that passes an explicit context object WITHOUT one skips that
