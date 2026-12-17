@@ -148,7 +148,7 @@
       "match": "^packages/api/scripts/foundation-smtp-send-proof\\.mjs$",
       "mode": "alternative",
       "proof": "Source contract plus actual loopback-only SMTP capture/send execution",
-      "requiredCheck": "Foundation static checks",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
       "requiredFiles": [
         "quality/e2e/foundation-proof.unit.test.mjs"
       ],
