@@ -131,6 +131,121 @@ export default async function({container}:any) {
     assert.match(sessionToken,/^[A-Za-z0-9_-]{43}$/)
     assert.match(sessionCsrf,/^[A-Za-z0-9_-]{43}$/)
 
+    // A native secondary actor receives no Person authority until the real
+    // /personal/links password + TOTP dual-proof transaction completes.
+    const linkSecondary=async(actorType:"member"|"customer",email:string,password:string,secret:string)=>{
+      const begin=await request("/personal/links",{
+        action:"begin",actor_type:actorType,email,password
+      },sessionCookie,sessionCsrf)
+      assert.equal(begin.response.status,202)
+      assert.match(begin.body.intent,/^[A-Za-z0-9_-]{43}$/)
+      const completed=await request("/personal/links",{
+        action:"complete",intent:begin.body.intent,code:otp(secret)
+      },sessionCookie,sessionCsrf)
+      assert.equal(completed.response.status,201)
+    }
+
+    const memberEmail="b22-redis-member-"+suffix+"@example.invalid"
+    const memberPassword=randomBytes(32).toString("base64url")
+    const [member]=await native.createMembers([{email:memberEmail,is_active:true}])
+    assert.ok(member?.id)
+    const memberRegistration=await auth.register("emailpass",{
+      body:{email:memberEmail,password:memberPassword}
+    })
+    assert.ok(memberRegistration.success && memberRegistration.authIdentity?.id)
+    await auth.updateAuthIdentities({
+      id:memberRegistration.authIdentity.id,app_metadata:{member_id:member.id}
+    })
+    const memberMfa=await auth.startAuthMfa({
+      auth_identity_id:memberRegistration.authIdentity.id,
+      provider:"totp",issuer:"B22 isolated Redis verified Member"
+    })
+    assert.ok(memberMfa?.mfa?.id && memberMfa?.secret)
+    await auth.verifyAuthMfa({
+      id:memberMfa.mfa.id,auth_identity_id:memberRegistration.authIdentity.id,
+      code:otp(memberMfa.secret)
+    })
+    await linkSecondary("member",memberEmail,memberPassword,memberMfa.secret)
+
+    const customerEmail="b22-redis-customer-"+suffix+"@example.invalid"
+    const customerPassword=randomBytes(32).toString("base64url")
+    const [nativeCustomer]=await customerService.createCustomers([{email:customerEmail}])
+    assert.ok(nativeCustomer?.id)
+    const customerRegistration=await auth.register("emailpass",{
+      body:{email:customerEmail,password:customerPassword}
+    })
+    assert.ok(customerRegistration.success && customerRegistration.authIdentity?.id)
+    await auth.updateAuthIdentities({
+      id:customerRegistration.authIdentity.id,
+      app_metadata:{customer_id:nativeCustomer.id}
+    })
+    const customerMfa=await auth.startAuthMfa({
+      auth_identity_id:customerRegistration.authIdentity.id,
+      provider:"totp",issuer:"B22 isolated Redis verified Customer"
+    })
+    assert.ok(customerMfa?.mfa?.id && customerMfa?.secret)
+    await auth.verifyAuthMfa({
+      id:customerMfa.mfa.id,auth_identity_id:customerRegistration.authIdentity.id,
+      code:otp(customerMfa.secret)
+    })
+    await linkSecondary("customer",customerEmail,customerPassword,customerMfa.secret)
+
+    // Each Organization and protected Owner record is created through the
+    // canonical Access API; no Organization/Membership table is directly seeded.
+    const organizations:any[]=[]
+    for(const name of [
+      "B22 Redis Alpha "+suffix,
+      "B22 Redis Beta "+suffix,
+      "B22 Redis Foreign "+suffix
+    ]){
+      const provisioned=await foundation.provisionOrganization({
+        name,
+        provisioned_by:{actor_type:"user",actor_id:ownerUser.id},
+        initial_owners:[{actor_type:"user",actor_id:ownerUser.id}]
+      })
+      assert.ok(provisioned.organization?.id)
+      assert.equal(provisioned.memberships?.length,1)
+      organizations.push(provisioned.organization)
+    }
+
+    // The Store's legal ownership is produced by the same protected Owner
+    // application/claim/completion flow used by the B22 Store UI, then by
+    // Mercur's native approval workflow.
+    const storeRequest={
+      organization_id:organizations[1].id,
+      application_id:"daapp_"+randomBytes(16).toString("hex"),
+      name:"B22 Redis Seller "+suffix,
+      email:"b22-redis-seller-"+suffix+"@example.invalid",
+      currency_code:"eur"
+    }
+    const reserved=await foundation.reserveStoreApplication(sessionToken,storeRequest)
+    assert.equal(reserved?.status,"reserved")
+    const claimed=await foundation.claimStoreApplication(sessionToken,storeRequest)
+    assert.ok(claimed?.member_id===member.id)
+    const nativeSeller=await foundation.personalWithStoreApplicationOwnerLock(
+      sessionToken,storeRequest,async(context:any)=>{
+        const [seller]=await native.createSellers([{
+          name:storeRequest.name,email:storeRequest.email,
+          currency_code:storeRequest.currency_code
+        }])
+        assert.ok(seller?.id)
+        await native.createSellerMembers([{
+          seller_id:seller.id,member_id:member.id,is_owner:true
+        }])
+        const finished=await foundation.finishStoreApplication(
+          sessionToken,storeRequest,seller.id,context
+        )
+        assert.equal(finished?.seller_id,seller.id)
+        return seller
+      }
+    )
+    assert.ok(nativeSeller?.id)
+    await approveSellerWorkflow(container).run({input:{seller_id:nativeSeller.id}})
+    const approved=await native.listSellers({id:nativeSeller.id})
+    assert.equal(approved.length,1)
+    assert.equal(approved[0].status,"open")
+    assert.ok(approved[0].approved_at)
+
   } finally {
     if(server) await new Promise<void>(resolve=>server!.close(()=>resolve()))
     if(app) await app.close()
