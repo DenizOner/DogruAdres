@@ -179,6 +179,7 @@ export function buildProducerProvenance({
   runId,
   runAttempt,
   artifactDir,
+  requireB22ScenarioTiming = false,
 }) {
   const def = PRODUCER_DEFINITIONS[jobId]
   if (!def) {
@@ -210,7 +211,13 @@ export function buildProducerProvenance({
     }
     const content = fs.readFileSync(logPath, "utf8")
     if (jobId === "b22-browser-core" && spec.id === "foundation-medusa-cli:b22") {
-      b22ScenarioTiming = parseB22ScenarioTiming(content)
+      const hasTimingEvidence = content.split(/\r?\n/).some((line) =>
+        line.startsWith("B22_SCENARIO_TIMING ") ||
+        line.startsWith("B22_SCENARIO_TIMING_SUMMARY ")
+      )
+      if (requireB22ScenarioTiming || hasTimingEvidence) {
+        b22ScenarioTiming = parseB22ScenarioTiming(content)
+      }
     }
     const parsed = findLineStartMarkers(content, spec.markers)
     if (parsed.missing.length > 0) {
@@ -255,6 +262,9 @@ export function buildProducerProvenance({
 function main() {
   const jobId = process.env.PRODUCER_JOB_ID
   const artifactDir = process.env.PRODUCER_ARTIFACT_DIR
+  if (jobId === "b22-browser-core" && process.env.B22_SCENARIO_TIMING_REQUIRED !== "true") {
+    throw new Error("B22 scenario timing provenance must be explicitly required by the workflow")
+  }
   const payload = buildProducerProvenance({
     jobId,
     workflowName: process.env.GITHUB_WORKFLOW ?? "Identity Organization Foundation",
@@ -265,6 +275,7 @@ function main() {
     runId: process.env.RUN_ID,
     runAttempt: process.env.RUN_ATTEMPT,
     artifactDir,
+    requireB22ScenarioTiming: jobId === "b22-browser-core",
   })
   const outPath = path.join(artifactDir, "provenance.json")
   fs.writeFileSync(outPath, JSON.stringify(payload, null, 2))
