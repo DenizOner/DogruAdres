@@ -4,7 +4,7 @@
   "rules": [
     {
       "id": "browser-workspace-runtime",
-      "match": "^packages/api/src/workspaces/(?:features/.+/script|shared/runtime/lifecycle)\\.ts$",
+      "match": "^packages/api/src/workspaces/(?:features/.+/script|platform/script|shared/runtime/lifecycle)\\.ts$",
       "mode": "alternative",
       "proof": "Browser-interpreted workspace runtime is verified by real B22 Chrome acceptance; do not invent LCOV rows for script templates that the unit reporter does not instrument",
       "requiredCheck": "B22 browser acceptance and document scanner — Chrome and ClamAV",
@@ -25,6 +25,18 @@
       ],
       "requiredWorkflowText": [
         "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+      ],
+      "requiredFileAssertions": [
+        {
+          "path": "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts",
+          "mustContain": [
+            "readFileSync(resolve(__dirname, \"../../src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql\"), \"utf8\")",
+            "await tx.unsafe(\"SET TRANSACTION READ ONLY\")",
+            "return tx.unsafe(sql, [organizationId])",
+            "assert.deepEqual(actual, expected",
+            "PASS #779 legacy impact SQL executes on PG16 in READ ONLY mode"
+          ]
+        }
       ]
     },
     {

@@ -20,8 +20,10 @@ export function validateCodecovPolicy(text) {
     ["if_not_found: " + POLICY.patch.ifNotFound, "missing HEAD report behavior"],
     ["informational: " + String(POLICY.patch.informational), "blocking patch status"],
     ["informational: " + String(POLICY.project.informational), "informational project status"],
+    ...((POLICY.patch.paths ?? []).map((path) => ["- \"" + path + "\"", "patch path filter " + path])),
   ]
   for (const [value, label] of expected) if (!text.includes(value)) errors.push("CODECOV_CONFIG_MISMATCH:" + label + " expected " + value)
+  if ((POLICY.patch.paths ?? []).some((path) => !text.includes('- \"' + path + '\"'))) errors.push(\"CODECOV_PATCH_PATH_MISMATCH\")
   if (/^\s*(?:ignore|exclusion):/im.test(text)) errors.push("CODECOV_EXCLUSIONS_ARE_FORBIDDEN")
   return errors
 }
