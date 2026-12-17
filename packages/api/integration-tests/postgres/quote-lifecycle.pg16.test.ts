@@ -512,7 +512,24 @@ async function verifyLegacyTargetImpactAnalysisSql() {
     ["suspect_manual_review", 1],
     ["uncertain_stays_unknown", 1],
   ] as [string, number][]
-  assert.deepEqual(actual, expected, "each synthetic quote must land in exactly its expected impact bucket")
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+    const diagnostic = await db.begin(async (tx: Query) => {
+      await tx.unsafe("SET TRANSACTION READ ONLY")
+      return tx.unsafe(`
+        SELECT q.quote_number, q.target_contact_id IS NOT NULL AS has_target,
+          q.recipient_contact_id IS NOT NULL AS has_legacy_recipient, q.target_legacy_unknown,
+          q.active_version,
+          (SELECT count(*)::int FROM da_quote_send s WHERE s.quote_id=q.id AND s.organization_id=q.organization_id AND s.deleted_at IS NULL AND s.id LIKE 'daqs_backfill_%') AS backfill_send_count,
+          (SELECT count(*)::int FROM da_quote_version v WHERE v.quote_id=q.id AND v.organization_id=q.organization_id AND v.deleted_at IS NULL AND v.recipient_contact_id=q.target_contact_id AND v.version_number=q.active_version) AS active_version_match_count,
+          (SELECT count(*)::int FROM da_quote_audit_event a WHERE a.target_id=q.id AND a.organization_id=q.organization_id AND a.module='dogruadres-quote' AND a.action='quote.version_created' AND a.deleted_at IS NULL AND a.occurred_at>'2026-12-13T15:49:00Z'::timestamptz AND a.changed_fields->'fields' @> '["recipient_contact_id"]'::jsonb) AS explicit_retarget_count,
+          (SELECT min(a.occurred_at) FROM da_quote_audit_event a WHERE a.target_id=q.id AND a.organization_id=q.organization_id AND a.module='dogruadres-quote' AND a.action='quote.sent_recorded' AND a.deleted_at IS NULL) AS first_sent_audit_at,
+          (SELECT min(v.created_at) FROM da_quote_version v WHERE v.quote_id=q.id AND v.organization_id=q.organization_id AND v.deleted_at IS NULL) AS first_version_at
+        FROM da_quote q WHERE q.organization_id=$1 ORDER BY q.quote_number
+      `, [organizationId])
+    })
+    console.error("LEGACY_SQL_SYNTHETIC_DIAGNOSTIC " + JSON.stringify({ actual, expected, diagnostic }))
+  }
+  assert.deepEqual(actual, expected, "each synthetic quote must land in exactly its expected impact bucket; actual=" + JSON.stringify(actual))
   assert.deepEqual(Object.keys(rows[0]).sort(), ["bucket", "quote_count"], "SQL output must remain aggregate-only")
   console.log("PASS #779 legacy impact SQL executes on PG16 in READ ONLY mode (six synthetic buckets; aggregate-only output)")
 }
