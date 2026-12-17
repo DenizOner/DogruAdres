@@ -312,11 +312,11 @@ Başlangıçta suite içi phase timing eklenmeli; daha sonra ortak bootstrap fix
 
 ## 8. #866 için açık kalanlar
 
-- [ ] Source test runner'a sanitized phase/marker timing ölçümü ekle.
-- [ ] Ölçüm verisini producer provenance içine ekle; PII/credential/actor/fixture ID taşıma.
+- [x] Source test runner'a sanitized PASS-marker timing ölçümü ekle (her B22 marker için elapsed/since-previous delta; CI sonucu henüz bekleniyor).
+- [x] Ölçüm verisini producer provenance içine ekle; schema/sequence/monotonicity/exit summary doğrulaması fail-closed (gerçek CI manifesti henüz gözlenmedi).
 - [ ] Suite marker'larını semantik scenario manifesti ile eşle; line number değişse de marker identity kararlı olsun.
 - [ ] Baseline en az üç tekrarlanabilir yeni ölçümle doğrula; her run aynı source SHA, toolchain ve workflow context'ine bağlı olsun.
 - [ ] Store Admin / Commerce / Lifecycle gerçek test dependency graph'ını tamamla.
 - [ ] Issue #867 fixture split başlamadan önce no-cross-shard-state/teardown doğrulaması ekle.
 
-**Mevcut sonuç:** Tarihsel B22 Chrome/job baseline doğrulandı ve 113 source PASS marker envanteri çıkarıldı. Alt senaryo zamanlaması, bağımsız shard fixture'ları, CI workflow değişikliği ve yeni CI ölçümleri henüz yapılmış değildir. #866 kapatılmamalıdır.
+**Mevcut sonuç:** Tarihsel B22 Chrome/job baseline doğrulandı ve 113 source PASS marker envanteri çıkarıldı. Runner timing instrumentation, producer parsing/validation ve workflow zorunluluğu bu branch'e eklendi; fakat yeni branch CI koşusu henüz bu ölçüm manifestini üretip doğrulamadı. Bağımsız shard fixture'ları, semantik scenario→suite dependency map'i ve üç tekrarlı yeni CI ölçümü açık kalıyor. #866 kapatılmamalıdır.
