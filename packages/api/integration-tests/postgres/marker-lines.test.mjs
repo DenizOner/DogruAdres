@@ -26,10 +26,11 @@ test("B22 direct literal stdout records terminate in real LF, not backslash-n", 
 })
 
 test("F17 mandatory records remain exact standalone lines without intervening logs", () => {
-  const start = consumer.indexOf(
-    '        for(const marker of [\\n          "PASS B22 Chrome: Organization notification settings real keyboard activation'
+  const firstRequired = consumer.indexOf(
+    '"PASS B22 Chrome: Organization notification settings real keyboard activation'
   )
-  const end = consumer.indexOf("Required F17 browser journey missing:", start)
+  const start = consumer.lastIndexOf('        for(const marker of [', firstRequired)
+  const end = consumer.indexOf("Required F17 browser journey missing:", firstRequired)
   assert.ok(start >= 0 && end > start, "F17 exact-line consumer not found")
   const contract = consumer.slice(start, end)
   assert.ok(contract.includes('result.split("\\n").includes(marker)'))
