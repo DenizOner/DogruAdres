@@ -1061,8 +1061,10 @@ const GATE_CLI_PATH = fileURLToPath(new URL("./acceptance-gate.mjs", import.meta
 
 function runCli(inputJson) {
   return new Promise((resolve) => {
+    const childEnv = { ...process.env, ACCEPTANCE_GATE_INPUT: inputJson }
+    delete childEnv.ACCEPTANCE_ARTIFACTS_DIR
     const proc = spawn(process.execPath, [GATE_CLI_PATH], {
-      env: { ...process.env, ACCEPTANCE_GATE_INPUT: inputJson },
+      env: childEnv,
       encoding: "utf8",
     })
     let stdout = "", stderr = ""
