@@ -982,7 +982,7 @@ async function main() {
         assert.ok(readRow.read_at, "HR receipt marked read in HR-owned table")
         // Daily-digest preference queues a digest entry on decide (no amount).
         await tx.unsafe(
-          "insert into da_person_notification_preference(id,person_id,preferences,version) values ('dapref_rem06',$1,$2::jsonb,1) on conflict (person_id) do update set preferences=excluded.preferences",
+          "insert into da_person_notification_preference(id,person_id,preferences,version) values ('dapref_rem06',$1,$2::text::jsonb,1) on conflict (person_id) do update set preferences=excluded.preferences",
           [employeePerson, JSON.stringify({ organization_membership: { platform: true, email: "daily_digest", mobile: false } })],
         )
         await hr.service.decideLeave(ORG, req.id, "approve", null, ownerAdapter, hr.context)
