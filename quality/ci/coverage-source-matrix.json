@@ -3,6 +3,17 @@
   "workflow": ".github/workflows/identity-organization-foundation.yml",
   "rules": [
     {
+      "id": "browser-workspace-runtime",
+      "match": "^packages/api/src/workspaces/(?:features/.+/script|shared/runtime/lifecycle)\\.ts$",
+      "mode": "lcov-ast",
+      "proof": "AST LCOV for the TypeScript wrapper plus mandatory real B22 Chrome acceptance for browser-interpreted runtime templates",
+      "requiredCheck": "B22 browser acceptance and document scanner — Chrome and ClamAV",
+      "requiredFiles": [],
+      "requiredWorkflowText": [
+        "name: B22 browser acceptance and document scanner — Chrome and ClamAV"
+      ]
+    },
+    {
       "id": "quote-legacy-target-analysis-sql",
       "match": "^packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis\\.sql$",
       "mode": "alternative",

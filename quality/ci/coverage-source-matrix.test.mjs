@@ -62,3 +62,13 @@ test("alternative proof verifies the test file and workflow command", () => {
     assert.ok(validateCoverageEvidence("packages/api/scripts/personal-frontdoor.mjs", root).some((v) => v.includes("MISSING_REQUIRED_TEST_FILE")))
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
+
+test("workspace runtime scripts retain AST LCOV and require the B22 Chrome gate", () => {
+  const feature = classifyCoverageSource("packages/api/src/workspaces/features/quotes/script.ts")
+  const shared = classifyCoverageSource("packages/api/src/workspaces/shared/runtime/lifecycle.ts")
+  assert.equal(feature.id, "browser-workspace-runtime")
+  assert.equal(shared.id, "browser-workspace-runtime")
+  assert.equal(feature.mode, "lcov-ast")
+  assert.match(feature.requiredCheck, /Chrome/)
+  assert.ok(feature.requiredWorkflowText.includes("name: B22 browser acceptance and document scanner — Chrome and ClamAV"))
+})
