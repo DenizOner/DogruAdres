@@ -1,0 +1,93 @@
+name: Codecov Main Baseline
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codecov-main-baseline-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  baseline:
+    if: github.ref == 'refs/heads/main'
+    name: Trusted main coverage baseline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Verify exact Bun and install locked dependencies
+        run: |
+          set -euo pipefail
+          test "$(bun --version)" = '1.4.2'
+          bun install --frozen-lockfile
+      - name: Full API unit coverage for main baseline
+        working-directory: packages/api
+        env:
+          TEST_TYPE: unit
+        run: bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/main-baseline --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
+      - name: API source script behavior contracts
+        working-directory: packages/api
+        run: node --test scripts/dashboard-csp.unit.test.mjs integration-tests/session-vertical/frontdoor.unit.test.mjs
+      - name: Storefront full unit coverage for main baseline
+        working-directory: apps/storefront
+        run: bun test next.config.headers.test.ts next.config.image.test.ts 'src/app/[locale]/(auth)/register/__tests__/password-strength.unit.spec.ts' 'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen.unit.spec.tsx' src/app/api/revalidate/__tests__/revalidate-utils.unit.spec.ts src/components/cells/OrderCancel/__tests__/order-cancel.unit.spec.ts src/components/sections/CartReview/__tests__/stripe-payment-utils.unit.spec.ts src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx src/lib/auth/safe-workspace-return.test.ts src/lib/data/__tests__/cache-tags.unit.test.ts src/lib/data/__tests__/cart-address-utils.unit.test.ts src/lib/helpers/__tests__/compare-addresses.unit.test.ts src/lib/helpers/__tests__/hreflang.unit.spec.ts src/lib/helpers/__tests__/payment-session-utils.unit.spec.ts src/lib/helpers/__tests__/tracking-url.unit.spec.ts src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-main-baseline
+      - name: Admin full unit coverage for main baseline
+        working-directory: apps/admin
+        run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin-main-baseline
+      - name: Vendor full unit coverage for main baseline
+        working-directory: apps/vendor
+        run: bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor-main-baseline
+      - name: Collect and validate baseline coverage reports
+        id: reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          api='packages/api/coverage/main-baseline/lcov.info'
+          storefront='coverage/bun-storefront-main-baseline/lcov.info'
+          admin='coverage/bun-admin-main-baseline/lcov.info'
+          vendor='coverage/bun-vendor-main-baseline/lcov.info'
+          for report in "$api" "$storefront" "$admin" "$vendor"; do
+            test -s "$report" || { echo "ERROR: required main baseline LCOV report missing: $report" >&2; exit 1; }
+          done
+          sed -i -e 's|^SF:.*/packages/api/|SF:packages/api/|' -e 's|^SF:src/|SF:packages/api/src/|' "$api"
+          sed -i -e 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' -e 's|^SF:src/|SF:apps/storefront/src/|' -e 's|^SF:next.config|SF:apps/storefront/next.config|' "$storefront"
+          sed -i -e 's|^SF:.*/apps/admin/|SF:apps/admin/|' -e 's|^SF:src/|SF:apps/admin/src/|' "$admin"
+          sed -i -e 's|^SF:.*/apps/vendor/|SF:apps/vendor/|' -e 's|^SF:src/|SF:apps/vendor/src/|' "$vendor"
+          for report in "$api" "$storefront" "$admin" "$vendor"; do
+            if grep -qE '^SF:(/|(\./)?src/|next\.config)' "$report"; then
+              echo "ERROR: unnormalized SF path remains in $report" >&2
+              grep -E '^SF:(/|(\./)?src/|next\.config)' "$report" | head -n 5
+              exit 1
+            fi
+          done
+          echo "files=$api,$storefront,$admin,$vendor" >> "$GITHUB_OUTPUT"
+          echo "Trusted main baseline reports validated: 4"
+      - name: Upload trusted main coverage baseline to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          files: ${{ steps.reports.outputs.files }}
+          flags: dogruadres
+          name: dogruadres-main-baseline
+          fail_ci_if_error: true
+          version: v11.3.2
