@@ -452,7 +452,7 @@ async function run(){
             if(task.B22_SMTP_CANARY&&line.includes(task.B22_SMTP_CANARY))return
             if(!/^(PASS B22|PASS B06|OBSERVED B22|NOT TESTED B22|CLEANUP:)/.test(line))return
             relayed.add(line);lastProof=line.slice(0,160)
-            process.stdout.write(line+"\\n")
+            process.stdout.write(line+"\n")
             if(scenarioTiming&&line.startsWith("PASS B22")){
               const observedAt=process.hrtime.bigint()
               const elapsedMs=Math.round(Number(observedAt-scenarioStartedAt)/1e6)
@@ -462,7 +462,7 @@ async function run(){
                 elapsedMs,
                 sincePreviousMs:elapsedMs-previousScenarioElapsedMs,
                 marker:line.slice(0,400)
-              })+"\\n")
+              })+"\n")
               previousScenarioElapsedMs=elapsedMs
             }
           }
@@ -499,7 +499,7 @@ async function run(){
               version:1,markerCount:scenarioMarkerCount,
               durationMs:Math.round(Number(process.hrtime.bigint()-scenarioStartedAt)/1e6),
               exitCode,exitSignal
-            })+"\\n")
+            })+"\n")
           }
           const childError:Error|null=timedOut
             ?Object.assign(Error("spawnSync "+process.execPath+" ETIMEDOUT"),{code:"ETIMEDOUT"})
