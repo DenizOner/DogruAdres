@@ -27,8 +27,8 @@ if(typeof SQL!=="function")throw Error("Bun PostgreSQL driver unavailable")
 const scope = (process.env.PG_MFA_TEST_SCOPE ||
   process.argv.slice(2).find(arg => arg.startsWith("--scope="))?.split("=")[1] ||
   "all").toLowerCase()
-if (!["all", "mfa", "verification", "b22-ui", "b19-ui", "b02", "b04", "b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui"].includes(scope))
-  throw Error(`REFUSED: invalid PG_MFA_TEST_SCOPE: "${scope}". Allowed: all, mfa, verification, b22-ui, b19-ui, b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui`)
+if (!["all", "mfa", "verification", "b22-ui", "b19-ui", "b02", "b04", "b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui", "b22-audit"].includes(scope))
+  throw Error(`REFUSED: invalid PG_MFA_TEST_SCOPE: "${scope}". Allowed: all, mfa, verification, b22-ui, b22-audit, b19-ui, b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui`)
 if (scope === "b04-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B04_UI_DISPATCH_SCOPE !== "b04-ui"))
   throw Error("REFUSED: B04-UI requires explicit workflow_dispatch scope=b04-ui")
 if (scope === "b05-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B05_UI_DISPATCH_SCOPE !== "b05-ui"))
@@ -44,6 +44,11 @@ const isB22Auto = process.env.GITHUB_EVENT_NAME === "pull_request" && process.en
 const isB22Dispatch = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B22_UI_DISPATCH_SCOPE === "b22-ui"
 if (scope === "b22-ui" && !isB22Auto && !isB22Dispatch)
   throw Error("REFUSED: task-owned B22 UI only from approved PR or workflow_dispatch")
+
+const isB22AuditAuto = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.B22_AUDIT_AUTO_SCOPE === "b22-audit"
+const isB22AuditDispatch = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B22_AUDIT_DISPATCH_SCOPE === "b22-audit"
+if (scope === "b22-audit" && !isB22AuditAuto && !isB22AuditDispatch)
+  throw Error("REFUSED: task-owned B22 audit only from approved PR or workflow_dispatch")
 
 const isB19Auto = process.env.GITHUB_EVENT_NAME === "pull_request" && process.env.B19_UI_AUTO_SCOPE === "b19-ui"
 const isB19Dispatch = process.env.GITHUB_EVENT_NAME === "workflow_dispatch" && process.env.B19_UI_DISPATCH_SCOPE === "b19-ui"
@@ -268,6 +273,41 @@ async function run(){
       }
       // The harness readback session is a genuine foreign consumer to the child.
       await target.close()
+
+      if(scope==="b22-audit"){
+        // Audit lease/recovery gets an independent database and native worker
+        // process. No Chrome/Store UI suite state is shared with b22-browser-core.
+        const auditEnv:NodeJS.ProcessEnv={
+          ...nativeEnv,
+          REDIS_URL:undefined,
+          PG_MFA_TEST_SCOPE:"b22-audit",
+          B22_AUDIT_AUTO_SCOPE:process.env.B22_AUDIT_AUTO_SCOPE,
+          B22_AUDIT_DISPATCH_SCOPE:process.env.B22_AUDIT_DISPATCH_SCOPE,
+          DOGRUADRES_MFA_RUNTIME_ENABLED:"true",
+          DOGRUADRES_MFA_SETTINGS_ENABLED:"true",
+          DOGRUADRES_MFA_ENROLLMENT_ENABLED:"true",
+        }
+        const child=spawnSync(process.execPath,["run","medusa","exec",
+          "./integration-tests/postgres/audit-worker-isolated.exec.ts"],{
+          cwd:process.cwd(),env:auditEnv,encoding:"utf8",timeout:420000,maxBuffer:4*1024*1024,
+        })
+        const output=String(child.stdout??"").split("\n")
+          .filter(line=>/^PASS B22 (isolated audit fixture:|audit real ACK:|audit natural lease:|audit native scheduler and crash restart:|isolated audit recovery:)/.test(line))
+          .join("\n")
+        process.stdout.write(output+"\n")
+        if(child.error||child.status!==0){
+          const cause=sanitized(String(child.error??"")+String(child.stderr??"")+String(child.stdout??""))
+          throw Error("B22 isolated audit recovery failed; "+cause+"; no retry")
+        }
+        for(const marker of [
+          "PASS B22 isolated audit fixture:",
+          "PASS B22 audit real ACK:",
+          "PASS B22 audit natural lease:",
+          "PASS B22 audit native scheduler and crash restart:",
+          "PASS B22 isolated audit recovery:",
+        ]) assert.ok(output.split("\n").some(line=>line.startsWith(marker)),
+          "Missing required isolated audit proof: "+marker)
+      }
 
       if(scope==="b22-ui"){
         // R1 requires two primary identities, zero factors and an exclusive
@@ -814,10 +854,8 @@ async function run(){
           "Missing real Access/Index receipt, redaction and Organization timeline delivery for platform policy changes")
         assert.ok(audit.includes("PASS B22 real audit relay: primary native Customer Staff HTTPS policy events delivered with Customer actor, redacted durable ACKs and scoped Owner timeline"),
           "Missing linked Customer Staff HTTP producer and Access/Index relay acceptance")
-        for(const proof of ["PASS B22 audit real ACK: committed receipt lost,",
-          "PASS B22 audit natural lease: DB clock 60s,",
-          "PASS B22 audit native scheduler and crash restart: true Medusa cron,"])
-          assert.ok(audit.includes(proof),"Missing genuine native audit recovery: "+proof)
+        // Natural lease expiry, SIGKILL and native cron now run in the independent
+        // b22-audit job using a separate task-owned PostgreSQL 16 database.
       }
 
       if (scope === "b02") {
