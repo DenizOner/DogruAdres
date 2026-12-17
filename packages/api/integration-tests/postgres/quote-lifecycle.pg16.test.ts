@@ -459,8 +459,8 @@ async function verifyLegacyTargetImpactAnalysisSql() {
   const insertAudit = async (tx: Query, quoteId: string, key: string, action: string, occurredAt: string, fields: string[]) => {
     await tx.unsafe(
       `INSERT INTO "da_quote_audit_event"
-        (id, organization_id, actor_person_id, actor_type, actor_id, role_context, action, target_id, occurred_at, changed_fields)
-       VALUES ($1,$2,$3,'user',$3,'owner',$4,$5,$6::timestamptz,$7::jsonb)`,
+        (id, module, organization_id, actor_person_id, actor_type, actor_id, role_context, action, resource, target_id, occurred_at, changed_fields)
+       VALUES ($1,'dogruadres-quote',$2,$3,'user',$3,'owner',$4,'quote',$5,$6::timestamptz,$7::jsonb)`,
       [`daqaud_impact_${suffix}_${key}`, organizationId, actorId, action, quoteId, occurredAt, JSON.stringify({ fields })],
     )
   }
@@ -496,6 +496,18 @@ async function verifyLegacyTargetImpactAnalysisSql() {
     const explicit = await insertQuote(tx, "explicit", { targetContactId: other, recipientContactId: target })
     await insertAudit(tx, explicit, "explicit", "quote.version_created", "2026-12-14T10:00:00Z", ["active_version", "recipient_contact_id"])
 
+    // Prove the synthetic audit evidence itself matches the production CTE predicate.
+    const explicitAudit = await tx.unsafe(
+      `SELECT module, action, occurred_at, changed_fields->'fields' AS fields
+       FROM da_quote_audit_event WHERE target_id=$1 AND organization_id=$2`,
+      [explicit, organizationId],
+    )
+    assert.equal(explicitAudit.length, 1)
+    assert.equal(explicitAudit[0].module, "dogruadres-quote")
+    assert.equal(explicitAudit[0].action, "quote.version_created")
+    assert.ok(new Date(explicitAudit[0].occurred_at).getTime() > new Date("2026-12-13T15:49:00Z").getTime())
+    assert.ok((explicitAudit[0].fields as unknown[]).includes("recipient_contact_id"))
+
     // Bucket: already_correct — a proven target with no matching backfill evidence.
     await insertQuote(tx, "correct", { targetContactId: other, recipientContactId: null })
   })
@@ -524,6 +536,7 @@ async function verifyLegacyTargetImpactAnalysisSql() {
           (SELECT count(*)::int FROM da_quote_send s WHERE s.quote_id=q.id AND s.organization_id=q.organization_id AND s.deleted_at IS NULL AND s.id LIKE 'daqs_backfill_%') AS backfill_send_count,
           (SELECT count(*)::int FROM da_quote_version v WHERE v.quote_id=q.id AND v.organization_id=q.organization_id AND v.deleted_at IS NULL AND v.recipient_contact_id=q.target_contact_id AND v.version_number=q.active_version) AS active_version_match_count,
           (SELECT count(*)::int FROM da_quote_audit_event a WHERE a.target_id=q.id AND a.organization_id=q.organization_id AND a.module='dogruadres-quote' AND a.action='quote.version_created' AND a.deleted_at IS NULL AND a.occurred_at>'2026-12-13T15:49:00Z'::timestamptz AND a.changed_fields->'fields' @> '["recipient_contact_id"]'::jsonb) AS explicit_retarget_count,
+          (SELECT jsonb_build_object('module',a.module,'action',a.action,'occurred_at',a.occurred_at,'fields',a.changed_fields->'fields') FROM da_quote_audit_event a WHERE a.target_id=q.id AND a.organization_id=q.organization_id ORDER BY a.occurred_at DESC LIMIT 1) AS latest_audit_evidence,
           (SELECT min(a.occurred_at) FROM da_quote_audit_event a WHERE a.target_id=q.id AND a.organization_id=q.organization_id AND a.module='dogruadres-quote' AND a.action='quote.sent_recorded' AND a.deleted_at IS NULL) AS first_sent_audit_at,
           (SELECT min(v.created_at) FROM da_quote_version v WHERE v.quote_id=q.id AND v.organization_id=q.organization_id AND v.deleted_at IS NULL) AS first_version_at
         FROM da_quote q WHERE q.organization_id=$1 ORDER BY q.quote_number
