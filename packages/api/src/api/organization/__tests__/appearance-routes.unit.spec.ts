@@ -64,7 +64,6 @@ describe("KM-20 appearance route contract (mock-only)", () => {
     expect(res.status).toHaveBeenCalledWith(403)
     expect(service.personalSaveAppearance).not.toHaveBeenCalled()
   })
-})
 
   it("GET is no-store and returns 503 when the appearance feature is disabled", async () => {
     ;(enabled as jest.Mock).mockReturnValue(false)
@@ -116,3 +115,4 @@ describe("KM-20 appearance route contract (mock-only)", () => {
     expect(res.status).toHaveBeenCalledWith(403)
     expect(res.json).toHaveBeenLastCalledWith({ message: "Access denied" })
   })
+})
