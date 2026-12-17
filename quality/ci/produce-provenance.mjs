@@ -30,6 +30,24 @@ export const PRODUCER_DEFINITIONS = {
       },
     ],
   },
+  "b22-audit-recovery": {
+    artifactName: "b22-audit-recovery-provenance",
+    jobWorkflowName: "B22 Audit Lease & Native Worker Recovery — isolated PG16",
+    tests: [
+      {
+        id: "audit-worker-recovery:isolated",
+        logFile: "b22-audit-recovery.log",
+        markers: [
+          "PASS Medusa 2.21.2 CLI db:migrate: Foundation discovered and ledger recorded on disposable PG16",
+          "PASS B22 isolated audit fixture: native User/AuthIdentity, protected Owner, Organization, verified Member invitation, revoke and membership change; four canonical pending audit/outbox event types",
+          "PASS B22 audit real ACK: committed receipt lost, PG16 delivered, exactly one Index record, stale ACK rejected",
+          "PASS B22 audit natural lease: DB clock 60s, new token, attempt=2, stale denial, noncommitted ACK recovery and one Index record",
+          "PASS B22 audit native scheduler and crash restart: true Medusa cron, natural expired PG16 claim, persisted ACK, one Index record",
+          "PASS B22 isolated audit recovery: lost ACK, natural 60s PG16 lease expiry, task-owned SIGKILL and native Medusa cron verified on a separate disposable database",
+        ],
+      },
+    ],
+  },
   "b22-browser-admin-vehicle-verify": {
     artifactName: "b22-admin-vehicle-provenance",
     jobWorkflowName: "B22 Chrome — Vehicle, Admin SMTP & Verification",
