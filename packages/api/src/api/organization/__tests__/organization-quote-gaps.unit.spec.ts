@@ -17,6 +17,7 @@ import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import { GET as contactDetailGet } from "../contacts/[id]/detail/route"
 import { GET as profileGet, PATCH as profilePatch } from "../profile/route"
 import { GET as exportGet } from "../quotes/export/route"
+import { POST as quotePost } from "../quotes/route"
 import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 const ORG = "daorg_01"
@@ -758,5 +759,85 @@ describe("#779 G03/G04 route surfaces", () => {
     expect(res.body.missing_fields).toEqual(["phone", "address"])
     expect(res.body.code).toBe("QUOTE_COMPANY_INCOMPLETE")
     expect(capturedOptions.vehicleLabel).toBeUndefined()
+  })
+})
+
+describe("DA-QUOTE-REPAIR clone route contract", () => {
+  const previousIdentity = process.env.DOGRUADRES_IDENTITY_ENABLED
+  const previousOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+  const csrfToken = "c".repeat(43)
+  const makeResponse = () => {
+    const res: any = { statusCode: 0, body: null, headers: {} }
+    res.setHeader = (name: string, value: string) => { res.headers[name] = value; return res }
+    res.status = (status: number) => { res.statusCode = status; return res }
+    res.json = (body: any) => { res.body = body; return res }
+    return res
+  }
+  const makeRequest = (quoteSvc: any, vehicleSvc?: any) => {
+    const accessSvc = {
+      personalSession: async () => ({ csrf_hash: digest(csrfToken) }),
+      personalOrganizations: async () => ({
+        organizations: [{ id: ORG, role: "owner" }], actor_type: "customer", actor_id: "c_owner", person_id: "p_owner",
+      }),
+    }
+    return {
+      method: "POST",
+      query: { organization: ORG },
+      body: { action: "clone", source_quote_id: "daqt_source" },
+      headers: { cookie: "da_session=tok_valid", "x-csrf-token": csrfToken, origin: "http://127.0.0.1:9000" },
+      scope: {
+        resolve: (name: string) => {
+          if (name === "dogruadresAccess") return accessSvc
+          if (name === DOGRUADRES_QUOTE_MODULE) return quoteSvc
+          if (name === DOGRUADRES_VEHICLE_MODULE) return vehicleSvc
+          if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
+          return {}
+        },
+      },
+    }
+  }
+  beforeAll(() => {
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "http://127.0.0.1:9000"
+  })
+  afterAll(() => {
+    if (previousIdentity === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+    else process.env.DOGRUADRES_IDENTITY_ENABLED = previousIdentity
+    if (previousOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+    else process.env.DOGRUADRES_PUBLIC_ORIGIN = previousOrigin
+  })
+
+  test("rejects an unknown legacy target without a vehicle before clone/target resolution", async () => {
+    const quoteSvc = {
+      listQuotes: jest.fn().mockResolvedValue([{
+        id: "daqt_source", organization_id: ORG, vehicle_id: null, target_legacy_unknown: true,
+        target_contact_id: null, recipient_contact_id: "dacnt_legacy", deleted_at: null,
+      }]),
+      cloneQuote: jest.fn(),
+    }
+    const res = makeResponse()
+    await quotePost(makeRequest(quoteSvc) as any, res as any)
+    expect(res.statusCode).toBe(400)
+    expect(res.body).toEqual({ message: "Geçersiz teklif verisi" })
+    expect(res.headers["Cache-Control"]).toBe("no-store")
+    expect(quoteSvc.cloneQuote).not.toHaveBeenCalled()
+  })
+
+  test("does not use legacy recipient as clone target when a vehicle proves the source context", async () => {
+    const vehicle = { id: "daveh_vehicle", organization_id: ORG, plate: "34ABC123", make: "Test", model: "Model", deleted_at: null }
+    const quoteSvc = {
+      listQuotes: jest.fn().mockResolvedValue([{
+        id: "daqt_source", organization_id: ORG, vehicle_id: vehicle.id, target_legacy_unknown: true,
+        target_contact_id: null, recipient_contact_id: "dacnt_legacy", deleted_at: null,
+      }]),
+      cloneQuote: jest.fn().mockResolvedValue({ id: "daqt_clone", quote_number: "TKL-CLONE", created_by_person_id: "p_owner" }),
+    }
+    const vehicleSvc = { listVehicles: jest.fn().mockResolvedValue([vehicle]) }
+    const res = makeResponse()
+    await quotePost(makeRequest(quoteSvc, vehicleSvc) as any, res as any)
+    expect(vehicleSvc.listVehicles).toHaveBeenCalledWith({ id: vehicle.id, organization_id: ORG }, { take: 2 })
+    expect(quoteSvc.cloneQuote).toHaveBeenCalledWith(ORG, "daqt_source", expect.any(Function), {}, expect.objectContaining({ companySnapshot: expect.any(Object) }))
+    expect(res.statusCode).toBe(201)
+    expect(res.body.quote.id).toBe("daqt_clone")
   })
 })

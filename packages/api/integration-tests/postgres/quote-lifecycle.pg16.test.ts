@@ -7,6 +7,8 @@
  */
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { Migration20261205000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261205000001"
 import { Migration20261205030000 } from "../../src/modules/dogruadres-quote/migrations/Migration20261205030000"
 import { Migration20261206000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261206000001"
@@ -397,7 +399,7 @@ async function applyMigration(mig: { up(): Promise<void> }) {
 // (no person names, emails, phones or quote identifiers) may leave the query.
 async function verifyLegacyTargetImpactAnalysisSql() {
   const bun = (globalThis as any).Bun
-  const sql = await bun.file(new URL("../../src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql", import.meta.url)).text()
+  const sql = readFileSync(resolve(__dirname, "../../src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql"), "utf8")
   const executableSql = sql.replace(/^\s*--.*$/gm, "").trim()
   assert.match(executableSql, /^WITH\s+explicit\s+AS\s*\(/i, "impact analysis must be a read-only CTE query")
   assert.match(executableSql, /SELECT\s+"bucket",\s*count\(\*\)::bigint\s+AS\s+"quote_count"/i)
