@@ -14,7 +14,7 @@ const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PRO
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
-const trusted = c => true
+const trusted = c => c.user?.type === 'User' && ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association)
 const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' && c.user?.type === 'Bot'
 const marked = (c, marker) => typeof c.body === 'string' && c.body.startsWith(marker + '\n')
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
