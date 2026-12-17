@@ -136,7 +136,7 @@ async function insertRow(tx: Query, table: string, data: Record<string, any>): P
       } else if (data[col] != null) {
         cols.push(col)
         const p = `$${params.length + 1}`
-        placeholders.push(JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : `${p}::text`)
+        placeholders.push(JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : typeof data[col] === "boolean" ? `${p}::boolean` : `${p}::text`)
         params.push(bindValue(col, data[col]))
       } else if (col === "created_at" || col === "updated_at") {
         cols.push(col)
@@ -210,7 +210,7 @@ async function updateRow(tx: Query, table: string, data: Record<string, any>): P
     for (const col of meta.columns) {
       if (col === "id" || data[col] == null) continue
       const p = `$${params.length + 1}`
-      sets.push(`"${col}" = ${JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : `${p}::text`}`)
+      sets.push(`"${col}" = ${JSON_COLS.has(col) && data[col] !== null && typeof data[col] === "object" ? `${p}::jsonb` : typeof data[col] === "boolean" ? `${p}::boolean` : `${p}::text`}`)
       params.push(bindValue(col, data[col]))
     }
     if (!sets.some((s) => s.startsWith('"updated_at"'))) sets.push(`"updated_at" = now()`)
