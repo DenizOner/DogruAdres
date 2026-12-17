@@ -160,7 +160,7 @@ describe("PersonalNotifications legacy action projection matrix", () => {
     { action: "organization.membership_changed", mode: null, title: "Şirket yetkiniz güncellendi", description: "üyeliğiniz veya rolünüz güncellendi", organization: "Sentetik A.Ş." },
     { action: "organization.membership_permissions_retired", mode: null, title: "Yetkileriniz sıfırlandı", description: "izinler sıfırdan tanımlanır", organization: "Sentetik A.Ş." },
     { action: "organization.application_in_review", mode: null, title: "Başvurunuz incelemeye alındı", description: "platform incelemesine alındı", organization: null },
-    { action: "organization.application_correction_requested", mode: null, title: "Başvurunuzda düzeltme istendi", description: "Düzeltme istendi", organization: null },
+    { action: "organization.application_correction_requested", mode: null, title: "Başvurunuzda düzeltme istendi", description: "düzeltme istendi", organization: null },
     { action: "organization.application_rejected", mode: null, title: "Başvurunuz reddedildi", description: "platform incelemesi sonucunda reddedildi", organization: null },
     { action: "organization.application_approved", mode: null, title: "Başvurunuz onaylandı", description: "şirketiniz oluşturuldu", organization: null },
   ])("projects $action ($mode) without leaking staff details", async ({ action, mode, title, description, organization }) => {
