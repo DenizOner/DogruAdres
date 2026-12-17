@@ -32,6 +32,7 @@ test("canonical policy rejects weakened, informational or missing-report-success
 test("canonical patch path filters preserve LCOV sources and exclude named alternative-evidence families", () => {
   const paths = getCoveragePolicy().patch.paths
   assert.ok(paths.includes("packages/api/src/"))
+  assert.ok(paths.includes("packages/api/medusa-config.ts"))
   assert.ok(paths.includes("apps/storefront/src/"))
   for (const path of ["!packages/api/src/modules/dogruadres-quote/migrations/","!packages/api/src/modules/dogruadres-hr/migrations/","!packages/api/src/workspaces/features/**/script.ts","!packages/api/src/workspaces/shared/runtime/lifecycle.ts","!apps/storefront/src/**/*.css","!apps/admin/src/i18n/*.json","!apps/vendor/src/i18n/*.json"]) assert.ok(paths.includes(path), path)
 })
