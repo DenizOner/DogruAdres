@@ -57,13 +57,16 @@ describe("PermissionGroupOperations JSONB parameter bindings", () => {
     const insert = manager.execute.mock.calls.find(([sql]) =>
       String(sql).includes("insert into da_organization_permission_group")
     )
+    if (!result) throw new Error("Owner group list unexpectedly denied")
+    if (!insert) throw new Error("Lazy Owner group INSERT was not reached")
+    const parameters = insert[1]
+    if (!parameters) throw new Error("Lazy Owner group INSERT had no parameter array")
     expect(result).toHaveLength(1)
     expect(result[0].system_group_id).toBe("daggrp_owner")
-    expect(insert).toBeDefined()
-    expect(String(insert?.[0])).toContain("?::text::jsonb")
-    expect(insert?.[1]).toHaveLength(5)
-    expect(typeof insert?.[1][2]).toBe("string")
-    expect(JSON.parse(String(insert?.[1][2]))).toEqual(
+    expect(String(insert[0])).toContain("?::text::jsonb")
+    expect(parameters).toHaveLength(5)
+    expect(typeof parameters[2]).toBe("string")
+    expect(JSON.parse(String(parameters[2]))).toEqual(
       expect.arrayContaining(["buyer.purchase", "membership.manage"])
     )
   })
@@ -90,12 +93,15 @@ describe("PermissionGroupOperations JSONB parameter bindings", () => {
     const insert = manager.execute.mock.calls.find(([sql]) =>
       String(sql).includes("insert into da_organization_permission_group")
     )
+    if (!result) throw new Error("Normal permission group creation was denied")
+    if (!insert) throw new Error("Normal group INSERT was not reached")
+    const parameters = insert[1]
+    if (!parameters) throw new Error("Normal group INSERT had no parameter array")
     expect(result).toMatchObject({ name: "Destek", is_system_owner_group: false, version: 1 })
-    expect(insert).toBeDefined()
-    expect(String(insert?.[0])).toContain("?::text::jsonb")
-    expect(insert?.[1]).toHaveLength(6)
-    expect(insert?.[1][3]).toBe(JSON.stringify(actions))
-    expect(JSON.parse(String(insert?.[1][3]))).toEqual(actions)
+    expect(String(insert[0])).toContain("?::text::jsonb")
+    expect(parameters).toHaveLength(6)
+    expect(parameters[3]).toBe(JSON.stringify(actions))
+    expect(JSON.parse(String(parameters[3]))).toEqual(actions)
     expect(manager.flush).toHaveBeenCalledTimes(1)
   })
 
@@ -128,12 +134,15 @@ describe("PermissionGroupOperations JSONB parameter bindings", () => {
     const update = manager.execute.mock.calls.find(([sql]) =>
       String(sql).includes("update da_organization_permission_group")
     )
+    if (!result) throw new Error("Normal permission group update was denied")
+    if (!update) throw new Error("Normal group UPDATE was not reached")
+    const parameters = update[1]
+    if (!parameters) throw new Error("Normal group UPDATE had no parameter array")
     expect(result).toMatchObject({ id: "daggrp_support", name: "Destek", version: 5 })
-    expect(update).toBeDefined()
-    expect(String(update?.[0])).toContain("actions = ?::text::jsonb")
-    expect(update?.[1]).toHaveLength(4)
-    expect(update?.[1][1]).toBe(JSON.stringify(actions))
-    expect(JSON.parse(String(update?.[1][1]))).toEqual(actions)
+    expect(String(update[0])).toContain("actions = ?::text::jsonb")
+    expect(parameters).toHaveLength(4)
+    expect(parameters[1]).toBe(JSON.stringify(actions))
+    expect(JSON.parse(String(parameters[1]))).toEqual(actions)
     expect(manager.flush).toHaveBeenCalledTimes(1)
   })
 })
