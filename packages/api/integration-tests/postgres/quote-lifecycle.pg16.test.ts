@@ -460,7 +460,7 @@ async function verifyLegacyTargetImpactAnalysisSql() {
     await tx.unsafe(
       `INSERT INTO "da_quote_audit_event"
         (id, module, organization_id, actor_person_id, actor_type, actor_id, role_context, action, resource, target_id, occurred_at, changed_fields)
-       VALUES ($1,'dogruadres-quote',$2,$3,'user',$3,'owner',$4,'quote',$5,$6::timestamptz,$7::jsonb)`,
+       VALUES ($1,'dogruadres-quote',$2,$3,'user',$3,'owner',$4,'quote',$5,$6::timestamptz,($7::text)::jsonb)`,
       [`daqaud_impact_${suffix}_${key}`, organizationId, actorId, action, quoteId, occurredAt, JSON.stringify({ fields })],
     )
   }
@@ -507,7 +507,8 @@ async function verifyLegacyTargetImpactAnalysisSql() {
     assert.equal(explicitAudit.length, 1)
     assert.equal(explicitAudit[0].module, "dogruadres-quote")
     assert.equal(explicitAudit[0].action, "quote.version_created")
-    console.error("LEGACY_SQL_EXPLICIT_AUDIT_FIXTURE " + JSON.stringify(explicitAudit[0]))
+    assert.equal(explicitAudit[0].changed_fields_type, "object")
+    assert.deepEqual(explicitAudit[0].fields, ["active_version", "recipient_contact_id"])
     assert.ok(new Date(explicitAudit[0].occurred_at).getTime() > new Date("2026-12-13T15:49:00Z").getTime())
     assert.ok((explicitAudit[0].fields as unknown[]).includes("recipient_contact_id"))
 
