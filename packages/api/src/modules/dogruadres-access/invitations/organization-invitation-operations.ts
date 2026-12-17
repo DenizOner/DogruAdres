@@ -340,11 +340,6 @@ export class OrganizationInvitationOperations {
         ],
         sharedContext
       )
-      // The raw notification receipt references the newly created audit row.
-      // Flush Medusa's module entities through the same transaction manager
-      // before issuing that FK-bearing SQL, matching changeMembership's
-      // audit -> flush -> native SQL ordering. This does not commit the
-      // transaction or weaken the audit/receipt foreign-key invariant.
       const auditManager = sharedContext.transactionManager as { flush(): Promise<void> }
       await auditManager.flush()
       await insertNotificationReceipt(db, person.id, joinedAudit.id)
