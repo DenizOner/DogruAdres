@@ -482,6 +482,7 @@ async function verifyLegacyTargetImpactAnalysisSql() {
     await insertVersion(tx, suspect, 1, target, "2026-12-10T10:00:00Z")
     await insertVersion(tx, suspect, 2, other, "2026-12-12T00:00:00Z")
     await insertSend(tx, suspect, "suspect", target, true)
+    await insertAudit(tx, suspect, "suspect", "quote.sent_recorded", "2026-12-13T00:00:00Z", ["status", "sent_at"])
 
     // Bucket: uncertain_stays_unknown — the quote has no trusted target but
     // does retain legacy-recipient and send evidence.
