@@ -1,13 +1,14 @@
 import { test } from 'node:test'
 import { createHash } from 'node:crypto'
 import { deflateRawSync } from 'node:zlib'
-import { taskSnapshot, checkTask, reportVersion, readIntegratedTarget } from './task-completion-gate.mjs'
+import { taskSnapshot, checkTask, reportVersion, readIntegratedTarget, extractPriorReportFindings } from './task-completion-gate.mjs'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseGapReport, parseGapReportV2, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { validateSessionIndependence } from './session-contract.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
@@ -17,7 +18,16 @@ const comment = (body, id = 1, updated_at = early) => ({ id, body, updated_at, u
 const reviewFp = reviewDiffFingerprint({ prFiles: [] })
 const review = (overrides = {}, id = 1, stamp = early) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
-    writers: 'writer session', reviewer: 'separate session', transport: 'relay', inspected: 'source',
+    writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'source',
+    coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
+    verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
+  return comment(['REVIEW-PROVENANCE-v2', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
+}
+// v1-format review report: used only by the legacy parseReview() transition tests
+// (R1-R12). v1 reports do NOT authorize a new merge under the v2 gate.
+const reviewV1 = (overrides = {}, id = 1, stamp = early) => {
+  const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
+    writers: 'writer-session', reviewer: 'reviewer-session', transport: 'relay', inspected: 'source',
     coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
     verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
   return comment(['REVIEW-PROVENANCE-v1', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
@@ -34,11 +44,11 @@ const gap = (overrides = {}, id = 2, stamp = done) => {
     comments: [review()], timeline: [], ci: ciFixture(), createdAt: early, author: user.login, body: 'Scope' }
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     feedbackVersion: gapFeedbackVersion(baseSnap), ciEvidenceFingerprint: ciEvidenceFingerprint(baseSnap.ci),
-    writers: 'writer session', reviewer: 'gap session', transport: 'relay', inspected: 'complete diff',
+    writer_session_ids: 'writer-session', reviewer_session_id: 'gap-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'complete diff',
     coverage: 'requirements traced end to end', evidence: 'executed tests and CI', findings: 'none',
     required_proof: 'VERIFIED', independence: 'VERIFIED', read_only: 'true', resolves: 'none',
     verdict: 'GAP PASS', ...overrides }
-  return comment(['TASK-GAP-AUDIT-v2', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
+  return comment(['TASK-GAP-AUDIT-v3', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
 function planFixture(decisions = {}) {
   const jobs = {}
@@ -89,7 +99,7 @@ test('absence of Codex never blocks; unresolved Codex findings stay adverse inve
 })
 
 test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
-  assert.notEqual(parseGapReportV2(gap()), null)
+  assert.notEqual(parseGapReportV3(gap()), null)
   assert.equal(parseGapReport(gap()), null)
   assert.equal(parseGapReportV2({ ...gap(), author_association: 'NONE' }), null)
   assert.deepEqual(evaluate(good()).failures, [])
@@ -99,7 +109,7 @@ test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
     gap({ HEAD_SHA: base }), gap({ base_SHA: head }), gap({ target: 'DenizOner/DogruAdres PR #2' }),
     gap({ required_proof: 'INCOMPLETE' }), gap({ findings: 'Open defect' }),
     gap({ independence: 'UNVERIFIED' }), gap({ read_only: 'false' }),
-    gap({ writers: 'UNVERIFIED writer' }), gap({ reviewer: 'UNKNOWN' }),
+    gap({ writer_session_ids: 'UNVERIFIED' }), gap({ reviewer_session_id: 'UNKNOWN' }),
     gap({ feedbackVersion: '0'.repeat(64) }), gap({ ciEvidenceFingerprint: '0'.repeat(64) }),
     { ...gap(), author_association: 'NONE' },
     comment('TASK-GAP-AUDIT-v2\ntarget: malformed', 2, done)
@@ -250,7 +260,7 @@ test('GAP is required only at final check stage, not pre-ci/pre-ready', () => {
 test('independent proof must be current and explicit', () => {
   for (const r of [review({ verdict:'BLOCKED' }), review({ verdict:'CHANGES REQUIRED' }),
     review({ HEAD_SHA:head.slice(0,7) }), review({ HEAD_SHA:base }), review({ base_SHA:head }),
-    review({ required_proof:'INCOMPLETE' }), review({ writers:'UNVERIFIED' }), review({ findings:'Open defect' }),
+    review({ required_proof:'INCOMPLETE' }), review({ writer_session_ids:'UNVERIFIED' }), review({ findings:'Open defect' }),
     comment(review().body.replace('coverage: tested scenarios\n', '')),
     { ...review(), author_association:'NONE' }]) {
     const s = good(); s.comments[0] = r; blocked(s, 'PR-READY-03')
@@ -706,15 +716,23 @@ function taskFixture() {
   anchorScope()
   const make = () => {
     const identity = taskSnapshot(scope,options)
-    const report = {schema:'TASK-COMPLETION-PROVENANCE-v1',kind:'parent-task',reportId:'audit-1',...identity,
-      reviewer:'independent-3',writers:[...scope.writers],independence:'VERIFIED',readOnly:true,provenance:'Separate actual execution',
+    const report = {schema:'TASK-COMPLETION-PROVENANCE-v2',kind:'parent-task',reportId:'audit-1',...identity,
+      reviewerSessionId:'independent-3',writerSessionIds:[...scope.writers],independence:'VERIFIED',readOnly:true,reviewerProvenance:'Separate actual execution',
       sources:scope.sources.map(x=>x.id),rows:scope.requirements.map(r=>r.disposition==='excluded'?
         {id:r.id,sources:r.sources,status:'AUTHORIZED EXCLUSION',authorizationSource:r.exclusion.source,rationale:'Explicit owner decision',criteria:[]}:
         {id:r.id,sources:r.sources,status:'COMPLETE',implementation:['exact source'],
           criteria:r.criteria.map(c=>c.disposition==='excluded'?
             {id:c.id,status:'AUTHORIZED EXCLUSION',authorizationSource:c.exclusion.source,rationale:'Explicit owner decision'}:
             {id:c.id,status:'VERIFIED',proof:c.proof,evidence:['actual proof']})}),
-      reconciles:scope.priorReports.map(x=>({id:x.id,sha256:x.sha256,evidence:['Verified correction and retention']})),
+      reconciles:scope.priorReports.map(x=>{
+        const old=JSON.parse(bytes.get(x.file))
+        const inv=extractPriorReportFindings(old,x)
+        return {id:x.id,priorSchema:old.schema,sha256:x.sha256,evidence:['Verified correction and retention'],
+          findings:inv.findings.map(f=>({findingId:f.findingId,fingerprint:f.fingerprint,status:'RESOLVED',
+            ...(f.requirementId!==null?{relatedRequirementId:f.requirementId}:{}),
+            ...(f.criterionId!==null?{relatedCriterionId:f.criterionId}:{}),
+            resolutionEvidence:['Fixed in quality/automation/task-completion-gate.mjs; verified with node --test quality/automation/task-completion-gate.test.mjs (PASS) for '+f.findingId]}))}
+      }),
       findings:[],verdict:'PASS'}
     const closure = {...identity,reportVersion:reportVersion(report),learning:{status:'COMPLETE',evidence:['Existing learning checkpoint']},
       deliveries:scope.deliveries.map(x=>({id:x.id,status:'VERIFIED',evidence:['Exact accepted delivery']}))}
@@ -749,9 +767,9 @@ test('task completion validates the complete independent matrix and separate lea
 test('task completion requires actual writer inventory, separate reviewer and verified read-only provenance',()=>{
   const f=taskFixture()
   for(const change of [
-    r=>r.report.reviewer='author-1',r=>r.report.writers=['worker-2'],r=>r.report.writers.push('worker-2'),
-    r=>r.report.independence='UNVERIFIED',r=>r.report.readOnly=false,r=>r.report.provenance='UNKNOWN',
-    r=>r.report.reviewer='UNVERIFIED'
+    r=>r.report.reviewerSessionId='author-1',r=>r.report.writerSessionIds=['worker-2'],r=>r.report.writerSessionIds.push('worker-2'),
+    r=>r.report.independence='UNVERIFIED',r=>r.report.readOnly=false,r=>r.report.reviewerProvenance='UNKNOWN',
+    r=>r.report.reviewerSessionId='UNVERIFIED'
   ]){
     const r=f.make();change(r);r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r,/reviewer provenance/)
   }
@@ -949,7 +967,7 @@ test('R3 post-transition report without engineering_challenge is rejected', () =
 test('R4 historical compatibility and edited-report boundary', () => {
   const present = good(); present.comments[0] = challenged({ engineering_challenge: 'ACCEPTABLE' }, beforeBoundary)
   assert.ok(!evaluate(present).failures.includes('PR-READY-03'))
-  const original = review({}, 7, beforeBoundary)
+  const original = reviewV1({}, 7, beforeBoundary)
   assert.notEqual(parseReview(original), null)
   const edited = { ...original, updated_at: afterBoundary, body: original.body + '\n  Edited after the boundary' }
   assert.equal(parseReview(edited), null)
@@ -974,7 +992,8 @@ test('R7 duplicate, malformed or inconsistent engineering_challenge values are r
   assert.equal(parseReview(challenged({ engineering_challenge: 'PREFERENCE' }, afterBoundary)), null)
 })
 test('R8 Category A and B coexist with A in findings and B detail preserved', () => {
-  const c = challenged({ verdict: 'CHANGES REQUIRED', findings: 'Category A: unjustified duplication creates maintenance risk', engineering_challenge: 'CONFIRMED-FINDINGS' }, afterBoundary, 'Category B: optional extraction could simplify a future change; current structure remains acceptable.')
+  const c = reviewV1({ verdict: 'CHANGES REQUIRED', findings: 'Category A: unjustified duplication creates maintenance risk', engineering_challenge: 'CONFIRMED-FINDINGS' }, 8, afterBoundary)
+  c.body += '\n  Category B: optional extraction could simplify a future change; current structure remains acceptable.'
   const parsed = parseReview(c)
   assert.notEqual(parsed, null)
   assert.equal(parsed.engineering_challenge, 'CONFIRMED-FINDINGS')
@@ -1177,4 +1196,566 @@ test('PH1-14 scenario declaration is mandatory: absent or empty inventory withou
   const strayRows=ok.make(); strayRows.report.scenarioRows=[{id:'E2E-99',status:'VERIFIED',evidence:['fabricated']}]; strayRows.closure.reportVersion=reportVersion(strayRows.report); taskBlock(ok,strayRows,/Unexpected scenario evidence/)
   const emptyRows=ok.make(); emptyRows.report.scenarioRows=[]; emptyRows.closure.reportVersion=reportVersion(emptyRows.report); taskPass(ok,emptyRows)
 })
+
+// Session-independence contract (canonical): transport account denizoner is
+// shared; independence is distinct real session IDs, never account/human/model/agent.
+test('session contract: same denizoner account + different real sessions => PASS', () => {
+  assert.equal(validateSessionIndependence('session-A', 'session-B').valid, true)
+  assert.equal(validateSessionIndependence('session-A,session-C', 'session-B').valid, true)
+  assert.deepEqual(validateSessionIndependence('session-A,session-C', 'session-B').writers, ['session-A', 'session-C'])
+  assert.equal(validateSessionIndependence('session-A', 'session-B').reviewer, 'session-B')
+  assert.deepEqual(validateSessionIndependence('session-A', 'session-B').reasons, [])
+})
+test('session contract: same session writer/reviewer => BLOCKED', () => {
+  assert.equal(validateSessionIndependence('session-A', 'session-A').valid, false)
+  assert.ok(validateSessionIndependence('session-A', 'session-A').reasons.includes('REVIEWER_IS_WRITER'))
+  assert.equal(validateSessionIndependence('session-A,session-B', 'session-B').valid, false)
+  assert.ok(validateSessionIndependence('session-A,session-B', 'session-B').reasons.includes('REVIEWER_IS_WRITER'))
+})
+test('session contract: empty writers or reviewer => BLOCKED', () => {
+  assert.equal(validateSessionIndependence('', 'session-B').valid, false)
+  assert.ok(validateSessionIndependence('', 'session-B').reasons.includes('EMPTY_WRITER_SESSIONS'))
+  assert.equal(validateSessionIndependence('session-A', '').valid, false)
+  assert.ok(validateSessionIndependence('session-A', '').reasons.includes('EMPTY_REVIEWER_SESSION'))
+  assert.equal(validateSessionIndependence('', '').valid, false)
+})
+test('session contract: duplicate writer session => BLOCKED', () => {
+  assert.equal(validateSessionIndependence('session-A,session-A', 'session-B').valid, false)
+  assert.ok(validateSessionIndependence('session-A,session-A', 'session-B').reasons.includes('DUPLICATE_WRITER_SESSION'))
+})
+test('session contract: UNVERIFIED / UNKNOWN / BLOCKED tokens => BLOCKED', () => {
+  for (const token of ['UNVERIFIED', 'UNKNOWN', 'BLOCKED']) {
+    assert.equal(validateSessionIndependence(token, 'session-B').valid, false)
+    assert.equal(validateSessionIndependence('session-A', token).valid, false)
+  }
+})
+test('session contract: malformed/missing session fields => BLOCKED', () => {
+  assert.equal(validateSessionIndependence(undefined, 'session-B').valid, false)
+  assert.equal(validateSessionIndependence('session-A', undefined).valid, false)
+  assert.equal(validateSessionIndependence(null, null).valid, false)
+})
+test('review gate: same session as writer and reviewer does not authorize PASS (PR-READY-03)', () => {
+  const s = good(); s.comments[0] = review({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' }); blocked(s, 'PR-READY-03')
+  const dup = good(); dup.comments[0] = review({ writer_session_ids: 'writer-session,writer-session', reviewer_session_id: 'reviewer-session' }); blocked(dup, 'PR-READY-03')
+  const empty = good(); empty.comments[0] = review({ writer_session_ids: '', reviewer_session_id: 'reviewer-session' }); blocked(empty, 'PR-READY-03')
+  const unverified = good(); unverified.comments[0] = review({ writer_session_ids: 'UNVERIFIED', reviewer_session_id: 'reviewer-session' }); blocked(unverified, 'PR-READY-03')
+})
+test('review gate: same denizoner account with distinct sessions still passes PR-READY-03', () => {
+  const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+})
+test('gap gate: same session writer/reviewer does not authorize GAP PASS (PR-GAP-01)', () => {
+  const s = good(); s.comments[1] = gap({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' }); blocked(s, 'PR-GAP-01')
+  const distinct = good(); distinct.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  assert.ok(!evaluate(distinct, { requireLearning: false }).failures.includes('PR-GAP-01'))
+})
+
+test('review gate: reviewer field with same session ID + date suffix is BLOCKED (identity must be opaque)', () => {
+  const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session — 16.12.2026' }); blocked(s, 'PR-READY-03')
+  const u = good(); u.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session | execution-reference' }); blocked(u, 'PR-READY-03')
+})
+test('review gate: reviewer field with two IDs is BLOCKED', () => {
+  const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session,other-session' }); blocked(s, 'PR-READY-03')
+})
+test('review gate: reviewer description in separate provenance field with clean ID passes PR-READY-03', () => {
+  const s = good()
+  s.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', transport: 'relay' })
+  // provenance/execution reference is carried outside the identity field; identity stays opaque.
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+})
+test('gap gate: reviewer field with same session ID + execution URL is BLOCKED (PR-GAP-01)', () => {
+  const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session https://ci.example.com/exec/123' }); blocked(s, 'PR-GAP-01')
+})
+test('gap gate: distinct opaque sessions pass PR-GAP-01', () => {
+  const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
+})
+
+// F5: Review Gate retry mechanism exercised in the real fetchProofVerifications decision flow.
+// Production's `api` is sync (gh execFileSync), so the injected apiImpl is sync here to mirror it.
+function reusedPlan(overrides = {}) {
+  const job = {
+    context: 'b22-browser-core',
+    decision: 'REUSED',
+    proofRunId: '777',
+    proofAttempt: 1,
+    proofJobName: 'B22 browser acceptance and document scanner — Chrome and ClamAV',
+    proofHeadSha: head,
+    proofJobId: 555,
+    proofCheckRunId: 666,
+    ...overrides,
+  }
+  return { schema: 'CI-IMPACT-PLAN-v1', repository: 'DenizOner/DogruAdres', pr: 1, headSha: head,
+    baseSha: base, mainSha: base, mergeTreeId: 'e'.repeat(40), mode: 'impact-scoped',
+    reason: 'impact_classified', jobs: { 'b22-browser-core': job } }
+}
+const runDoc = { id: 777, workflow_id: FOUNDATION_WORKFLOW_ID, path: FOUNDATION_WORKFLOW_PATH,
+  name: FOUNDATION_WORKFLOW_NAME, event: 'pull_request', run_attempt: 1, status: 'completed',
+  conclusion: 'success', repository: { full_name: 'DenizOner/DogruAdres' }, head_sha: head }
+const jobDoc = { id: 555, name: 'B22 browser acceptance and document scanner — Chrome and ClamAV',
+  check_run_url: 'https://api.github.com/repos/DenizOner/DogruAdres/check-runs/666',
+  run_id: 777, run_attempt: 1, status: 'completed', conclusion: 'success', head_sha: head,
+  workflow_name: FOUNDATION_WORKFLOW_NAME }
+test('review gate: retry 502 → 200 verifies producer (real fetchProofVerifications flow)', () => {
+  let runCalls = 0, jobsCalls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) {
+        runCalls++
+        if (runCalls === 1) throw Object.assign(new Error('GitHub Actions API HTTP 502'), { status: 502 })
+        return runDoc
+      }
+      if (path.includes('/attempts/1/jobs')) {
+        jobsCalls++
+        if (jobsCalls === 1) throw Object.assign(new Error('GitHub Actions API HTTP 502'), { status: 502 })
+        return { jobs: [jobDoc], total_count: 1 }
+      }
+      throw new Error('unexpected path: ' + path)
+    },
+  })
+  assert.equal(runCalls, 2)
+  assert.equal(jobsCalls, 2)
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+test('review gate: continuous 502 exhausts retry → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('GitHub Actions API HTTP 502'), { status: 502 }) },
+  })
+  assert.equal(calls, 3) // maxAttempts = 3
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: HTTP 403 is not retried → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('forbidden'), { status: 403 }) },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: wrong run identity is not retried → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return { ...runDoc, id: 999 }
+      return { jobs: [jobDoc], total_count: 1 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: duplicate job → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return runDoc
+      return { jobs: [jobDoc, { ...jobDoc, id: 556 }], total_count: 2 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: malformed JSON / bad batch → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return runDoc
+      throw new SyntaxError('Unexpected token')
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: 503 → 200 verifies producer (retry)', () => {
+  let runCalls = 0, jobsCalls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) {
+        runCalls++
+        if (runCalls === 1) throw Object.assign(new Error('GitHub Actions API HTTP 503'), { status: 503 })
+        return runDoc
+      }
+      if (path.includes('/attempts/1/jobs')) {
+        jobsCalls++
+        if (jobsCalls === 1) throw Object.assign(new Error('GitHub Actions API HTTP 503'), { status: 503 })
+        return { jobs: [jobDoc], total_count: 1 }
+      }
+      throw new Error('unexpected path: ' + path)
+    },
+  })
+  assert.equal(runCalls, 2)
+  assert.equal(jobsCalls, 2)
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+test('review gate: network reset → retried and verified', () => {
+  let runCalls = 0, jobsCalls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) {
+        runCalls++
+        if (runCalls === 1) throw Object.assign(new Error('connect ECONNRESET 127.0.0.1:443'), { code: 'ECONNRESET' })
+        return runDoc
+      }
+      if (path.includes('/attempts/1/jobs')) {
+        jobsCalls++
+        return { jobs: [jobDoc], total_count: 1 }
+      }
+      throw new Error('unexpected path: ' + path)
+    },
+  })
+  assert.equal(runCalls, 2)
+  assert.equal(jobsCalls, 1)
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+test('review gate: continuous 503 exhausts retry → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('GitHub Actions API HTTP 503'), { status: 503 }) },
+  })
+  assert.equal(calls, 3)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: HTTP 400 is not retried → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('GitHub Actions API HTTP 400'), { status: 400 }) },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: HTTP 401 is not retried → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('GitHub Actions API HTTP 401'), { status: 401 }) },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: HTTP 404 is not retried → verified:false', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { calls++; throw Object.assign(new Error('GitHub Actions API HTTP 404'), { status: 404 }) },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: wrong workflow ID/path → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return runDoc
+      return { jobs: [{ ...jobDoc, name: 'other-workflow-name' }], total_count: 1 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: wrong attempt → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return { ...runDoc, run_attempt: 2 }
+      return { jobs: [jobDoc], total_count: 1 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: wrong job ID/name → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return runDoc
+      return { jobs: [{ ...jobDoc, id: 999, head_sha: 'z'.repeat(40) }], total_count: 1 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: missing pagination → verified:false', () => {
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) return runDoc
+      if (path.includes('page=1')) return { jobs: [jobDoc], total_count: 2 }
+      return { jobs: [], total_count: 2 }
+    },
+  })
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: sleepImpl called bounded times (no unbounded sleep)', () => {
+  let sleeps = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => { throw Object.assign(new Error('GitHub Actions API HTTP 502'), { status: 502 }) },
+    sleepImpl: () => { sleeps++ },
+  })
+  assert.equal(sleeps, 2, 'sleep called exactly maxAttempts-1 times')
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+test('review gate: invalid maxAttempts / backoffMs throw', () => {
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), maxAttempts: 0 }), /Invalid maxAttempts/)
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), maxAttempts: 5 }), /Invalid maxAttempts/)
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), maxAttempts: NaN }), /Invalid maxAttempts/)
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), backoffMs: 0 }), /Invalid backoffMs/)
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), backoffMs: 30001 }), /Invalid backoffMs/)
+  assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), backoffMs: NaN }), /Invalid backoffMs/)
+})
+
+test('review gate: outer 403 + nested ECONNRESET is NOT retried (outer status takes precedence)', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => {
+      calls++
+      const cause = Object.assign(new Error('connect ECONNRESET 127.0.0.1:443'), { code: 'ECONNRESET' })
+      throw Object.assign(new Error('GitHub Actions API HTTP 403'), { status: 403, cause })
+    },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+
+test('review gate: outer 503 + nested generic cause IS retried (outer transient status takes precedence)', () => {
+  let runCalls = 0, jobsCalls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (path) => {
+      if (path.endsWith('/actions/runs/777')) {
+        runCalls++
+        if (runCalls === 1) {
+          const cause = new Error('some generic failure')
+          throw Object.assign(new Error('GitHub Actions API HTTP 503'), { status: 503, cause })
+        }
+        return runDoc
+      }
+      if (path.includes('/attempts/1/jobs')) {
+        jobsCalls++
+        return { jobs: [jobDoc], total_count: 1 }
+      }
+      throw new Error('unexpected path: ' + path)
+    },
+  })
+  assert.equal(runCalls, 2)
+  assert.equal(jobsCalls, 1)
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+
+test('review gate: outer 403 with nested transient network cause does NOT retry', () => {
+  let calls = 0
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => {
+      calls++
+      const cause = Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' })
+      throw Object.assign(new Error('forbidden'), { status: 403, cause })
+    },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+
+test('review gate: circular nested cause chain terminates safely', () => {
+  let calls = 0
+  const a = new Error('a')
+  const b = Object.assign(new Error('b'), { cause: a })
+  a.cause = b // circular
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: () => {
+      calls++
+      throw a
+    },
+  })
+  assert.equal(calls, 1)
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+
+// F4: Production GitHub CLI adapter normalization + retry path via createGhRunner
+test('F4: real execFileSync HTTP 502 (exit status=1, stderr HTTP 502) retries and succeeds via createGhRunner', () => {
+  let runCalls = 0
+  const sleeps = []
+  const ghRun = createGhRunner((cmd, args) => {
+    assert.equal(cmd, 'gh')
+    const apiPath = args[1]
+    if (apiPath.endsWith('/actions/runs/777')) {
+      runCalls++
+      if (runCalls === 1) {
+        throw Object.assign(new Error('Command failed: gh api ...'), {
+          status: 1,
+          stderr: 'gh: Bad Gateway (HTTP 502)\n',
+          stdout: '',
+        })
+      }
+      return JSON.stringify(runDoc)
+    }
+    if (apiPath.includes('/attempts/1/jobs')) {
+      return JSON.stringify({ jobs: [jobDoc], total_count: 1 })
+    }
+    throw new Error('unexpected path: ' + apiPath)
+  })
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => ghRun(['api', p]),
+    sleepImpl: (ms) => sleeps.push(ms),
+    backoffMs: 250,
+  })
+  assert.equal(runCalls, 2)
+  assert.deepEqual(sleeps, [250])
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+
+test('F4: real execFileSync Buffer stderr HTTP 503 retries and succeeds via createGhRunner', () => {
+  let runCalls = 0
+  const sleeps = []
+  const ghRun = createGhRunner((cmd, args) => {
+    const apiPath = args[1]
+    if (apiPath.endsWith('/actions/runs/777')) {
+      runCalls++
+      if (runCalls === 1) {
+        throw Object.assign(new Error('Command failed'), {
+          status: 1,
+          stderr: Buffer.from('gh: Service Unavailable (HTTP 503)\n'),
+          stdout: Buffer.alloc(0),
+        })
+      }
+      return JSON.stringify(runDoc)
+    }
+    return JSON.stringify({ jobs: [jobDoc], total_count: 1 })
+  })
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => ghRun(['api', p]),
+    sleepImpl: (ms) => sleeps.push(ms),
+    backoffMs: 100,
+  })
+  assert.equal(runCalls, 2)
+  assert.deepEqual(sleeps, [100])
+  assert.equal(out['b22-browser-core'].verified, true)
+})
+
+test('F4: real execFileSync HTTP 403 (exit status=1, stderr HTTP 403) does NOT retry', () => {
+  let calls = 0
+  const sleeps = []
+  const ghRun = createGhRunner(() => {
+    calls++
+    throw Object.assign(new Error('Command failed'), {
+      status: 1,
+      stderr: 'gh: Resource not accessible by integration (HTTP 403)\n',
+      cause: Object.assign(new Error('ECONNRESET'), { code: 'ECONNRESET' }),
+    })
+  })
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => ghRun(['api', p]),
+    sleepImpl: (ms) => sleeps.push(ms),
+  })
+  assert.equal(calls, 1)
+  assert.deepEqual(sleeps, [])
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+
+test('F4: ENOENT, SIGTERM, malformed JSON, and empty stdout do NOT retry', () => {
+  for (const fixtureErr of [
+    Object.assign(new Error('spawnSync gh ENOENT'), { code: 'ENOENT' }),
+    Object.assign(new Error('killed'), { status: null, signal: 'SIGTERM', stderr: '' }),
+  ]) {
+    let calls = 0
+    const ghRun = createGhRunner(() => { calls++; throw fixtureErr })
+    const out = fetchProofVerifications({
+      planDoc: reusedPlan(),
+      apiImpl: (p) => ghRun(['api', p]),
+      sleepImpl: () => { throw new Error('must not sleep') },
+    })
+    assert.equal(calls, 1)
+    assert.equal(out['b22-browser-core'].verified, false)
+  }
+  for (const badStdout of ['{not-json', '']) {
+    let calls = 0
+    const ghRun = createGhRunner(() => { calls++; return badStdout })
+    const out = fetchProofVerifications({
+      planDoc: reusedPlan(),
+      apiImpl: (p) => ghRun(['api', p]),
+      sleepImpl: () => { throw new Error('must not sleep') },
+    })
+    assert.equal(calls, 1)
+    assert.equal(out['b22-browser-core'].verified, false)
+  }
+})
+
+test('F4: normalizeGhCliError separates processExitCode from httpStatus and redacts tokens in stderr', () => {
+  const fakeTok = 'ghp_' + '1234567890abcdef'
+  const norm = normalizeGhCliError(Object.assign(new Error('failed'), {
+    status: 1,
+    stderr: `gh: Bad Gateway (HTTP 502) token=${fakeTok} Authorization: Bearer secret123`,
+  }))
+  assert.equal(norm.processExitCode, 1)
+  assert.equal(norm.httpStatus, 502)
+  assert.ok(!norm.stderr.includes(fakeTok))
+  assert.ok(!norm.stderr.includes('secret123'))
+  assert.ok(norm.stderr.includes('[REDACTED]'))
+})
+
+test('F4: maxTotalWaitMs validation and total wait budget exhaustion fail closed', () => {
+  for (const mtw of [0, -1, NaN, Infinity, 120001, '120000', true]) {
+    assert.throws(() => fetchProofVerifications({ planDoc: reusedPlan(), maxTotalWaitMs: mtw }), /Invalid maxTotalWaitMs/)
+  }
+  let calls = 0
+  const sleeps = []
+  const out = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    maxAttempts: 4,
+    backoffMs: 500,
+    maxTotalWaitMs: 600,
+    sleepImpl: (ms) => sleeps.push(ms),
+    apiImpl: () => {
+      calls++
+      throw Object.assign(new Error('HTTP 502'), { status: 502 })
+    },
+  })
+  assert.equal(calls, 2)
+  assert.deepEqual(sleeps, [500])
+  assert.equal(out['b22-browser-core'].verified, false)
+})
+
+test('F4: pagination completeness and duplicate job across pages', () => {
+  const page1 = { jobs: [{ id: 1, name: 'other-job' }], total_count: 2 }
+  const page2 = { jobs: [jobDoc], total_count: 2 }
+  const okOut = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => {
+      if (p.endsWith('/actions/runs/777')) return runDoc
+      if (p.endsWith('page=1')) return page1
+      if (p.endsWith('page=2')) return page2
+      throw new Error('unexpected')
+    },
+  })
+  assert.equal(okOut['b22-browser-core'].verified, true)
+
+  const incompleteOut = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => {
+      if (p.endsWith('/actions/runs/777')) return runDoc
+      if (p.endsWith('page=1')) return page1
+      if (p.endsWith('page=2')) return { jobs: [], total_count: 2 }
+      throw new Error('unexpected')
+    },
+  })
+  assert.equal(incompleteOut['b22-browser-core'].verified, false)
+
+  const dupOut = fetchProofVerifications({
+    planDoc: reusedPlan(),
+    apiImpl: (p) => {
+      if (p.endsWith('/actions/runs/777')) return runDoc
+      if (p.endsWith('page=1')) return { jobs: [jobDoc], total_count: 2 }
+      if (p.endsWith('page=2')) return { jobs: [jobDoc], total_count: 2 }
+      throw new Error('unexpected')
+    },
+  })
+  assert.equal(dupOut['b22-browser-core'].verified, false)
+})
+
 

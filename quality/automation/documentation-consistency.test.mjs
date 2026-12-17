@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, existsSync, readdirSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
+import { gap3Fields, fields2 } from './review-gate.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const read = p => readFileSync(join(root, p), 'utf8')
@@ -42,11 +43,64 @@ test('OSV per-advisory evaluation record for the current lockfile remains presen
     'quality/security/osv-evaluation.md must exist for the current lockfile')
 })
 
-test('GAP skill documents the bound v2 format', () => {
+test('GAP skill documents the bound v3 format', () => {
   const skill = read('.agents/skills/task-completion-audit/SKILL.md')
-  assert.ok(skill.includes('TASK-GAP-AUDIT-v2'))
+  assert.ok(skill.includes('TASK-GAP-AUDIT-v3'))
   assert.ok(skill.includes('feedbackVersion'))
   assert.ok(skill.includes('ciEvidenceFingerprint'))
+})
+
+test('GAP v3 skill example carries only explicit session-ID fields (no flat writers/reviewer)', () => {
+  const skill = read('.agents/skills/task-completion-audit/SKILL.md')
+  const reviewSkill = read('.agents/skills/independent-pr-review/SKILL.md')
+  // v3 skill JSON example uses camelCase session fields.
+  assert.ok(skill.includes('writerSessionIds'), 'v3 skill: writerSessionIds present')
+  assert.ok(skill.includes('reviewerSessionId'), 'v3 skill: reviewerSessionId present')
+  assert.ok(skill.includes('reviewerProvenance'), 'v3 skill: reviewerProvenance present')
+  // Metin raporu örneği (independent-pr-review) uses opaque session-ID fields only.
+  assert.ok(reviewSkill.includes('writer_session_ids:'), 'review skill: writer_session_ids present')
+  assert.ok(reviewSkill.includes('reviewer_session_id:'), 'review skill: reviewer_session_id present')
+  assert.ok(reviewSkill.includes('reviewer_provenance:'), 'review skill: reviewer_provenance present')
+  // Flat legacy fields must not appear as v2/v3 report fields.
+  assert.ok(!reviewSkill.includes('\n   - `writers:`'), 'review skill v2 must not carry flat writers:')
+  assert.ok(!reviewSkill.includes('\n   - `reviewer:`'), 'review skill v2 must not carry flat reviewer:')
+})
+
+test('GAP v3 skill fields match gap3Fields field-by-field', () => {
+  const skill = read('.agents/skills/task-completion-audit/SKILL.md')
+  for (const field of gap3Fields) {
+    assert.ok(skill.includes(field + ':'), 'v3 skill example must document field: ' + field)
+  }
+})
+
+test('Review v2 skill fields match fields2 field-by-field', () => {
+  const skill = read('.agents/skills/independent-pr-review/SKILL.md')
+  for (const field of fields2) {
+    assert.ok(skill.includes(field + ':'), 'review v2 skill must document field: ' + field)
+  }
+})
+
+test('report schemas are consistent across AGENTS.md, skills, PR template and gate', () => {
+  const agents = read('AGENTS.md')
+  const pr = read('.github/pull_request_template.md')
+  const reviewSkill = read('.agents/skills/independent-pr-review/SKILL.md')
+  const gapSkill = read('.agents/skills/task-completion-audit/SKILL.md')
+  // v2 review is the merge authority.
+  assert.ok(agents.includes('REVIEW-PROVENANCE-v2'))
+  assert.ok(pr.includes('REVIEW-PROVENANCE-v2'))
+  assert.ok(reviewSkill.includes('REVIEW-PROVENANCE-v2'))
+  // v3 GAP is the merge authority.
+  assert.ok(agents.includes('TASK-GAP-AUDIT-v3'))
+  assert.ok(gapSkill.includes('TASK-GAP-AUDIT-v3'))
+  // v1 must not be presented as current merge authority.
+  assert.ok(!agents.includes('REVIEW-PROVENANCE-v1'))
+  assert.ok(!pr.includes('REVIEW-PROVENANCE-v1'))
+  // Legacy parsing may remain in the gate for historical feedback only.
+  const gate = read('quality/automation/review-gate.mjs')
+  assert.ok(gate.includes('parseReviewV2'))
+  assert.ok(gate.includes('parseGapReportV3'))
+  assert.ok(gate.includes('parseReview'))
+  assert.ok(gate.includes('parseGapReportV2'))
 })
 
 test('GAP skill separates PR GAP from parent GAP and mandates the decision ledger', () => {
@@ -63,6 +117,22 @@ test('GAP skill separates PR GAP from parent GAP and mandates the decision ledge
   assert.ok(skill.includes('proofKinds'))
   assert.ok(skill.includes('semanticGuarantee'))
   assert.ok(skill.includes('scenarioRows'))
+  // F3: reconciliation schema in SKILL.md matches task-completion-gate.mjs
+  for (const token of [
+    'priorReportId',
+    'priorSchema',
+    'priorReportSha256',
+    'findingId',
+    'fingerprint',
+    'relatedRequirementId',
+    'relatedCriterionId',
+    'resolutionEvidence',
+    'VALID_HISTORICAL_ZERO_FINDINGS',
+    'UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT',
+  ]) {
+    assert.ok(skill.includes(token), 'SKILL.md reconciliation docs must include: ' + token)
+  }
+  assert.ok(!skill.includes('reconciles: [{id,sha256,evidence:[...]}]'), 'legacy flat reconciles shorthand must not remain')
 })
 
 test('technical debt standard keeps separated axes and bounded acceptance', () => {
@@ -150,20 +220,20 @@ test('AGENTS relative internal links resolve to existing files', () => {
   }
 })
 
-test('TASK-GAP-AUDIT-v2 is the single current merge report standard', () => {
+test('TASK-GAP-AUDIT-v3 is the single current merge report standard', () => {
   const agents = read('AGENTS.md')
   assert.ok(!agents.includes('TASK-GAP-AUDIT-v1'), 'AGENTS.md must not instruct v1 GAP reports')
-  assert.ok(agents.split('TASK-GAP-AUDIT-v2').length - 1 >= 2,
-    'AGENTS.md merge gate and PR-GAP-01 must both require v2')
+  assert.ok(agents.split('TASK-GAP-AUDIT-v3').length - 1 >= 2,
+    'AGENTS.md merge gate and PR-GAP-01 must both require v3')
   for (const rel of operationalDocs().filter(f => f.endsWith('.md'))) {
     const text = read(rel)
     assert.ok(!text.includes('TASK-GAP-AUDIT-v1'), rel + ' operative v1 GAP instruction')
   }
-  assert.ok(read('.agents/skills/task-completion-audit/SKILL.md').includes('TASK-GAP-AUDIT-v2'))
-  assert.ok(read('.agents/skills/independent-pr-review/SKILL.md').includes('TASK-GAP-AUDIT-v2'))
-  // Legacy v1 parsing may remain in the gate for historical feedback only;
-  // the v2 parser is the merge authority (behavior covered in review-gate tests).
-  assert.ok(read('quality/automation/review-gate.mjs').includes('TASK-GAP-AUDIT-v2'))
+  assert.ok(read('.agents/skills/task-completion-audit/SKILL.md').includes('TASK-GAP-AUDIT-v3'))
+  assert.ok(read('.agents/skills/independent-pr-review/SKILL.md').includes('TASK-GAP-AUDIT-v3'))
+  // Legacy v1/v2 parsing may remain in the gate for historical feedback only;
+  // the v3 parser is the merge authority (behavior covered in review-gate tests).
+  assert.ok(read('quality/automation/review-gate.mjs').includes('TASK-GAP-AUDIT-v3'))
 })
 
 test('current-only residuals: no dangling escalation ref, retrospective attribution or standing-role wording', () => {

@@ -6,10 +6,11 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
+import { validateSessionIndependence } from './session-contract.mjs'
 
-const REPO = 'DenizOner/DogruAdres'
+export const REPO = 'DenizOner/DogruAdres'
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
-const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', GAP = 'TASK-GAP-AUDIT-v1', GAP2 = 'TASK-GAP-AUDIT-v2'
+const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', REPORT2 = 'REVIEW-PROVENANCE-v2', GAP = 'TASK-GAP-AUDIT-v1', GAP2 = 'TASK-GAP-AUDIT-v2', GAP3 = 'TASK-GAP-AUDIT-v3'
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
@@ -20,10 +21,22 @@ const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
-const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v1\b/.test(c.body)
+const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v[12]\b/.test(c.body)
+const report2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v2\b/.test(c.body)
+const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v[123]\b/.test(c.body)
+const gap3Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v3\b/.test(c.body)
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
+const fields2 = ['target', 'HEAD_SHA', 'base_SHA', 'writer_session_ids', 'reviewer_session_id', 'reviewer_provenance', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
+const gap2Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
+  'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings',
+  'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
+const gap3Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
+  'writer_session_ids', 'reviewer_session_id', 'reviewer_provenance', 'transport',
+  'inspected', 'coverage', 'evidence', 'findings',
+  'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
+export { fields2, gap2Fields, gap3Fields }
 export const CHALLENGE_VALUES = ['ACCEPTABLE', 'NON-BLOCKING-RECOMMENDATIONS', 'CONFIRMED-FINDINGS']
 // Compatibility contract: reviews with updated_at >= CHALLENGE_REQUIRED_FROM
 // (inclusive) must carry exactly one valid engineering_challenge line; earlier
@@ -52,6 +65,46 @@ export function parseReview(c) {
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
       !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) ||
       (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+  const lines = c.body.split('\n')
+  const challengeLines = lines.filter(line => line.startsWith('engineering_challenge:'))
+  const required = Date.parse(c.updated_at) >= CHALLENGE_FROM_MS
+  if (challengeLines.length > 1 || (required && challengeLines.length !== 1)) return null
+  if (challengeLines.length === 1) {
+    const value = challengeLines[0].slice('engineering_challenge:'.length).trim()
+    if (!CHALLENGE_VALUES.includes(value)) return null
+    if (value === 'CONFIRMED-FINDINGS' && r.findings === 'none') return null
+    if (value === 'NON-BLOCKING-RECOMMENDATIONS') {
+      const at = lines.indexOf(challengeLines[0])
+      let detail = 0
+      for (let i = at + 1; i < lines.length && /^\s/.test(lines[i]); i++) if (lines[i].trim()) detail++
+      if (detail === 0) return null
+    }
+    r.engineering_challenge = value
+  }
+  return r
+}
+
+// REVIEW-PROVENANCE-v2: replaces the flat `writers`/`reviewer` text fields with
+// explicit, opaque session-ID fields. `writer_session_ids` is a comma-separated
+// list; `reviewer_session_id` is a single opaque token. Dates, URLs and
+// execution descriptions belong in `reviewer_provenance`, never in an ID field.
+// v1 reports do NOT authorize a new merge under the v2 gate.
+export function parseReviewV2(c) {
+  if (!trusted(c) || !marked(c, REPORT2) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  const r = { schema: 'REVIEW-PROVENANCE-v2' }
+  for (const name of fields2) {
+    const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
+    if (matches.length !== 1 || !matches[0].slice(name.length + 1).trim()) return null
+    r[name] = matches[0].slice(name.length + 1).trim()
+  }
+  if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) || !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(r.verdict) ||
+      !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
+      !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) ||
+      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+  const indep = validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id)
+  if (!indep.valid) return null
+  r.writerSessionIds = indep.writers
+  r.reviewerSessionId = indep.reviewer
   const lines = c.body.split('\n')
   const challengeLines = lines.filter(line => line.startsWith('engineering_challenge:'))
   const required = Date.parse(c.updated_at) >= CHALLENGE_FROM_MS
@@ -131,12 +184,13 @@ function reviewState(s) {
   const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trusted(c) && reportLike(c))
   const target = REPO + ' PR #' + s.pr
-  const current = reports.map(c => ({ c, r: parseReview(c) }))
+  const current = reports.map(c => ({ c, r: report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
     .filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
-  const validPass = ({ r }) => r?.target === target && r.verdict === 'PASS' &&
+  const validPass = ({ r }) => r?.schema === 'REVIEW-PROVENANCE-v2' && r.target === target && r.verdict === 'PASS' &&
     r.required_proof === 'VERIFIED' && r.findings === 'none' &&
     r.reviewFingerprint === reviewDiffFingerprint(s) &&
-    !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
+    validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id).valid &&
+    !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writer_session_ids + ' ' + r.reviewer_session_id)
   const passes = current.filter(validPass)
   if (!passes.length) return null
   // Invalid positive reports are adverse evidence too. Untrusted comments are not review authority.
@@ -166,12 +220,6 @@ export function parseGapReport(c) {
       (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
   return r
 }
-// TASK-GAP-AUDIT-v2: v1 fields plus recomputed feedbackVersion and
-// ciEvidenceFingerprint bindings. Legacy v1 reports cannot authorize a new
-// merge under the v2 gate (parseGapReportV2 returns null for them).
-const gap2Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
-  'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings',
-  'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
 export function parseGapReportV2(c) {
   if (!trusted(c) || !marked(c, GAP2) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = {}
@@ -187,7 +235,29 @@ export function parseGapReportV2(c) {
       (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
   return r
 }
-const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v[12]\b/.test(c.body)
+// TASK-GAP-AUDIT-v3: v2 fields plus explicit session-ID fields
+// (writer_session_ids / reviewer_session_id / reviewer_provenance). v1 and v2
+// reports do NOT authorize a new merge under the v3 gate.
+export function parseGapReportV3(c) {
+  if (!trusted(c) || !marked(c, GAP3) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  const r = { schema: 'TASK-GAP-AUDIT-v3' }
+  for (const name of gap3Fields) {
+    const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
+    if (matches.length !== 1 || !matches[0].slice(name.length + 1).trim()) return null
+    r[name] = matches[0].slice(name.length + 1).trim()
+  }
+  if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) ||
+      !/^[a-f0-9]{64}$/.test(r.feedbackVersion) || !/^[a-f0-9]{64}$/.test(r.ciEvidenceFingerprint) ||
+      !['GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED'].includes(r.verdict) ||
+      !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
+      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+  const indep = validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id)
+  if (!indep.valid) return null
+  r.writerSessionIds = indep.writers
+  r.reviewerSessionId = indep.reviewer
+  r.reviewerProvenance = r.reviewer_provenance
+  return r
+}
 const gap2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v2\b/.test(c.body)
 function gapState(s) {
   const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
@@ -195,14 +265,15 @@ function gapState(s) {
   const target = REPO + ' PR #' + s.pr
   const expectedFeedback = gapFeedbackVersion(s)
   const expectedCi = ciEvidenceFingerprint(s.ci)
-  const mapReport = c => gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
+  const mapReport = c => gap3Like(c) ? parseGapReportV3(c) : gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
   const current = reports.map(c => ({ c, r: mapReport(c) }))
     .filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
-  const validPass = ({ r }) => r?.target === target && r.verdict === 'GAP PASS' &&
+  const validPass = ({ r }) => r?.schema === 'TASK-GAP-AUDIT-v3' && r.target === target && r.verdict === 'GAP PASS' &&
     r.required_proof === 'VERIFIED' && r.findings === 'none' &&
     r.independence === 'VERIFIED' && r.read_only === 'true' && ciSettled(s.ci) &&
     r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi &&
-    !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
+    validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id).valid &&
+    !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writer_session_ids + ' ' + r.reviewer_session_id)
   const passes = current.filter(validPass)
   if (!passes.length) return null
   // Adverse/invalid GAP reports for this target+HEAD/base must be explicitly
@@ -448,22 +519,36 @@ export function feedbackInventory(s) {
   function isAdverse(c) {
     if (c.state === 'CHANGES_REQUESTED') return true
     if (trusted(c) && reportLike(c)) {
-    const r = parseReview({ ...c, updated_at: timestamp(c) })
-    return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'PASS' ||
-      r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
-      r.reviewFingerprint !== reviewDiffFingerprint(s) ||
-      /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
-    }
-    if (trusted(c) && gap2Like(c)) {
-      const r = parseGapReportV2({ ...c, updated_at: timestamp(c) })
-      return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'GAP PASS' ||
+      if (report2Like(c)) {
+        const r = parseReviewV2({ ...c, updated_at: timestamp(c) })
+        return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'PASS' ||
+          r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
+          r.reviewFingerprint !== reviewDiffFingerprint(s)
+      }
+      const r = parseReview({ ...c, updated_at: timestamp(c) })
+      return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'PASS' ||
         r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
-        r.independence !== 'VERIFIED' || r.read_only !== 'true' ||
-        r.feedbackVersion !== gapFeedbackVersion(s) ||
-        r.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci) ||
+        r.reviewFingerprint !== reviewDiffFingerprint(s) ||
         /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
     }
     if (trusted(c) && gapLike(c)) {
+      if (gap3Like(c)) {
+        const r = parseGapReportV3({ ...c, updated_at: timestamp(c) })
+        return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'GAP PASS' ||
+          r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
+          r.independence !== 'VERIFIED' || r.read_only !== 'true' ||
+          r.feedbackVersion !== gapFeedbackVersion(s) ||
+          r.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci)
+      }
+      if (gap2Like(c)) {
+        const r = parseGapReportV2({ ...c, updated_at: timestamp(c) })
+        return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'GAP PASS' ||
+          r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
+          r.independence !== 'VERIFIED' || r.read_only !== 'true' ||
+          r.feedbackVersion !== gapFeedbackVersion(s) ||
+          r.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci) ||
+          /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writers + ' ' + r.reviewer)
+      }
       const r = parseGapReport({ ...c, updated_at: timestamp(c) })
       return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'GAP PASS' ||
         r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
@@ -573,11 +658,84 @@ export function makeRecord(s, input, phase) {
     dedupChecked: true, disposition: input.disposition, summary: input.summary, search: input.search,
     ...(input.disposition === 'no-proposal' ? {} : { mechanism: input.mechanism, proposal: input.proposal }) }
 }
-function gh(args, input) {
-  return JSON.parse(execFileSync('gh', args, { encoding: 'utf8', input, maxBuffer: 32 * 1024 * 1024 }))
+const GH_NETWORK_CODES = new Set([
+  'ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'ENETUNREACH',
+  'EHOSTUNREACH', 'EPIPE', 'ECONNRESET', 'EAI_AGAIN',
+])
+
+function sanitizeGhStderr(text) {
+  return String(text ?? '')
+    .replace(/\b(gh[pousr]_[A-Za-z0-9_]+|github_pat_[A-Za-z0-9_]+)\b/g, '[REDACTED]')
+    .replace(/(Authorization:\s*Bearer\s+)[^\s]+/gi, '$1[REDACTED]')
+    .replace(/(token=)[^\s&]+/gi, '$1[REDACTED]')
+    .slice(0, 500)
 }
+
+export function normalizeGhCliError(err) {
+  const processExitCode = Number.isInteger(err?.status) ? err.status : null
+  const signal = typeof err?.signal === 'string' ? err.signal : null
+  const rawCode = typeof err?.code === 'string' ? err.code : null
+  const stderrText = Buffer.isBuffer(err?.stderr)
+    ? err.stderr.toString('utf8')
+    : (typeof err?.stderr === 'string' ? err.stderr : '')
+  const stdoutText = Buffer.isBuffer(err?.stdout)
+    ? err.stdout.toString('utf8')
+    : (typeof err?.stdout === 'string' ? err.stdout : '')
+
+  let httpStatus = Number.isInteger(err?.httpStatus) && err.httpStatus >= 100 && err.httpStatus <= 599
+    ? err.httpStatus : null
+  if (httpStatus === null && stdoutText.trim().startsWith('{')) {
+    try {
+      const parsed = JSON.parse(stdoutText)
+      const s = Number(parsed?.status)
+      if (Number.isInteger(s) && s >= 100 && s <= 599) httpStatus = s
+    } catch { /* ignore non-JSON stdout */ }
+  }
+  if (httpStatus === null) {
+    const src = stderrText + '\n' + String(err?.message ?? '')
+    const m = src.match(/\(HTTP\s+([1-5]\d{2})\)|\bHTTP\s+([1-5]\d{2})\b|\bhttp\s+status\s*[:=]?\s*([1-5]\d{2})\b/i)
+    if (m) httpStatus = Number(m[1] ?? m[2] ?? m[3])
+  }
+
+  const upperCode = rawCode ? rawCode.toUpperCase() : null
+  const networkCode = upperCode && GH_NETWORK_CODES.has(upperCode) ? upperCode : null
+  const sanitizedStderr = sanitizeGhStderr(stderrText)
+  const summary = sanitizedStderr.trim() || String(err?.message ?? 'gh CLI failed')
+  const normErr = new Error(summary)
+  normErr.name = 'GhCliError'
+  normErr.processExitCode = processExitCode
+  normErr.httpStatus = httpStatus
+  normErr.networkCode = networkCode
+  normErr.code = networkCode ?? (upperCode === 'ENOENT' ? 'ENOENT' : null)
+  normErr.signal = signal
+  normErr.stderr = sanitizedStderr
+  normErr.cause = err
+  return normErr
+}
+
+export function createGhRunner(execFileSyncImpl = execFileSync) {
+  return function runGh(args, input) {
+    let raw
+    try {
+      raw = execFileSyncImpl('gh', args, { encoding: 'utf8', input, maxBuffer: 32 * 1024 * 1024 })
+    } catch (err) {
+      throw normalizeGhCliError(err)
+    }
+    try {
+      return JSON.parse(raw)
+    } catch (err) {
+      return (() => { throw Object.assign(new SyntaxError('Malformed JSON from gh CLI'), { cause: err, isMalformedJson: true }) })()
+    }
+  }
+}
+
+const gh = createGhRunner(execFileSync)
 function ghBuffer(args) {
-  return execFileSync('gh', args, { maxBuffer: 32 * 1024 * 1024 })
+  try {
+    return execFileSync('gh', args, { maxBuffer: 32 * 1024 * 1024 })
+  } catch (err) {
+    throw normalizeGhCliError(err)
+  }
 }
 // Minimal read-only ZIP reader for a single-entry planner artifact download.
 // Supports stored and deflate entries; anything else fails closed (null).
@@ -608,6 +766,108 @@ export function unzipEntryText(buf, entryName) {
     off += 46 + nameLen + extraLen + commentLen
   }
   return null
+}
+// Independent REUSED re-verification: every plan REUSED entry is checked
+// against the real Actions run + attempt job list before GAP can settle.
+// `apiImpl`/`sleepImpl` are injectable so the bounded, fail-closed retry can be
+// exercised directly in tests without hitting GitHub; production passes the
+// real `api`/`sleepSync` from `client()`.
+export function fetchProofVerifications({ planDoc, apiImpl, sleepImpl, maxAttempts = 3, backoffMs = 400, maxTotalWaitMs = 120000 } = {}) {
+  const out = {}
+  const root = 'repos/' + REPO
+  // Absolute caps: no configuration may exceed four attempts, 30 s per sleep, or 120 s total wait.
+  const ma = maxAttempts
+  if (typeof ma !== 'number' || !Number.isFinite(ma) || !Number.isInteger(ma) || ma < 1 || ma > 4) throw Error('Invalid maxAttempts')
+  const bb = backoffMs
+  if (typeof bb !== 'number' || !Number.isFinite(bb) || bb <= 0 || bb > 30000) throw Error('Invalid backoffMs')
+  const mtw = maxTotalWaitMs
+  if (typeof mtw !== 'number' || !Number.isFinite(mtw) || mtw <= 0 || mtw > 120000) throw Error('Invalid maxTotalWaitMs')
+  const sleepSync = typeof sleepImpl === 'function' ? sleepImpl : (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+  const isTransientApiError = (err, depth = 0, seen = new Set()) => {
+    if (!err || typeof err !== 'object' || depth > 6 || seen.has(err)) return false
+    seen.add(err)
+    const msg = String(err?.message ?? err ?? '').toLowerCase()
+    const code = String(err?.networkCode ?? err?.code ?? '').toUpperCase()
+    // 1. The outer error's decisive HTTP status takes precedence over any nested
+    //    cause. Never mistake a child process exit code (e.g. status=1) for an
+    //    HTTP status.
+    const status = err?.httpStatus ?? err?.statusCode ?? (err?.response && err.response?.status) ??
+      (err?.processExitCode === undefined && Number.isInteger(err?.status) && err.status >= 100 && err.status <= 599 ? err.status : undefined)
+    if (Number.isFinite(status)) {
+      if (/^(?:408|425|429|500|502|503|504)$/.test(String(status))) return true
+      return false
+    }
+    // 2. Outer real network/timeout code (ENOENT / malformed JSON are never transient).
+    if (code === 'ENOENT' || err?.isMalformedJson || err instanceof SyntaxError) return false
+    if (GH_NETWORK_CODES.has(code)) return true
+    // 3. Outer narrow message fallback: only genuine transport/timeout wording.
+    if (/econnrefused|etimedout|enotfound|enetunreach|ehostunreach|epipe|econnreset|socket hang up|connection (refused|reset|timed out)|timed out/.test(msg)) return true
+    // 4. Outer has no decisive info: consult nested cause (bounded depth,
+    //    cycle-safe so circular references terminate).
+    if (err.cause && typeof err.cause === 'object') {
+      return isTransientApiError(err.cause, depth + 1, seen)
+    }
+    return false
+  }
+  let totalWaited = 0
+  const apiWithRetry = (path) => {
+    let lastErr
+    for (let i = 0; i < ma; i++) {
+      try { return apiImpl(path) } catch (err) {
+        lastErr = err
+        if (!isTransientApiError(err)) throw err
+        if (i < ma - 1) {
+          if (totalWaited + bb > mtw) throw Object.assign(new Error('Retry wait budget exhausted'), { code: 'RETRY_BUDGET_EXHAUSTED' })
+          totalWaited += bb
+          sleepSync(bb)
+        }
+      }
+    }
+    throw lastErr
+  }
+  for (const job of Object.values(planDoc?.jobs ?? {})) {
+    if (job?.decision !== 'REUSED' || !nonempty(job.context)) continue
+    const context = job.context
+    try {
+      const runId = Number(job.proofRunId)
+      const run = apiWithRetry(root + '/actions/runs/' + runId)
+      const found = [], seenIds = new Set()
+      let complete = false, duplicate = false
+      for (let page = 1; page <= 10; page++) {
+        const batch = apiWithRetry(root + '/actions/runs/' + runId + '/attempts/' + job.proofAttempt +
+          '/jobs?per_page=100&page=' + page)
+        if (!Array.isArray(batch?.jobs) || !Number.isSafeInteger(batch.total_count)) break
+        for (const j of batch.jobs) {
+          if (seenIds.has(j.id)) duplicate = true
+          seenIds.add(j.id); found.push(j)
+        }
+        if (found.length >= batch.total_count) { complete = found.length === batch.total_count && !duplicate; break }
+        if (!batch.jobs.length) break
+      }
+      const matches = found.filter(j => j.name === job.proofJobName)
+      const target = matches.length === 1 ? matches[0] : null
+      const checkMatch = target && typeof target.check_run_url === 'string'
+        ? target.check_run_url.match(/\/check-runs\/(\d+)$/) : null
+      const verified = complete && !!target && run?.id === runId &&
+        run.workflow_id === FOUNDATION_WORKFLOW_ID && run.path === FOUNDATION_WORKFLOW_PATH &&
+        run.name === FOUNDATION_WORKFLOW_NAME && run.event === 'pull_request' &&
+        run.run_attempt === job.proofAttempt && run.status === 'completed' &&
+        run.conclusion === 'success' && run.repository?.full_name === REPO &&
+        run.head_sha === job.proofHeadSha &&
+        target.id === job.proofJobId && target.run_id === runId &&
+        target.run_attempt === job.proofAttempt && target.status === 'completed' &&
+        target.conclusion === 'success' && target.head_sha === job.proofHeadSha &&
+        target.workflow_name === FOUNDATION_WORKFLOW_NAME &&
+        !!checkMatch && Number(checkMatch[1]) === job.proofCheckRunId
+      out[context] = { verified, runId: run?.id ?? null, attempt: run?.run_attempt ?? null,
+        workflowId: run?.workflow_id ?? null, workflowPath: run?.path ?? null,
+        headSha: run?.head_sha ?? null,
+        jobId: target?.id ?? null, jobName: target?.name ?? null,
+        checkRunId: checkMatch ? Number(checkMatch[1]) : null,
+        status: target?.status ?? null, conclusion: target?.conclusion ?? null }
+    } catch { out[context] = { verified: false } }
+  }
+  return out
 }
 export function client(run = gh, runBuffer = ghBuffer) {
   const api = path => run(['api', path])
@@ -710,56 +970,11 @@ export function client(run = gh, runBuffer = ghBuffer) {
     }
     // Independent REUSED re-verification: every plan REUSED entry is checked
     // against the real Actions run + attempt job list before GAP can settle.
-    function fetchProofVerifications(planDoc) {
-      const out = {}
-      for (const job of Object.values(planDoc?.jobs ?? {})) {
-        if (job?.decision !== 'REUSED' || !nonempty(job.context)) continue
-        const context = job.context
-        try {
-          const runId = Number(job.proofRunId)
-          const run = api(root + '/actions/runs/' + runId)
-          const found = [], seenIds = new Set()
-          let complete = false, duplicate = false
-          for (let page = 1; page <= 10; page++) {
-            const batch = api(root + '/actions/runs/' + runId + '/attempts/' + job.proofAttempt +
-              '/jobs?per_page=100&page=' + page)
-            if (!Array.isArray(batch?.jobs) || !Number.isSafeInteger(batch.total_count)) break
-            for (const j of batch.jobs) {
-              if (seenIds.has(j.id)) duplicate = true
-              seenIds.add(j.id); found.push(j)
-            }
-            if (found.length >= batch.total_count) { complete = found.length === batch.total_count && !duplicate; break }
-            if (!batch.jobs.length) break
-          }
-          const matches = found.filter(j => j.name === job.proofJobName)
-          const target = matches.length === 1 ? matches[0] : null
-          const checkMatch = target && typeof target.check_run_url === 'string'
-            ? target.check_run_url.match(/\/check-runs\/(\d+)$/) : null
-          const verified = complete && !!target && run?.id === runId &&
-            run.workflow_id === FOUNDATION_WORKFLOW_ID && run.path === FOUNDATION_WORKFLOW_PATH &&
-            run.name === FOUNDATION_WORKFLOW_NAME && run.event === 'pull_request' &&
-            run.run_attempt === job.proofAttempt && run.status === 'completed' &&
-            run.conclusion === 'success' && run.repository?.full_name === REPO &&
-            run.head_sha === job.proofHeadSha &&
-            target.id === job.proofJobId && target.run_id === runId &&
-            target.run_attempt === job.proofAttempt && target.status === 'completed' &&
-            target.conclusion === 'success' && target.head_sha === job.proofHeadSha &&
-            target.workflow_name === FOUNDATION_WORKFLOW_NAME &&
-            !!checkMatch && Number(checkMatch[1]) === job.proofCheckRunId
-          out[context] = { verified, runId: run?.id ?? null, attempt: run?.run_attempt ?? null,
-            workflowId: run?.workflow_id ?? null, workflowPath: run?.path ?? null,
-            headSha: run?.head_sha ?? null,
-            jobId: target?.id ?? null, jobName: target?.name ?? null,
-            checkRunId: checkMatch ? Number(checkMatch[1]) : null,
-            status: target?.status ?? null, conclusion: target?.conclusion ?? null }
-        } catch { out[context] = { verified: false } }
-      }
-      return out
-    }
     const mergeSha = fetchMergeSha()
     const planDoc = fetchPlan(mergeSha)
     const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha, requiredContexts: fetchRequiredContexts(),
-      checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications(planDoc) }
+      checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
+        sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
     if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
     return { pr, head: p.headRefOid, base: p.baseRefOid, main, baseRef: p.baseRefName, state: p.state,
       draft: p.isDraft, mergeable: p.mergeable, behind: comparison.behind_by, reviews, threads, comments, timeline,

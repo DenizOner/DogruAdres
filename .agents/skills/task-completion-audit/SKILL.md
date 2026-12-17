@@ -9,19 +9,20 @@ Root [AGENTS.md](../../../AGENTS.md) controls policy. This skill owns the task-l
 
 ## 0. Per-PR final GAP (mandatory before every merge)
 
-Before any PR merge, after the normal independent source review (`REVIEW-PROVENANCE-v1`) findings are adjudicated and required CI has settled, a genuinely separate read-only execution performs the final GAP audit on the exact HEAD/base and emits `TASK-GAP-AUDIT-v2` bound to the current feedbackVersion and ciEvidenceFingerprint (from `review-gate.mjs snapshot`) in the canonical PR/Issue record (no separate manifest/archive system). It independently re-derives the original user scope and acceptance criteria, traces changed files plus affected unchanged producers/consumers and callers/callees, backend/frontend/API/data/authorization/error-negative paths, what tests actually prove, prior reviewer finding closure, new debt/security risk and planned-but-unimplemented work. Reading only the diff is insufficient. The auditor is strictly read-only and never acts as a test runner.
+Before any PR merge, after the normal independent source review (`REVIEW-PROVENANCE-v2`) findings are adjudicated and required CI has settled, a genuinely separate read-only execution performs the final GAP audit on the exact HEAD/base and emits `TASK-GAP-AUDIT-v3` bound to the current feedbackVersion and ciEvidenceFingerprint (from `review-gate.mjs snapshot`) in the canonical PR/Issue record (no separate manifest/archive system). It independently re-derives the original user scope and acceptance criteria, traces changed files plus affected unchanged producers/consumers and callers/callees, backend/frontend/API/data/authorization/error-negative paths, what tests actually prove, prior reviewer finding closure, new debt/security risk and planned-but-unimplemented work. Reading only the diff is insufficient. The auditor is strictly read-only and never acts as a test runner.
 
 Exact first-line field format (one field per line, verdict values `GAP PASS | GAP FINDINGS | GAP BLOCKED`):
 
 ```
-TASK-GAP-AUDIT-v2
+TASK-GAP-AUDIT-v3
 target: DenizOner/DogruAdres PR #<number>
 HEAD_SHA: <full SHA>
 base_SHA: <full SHA>
 feedbackVersion: <64-hex from review-gate snapshot, GAP-excluded>
 ciEvidenceFingerprint: <64-hex from review-gate snapshot, settled CI only>
-writers: <actual authoring execution identity or UNVERIFIED>
-reviewer: <actual separate execution identity>
+writer_session_ids: <gerçek writer session ID'leri, yalnızca virgülle ayrılmış>
+reviewer_session_id: <gerçek ve bağımsız reviewer session ID'si>
+reviewer_provenance: <tarih, execution referansı ve ayrı oturum kanıtı>
 transport: <access path>
 inspected: <complete coverage incl. unchanged dependencies>
 coverage: <requirement-by-requirement GAP coverage>
@@ -34,7 +35,7 @@ resolves: none | <comma-separated adverse report versions this PASS reconciles>
 verdict: GAP PASS | GAP FINDINGS | GAP BLOCKED
 ```
 
-`review-gate.mjs check` requires a valid v2 `GAP PASS` (`PR-GAP-01`) whose `feedbackVersion` and `ciEvidenceFingerprint` are independently recomputed by the gate (never trusted from the report); legacy v1 reports cannot authorize a new merge. `GAP FINDINGS`/`GAP BLOCKED`, stale HEAD/base/feedback/CI bindings, unresolved writers/reviewer, non-verified independence, pending/unsettled CI or non-read-only reports block merge. Posting the GAP report itself does not change its feedbackVersion (GAP reports and the learning slot are excluded); CI progress alone does not change feedbackVersion but does change the CI fingerprint. Real defects are fixed by the Task Lead, affected tests rerun, and GAP repeated on the new exact HEAD. Category B optional recommendations alone never block GAP PASS. Any source/test/feedback/base or relevant settled-CI evidence change after the report invalidates it. For multi-PR parent outcomes the integrated parent GAP (§1–5) additionally covers the combined result and does not gratuitously block safe individual PR merges.
+`review-gate.mjs check` requires a valid v3 `GAP PASS` (`PR-GAP-01`) whose `feedbackVersion` and `ciEvidenceFingerprint` are independently recomputed by the gate (never trusted from the report); legacy v1/v2 reports cannot authorize a new merge. `GAP FINDINGS`/`GAP BLOCKED`, stale HEAD/base/feedback/CI bindings, unresolved writers/reviewer, non-verified independence, pending/unsettled CI or non-read-only reports block merge. Posting the GAP report itself does not change its feedbackVersion (GAP reports and the learning slot are excluded); CI progress alone does not change feedbackVersion but does change the CI fingerprint. Real defects are fixed by the Task Lead, affected tests rerun, and GAP repeated on the new exact HEAD. Category B optional recommendations alone never block GAP PASS. Any source/test/feedback/base or relevant settled-CI evidence change after the report invalidates it. For multi-PR parent outcomes the integrated parent GAP (§1–5) additionally covers the combined result and does not gratuitously block safe individual PR merges.
 
 ## 0.5 Five non-substitutable verification layers
 
@@ -44,8 +45,8 @@ These layers are evidence for different claims and **never substitute for one an
 |---|---|---|
 | 1. Pre-task approach / reuse assessment (`task-approach-challenge`, `mercur-medusa-reuse-check`) | Is the proposed approach the smallest sufficient one? | Assessment note; grants no approval |
 | 2. In-flight technical verification (unit/integration/browser tests run by the implementer) | Does the changed code behave as intended in the tested boundary? | Test output bound to exact HEAD |
-| 3. Per-PR GAP audit (§0, `TASK-GAP-AUDIT-v2`) | Is **this PR's diff** complete against its acceptance scope? | PR-scoped `GAP PASS` |
-| 4. Parent-task GAP audit (§1–5, `TASK-COMPLETION-PROVENANCE-v1`, `kind: "parent-task"`) | Is the **entire user-assigned outcome**, integrated across all PRs/modules, complete? | Parent Task Completion Receipt |
+| 3. Per-PR GAP audit (§0, `TASK-GAP-AUDIT-v3`) | Is **this PR's diff** complete against its acceptance scope? | PR-scoped `GAP PASS` |
+| 4. Parent-task GAP audit (§1–5, `TASK-COMPLETION-PROVENANCE-v2`, `kind: "parent-task"`) | Is the **entire user-assigned outcome**, integrated across all PRs/modules, complete? | Parent Task Completion Receipt |
 | 5. Closure verification (completion gate `check` + manual parent closure) | Is the parent receipt structurally bound to the exact integrated HEAD with metadata verified? | `TASK COMPLETION METADATA VERIFIED` (metadata only, §4) |
 
 Rules: a layer-3 PASS is input evidence to layer 4, never layer 4 itself. Layer 4 requires its own independent reviewer (§3), its own receipt (`kind: "parent-task"`), and the layer-5 gate (`task-completion-gate.mjs check`). A parent task with one or more PRs is COMPLETE only after all contributing PRs are integrated **and** layer 4 + layer 5 succeed on the exact integrated HEAD. Code existing (layer 2) does not prove the user-facing function complete (layer 4) — backend/API evidence cannot PASS a criterion whose required proof is a real browser journey (§4 evidence-type matching).
@@ -69,7 +70,7 @@ Freeze the actual authorized integrated source: live branch ref, full HEAD and t
 
 Send the independent read-only reviewer the following instantiated directive. Supply original sources first and hold the Task Lead's scope matrix, findings and completion claims until the reviewer has independently derived the requirement inventory and traced actual implementation. The Task Lead cannot author the independent receipt; the reviewer must not have authored/fixed the audited work. Separate execution IDs and actual provenance matter, not different display names or shared GitHub credentials.
 
-> **Independent Task Completion / GAP Audit — STRICT READ-ONLY.** Repository: DenizOner/DogruAdres. Parent task: <identity>. Audit target: <authorized integrated ref, exact full HEAD/tree and baseline where applicable>. You did not author or fix this work. Read the complete original user request and all applicable amendments, referenced Issues, Discussions, decisions, ADRs and authorized exclusions: <versioned original source references and private source bundle access>. Independently derive every mandatory requirement and applicable acceptance criterion, with source provenance, including any not represented in the implementation plan. Trace each requirement against the actual integrated code and deliverables, including unchanged or missing functionality. Verify actual positive/negative user journeys, frontend/backend/API/persistence, authorization/isolation, integration, lifecycle, failure, concurrency, accessibility, regressions and executed test evidence as applicable; do not infer runtime success from source or mocks. Verify joint behavior across the contributing slices/PRs. Only after independently deriving the inventory and source findings, reconcile the Task Lead's manifest, author claims and exact acceptance evidence. Identify every missing, partial, incorrect, unverified or unauthorized behavior; distinguish absent product functionality from missing proof. Return TASK-COMPLETION-PROVENANCE-v1 with a complete requirement/criterion matrix, source/implementation/test references, actual independence, exact target, all findings, any Category B engineering recommendations in the optional `engineeringRecommendations` property, and explicit prior-report reconciliation. PASS only with all mandatory requirements individually complete, sufficient applicable proof and no unresolved in-scope findings. Remain strictly read-only; no file/ref/DB mutation, mutating tests, CI triggers, issue closure, thread resolution or merge. Missing sources/proof/separation block PASS. Return the receipt and detailed findings to the Task Lead; do not publish sensitive evidence.
+> **Independent Task Completion / GAP Audit — STRICT READ-ONLY.** Repository: DenizOner/DogruAdres. Parent task: <identity>. Audit target: <authorized integrated ref, exact full HEAD/tree and baseline where applicable>. You did not author or fix this work. Read the complete original user request and all applicable amendments, referenced Issues, Discussions, decisions, ADRs and authorized exclusions: <versioned original source references and private source bundle access>. Independently derive every mandatory requirement and applicable acceptance criterion, with source provenance, including any not represented in the implementation plan. Trace each requirement against the actual integrated code and deliverables, including unchanged or missing functionality. Verify actual positive/negative user journeys, frontend/backend/API/persistence, authorization/isolation, integration, lifecycle, failure, concurrency, accessibility, regressions and executed test evidence as applicable; do not infer runtime success from source or mocks. Verify joint behavior across the contributing slices/PRs. Only after independently deriving the inventory and source findings, reconcile the Task Lead's manifest, author claims and exact acceptance evidence. Identify every missing, partial, incorrect, unverified or unauthorized behavior; distinguish absent product functionality from missing proof. Return TASK-COMPLETION-PROVENANCE-v2 with a complete requirement/criterion matrix, source/implementation/test references, actual independence, exact target, all findings, any Category B engineering recommendations in the optional `engineeringRecommendations` property, and explicit prior-report reconciliation. PASS only with all mandatory requirements individually complete, sufficient applicable proof and no unresolved in-scope findings. Remain strictly read-only; no file/ref/DB mutation, mutating tests, CI triggers, issue closure, thread resolution or merge. Missing sources/proof/separation block PASS. Return the receipt and detailed findings to the Task Lead; do not publish sensitive evidence.
 
 That inheritance includes the independent-pr-review Engineering Challenge Pass as scoped to the audited integrated result: confirmed in-scope engineering findings are in-scope GAP findings (`findings[]`), while Category B non-blocking recommendations go only in the optional `engineeringRecommendations` property — never in `findings[]`, which must remain empty for a PASS — and never make a requirement incomplete by themselves. `reportVersion` covers the whole parsed report, so recommendations are immutable once issued; the gate validates their shape when present and ignores the property when absent (historical reports).
 
@@ -121,25 +122,42 @@ node quality/automation/task-completion-gate.mjs snapshot <scope.json> <history.
 
 The snapshot returns `task`, `scopeVersion` (SHA-256 of the parsed scope JSON serialization), `historyVersion` (actual independently anchored file-byte SHA-256), and `target: {repository,ref,head,tree}`. It checks history bytes, prior scope/report retention, unchanged criterion definitions/proof or explicitly authorized exclusion, and current scope identity. The helper checks captured source/artifact/prior-receipt byte hashes and the actual live remote branch against the clean local commit/tree. A detached exact checkout is permitted; no fetch/checkout or mutation by the reviewer. If exact integration is unavailable, report BLOCKED. Use this identity in the independent receipt. After independent discovery, compare the Task Lead inventory with the reviewer inventory; add omitted obligations, preserve prior IDs, update scope and obtain independently revalidated receipt for the new snapshot. Do not just copy the new version into the old report.
 
-Independent report JSON (`TASK-COMPLETION-PROVENANCE-v1`):
+Independent report JSON (`TASK-COMPLETION-PROVENANCE-v2`):
 
 ```json
 {
-  "schema":"TASK-COMPLETION-PROVENANCE-v1",
+  "schema":"TASK-COMPLETION-PROVENANCE-v2",
   "kind":"parent-task",
   "reportId":"<unique actual review execution ID>",
   "task":"<task>",
   "scopeVersion":"<snapshot scopeVersion>",
   "historyVersion":"<snapshot historyVersion>",
   "target":{"repository":"DenizOner/DogruAdres","ref":"refs/heads/main","head":"<40 hex>","tree":"<40 hex>"},
-  "reviewer":"<actual separate execution ID>",
-  "writers":["<actual writing execution IDs>"],
+  "reviewerSessionId":"<actual separate execution ID>",
+  "writerSessionIds":["<actual writing execution IDs>"],
   "independence":"VERIFIED",
   "readOnly":true,
-  "provenance":"<execution reference and actual separation evidence>",
+  "reviewerProvenance":"<execution reference and actual separation evidence>",
   "sources":["S1"],
   "rows":[{"id":"R1","sources":["S1"],"status":"COMPLETE","implementation":["<exact source lines or artifact evidence>"],"criteria":[{"id":"C1","status":"VERIFIED","proof":"executed","evidence":["<exact target, actual command/run, exit/result and assertions>"]}]}],
-  "reconciles":[],
+  "reconciles":[
+    {
+      "priorReportId":"<prior report ID>",
+      "priorSchema":"TASK-COMPLETION-PROVENANCE-v1",
+      "priorReportSha256":"<64 hex SHA-256 of prior report bytes>",
+      "evidence":["<summary reconciliation reference>"],
+      "findings":[
+        {
+          "findingId":"<canonical or derived findingId from extractPriorReportFindings>",
+          "fingerprint":"<mandatory 64 hex finding fingerprint>",
+          "status":"RESOLVED",
+          "relatedRequirementId":"<required when prior finding has requirementId>",
+          "relatedCriterionId":"<required when prior finding has criterionId>",
+          "resolutionEvidence":["<source/commit/PR locator AND test/CI verification locator>"]
+        }
+      ]
+    }
+  ],
   "findings":[],
   "engineeringRecommendations":[],
   "verdict":"PASS"
@@ -148,7 +166,17 @@ Independent report JSON (`TASK-COMPLETION-PROVENANCE-v1`):
 
 `engineeringRecommendations` is optional, shape-validated by the gate when present (each entry: `decision`, `evidence`, `optionalBenefit`, `scenario`, `whyCurrentAcceptable`, `alternative`, `tradeOffs[]`, optional `status` (`VERIFIED`/`UNVERIFIED`)), and covered by `reportVersion`; omitting it never blocks an otherwise valid PASS.
 
-Each mandatory requirement has exactly one row with all authoritative source IDs and all criteria. Non-PASS rows use PARTIAL, MISSING, INCORRECT or UNVERIFIED with precise findings/remaining proof; keep criteria IDs even if unverified. Excluded rows use AUTHORIZED EXCLUSION, `authorizationSource`, `rationale` and empty criteria. Include all original sources even those not mapped to a new requirement, explaining material exclusions or supersessions in the detailed report. For each prior report include `reconciles: [{id,sha256,evidence:[...]}]` showing disposition of every old finding and retained valid proof, not merely a new verdict. Old requirements/criteria must not disappear or change meaning/proof under the same ID. Preserve historical source IDs, versions and captured bytes, writers and delivery obligations. New source revisions get new IDs rather than overwrite old ones; maintain original mapping. For a genuine owner-approved changed requirement/criterion, retain its old ID/description and explicitly exclude it with the newly applicable authorization source (a new source association relative to the prior requirement), then add a new ID for changed meaning/proof. Reactivation likewise needs an applicable additional authority. The reviewer verifies actual authorization, not just source kind. Explicit exclusion of an obsolete requirement is recorded, not deletion; the original criteria remain in the anchored scope history. A superseded individual criterion retains its ID/description with `disposition: "excluded"`, `exclusion: {source, reason}`, no `proof`, and its authorizing source among the parent requirement sources; its report criterion uses `status: "AUTHORIZED EXCLUSION"`, `authorizationSource` and `rationale`. At least one applicable criterion must remain for a required requirement. The report writer identities must exactly match the accountable scope writer inventory. The reviewer supplies the actual separate execution receipt; the Task Lead may serialize it losslessly but must not invent, edit or self-approve a PASS.
+Each mandatory requirement has exactly one row with all authoritative source IDs and all criteria. Non-PASS rows use PARTIAL, MISSING, INCORRECT or UNVERIFIED with precise findings/remaining proof; keep criteria IDs even if unverified. Excluded rows use AUTHORIZED EXCLUSION, `authorizationSource`, `rationale` and empty criteria. Include all original sources even those not mapped to a new requirement, explaining material exclusions or supersessions in the detailed report.
+
+**Prior-report & historical v1 reconciliation (`reconciles[]`):** Every entry in `scope.priorReports` must have a matching entry in `report.reconciles[]` (`id`/`priorReportId` and exact `sha256`/`priorReportSha256`, plus optional `priorSchema` matching the prior report's schema). Historical `TASK-COMPLETION-PROVENANCE-v1` reports are read-only historical records: a `v1 PASS` never substitutes for a `v2 PASS`, and unreadable/malformed or findingless non-PASS legacy reports fail closed (`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT`). When a prior report has zero findings (`VALID_HISTORICAL_ZERO_FINDINGS`), `evidence: [...]` is required. When a prior report has any findings (extracted from top-level `findings`, row `status`/`findings`, criterion `status`/`findings`, `required_proof`, or `risks`/`openRisks`), `findings: [...]` is **mandatory** with an exact 1-to-1 set of `findingId`s (no omissions, duplicates, or unknown IDs), each requiring:
+- `findingId` (exact match)
+- `fingerprint` (mandatory 64-hex SHA-256 matching `extractPriorReportFindings`)
+- `status: "RESOLVED"`
+- `relatedRequirementId` (mandatory when the prior finding is bound to a requirement; must match)
+- `relatedCriterionId` (mandatory when the prior finding is bound to a criterion; must match)
+- `resolutionEvidence`: non-empty string array containing **both** a concrete source/change locator (file path, line/diff, commit SHA, or PR `#`) **and** a concrete verification locator (test file/command, `PASS`/`exit 0`, or CI run/check reference). Generic prose alone (e.g. `"düzeltildi"`, `"fixed"`, or unreferenced sentences) and source-only paths without verification evidence are rejected.
+
+Old requirements/criteria must not disappear or change meaning/proof under the same ID. Preserve historical source IDs, versions and captured bytes, writers and delivery obligations. New source revisions get new IDs rather than overwrite old ones; maintain original mapping. For a genuine owner-approved changed requirement/criterion, retain its old ID/description and explicitly exclude it with the newly applicable authorization source (a new source association relative to the prior requirement), then add a new ID for changed meaning/proof. Reactivation likewise needs an applicable additional authority. The reviewer verifies actual authorization, not just source kind. Explicit exclusion of an obsolete requirement is recorded, not deletion; the original criteria remain in the anchored scope history. A superseded individual criterion retains its ID/description with `disposition: "excluded"`, `exclusion: {source, reason}`, no `proof`, and its authorizing source among the parent requirement sources; its report criterion uses `status: "AUTHORIZED EXCLUSION"`, `authorizationSource` and `rationale`. At least one applicable criterion must remain for a required requirement. The report writer identities must exactly match the accountable scope writer inventory. The reviewer supplies the actual separate execution receipt; the Task Lead may serialize it losslessly but must not invent, edit or self-approve a PASS.
 
 For the exact report version, run `node --input-type=module -e "import {readFileSync} from 'node:fs'; import {reportVersion} from './quality/automation/task-completion-gate.mjs'; console.log(reportVersion(JSON.parse(readFileSync(process.argv[1], 'utf8'))))" <report.json>` from the authorized checkout.
 
@@ -158,7 +186,7 @@ After the audit PASS, complete the existing continuous-improvement checkpoint an
 node quality/automation/task-completion-gate.mjs check <scope.json> <history.json> <history-sha256> <report.json> <closure.json>
 ```
 
-**Parent Task Completion Receipt — minimum contents:** parent task ID; every covered Issue/PR/Discussion ID; requirement/criterion totals; per-criterion evidence links with proof kind; per-scenario evidence when scenarios are declared; exact integrated HEAD + tree + ref; test commands and real results; UI/browser evidence where required; security/authorization evidence; known exceptions and excluded items with authorization; independent reviewer identity and report link/ID; audited commit; invalidation rule (any later source/test/feedback/base change requires revalidation on the new exact HEAD). The receipt is the gate `check` JSON output (`receiptKind:"parent-task"`, `metadataOnly:true`, `semanticGuarantee:false`) together with the independent `TASK-COMPLETION-PROVENANCE-v1` report — never an implementer self-declaration, and never a per-PR GAP report (§0.5). The gate output carries only the binding fields (task, scope/history versions, exact HEAD/tree/ref, report/closure versions, counts); the remaining minimum contents above (covered IDs, test commands/results, evidence links, exceptions) are **reviewer obligations** recorded in the independent report's rows/evidence and the canonical task record — the gate does not invent or verify that prose.
+**Parent Task Completion Receipt — minimum contents:** parent task ID; every covered Issue/PR/Discussion ID; requirement/criterion totals; per-criterion evidence links with proof kind; per-scenario evidence when scenarios are declared; exact integrated HEAD + tree + ref; test commands and real results; UI/browser evidence where required; security/authorization evidence; known exceptions and excluded items with authorization; independent reviewer identity and report link/ID; audited commit; invalidation rule (any later source/test/feedback/base change requires revalidation on the new exact HEAD). The receipt is the gate `check` JSON output (`receiptKind:"parent-task"`, `metadataOnly:true`, `semanticGuarantee:false`) together with the independent `TASK-COMPLETION-PROVENANCE-v2` report — never an implementer self-declaration, and never a per-PR GAP report (§0.5). The gate output carries only the binding fields (task, scope/history versions, exact HEAD/tree/ref, report/closure versions, counts); the remaining minimum contents above (covered IDs, test commands/results, evidence links, exceptions) are **reviewer obligations** recorded in the independent report's rows/evidence and the canonical task record — the gate does not invent or verify that prose.
 
 **Gate scope (fail-closed honesty):** `task-completion-gate.mjs check` verifies only observable consistency — receipt kind/identity binding, ledger presence and conflict resolution, exact requirement/criterion/scenario coverage, reviewer≠writer separation as declared, evidence-type allow-lists, prior-report reconciliation, and live HEAD/tree/ref equality. Its PASS (`metadataOnly:true`) does **not** prove product behavior is correct, the reviewer judged correctly, or the UI is usable; semantic verification remains the independent reviewer's duty (§3). Reports must never phrase a gate PASS as "everything verified".
 

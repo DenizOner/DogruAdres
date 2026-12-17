@@ -37,61 +37,155 @@ export const JOB_TO_PLANNER_KEY = {
   "b22-browser-admin-vehicle-verify": "b22_browser",
 }
 
+export const CANONICAL_ACCEPTANCE_ERRORS = new Set([
+  "MISSING_PRODUCER_EVIDENCE",
+  "PROVENANCE_IDENTITY_MISMATCH",
+  "TEST_FAILURE",
+  "INFRA_VERIFICATION_ERROR",
+])
+
+export function normalizeAcceptanceError(err, fallbackCode = "INFRA_VERIFICATION_ERROR") {
+  const safeFallback = CANONICAL_ACCEPTANCE_ERRORS.has(fallbackCode) ? fallbackCode : "INFRA_VERIFICATION_ERROR"
+  const rawCode = err && typeof err === "object" && err.code ? String(err.code) : null
+  const existingCause = err && typeof err === "object" && err.causeCode ? String(err.causeCode) : null
+  const isCanonical = rawCode !== null && CANONICAL_ACCEPTANCE_ERRORS.has(rawCode)
+  const code = isCanonical ? rawCode : safeFallback
+  const causeCode = existingCause ?? (!isCanonical && rawCode ? rawCode : null)
+  const message = String(err && typeof err === "object" && "message" in err ? err.message : (err && typeof err === "object" && "error" in err ? err.error : err ?? "Verification error"))
+  return { code, causeCode, message }
+}
+
+function isNonEmptyString(v) {
+  return typeof v === "string" && v.trim().length > 0
+}
+
+function isNonEmptyId(v) {
+  return (typeof v === "string" && v.trim().length > 0) || (typeof v === "number" && Number.isSafeInteger(v))
+}
+
+function parseStrictPositiveInt(v) {
+  if (typeof v === "number") {
+    return Number.isSafeInteger(v) && v >= 1 ? v : null
+  }
+  if (typeof v === "string" && /^[1-9]\d*$/.test(v)) {
+    const n = Number(v)
+    return Number.isSafeInteger(n) && n >= 1 ? n : null
+  }
+  return null
+}
+
+function isPositiveInteger(v) {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 1
+}
+
 function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attemptProof, ctx, errors) {
   if (!manifest || typeof manifest !== "object") {
-    errors.push(`Producer manifest missing for '${jobId}'`)
+    errors.push(`Producer manifest missing for '${jobId}' [MISSING_PRODUCER_EVIDENCE]`)
     return
   }
-  if (manifest.schema !== "PRODUCER-PROVENANCE-v2") {
-    errors.push(`Producer '${jobId}' schema mismatch: expected='PRODUCER-PROVENANCE-v2' actual='${manifest.schema ?? "none"}'`)
+  if (!isNonEmptyString(manifest.schema)) {
+    errors.push(`Producer '${jobId}' missing schema [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (manifest.schema !== "PRODUCER-PROVENANCE-v2") {
+    errors.push(`Producer '${jobId}' schema mismatch: expected='PRODUCER-PROVENANCE-v2' actual='${manifest.schema}' [MISSING_PRODUCER_EVIDENCE]`)
   }
-  if (manifest.jobId !== jobId) {
-    errors.push(`Producer manifest jobId mismatch: expected='${jobId}' actual='${manifest.jobId ?? "none"}'`)
+  if (!isNonEmptyString(manifest.jobId)) {
+    errors.push(`Producer '${jobId}' missing jobId [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (manifest.jobId !== jobId) {
+    errors.push(`Producer manifest jobId mismatch: expected='${jobId}' actual='${manifest.jobId}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  if (manifest.jobWorkflowName && manifest.jobWorkflowName !== def.jobWorkflowName) {
-    errors.push(`Producer '${jobId}' jobWorkflowName mismatch: expected='${def.jobWorkflowName}' actual='${manifest.jobWorkflowName}'`)
+  if (!isNonEmptyString(manifest.jobWorkflowName)) {
+    errors.push(`Producer '${jobId}' missing jobWorkflowName [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (manifest.jobWorkflowName !== def.jobWorkflowName) {
+    errors.push(`Producer '${jobId}' jobWorkflowName mismatch: expected='${def.jobWorkflowName}' actual='${manifest.jobWorkflowName}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  if (manifest.artifactName && manifest.artifactName !== def.artifactName) {
-    errors.push(`Producer '${jobId}' artifactName mismatch: expected='${def.artifactName}' actual='${manifest.artifactName}'`)
+  if (!isNonEmptyString(manifest.artifactName)) {
+    errors.push(`Producer '${jobId}' missing artifactName [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (manifest.artifactName !== def.artifactName) {
+    errors.push(`Producer '${jobId}' artifactName mismatch: expected='${def.artifactName}' actual='${manifest.artifactName}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (manifest._sourceArtifact && manifest._sourceArtifact !== def.artifactName) {
-    errors.push(`Producer '${jobId}' loaded from wrong artifact '${manifest._sourceArtifact}' (expected '${def.artifactName}')`)
+    errors.push(`Producer '${jobId}' loaded from wrong artifact '${manifest._sourceArtifact}' (expected '${def.artifactName}') [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  if (!manifest.gitHeadSha || manifest.gitHeadSha !== ctx.actualHeadSha) {
-    errors.push(`Producer '${jobId}' gitHeadSha mismatch: expected='${ctx.actualHeadSha}' actual='${manifest.gitHeadSha ?? "none"}'`)
+  if (!isNonEmptyString(manifest.gitHeadSha)) {
+    errors.push(`Producer '${jobId}' missing gitHeadSha [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (manifest.gitHeadSha !== ctx.actualHeadSha) {
+    errors.push(`Producer '${jobId}' gitHeadSha mismatch: expected='${ctx.actualHeadSha}' actual='${manifest.gitHeadSha}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  if (ctx.prHeadSha && manifest.prHeadSha !== ctx.prHeadSha) {
-    errors.push(`Producer '${jobId}' prHeadSha mismatch: expected='${ctx.prHeadSha}' actual='${manifest.prHeadSha ?? "none"}'`)
+  if (ctx.prHeadSha) {
+    if (!isNonEmptyString(manifest.prHeadSha)) {
+      errors.push(`Producer '${jobId}' missing prHeadSha [MISSING_PRODUCER_EVIDENCE]`)
+    } else if (manifest.prHeadSha !== ctx.prHeadSha) {
+      errors.push(`Producer '${jobId}' prHeadSha mismatch: expected='${ctx.prHeadSha}' actual='${manifest.prHeadSha}' [PROVENANCE_IDENTITY_MISMATCH]`)
+    }
   }
-  if (ctx.baseSha && manifest.baseSha !== ctx.baseSha) {
-    errors.push(`Producer '${jobId}' baseSha mismatch: expected='${ctx.baseSha}' actual='${manifest.baseSha ?? "none"}'`)
+  if (ctx.baseSha) {
+    if (!isNonEmptyString(manifest.baseSha)) {
+      errors.push(`Producer '${jobId}' missing baseSha [MISSING_PRODUCER_EVIDENCE]`)
+    } else if (manifest.baseSha !== ctx.baseSha) {
+      errors.push(`Producer '${jobId}' baseSha mismatch: expected='${ctx.baseSha}' actual='${manifest.baseSha}' [PROVENANCE_IDENTITY_MISMATCH]`)
+    }
   }
-  if (ctx.mergeRef && manifest.mergeRef !== ctx.mergeRef) {
-    errors.push(`Producer '${jobId}' mergeRef mismatch: expected='${ctx.mergeRef}' actual='${manifest.mergeRef ?? "none"}'`)
+  if (ctx.mergeRef) {
+    if (!isNonEmptyString(manifest.mergeRef)) {
+      errors.push(`Producer '${jobId}' missing mergeRef [MISSING_PRODUCER_EVIDENCE]`)
+    } else if (manifest.mergeRef !== ctx.mergeRef) {
+      errors.push(`Producer '${jobId}' mergeRef mismatch: expected='${ctx.mergeRef}' actual='${manifest.mergeRef}' [PROVENANCE_IDENTITY_MISMATCH]`)
+    }
   }
-  if (!manifest.runId || String(manifest.runId) !== String(ctx.runId)) {
-    errors.push(`Producer '${jobId}' runId mismatch (stale/foreign run): expected='${ctx.runId}' actual='${manifest.runId ?? "none"}'`)
+  if (!isNonEmptyId(manifest.runId)) {
+    errors.push(`Producer '${jobId}' missing runId [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (String(manifest.runId) !== String(ctx.runId)) {
+    errors.push(`Producer '${jobId}' runId mismatch (stale/foreign run): expected='${ctx.runId}' actual='${manifest.runId}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  const manifestAttempt = Number(manifest.runAttempt)
-  const currentAttempt = Number(ctx.runAttempt)
-  if (!Number.isInteger(manifestAttempt) || manifestAttempt < 1 || manifestAttempt > currentAttempt) {
-    errors.push(`Producer '${jobId}' invalid runAttempt=${manifest.runAttempt ?? "none"} for currentAttempt=${ctx.runAttempt}`)
+  const manifestAttempt = manifest.runAttempt
+  const currentAttempt = parseStrictPositiveInt(ctx.runAttempt)
+  if (!isPositiveInteger(manifestAttempt)) {
+    errors.push(`Producer '${jobId}' missing or invalid runAttempt=${String(manifestAttempt ?? "none")} (expected positive safe integer) [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (currentAttempt !== null && manifestAttempt > currentAttempt) {
+    errors.push(`Producer '${jobId}' future/foreign runAttempt=${manifestAttempt} exceeds currentAttempt=${currentAttempt} [PROVENANCE_IDENTITY_MISMATCH]`)
   }
 
   if (!attemptProof || typeof attemptProof !== "object" || attemptProof.error) {
-    errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification: ${attemptProof?.error ?? "missing"}`)
+    const normalized = normalizeAcceptanceError(attemptProof, "MISSING_PRODUCER_EVIDENCE")
+    errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification [${normalized.code}]: ${attemptProof?.error ?? "missing"}`)
   } else {
-    if (String(attemptProof.runId) !== String(ctx.runId)) {
-      errors.push(`Producer '${jobId}' API attempt runId mismatch: expected='${ctx.runId}' actual='${attemptProof.runId ?? "none"}'`)
+    let identityMismatch = false
+    if (!isNonEmptyId(attemptProof.runId)) {
+      errors.push(`Producer '${jobId}' API attempt missing runId [MISSING_PRODUCER_EVIDENCE]`)
+      identityMismatch = true
+    } else if (String(attemptProof.runId) !== String(ctx.runId)) {
+      errors.push(`Producer '${jobId}' API attempt runId mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${ctx.runId}' actual='${attemptProof.runId}'`)
+      identityMismatch = true
     }
-    if (Number(attemptProof.runAttempt) !== manifestAttempt) {
-      errors.push(`Producer '${jobId}' API attempt mismatch: manifest=${manifestAttempt} api=${attemptProof.runAttempt ?? "none"}`)
+    if (!isPositiveInteger(attemptProof.runAttempt)) {
+      errors.push(`Producer '${jobId}' API attempt missing or invalid runAttempt [MISSING_PRODUCER_EVIDENCE]`)
+      identityMismatch = true
+    } else if (isPositiveInteger(manifestAttempt) && attemptProof.runAttempt !== manifestAttempt) {
+      errors.push(`Producer '${jobId}' API attempt mismatch [PROVENANCE_IDENTITY_MISMATCH]: manifest=${String(manifestAttempt)} api=${attemptProof.runAttempt}`)
+      identityMismatch = true
     }
-    if (attemptProof.jobWorkflowName !== def.jobWorkflowName) {
-      errors.push(`Producer '${jobId}' API jobWorkflowName mismatch: expected='${def.jobWorkflowName}' actual='${attemptProof.jobWorkflowName ?? "none"}'`)
+    if (!isNonEmptyString(attemptProof.jobWorkflowName)) {
+      errors.push(`Producer '${jobId}' API missing jobWorkflowName [MISSING_PRODUCER_EVIDENCE]`)
+      identityMismatch = true
+    } else if (attemptProof.jobWorkflowName !== def.jobWorkflowName) {
+      errors.push(`Producer '${jobId}' API jobWorkflowName mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${def.jobWorkflowName}' actual='${attemptProof.jobWorkflowName}'`)
+      identityMismatch = true
     }
-    if (attemptProof.status !== "completed" || attemptProof.conclusion !== "success") {
-      errors.push(`Producer '${jobId}' API job attempt=${manifestAttempt} did not succeed (status=${attemptProof.status ?? "none"}, conclusion=${attemptProof.conclusion ?? "none"})`)
+    if (!identityMismatch && (attemptProof.status !== "completed" || attemptProof.conclusion !== "success")) {
+      let code = attemptProof.code && CANONICAL_ACCEPTANCE_ERRORS.has(attemptProof.code) ? attemptProof.code : null
+      if (!code) {
+        if (attemptProof.status === "timed_out" || attemptProof.conclusion === "timed_out") {
+          code = "INFRA_VERIFICATION_ERROR"
+        } else if (attemptProof.status !== "completed") {
+          code = "MISSING_PRODUCER_EVIDENCE"
+        } else if (attemptProof.conclusion === "failure") {
+          code = "TEST_FAILURE"
+        } else {
+          // cancelled, skipped, neutral, action_required, unknown, etc.: no success evidence.
+          code = "MISSING_PRODUCER_EVIDENCE"
+        }
+      }
+      errors.push(`Producer '${jobId}' API job attempt=${manifestAttempt} did not succeed [${code}] (status=${attemptProof.status ?? "none"}, conclusion=${attemptProof.conclusion ?? "none"})`)
     }
   }
 
@@ -102,25 +196,43 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
   const fileHashes = manifest.fileHashes && typeof manifest.fileHashes === "object" ? manifest.fileHashes : {}
   const gateLogMarkers = artifactIntegrity?.[def.artifactName]?.verifiedLogMarkers?.[jobId]
 
+  if (new Set(evidenceFiles).size !== evidenceFiles.length) {
+    errors.push(`Producer '${jobId}' duplicate evidenceFiles entries detected [PROVENANCE_IDENTITY_MISMATCH]`)
+  }
+  if (new Set(executedTests).size !== executedTests.length) {
+    errors.push(`Producer '${jobId}' duplicate executedTests entries detected [PROVENANCE_IDENTITY_MISMATCH]`)
+  }
+
   for (const spec of def.tests) {
     if (!executedTests.includes(spec.id)) {
-      errors.push(`Producer '${jobId}' missing mandatory test '${spec.id}'`)
+      errors.push(`Producer '${jobId}' missing mandatory test '${spec.id}' [MISSING_PRODUCER_EVIDENCE]`)
     }
-    if (actualResults[spec.id] !== "PASS") {
-      errors.push(`Producer '${jobId}' test '${spec.id}' did not PASS (actual=${actualResults[spec.id] ?? "missing"})`)
+    if (!(spec.id in actualResults)) {
+      errors.push(`Producer '${jobId}' test '${spec.id}' not executed [MISSING_PRODUCER_EVIDENCE]`)
+    } else {
+      const actual = actualResults[spec.id]
+      if (actual === "PASS") {
+        // valid
+      } else if (actual === "FAIL" || actual === "FAILED") {
+        errors.push(`Producer '${jobId}' test '${spec.id}' failed [TEST_FAILURE] (actual=${actual})`)
+      } else if (actual === null || actual === undefined || ["NOT RUN", "NOT_RUN", "SKIPPED", "PENDING", "CANCELLED"].includes(actual)) {
+        errors.push(`Producer '${jobId}' test '${spec.id}' not executed or skipped [MISSING_PRODUCER_EVIDENCE] (actual=${String(actual)})`)
+      } else {
+        errors.push(`Producer '${jobId}' test '${spec.id}' has invalid/unrecognized result value [MISSING_PRODUCER_EVIDENCE] (actual=${typeof actual === "string" ? actual : typeof actual})`)
+      }
     }
     for (const marker of spec.markers) {
       if (!markers.includes(marker)) {
-        errors.push(`Producer '${jobId}' missing mandatory acceptance marker '${marker}'`)
+        errors.push(`Producer '${jobId}' missing mandatory acceptance marker '${marker}' [MISSING_PRODUCER_EVIDENCE]`)
       }
       if (gateLogMarkers && Array.isArray(gateLogMarkers[spec.logFile]) && !gateLogMarkers[spec.logFile].includes(marker)) {
-        errors.push(`Gate log verification failed for '${jobId}' (${spec.logFile}): missing real line-start marker '${marker}'`)
+        errors.push(`Gate log verification failed for '${jobId}' (${spec.logFile}): missing real line-start marker '${marker}' [MISSING_PRODUCER_EVIDENCE]`)
       }
     }
     if (!evidenceFiles.includes(spec.logFile)) {
-      errors.push(`Producer '${jobId}' missing evidence file '${spec.logFile}' in manifest`)
+      errors.push(`Producer '${jobId}' missing evidence file '${spec.logFile}' in manifest [MISSING_PRODUCER_EVIDENCE]`)
     } else if (!/^[a-f0-9]{64}$/.test(String(fileHashes[spec.logFile] ?? ""))) {
-      errors.push(`Producer '${jobId}' missing valid SHA-256 hash for '${spec.logFile}'`)
+      errors.push(`Producer '${jobId}' missing valid SHA-256 hash for '${spec.logFile}' [MISSING_PRODUCER_EVIDENCE]`)
     }
   }
 }
@@ -172,9 +284,10 @@ export function evaluateAcceptanceGate(input) {
     }
   }
 
-  if (!prHeadSha || !baseSha || !mergeRef || !runId || !runAttempt) {
+  const parsedRunAttempt = parseStrictPositiveInt(runAttempt)
+  if (!prHeadSha || !baseSha || !mergeRef || !runId || parsedRunAttempt === null) {
     errors.push(
-      `Incomplete PR provenance: prHeadSha=${prHeadSha ?? "none"} baseSha=${baseSha ?? "none"} mergeRef=${mergeRef ?? "none"} runId=${runId ?? "none"} runAttempt=${runAttempt ?? "none"}`
+      `Incomplete PR provenance: prHeadSha=${prHeadSha ?? "none"} baseSha=${baseSha ?? "none"} mergeRef=${mergeRef ?? "none"} runId=${runId ?? "none"} runAttempt=${String(runAttempt ?? "none")}`
     )
   }
 
@@ -210,23 +323,32 @@ export function evaluateAcceptanceGate(input) {
     const producerJob = producerJobByArtifact[artifact]
     if (producerJob && legitSkip(producerJob)) continue
     if (!presentArtifacts.includes(artifact)) {
-      errors.push(`Mandatory acceptance artifact missing: ${artifact}`)
+      errors.push(`Mandatory acceptance artifact missing: ${artifact} [MISSING_PRODUCER_EVIDENCE]`)
       continue
     }
     const integrity = artifactIntegrity[artifact]
     if (!integrity || integrity.exists !== true || !(Number(integrity.byteLength) > 0)) {
-      errors.push(`Mandatory acceptance artifact '${artifact}' failed integrity/non-empty check`)
+      errors.push(`Mandatory acceptance artifact '${artifact}' failed integrity/non-empty check [MISSING_PRODUCER_EVIDENCE]`)
+    }
+    if (Array.isArray(integrity?.missingArtifacts) && integrity.missingArtifacts.length > 0) {
+      errors.push(`Artifact '${artifact}' missing or invalid evidence file(s): ${integrity.missingArtifacts.join(", ")} [MISSING_PRODUCER_EVIDENCE]`)
+    }
+    if (Array.isArray(integrity?.infrastructureErrors) && integrity.infrastructureErrors.length > 0) {
+      errors.push(`Artifact '${artifact}' verification I/O error(s): ${integrity.infrastructureErrors.join(", ")} [INFRA_VERIFICATION_ERROR]`)
+    }
+    if (Array.isArray(integrity?.securityViolations) && integrity.securityViolations.length > 0) {
+      errors.push(`Artifact '${artifact}' path/symlink boundary violation(s): ${integrity.securityViolations.join(", ")} [PROVENANCE_IDENTITY_MISMATCH]`)
     }
     if (Array.isArray(integrity?.hashMismatches) && integrity.hashMismatches.length > 0) {
-      errors.push(`Artifact '${artifact}' SHA-256 content mismatch: ${integrity.hashMismatches.join(", ")}`)
+      errors.push(`Artifact '${artifact}' SHA-256 content mismatch: ${integrity.hashMismatches.join(", ")} [PROVENANCE_IDENTITY_MISMATCH]`)
     }
   }
 
   if (duplicateProducerManifests.length > 0) {
-    errors.push(`Conflicting duplicate producer manifests detected for: ${duplicateProducerManifests.join(", ")}`)
+    errors.push(`Conflicting duplicate producer manifests detected for: ${duplicateProducerManifests.join(", ")} [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   if (invalidManifestFiles.length > 0) {
-    errors.push(`Malformed producer manifest JSON in: ${invalidManifestFiles.join(", ")}`)
+    errors.push(`Malformed producer manifest JSON in: ${invalidManifestFiles.join(", ")} [MISSING_PRODUCER_EVIDENCE]`)
   }
 
   const ctx = { actualHeadSha, prHeadSha, baseSha, mergeRef, runId, runAttempt }
@@ -243,70 +365,169 @@ export function evaluateAcceptanceGate(input) {
   }
 }
 
-function sha256File(filePath) {
+function sha256File(filePath, fsImpl = fs) {
   const hash = createHash("sha256")
-  hash.update(fs.readFileSync(filePath))
+  hash.update(fsImpl.readFileSync(filePath))
   return hash.digest("hex")
 }
 
-export function loadArtifactDirectoryState(gateArtifactsDir) {
+function safeInspectArtifactFile(dirPath, realDirPath, relName, fsImpl = fs) {
+  if (typeof relName !== "string" || relName.length === 0 || relName.includes("\0") || path.isAbsolute(relName)) {
+    return { status: "security_violation", reason: `${String(relName)}:path_traversal` }
+  }
+  const resolvedDir = path.resolve(dirPath)
+  const target = path.resolve(resolvedDir, relName)
+  const prefix = resolvedDir.endsWith(path.sep) ? resolvedDir : resolvedDir + path.sep
+  if (!target.startsWith(prefix)) {
+    return { status: "security_violation", reason: `${relName}:path_traversal` }
+  }
+  let lst
+  try {
+    lst = fsImpl.lstatSync(target)
+  } catch (err) {
+    if (err && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
+      return { status: "missing", reason: `${relName}:missing` }
+    }
+    return { status: "infra_error", reason: `${relName}:${err?.code ?? "IO_ERROR"}` }
+  }
+  if (lst.isSymbolicLink()) {
+    return { status: "security_violation", reason: `${relName}:symlink_forbidden` }
+  }
+  if (!lst.isFile()) {
+    return { status: "missing", reason: `${relName}:not_a_file` }
+  }
+  try {
+    const realTarget = fsImpl.realpathSync(target)
+    const realPrefix = realDirPath.endsWith(path.sep) ? realDirPath : realDirPath + path.sep
+    if (!realTarget.startsWith(realPrefix)) {
+      return { status: "security_violation", reason: `${relName}:symlink_escape` }
+    }
+  } catch (err) {
+    return { status: "infra_error", reason: `${relName}:${err?.code ?? "IO_ERROR"}` }
+  }
+  return { status: "ok", target }
+}
+
+export function loadArtifactDirectoryState(gateArtifactsDir, { fsImpl = fs } = {}) {
   const presentArtifacts = []
   const artifactIntegrity = {}
   const producerManifests = {}
   const duplicateProducerManifests = []
   const invalidManifestFiles = []
 
-  if (!gateArtifactsDir || !fs.existsSync(gateArtifactsDir)) {
+  if (!gateArtifactsDir || !fsImpl.existsSync(gateArtifactsDir)) {
     return { presentArtifacts, artifactIntegrity, producerManifests, duplicateProducerManifests, invalidManifestFiles }
   }
 
-  for (const entry of fs.readdirSync(gateArtifactsDir, { withFileTypes: true })) {
+  for (const entry of fsImpl.readdirSync(gateArtifactsDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
     const dirPath = path.join(gateArtifactsDir, entry.name)
-    const files = fs.readdirSync(dirPath, { recursive: true })
-      .map((f) => path.join(dirPath, String(f)))
-      .filter((p) => fs.statSync(p).isFile())
-    const totalBytes = files.reduce((acc, f) => acc + fs.statSync(f).size, 0)
+    const missingArtifacts = []
     const hashMismatches = []
+    const securityViolations = []
+    const infrastructureErrors = []
     const verifiedLogMarkers = {}
+    let files = []
+    let totalBytes = 0
+    let realDirPath = path.resolve(dirPath)
 
-    const manifestPath = path.join(dirPath, "provenance.json")
-    if (fs.existsSync(manifestPath)) {
-      try {
-        const parsed = JSON.parse(fs.readFileSync(manifestPath, "utf8"))
-        if (parsed && typeof parsed.jobId === "string") {
-          parsed._sourceArtifact = entry.name
-          if (producerManifests[parsed.jobId]) {
-            duplicateProducerManifests.push(parsed.jobId)
-          } else {
-            producerManifests[parsed.jobId] = parsed
-          }
-          if (parsed.fileHashes && typeof parsed.fileHashes === "object") {
-            for (const [relName, expectedHash] of Object.entries(parsed.fileHashes)) {
-              const target = path.join(dirPath, relName)
-              if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
-                hashMismatches.push(`${relName}:missing`)
-              } else if (sha256File(target) !== expectedHash) {
-                hashMismatches.push(`${relName}:sha256_mismatch`)
-              }
-            }
-          }
-          const def = PRODUCER_DEFINITIONS[parsed.jobId]
-          if (def) {
-            verifiedLogMarkers[parsed.jobId] = {}
-            for (const spec of def.tests) {
-              const target = path.join(dirPath, spec.logFile)
-              if (fs.existsSync(target) && fs.statSync(target).isFile()) {
-                const content = fs.readFileSync(target, "utf8")
-                verifiedLogMarkers[parsed.jobId][spec.logFile] = findLineStartMarkers(content, spec.markers).matched
-              } else {
-                verifiedLogMarkers[parsed.jobId][spec.logFile] = []
-              }
-            }
-          }
+    try {
+      realDirPath = fsImpl.realpathSync(dirPath)
+      const rawEntries = fsImpl.readdirSync(dirPath, { recursive: true })
+      for (const f of rawEntries) {
+        const p = path.join(dirPath, String(f))
+        const lst = fsImpl.lstatSync(p)
+        if (!lst.isSymbolicLink() && lst.isFile()) {
+          files.push(p)
+          totalBytes += lst.size
         }
-      } catch {
-        invalidManifestFiles.push(entry.name)
+      }
+    } catch (err) {
+      infrastructureErrors.push(`${entry.name}:${err?.code ?? "IO_ERROR"}`)
+    }
+
+    const manifestInspect = safeInspectArtifactFile(dirPath, realDirPath, "provenance.json", fsImpl)
+    if (manifestInspect.status === "security_violation") {
+      securityViolations.push(manifestInspect.reason)
+    } else if (manifestInspect.status === "infra_error") {
+      infrastructureErrors.push(manifestInspect.reason)
+    } else if (manifestInspect.status === "ok") {
+      let rawManifest
+      try {
+        rawManifest = fsImpl.readFileSync(manifestInspect.target, "utf8")
+      } catch (err) {
+        infrastructureErrors.push(`provenance.json:${err?.code ?? "IO_ERROR"}`)
+      }
+      if (rawManifest !== undefined) {
+        try {
+          const parsed = JSON.parse(rawManifest)
+          if (parsed && typeof parsed.jobId === "string") {
+            parsed._sourceArtifact = entry.name
+            if (producerManifests[parsed.jobId]) {
+              duplicateProducerManifests.push(parsed.jobId)
+            } else {
+              producerManifests[parsed.jobId] = parsed
+            }
+            if (parsed.fileHashes && typeof parsed.fileHashes === "object") {
+              for (const [relName, expectedHash] of Object.entries(parsed.fileHashes)) {
+                const inspected = safeInspectArtifactFile(dirPath, realDirPath, relName, fsImpl)
+                if (inspected.status === "security_violation") {
+                  securityViolations.push(inspected.reason)
+                  continue
+                }
+                if (inspected.status === "infra_error") {
+                  infrastructureErrors.push(inspected.reason)
+                  continue
+                }
+                if (inspected.status === "missing") {
+                  missingArtifacts.push(inspected.reason)
+                  continue
+                }
+                if (expectedHash == null || String(expectedHash).trim() === "") {
+                  missingArtifacts.push(`${relName}:missing_hash`)
+                  continue
+                }
+                if (!/^[a-f0-9]{64}$/.test(String(expectedHash))) {
+                  missingArtifacts.push(`${relName}:invalid_hash_format`)
+                  continue
+                }
+                try {
+                  if (sha256File(inspected.target, fsImpl) !== expectedHash) {
+                    hashMismatches.push(`${relName}:sha256_mismatch`)
+                  }
+                } catch (err) {
+                  infrastructureErrors.push(`${relName}:${err?.code ?? "IO_ERROR"}`)
+                }
+              }
+            }
+            const def = PRODUCER_DEFINITIONS[parsed.jobId]
+            if (def) {
+              verifiedLogMarkers[parsed.jobId] = {}
+              for (const spec of def.tests) {
+                const logInspect = safeInspectArtifactFile(dirPath, realDirPath, spec.logFile, fsImpl)
+                if (logInspect.status === "security_violation") {
+                  securityViolations.push(logInspect.reason)
+                  verifiedLogMarkers[parsed.jobId][spec.logFile] = []
+                } else if (logInspect.status === "infra_error") {
+                  infrastructureErrors.push(logInspect.reason)
+                  verifiedLogMarkers[parsed.jobId][spec.logFile] = []
+                } else if (logInspect.status === "ok") {
+                  try {
+                    const content = fsImpl.readFileSync(logInspect.target, "utf8")
+                    verifiedLogMarkers[parsed.jobId][spec.logFile] = findLineStartMarkers(content, spec.markers).matched
+                  } catch (err) {
+                    infrastructureErrors.push(`${spec.logFile}:${err?.code ?? "IO_ERROR"}`)
+                    verifiedLogMarkers[parsed.jobId][spec.logFile] = []
+                  }
+                } else {
+                  verifiedLogMarkers[parsed.jobId][spec.logFile] = []
+                }
+              }
+            }
+          }
+        } catch {
+          invalidManifestFiles.push(entry.name)
+        }
       }
     }
 
@@ -315,12 +536,43 @@ export function loadArtifactDirectoryState(gateArtifactsDir) {
       exists: files.length > 0,
       fileCount: files.length,
       byteLength: totalBytes,
+      missingArtifacts,
       hashMismatches,
+      securityViolations,
+      infrastructureErrors,
       verifiedLogMarkers,
     }
   }
 
   return { presentArtifacts, artifactIntegrity, producerManifests, duplicateProducerManifests, invalidManifestFiles }
+}
+
+const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504])
+const DEFAULT_MAX_ATTEMPTS = 4
+const MAX_ATTEMPTS = 4
+const DEFAULT_BASE_BACKOFF_MS = 250
+const MAX_BACKOFF_MS = 30000
+const DEFAULT_MAX_TOTAL_WAIT_MS = 120000
+const MAX_TOTAL_WAIT_MS = 120000
+
+// Transient infrastructure errors only. Permanent client errors (400/401/403/404),
+// malformed payloads and real producer test outcomes are never retried.
+// Nested `error.cause` chains are walked so a wrapped network/timeout failure
+// (e.g. TypeError wrapping ECONNRESET) is still classified as transient.
+function isTransientException(err, depth = 0, seen = new Set()) {
+  if (!err || typeof err !== "object" || depth > 6 || seen.has(err)) return false
+  seen.add(err)
+  if (err.code) {
+    const c = String(err.code).toUpperCase()
+    if (c === 'ECONNREFUSED' || c === 'ETIMEDOUT' || c === 'ENOTFOUND' ||
+        c === 'ESOCKETTIMEDOUT' || c === 'ECONNRESET' || c === 'EAI_AGAIN' ||
+        c === 'ENETUNREACH' || c === 'EHOSTUNREACH' || c === 'EPIPE' ||
+        c === 'UND_ERR' || c === 'ERR_HTTP_INVALID_RESPONSE') return true
+  }
+  const msg = String(err?.message ?? '').toLowerCase()
+  if (/network|connect|timeout|timed out|etimedout|socket hang up|econn|eai_|und_err/.test(msg)) return true
+  if (err.cause) return isTransientException(err.cause, depth + 1, seen)
+  return false
 }
 
 export async function fetchProducerAttemptProvenance({
@@ -329,61 +581,226 @@ export async function fetchProducerAttemptProvenance({
   token,
   producerManifests = {},
   fetchImpl = fetch,
-}) {
+  sleepImpl,
+  maxAttempts = DEFAULT_MAX_ATTEMPTS,
+  baseBackoffMs = DEFAULT_BASE_BACKOFF_MS,
+  maxTotalWaitMs = DEFAULT_MAX_TOTAL_WAIT_MS,
+  nowImpl = () => Date.now(),
+} = {}) {
   const proofs = {}
   const attemptCache = new Map()
 
+  // Parameter validation: reject values that could cause unbounded loops,
+  // silent zero-attempt passes or unbounded waits. Fail fast (caller fails closed).
+  // Absolute caps: no configuration may exceed four attempts, 30 s per sleep, or
+  // 120 s total retry wait budget.
+  const ma = maxAttempts
+  if (typeof ma !== 'number' || !Number.isFinite(ma) || !Number.isInteger(ma) || ma < 1 || ma > MAX_ATTEMPTS) throw Error('Invalid maxAttempts')
+  const bb = baseBackoffMs
+  if (typeof bb !== 'number' || !Number.isFinite(bb) || bb <= 0 || bb > MAX_BACKOFF_MS) throw Error('Invalid baseBackoffMs')
+  const mtw = maxTotalWaitMs
+  if (typeof mtw !== 'number' || !Number.isFinite(mtw) || mtw <= 0 || mtw > MAX_TOTAL_WAIT_MS) throw Error('Invalid maxTotalWaitMs')
+
   if (!repo || !runId || !token) {
     for (const jobId of Object.keys(PRODUCER_DEFINITIONS)) {
-      proofs[jobId] = { error: "Missing GITHUB_REPOSITORY, runId, or GITHUB_TOKEN for attempt provenance" }
+      proofs[jobId] = { error: "Missing GITHUB_REPOSITORY, runId, or GITHUB_TOKEN for attempt provenance", code: "MISSING_PRODUCER_EVIDENCE" }
     }
     return proofs
   }
 
-  for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
-    const manifest = producerManifests[jobId]
-    const attempt = Number(manifest?.runAttempt)
-    if (!Number.isInteger(attempt) || attempt < 1) {
-      proofs[jobId] = { error: `Invalid manifest runAttempt=${manifest?.runAttempt ?? "none"}` }
-      continue
-    }
-    try {
-      if (!attemptCache.has(attempt)) {
-        const url = `https://api.github.com/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100`
-        const res = await fetchImpl(url, {
+  const sleep = typeof sleepImpl === "function" ? sleepImpl : (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+  const backoffMs = (attemptIndex) => {
+    const jitter = Math.floor(Math.random() * Math.max(1, bb))
+    return Math.min(Math.max(1, bb) * Math.pow(2, attemptIndex) + jitter, MAX_BACKOFF_MS)
+  }
+  let totalWaited = 0
+  const waitBudget = (ms) => {
+    if (!Number.isFinite(ms) || ms < 0) return false
+    if (totalWaited + ms > mtw) return false
+    totalWaited += ms
+    return true
+  }
+
+  // Fetch a single attempt's job list with bounded retries for transient
+  // infrastructure errors only. Retry-After is honoured but capped; a server
+  // suggestion that exceeds the per-sleep cap or the remaining total budget
+  // fails closed instead of sleeping for an unbounded duration.
+  async function fetchOkWithRetry(url) {
+    let lastErr
+    for (let attempt = 0; attempt < ma; attempt++) {
+      let res
+      try {
+        res = await fetchImpl(url, {
           headers: {
             Authorization: `Bearer ${token}`,
             Accept: "application/vnd.github+json",
             "User-Agent": "dogruadres-acceptance-gate",
           },
         })
-        if (!res.ok) {
-          throw new Error(`GitHub Actions API HTTP ${res.status} for attempt ${attempt}`)
+      } catch (err) {
+        const normalized = normalizeAcceptanceError(err, "INFRA_VERIFICATION_ERROR")
+        if (!isTransientException(err)) {
+          throw Object.assign(new Error(normalized.message), {
+            code: normalized.code,
+            causeCode: normalized.causeCode,
+            cause: err,
+          })
         }
-        const json = await res.json()
-        if (!json || !Array.isArray(json.jobs)) {
-          throw new Error(`Malformed GitHub Actions API jobs response for attempt ${attempt}`)
+        lastErr = Object.assign(new Error(normalized.message), {
+          code: "INFRA_VERIFICATION_ERROR",
+          causeCode: normalized.causeCode,
+          cause: err,
+        })
+        if (attempt < ma - 1) {
+          const b = backoffMs(attempt)
+          if (!waitBudget(b)) throw Object.assign(new Error('Retry wait budget exhausted'), { code: 'INFRA_VERIFICATION_ERROR' })
+          await sleep(b)
+          continue
         }
-        attemptCache.set(attempt, json.jobs)
+        throw lastErr
+      }
+      if (res.ok) return res
+      lastErr = new Error(`GitHub Actions API HTTP ${res.status} for ${url}`)
+      lastErr.status = res.status
+      if (res.status === 404) {
+        let accessHidden = Boolean(res.headers?.get?.("x-github-sso"))
+        if (!accessHidden) {
+          try {
+            const bodyText = await res.text()
+            if (/must have admin rights|not accessible|bad credentials|saml|sso|permission|forbidden|requires authentication/i.test(bodyText)) {
+              accessHidden = true
+            }
+          } catch { /* ignore body read errors on 404 */ }
+        }
+        lastErr.code = accessHidden ? "INFRA_VERIFICATION_ERROR" : "MISSING_PRODUCER_EVIDENCE"
+        throw lastErr
+      }
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        lastErr.code = "INFRA_VERIFICATION_ERROR"
+        throw lastErr
+      }
+      if (RETRYABLE_STATUS.has(res.status)) {
+        const retryAfter = res.headers.get("retry-after")
+        let ms = NaN
+        if (retryAfter !== null) {
+          const trimmed = String(retryAfter).trim()
+          const asSeconds = Number(trimmed)
+          if (/^\d+(\.\d+)?$/.test(trimmed) && Number.isFinite(asSeconds)) {
+            ms = asSeconds * 1000
+          } else {
+            const dateMs = Date.parse(trimmed)
+            ms = Number.isFinite(dateMs) ? Math.max(0, dateMs - nowImpl()) : NaN
+          }
+        }
+        if (Number.isFinite(ms) && ms >= 0) {
+          if (ms > MAX_BACKOFF_MS) throw Object.assign(new Error(`Retry-After ${ms}ms exceeds per-sleep cap`), { code: 'INFRA_VERIFICATION_ERROR', status: res.status })
+          if (!waitBudget(ms)) throw Object.assign(new Error('Retry-After budget exhausted'), { code: 'INFRA_VERIFICATION_ERROR', status: res.status })
+          await sleep(ms)
+          continue
+        }
+        if (attempt < ma - 1) {
+          const b = backoffMs(attempt)
+          if (!waitBudget(b)) throw Object.assign(new Error('Retry wait budget exhausted'), { code: 'INFRA_VERIFICATION_ERROR' })
+          await sleep(b)
+          continue
+        }
+        throw lastErr
+      }
+      // Any other permanent status: fail closed without retry.
+      lastErr.code = "INFRA_VERIFICATION_ERROR"
+      throw lastErr
+    }
+    throw lastErr
+  }
+
+  for (const [jobId, def] of Object.entries(PRODUCER_DEFINITIONS)) {
+    const manifest = producerManifests[jobId]
+    const attempt = manifest?.runAttempt
+    if (!isPositiveInteger(attempt)) {
+      proofs[jobId] = { error: `Invalid manifest runAttempt=${String(attempt ?? "none")}`, code: "MISSING_PRODUCER_EVIDENCE" }
+      continue
+    }
+    try {
+      if (!attemptCache.has(attempt)) {
+        const allJobs = []
+        let malformedApiError = null
+        for (let page = 1; page <= 10; page++) {
+          const url = `https://api.github.com/repos/${repo}/actions/runs/${runId}/attempts/${attempt}/jobs?per_page=100${page > 1 ? `&page=${page}` : ""}`
+          const res = await fetchOkWithRetry(url)
+          let json
+          try {
+            json = await res.json()
+          } catch {
+            malformedApiError = `Malformed GitHub Actions API JSON response for attempt ${attempt}`
+            break
+          }
+          if (!json || !Array.isArray(json.jobs)) {
+            malformedApiError = `Malformed GitHub Actions API jobs response for attempt ${attempt}`
+            break
+          }
+          allJobs.push(...json.jobs)
+          if (!Number.isSafeInteger(json.total_count) || allJobs.length >= json.total_count || json.jobs.length === 0) {
+            break
+          }
+        }
+        if (malformedApiError) {
+          proofs[jobId] = { error: malformedApiError, code: "INFRA_VERIFICATION_ERROR" }
+          continue
+        }
+        attemptCache.set(attempt, allJobs)
       }
       const jobs = attemptCache.get(attempt)
       const matches = jobs.filter((j) => j?.name === def.jobWorkflowName)
-      if (matches.length !== 1) {
-        proofs[jobId] = { error: `Expected 1 job named '${def.jobWorkflowName}' in attempt ${attempt}, found ${matches.length}` }
+      if (matches.length === 0) {
+        proofs[jobId] = { error: `Expected 1 job named '${def.jobWorkflowName}' in attempt ${attempt}, found 0`, code: "MISSING_PRODUCER_EVIDENCE" }
+        continue
+      }
+      if (matches.length > 1) {
+        proofs[jobId] = { error: `Expected 1 job named '${def.jobWorkflowName}' in attempt ${attempt}, found ${matches.length}`, code: "PROVENANCE_IDENTITY_MISMATCH" }
         continue
       }
       const job = matches[0]
-      proofs[jobId] = {
+      let resolvedRunAttempt
+      if (job.run_attempt === undefined) {
+        // Attempt-scoped endpoint (/actions/runs/{runId}/attempts/{attempt}/jobs)
+        // may omit job.run_attempt per GitHub REST schema; only undefined falls back.
+        resolvedRunAttempt = attempt
+      } else if (isPositiveInteger(job.run_attempt)) {
+        resolvedRunAttempt = job.run_attempt
+      } else {
+        proofs[jobId] = {
+          error: `Invalid GitHub API job.run_attempt=${String(job.run_attempt)} for attempt ${attempt}`,
+          code: "PROVENANCE_IDENTITY_MISMATCH",
+        }
+        continue
+      }
+      const proof = {
         jobId,
         jobWorkflowName: job.name,
         githubJobId: job.id,
         runId: String(job.run_id),
-        runAttempt: job.run_attempt !== undefined && job.run_attempt !== null ? Number(job.run_attempt) : attempt,
+        runAttempt: resolvedRunAttempt,
         status: job.status,
         conclusion: job.conclusion,
       }
+      if (job.status === "timed_out" || job.conclusion === "timed_out") {
+        proof.code = "INFRA_VERIFICATION_ERROR"
+      } else if (job.status !== "completed") {
+        proof.code = "MISSING_PRODUCER_EVIDENCE"
+      } else if (job.conclusion === "failure") {
+        proof.code = "TEST_FAILURE"
+      } else if (job.conclusion !== "success") {
+        // cancelled, skipped, neutral, action_required, unknown, etc.: no success evidence.
+        proof.code = "MISSING_PRODUCER_EVIDENCE"
+      }
+      proofs[jobId] = proof
     } catch (err) {
-      proofs[jobId] = { error: String(err?.message ?? err) }
+      const normalized = normalizeAcceptanceError(err, err && err.status === 404 ? "MISSING_PRODUCER_EVIDENCE" : "INFRA_VERIFICATION_ERROR")
+      proofs[jobId] = {
+        error: normalized.message,
+        code: normalized.code,
+        ...(normalized.causeCode ? { causeCode: normalized.causeCode } : {}),
+      }
     }
   }
 

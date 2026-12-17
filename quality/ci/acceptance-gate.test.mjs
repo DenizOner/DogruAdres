@@ -3,13 +3,15 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { spawn } from "node:child_process"
+import { fileURLToPath } from "node:url"
 import {
   evaluateAcceptanceGate,
   fetchProducerAttemptProvenance,
   loadArtifactDirectoryState,
   REQUIRED_READY_JOBS,
 } from "./acceptance-gate.mjs"
-import { buildProducerProvenance, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
+import { buildProducerProvenance, parseStrictRunAttempt, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
 
 function allSuccessJobs() {
   return Object.fromEntries(REQUIRED_READY_JOBS.map((j) => [j, "success"]))
@@ -34,6 +36,8 @@ function validManifests(overrides = {}) {
     result[jobId] = {
       ...base,
       jobId,
+      jobWorkflowName: def.jobWorkflowName,
+      artifactName: def.artifactName,
       expectedTests: def.tests.map((t) => t.id),
       executedTests: def.tests.map((t) => t.id),
       actualResults: Object.fromEntries(def.tests.map((t) => [t.id, "PASS"])),
@@ -537,3 +541,1121 @@ test("impact decisions: REUSED browser skip fails closed — B22 reuse is disabl
   }))
   assert.equal(na.passed, true, na.errors.join("; "))
 })
+
+// Retry / backoff / error taxonomy for fetchProducerAttemptProvenance.
+// Direct fetch tests use a single producer so call counts are predictable.
+const singleManifest = { "b22-browser-core": { runAttempt: 1 } }
+function singleSuccessJobs() {
+  return JSON.stringify({
+    jobs: [{
+      id: 101,
+      name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+      run_id: 999999,
+      run_attempt: 1,
+      status: "completed",
+      conclusion: "success",
+    }],
+  })
+}
+
+async function fetchSingleWith(fetchImpl) {
+  return fetchProducerAttemptProvenance({
+    repo: "DenizOner/DogruAdres", runId: "999999", token: "ghs_test",
+    producerManifests: singleManifest, fetchImpl,
+  })
+}
+
+// Gate-level tests need every producer to have a proof.
+const allProducerKeys = Object.keys(PRODUCER_DEFINITIONS)
+function allProducerSuccessJobs() {
+  return JSON.stringify({
+    jobs: allProducerKeys.map((k) => ({
+      id: 100 + allProducerKeys.indexOf(k),
+      name: PRODUCER_DEFINITIONS[k].jobWorkflowName,
+      run_id: 999999,
+      run_attempt: 1,
+      status: "completed",
+      conclusion: "success",
+    })),
+  })
+}
+const allProducerManifests = Object.fromEntries(allProducerKeys.map((k) => [k, { runAttempt: 1 }]))
+
+async function fetchAllWith(fetchImpl) {
+  return fetchProducerAttemptProvenance({
+    repo: "DenizOner/DogruAdres", runId: "999999", token: "ghs_test",
+    producerManifests: allProducerManifests, fetchImpl,
+  })
+}
+
+async function allProducerProofs(fetchImpl) {
+  const proofs = await fetchAllWith(fetchImpl)
+  for (const k of allProducerKeys) {
+    if (!proofs[k]) proofs[k] = { error: "no fetch issued", code: "MISSING_PRODUCER_EVIDENCE" }
+  }
+  return proofs
+}
+
+test("fetchProducerAttemptProvenance: transient 502 then 200 verifies producer (retry)", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("bad gateway", { status: 502 })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].error, undefined)
+  assert.equal(proofs["b22-browser-core"].code, undefined)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: transient 503 then 200 verifies producer (retry)", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("unavailable", { status: 503 })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: 429 + Retry-After header retries then succeeds", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": "0" } })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: network exception then success verifies producer (retry)", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) throw new Error("ECONNREFUSED")
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: timeout exception then success verifies producer (retry)", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) throw new Error("ETIMEDOUT")
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: continuous 502 exhausts retries, BLOCKED with INFRA_VERIFICATION_ERROR", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response("bad gateway", { status: 502 })
+  })
+  assert.equal(calls.length, 4)
+  assert.equal(proofs["b22-browser-core"].error.includes("502"), true)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("fetchProducerAttemptProvenance: HTTP 403 is not retried, INFRA_VERIFICATION_ERROR (access/denied, not identity mismatch)", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response("forbidden", { status: 403 })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("fetchProducerAttemptProvenance: HTTP 400 is not retried, INFRA_VERIFICATION_ERROR", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response("bad request", { status: 400 })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("fetchProducerAttemptProvenance: completed job with conclusion failure is TEST_FAILURE, not retried or converted", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response(JSON.stringify({ jobs: [{ id: 101, name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName, run_id: 999999, run_attempt: 1, status: "completed", conclusion: "failure" }] }), { status: 200 })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "TEST_FAILURE")
+  assert.equal(proofs["b22-browser-core"].conclusion, "failure")
+})
+
+test("fetchProducerAttemptProvenance: non-completed job (in_progress/queued) is incomplete proof, MISSING_PRODUCER_EVIDENCE", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response(JSON.stringify({ jobs: [{ id: 101, name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName, run_id: 999999, run_attempt: 1, status: "in_progress", conclusion: null }] }), { status: 200 })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
+})
+
+test("fetchProducerAttemptProvenance: Retry-After: 0 is valid and retries immediately", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": "0" } })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: Retry-After exceeding per-sleep cap fails closed, INFRA_VERIFICATION_ERROR", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response("too many", { status: 429, headers: { "retry-after": "3600" } })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+async function fetchSingleWithClock(fetchImpl, nowImpl) {
+  return fetchProducerAttemptProvenance({
+    repo: "DenizOner/DogruAdres", runId: "999999", token: "ghs_test",
+    producerManifests: singleManifest, fetchImpl, nowImpl,
+  })
+}
+
+test("fetchProducerAttemptProvenance: HTTP-date Retry-After in the future retries then succeeds (deterministic clock)", async () => {
+  let now = 1000000
+  const calls = []
+  const proofs = await fetchSingleWithClock(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": new Date(now + 100).toUTCString() } })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  }, () => now)
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: HTTP-date Retry-After in the past retries immediately", async () => {
+  let now = 1000000
+  const calls = []
+  const proofs = await fetchSingleWithClock(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": new Date(now - 1000).toUTCString() } })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  }, () => now)
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: invalid HTTP-date Retry-After falls back to bounded backoff", async () => {
+  let now = 1000000
+  const calls = []
+  const proofs = await fetchSingleWithClock(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": "not-a-date" } })
+    return new Response(singleSuccessJobs(), { status: 200 })
+  }, () => now)
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("fetchProducerAttemptProvenance: invalid maxAttempts / baseBackoffMs / maxTotalWaitMs fail fast", async () => {
+  await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", maxAttempts: 0 }), /Invalid maxAttempts/)
+  await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", maxAttempts: -3 }), /Invalid maxAttempts/)
+  await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", baseBackoffMs: 0 }), /Invalid baseBackoffMs/)
+  await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", baseBackoffMs: NaN }), /Invalid baseBackoffMs/)
+  await assert.rejects(() => fetchProducerAttemptProvenance({ repo: "r", runId: "1", token: "t", maxTotalWaitMs: Infinity }), /Invalid maxTotalWaitMs/)
+})
+
+test("fetchProducerAttemptProvenance: HTTP 404 is not retried, MISSING_PRODUCER_EVIDENCE", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response("not found", { status: 404 })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
+})
+
+test("fetchProducerAttemptProvenance: malformed JSON is not retried, INFRA_VERIFICATION_ERROR", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response("{not-json", { status: 200 })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("fetchProducerAttemptProvenance: empty jobs list is not retried, MISSING_PRODUCER_EVIDENCE", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    return new Response(JSON.stringify({ jobs: [] }), { status: 200 })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
+})
+
+test("acceptance-gate: retry-resolved producer provenance passes the gate", async () => {
+  const calls = []
+  const proofs = await allProducerProofs(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) return new Response("bad gateway", { status: 502 })
+    return new Response(allProducerSuccessJobs(), { status: 200 })
+  })
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: proofs }))
+  assert.equal(res.passed, true, res.errors.join("; "))
+})
+
+test("acceptance-gate: transient infra error that cannot be resolved blocks with INFRA_VERIFICATION_ERROR", async () => {
+  const proofs = await fetchAllWith(async () => new Response("bad gateway", { status: 502 }))
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: proofs }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => e.includes("INFRA_VERIFICATION_ERROR") || e.includes("502")), res.errors.join("; "))
+})
+
+test("acceptance-gate: permanent 403 blocks without retry, INFRA_VERIFICATION_ERROR", async () => {
+  const proofs = await fetchAllWith(async () => new Response("forbidden", { status: 403 }))
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: proofs }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => e.includes("INFRA_VERIFICATION_ERROR") || e.includes("403")), res.errors.join("; "))
+})
+
+test("acceptance-gate: real producer test failure is not converted to success by retry", () => {
+  const coreProof = {
+    "b22-browser-core": {
+      jobId: "b22-browser-core",
+      jobWorkflowName: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+      runId: "999999", runAttempt: 1, status: "completed", conclusion: "failure",
+    },
+  }
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => e.includes("did not succeed")), res.errors.join("; "))
+})
+
+test("acceptance-gate: one producer success, other missing proof => aggregate BLOCKED", () => {
+  const coreProof = {
+    "b22-browser-core": {
+      jobId: "b22-browser-core",
+      jobWorkflowName: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+      runId: "999999", runAttempt: 1, status: "completed", conclusion: "success",
+    },
+  }
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => e.includes("attempt provenance missing or failed API verification")), res.errors.join("; "))
+})
+
+// F2: Error taxonomy end-to-end — codes survive validateProducerManifest and
+// reach evaluateAcceptanceGate() errors (and thus CLI stderr).
+test("acceptance-gate: TEST_FAILURE code surfaces for completed-but-failed producer", () => {
+  const coreProof = {
+    "b22-browser-core": {
+      jobId: "b22-browser-core",
+      jobWorkflowName: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+      runId: "999999", runAttempt: 1, status: "completed", conclusion: "failure",
+    },
+  }
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), res.errors.join("; "))
+})
+
+test("acceptance-gate: MISSING_PRODUCER_EVIDENCE code surfaces for incomplete producer", () => {
+  const coreProof = {
+    "b22-browser-core": {
+      jobId: "b22-browser-core",
+      jobWorkflowName: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+      runId: "999999", runAttempt: 1, status: "in_progress", conclusion: null,
+    },
+  }
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), res.errors.join("; "))
+})
+
+test("acceptance-gate: PROVENANCE_IDENTITY_MISMATCH code surfaces for wrong job identity", () => {
+  const coreProof = {
+    "b22-browser-core": {
+      jobId: "b22-browser-core",
+      jobWorkflowName: "wrong-job-name",
+      runId: "999999", runAttempt: 1, status: "completed", conclusion: "success",
+    },
+  }
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)), res.errors.join("; "))
+})
+
+test("acceptance-gate: INFRA_VERIFICATION_ERROR code surfaces for API access failure", () => {
+  const coreProof = {
+    "b22-browser-core": {
+      error: "GitHub Actions API HTTP 403 for ...", code: "INFRA_VERIFICATION_ERROR", status: 403,
+    },
+  }
+  const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[INFRA_VERIFICATION_ERROR\]/.test(e)), res.errors.join("; "))
+})
+
+// F4: Absolute retry limits.
+test("acceptance-gate: retry absolute limits reject out-of-range parameters", async () => {
+  const base = { repo: "r", runId: "1", token: "t" }
+  for (const ma of [0, -1, 5, 100, NaN, Infinity, "4", true, null]) {
+    await assert.rejects(
+      () => fetchProducerAttemptProvenance({ ...base, maxAttempts: ma }), /Invalid maxAttempts/)
+  }
+  for (const bb of [0, -1, 30001, NaN, Infinity, "250", true]) {
+    await assert.rejects(
+      () => fetchProducerAttemptProvenance({ ...base, baseBackoffMs: bb }), /Invalid baseBackoffMs/)
+  }
+  for (const mtw of [0, -1, 120001, NaN, Infinity, "120000", true]) {
+    await assert.rejects(
+      () => fetchProducerAttemptProvenance({ ...base, maxTotalWaitMs: mtw }), /Invalid maxTotalWaitMs/)
+  }
+  // Boundary values are accepted.
+  await fetchProducerAttemptProvenance({ ...base, maxAttempts: 4, baseBackoffMs: 30000, maxTotalWaitMs: 120000,
+    fetchImpl: async () => new Response("ok", { status: 404 }) })
+})
+
+// F3 (enhanced): past-date Retry-After sleeps 0 ms (deterministic clock + sleep injection).
+test("fetchProducerAttemptProvenance: past-date Retry-After sleeps exactly 0 ms", async () => {
+  let now = 1000000
+  let sleptMs = null
+  const calls = []
+  const proofs = await fetchProducerAttemptProvenance({
+    repo: "DenizOner/DogruAdres", runId: "999999", token: "ghs_test",
+    producerManifests: singleManifest,
+    fetchImpl: async (url) => {
+      calls.push(url)
+      if (calls.length === 1) return new Response("too many", { status: 429, headers: { "retry-after": new Date(now - 1000).toUTCString() } })
+      return new Response(singleSuccessJobs(), { status: 200 })
+    },
+    sleepImpl: (ms) => { sleptMs = ms },
+    nowImpl: () => now,
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(sleptMs, 0)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+// F6: Nested network error cause chain classification.
+test("acceptance-gate: nested cause ECONNRESET is transient and retried", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) {
+      const cause = Object.assign(new Error('connect ECONNRESET 127.0.0.1:443'), { code: 'ECONNRESET' })
+      throw Object.assign(new TypeError('fetch failed'), { cause })
+    }
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("acceptance-gate: nested cause ETIMEDOUT is transient and retried", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) {
+      const cause = Object.assign(new Error('client socket timeout'), { code: 'ETIMEDOUT' })
+      throw new TypeError('fetch failed', { cause })
+    }
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("acceptance-gate: multi-level nested cause chain is still transient", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    if (calls.length === 1) {
+      const leaf = Object.assign(new Error('reset'), { code: 'ECONNRESET' })
+      const mid = Object.assign(new Error('wrapped'), { cause: leaf })
+      throw Object.assign(new Error('outer'), { cause: mid })
+    }
+    return new Response(singleSuccessJobs(), { status: 200 })
+  })
+  assert.equal(calls.length, 2)
+  assert.equal(proofs["b22-browser-core"].conclusion, "success")
+})
+
+test("acceptance-gate: ordinary programmatic error is not transient (no retry)", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    throw new TypeError('Invalid URL')
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("acceptance-gate: nested schema/malformed-JSON cause is not transient", async () => {
+  const calls = []
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    const cause = new SyntaxError('Unexpected token')
+    throw Object.assign(new Error('parse failed'), { cause })
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+test("acceptance-gate: circular cause chain terminates safely", async () => {
+  const calls = []
+  const a = new Error('a')
+  const b = Object.assign(new Error('b'), { cause: a })
+  a.cause = b // circular
+  const proofs = await fetchSingleWith(async (url) => {
+    calls.push(url)
+    throw a
+  })
+  assert.equal(calls.length, 1)
+  assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+})
+
+// CLI integration: error codes reach stderr and non-zero exit on failure.
+function cliInput(overrides = {}) {
+  const base = {
+    eventName: "pull_request",
+    isDraft: false,
+    docsOnly: false,
+    expectedHeadSha: "merge1234",
+    actualHeadSha: "merge1234",
+    prHeadSha: "prhead1234",
+    baseSha: "base1234",
+    mergeRef: "refs/pull/716/merge",
+    runId: "999999",
+    runAttempt: 1,
+    jobs: allSuccessJobs(),
+    requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    presentArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    artifactIntegrity: {
+      "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
+      "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 4096, hashMismatches: [] },
+      "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
+    },
+    producerManifests: validManifests(),
+    producerAttemptProofs: validAttemptProofs(),
+    ...overrides,
+  }
+  return JSON.stringify(base)
+}
+
+const GATE_CLI_PATH = fileURLToPath(new URL("./acceptance-gate.mjs", import.meta.url))
+
+function runCli(inputJson) {
+  return new Promise((resolve) => {
+    const childEnv = { ...process.env, ACCEPTANCE_GATE_INPUT: inputJson }
+    delete childEnv.ACCEPTANCE_ARTIFACTS_DIR
+    const proc = spawn(process.execPath, [GATE_CLI_PATH], {
+      env: childEnv,
+      encoding: "utf8",
+    })
+    let stdout = "", stderr = ""
+    proc.stdout.on("data", (d) => (stdout += d))
+    proc.stderr.on("data", (d) => (stderr += d))
+    proc.on("close", (code) => resolve({ code, stdout, stderr }))
+  })
+}
+
+test("acceptance-gate CLI: valid input exits 0", async () => {
+  const { code, stdout, stderr } = await runCli(cliInput())
+  assert.equal(code, 0, `unexpected stderr: ${stderr}`)
+  assert.match(stdout, /PASS acceptance-gate/)
+})
+
+test("acceptance-gate CLI: TEST_FAILURE surfaces on stderr", async () => {
+  const input = cliInput({
+    producerAttemptProofs: validAttemptProofs({
+      "b22-browser-core": { conclusion: "failure" },
+    }),
+  })
+  const { code, stderr } = await runCli(input)
+  assert.equal(code, 1)
+  assert.match(stderr, /\[TEST_FAILURE\]/)
+})
+
+test("acceptance-gate CLI: MISSING_PRODUCER_EVIDENCE surfaces on stderr", async () => {
+  const input = cliInput({
+    producerAttemptProofs: validAttemptProofs({
+      "b22-browser-core": { status: "in_progress", conclusion: null },
+    }),
+  })
+  const { code, stderr } = await runCli(input)
+  assert.equal(code, 1)
+  assert.match(stderr, /\[MISSING_PRODUCER_EVIDENCE\]/)
+})
+
+test("acceptance-gate CLI: PROVENANCE_IDENTITY_MISMATCH surfaces on stderr", async () => {
+  const input = cliInput({
+    producerAttemptProofs: validAttemptProofs({
+      "b22-browser-core": { jobWorkflowName: "wrong-job-name" },
+    }),
+  })
+  const { code, stderr } = await runCli(input)
+  assert.equal(code, 1)
+  assert.match(stderr, /\[PROVENANCE_IDENTITY_MISMATCH\]/)
+})
+
+test("acceptance-gate CLI: INFRA_VERIFICATION_ERROR surfaces on stderr", async () => {
+  const input = cliInput({
+    producerAttemptProofs: validAttemptProofs({
+      "b22-browser-core": { error: "GitHub Actions API HTTP 403 for ...", code: "INFRA_VERIFICATION_ERROR", status: 403 },
+    }),
+  })
+  const { code, stderr } = await runCli(input)
+  assert.equal(code, 1)
+  assert.match(stderr, /\[INFRA_VERIFICATION_ERROR\]/)
+})
+
+test("acceptance-gate CLI: missing attempt proof surfaces MISSING_PRODUCER_EVIDENCE on stderr", async () => {
+  const input = cliInput({
+    producerAttemptProofs: {
+      "b22-browser-core": undefined,
+    },
+  })
+  const { code, stderr } = await runCli(input)
+  assert.equal(code, 1)
+  assert.match(stderr, /\[MISSING_PRODUCER_EVIDENCE\]/)
+})
+
+test("acceptance-gate: cancelled / skipped / neutral producer conclusion is MISSING_PRODUCER_EVIDENCE, not TEST_FAILURE", () => {
+  for (const conclusion of ["cancelled", "skipped", "neutral"]) {
+    const coreProof = {
+      "b22-browser-core": {
+        jobId: "b22-browser-core",
+        jobWorkflowName: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+        runId: "999999", runAttempt: 1, status: "completed", conclusion,
+      },
+    }
+    const res = evaluateAcceptanceGate(validInput({ producerAttemptProofs: coreProof }))
+    assert.equal(res.passed, false, `${conclusion} should fail closed`)
+    assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), `${conclusion} should be MISSING_PRODUCER_EVIDENCE: ${res.errors.join("; ")}`)
+    assert.ok(!res.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), `${conclusion} should not be TEST_FAILURE: ${res.errors.join("; ")}`)
+  }
+})
+
+test("acceptance-gate: missing required artifact is MISSING_PRODUCER_EVIDENCE", () => {
+  const res = evaluateAcceptanceGate(
+    validInput({ presentArtifacts: ["b22-core-provenance", "b22-admin-vehicle-provenance"] })
+  )
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), res.errors.join("; "))
+})
+
+// F1: Artifact presence vs hash mismatch vs path/symlink vs I/O errors
+function buildDiskArtifactsFixture() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-f1-"))
+  const coreDir = path.join(dir, "b22-core-provenance")
+  const verifyDir = path.join(dir, "b22-admin-vehicle-provenance")
+  const smtpDir = path.join(dir, "b22-admin-smtp-chrome-http-pg16")
+  fs.mkdirSync(coreDir, { recursive: true })
+  fs.mkdirSync(verifyDir, { recursive: true })
+  fs.mkdirSync(smtpDir, { recursive: true })
+  fs.writeFileSync(path.join(smtpDir, "evidence.log"), "smtp-ok\n")
+  fs.writeFileSync(
+    path.join(coreDir, "b22-core.log"),
+    PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
+  )
+  for (const spec of PRODUCER_DEFINITIONS["b22-browser-admin-vehicle-verify"].tests) {
+    fs.writeFileSync(path.join(verifyDir, spec.logFile), spec.markers.join("\n") + "\n")
+  }
+  const common = {
+    workflowName: "Identity Organization Foundation",
+    gitHeadSha: "merge1234",
+    prHeadSha: "prhead1234",
+    baseSha: "base1234",
+    mergeRef: "refs/pull/716/merge",
+    runId: "999999",
+    runAttempt: 1,
+  }
+  const coreManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-core", artifactDir: coreDir })
+  const verifyManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-admin-vehicle-verify", artifactDir: verifyDir })
+  fs.writeFileSync(path.join(coreDir, "provenance.json"), JSON.stringify(coreManifest, null, 2))
+  fs.writeFileSync(path.join(verifyDir, "provenance.json"), JSON.stringify(verifyManifest, null, 2))
+  return { dir, coreDir, verifyDir, smtpDir, coreManifest, verifyManifest }
+}
+
+test("F1: loadArtifactDirectoryState separates missing files, hash mismatches, and infra errors", () => {
+  const fx = buildDiskArtifactsFixture()
+  try {
+    // 1. Valid baseline
+    const okState = loadArtifactDirectoryState(fx.dir)
+    assert.deepEqual(okState.artifactIntegrity["b22-core-provenance"].missingArtifacts, [])
+    assert.deepEqual(okState.artifactIntegrity["b22-core-provenance"].hashMismatches, [])
+    assert.deepEqual(okState.artifactIntegrity["b22-core-provenance"].infrastructureErrors, [])
+
+    // 2. Physical file missing -> missingArtifacts ONLY (never hashMismatches / PROVENANCE_IDENTITY_MISMATCH)
+    fs.unlinkSync(path.join(fx.coreDir, "b22-core.log"))
+    const missingState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(missingState.artifactIntegrity["b22-core-provenance"].missingArtifacts.some((x) => x.includes("b22-core.log:missing")))
+    assert.deepEqual(missingState.artifactIntegrity["b22-core-provenance"].hashMismatches, [])
+    const missingEval = evaluateAcceptanceGate(validInput({
+      presentArtifacts: missingState.presentArtifacts,
+      artifactIntegrity: missingState.artifactIntegrity,
+      producerManifests: missingState.producerManifests,
+    }))
+    assert.equal(missingEval.passed, false)
+    assert.ok(missingEval.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
+    assert.ok(!missingEval.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)), missingEval.errors.join("; "))
+
+    // 3. Not a normal file (directory instead of file) -> missingArtifacts ONLY
+    fs.mkdirSync(path.join(fx.coreDir, "b22-core.log"))
+    const dirState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(dirState.artifactIntegrity["b22-core-provenance"].missingArtifacts.some((x) => x.includes("b22-core.log:not_a_file")))
+    assert.deepEqual(dirState.artifactIntegrity["b22-core-provenance"].hashMismatches, [])
+    fs.rmSync(path.join(fx.coreDir, "b22-core.log"), { recursive: true, force: true })
+
+    // 4. File exists with wrong hash -> hashMismatches (PROVENANCE_IDENTITY_MISMATCH)
+    fs.writeFileSync(path.join(fx.coreDir, "b22-core.log"), PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\ntampered\n")
+    const mismatchState = loadArtifactDirectoryState(fx.dir)
+    assert.deepEqual(mismatchState.artifactIntegrity["b22-core-provenance"].missingArtifacts, [])
+    assert.ok(mismatchState.artifactIntegrity["b22-core-provenance"].hashMismatches.some((x) => x.includes("b22-core.log:sha256_mismatch")))
+    const mismatchEval = evaluateAcceptanceGate(validInput({
+      presentArtifacts: mismatchState.presentArtifacts,
+      artifactIntegrity: mismatchState.artifactIntegrity,
+      producerManifests: mismatchState.producerManifests,
+    }))
+    assert.equal(mismatchEval.passed, false)
+    assert.ok(mismatchEval.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+
+    // 5. Missing hash & invalid hash format -> missingArtifacts (MISSING_PRODUCER_EVIDENCE)
+    const badHashManifest = { ...fx.coreManifest, fileHashes: { "b22-core.log": "not-a-sha256" } }
+    fs.writeFileSync(path.join(fx.coreDir, "provenance.json"), JSON.stringify(badHashManifest))
+    const badHashState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(badHashState.artifactIntegrity["b22-core-provenance"].missingArtifacts.some((x) => x.includes("invalid_hash_format")))
+    assert.deepEqual(badHashState.artifactIntegrity["b22-core-provenance"].hashMismatches, [])
+
+    const noHashManifest = { ...fx.coreManifest, fileHashes: { "b22-core.log": "" } }
+    fs.writeFileSync(path.join(fx.coreDir, "provenance.json"), JSON.stringify(noHashManifest))
+    const noHashState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(noHashState.artifactIntegrity["b22-core-provenance"].missingArtifacts.some((x) => x.includes("missing_hash")))
+
+    // 6. Path traversal in fileHashes -> securityViolations (PROVENANCE_IDENTITY_MISMATCH), never read
+    const travManifest = { ...fx.coreManifest, fileHashes: { "../outside.txt": fakeSha256("b") } }
+    fs.writeFileSync(path.join(fx.coreDir, "provenance.json"), JSON.stringify(travManifest))
+    const travState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(travState.artifactIntegrity["b22-core-provenance"].securityViolations.some((x) => x.includes("path_traversal")))
+
+    // 7. Simultaneous missing file + hash mismatch -> both recorded in separate arrays
+    const bothManifest = {
+      ...fx.verifyManifest,
+      fileHashes: {
+        ...fx.verifyManifest.fileHashes,
+        "missing-extra.log": fakeSha256("c"),
+        "vehicle-axe.log": fakeSha256("d"),
+      },
+    }
+    fs.writeFileSync(path.join(fx.verifyDir, "provenance.json"), JSON.stringify(bothManifest))
+    const bothState = loadArtifactDirectoryState(fx.dir)
+    assert.ok(bothState.artifactIntegrity["b22-admin-vehicle-provenance"].missingArtifacts.some((x) => x.includes("missing-extra.log:missing")))
+    assert.ok(bothState.artifactIntegrity["b22-admin-vehicle-provenance"].hashMismatches.some((x) => x.includes("vehicle-axe.log:sha256_mismatch")))
+  } finally {
+    fs.rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test("F1: symlink boundary violation fails closed without reading target", () => {
+  const fx = buildDiskArtifactsFixture()
+  const outsideFile = path.join(fx.dir, "secret.txt")
+  fs.writeFileSync(outsideFile, "do-not-read")
+  let readCalledOnTarget = false
+  const fakeFs = {
+    ...fs,
+    lstatSync(p) {
+      if (String(p).endsWith("b22-core.log")) {
+        return { isSymbolicLink: () => true, isFile: () => false, size: 10 }
+      }
+      return fs.lstatSync(p)
+    },
+    readFileSync(p, enc) {
+      if (String(p).endsWith("b22-core.log")) readCalledOnTarget = true
+      return fs.readFileSync(p, enc)
+    },
+  }
+  try {
+    const state = loadArtifactDirectoryState(fx.dir, { fsImpl: fakeFs })
+    assert.equal(readCalledOnTarget, false, "symlink target must never be read")
+    assert.ok(state.artifactIntegrity["b22-core-provenance"].securityViolations.some((x) => x.includes("symlink_forbidden")))
+  } finally {
+    fs.rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test("F1: permission / disk I/O error classifies as INFRA_VERIFICATION_ERROR", () => {
+  const fx = buildDiskArtifactsFixture()
+  const fakeFs = {
+    ...fs,
+    readFileSync(p, enc) {
+      if (String(p).endsWith("b22-core.log")) {
+        throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" })
+      }
+      return fs.readFileSync(p, enc)
+    },
+  }
+  try {
+    const state = loadArtifactDirectoryState(fx.dir, { fsImpl: fakeFs })
+    assert.ok(state.artifactIntegrity["b22-core-provenance"].infrastructureErrors.some((x) => x.includes("EACCES")))
+    assert.deepEqual(state.artifactIntegrity["b22-core-provenance"].hashMismatches, [])
+    const res = evaluateAcceptanceGate(validInput({
+      presentArtifacts: state.presentArtifacts,
+      artifactIntegrity: state.artifactIntegrity,
+      producerManifests: state.producerManifests,
+    }))
+    assert.equal(res.passed, false)
+    assert.ok(res.errors.some((e) => /\[INFRA_VERIFICATION_ERROR\]/.test(e)), res.errors.join("; "))
+  } finally {
+    fs.rmSync(fx.dir, { recursive: true, force: true })
+  }
+})
+
+test("F1: duplicate evidenceFiles in manifest rejected with PROVENANCE_IDENTITY_MISMATCH", () => {
+  const res = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({
+      "b22-browser-core": { evidenceFiles: ["b22-core.log", "b22-core.log"] },
+    }),
+  }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /duplicate evidenceFiles.*\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)), res.errors.join("; "))
+})
+
+// F2: Job match count (0 vs 1 vs >1) and conclusion matrix + identity-before-failure
+test("F2: zero jobs vs single job vs duplicate jobs classification", async () => {
+  const zero = await fetchSingleWith(async () => new Response(JSON.stringify({ jobs: [] }), { status: 200 }))
+  assert.equal(zero["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
+
+  const single = await fetchSingleWith(async () => new Response(singleSuccessJobs(), { status: 200 }))
+  assert.equal(single["b22-browser-core"].conclusion, "success")
+  assert.equal(single["b22-browser-core"].code, undefined)
+
+  const dup = await fetchSingleWith(async () => new Response(JSON.stringify({
+    jobs: [
+      { id: 101, name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName, run_id: 999999, run_attempt: 1, status: "completed", conclusion: "success" },
+      { id: 102, name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName, run_id: 999999, run_attempt: 1, status: "completed", conclusion: "success" },
+    ],
+  }), { status: 200 }))
+  assert.equal(dup["b22-browser-core"].code, "PROVENANCE_IDENTITY_MISMATCH")
+})
+
+test("F2: full conclusion and status matrix classification", async () => {
+  const cases = [
+    { status: "completed", conclusion: "failure", expected: "TEST_FAILURE" },
+    { status: "completed", conclusion: "cancelled", expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "completed", conclusion: "skipped", expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "completed", conclusion: "neutral", expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "completed", conclusion: "action_required", expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "completed", conclusion: "unknown_future_value", expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "completed", conclusion: "timed_out", expected: "INFRA_VERIFICATION_ERROR" },
+    { status: "in_progress", conclusion: null, expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "queued", conclusion: null, expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "waiting", conclusion: null, expected: "MISSING_PRODUCER_EVIDENCE" },
+    { status: "timed_out", conclusion: null, expected: "INFRA_VERIFICATION_ERROR" },
+    { status: undefined, conclusion: null, expected: "MISSING_PRODUCER_EVIDENCE" },
+  ]
+  for (const c of cases) {
+    const proofs = await fetchSingleWith(async () => new Response(JSON.stringify({
+      jobs: [{
+        id: 101,
+        name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+        run_id: 999999,
+        run_attempt: 1,
+        status: c.status,
+        conclusion: c.conclusion,
+      }],
+    }), { status: 200 }))
+    assert.equal(proofs["b22-browser-core"].code, c.expected, `status=${c.status} conclusion=${c.conclusion}`)
+  }
+})
+
+test("F2: wrong attempt + failure conclusion prioritizes PROVENANCE_IDENTITY_MISMATCH, not TEST_FAILURE", () => {
+  const res = evaluateAcceptanceGate(validInput({
+    runAttempt: 2,
+    producerManifests: validManifests({ "b22-browser-core": { runAttempt: 1 } }),
+    producerAttemptProofs: validAttemptProofs({
+      "b22-browser-core": { runAttempt: 2, status: "completed", conclusion: "failure" },
+    }),
+  }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+  assert.ok(!res.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), "foreign attempt failure must not emit TEST_FAILURE")
+})
+
+// F3: Raw Node error codes never leak; HTTP 404 access-hidden vs missing; malformed API JSON vs manifest JSON
+test("F3: raw Node error codes (ECONNRESET, ENOTFOUND, ETIMEDOUT) normalize to INFRA_VERIFICATION_ERROR", async () => {
+  for (const rawCode of ["ECONNRESET", "ENOTFOUND", "ETIMEDOUT"]) {
+    const proofs = await fetchSingleWith(async () => {
+      throw Object.assign(new Error(`socket ${rawCode}`), { code: rawCode })
+    })
+    assert.equal(proofs["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+    assert.equal(proofs["b22-browser-core"].causeCode, rawCode)
+  }
+})
+
+test("F3: HTTP 401/403/404-hidden/404-missing/429/5xx semantics", async () => {
+  const p401 = await fetchSingleWith(async () => new Response("unauthorized", { status: 401 }))
+  assert.equal(p401["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+
+  const p404Hidden = await fetchSingleWith(async () => new Response(JSON.stringify({ message: "Resource not accessible by integration" }), {
+    status: 404,
+    headers: { "x-github-sso": "required" },
+  }))
+  assert.equal(p404Hidden["b22-browser-core"].code, "INFRA_VERIFICATION_ERROR")
+
+  const p404Missing = await fetchSingleWith(async () => new Response(JSON.stringify({ message: "Not Found" }), { status: 404 }))
+  assert.equal(p404Missing["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE")
+})
+
+test("F3: malformed producer manifest JSON classifies as MISSING_PRODUCER_EVIDENCE", () => {
+  const res = evaluateAcceptanceGate(validInput({ invalidManifestFiles: ["b22-core-provenance"] }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
+})
+
+// F4 (reassessment): actualResults taxonomy & missing vs foreign provenance identities
+test("F4: actualResults separates PASS, FAIL/FAILED (TEST_FAILURE), and NOT RUN/SKIPPED/UNKNOWN/null/invalid-type (MISSING_PRODUCER_EVIDENCE)", () => {
+  // Explicit FAIL -> TEST_FAILURE
+  const failRes = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({
+      "b22-browser-core": { actualResults: { "foundation-medusa-cli:b22": "FAIL" } },
+    }),
+  }))
+  assert.equal(failRes.passed, false)
+  assert.ok(failRes.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), failRes.errors.join("; "))
+
+  // Missing actualResults entry, NOT RUN, SKIPPED, UNKNOWN, null, unrecognized string, wrong type -> MISSING_PRODUCER_EVIDENCE (never TEST_FAILURE)
+  const nonFailureCases = [
+    {},
+    { "foundation-medusa-cli:b22": "NOT RUN" },
+    { "foundation-medusa-cli:b22": "SKIPPED" },
+    { "foundation-medusa-cli:b22": "UNKNOWN" },
+    { "foundation-medusa-cli:b22": null },
+    { "foundation-medusa-cli:b22": "UNRECOGNIZED_STATUS" },
+    { "foundation-medusa-cli:b22": 123 },
+  ]
+  for (const actualResults of nonFailureCases) {
+    const res = evaluateAcceptanceGate(validInput({
+      producerManifests: validManifests({ "b22-browser-core": { actualResults } }),
+    }))
+    assert.equal(res.passed, false, `Must fail closed for actualResults=${JSON.stringify(actualResults)}`)
+    assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), `Expected MISSING_PRODUCER_EVIDENCE for ${JSON.stringify(actualResults)}: ${res.errors.join("; ")}`)
+    assert.ok(!res.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), `Must not emit TEST_FAILURE for ${JSON.stringify(actualResults)}: ${res.errors.join("; ")}`)
+  }
+})
+
+test("F4: missing workflow/artifact identity vs wrong workflow/artifact/run/future-attempt identity", () => {
+  // Missing workflow/artifact -> MISSING_PRODUCER_EVIDENCE
+  const missingWorkflow = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({ "b22-browser-core": { jobWorkflowName: "" } }),
+  }))
+  assert.equal(missingWorkflow.passed, false)
+  assert.ok(missingWorkflow.errors.some((e) => /missing jobWorkflowName.*\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
+
+  const missingArtifact = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({ "b22-browser-core": { artifactName: "" } }),
+  }))
+  assert.equal(missingArtifact.passed, false)
+  assert.ok(missingArtifact.errors.some((e) => /missing artifactName.*\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
+
+  // Wrong workflow / foreign run / future runAttempt -> PROVENANCE_IDENTITY_MISMATCH
+  const wrongWorkflow = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({ "b22-browser-core": { jobWorkflowName: "Foreign Workflow" } }),
+  }))
+  assert.equal(wrongWorkflow.passed, false)
+  assert.ok(wrongWorkflow.errors.some((e) => /jobWorkflowName mismatch.*\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+
+  const foreignRun = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({ "b22-browser-core": { runId: "888888" } }),
+  }))
+  assert.equal(foreignRun.passed, false)
+  assert.ok(foreignRun.errors.some((e) => /runId mismatch.*\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+
+  const futureAttempt = evaluateAcceptanceGate(validInput({
+    runAttempt: 1,
+    producerManifests: validManifests({ "b22-browser-core": { runAttempt: 2 } }),
+  }))
+  assert.equal(futureAttempt.passed, false)
+  assert.ok(futureAttempt.errors.some((e) => /future\/foreign runAttempt.*\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+})
+
+test("F4: simultaneous real TEST_FAILURE and MISSING_PRODUCER_EVIDENCE preserve both classes", () => {
+  const res = evaluateAcceptanceGate(validInput({
+    producerManifests: validManifests({
+      "b22-browser-core": { actualResults: { "foundation-medusa-cli:b22": "FAIL" } },
+      "b22-browser-admin-vehicle-verify": {
+        actualResults: {
+          "vehicle-browser-axe": "PASS",
+          "admin-smtp-chrome": "SKIPPED",
+          "foundation-medusa-cli:verification": "PASS",
+          "b19-notifications-pg16": "PASS",
+        },
+      },
+    }),
+  }))
+  assert.equal(res.passed, false)
+  assert.ok(res.errors.some((e) => /\[TEST_FAILURE\]/.test(e)), res.errors.join("; "))
+  assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), res.errors.join("; "))
+})
+
+// Section 5.1: runAttempt strict type safety (no string/boolean/null/float/NaN/Infinity coercion)
+test("Section 5.1: manifest.runAttempt rejects string, boolean, null, float, NaN, Infinity, 0, and negative values", async () => {
+  for (const badAttempt of ["1", true, false, null, undefined, NaN, Infinity, 1.5, 0, -1]) {
+    const evalRes = evaluateAcceptanceGate(validInput({
+      producerManifests: validManifests({ "b22-browser-core": { runAttempt: badAttempt } }),
+    }))
+    assert.equal(evalRes.passed, false, `evaluateAcceptanceGate must reject runAttempt=${String(badAttempt)}`)
+    assert.ok(
+      evalRes.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)),
+      `Expected MISSING_PRODUCER_EVIDENCE for runAttempt=${String(badAttempt)}: ${evalRes.errors.join("; ")}`
+    )
+
+    const proofs = await fetchProducerAttemptProvenance({
+      repo: "DenizOner/DogruAdres",
+      runId: "999999",
+      token: "ghs_test",
+      producerManifests: validManifests({ "b22-browser-core": { runAttempt: badAttempt } }),
+      fetchImpl: async () => new Response(allProducerSuccessJobs(), { status: 200 }),
+    })
+    assert.equal(proofs["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE", `fetchProducerAttemptProvenance must reject runAttempt=${String(badAttempt)}`)
+  }
+})
+
+// Critical Finding 2: Missing/empty/wrong-type identity => MISSING_PRODUCER_EVIDENCE vs wrong value => PROVENANCE_IDENTITY_MISMATCH
+test("Critical Finding 2: missing vs mismatched identity fields classify distinctly", () => {
+  const missingChecks = [
+    { jobId: undefined },
+    { jobId: "" },
+    { gitHeadSha: undefined },
+    { gitHeadSha: null },
+    { prHeadSha: "" },
+    { baseSha: undefined },
+    { mergeRef: null },
+    { runId: undefined },
+    { runId: "" },
+  ]
+  for (const patch of missingChecks) {
+    const res = evaluateAcceptanceGate(validInput({
+      producerManifests: validManifests({ "b22-browser-core": patch }),
+    }))
+    assert.equal(res.passed, false, `missing patch ${JSON.stringify(patch)} must fail`)
+    assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), `Expected MISSING_PRODUCER_EVIDENCE for ${JSON.stringify(patch)}: ${res.errors.join("; ")}`)
+    assert.ok(!res.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)), `Must not emit PROVENANCE_IDENTITY_MISMATCH for missing ${JSON.stringify(patch)}: ${res.errors.join("; ")}`)
+  }
+
+  const mismatchChecks = [
+    { jobId: "wrong-job-id" },
+    { gitHeadSha: "deadbeef" },
+    { prHeadSha: "wrong-pr-head" },
+    { baseSha: "wrong-base" },
+    { mergeRef: "refs/pull/999/merge" },
+    { runId: "111111" },
+  ]
+  for (const patch of mismatchChecks) {
+    const res = evaluateAcceptanceGate(validInput({
+      producerManifests: validManifests({ "b22-browser-core": patch }),
+    }))
+    assert.equal(res.passed, false, `mismatch patch ${JSON.stringify(patch)} must fail`)
+    assert.ok(res.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)), `Expected PROVENANCE_IDENTITY_MISMATCH for ${JSON.stringify(patch)}: ${res.errors.join("; ")}`)
+  }
+
+  // API attemptProof missing field vs wrong field
+  const missingApiRunId = evaluateAcceptanceGate(validInput({
+    producerAttemptProofs: validAttemptProofs({ "b22-browser-core": { runId: "" } }),
+  }))
+  assert.ok(missingApiRunId.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
+  assert.ok(!missingApiRunId.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+
+  const wrongApiRunId = evaluateAcceptanceGate(validInput({
+    producerAttemptProofs: validAttemptProofs({ "b22-browser-core": { runId: "111111" } }),
+  }))
+  assert.ok(wrongApiRunId.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+})
+
+// Section 6: Producer-side strict runAttempt parsing (no silent coercion)
+test("Section 6: parseStrictRunAttempt & buildProducerProvenance reject invalid runAttempt inputs", () => {
+  assert.equal(parseStrictRunAttempt("1"), 1)
+  assert.equal(parseStrictRunAttempt("12"), 12)
+  assert.equal(parseStrictRunAttempt(3), 3)
+
+  for (const bad of ["0", "-1", "1.5", "1e2", "1a", " 1 ", "", "01", null, undefined, true, false, NaN, Infinity, 1.5, 0, -2, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseStrictRunAttempt(bad), /Invalid runAttempt/, `Must reject runAttempt=${String(bad)}`)
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prov-attempt-"))
+  try {
+    fs.writeFileSync(
+      path.join(dir, "b22-core.log"),
+      PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
+    )
+    assert.throws(() => buildProducerProvenance({
+      jobId: "b22-browser-core",
+      workflowName: "Identity Organization Foundation",
+      gitHeadSha: "merge1234",
+      prHeadSha: "prhead1234",
+      baseSha: "base1234",
+      mergeRef: "refs/pull/716/merge",
+      runId: "999999",
+      runAttempt: "1a",
+      artifactDir: dir,
+    }), /Invalid runAttempt/)
+
+    const ok = buildProducerProvenance({
+      jobId: "b22-browser-core",
+      workflowName: "Identity Organization Foundation",
+      gitHeadSha: "merge1234",
+      prHeadSha: "prhead1234",
+      baseSha: "base1234",
+      mergeRef: "refs/pull/716/merge",
+      runId: "999999",
+      runAttempt: "2",
+      artifactDir: dir,
+    })
+    assert.strictEqual(ok.runAttempt, 2)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// Section 4.2: evaluateAcceptanceGate input.runAttempt & API job.run_attempt strict validation
+test("Section 4.2: evaluateAcceptanceGate rejects malformed input.runAttempt and API job.run_attempt", async () => {
+  for (const bad of ["1a", "01", " 1", "1 ", "1.0", "1e2", 1.5, true, false, 0, -1, null, undefined, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    const res = evaluateAcceptanceGate(validInput({ runAttempt: bad }))
+    assert.equal(res.passed, false, `evaluateAcceptanceGate must reject input.runAttempt=${String(bad)}`)
+  }
+  for (const good of [1, 2, 10, "1", "12"]) {
+    const res = evaluateAcceptanceGate(validInput({ runAttempt: good }))
+    assert.equal(res.passed, true, `evaluateAcceptanceGate must accept runAttempt=${String(good)}: ${res.errors.join("; ")}`)
+  }
+
+  for (const badApiAttempt of ["1", true, 1.5, null, Number.MAX_SAFE_INTEGER + 1]) {
+    const proofs = await fetchSingleWith(async () => new Response(JSON.stringify({
+      jobs: [{
+        id: 101,
+        name: PRODUCER_DEFINITIONS["b22-browser-core"].jobWorkflowName,
+        run_id: 999999,
+        run_attempt: badApiAttempt,
+        status: "completed",
+        conclusion: "success",
+      }],
+    }), { status: 200 }))
+    assert.equal(proofs["b22-browser-core"].code, "PROVENANCE_IDENTITY_MISMATCH", `API job.run_attempt=${String(badApiAttempt)} must fail closed`)
+  }
+})
+
+
+
