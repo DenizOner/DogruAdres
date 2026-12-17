@@ -125,6 +125,11 @@ export default async function({ container }: any) {
       code: proof.code,
       code_provider: "token",
     })
+    // Create the recipient's canonical Person/ActorMapping in its own committed
+    // module transaction before the invitation acceptance writes notification
+    // receipts with a real Person FK. This mirrors first-use identity mapping.
+    const memberIdentity = await foundation.ensureActorPerson_(member.actor, owner.actor)
+    assert.ok(memberIdentity?.id, "Verified Member must resolve to a committed canonical Person")
     const accepted = await foundation.acceptOrganizationInvitation({
       token: deriveInvitationToken(acceptedInvitation.id),
       email: member.email,
