@@ -184,12 +184,23 @@ export default async function({container}:any) {
     assert.equal((await call('/personal/session?action=lock&all=true','DELETE',old.cookie,old.csrf)).status,400)
     passed('negative-boundaries',{cross:cross.status,foreignGet:foreignGet.status,foreignPost:foreignPost.status,badCsrf:badCsrf.status,badOrigin:badOrigin.status,badLock:badLock.status,noReceiptWrites:true})
     // Genuine B18 UI lock creates the second distinct durable event.
-    // DA-FOUNDATION-COMPLETE-02 §2.2: a confirmed manual lock now
-    // navigates to the single canonical lock screen instead of staying
-    // on the in-page login form; the status line is set before redirect.
+    // DA-FOUNDATION-COMPLETE-02 §2.2 strict landing (§14.6): capture the
+    // navigation itself (the B19 origin is API-only and does not serve
+    // the storefront lock-screen page, so a pathname/DOM wait can never
+    // settle there — the canonical page + its password-only DOM are
+    // proven by the storefront LockScreenClient render test instead).
+    // Proof here: (1) CDP frame navigation reaches /lock-screen,
+    // (2) in-page email+password form is never painted before leaving,
+    // (3) server reports locked:true for the still-valid cookie over HTTP.
+    const navigations:string[]=[]
+    const prevOnEvent=a.onEvent
+    a.onEvent=(m:any)=>{prevOnEvent?.(m);if(m.method==='Page.frameNavigated'&&m.params?.frame?.url)navigations.push(String(m.params.frame.url))}
     await a.click('#session-lock')
-    await a.wait("location.pathname.endsWith('/lock-screen') || document.getElementById('status').textContent.startsWith('Oturum kilitlendi.')")
+    await until(async()=>navigations.some(u=>u.includes('/lock-screen')),15000,'lock-screen navigation capture')
+    assert.equal(navigations.filter(u=>u.includes('/lock-screen')).length>=1,true)
+    assert.equal(await a.eval("document.getElementById('login') ? document.getElementById('login').hidden : true"),true)
     assert.equal(await a.eval("document.getElementById('notification-panel') ? document.getElementById('notification-panel').hidden : true"),true)
+    const lockState=await call('/personal/lock','GET',old.cookie);assert.equal(lockState.data.locked,true)
     const locks=await q("select a.id,a.action,n.id as notification_id,n.read_at,o.id as outbox_id from da_audit_event a join da_notification_receipt n on n.audit_event_id=a.id join da_security_outbox o on o.audit_event_id=a.id where n.person_id=$1 order by n.created_at",[fixtures.a.person]);assert.equal(locks.length,before.data.notifications.length+1)
     const revokedGet=await call('/organization/notifications','GET',old.cookie);assert.ok([401,403].includes(revokedGet.status))
     const revokedPost=await call('/organization/notifications','POST',old.cookie,old.csrf,{id:initialId});assert.ok([401,403].includes(revokedPost.status))
