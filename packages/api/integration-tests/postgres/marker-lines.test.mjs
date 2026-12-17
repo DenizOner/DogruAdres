@@ -111,3 +111,22 @@ test("Vehicle/Quote E2E proof is an exact allowlisted mandatory line, not a pref
   const reqAssert = consumer.indexOf('assert.ok(result.split("\\n").includes(vehicleQuoteE2EMarker),', gate)
   assert.ok(gate > end && reqAssert > gate, "Vehicle/Quote E2E marker assertion must remain in mandatory B22 path")
 })
+
+
+test("B22 child output relay and timing evidence use real LF boundaries", () => {
+  const realDelimiter = String.raw\`pending.indexOf("\\n")\`
+  const escapedDelimiter = String.raw\`pending.indexOf("\\\\n")\`
+  const realRelay = String.raw\`process.stdout.write(line+"\\n")\`
+  const escapedRelay = String.raw\`process.stdout.write(line+"\\\\n")\`
+  const realTiming = String.raw\`})+"\\n")\`
+  const escapedTiming = String.raw\`})+"\\\\n")\`
+
+  assert.ok(consumer.includes(realDelimiter), "Child stdout must split on actual LF")
+  assert.ok(!consumer.includes(escapedDelimiter), "Child stdout must not split on literal backslash-n")
+  assert.ok(consumer.includes(realRelay), "Relayed PASS records must terminate with actual LF")
+  assert.ok(!consumer.includes(escapedRelay), "Relayed PASS records must not contain literal backslash-n")
+  assert.equal(consumer.split(realTiming).length - 1, 2,
+    "Both B22 timing events and timing summary must terminate with actual LF")
+  assert.equal(consumer.split(escapedTiming).length - 1, 0,
+    "Timing evidence must never use literal backslash-n")
+})
