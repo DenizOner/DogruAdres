@@ -132,6 +132,10 @@ test("produce-provenance: parses real logs, computes SHA-256 hashes, and fails c
       /event invalid/
     )
     assert.throws(
+      () => parseB22ScenarioTiming(timingLog.replace('"sincePreviousMs":160', '"sincePreviousMs":159')),
+      /event invalid/
+    )
+    assert.throws(
       () => parseB22ScenarioTiming(timingLog.replace('"markerCount":2', '"markerCount":3')),
       /summary invalid/
     )
