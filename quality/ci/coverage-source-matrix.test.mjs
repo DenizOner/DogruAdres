@@ -67,11 +67,26 @@ test("frontdoor MJS requires its real Node behavior contract", () => {
   assert.equal(rule.mode, "alternative")
 })
 
-test("migrations retain AST LCOV and require real PG16 proof", () => {
-  const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-hr/migrations/Migration20261215150000.ts")
-  assert.equal(rule.id, "hr-migrations")
+test("quote, HR and appearance migrations require exact PostgreSQL 16 execution evidence", () => {
+  const cases = [
+    ["packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", "quote-migrations", "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts", "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"],
+    ["packages/api/src/modules/dogruadres-hr/migrations/Migration20261215150000.ts", "hr-migrations", "packages/api/integration-tests/postgres/hr-module.pg16.test.ts", "bun integration-tests/postgres/hr-module.pg16.test.ts"],
+    ["packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts", "appearance-migration", "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts", "bun integration-tests/postgres/appearance-km22.pg16.test.ts"],
+  ]
+  for (const [path, id, testFile, workflowText] of cases) {
+    const rule = classifyCoverageSource(path)
+    assert.equal(rule.id, id, path)
+    assert.equal(rule.mode, "alternative", path)
+    assert.ok(rule.requiredFiles.includes(testFile), path)
+    assert.ok(rule.requiredWorkflowText.includes(workflowText), path)
+  }
+})
+
+test("access migrations keep AST LCOV and also require the real migration-ledger PG16 contract", () => {
+  const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261017135550.ts")
+  assert.equal(rule.id, "access-migrations")
   assert.equal(rule.mode, "lcov-ast")
-  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/hr-module.pg16.test.ts"))
+  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts"))
 })
 
 test("unknown production file extensions fail closed", () => {
@@ -94,7 +109,7 @@ test("alternative proof verifies the test file and workflow command", () => {
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test("workspace runtime scripts retain AST LCOV and require the B22 Chrome gate", () => {
+test("browser-interpreted workspace runtime uses explicit B22 Chrome acceptance evidence", () => {
   const feature = classifyCoverageSource("packages/api/src/workspaces/features/quotes/script.ts")
   const shared = classifyCoverageSource("packages/api/src/workspaces/shared/runtime/lifecycle.ts")
   assert.equal(feature.id, "browser-workspace-runtime")
