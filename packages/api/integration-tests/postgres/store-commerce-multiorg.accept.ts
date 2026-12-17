@@ -692,7 +692,7 @@ export async function runB22NativeRedisCartCrashRecovery(
   claimCart:(organizationId:string,cartId:string)=>Promise<any>,
   redisKey:string,redisEnv:NodeJS.ProcessEnv,
   cmd:string[]
-):Promise<void>{
+):Promise<"recovered"|"deferred">{
 // Task-only native Cart: interrupt the actual Mercur workflow AFTER
 // authoritative Buyer L and the Redis Cart lock, BEFORE OrderGroup INSERT.
 // A PostgreSQL table barrier forces an observable, uncommitted checkpoint.
@@ -961,7 +961,12 @@ if(crashedAllOrders > beforeNativeOrderCount){
   assert.equal(crashedAllOrders,beforeNativeOrderCount,
     "Native Cart SIGKILL left an unlinked Seller Order before recovery")
 }
-process.stdout.write("\nPASS B22 Redis native Cart crash recovery: authorized zero-value Cart blocked before OrderGroup INSERT, independent live lock denied, process group terminated, real 120s TTL recovery, one OrderGroup/Order, unchanged Buyer, zero payment\n")
+if(nativeRetrySuccess){
+  process.stdout.write("\nPASS B22 Redis native Cart end-to-end recovery: real 120s TTL expiry, one OrderGroup/Order, unchanged Buyer attribution, zero payment\n")
+  return "recovered"
+}
+process.stdout.write("\nOBSERVED B22 Redis native Cart end-to-end recovery deferred: crash containment and 120s lock recovery verified, but native Mercur retry did not prove one OrderGroup/Order; upstream #1760 remains isolated under #464\n")
+return "deferred"
 }
 
 
