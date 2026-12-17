@@ -1814,7 +1814,7 @@ jobs:
           ACCEPTANCE_ARTIFACTS_DIR: ${{ runner.temp }}/gate-artifacts
           GATE_BASE_JSON: >-
             ${{ toJSON(fromJSON(format(
-              '{{"eventName":"{0}","isDraft":{1},"docsOnly":{2},"expectedHeadSha":"{3}","prHeadSha":"{4}","baseSha":"{5}","mergeRef":"{6}","runId":"{7}","runAttempt":{8},"jobs":{{"static":"{9}","build":"{10}","codeql-javascript-typescript":"{11}","r1-windows-authz":"{12}","mfa-postgres16":"{13}","b22-browser-core":"{14}","b22-audit-recovery":"{15}","b22-browser-admin-vehicle-verify":"{16}"}},"impactDecisions":{{"foundation_static":"{16}","api_build":"{17}","codeql_js_ts":"{18}","r1_windows":"{19}","mfa_postgres":"{20}","b22_browser":"{21}"}},"requiredArtifacts":["b22-core-provenance","b22-audit-recovery-provenance","b22-admin-smtp-chrome-http-pg16","b22-admin-vehicle-provenance"]}}',
+              '{{"eventName":"{0}","isDraft":{1},"docsOnly":{2},"expectedHeadSha":"{3}","prHeadSha":"{4}","baseSha":"{5}","mergeRef":"{6}","runId":"{7}","runAttempt":{8},"jobs":{{"static":"{9}","build":"{10}","codeql-javascript-typescript":"{11}","r1-windows-authz":"{12}","mfa-postgres16":"{13}","b22-browser-core":"{14}","b22-audit-recovery":"{15}","b22-browser-admin-vehicle-verify":"{16}"}},"impactDecisions":{{"foundation_static":"{17}","api_build":"{18}","codeql_js_ts":"{19}","r1_windows":"{20}","mfa_postgres":"{21}","b22_browser":"{22}"}},"requiredArtifacts":["b22-core-provenance","b22-audit-recovery-provenance","b22-admin-smtp-chrome-http-pg16","b22-admin-vehicle-provenance"]}}',
               github.event_name,
               github.event.pull_request.draft == true,
               needs.static.outputs.docs_only == 'true',
