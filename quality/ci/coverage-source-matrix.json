@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "workflow": ".github/workflows/identity-organization-foundation.yml",
+  "rules": [
+    {
+      "id": "quote-legacy-target-analysis-sql",
+      "match": "^packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis\\.sql$",
+      "mode": "alternative",
+      "proof": "Read-only SQL contract plus synthetic PostgreSQL 16 execution",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+      ],
+      "requiredWorkflowText": [
+        "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+      ]
+    },
+    {
+      "id": "personal-frontdoor-node",
+      "match": "^packages/api/scripts/personal-frontdoor\\.mjs$",
+      "mode": "alternative",
+      "proof": "Node behavior contract suite; raw Node V8 coverage is not presented as LCOV",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [
+        "packages/api/integration-tests/session-vertical/frontdoor.unit.test.mjs"
+      ],
+      "requiredWorkflowText": [
+        "- name: Closed public front door unit contract",
+        "node --test integration-tests/session-vertical/frontdoor.unit.test.mjs"
+      ]
+    },
+    {
+      "id": "quote-migrations",
+      "match": "^packages/api/src/modules/dogruadres-quote/migrations/.+\\.ts$",
+      "mode": "lcov-ast",
+      "proof": "AST-derived LCOV plus real PostgreSQL 16 migration/service acceptance",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+      ],
+      "requiredWorkflowText": [
+        "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+      ]
+    },
+    {
+      "id": "hr-migrations",
+      "match": "^packages/api/src/modules/dogruadres-hr/migrations/.+\\.ts$",
+      "mode": "lcov-ast",
+      "proof": "AST-derived LCOV plus real PostgreSQL 16 HR migration/service acceptance",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "packages/api/integration-tests/postgres/hr-module.pg16.test.ts"
+      ],
+      "requiredWorkflowText": [
+        "bun integration-tests/postgres/hr-module.pg16.test.ts"
+      ]
+    },
+    {
+      "id": "access-migrations",
+      "match": "^packages/api/src/modules/dogruadres-access/migrations/.+\\.ts$",
+      "mode": "lcov-ast",
+      "proof": "AST-derived LCOV plus real PostgreSQL 16 migration-ledger acceptance",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "packages/api/integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts"
+      ],
+      "requiredWorkflowText": [
+        "bun integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts"
+      ]
+    },
+    {
+      "id": "generic-migrations",
+      "match": "(?:^|/)migrations/.+\\.ts$",
+      "mode": "lcov-ast",
+      "proof": "AST-derived LCOV plus isolated PostgreSQL 16 migration acceptance",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [],
+      "requiredWorkflowText": [
+        "name: MFA migration and transaction — isolated PostgreSQL 16"
+      ]
+    },
+    {
+      "id": "typescript-javascript",
+      "match": "^.*\\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs)$",
+      "mode": "lcov-ast",
+      "proof": "TypeScript compiler AST-derived executable-line LCOV",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [],
+      "requiredWorkflowText": []
+    }
+  ]
+}

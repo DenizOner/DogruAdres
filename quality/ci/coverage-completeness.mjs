@@ -15,6 +15,11 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync, statSync } from "node:fs"
 import { pathToFileURL } from "node:url"
+import { createRequire } from "node:module"
+import { classifyCoverageSource, validateCoverageEvidence } from "./coverage-source-matrix.mjs"
+
+const require = createRequire(import.meta.url)
+const ts = require("typescript")
 
 const REPO_ROOT = process.cwd()
 
@@ -257,87 +262,86 @@ function getChangedNewLines(baseSha, headSha, file) {
   return added
 }
 
-// Source-aware executable line detection.
-// Heuristic: a line is potentially executable if it is not blank,
-// not a single-line comment, and not inside a block comment region.
-// This is intentionally conservative: if we cannot determine executable
-// status, we treat the line as needing coverage (fail closed).
-function isExecutableLine(lineText, inBlockComment) {
-  const trimmed = lineText.trim()
+// AST-derived executable line detection. TypeScript syntax nodes distinguish
+// runtime statements/expressions from erased type-only syntax. Function
+// signatures and class braces are structural; function bodies are traversed.
+// Unsupported syntax fails closed instead of silently becoming a pass.
+const JS_TS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"])
+const OMITTED_RUNTIME_WRAPPERS = new Set([
+  ts.SyntaxKind.AsExpression, ts.SyntaxKind.TypeAssertionExpression,
+  ts.SyntaxKind.SatisfiesExpression, ts.SyntaxKind.NonNullExpression,
+  ts.SyntaxKind.PartiallyEmittedExpression,
+])
 
-  // Blank line → not executable
-  if (trimmed.length === 0) return { executable: false, inBlockComment }
-
-  // Track block comment state
-  let inBlock = inBlockComment
-  let cursor = trimmed
-
-  // Handle /* ... */ block comments on this line
-  const blockStart = cursor.indexOf("/*")
-  const blockEnd = cursor.indexOf("*/")
-
-  if (blockStart !== -1 && blockEnd !== -1 && blockEnd > blockStart) {
-    // Block comment opens and closes on same line
-    const before = cursor.slice(0, blockStart).trim()
-    const after = cursor.slice(blockEnd + 2).trim()
-    const rest = (before + " " + after).trim()
-    if (rest.length === 0 || rest.startsWith("//")) return { executable: false, inBlockComment: false }
-    // There's code outside the block comment → potentially executable
-    return { executable: true, inBlockComment: false }
+function getAstExecutableLines(file, content) {
+  const dot = file.lastIndexOf(".")
+  const extension = dot >= 0 ? file.slice(dot).toLowerCase() : ""
+  if (!JS_TS_EXTENSIONS.has(extension)) throw new Error("UNSUPPORTED_AST_SOURCE_EXTENSION:" + extension)
+  const scriptKind = extension === ".tsx" ? ts.ScriptKind.TSX : extension === ".jsx" ? ts.ScriptKind.JSX : [".js", ".jsx", ".mjs", ".cjs"].includes(extension) ? ts.ScriptKind.JS : ts.ScriptKind.TS
+  const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true, scriptKind)
+  if (source.parseDiagnostics.length) {
+    const first = source.parseDiagnostics[0]
+    const line = source.getLineAndCharacterOfPosition(first.start ?? 0).line + 1
+    throw new Error("AST_PARSE_ERROR:" + file + ":" + line + ":" + ts.flattenDiagnosticMessageText(first.messageText, " "))
   }
-
-  if (blockStart !== -1 && (blockEnd === -1 || blockEnd < blockStart)) {
-    // Block comment opens but doesn't close on this line
-    const before = cursor.slice(0, blockStart).trim()
-    if (before.length === 0 || before.startsWith("//")) return { executable: false, inBlockComment: true }
-    return { executable: true, inBlockComment: true }
-  }
-
-  if (inBlock) {
-    // We're inside a block comment from a previous line
-    if (blockEnd !== -1) {
-      // Block comment closes on this line
-      const after = cursor.slice(blockEnd + 2).trim()
-      if (after.length === 0 || after.startsWith("//")) return { executable: false, inBlockComment: false }
-      return { executable: true, inBlockComment: false }
-    }
-    return { executable: false, inBlockComment: true }
-  }
-
-  // Single-line comment → not executable
-  if (trimmed.startsWith("//")) return { executable: false, inBlockComment: false }
-
-  // Anything else → potentially executable (fail closed: treat as needing coverage)
-  return { executable: true, inBlockComment: false }
-}
-
-// Get executable added line numbers for a file, using source-aware detection.
-function getExecutableAddedLines(baseSha, headSha, file) {
-  const allAdded = getChangedNewLines(baseSha, headSha, file)
-  if (allAdded.size === 0) return new Set()
-
-  // Read the head version of the file to check line content.
-  let fileContent
-  try {
-    fileContent = readFileSync(file, "utf8").split("\n")
-  } catch {
-    // File doesn't exist in working tree (e.g., deleted) → can't analyze.
-    // Return all added lines as potentially executable (fail closed).
-    return allAdded
-  }
-
   const executable = new Set()
-  let inBlockComment = false
-  for (const lineNo of allAdded) {
-    // Line numbers are 1-indexed.
-    const lineText = fileContent[lineNo - 1] ?? ""
-    const result = isExecutableLine(lineText, inBlockComment)
-    inBlockComment = result.inBlockComment
-    if (result.executable) executable.add(lineNo)
+  const markStart = (node) => executable.add(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1)
+  const visit = (node) => {
+    if (ts.isTypeNode(node) || (node.flags & ts.NodeFlags.Ambient)) return
+    if (ts.isImportDeclaration(node) || ts.isImportEqualsDeclaration(node) || ts.isExportDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return
+    // Function signatures are structural. Visit defaults, decorators and body.
+    if (ts.isFunctionLike(node)) {
+      if (node.decorators) for (const decorator of node.decorators) visit(decorator)
+      for (const parameter of node.parameters ?? []) {
+        if (parameter.decorators) for (const decorator of parameter.decorators) visit(decorator)
+        if (parameter.initializer) visit(parameter.initializer)
+      }
+      if (node.body) visit(node.body)
+      return
+    }
+    // Class declarations/expressions are containers, not executable rows.
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+      if (node.decorators) for (const decorator of node.decorators) visit(decorator)
+      for (const clause of node.heritageClauses ?? []) visit(clause)
+      for (const member of node.members) visit(member)
+      return
+    }
+    if (ts.isPropertyDeclaration(node)) {
+      if (node.decorators) for (const decorator of node.decorators) visit(decorator)
+      if (node.initializer) visit(node.initializer)
+      return
+    }
+    if (ts.isVariableStatement(node)) {
+      if (node.declarationList.declarations.some((decl) => Boolean(decl.initializer))) markStart(node)
+      ts.forEachChild(node, visit)
+      return
+    }
+    if (ts.isEnumDeclaration(node)) { markStart(node); ts.forEachChild(node, visit); return }
+    if (ts.isExpression(node)) {
+      if (!OMITTED_RUNTIME_WRAPPERS.has(node.kind) && node.kind !== ts.SyntaxKind.ArrowFunction && node.kind !== ts.SyntaxKind.FunctionExpression && node.kind !== ts.SyntaxKind.ClassExpression) markStart(node)
+      ts.forEachChild(node, visit)
+      return
+    }
+    if (ts.isStatement(node) && !ts.isBlock(node)) markStart(node)
+    ts.forEachChild(node, visit)
   }
+  visit(source)
   return executable
 }
 
+function getExecutableAddedLines(baseSha, headSha, file) {
+  const added = getChangedNewLines(baseSha, headSha, file)
+  if (added.size === 0) return { lines: new Set(), astError: null }
+  let content
+  try { content = readFileSync(file, "utf8") }
+  catch { return { lines: added, astError: "HEAD_SOURCE_FILE_UNREADABLE:" + file } }
+  try {
+    const executable = getAstExecutableLines(file, content)
+    return { lines: new Set([...added].filter((line) => executable.has(line))), astError: null }
+  } catch (error) {
+    return { lines: added, astError: error instanceof Error ? error.message : String(error) }
+  }
+}
 function main() {
   const args = parseArgs(process.argv.slice(2))
   const failures = []
@@ -409,7 +413,7 @@ function main() {
   }
 
   if (productionChanged.length === 0) {
-    console.log("coverage-completeness: no changed DogruAdres production source files")
+    console.log("coverage-completeness: NOT_AFFECTED (verified diff has no changed DogruAdres production source files)")
     if (outOfScopeConfig.length > 0) {
       console.log("coverage-completeness: out-of-scope config files (no coverage required):")
       for (const o of outOfScopeConfig) console.log(`  OUT_OF_SCOPE ${o.path} — ${o.reason}`)
@@ -421,27 +425,31 @@ function main() {
   const sfIndex = new Map()
   for (const [sf, lineMap] of coverage) sfIndex.set(normalizeSf(sf), lineMap)
 
-  const unmeasured = []
-  const uncoveredLines = []
+  const unmeasured = [], uncoveredLines = [], unsupportedSources = [], astErrors = [], evidenceFailures = [], alternativeEvidence = []
   for (const file of productionChanged) {
+    const classification = classifyCoverageSource(file)
+    if (!classification) { unsupportedSources.push(file); continue }
+    for (const failure of validateCoverageEvidence(file, REPO_ROOT)) evidenceFailures.push(failure)
+    console.log("SOURCE_CLASS " + file + " -> " + classification.id + " [" + classification.mode + "]")
+    if (classification.mode === "alternative") { alternativeEvidence.push({ file, proof: classification.proof, requiredCheck: classification.requiredCheck }); continue }
     const lineMap = sfIndex.get(file)
-    if (!lineMap) {
-      unmeasured.push(file)
-      continue
-    }
-    const executableLines = getExecutableAddedLines(args.baseSha, args.headSha, file)
-    if (executableLines.size === 0) continue
-    for (const lineNo of executableLines) {
+    if (!lineMap) { unmeasured.push(file); continue }
+    const astResult = getExecutableAddedLines(args.baseSha, args.headSha, file)
+    if (astResult.astError) astErrors.push(astResult.astError)
+    for (const lineNo of astResult.lines) {
       const count = lineMap.get(lineNo)
-      if (count === undefined) {
-        // No DA record → not measured.
-        uncoveredLines.push(`${file}:${lineNo} (no DA record)`)
-      } else if (count === 0) {
-        uncoveredLines.push(`${file}:${lineNo} (execution count 0)`)
-      }
+      if (count === undefined) uncoveredLines.push(file + ":" + lineNo + " (no DA record)")
+      else if (count === 0) uncoveredLines.push(file + ":" + lineNo + " (execution count 0)")
     }
   }
-
+  if (alternativeEvidence.length) console.log("coverage-completeness: required alternative evidence (not excluded):")
+  for (const item of alternativeEvidence) console.log("  ALTERNATIVE_EVIDENCE " + item.file + " — " + item.proof + "; required check: " + item.requiredCheck)
+  if (unsupportedSources.length) console.error("coverage-completeness: unsupported production source types; add an explicit evidence rule:")
+  for (const file of unsupportedSources) console.error("  UNSUPPORTED_SOURCE_TYPE " + file)
+  if (evidenceFailures.length) console.error("coverage-completeness: alternative evidence contract missing:")
+  for (const failure of evidenceFailures) console.error("  EVIDENCE_CONTRACT_FAIL " + failure)
+  if (astErrors.length) console.error("coverage-completeness: AST analysis failed closed:")
+  for (const error of astErrors) console.error("  AST_ERROR " + error)
   if (unmeasured.length) {
     console.log("coverage-completeness: UNMEASURED changed production files:")
     for (const f of unmeasured) console.log(`  UNMEASURED ${f}`)
@@ -451,9 +459,9 @@ function main() {
     for (const u of uncoveredLines) console.log(`  UNCOVERED ${u}`)
   }
 
-  if (unmeasured.length || uncoveredLines.length) {
+  if (unmeasured.length || uncoveredLines.length || unsupportedSources.length || astErrors.length || evidenceFailures.length) {
     console.log(
-      `coverage-completeness: FAIL (${unmeasured.length} unmeasured files, ${uncoveredLines.length} uncovered lines)`,
+      `coverage-completeness: FAIL (${unmeasured.length} unmeasured files, ${uncoveredLines.length} uncovered lines, ${unsupportedSources.length} unsupported source types, ${astErrors.length} AST errors, ${evidenceFailures.length} evidence contract errors)`,
     )
     process.exit(1)
   }
@@ -462,7 +470,7 @@ function main() {
     ? ` (${outOfScopeConfig.length} out-of-scope config file(s) excluded with justification)`
     : ""
   console.log(
-    `coverage-completeness: PASS (${productionChanged.length} changed production file(s) fully measured across ${coverage.size} source file(s) in coverage data)${scopeNote}`,
+    `coverage-completeness: PASS (${productionChanged.length} changed production file(s) have required LCOV/alternative evidence across ${coverage.size} LCOV source file(s))${scopeNote}`,
   )
   process.exit(0)
 }

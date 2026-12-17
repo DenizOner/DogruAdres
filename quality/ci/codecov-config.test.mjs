@@ -82,3 +82,9 @@ test("codecov.yml contains only project and patch status sections", () => {
   assert.ok(projectCount >= 1, "project section must be present")
   assert.ok(patchCount >= 1, "patch section must be present")
 })
+
+test("missing PR-head report fails without weakening the 100% patch target", () => {
+  const text = readConfig()
+  assert.ok(text.includes("if_not_found: failure"))
+  assert.ok(text.includes("target: 100%"))
+})

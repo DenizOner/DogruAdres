@@ -25,4 +25,5 @@ coverage:
       default:
         target: 100%
         threshold: 0%
+        if_not_found: failure
         informational: false

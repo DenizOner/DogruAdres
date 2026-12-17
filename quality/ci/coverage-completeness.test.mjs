@@ -338,3 +338,60 @@ test("S15b: medusa-config.ts → IN_SCOPE, required", () => {
     assert.ok(result.stdout.includes("UNMEASURED"), `expected UNMEASURED: ${result.stdout}`)
   } finally { cleanup(dir) }
 })
+
+test("S16: multiline TypeScript types, imports, signatures and braces are structural", () => {
+  const content = [
+    'import type { Context } from "./context"',
+    "interface Runner {",
+    "  run(input: {",
+    "    id: string",
+    "  }): Promise<void>",
+    "}",
+    "type Options = { enabled: boolean }",
+    "export class Service {",
+    "  async run(input: Context): Promise<void> {",
+    "    this.consume(input)",
+    "  }",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/service.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/service.ts", lines: [[10, 1]] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, "type-only rows must not require LCOV: " + result.combined)
+  } finally { cleanup(dir) }
+})
+
+test("S17: an uncovered executable return expression remains fail-closed", () => {
+  const content = [
+    "export class Service {",
+    "  run(input: string): string {",
+    "    const value = input.trim()",
+    "    return value",
+    "  }",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/Service.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/Service.ts", lines: [[3, 1]] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 1, "uncovered return expression must fail: " + result.combined)
+    assert.ok(result.stdout.includes("UNCOVERED"))
+    assert.ok(result.stdout.includes("Service.ts:4"))
+  } finally { cleanup(dir) }
+})
+
+test("S18: multiline generic type arguments do not become runtime lines", () => {
+  const content = [
+    "export const build = () => make<Options>({",
+    "  enabled: true,",
+    "})",
+    "type Options = { enabled: boolean }",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/build.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/build.ts", lines: [[1, 1], [2, 1]] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, "generic type syntax is structural: " + result.combined)
+  } finally { cleanup(dir) }
+})
