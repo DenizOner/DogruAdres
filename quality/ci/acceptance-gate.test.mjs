@@ -161,6 +161,50 @@ test("produce-provenance: parses real logs, computes SHA-256 hashes, and fails c
   }
 })
 
+test("produce-provenance: isolated B22 audit recovery requires every native lease, crash, and cron proof", () => {
+  const spec = PRODUCER_DEFINITIONS["b22-audit-recovery"]
+  assert.ok(spec, "isolated B22 audit producer definition is required")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "b22-audit-prov-test-"))
+  try {
+    const markers = spec.tests[0].markers
+    const log = markers.join("\\n") + "\\n"
+    fs.writeFileSync(path.join(dir, "b22-audit-recovery.log"), log)
+    const manifest = buildProducerProvenance({
+      jobId: "b22-audit-recovery",
+      workflowName: "Identity Organization Foundation",
+      gitHeadSha: "merge1234",
+      prHeadSha: "prhead1234",
+      baseSha: "base1234",
+      mergeRef: "refs/pull/865/merge",
+      runId: "999999",
+      runAttempt: 1,
+      artifactDir: dir,
+    })
+    assert.equal(manifest.actualResults["audit-worker-recovery:isolated"], "PASS")
+    assert.deepEqual(manifest.markers, markers)
+    assert.match(manifest.fileHashes["b22-audit-recovery.log"], /^[a-f0-9]{64}$/)
+
+    fs.writeFileSync(path.join(dir, "b22-audit-recovery.log"),
+      markers.filter(marker => !marker.startsWith("PASS B22 audit natural lease:")).join("\\n") + "\\n")
+    assert.throws(
+      () => buildProducerProvenance({
+        jobId: "b22-audit-recovery",
+        workflowName: "Identity Organization Foundation",
+        gitHeadSha: "merge1234",
+        prHeadSha: "prhead1234",
+        baseSha: "base1234",
+        mergeRef: "refs/pull/865/merge",
+        runId: "999999",
+        runAttempt: 1,
+        artifactDir: dir,
+      }),
+      /missing required line-start marker/
+    )
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("acceptance-gate: passes when ready PR has all required jobs, artifacts, hashes, and producer provenance", () => {
   const res = evaluateAcceptanceGate(validInput())
   assert.equal(res.passed, true, res.errors.join("; "))
