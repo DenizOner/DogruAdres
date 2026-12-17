@@ -392,7 +392,7 @@ async function run(){
           const scenarioTiming=file.endsWith("store-ui.exec.ts")&&
             env.B22_UI_PREPARE!=="true"&&env.B22_ADMIN_SMTP!=="true"
           const scenarioStartedAt=process.hrtime.bigint()
-          let previousScenarioMarkerAt=scenarioStartedAt
+          let previousScenarioElapsedMs=0
           let scenarioMarkerCount=0
           const relayed=new Set<string>()
           let lastProof="none"
@@ -403,14 +403,15 @@ async function run(){
             process.stdout.write(line+"\n")
             if(scenarioTiming&&line.startsWith("PASS B22")){
               const observedAt=process.hrtime.bigint()
+              const elapsedMs=Math.round(Number(observedAt-scenarioStartedAt)/1e6)
               scenarioMarkerCount+=1
               process.stdout.write("B22_SCENARIO_TIMING "+JSON.stringify({
                 version:1,index:scenarioMarkerCount,
-                elapsedMs:Math.round(Number(observedAt-scenarioStartedAt)/1e6),
-                sincePreviousMs:Math.round(Number(observedAt-previousScenarioMarkerAt)/1e6),
+                elapsedMs,
+                sincePreviousMs:elapsedMs-previousScenarioElapsedMs,
                 marker:line.slice(0,400)
-              })+"\n")
-              previousScenarioMarkerAt=observedAt
+              })+"\\n")
+              previousScenarioElapsedMs=elapsedMs
             }
           }
           const startedAt=Date.now()
