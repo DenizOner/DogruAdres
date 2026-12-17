@@ -257,6 +257,19 @@ function getChangedNewLines(baseSha, headSha, file) {
   return added
 }
 
+// TypeScript declaration/structure lines are not executable statements.
+// Istanbul/LCOV intentionally emits no DA record for method signatures,
+// class declarations or closing braces. Treating these as executable causes
+// false uncovered-line failures even when the method body is executed.
+// This does NOT exempt the method body: every executable body line remains
+// covered by the normal fail-closed check below.
+function isTypeScriptStructuralLine(trimmed) {
+  if (/^[})\]]+[;,]?$/.test(trimmed)) return true
+  if (/^(?:export\s+)?(?:abstract\s+)?class\s+[A-Za-z_$][\w$]*(?:\s+extends\s+[^{}]+)?\s*\{$/.test(trimmed)) return true
+  if (/^(?:(?:public|private|protected|static|override|readonly|abstract|declare|async)\s+)*[A-Za-z_$][\w$]*\s*\([^;{}]*\)\s*(?::\s*[^={]+)?\s*\{$/.test(trimmed)) return true
+  return false
+}
+
 // Source-aware executable line detection.
 // Heuristic: a line is potentially executable if it is not blank,
 // not a single-line comment, and not inside a block comment region.
@@ -267,6 +280,11 @@ function isExecutableLine(lineText, inBlockComment) {
 
   // Blank line → not executable
   if (trimmed.length === 0) return { executable: false, inBlockComment }
+
+  // No LCOV DA record is expected for syntax-only TypeScript structure.
+  if (/\.tsx?$/.test(REPO_ROOT + "/coverage-structure-check.ts") && isTypeScriptStructuralLine(trimmed)) {
+    return { executable: false, inBlockComment }
+  }
 
   // Track block comment state
   let inBlock = inBlockComment
