@@ -5,7 +5,7 @@ import { getCoveragePolicy, validateCodecovPolicy, getRequiredCoverageChecks } f
 
 test("canonical policy keeps 100% blocking patch coverage and fails on missing HEAD report", () => {
   const policy = getCoveragePolicy()
-  assert.deepEqual(policy.patch, { targetPercent: 100, thresholdPercent: 0, informational: false, ifNotFound: "failure", paths: ["packages/api/src/","apps/admin/src/","apps/vendor/src/","apps/storefront/src/","!packages/api/src/modules/dogruadres-quote/migrations/","!packages/api/src/modules/dogruadres-hr/migrations/","!packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts","!packages/api/src/workspaces/features/**/script.ts","!packages/api/src/workspaces/platform/script.ts","!packages/api/src/workspaces/shared/runtime/lifecycle.ts","!packages/api/src/scripts/r1-authz.cs","!apps/storefront/src/**/*.css","!apps/admin/src/i18n/*.json","!apps/vendor/src/i18n/*.json"] })
+  assert.deepEqual(policy.patch, { targetPercent: 100, thresholdPercent: 0, informational: false, ifNotFound: "failure", paths: ["packages/api/src/","packages/api/medusa-config.ts","apps/admin/src/","apps/vendor/src/","apps/storefront/src/","!packages/api/src/modules/dogruadres-quote/migrations/","!packages/api/src/modules/dogruadres-hr/migrations/","!packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts","!packages/api/src/workspaces/features/**/script.ts","!packages/api/src/workspaces/platform/script.ts","!packages/api/src/workspaces/shared/runtime/lifecycle.ts","!packages/api/src/scripts/r1-authz.cs","!apps/storefront/src/**/*.css","!apps/admin/src/i18n/*.json","!apps/vendor/src/i18n/*.json"] })
   assert.equal(policy.project.informational, true)
   assert.equal(policy.trustedYamlBranch, "main")
 })
