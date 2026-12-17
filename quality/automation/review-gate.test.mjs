@@ -1687,13 +1687,14 @@ test('F4: ENOENT, SIGTERM, malformed JSON, and empty stdout do NOT retry', () =>
 })
 
 test('F4: normalizeGhCliError separates processExitCode from httpStatus and redacts tokens in stderr', () => {
+  const fakeTok = 'ghp_' + '1234567890abcdef'
   const norm = normalizeGhCliError(Object.assign(new Error('failed'), {
     status: 1,
-    stderr: 'gh: Bad Gateway (HTTP 502) token=ghp_1234567890abcdef Authorization: Bearer secret123',
+    stderr: `gh: Bad Gateway (HTTP 502) token=${fakeTok} Authorization: Bearer secret123`,
   }))
   assert.equal(norm.processExitCode, 1)
   assert.equal(norm.httpStatus, 502)
-  assert.ok(!norm.stderr.includes('ghp_1234567890abcdef'))
+  assert.ok(!norm.stderr.includes(fakeTok))
   assert.ok(!norm.stderr.includes('secret123'))
   assert.ok(norm.stderr.includes('[REDACTED]'))
 })

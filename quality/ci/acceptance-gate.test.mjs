@@ -4,6 +4,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { spawn } from "node:child_process"
+import { fileURLToPath } from "node:url"
 import {
   evaluateAcceptanceGate,
   fetchProducerAttemptProvenance,
@@ -1056,9 +1057,11 @@ function cliInput(overrides = {}) {
   return JSON.stringify(base)
 }
 
+const GATE_CLI_PATH = fileURLToPath(new URL("./acceptance-gate.mjs", import.meta.url))
+
 function runCli(inputJson) {
   return new Promise((resolve) => {
-    const proc = spawn(process.execPath, ["quality/ci/acceptance-gate.mjs"], {
+    const proc = spawn(process.execPath, [GATE_CLI_PATH], {
       env: { ...process.env, ACCEPTANCE_GATE_INPUT: inputJson },
       encoding: "utf8",
     })

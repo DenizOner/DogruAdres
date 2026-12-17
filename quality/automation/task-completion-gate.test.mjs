@@ -673,9 +673,9 @@ test('Section 4.1: historical scope disposition, exclusion authority chain, and 
   }
 
   // Historical PASS excluded row missing authorizationSource or rationale -> rejected
-  const noAuthSrc = structuredClone(basePass)
-  delete noAuthSrc.rows[1].authorizationSource
-  assert.throws(() => extractPriorReportFindings(noAuthSrc, { id: 'v1-sec41', sha256: 'a'.repeat(64) }, histScope), /Missing or wrong exclusion authorizationSource/)
+  const missingExclSource = structuredClone(basePass)
+  delete missingExclSource.rows[1].authorizationSource
+  assert.throws(() => extractPriorReportFindings(missingExclSource, { id: 'v1-sec41', sha256: 'a'.repeat(64) }, histScope), /Missing or wrong exclusion authorizationSource/)
 
   const noRationale = structuredClone(basePass)
   delete noRationale.rows[1].rationale

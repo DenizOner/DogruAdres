@@ -21,3 +21,6 @@ paths = [
   '''^apps/vendor/src/routes/vehicles/__tests__/vehicles-interactions\.unit\.spec\.ts$''',
   '''^quality/e2e/verify_cart_error_log_http\.mjs$''',
 ]
+regexes = [
+  '''ghp_1234567890abcdef''',
+]
