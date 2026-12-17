@@ -1124,6 +1124,7 @@ function cliInput(overrides = {}) {
     requiredArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
     presentArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
     artifactIntegrity: {
+      "b22-audit-recovery-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
       "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
       "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 4096, hashMismatches: [] },
       "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
