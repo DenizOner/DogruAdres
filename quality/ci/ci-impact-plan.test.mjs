@@ -22,7 +22,7 @@ const dec = (p, k) => p.jobs[k].decision;
 // flow inside classifyGithubPullRequest with globalThis.fetch mocked.
 function installFetch(t, fn) { t.mock.restoreAll(); t.mock.method(globalThis, "fetch", fn); }
 
-test("required check contexts are exactly the 10 ruleset names", () => {
+test("required check contexts are exactly the 11 ruleset names", () => {
   assert.deepEqual(REQUIRED_CHECKS.map(r => r.context), [
     "Foundation static checks", "API backend build — test configuration",
     "CodeQL — JavaScript/TypeScript (local SARIF)",
@@ -30,7 +30,8 @@ test("required check contexts are exactly the 10 ruleset names", () => {
     "MFA migration and transaction — isolated PostgreSQL 16",
     "B22 browser acceptance and document scanner — Chrome and ClamAV",
     "Analyze (javascript-typescript)", "Analyze (actions)",
-    "Analyze (csharp)", "Analyze (python)"]);
+    "Analyze (csharp)", "Analyze (python)",
+    "codecov/patch"]);
 });
 
 test("manifest + lockfile change runs dependency-sensitive jobs", () => {

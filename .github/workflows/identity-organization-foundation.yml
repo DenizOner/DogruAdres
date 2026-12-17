@@ -390,7 +390,7 @@ jobs:
       - name: Review and learning record unit contracts
         run: node --test quality/automation/review-gate.test.mjs quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/task-completion-gate.test.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
-        run: node --test quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs
+        run: node --test quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/codecov-config.test.mjs
       - name: Live read-only review metadata contract
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
@@ -700,6 +700,12 @@ jobs:
       # frontend integration/browser suites likewise stay out of this upload.
       # fail_ci_if_error stays true so a missing/invalid CODECOV_TOKEN or a
       # rejected upload is visible in this job's log instead of a silent pass.
+      # Every report a normal (non-docs-only) run produces is required here:
+      # a missing one fails the job instead of silently uploading a partial
+      # numerator. The single exception is bun-storefront-price, produced
+      # only by the branch-gated Storefront diagnostics step; the same
+      # get-product-price suite also runs unconditionally in
+      # bun-storefront-all, so that report is optional but included when present.
       - name: Collect DogruAdres coverage reports for Codecov
         id: coverage_reports
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -709,9 +715,13 @@ jobs:
           files=""
           count=0
           add_report() {
-            report="$1"; shift
+            report="$1"; required="$2"; shift 2
             if [ ! -s "$report" ]; then
-              echo "WARN: missing coverage report $report"
+              if [ "$required" = "required" ]; then
+                echo "ERROR: missing expected coverage report $report; refusing a partial upload"
+                exit 1
+              fi
+              echo "WARN: optional coverage report $report not produced by this run; skipping"
               return 0
             fi
             for expr in "$@"; do sed -i -e "$expr" "$report"; done
@@ -722,16 +732,17 @@ jobs:
           API_SRC='s|^SF:src/|SF:packages/api/src/|'
           API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
           for dir in unit-1 unit-2 unit-3 unit-4 unit-all; do
-            add_report "packages/api/coverage/$dir/lcov.info" "$API_ABS" "$API_SRC"
+            add_report "packages/api/coverage/$dir/lcov.info" required "$API_ABS" "$API_SRC"
           done
           for name in bun-api-smtp bun-api-security bun-api-secrets bun-api-session bun-api-helpers; do
-            add_report "coverage/$name/lcov.info" "$API_ABS" "$API_SRC" "$API_INTEG"
+            add_report "coverage/$name/lcov.info" required "$API_ABS" "$API_SRC" "$API_INTEG"
           done
-          for name in bun-storefront-price bun-storefront-security bun-storefront-all; do
-            add_report "coverage/$name/lcov.info" 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
+          add_report "coverage/bun-storefront-price/lcov.info" optional 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
+          for name in bun-storefront-security bun-storefront-all; do
+            add_report "coverage/$name/lcov.info" required 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
           done
-          add_report "coverage/bun-admin/lcov.info" 's|^SF:.*/apps/admin/|SF:apps/admin/|' 's|^SF:src/|SF:apps/admin/src/|'
-          add_report "coverage/bun-vendor/lcov.info" 's|^SF:.*/apps/vendor/|SF:apps/vendor/|' 's|^SF:src/|SF:apps/vendor/src/|'
+          add_report "coverage/bun-admin/lcov.info" required 's|^SF:.*/apps/admin/|SF:apps/admin/|' 's|^SF:src/|SF:apps/admin/src/|'
+          add_report "coverage/bun-vendor/lcov.info" required 's|^SF:.*/apps/vendor/|SF:apps/vendor/|' 's|^SF:src/|SF:apps/vendor/src/|'
           if [ "$count" -eq 0 ]; then
             echo "ERROR: no DogruAdres coverage reports were produced; refusing a silent green job"
             exit 1
@@ -746,8 +757,23 @@ jobs:
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "DogruAdres coverage candidate reports: $count"
+      # Fail-closed completeness guard: every changed DogruAdres-owned
+      # production source file must be represented in the combined LCOV
+      # data before Codecov upload. Missing files or uncovered changed
+      # executable lines fail this job, preventing a silent partial upload.
+      # Runs on pull_request events where base/head SHAs are available.
+      - name: Verify coverage completeness for changed production files
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && steps.coverage_reports.outputs.count != '0' }}
+        shell: bash
+        run: |
+          # Fetch base and head SHAs so git diff can resolve them in a shallow checkout.
+          git fetch --depth=1 origin ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} 2>/dev/null || true
+          node quality/ci/coverage-completeness.mjs \
+            --base-sha ${{ github.event.pull_request.base.sha }} \
+            --head-sha ${{ github.event.pull_request.head.sha }} \
+            --lcov-reports ${{ steps.coverage_reports.outputs.files }}
       - name: Upload coverage reports to Codecov
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}

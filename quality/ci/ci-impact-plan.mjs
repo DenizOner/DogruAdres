@@ -24,7 +24,8 @@ export const REQUIRED_CHECKS = [
   { key: "codeql_default_js", context: "Analyze (javascript-typescript)", controllable: false },
   { key: "codeql_default_actions", context: "Analyze (actions)", controllable: false },
   { key: "codeql_default_csharp", context: "Analyze (csharp)", controllable: false },
-  { key: "codeql_default_python", context: "Analyze (python)", controllable: false }
+  { key: "codeql_default_python", context: "Analyze (python)", controllable: false },
+  { key: "codecov_patch", context: "codecov/patch", controllable: false }
 ];
 export const MANUAL_CHECKS = [{ key: "closure-20x", decision: "MANUAL_ONLY" }];
 
