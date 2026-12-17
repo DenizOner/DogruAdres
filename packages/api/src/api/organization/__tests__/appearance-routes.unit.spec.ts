@@ -107,6 +107,17 @@ describe("KM-20 appearance route contract (mock-only)", () => {
     expect(service.personalSaveAppearance).not.toHaveBeenCalled()
   })
 
+  it("POST maps persistence errors to safe unavailable response", async () => {
+    service.personalSaveAppearance.mockRejectedValue(new Error("database unavailable"))
+    req.body = { theme_mode: "dark" }
+    await POST(req, res)
+    expect(service.personalAppearance).toHaveBeenCalledWith("synthetic-token")
+    expect(service.personalSaveAppearance).toHaveBeenCalledWith("synthetic-token", { ...current, theme_mode: "dark" })
+    expect(res.status).toHaveBeenCalledWith(503)
+    expect(res.json).toHaveBeenLastCalledWith({ message: "Unavailable" })
+    expect(JSON.stringify(res.json.mock.calls)).not.toContain("database unavailable")
+  })
+
   it("POST rejects a failed persistence result without claiming success", async () => {
     service.personalSaveAppearance.mockResolvedValue(null)
     req.body = { ui_locale: "en" }
