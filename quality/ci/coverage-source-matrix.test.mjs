@@ -27,7 +27,7 @@ test("read-only quote SQL has a PostgreSQL 16 evidence rule", () => {
   const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql")
   assert.equal(rule.id, "quote-legacy-target-analysis-sql")
   assert.equal(rule.mode, "alternative")
-  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/quote-legacy-target-analysis.pg16.test.ts"))
+  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"))
 })
 
 test("frontdoor MJS requires its real Node behavior contract", () => {
@@ -74,8 +74,8 @@ test("workspace runtime scripts retain AST LCOV and require the B22 Chrome gate"
 })
 test("quote SQL requires a dedicated executable PostgreSQL 16 contract", () => {
   const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql")
-  assert.equal(rule.requiredFiles[0], "packages/api/integration-tests/postgres/quote-legacy-target-analysis.pg16.test.ts")
-  assert.ok(rule.requiredWorkflowText.includes("bun integration-tests/postgres/quote-legacy-target-analysis.pg16.test.ts"))
+  assert.equal(rule.requiredFiles[0], "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts")
+  assert.ok(rule.requiredWorkflowText.includes("bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"))
 })
 
 test("appearance migration is bound to its KM-20 PG16 acceptance test", () => {

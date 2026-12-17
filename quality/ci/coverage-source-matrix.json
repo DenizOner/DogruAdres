@@ -18,13 +18,13 @@
       "id": "quote-legacy-target-analysis-sql",
       "match": "^packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis\\.sql$",
       "mode": "alternative",
-      "proof": "Dedicated PG16 integration test executes this read-only query against isolated synthetic quote fixtures and asserts aggregate results",
+      "proof": "The existing real PG16 quote lifecycle acceptance suite directly executes this SELECT against isolated synthetic legacy quote fixtures and checks every classification bucket",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
       "requiredFiles": [
-        "packages/api/integration-tests/postgres/quote-legacy-target-analysis.pg16.test.ts"
+        "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"
       ],
       "requiredWorkflowText": [
-        "bun integration-tests/postgres/quote-legacy-target-analysis.pg16.test.ts"
+        "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"
       ]
     },
     {
