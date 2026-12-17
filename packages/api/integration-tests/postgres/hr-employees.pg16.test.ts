@@ -975,7 +975,7 @@ async function main() {
         // Personal bell: employee sees the HR notice in org workspace and can mark it read.
         const bell = new PersonalNotifications(securitySql(acc.context.transactionManager))
         const listed: any = await bell.list(memberToken, 0, ORG)
-        const notice = listed.notifications.find((n: any) => n.action === "leave.requested")
+        const notice = listed.notifications.find((n: any) => n.title === "İzin talebiniz alındı")
         assert.ok(notice, "employee bell lists HR leave.requested notice")
         await bell.read(memberToken, notice.id, ORG)
         const readRow = (await tx.unsafe("select read_at from da_hr_notification_receipt where id=$1", [notice.id]))[0]
