@@ -26,8 +26,11 @@ test("B22 direct literal stdout records terminate in real LF, not backslash-n", 
 })
 
 test("F17 mandatory records remain exact standalone lines without intervening logs", () => {
-  const start = consumer.indexOf("        for(const marker of [\n")
-  const end = consumer.indexOf("Required F17 browser journey missing:", start)
+  const firstRequired = consumer.indexOf(
+    '"PASS B22 Chrome: Organization notification settings real keyboard activation'
+  )
+  const start = consumer.lastIndexOf('        for(const marker of [', firstRequired)
+  const end = consumer.indexOf("Required F17 browser journey missing:", firstRequired)
   assert.ok(start >= 0 && end > start, "F17 exact-line consumer not found")
   const contract = consumer.slice(start, end)
   assert.ok(contract.includes('result.split("\\n").includes(marker)'))
@@ -108,4 +111,23 @@ test("Vehicle/Quote E2E proof is an exact allowlisted mandatory line, not a pref
   const gate = consumer.indexOf('if(process.env.B22_ADMIN_SMTP==="true"){', end)
   const reqAssert = consumer.indexOf('assert.ok(result.split("\\n").includes(vehicleQuoteE2EMarker),', gate)
   assert.ok(gate > end && reqAssert > gate, "Vehicle/Quote E2E marker assertion must remain in mandatory B22 path")
+})
+
+
+test("B22 child output relay and timing evidence use real LF boundaries", () => {
+  const realDelimiter = 'pending.indexOf("\\n")'
+  const escapedDelimiter = 'pending.indexOf("\\\\n")'
+  const realRelay = 'process.stdout.write(line+"\\n")'
+  const escapedRelay = 'process.stdout.write(line+"\\\\n")'
+  const realTiming = '})+"\\n")'
+  const escapedTiming = '})+"\\\\n")'
+
+  assert.ok(consumer.includes(realDelimiter), "Child stdout must split on actual LF")
+  assert.ok(!consumer.includes(escapedDelimiter), "Child stdout must not split on literal backslash-n")
+  assert.ok(consumer.includes(realRelay), "Relayed PASS records must terminate with actual LF")
+  assert.ok(!consumer.includes(escapedRelay), "Relayed PASS records must not contain literal backslash-n")
+  assert.equal(consumer.split(realTiming).length - 1, 2,
+    "Both B22 timing events and timing summary must terminate with actual LF")
+  assert.equal(consumer.split(escapedTiming).length - 1, 0,
+    "Timing evidence must never use literal backslash-n")
 })
