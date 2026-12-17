@@ -11,7 +11,7 @@ import {
   loadArtifactDirectoryState,
   REQUIRED_READY_JOBS,
 } from "./acceptance-gate.mjs"
-import { buildProducerProvenance, parseStrictRunAttempt, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
+import { buildProducerProvenance, parseB22ScenarioTiming, parseStrictRunAttempt, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
 
 function allSuccessJobs() {
   return Object.fromEntries(REQUIRED_READY_JOBS.map((j) => [j, "success"]))
@@ -80,9 +80,11 @@ function validInput(overrides = {}) {
     runId: "999999",
     runAttempt: 1,
     jobs: allSuccessJobs(),
-    requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
-    presentArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    requiredArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    presentArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
     artifactIntegrity: {
+      "b22-audit-recovery-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
+      "b22-audit-recovery-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
       "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
       "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 4096, hashMismatches: [] },
       "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
@@ -96,7 +98,17 @@ function validInput(overrides = {}) {
 test("produce-provenance: parses real logs, computes SHA-256 hashes, and fails closed on missing markers", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prov-test-"))
   try {
-    const coreLog = PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
+    const timingEvents = [
+      { version: 1, index: 1, elapsedMs: 100, sincePreviousMs: 100, marker: "PASS B22 scenario one" },
+      { version: 1, index: 2, elapsedMs: 260, sincePreviousMs: 160, marker: "PASS B22 scenario two" },
+    ]
+    const timingLog = [
+      ...timingEvents.map((event) => "B22_SCENARIO_TIMING " + JSON.stringify(event)),
+      "B22_SCENARIO_TIMING_SUMMARY " + JSON.stringify({
+        version: 1, markerCount: timingEvents.length, durationMs: 300, exitCode: 0, exitSignal: null,
+      }),
+    ].join("\n")
+    const coreLog = PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n" + timingLog + "\n"
     fs.writeFileSync(path.join(dir, "b22-core.log"), coreLog)
 
     const manifest = buildProducerProvenance({
@@ -113,6 +125,22 @@ test("produce-provenance: parses real logs, computes SHA-256 hashes, and fails c
     assert.equal(manifest.schema, "PRODUCER-PROVENANCE-v2")
     assert.equal(manifest.actualResults["foundation-medusa-cli:b22"], "PASS")
     assert.match(manifest.fileHashes["b22-core.log"], /^[a-f0-9]{64}$/)
+    assert.equal(manifest.performance.scenarioTiming.schema, "B22-SCENARIO-TIMING-v1")
+    assert.equal(manifest.performance.scenarioTiming.markerCount, 2)
+    assert.equal(manifest.performance.scenarioTiming.durationMs, 300)
+
+    assert.throws(
+      () => parseB22ScenarioTiming(timingLog.replace('"index":2', '"index":3')),
+      /event invalid/
+    )
+    assert.throws(
+      () => parseB22ScenarioTiming(timingLog.replace('"sincePreviousMs":160', '"sincePreviousMs":159')),
+      /event invalid/
+    )
+    assert.throws(
+      () => parseB22ScenarioTiming(timingLog.replace('"markerCount":2', '"markerCount":3')),
+      /summary invalid/
+    )
 
     fs.writeFileSync(path.join(dir, "b22-core.log"), "PASS B22 test fixture:\n")
     assert.throws(
@@ -133,6 +161,118 @@ test("produce-provenance: parses real logs, computes SHA-256 hashes, and fails c
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("produce-provenance: isolated B22 audit recovery requires every native lease, crash, and cron proof", () => {
+  const spec = PRODUCER_DEFINITIONS["b22-audit-recovery"]
+  assert.ok(spec, "isolated B22 audit producer definition is required")
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "b22-audit-prov-test-"))
+  try {
+    const markers = spec.tests[0].markers
+    const log = markers.join("\n") + "\n"
+    fs.writeFileSync(path.join(dir, "b22-audit-recovery.log"), log)
+    const manifest = buildProducerProvenance({
+      jobId: "b22-audit-recovery",
+      workflowName: "Identity Organization Foundation",
+      gitHeadSha: "merge1234",
+      prHeadSha: "prhead1234",
+      baseSha: "base1234",
+      mergeRef: "refs/pull/865/merge",
+      runId: "999999",
+      runAttempt: 1,
+      artifactDir: dir,
+    })
+    assert.equal(manifest.actualResults["audit-worker-recovery:isolated"], "PASS")
+    assert.deepEqual(manifest.markers, markers)
+    assert.match(manifest.fileHashes["b22-audit-recovery.log"], /^[a-f0-9]{64}$/)
+
+    fs.writeFileSync(path.join(dir, "b22-audit-recovery.log"),
+      markers.filter(marker => !marker.startsWith("PASS B22 audit natural lease:")).join("\\n") + "\\n")
+    assert.throws(
+      () => buildProducerProvenance({
+        jobId: "b22-audit-recovery",
+        workflowName: "Identity Organization Foundation",
+        gitHeadSha: "merge1234",
+        prHeadSha: "prhead1234",
+        baseSha: "base1234",
+        mergeRef: "refs/pull/865/merge",
+        runId: "999999",
+        runAttempt: 1,
+        artifactDir: dir,
+      }),
+      /missing required line-start marker/
+    )
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("produce-provenance: B22 timing parser rejects every missing, malformed and unsafe event/summary state", () => {
+  const event = {
+    version: 1, index: 1, elapsedMs: 100, sincePreviousMs: 100,
+    marker: "PASS B22 scenario coverage",
+  }
+  const summary = {
+    version: 1, markerCount: 1, durationMs: 120, exitCode: 0, exitSignal: null,
+  }
+  const render = (events = [event], summaryValue = summary, summaryCount = 1) => [
+    ...events.map((value) => "B22_SCENARIO_TIMING " + JSON.stringify(value)),
+    ...Array.from({ length: summaryCount }, () =>
+      "B22_SCENARIO_TIMING_SUMMARY " + JSON.stringify(summaryValue)
+    ),
+  ].join("\n")
+  const rejects = (log, reason) => assert.throws(
+    () => parseB22ScenarioTiming(log),
+    reason
+  )
+
+  // Missing/ambiguous envelope and invalid JSON are all fail-closed.
+  rejects("B22_SCENARIO_TIMING_SUMMARY " + JSON.stringify(summary), /missing or ambiguous/)
+  rejects(render([event], summary, 2), /missing or ambiguous/)
+  rejects("B22_SCENARIO_TIMING {not-json}\nB22_SCENARIO_TIMING_SUMMARY " +
+    JSON.stringify(summary), /event JSON invalid/)
+  rejects("B22_SCENARIO_TIMING " + JSON.stringify(event) +
+    "\nB22_SCENARIO_TIMING_SUMMARY {not-json}", /summary JSON invalid/)
+
+  // Event object, schema version and contiguous one-based sequence.
+  rejects(render([null]), /event invalid/)
+  rejects(render([{ ...event, version: 2 }]), /event invalid/)
+  rejects(render([{ ...event, index: 2 }]), /event invalid/)
+
+  // Monotonic timestamps and exact deltas; exercise every numeric validation.
+  rejects(render([{ ...event, elapsedMs: "100" }]), /event invalid/)
+  rejects(render([{ ...event, elapsedMs: -1, sincePreviousMs: 0 }]), /event invalid/)
+  rejects(render([{ ...event, sincePreviousMs: "100" }]), /event invalid/)
+  rejects(render([{ ...event, sincePreviousMs: -1 }]), /event invalid/)
+  rejects(render([
+    event,
+    { ...event, index: 2, elapsedMs: 50, sincePreviousMs: 0 },
+  ]), /event invalid/)
+  rejects(render([{ ...event, sincePreviousMs: 99 }]), /event invalid/)
+
+  // Markers must be bounded source-authored PASS evidence, never arbitrary log text.
+  rejects(render([{ ...event, marker: null }]), /event invalid/)
+  rejects(render([{ ...event, marker: "OBSERVED B22 scenario" }]), /event invalid/)
+  rejects(render([{ ...event, marker: "PASS B22 " + "x".repeat(401) }]), /event invalid/)
+
+  // Summary object, count, duration and child exit state are all mandatory.
+  rejects(render([event], null), /summary invalid/)
+  rejects(render([event], { ...summary, version: 2 }), /summary invalid/)
+  rejects(render([event], { ...summary, markerCount: 2 }), /summary invalid/)
+  rejects(render([event], { ...summary, durationMs: "120" }), /summary invalid/)
+  rejects(render([
+    event,
+    { ...event, index: 2, elapsedMs: 260, sincePreviousMs: 160 },
+  ], { ...summary, markerCount: 2, durationMs: 250 }), /summary invalid/)
+  rejects(render([{ ...event, elapsedMs: 0, sincePreviousMs: 0 }],
+    { ...summary, durationMs: 0 }), /summary invalid/)
+  rejects(render([event], { ...summary, exitCode: 1 }), /summary invalid/)
+  rejects(render([event], { ...summary, exitSignal: "SIGTERM" }), /summary invalid/)
+
+  const accepted = parseB22ScenarioTiming(render([event], summary))
+  assert.equal(accepted.markerCount, 1)
+  assert.equal(accepted.durationMs, 120)
+  assert.equal(accepted.events[0].sincePreviousMs, 100)
 })
 
 test("acceptance-gate: passes when ready PR has all required jobs, artifacts, hashes, and producer provenance", () => {
@@ -422,13 +562,17 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-disk-"))
   try {
     const coreDir = path.join(dir, "b22-core-provenance")
+    const auditDir = path.join(dir, "b22-audit-recovery-provenance")
     const verifyDir = path.join(dir, "b22-admin-vehicle-provenance")
     const smtpDir = path.join(dir, "b22-admin-smtp-chrome-http-pg16")
     fs.mkdirSync(coreDir, { recursive: true })
+    fs.mkdirSync(auditDir, { recursive: true })
     fs.mkdirSync(verifyDir, { recursive: true })
     fs.mkdirSync(smtpDir, { recursive: true })
 
     fs.writeFileSync(path.join(smtpDir, "evidence.log"), "smtp-ok\n")
+    const auditSpec = PRODUCER_DEFINITIONS["b22-audit-recovery"].tests[0]
+    fs.writeFileSync(path.join(auditDir, auditSpec.logFile), auditSpec.markers.join("\n") + "\n")
     fs.writeFileSync(
       path.join(coreDir, "b22-core.log"),
       PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
@@ -447,8 +591,10 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
       runAttempt: 1,
     }
     const coreManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-core", artifactDir: coreDir })
+    const auditManifest = buildProducerProvenance({ ...common, jobId: "b22-audit-recovery", artifactDir: auditDir })
     const verifyManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-admin-vehicle-verify", artifactDir: verifyDir })
     fs.writeFileSync(path.join(coreDir, "provenance.json"), JSON.stringify(coreManifest, null, 2))
+    fs.writeFileSync(path.join(auditDir, "provenance.json"), JSON.stringify(auditManifest, null, 2))
     fs.writeFileSync(path.join(verifyDir, "provenance.json"), JSON.stringify(verifyManifest, null, 2))
 
     const loaded = loadArtifactDirectoryState(dir)
@@ -464,7 +610,7 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
       runId: "999999",
       runAttempt: 1,
       jobs: allSuccessJobs(),
-      requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+      requiredArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
       producerAttemptProofs: validAttemptProofs(),
       ...loaded,
     })
@@ -485,7 +631,7 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
       runId: "999999",
       runAttempt: 1,
       jobs: allSuccessJobs(),
-      requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+      requiredArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
       producerAttemptProofs: validAttemptProofs(),
       ...tampered,
     })
@@ -496,7 +642,7 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
 })
 
 test("impact decisions: proven NOT_APPLICABLE skips need no job success or artifacts", () => {
-  const jobs = { ...allSuccessJobs(), "r1-windows-authz": "skipped", "mfa-postgres16": "skipped", "b22-browser-core": "skipped", "b22-browser-admin-vehicle-verify": "skipped" }
+  const jobs = { ...allSuccessJobs(), "r1-windows-authz": "skipped", "mfa-postgres16": "skipped", "b22-browser-core": "skipped", "b22-audit-recovery": "skipped", "b22-browser-admin-vehicle-verify": "skipped" }
   const result = evaluateAcceptanceGate(validInput({
     jobs,
     impactDecisions: { foundation_static: "RUN", api_build: "RUN", codeql_js_ts: "RUN", r1_windows: "NOT_APPLICABLE", mfa_postgres: "NOT_APPLICABLE", b22_browser: "NOT_APPLICABLE" },
@@ -524,7 +670,7 @@ test("impact decisions: REUSED browser skip fails closed — B22 reuse is disabl
   const result = evaluateAcceptanceGate(validInput({
     jobs,
     impactDecisions: { b22_browser: "REUSED" },
-    presentArtifacts: ["b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    presentArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
   }))
   assert.equal(result.passed, false, result.errors.join("; "))
   const both = evaluateAcceptanceGate(validInput({
@@ -535,7 +681,7 @@ test("impact decisions: REUSED browser skip fails closed — B22 reuse is disabl
   assert.equal(both.passed, false, both.errors.join("; "))
   // NOT_APPLICABLE remains the legitimate planner skip for B22.
   const na = evaluateAcceptanceGate(validInput({
-    jobs: { ...jobs, "b22-browser-admin-vehicle-verify": "skipped" },
+    jobs: { ...jobs, "b22-audit-recovery": "skipped", "b22-browser-admin-vehicle-verify": "skipped" },
     impactDecisions: { b22_browser: "NOT_APPLICABLE" },
     presentArtifacts: [],
   }))
@@ -1043,9 +1189,10 @@ function cliInput(overrides = {}) {
     runId: "999999",
     runAttempt: 1,
     jobs: allSuccessJobs(),
-    requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
-    presentArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    requiredArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    presentArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
     artifactIntegrity: {
+      "b22-audit-recovery-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
       "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
       "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 4096, hashMismatches: [] },
       "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
