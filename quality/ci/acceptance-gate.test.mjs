@@ -467,13 +467,17 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-disk-"))
   try {
     const coreDir = path.join(dir, "b22-core-provenance")
+    const auditDir = path.join(dir, "b22-audit-recovery-provenance")
     const verifyDir = path.join(dir, "b22-admin-vehicle-provenance")
     const smtpDir = path.join(dir, "b22-admin-smtp-chrome-http-pg16")
     fs.mkdirSync(coreDir, { recursive: true })
+    fs.mkdirSync(auditDir, { recursive: true })
     fs.mkdirSync(verifyDir, { recursive: true })
     fs.mkdirSync(smtpDir, { recursive: true })
 
     fs.writeFileSync(path.join(smtpDir, "evidence.log"), "smtp-ok\n")
+    const auditSpec = PRODUCER_DEFINITIONS["b22-audit-recovery"].tests[0]
+    fs.writeFileSync(path.join(auditDir, auditSpec.logFile), auditSpec.markers.join("\n") + "\n")
     fs.writeFileSync(
       path.join(coreDir, "b22-core.log"),
       PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
@@ -492,8 +496,10 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
       runAttempt: 1,
     }
     const coreManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-core", artifactDir: coreDir })
+    const auditManifest = buildProducerProvenance({ ...common, jobId: "b22-audit-recovery", artifactDir: auditDir })
     const verifyManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-admin-vehicle-verify", artifactDir: verifyDir })
     fs.writeFileSync(path.join(coreDir, "provenance.json"), JSON.stringify(coreManifest, null, 2))
+    fs.writeFileSync(path.join(auditDir, "provenance.json"), JSON.stringify(auditManifest, null, 2))
     fs.writeFileSync(path.join(verifyDir, "provenance.json"), JSON.stringify(verifyManifest, null, 2))
 
     const loaded = loadArtifactDirectoryState(dir)
@@ -509,7 +515,7 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
       runId: "999999",
       runAttempt: 1,
       jobs: allSuccessJobs(),
-      requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+      requiredArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
       producerAttemptProofs: validAttemptProofs(),
       ...loaded,
     })
@@ -530,7 +536,7 @@ test("acceptance-gate: independently re-verifies real log markers on disk and re
       runId: "999999",
       runAttempt: 1,
       jobs: allSuccessJobs(),
-      requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+      requiredArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
       producerAttemptProofs: validAttemptProofs(),
       ...tampered,
     })
@@ -1088,7 +1094,7 @@ function cliInput(overrides = {}) {
     runId: "999999",
     runAttempt: 1,
     jobs: allSuccessJobs(),
-    requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    requiredArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
     presentArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
     artifactIntegrity: {
       "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
@@ -1208,12 +1214,16 @@ test("acceptance-gate: missing required artifact is MISSING_PRODUCER_EVIDENCE", 
 function buildDiskArtifactsFixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gate-f1-"))
   const coreDir = path.join(dir, "b22-core-provenance")
+  const auditDir = path.join(dir, "b22-audit-recovery-provenance")
   const verifyDir = path.join(dir, "b22-admin-vehicle-provenance")
   const smtpDir = path.join(dir, "b22-admin-smtp-chrome-http-pg16")
   fs.mkdirSync(coreDir, { recursive: true })
+  fs.mkdirSync(auditDir, { recursive: true })
   fs.mkdirSync(verifyDir, { recursive: true })
   fs.mkdirSync(smtpDir, { recursive: true })
   fs.writeFileSync(path.join(smtpDir, "evidence.log"), "smtp-ok\n")
+  const auditSpec = PRODUCER_DEFINITIONS["b22-audit-recovery"].tests[0]
+  fs.writeFileSync(path.join(auditDir, auditSpec.logFile), auditSpec.markers.join("\n") + "\n")
   fs.writeFileSync(
     path.join(coreDir, "b22-core.log"),
     PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
@@ -1231,10 +1241,12 @@ function buildDiskArtifactsFixture() {
     runAttempt: 1,
   }
   const coreManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-core", artifactDir: coreDir })
+  const auditManifest = buildProducerProvenance({ ...common, jobId: "b22-audit-recovery", artifactDir: auditDir })
   const verifyManifest = buildProducerProvenance({ ...common, jobId: "b22-browser-admin-vehicle-verify", artifactDir: verifyDir })
   fs.writeFileSync(path.join(coreDir, "provenance.json"), JSON.stringify(coreManifest, null, 2))
+  fs.writeFileSync(path.join(auditDir, "provenance.json"), JSON.stringify(auditManifest, null, 2))
   fs.writeFileSync(path.join(verifyDir, "provenance.json"), JSON.stringify(verifyManifest, null, 2))
-  return { dir, coreDir, verifyDir, smtpDir, coreManifest, verifyManifest }
+  return { dir, coreDir, auditDir, verifyDir, smtpDir, coreManifest, auditManifest, verifyManifest }
 }
 
 test("F1: loadArtifactDirectoryState separates missing files, hash mismatches, and infra errors", () => {
