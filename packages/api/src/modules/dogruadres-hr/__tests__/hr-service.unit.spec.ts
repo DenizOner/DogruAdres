@@ -522,18 +522,32 @@ describe("HR service (doubled CRUD seam)", () => {
     ])
   })
 
-  it("REM-06: an existing dedup receipt and missing preference table do not trigger digest lookups", async () => {
+  it("REM-06: existing dedup receipt skips all preference and digest work", async () => {
     const { svc, ctx } = makeService()
     const calls: string[] = []
     ctx.transactionManager.execute = async (sql: string) => {
       calls.push(sql)
       if (sql.includes("insert into da_hr_notification_receipt")) return [] // ON CONFLICT DO NOTHING
-      if (sql.includes("to_regclass")) return [{ present: false }]
       return []
     }
     await expect((svc as any).notifyHr_(ctx, ORG, null, "document.expiring", ["daprs_owner"], "expiry:existing")).resolves.toBeUndefined()
     expect(calls.filter(sql => sql.includes("insert into da_hr_notification_receipt"))).toHaveLength(1)
-    expect(calls.some(sql => sql.includes("select to_regclass"))).toBe(false)
+    expect(calls.some(sql => sql.includes("to_regclass"))).toBe(false)
+    expect(calls.some(sql => sql.includes("select preferences from da_person_notification_preference"))).toBe(false)
+  })
+
+  it("REM-06: missing preference table keeps the receipt but skips digest lookup", async () => {
+    const { svc, ctx } = makeService()
+    const calls: string[] = []
+    ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
+      calls.push(sql)
+      if (sql.includes("insert into da_hr_notification_receipt")) return [{ id: params[0] }]
+      if (sql.includes("to_regclass")) return [{ present: false }]
+      return []
+    }
+    await expect((svc as any).notifyHr_(ctx, ORG, null, "document.expiring", ["daprs_owner"], "expiry:no-pref-table")).resolves.toBeUndefined()
+    expect(calls.filter(sql => sql.includes("insert into da_hr_notification_receipt"))).toHaveLength(1)
+    expect(calls.filter(sql => sql.includes("to_regclass"))).toHaveLength(1)
     expect(calls.some(sql => sql.includes("select preferences from da_person_notification_preference"))).toBe(false)
   })
 
