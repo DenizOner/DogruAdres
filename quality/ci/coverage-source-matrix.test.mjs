@@ -140,3 +140,20 @@ test("unlisted MJS/CJS and unsupported source extensions fail closed", () => {
   assert.equal(classifyCoverageSource("packages/api/src/modules/example/query.sql"), null)
   assert.equal(classifyCoverageSource("apps/storefront/src/app/new-style.css")?.id, "storefront-css-browser")
 })
+
+test("admin and vendor locale JSON use explicit parity evidence rather than blanket exclusion", () => {
+  const admin = classifyCoverageSource("apps/admin/src/i18n/en.json")
+  const vendor = classifyCoverageSource("apps/vendor/src/i18n/tr.json")
+  assert.equal(admin?.id, "admin-i18n-json")
+  assert.equal(vendor?.id, "vendor-i18n-json")
+  assert.equal(admin?.mode, "alternative")
+  assert.equal(vendor?.mode, "alternative")
+  assert.ok(admin.requiredFiles.includes("apps/admin/src/i18n/__tests__/resource-parity.unit.spec.ts"))
+  assert.ok(vendor.requiredFiles.includes("apps/vendor/src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts"))
+})
+
+test("unknown JSON under production source roots fails closed unless explicitly classified", () => {
+  assert.equal(classifyCoverageSource("apps/admin/src/config/runtime.json"), null)
+  assert.equal(classifyCoverageSource("apps/vendor/src/i18n/en.json").id, "vendor-i18n-json")
+})
+

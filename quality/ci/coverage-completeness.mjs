@@ -53,7 +53,7 @@ const EXCLUDE_PATTERNS = [
   ".snapshot-",
   ".snap",
   // Non-executable data/config file extensions that are never production source.
-  ".txt", ".md", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf",
+  ".txt", ".md", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf",
   ".gitignore", ".dockerignore", ".env",
   // Image/asset/build output extensions.
   ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".eot",

@@ -223,6 +223,34 @@
       ]
     },
     {
+      "id": "admin-i18n-json",
+      "match": "^apps/admin/src/i18n/(?:en|tr)\\.json$",
+      "mode": "alternative",
+      "proof": "Exact EN/TR leaf-key parity and non-empty string validation; the real Admin build consumes both locale resources",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [
+        "apps/admin/src/i18n/__tests__/resource-parity.unit.spec.ts"
+      ],
+      "requiredWorkflowText": [
+        "Admin DogruAdres unit coverage (first CI execution)",
+        "src/i18n/__tests__/resource-parity.unit.spec.ts"
+      ]
+    },
+    {
+      "id": "vendor-i18n-json",
+      "match": "^apps/vendor/src/i18n/(?:en|tr)\\.json$",
+      "mode": "alternative",
+      "proof": "Existing vendor unit suite verifies EN/TR key parity and the real Vendor Vite build consumes both locale resources",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [
+        "apps/vendor/src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts"
+      ],
+      "requiredWorkflowText": [
+        "Vendor DogruAdres unit coverage (first CI execution)",
+        "vehicles-page.unit.spec.ts"
+      ]
+    },
+    {
       "id": "typescript-javascript",
       "match": "^.*\\.(?:ts|tsx|mts|cts|js|jsx)$",
       "mode": "lcov-ast",

@@ -568,7 +568,7 @@ jobs:
       - name: Admin DogruAdres unit coverage (first CI execution)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/admin
-        run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
+        run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
       - name: Vendor DogruAdres unit coverage (first CI execution)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/vendor
