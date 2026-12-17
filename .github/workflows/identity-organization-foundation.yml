@@ -1031,6 +1031,7 @@ jobs:
           bun integration-tests/postgres/foundation-membership-transaction.pg16.test.ts
           bun integration-tests/postgres/vehicle-policy-a-compensation.pg16.test.ts
           bun integration-tests/postgres/quote-lifecycle.pg16.test.ts
+          bun integration-tests/postgres/rehber-service.pg16.test.ts
           # Focused B22 delivery-clock PG16 acceptance is independent of the
           # later, still-MANDATORY ClamAV/Chrome gates. An upstream APT mirror
           # outage must not erase the evidence for this isolated user risk.
