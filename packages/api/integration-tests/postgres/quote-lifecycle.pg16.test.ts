@@ -498,13 +498,16 @@ async function verifyLegacyTargetImpactAnalysisSql() {
 
     // Prove the synthetic audit evidence itself matches the production CTE predicate.
     const explicitAudit = await tx.unsafe(
-      `SELECT module, action, occurred_at, changed_fields->'fields' AS fields
+      `SELECT module, action, occurred_at, changed_fields::text AS changed_fields_json,
+              jsonb_typeof(changed_fields) AS changed_fields_type,
+              changed_fields->'fields' AS fields
        FROM da_quote_audit_event WHERE target_id=$1 AND organization_id=$2`,
       [explicit, organizationId],
     )
     assert.equal(explicitAudit.length, 1)
     assert.equal(explicitAudit[0].module, "dogruadres-quote")
     assert.equal(explicitAudit[0].action, "quote.version_created")
+    console.error("LEGACY_SQL_EXPLICIT_AUDIT_FIXTURE " + JSON.stringify(explicitAudit[0]))
     assert.ok(new Date(explicitAudit[0].occurred_at).getTime() > new Date("2026-12-13T15:49:00Z").getTime())
     assert.ok((explicitAudit[0].fields as unknown[]).includes("recipient_contact_id"))
 
