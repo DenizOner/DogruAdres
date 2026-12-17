@@ -320,3 +320,8 @@ Başlangıçta suite içi phase timing eklenmeli; daha sonra ortak bootstrap fix
 - [ ] Issue #867 fixture split başlamadan önce no-cross-shard-state/teardown doğrulaması ekle.
 
 **Mevcut sonuç:** Tarihsel B22 Chrome/job baseline doğrulandı ve 113 source PASS marker envanteri çıkarıldı. Runner timing instrumentation, producer parsing/validation ve workflow zorunluluğu bu branch'e eklendi; fakat yeni branch CI koşusu henüz bu ölçüm manifestini üretip doğrulamadı. Bağımsız shard fixture'ları, semantik scenario→suite dependency map'i ve üç tekrarlı yeni CI ölçümü açık kalıyor. #866 kapatılmamalıdır.
+
+
+## Başarılı optimized timing run — 17 Aralık 2026
+
+[Run #50115345430 timing/provenance raporu](b22-scenario-timing-run-50115345430.md): 231 runtime timing event'i, child harness 22:24.180, tam B22 Chrome/Medusa step 22:40.106 ve audit recovery ayrı PG16 job olarak PASS. Önceki dört başarılı run Chrome step ortalaması 24:51.25 olduğundan bu tek gözlem yaklaşık 2:11.1 (%8.8) daha kısa. Tek run tekrarlanabilirlik kanıtı değildir; #866/#874 açık kalır.
