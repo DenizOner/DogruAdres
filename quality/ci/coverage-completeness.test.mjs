@@ -338,3 +338,52 @@ test("S15b: medusa-config.ts → IN_SCOPE, required", () => {
     assert.ok(result.stdout.includes("UNMEASURED"), `expected UNMEASURED: ${result.stdout}`)
   } finally { cleanup(dir) }
 })
+
+test("S16: TypeScript class/method signatures and closing braces are structural, but method body remains covered", () => {
+  const source = [
+    "export class Migration extends BaseMigration {",
+    "  override async up(): Promise<void> {",
+    '    this.addSql("alter table example add column value text")',
+    "  }",
+    "  override async down(): Promise<void> {",
+    "  }",
+    "}",
+  ].join("\n") + "\n"
+  const { base, head, dir } = makeRepo({
+    base: {},
+    head: { "packages/api/src/modules/x/Migration.ts": source },
+  })
+  try {
+    const lcov = writeLcov(dir, [{
+      sf: "packages/api/src/modules/x/Migration.ts",
+      lines: [[3, 1]],
+    }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, `expected structural lines to be ignored while body line is covered: ${result.combined}`)
+  } finally { cleanup(dir) }
+})
+
+test("S17: executable TypeScript method body without LCOV DA record still fails closed", () => {
+  const source = [
+    "export class Migration extends BaseMigration {",
+    "  override async up(): Promise<void> {",
+    "    this.addSql(\"alter table example add column value text\")",
+    "    const required = true",
+    "  }",
+    "}",
+  ].join("\n") + "\n"
+  const { base, head, dir } = makeRepo({
+    base: {},
+    head: { "packages/api/src/modules/x/Migration.ts": source },
+  })
+  try {
+    const lcov = writeLcov(dir, [{
+      sf: "packages/api/src/modules/x/Migration.ts",
+      lines: [[3, 1]],
+    }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 1, `expected uncovered method body to fail: ${result.combined}`)
+    assert.ok(result.stdout.includes("UNCOVERED"))
+    assert.ok(result.stdout.includes("Migration.ts:4"))
+  } finally { cleanup(dir) }
+})
