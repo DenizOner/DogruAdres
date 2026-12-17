@@ -80,9 +80,10 @@ function validInput(overrides = {}) {
     runId: "999999",
     runAttempt: 1,
     jobs: allSuccessJobs(),
-    requiredArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
-    presentArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    requiredArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    presentArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
     artifactIntegrity: {
+      "b22-audit-recovery-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
       "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
       "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 4096, hashMismatches: [] },
       "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
@@ -141,7 +142,7 @@ test("produce-provenance: isolated B22 audit recovery requires every native leas
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "b22-audit-prov-test-"))
   try {
     const markers = spec.tests[0].markers
-    const log = markers.join("\\n") + "\\n"
+    const log = markers.join("\n") + "\n"
     fs.writeFileSync(path.join(dir, "b22-audit-recovery.log"), log)
     const manifest = buildProducerProvenance({
       jobId: "b22-audit-recovery",
