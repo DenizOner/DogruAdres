@@ -92,6 +92,63 @@ function sha256File(filePath) {
   return hash.digest("hex")
 }
 
+export function parseB22ScenarioTiming(content) {
+  const lines = String(content).split(/\r?\n/)
+  const eventPrefix = "B22_SCENARIO_TIMING "
+  const summaryPrefix = "B22_SCENARIO_TIMING_SUMMARY "
+  const eventLines = lines.filter((line) => line.startsWith(eventPrefix))
+  const summaryLines = lines.filter((line) => line.startsWith(summaryPrefix))
+  if (eventLines.length === 0 || summaryLines.length !== 1) {
+    throw new Error("B22 scenario timing evidence missing or ambiguous")
+  }
+
+  const events = []
+  let previousElapsed = 0
+  for (let i = 0; i < eventLines.length; i++) {
+    let event
+    try {
+      event = JSON.parse(eventLines[i].slice(eventPrefix.length))
+    } catch {
+      throw new Error("B22 scenario timing event JSON invalid")
+    }
+    if (!event || event.version !== 1 || event.index !== i + 1 ||
+        !Number.isSafeInteger(event.elapsedMs) || event.elapsedMs < 0 ||
+        !Number.isSafeInteger(event.sincePreviousMs) || event.sincePreviousMs < 0 ||
+        event.elapsedMs < previousElapsed ||
+        typeof event.marker !== "string" || !event.marker.startsWith("PASS B22") ||
+        event.marker.length === 0 || event.marker.length > 400) {
+      throw new Error("B22 scenario timing event invalid at index " + String(i + 1))
+    }
+    previousElapsed = event.elapsedMs
+    events.push({
+      index: event.index,
+      elapsedMs: event.elapsedMs,
+      sincePreviousMs: event.sincePreviousMs,
+      marker: event.marker,
+    })
+  }
+
+  let summary
+  try {
+    summary = JSON.parse(summaryLines[0].slice(summaryPrefix.length))
+  } catch {
+    throw new Error("B22 scenario timing summary JSON invalid")
+  }
+  if (!summary || summary.version !== 1 ||
+      summary.markerCount !== events.length ||
+      !Number.isSafeInteger(summary.durationMs) || summary.durationMs < previousElapsed ||
+      summary.durationMs < 1 || summary.exitCode !== 0 || summary.exitSignal !== null) {
+    throw new Error("B22 scenario timing summary invalid or incomplete")
+  }
+
+  return {
+    schema: "B22-SCENARIO-TIMING-v1",
+    markerCount: events.length,
+    durationMs: summary.durationMs,
+    events,
+  }
+}
+
 export function parseStrictRunAttempt(value) {
   if (typeof value === "number") {
     if (!Number.isSafeInteger(value) || value < 1) {
@@ -139,6 +196,7 @@ export function buildProducerProvenance({
   const markers = []
   const markerEvidence = {}
   const evidenceFiles = []
+  let b22ScenarioTiming
   const fileHashes = {}
 
   for (const spec of def.tests) {
@@ -151,6 +209,9 @@ export function buildProducerProvenance({
       throw new Error(`Empty execution log '${spec.logFile}' for test '${spec.id}'`)
     }
     const content = fs.readFileSync(logPath, "utf8")
+    if (jobId === "b22-browser-core" && spec.id === "foundation-medusa-cli:b22") {
+      b22ScenarioTiming = parseB22ScenarioTiming(content)
+    }
     const parsed = findLineStartMarkers(content, spec.markers)
     if (parsed.missing.length > 0) {
       throw new Error(
@@ -184,6 +245,7 @@ export function buildProducerProvenance({
     actualResults,
     markers,
     markerEvidence,
+    ...(b22ScenarioTiming ? { performance: { scenarioTiming: b22ScenarioTiming } } : {}),
     evidenceFiles,
     fileHashes,
     generatedAt: new Date().toISOString(),
