@@ -1,7 +1,7 @@
 /**
- * B22 isolated native audit-worker acceptance. Runs ONLY after the existing
- * Chrome user journey on the SAME random PostgreSQL 16 CI database.
- * Real Medusa Access, workflow and Index services; no private/prod data.
+ * B22 Chrome-owned native audit relay acceptance. Runs after the Store UI
+ * journey and validates business-event delivery/ACK on its task DB.
+ * Long lease/crash/cron recovery is isolated in audit-worker-isolated.exec.ts.
  */
 import assert from "node:assert/strict"
 import {Client} from "@medusajs/framework/pg"
@@ -560,7 +560,9 @@ export default async function({container}:any){
           await q("update da_audit_outbox set created_at=$2 where id=$1",
             [original.id,original.created_at])
       }
-      await realAuditRelayRecovery(container,q)
+      // The genuine 60s lease / SIGKILL / native cron recovery suite runs
+      // in the independent b22-audit PG16 job. Keep this Chrome-owned audit
+      // relay suite limited to real business-event delivery/ACK assertions.
     }finally{
       for(const row of originals)
         await q("update da_audit_outbox set created_at=$2 where id=$1",[row.id,row.created_at])
