@@ -348,7 +348,7 @@ test("S16: TypeScript class/method signatures and closing braces are structural,
     "  override async down(): Promise<void> {",
     "  }",
     "}",
-  ].join("\\n") + "\\n"
+  ].join("\n") + "\n"
   const { base, head, dir } = makeRepo({
     base: {},
     head: { "packages/api/src/modules/x/Migration.ts": source },
@@ -371,7 +371,7 @@ test("S17: executable TypeScript method body without LCOV DA record still fails 
     "    const required = true",
     "  }",
     "}",
-  ].join("\\n") + "\\n"
+  ].join("\n") + "\n"
   const { base, head, dir } = makeRepo({
     base: {},
     head: { "packages/api/src/modules/x/Migration.ts": source },
