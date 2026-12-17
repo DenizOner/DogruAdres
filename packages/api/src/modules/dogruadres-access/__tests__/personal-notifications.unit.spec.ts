@@ -5,7 +5,7 @@ const TOKEN = "a".repeat(43)
 const PERSON = "daprs_notification_test"
 const session = { id: "session_test", person_id: PERSON, actor_type: "user", actor_id: "user_test" }
 
-function makeDb() {
+function makeDb(): any {
   return { execute: jest.fn(async (_sql: string, _params: unknown[] = []) => []) }
 }
 
