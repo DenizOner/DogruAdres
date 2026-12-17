@@ -109,7 +109,7 @@ describe("Storefront Order Cancel Submission & Error Handling (IR-09)", () => {
     await triggerCancel()
 
     expect(isSubmitting).toBe(false)
-    expect(errorMessage).toBe("Order already packaged by seller.")
+    expect(errorMessage).toBe<string | null>("Order already packaged by seller.")
   })
 
   it("handles missing handler by preventing fake success and surfacing error", async () => {
@@ -128,7 +128,7 @@ describe("Storefront Order Cancel Submission & Error Handling (IR-09)", () => {
     await triggerCancel()
 
     expect(isSubmitting).toBe(false)
-    expect(errorMessage).toBe("Cancellation service is not configured. Please contact the seller directly.")
+    expect(errorMessage).toBe<string | null>("Cancellation service is not configured. Please contact the seller directly.")
   })
 
   it("handles unexpected network exception without leaving user locked in submission state", async () => {
@@ -155,6 +155,6 @@ describe("Storefront Order Cancel Submission & Error Handling (IR-09)", () => {
     await triggerCancel()
 
     expect(isSubmitting).toBe(false)
-    expect(caughtError).toBe("Network timeout: 504 Gateway Timeout")
+    expect(caughtError).toBe<string | null>("Network timeout: 504 Gateway Timeout")
   })
 })

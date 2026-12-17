@@ -19,7 +19,8 @@
     "types": ["node", "react", "react-dom"],
     "typeRoots": [
       "../../packages/api/node_modules/@types",
-      "./node_modules/@types"
+      "./node_modules/@types",
+      "./node_modules"
     ],
     "experimentalDecorators": true,
     "incremental": true,
