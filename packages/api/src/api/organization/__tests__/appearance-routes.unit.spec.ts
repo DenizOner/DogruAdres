@@ -85,7 +85,7 @@ describe("KM-20 appearance route contract (mock-only)", () => {
     service.personalAppearance.mockRejectedValue(error)
     await GET(req, res)
     expect(res.status).toHaveBeenCalledWith(status)
-    const payload = res.json.mock.calls.at(-1)?.[0]
+    const payload = res.json.mock.calls[res.json.mock.calls.length - 1]?.[0]
     expect(payload).toEqual({ message: status === 400 ? "Invalid input" : status === 404 ? "Not found" : status === 503 ? "Unavailable" : "Access denied" })
     expect(JSON.stringify(payload)).not.toContain("database unavailable")
   })
