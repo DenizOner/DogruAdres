@@ -198,6 +198,7 @@ Liste, kaynak dosyadaki tam PASS B22 satırlarını ve başlangıç satırların
 - store-ui.exec.ts:9358 — PASS B22 Chrome: private applicant withdraws draft; foreign/CSRF/stale/replay denied; persisted audit, no Organization/Owner
 - store-ui.exec.ts:9773 — PASS B22 Chrome: delayed reviewer response after pagehide cannot repopulate private application DOM
 - store-ui.exec.ts:9809 — PASS B22 Chrome/HTTP/PG16: upload scans once and same-signature private preview remains unchanged
+- store-ui.exec.ts:9870 — PASS B22 Chrome/HTTP/PG16: scanned PNG preview loaded and reviewer approval UI gated
 - store-ui.exec.ts:9885 — PASS B22 Chrome/HTTP/PG16: full two-page PDF preview, approval disabled until final page scrolled
 - store-ui.exec.ts:9933 — PASS B22 Chrome/HTTP/PG16: changed signature triggers genuine re-scan; unchanged reuse; damaged PNG regenerated
 - store-ui.exec.ts:9937 — PASS B22 Chrome/HTTP/PG16: staff unscanned document denied, applicant original retained, foreign denied
