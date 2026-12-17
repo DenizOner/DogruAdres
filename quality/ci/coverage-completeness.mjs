@@ -427,7 +427,7 @@ function main() {
   const sfIndex = new Map()
   for (const [sf, lineMap] of coverage) sfIndex.set(normalizeSf(sf), lineMap)
 
-  const policyErrors = validateCodecovPolicy(readFileSync("codecov.yml", "utf8"))
+  const policyErrors = validateCodecovPolicy(readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8"))
   if (policyErrors.length) {
     console.error("coverage-completeness: shared Codecov/Foundation policy mismatch:")
     for (const error of policyErrors) console.error("  POLICY_ERROR " + error)
