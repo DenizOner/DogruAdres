@@ -125,3 +125,63 @@ describe("PersonalNotifications HR projection", () => {
     expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("notification.read"))).toBe(true)
   })
 })
+
+describe("PersonalNotifications legacy action projection matrix", () => {
+  beforeEach(() => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+  })
+  afterEach(() => jest.restoreAllMocks())
+
+  it.each([
+    { action: "session.locked", mode: null, title: "Oturum kilitlendi", description: "Bir tarayıcı oturumunuz kilitlendi", organization: null },
+    { action: "organization.store_application_right_enabled", mode: null, title: "Yeni mağaza başvuru hakkı açıldı", description: "yeniden yeni mağaza başvurusu", organization: "Sentetik A.Ş." },
+    { action: "organization.store_application_right_disabled", mode: null, title: "Yeni mağaza başvuru hakkı durduruldu", description: "yeni mağaza başvuruları durduruldu", organization: "Sentetik A.Ş." },
+    { action: "organization.store_draft_permission_granted", mode: null, title: "Mağaza taslağı hazırlama izni verildi", description: "başvuru taslağı hazırlayıp düzenleyebilirsiniz", organization: "Sentetik A.Ş." },
+    { action: "organization.store_draft_permission_revoked", mode: null, title: "Mağaza taslağı hazırlama izni kaldırıldı", description: "taslaklarına erişim izniniz kaldırıldı", organization: "Sentetik A.Ş." },
+    { action: "organization.store_application_rejected", mode: null, title: "Mağaza başvurusu reddedildi", description: "bekleyen mağaza başvurusu platform tarafından reddedildi", organization: "Sentetik A.Ş." },
+    { action: "organization.store_reactivated", mode: null, title: "Mağaza yeniden açıldı", description: "yeniden etkinleştirildi", organization: "Sentetik A.Ş." },
+    { action: "organization.store_owner_closing_started", mode: null, title: "Mağaza için 30 günlük kapatma süreci başladı", description: "Kalıcı kapatma henüz kesinleşmedi", organization: "Sentetik A.Ş." },
+    { action: "organization.store_owner_closing_withdrawn", mode: null, title: "Mağaza kapatma talebi geri çekildi", description: "kapatma talebi geri çekildi", organization: "Sentetik A.Ş." },
+    { action: "organization.store_platform_closing_started", mode: null, title: "Platform mağaza kapatma incelemesi başladı", description: "İtiraz saatini ve gerekçeyi", organization: "Sentetik A.Ş." },
+    { action: "organization.store_platform_closing_appealed", mode: null, title: "Mağaza kapatma itirazı kaydedildi", description: "İnceleme sürerken yeni satışlar kapalı kalır", organization: "Sentetik A.Ş." },
+    { action: "organization.store_platform_closing_final_review_requested", mode: null, title: "Üst inceleme başvurusu kaydedildi", description: "bağımsız üst inceleme başvurusu", organization: "Sentetik A.Ş." },
+    { action: "organization.store_platform_closing_review_decided", mode: null, title: "Mağaza itirazı hakkında gerekçeli karar verildi", description: "Satışlar otomatik açılmaz", organization: "Sentetik A.Ş." },
+    { action: "organization.store_platform_closing_owner_added", mode: null, title: "Sorumluluğunuza yeni geçen mağazada kapatma süreci var", description: "Artık Owner olduğunuz mağazada", organization: "Sentetik A.Ş." },
+    { action: "organization.store_platform_closing_mail_admin_alert", mode: null, title: "Kapatma e-postaları teslim edilemedi — yönetici uyarısı", description: "dört denemede de teslimi doğrulanamadı", organization: "Sentetik A.Ş." },
+    { action: "organization.buyer_permission_granted", mode: null, title: "Satın alma izni verildi", description: "satın alma yapabilirsiniz", organization: "Sentetik A.Ş." },
+    { action: "organization.buyer_permission_revoked", mode: null, title: "Satın alma izni kaldırıldı", description: "satın alma yetkiniz kaldırıldı", organization: "Sentetik A.Ş." },
+    { action: "organization.store_product_permission_granted", mode: null, title: "Ürün düzenleme izni verildi", description: "ürünlerini düzenleyebilirsiniz", organization: "Sentetik A.Ş." },
+    { action: "organization.store_product_permission_revoked", mode: null, title: "Ürün düzenleme izni kaldırıldı", description: "ürün düzenleme yetkiniz kaldırıldı", organization: "Sentetik A.Ş." },
+    { action: "organization.personal_permission_changed", mode: "allow", title: "Kişisel izin verildi", description: "kişisel bir izin verildi", organization: "Sentetik A.Ş." },
+    { action: "organization.personal_permission_changed", mode: "deny", title: "Kişisel izin kaldırıldı", description: "kişisel izin kaldırıldı", organization: "Sentetik A.Ş." },
+    { action: "organization.personal_permission_changed", mode: "inherit", title: "İzin grup yetkisine döndü", description: "yalnız üye olduğunuz gruplardan", organization: "Sentetik A.Ş." },
+    { action: "organization.permission_group_member_added", mode: null, title: "Yetki grubuna eklendiniz", description: "Bir yetki grubuna eklendiniz", organization: "Sentetik A.Ş." },
+    { action: "organization.permission_group_member_removed", mode: null, title: "Yetki grubundan çıkarıldınız", description: "Artık o grubun izinleri geçerli değildir", organization: "Sentetik A.Ş." },
+    { action: "organization.membership_changed", mode: null, title: "Şirket yetkiniz güncellendi", description: "üyeliğiniz veya rolünüz güncellendi", organization: "Sentetik A.Ş." },
+    { action: "organization.membership_permissions_retired", mode: null, title: "Yetkileriniz sıfırlandı", description: "izinler sıfırdan tanımlanır", organization: "Sentetik A.Ş." },
+    { action: "organization.application_in_review", mode: null, title: "Başvurunuz incelemeye alındı", description: "platform incelemesine alındı", organization: null },
+    { action: "organization.application_correction_requested", mode: null, title: "Başvurunuzda düzeltme istendi", description: "Düzeltme istendi", organization: null },
+    { action: "organization.application_rejected", mode: null, title: "Başvurunuz reddedildi", description: "platform incelemesi sonucunda reddedildi", organization: null },
+    { action: "organization.application_approved", mode: null, title: "Başvurunuz onaylandı", description: "şirketiniz oluşturuldu", organization: null },
+  ])("projects $action ($mode) without leaking staff details", async ({ action, mode, title, description, organization }) => {
+    const db = makeDb()
+    db.execute.mockResolvedValueOnce([{
+      unread_count: 1,
+      total: 1,
+      items: [{
+        id: "danot_projection",
+        created_at: "2026-12-17T08:00:00Z",
+        read_at: null,
+        action,
+        permission_mode: mode,
+        organization_name: organization,
+      }],
+    }])
+    const result = await new PersonalNotifications(db as any).list(TOKEN)
+    expect(result.notifications).toHaveLength(1)
+    expect(result.notifications[0].title).toBe(title)
+    expect(result.notifications[0].description).toContain(description)
+    expect(result.notifications[0].context).toBe(organization ?? "Kişisel hesabınız")
+    expect(JSON.stringify(result)).not.toMatch(/salary|amount|reason|compensation|staff_payload/i)
+  })
+})
