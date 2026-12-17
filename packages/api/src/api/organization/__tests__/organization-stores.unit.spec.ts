@@ -7,7 +7,7 @@ jest.mock("../../../infrastructure/http/security", () => ({
   sessionToken: jest.fn(),
 }))
 
-describe("B22 platform-approved Organization Store read (route boundary, mock-only)", () => {
+describe("platform-approved Organization Store read (route boundary, mock-only)", () => {
   const organization="daorg_A", token="fixture-opaque-session", person="daprs_A", member="mem_A"
   let req: any, res: any, svc: any, native: any
   const permit=(ids:string[])=>({person_id:person,organization_id:organization,seller_ids:ids})

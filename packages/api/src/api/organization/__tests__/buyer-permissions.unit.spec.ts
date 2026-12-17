@@ -4,7 +4,7 @@ import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
-describe("B22 Organization Owner buyer.purchase grant",()=>{
+describe("Organization Owner buyer.purchase grant",()=>{
   let req:any,res:any,service:any
   beforeEach(()=>{
     jest.resetAllMocks()

@@ -91,7 +91,7 @@ describe('Organization selection response ordering (UI-only)',()=>{
   })
 })
 
-describe('B22 selected Organization Store presentation (UI scheduling, not API authority)',()=>{
+describe('selected Organization Store presentation (UI scheduling, not API authority)',()=>{
   const finishSelection=async(h:ReturnType<typeof harness>,id:string,call:Promise<unknown>)=>{
     h.pending.find(p=>p.path==='organizations?id='+id)!.resolve(org(id))
     await settle()

@@ -5,7 +5,7 @@ import {ContainerRegistrationKeys} from "@medusajs/framework/utils"
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
-describe("B22 Store-owned CustomerGroup ↔ audited Buyer Organization grant",()=>{
+describe("Store-owned CustomerGroup ↔ audited Buyer Organization grant",()=>{
   let req:any,res:any,service:any,query:jest.Mock,member:jest.Mock,link:jest.Mock,seller:jest.Mock
   const group={organization_id:"daorg_a",seller_id:"sel_a",
     buyer_organization_id:"daorg_b",customer_group_id:"cusgroup_a"}
