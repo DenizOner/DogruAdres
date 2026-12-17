@@ -390,6 +390,131 @@ async function applyMigration(mig: { up(): Promise<void> }) {
   }
 }
 
+
+// Execute the production read-only impact-analysis SQL against synthetic PG16 fixtures.
+// This is intentionally not an LCOV substitute: PostgreSQL parses and executes
+// the exact checked-in SQL inside a read-only transaction, and only bucket counts
+// (no person names, emails, phones or quote identifiers) may leave the query.
+async function verifyLegacyTargetImpactAnalysisSql() {
+  const bun = (globalThis as any).Bun
+  const sql = await bun.file(new URL("../../src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql", import.meta.url)).text()
+  const executableSql = sql.replace(/^\s*--.*$/gm, "").trim()
+  assert.match(executableSql, /^WITH\s+explicit\s+AS\s*\(/i, "impact analysis must be a read-only CTE query")
+  assert.match(executableSql, /SELECT\s+"bucket",\s*count\(\*\)::bigint\s+AS\s+"quote_count"/i)
+  assert.match(executableSql, /"organization_id"\s+LIKE\s+\$1/i, "organization scope must remain parameterized")
+  assert.doesNotMatch(executableSql, /\b(?:INSERT|UPDATE|DELETE|MERGE|CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE)\b/i, "impact analysis must not mutate data or schema")
+  assert.doesNotMatch(executableSql, /\b(?:email|phone|recipient_name|target_name)\b/i, "impact analysis must not return or inspect contact PII")
+
+  const suffix = randomUUID().replace(/-/g, "")
+  const organizationId = `daorg_impact_${suffix}`
+  const actorId = `daper_impact_${suffix}`
+  const target = `dact_impact_${suffix}_target`
+  const other = `dact_impact_${suffix}_other`
+
+  const insertQuote = async (tx: Query, key: string, options: {
+    targetContactId?: string | null
+    recipientContactId?: string | null
+    unknown?: boolean
+    status?: string
+    sentAt?: string | null
+    activeVersion?: number
+  } = {}) => {
+    const id = `daqt_impact_${suffix}_${key}`
+    await tx.unsafe(
+      `INSERT INTO "da_quote"
+        (id, organization_id, quote_number, title, status, valid_until, recipient_name, recipient_contact_id,
+         target_contact_id, target_name, target_legacy_unknown, sent_at, active_version, created_by_person_id)
+       VALUES ($1,$2,$3,$4,$5,now()+interval '7 days',$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [
+        id, organizationId, `IMPACT-${key}`, `Synthetic impact ${key}`, options.status ?? "draft",
+        options.recipientContactId ? "Synthetic recipient" : null, options.recipientContactId ?? null,
+        options.targetContactId ?? null, options.targetContactId ? "Synthetic target" : null,
+        options.unknown ?? false, options.sentAt ?? null, options.activeVersion ?? 1, actorId,
+      ],
+    )
+    return id
+  }
+
+  const insertVersion = async (tx: Query, quoteId: string, version: number, recipientContactId: string, createdAt: string) => {
+    await tx.unsafe(
+      `INSERT INTO "da_quote_version"
+        (id, organization_id, quote_id, version_number, title, items_json, subtotal_kurus, tax_kurus, total_kurus,
+         valid_until, recipient_contact_id, created_by_person_id, created_at)
+       VALUES ($1,$2,$3,$4,$5,'[]'::jsonb,0,0,0,now()+interval '7 days',$6,$7,$8::timestamptz)`,
+      [`daqtv_impact_${suffix}_${quoteId.slice(-12)}_${version}`, organizationId, quoteId, version, `Synthetic v${version}`, recipientContactId, actorId, createdAt],
+    )
+  }
+
+  const insertSend = async (tx: Query, quoteId: string, key: string, recipientContactId: string | null, backfill: boolean) => {
+    await tx.unsafe(
+      `INSERT INTO "da_quote_send"
+        (id, organization_id, quote_id, version_number, recipient_name, recipient_contact_id, recipient_channel, sent_at, sent_by_person_id)
+       VALUES ($1,$2,$3,1,'Synthetic recipient',$4,'email',now(),$5)`,
+      [backfill ? `daqs_backfill_${suffix}_${key}` : `daqs_impact_${suffix}_${key}`, organizationId, quoteId, recipientContactId, actorId],
+    )
+  }
+
+  const insertAudit = async (tx: Query, quoteId: string, key: string, action: string, occurredAt: string, fields: string[]) => {
+    await tx.unsafe(
+      `INSERT INTO "da_quote_audit_event"
+        (id, organization_id, actor_person_id, actor_type, actor_id, role_context, action, target_id, occurred_at, changed_fields)
+       VALUES ($1,$2,$3,'user',$3,'owner',$4,$5,$6::timestamptz,$7::jsonb)`,
+      [`daqaud_impact_${suffix}_${key}`, organizationId, actorId, action, quoteId, occurredAt, JSON.stringify({ fields })],
+    )
+  }
+
+  await db.begin(async (tx: Query) => {
+    // Bucket: definite_repair_direct — matching legacy quote target, no send row,
+    // sent state and a pre-boundary sent audit.
+    const direct = await insertQuote(tx, "direct", { targetContactId: target, recipientContactId: target, status: "sent", sentAt: "2026-12-11T10:00:00Z" })
+    await insertAudit(tx, direct, "direct", "quote.sent_recorded", "2026-12-11T10:00:00Z", ["status", "sent_at"])
+
+    // Bucket: definite_repair_earliest_version — active version mirrors the
+    // backfilled recipient, while the earliest version predates the first send.
+    const earliest = await insertQuote(tx, "earliest", { targetContactId: target, recipientContactId: target, status: "sent", sentAt: "2026-12-12T10:00:00Z" })
+    await insertVersion(tx, earliest, 1, target, "2026-12-10T10:00:00Z")
+    await insertSend(tx, earliest, "earliest", target, true)
+    await insertAudit(tx, earliest, "earliest", "quote.sent_recorded", "2026-12-11T10:00:00Z", ["status", "sent_at"])
+
+    // Bucket: suspect_manual_review — a backfill send matches, but the active
+    // version does not carry that recipient, so the strict repair rule cannot pass.
+    const suspect = await insertQuote(tx, "suspect", { targetContactId: target, recipientContactId: target, status: "sent", sentAt: "2026-12-12T10:00:00Z", activeVersion: 2 })
+    await insertVersion(tx, suspect, 1, target, "2026-12-10T10:00:00Z")
+    await insertVersion(tx, suspect, 2, other, "2026-12-12T00:00:00Z")
+    await insertSend(tx, suspect, "suspect", target, true)
+
+    // Bucket: uncertain_stays_unknown — the quote has no trusted target but
+    // does retain legacy-recipient and send evidence.
+    const uncertain = await insertQuote(tx, "uncertain", { recipientContactId: target, unknown: true, status: "sent", sentAt: "2026-12-12T10:00:00Z" })
+    await insertSend(tx, uncertain, "uncertain", target, false)
+
+    // Bucket: already_correct_explicit — an auditable post-boundary target choice
+    // takes precedence over the legacy heuristics.
+    const explicit = await insertQuote(tx, "explicit", { targetContactId: other, recipientContactId: target })
+    await insertAudit(tx, explicit, "explicit", "quote.version_created", "2026-12-14T10:00:00Z", ["active_version", "recipient_contact_id"])
+
+    // Bucket: already_correct — a proven target with no matching backfill evidence.
+    await insertQuote(tx, "correct", { targetContactId: other, recipientContactId: null })
+  })
+
+  const rows = await db.begin(async (tx: Query) => {
+    // Enforce the same safety contract documented for the production script.
+    await tx.unsafe("SET TRANSACTION READ ONLY")
+    return tx.unsafe(sql, [organizationId])
+  })
+  const actual = rows.map((row: any) => [String(row.bucket), Number(row.quote_count)] as [string, number]).sort((a, b) => a[0].localeCompare(b[0]))
+  const expected = [
+    ["already_correct", 1],
+    ["already_correct_explicit", 1],
+    ["definite_repair_direct", 1],
+    ["definite_repair_earliest_version", 1],
+    ["suspect_manual_review", 1],
+    ["uncertain_stays_unknown", 1],
+  ] as [string, number][]
+  assert.deepEqual(actual, expected, "each synthetic quote must land in exactly its expected impact bucket")
+  assert.deepEqual(Object.keys(rows[0]).sort(), ["bucket", "quote_count"], "SQL output must remain aggregate-only")
+  console.log("PASS #779 legacy impact SQL executes on PG16 in READ ONLY mode (six synthetic buckets; aggregate-only output)")
+}
 async function run() {
   await applyMigration(new Migration20261205000001(null as any, null as any))
   await applyMigration(new Migration20261205030000(null as any, null as any))
@@ -1068,6 +1193,7 @@ async function run() {
     /append-only/
   )
 
+  await verifyLegacyTargetImpactAnalysisSql()
   console.log("PASS Slice 4 PG16 real QuoteModuleService transactions, Policy A rollback, outbox relay, and triggers")
   await db.close()
 }
