@@ -2,7 +2,7 @@ import { Migration20261215150000 } from "../migrations/Migration20261215150000"
 
 describe("HR notification receipt migration SQL contract", () => {
   it("creates idempotent module-owned receipts with per-person and dedup indexes", async () => {
-    const migration = new Migration20261215150000() as any
+    const migration = new Migration20261215150000(null as any, null as any) as any
     const statements: string[] = []
     migration.addSql = (sql: string) => statements.push(sql)
     await migration.up()
@@ -16,7 +16,7 @@ describe("HR notification receipt migration SQL contract", () => {
   })
 
   it("has an explicit down migration limited to the HR receipt objects", async () => {
-    const migration = new Migration20261215150000() as any
+    const migration = new Migration20261215150000(null as any, null as any) as any
     const statements: string[] = []
     migration.addSql = (sql: string) => statements.push(sql)
     await migration.down()
