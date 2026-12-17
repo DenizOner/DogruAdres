@@ -394,4 +394,42 @@ test("S18: multiline generic type arguments do not become runtime lines", () => 
     const result = runChecker(dir, base, head, [lcov])
     assert.equal(result.exit, 0, "generic type syntax is structural: " + result.combined)
   } finally { cleanup(dir) }
+
+test("S19: runtime re-exports require measured execution", () => {
+  const content = 'export * from "./runtime-module"' + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/index.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/index.ts", lines: [] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 1, "runtime re-export without a DA record must fail: " + result.combined)
+    assert.ok(result.stdout.includes("UNCOVERED"))
+    assert.ok(result.stdout.includes("index.ts:1"))
+  } finally { cleanup(dir) }
+})
+
+test("S20: type-only external re-exports and import-equals remain structural", () => {
+  const content = [
+    'export type * from "./types"',
+    'export { type Shape } from "./shape"',
+    'import type Legacy = require("./legacy")',
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/types.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/types.ts", lines: [] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, "type-only syntax must not require runtime DA records: " + result.combined)
+  } finally { cleanup(dir) }
+})
+
+test("S21: runtime import-equals is not silently classified as a type declaration", () => {
+  const content = 'import Legacy = require("./legacy")' + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/legacy.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/legacy.ts", lines: [] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 1, "runtime import-equals without a DA record must fail: " + result.combined)
+    assert.ok(result.stdout.includes("UNCOVERED"))
+  } finally { cleanup(dir) }
+})
+
 })

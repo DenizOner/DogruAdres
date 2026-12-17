@@ -290,7 +290,24 @@ function getAstExecutableLines(file, content) {
   const markStart = (node) => executable.add(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1)
   const visit = (node) => {
     if (ts.isTypeNode(node) || (node.flags & ts.NodeFlags.Ambient)) return
-    if (ts.isImportDeclaration(node) || ts.isImportEqualsDeclaration(node) || ts.isExportDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return
+    if (ts.isImportDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return
+    // import type = require(...) is erased; runtime import-equals emits require.
+    if (ts.isImportEqualsDeclaration(node)) {
+      if (!node.isTypeOnly) markStart(node)
+      return
+    }
+    // Local exports do not execute a new module. External re-exports do.
+    // Count export-star, namespace exports and value-bearing named exports.
+    if (ts.isExportDeclaration(node)) {
+      const clause = node.exportClause
+      const hasRuntimeExport = !node.isTypeOnly && Boolean(node.moduleSpecifier) && (
+        !clause ||
+        ts.isNamespaceExport(clause) ||
+        (ts.isNamedExports(clause) && clause.elements.some((element) => !element.isTypeOnly))
+      )
+      if (hasRuntimeExport) markStart(node)
+      return
+    }
     // Function signatures are structural. Visit defaults, decorators and body.
     if (ts.isFunctionLike(node)) {
       if (node.decorators) for (const decorator of node.decorators) visit(decorator)
