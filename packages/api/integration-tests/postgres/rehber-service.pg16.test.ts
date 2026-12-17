@@ -163,7 +163,7 @@ function whereClause(filter: Record<string, any>, meta: { columns: string[] }, p
       parts.push(`"${key}" is null`)
     } else if (value && typeof value === "object" && !(value instanceof Date) && !Array.isArray(value)) {
       if ("$gt" in value) {
-        parts.push(`"${key}" > $${params.length + 1}::text`)
+        parts.push(`"${key}" > $${params.length + 1}${value.$gt instanceof Date ? "::timestamptz" : "::text"}`)
         params.push(value.$gt)
       } else if ("$in" in value) {
         const ph = value.$in.map((v: unknown) => {
