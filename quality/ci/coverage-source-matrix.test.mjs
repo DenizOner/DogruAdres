@@ -27,7 +27,7 @@ test("read-only quote SQL has a PostgreSQL 16 evidence rule", () => {
   const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql")
   assert.equal(rule.id, "quote-legacy-target-analysis-sql")
   assert.equal(rule.mode, "alternative")
-  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"))
+  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/quote-legacy-target-analysis.pg16.test.ts"))
 })
 
 test("frontdoor MJS requires its real Node behavior contract", () => {
