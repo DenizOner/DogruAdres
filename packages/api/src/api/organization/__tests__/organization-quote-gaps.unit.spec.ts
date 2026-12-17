@@ -580,7 +580,131 @@ describe("#779 G04 cursor pagination", () => {
   })
 })
 
-describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {\n  const CONTACT = "dacnt_history_target"\n  const makePage = () => [{\n    id: "daqt_history_adapter", organization_id: ORG, quote_number: "TKL-HISTORY-ADAPTER",\n    target_contact_id: null, target_name: null, created_at: "2026-12-17T10:00:00.000Z",\n    deleted_at: null, _is_recipient: "t",\n  }]\n  const makeSend = () => [{\n    id: "daqs_history_adapter", quote_id: "daqt_history_adapter", organization_id: ORG,\n    recipient_contact_id: CONTACT, recipient_name: "Sentetik Alıcı", recipient_channel: "email",\n    sent_at: "2026-12-17T11:00:00.000Z", deleted_at: null,\n  }]\n  const executeRows = async (sql: string) => sql.includes("FROM page") ? makePage() : sql.includes("da_quote_send") ? makeSend() : []\n\n  it("uses the supplied transactionManager and preserves target/recipient relation plus page sends", async () => {\n    const svc = makeSvc()\n    const calls: Array<{ sql: string; params: unknown[] }> = []\n    const context = { transactionManager: { execute: async (sql: string, params: unknown[]) => { calls.push({ sql, params }); return await executeRows(sql) } } } as any\n    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, context)\n    expect(calls).toHaveLength(2)\n    expect(calls[0].sql).toContain("WITH page AS")\n    expect(calls[0].params).toEqual([CONTACT, ORG, CONTACT, CONTACT, null, null, null, 11, ORG])\n    expect(calls[1].params).toEqual([ORG, CONTACT, "daqt_history_adapter"])\n    expect(result.quotes).toHaveLength(1)\n    expect(result.quotes[0].relation).toBe("recipient")\n    expect(result.quotes[0].sends).toEqual(makeSend())\n    expect(result.has_more).toBe(false)\n    expect(result.next_cursor).toBeNull()\n  })\n\n  it("uses __pg_connection__.raw and unwraps rows from the real module-connection result", async () => {\n    const svc = makeSvc()\n    const calls: string[] = []\n    svc.baseRepository_ = {}\n    svc.__pg_connection__ = { raw: async (sql: string) => { calls.push(sql); return { rows: await executeRows(sql) } } }\n    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, {} as any)\n    expect(calls).toHaveLength(2)\n    expect(result.quotes[0].id).toBe("daqt_history_adapter")\n    expect(result.quotes[0].sends[0].id).toBe("daqs_history_adapter")\n  })\n\n  it("uses the MikroORM EntityManager connection when the direct module connection is absent", async () => {\n    const svc = makeSvc()\n    const calls: string[] = []\n    svc.baseRepository_ = { __em__: { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) } }\n    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, {} as any)\n    expect(calls).toHaveLength(2)\n    expect(result.quotes[0].relation).toBe("recipient")\n  })\n\n  it("uses the repository connection fallback when EntityManager connection is unavailable", async () => {\n    const svc = makeSvc()\n    const calls: string[] = []\n    svc.baseRepository_ = { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) }\n    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, {} as any)\n    expect(calls).toHaveLength(2)\n    expect(result.quotes[0].sends[0].recipient_contact_id).toBe(CONTACT)\n  })\n  test("clone route retains a proven target for an established quote", async () => {\n    const csrfToken = "k".repeat(43)\n    const source = {\n      id: "daqt_proven_clone", organization_id: ORG, vehicle_id: null, target_legacy_unknown: false,\n      target_contact_id: "dacnt_proven", target_name: "Kanıtlı Kişi", recipient_contact_id: "dacnt_proven", deleted_at: null,\n    }\n    const quoteSvc = {\n      listQuotes: jest.fn().mockResolvedValue([source]),\n      cloneQuote: jest.fn().mockResolvedValue({ id: "daqt_proven_clone_result", quote_number: "TKL-PROVEN-CLONE", created_by_person_id: "p_owner" }),\n    }\n    const accessSvc = {\n      personalSession: async () => ({ csrf_hash: digest(csrfToken) }),\n      personalOrganizations: async () => ({ organizations: [{ id: ORG, role: "owner" }], actor_type: "customer", actor_id: "c_owner", person_id: "p_owner" }),\n    }\n    const rehberSvc = { listOrgContacts: jest.fn().mockResolvedValue([{ id: "dacnt_proven", organization_id: ORG, status: "active" }]) }\n    const req: any = {\n      method: "POST", query: { organization: ORG }, body: { action: "clone", source_quote_id: source.id },\n      headers: { cookie: "da_session=tok_valid", "x-csrf-token": csrfToken, origin: "http://127.0.0.1:9000" },\n      scope: { resolve: (name: string) => {\n        if (name === "dogruadresAccess") return accessSvc\n        if (name === DOGRUADRES_QUOTE_MODULE) return quoteSvc\n        if (name === DOGRUADRES_REHBER_MODULE) return rehberSvc\n        if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }\n        return {}\n      } },\n    }\n    const res = makeRes()\n    await quotePost(req, res)\n    expect(rehberSvc.listOrgContacts).toHaveBeenCalledWith({ id: "dacnt_proven", organization_id: ORG, deleted_at: null })\n    expect(quoteSvc.cloneQuote).toHaveBeenCalledTimes(1)\n    expect(res.statusCode).toBe(201)\n  })\n\n  test("PATCH does not fall back to the last recipient when an existing legacy target is unknown", async () => {\n    const csrfToken = "m".repeat(43)\n    const existing = {\n      id: "daqt_unknown_patch", organization_id: ORG, vehicle_id: null, target_legacy_unknown: true,\n      target_contact_id: null, target_name: null, recipient_contact_id: "dacnt_last_sender", recipient_name: "Son Alıcı", deleted_at: null,\n    }\n    const quoteSvc = {\n      listQuotes: jest.fn().mockResolvedValue([existing]),\n      updateQuoteVersion: jest.fn().mockResolvedValue({ id: existing.id, title: "Güncellendi", created_by_person_id: "p_owner" }),\n    }\n    const accessSvc = {\n      personalSession: async () => ({ csrf_hash: digest(csrfToken) }),\n      personalOrganizations: async () => ({ organizations: [{ id: ORG, role: "owner" }], actor_type: "customer", actor_id: "c_owner", person_id: "p_owner" }),\n    }\n    const rehberSvc = { listOrgContacts: jest.fn() }\n    const req: any = {\n      query: { organization: ORG, quote_id: existing.id }, body: { title: "Güncellendi" },\n      headers: { cookie: "da_session=tok_valid", "x-csrf-token": csrfToken, origin: "http://127.0.0.1:9000" },\n      scope: { resolve: (name: string) => {\n        if (name === "dogruadresAccess") return accessSvc\n        if (name === DOGRUADRES_QUOTE_MODULE) return quoteSvc\n        if (name === DOGRUADRES_REHBER_MODULE) return rehberSvc\n        if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }\n        return {}\n      } },\n    }\n    const res = makeRes()\n    await quotePatch(req, res)\n    expect(quoteSvc.updateQuoteVersion).toHaveBeenCalledWith(ORG, existing.id, { title: "Güncellendi" }, expect.any(Function), {}, expect.any(Object), undefined)\n    expect(rehberSvc.listOrgContacts).not.toHaveBeenCalled()\n    expect(res.statusCode).toBe(200)\n  })\n})\ndescribe("#779 G03/G04 route surfaces", () => {
+describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
+  const CONTACT = "dacnt_history_target"
+  const makePage = () => [{
+    id: "daqt_history_adapter", organization_id: ORG, quote_number: "TKL-HISTORY-ADAPTER",
+    target_contact_id: null, target_name: null, created_at: "2026-12-17T10:00:00.000Z",
+    deleted_at: null, _is_recipient: "t",
+  }]
+  const makeSend = () => [{
+    id: "daqs_history_adapter", quote_id: "daqt_history_adapter", organization_id: ORG,
+    recipient_contact_id: CONTACT, recipient_name: "Sentetik Alıcı", recipient_channel: "email",
+    sent_at: "2026-12-17T11:00:00.000Z", deleted_at: null,
+  }]
+  const executeRows = async (sql: string) => sql.includes("FROM page") ? makePage() : sql.includes("da_quote_send") ? makeSend() : []
+
+  it("uses the supplied transactionManager and preserves target/recipient relation plus page sends", async () => {
+    const svc = makeSvc()
+    const calls: Array<{ sql: string; params: unknown[] }> = []
+    const context = { transactionManager: { execute: async (sql: string, params: unknown[]) => { calls.push({ sql, params }); return await executeRows(sql) } } } as any
+    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, context)
+    expect(calls).toHaveLength(2)
+    expect(calls[0].sql).toContain("WITH page AS")
+    expect(calls[0].params).toEqual([CONTACT, ORG, CONTACT, CONTACT, null, null, null, 11, ORG])
+    expect(calls[1].params).toEqual([ORG, CONTACT, "daqt_history_adapter"])
+    expect(result.quotes).toHaveLength(1)
+    expect(result.quotes[0].relation).toBe("recipient")
+    expect(result.quotes[0].sends).toEqual(makeSend())
+    expect(result.has_more).toBe(false)
+    expect(result.next_cursor).toBeNull()
+  })
+
+  it("uses __pg_connection__.raw and unwraps rows from the real module-connection result", async () => {
+    const svc = makeSvc()
+    const calls: string[] = []
+    svc.baseRepository_ = {}
+    svc.__pg_connection__ = { raw: async (sql: string) => { calls.push(sql); return { rows: await executeRows(sql) } } }
+    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, {} as any)
+    expect(calls).toHaveLength(2)
+    expect(result.quotes[0].id).toBe("daqt_history_adapter")
+    expect(result.quotes[0].sends[0].id).toBe("daqs_history_adapter")
+  })
+
+  it("uses the MikroORM EntityManager connection when the direct module connection is absent", async () => {
+    const svc = makeSvc()
+    const calls: string[] = []
+    svc.baseRepository_ = { __em__: { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) } }
+    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, {} as any)
+    expect(calls).toHaveLength(2)
+    expect(result.quotes[0].relation).toBe("recipient")
+  })
+
+  it("uses the repository connection fallback when EntityManager connection is unavailable", async () => {
+    const svc = makeSvc()
+    const calls: string[] = []
+    svc.baseRepository_ = { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) }
+    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, {} as any)
+    expect(calls).toHaveLength(2)
+    expect(result.quotes[0].sends[0].recipient_contact_id).toBe(CONTACT)
+  })
+  test("clone route retains a proven target for an established quote", async () => {
+    const csrfToken = "k".repeat(43)
+    const source = {
+      id: "daqt_proven_clone", organization_id: ORG, vehicle_id: null, target_legacy_unknown: false,
+      target_contact_id: "dacnt_proven", target_name: "Kanıtlı Kişi", recipient_contact_id: "dacnt_proven", deleted_at: null,
+    }
+    const quoteSvc = {
+      listQuotes: jest.fn().mockResolvedValue([source]),
+      cloneQuote: jest.fn().mockResolvedValue({ id: "daqt_proven_clone_result", quote_number: "TKL-PROVEN-CLONE", created_by_person_id: "p_owner" }),
+    }
+    const accessSvc = {
+      personalSession: async () => ({ csrf_hash: digest(csrfToken) }),
+      personalOrganizations: async () => ({ organizations: [{ id: ORG, role: "owner" }], actor_type: "customer", actor_id: "c_owner", person_id: "p_owner" }),
+    }
+    const rehberSvc = { listOrgContacts: jest.fn().mockResolvedValue([{ id: "dacnt_proven", organization_id: ORG, status: "active" }]) }
+    const req: any = {
+      method: "POST", query: { organization: ORG }, body: { action: "clone", source_quote_id: source.id },
+      headers: { cookie: "da_session=tok_valid", "x-csrf-token": csrfToken, origin: "http://127.0.0.1:9000" },
+      scope: { resolve: (name: string) => {
+        if (name === "dogruadresAccess") return accessSvc
+        if (name === DOGRUADRES_QUOTE_MODULE) return quoteSvc
+        if (name === DOGRUADRES_REHBER_MODULE) return rehberSvc
+        if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
+        return {}
+      } },
+    }
+    const res = makeRes()
+    await quotePost(req, res)
+    expect(rehberSvc.listOrgContacts).toHaveBeenCalledWith({ id: "dacnt_proven", organization_id: ORG, deleted_at: null })
+    expect(quoteSvc.cloneQuote).toHaveBeenCalledTimes(1)
+    expect(res.statusCode).toBe(201)
+  })
+
+  test("PATCH does not fall back to the last recipient when an existing legacy target is unknown", async () => {
+    const csrfToken = "m".repeat(43)
+    const existing = {
+      id: "daqt_unknown_patch", organization_id: ORG, vehicle_id: null, target_legacy_unknown: true,
+      target_contact_id: null, target_name: null, recipient_contact_id: "dacnt_last_sender", recipient_name: "Son Alıcı", deleted_at: null,
+    }
+    const quoteSvc = {
+      listQuotes: jest.fn().mockResolvedValue([existing]),
+      updateQuoteVersion: jest.fn().mockResolvedValue({ id: existing.id, title: "Güncellendi", created_by_person_id: "p_owner" }),
+    }
+    const accessSvc = {
+      personalSession: async () => ({ csrf_hash: digest(csrfToken) }),
+      personalOrganizations: async () => ({ organizations: [{ id: ORG, role: "owner" }], actor_type: "customer", actor_id: "c_owner", person_id: "p_owner" }),
+    }
+    const rehberSvc = { listOrgContacts: jest.fn() }
+    const req: any = {
+      query: { organization: ORG, quote_id: existing.id }, body: { title: "Güncellendi" },
+      headers: { cookie: "da_session=tok_valid", "x-csrf-token": csrfToken, origin: "http://127.0.0.1:9000" },
+      scope: { resolve: (name: string) => {
+        if (name === "dogruadresAccess") return accessSvc
+        if (name === DOGRUADRES_QUOTE_MODULE) return quoteSvc
+        if (name === DOGRUADRES_REHBER_MODULE) return rehberSvc
+        if (name === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
+        return {}
+      } },
+    }
+    const res = makeRes()
+    await quotePatch(req, res)
+    expect(quoteSvc.updateQuoteVersion).toHaveBeenCalledWith(ORG, existing.id, { title: "Güncellendi" }, expect.any(Function), {}, expect.any(Object), undefined)
+    expect(rehberSvc.listOrgContacts).not.toHaveBeenCalled()
+    expect(res.statusCode).toBe(200)
+  })
+})
+describe("#779 G03/G04 route surfaces", () => {
   const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
   const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
   beforeAll(() => {
