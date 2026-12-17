@@ -179,53 +179,57 @@ function normalizeSf(sf) {
 // Parse `git diff --name-status` output into change records.
 // Returns array of { status, oldPath, newPath }.
 // Statuses: A (added), C (copied), M (modified), R (renamed), T (type changed), D (deleted).
-function getChangedFilesWithStatus(baseSha, headSha) {
-  const out = execFileSync("git", ["diff", baseSha, headSha, "--name-status"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    maxBuffer: 50 * 1024 * 1024,
-  })
+export function parseNameStatusOutput(output) {
   const records = []
-  for (const line of out.split("\n").filter(Boolean)) {
+  for (const line of String(output).split("\n").filter(Boolean)) {
     const parts = line.split("\t")
-    if (parts.length < 1) continue
-    const status = parts[0]
+    if (parts.length < 2) {
+      records.push({ status: "AMBIGUOUS", oldPath: null, newPath: null, raw: line })
+      continue
+    }
+    const statusToken = parts[0]
+    const status = statusToken[0]
     if (status === "R" || status === "C") {
-      // R100 oldPath\tnewPath or C100 oldPath\tnewPath
+      // Git emits similarity-suffixed statuses such as R100 and C087.
       if (parts.length >= 3) {
-        records.push({ status, oldPath: posixPath(parts[1]), newPath: posixPath(parts[2]) })
+        records.push({ status, score: statusToken.slice(1), oldPath: posixPath(parts[1]), newPath: posixPath(parts[2]) })
       } else {
-        // Ambiguous rename/copy without clear paths → fail closed
         records.push({ status: "AMBIGUOUS", oldPath: null, newPath: null, raw: line })
       }
     } else if (status === "T") {
-      // Type change: oldPath\tnewPath (same content, different mode/type)
-      if (parts.length >= 3) {
+      // Actual Git type-change records contain one path: T<TAB>path.
+      if (parts.length === 2) {
+        records.push({ status, oldPath: posixPath(parts[1]), newPath: posixPath(parts[1]) })
+      } else if (parts.length >= 3) {
         records.push({ status, oldPath: posixPath(parts[1]), newPath: posixPath(parts[2]) })
       } else {
         records.push({ status: "AMBIGUOUS", oldPath: null, newPath: null, raw: line })
       }
     } else if (status === "A" || status === "M") {
-      if (parts.length >= 2) {
-        records.push({ status, oldPath: null, newPath: posixPath(parts[1]) })
-      }
+      records.push({ status, oldPath: null, newPath: posixPath(parts[1]) })
     } else if (status === "D") {
-      // Deleted: oldPath only
-      if (parts.length >= 2) {
-        records.push({ status, oldPath: posixPath(parts[1]), newPath: null })
-      }
+      records.push({ status, oldPath: posixPath(parts[1]), newPath: null })
     } else {
-      // Unknown status → fail closed
       records.push({ status: "AMBIGUOUS", oldPath: null, newPath: null, raw: line })
     }
   }
   return records
 }
 
+function getChangedFilesWithStatus(baseSha, headSha) {
+  const out = execFileSync("git", ["diff", "--find-renames", baseSha, headSha, "--name-status"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    maxBuffer: 50 * 1024 * 1024,
+  })
+  return parseNameStatusOutput(out)
+}
+
 // Returns the Set of new-file line numbers added in the diff for a given file.
 // Uses -U0 (no context) to only capture added lines.
-function getChangedNewLines(baseSha, headSha, file) {
-  const out = execFileSync("git", ["diff", baseSha, headSha, "-U0", "--", file], {
+function getChangedNewLines(baseSha, headSha, file, oldFile = null) {
+  const pathArgs = oldFile && oldFile !== file ? [oldFile, file] : [file]
+  const out = execFileSync("git", ["diff", "--find-renames", baseSha, headSha, "-U0", "--", ...pathArgs], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     maxBuffer: 50 * 1024 * 1024,
@@ -389,8 +393,8 @@ function getAstExecutableLines(file, content) {
   return executable
 }
 
-function getExecutableAddedLines(baseSha, headSha, file) {
-  const added = getChangedNewLines(baseSha, headSha, file)
+function getExecutableAddedLines(baseSha, headSha, file, oldFile = null) {
+  const added = getChangedNewLines(baseSha, headSha, file, oldFile)
   if (added.size === 0) return { lines: new Set(), astError: null }
   let content
   try { content = readFileSync(file, "utf8") }
@@ -448,6 +452,7 @@ function main() {
 
   // Determine production changed files (new path is what matters for coverage).
   const productionChanged = []
+  const renameOldPathByNew = new Map()
   const outOfScopeConfig = []
   for (const r of records) {
     if (r.status === "D") continue // Deleted files don't need new coverage
@@ -463,12 +468,14 @@ function main() {
       }
       // IN_SCOPE → include
       productionChanged.push(targetPath)
+      if (r.status === "R" && r.oldPath) renameOldPathByNew.set(targetPath, r.oldPath)
       continue
     }
 
     // Default source root / exclude logic.
     if (isProductionSource(targetPath, args.sourceRoots)) {
       productionChanged.push(targetPath)
+      if (r.status === "R" && r.oldPath) renameOldPathByNew.set(targetPath, r.oldPath)
     }
   }
 
@@ -500,7 +507,7 @@ function main() {
     if (classification.mode === "alternative") { alternativeEvidence.push({ file, proof: classification.proof, requiredCheck: classification.requiredCheck }); continue }
     const lineMap = sfIndex.get(file)
     if (!lineMap) { unmeasured.push(file); continue }
-    const astResult = getExecutableAddedLines(args.baseSha, args.headSha, file)
+    const astResult = getExecutableAddedLines(args.baseSha, args.headSha, file, renameOldPathByNew.get(file) ?? null)
     if (astResult.astError) astErrors.push(astResult.astError)
     for (const lineNo of astResult.lines) {
       const count = lineMap.get(lineNo)

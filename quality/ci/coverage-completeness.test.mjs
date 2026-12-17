@@ -21,6 +21,7 @@ import { execFileSync } from "node:child_process"
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { parseNameStatusOutput } from "./coverage-completeness.mjs"
 
 const CHECKER = join(process.cwd(), "quality", "ci", "coverage-completeness.mjs")
 
@@ -164,7 +165,7 @@ test("S5: new executable line with count 0 → UNCOVERED", () => {
     head: { "packages/api/src/modules/x/service.ts": "export const a = 1\nexport const b = 2\n" },
   })
   try {
-    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/service.ts", lines: [[1, 5], [2, 0]] }])
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/service.ts", lines: [[1, 5], [2, 5], [3, 0]] }])
     const result = runChecker(dir, base, head, [lcov])
     assert.equal(result.exit, 1, `expected FAIL, got ${result.exit}: ${result.combined}`)
     assert.ok(result.stdout.includes("UNCOVERED"), `expected UNCOVERED: ${result.stdout}`)
@@ -209,6 +210,7 @@ test("S8: renamed production file → target path found and measured", () => {
   const { base, head, dir } = makeRepo({
     base: { "packages/api/src/modules/x/oldName.ts": "export const a = 1\nexport const b = 2\n" },
     head: { "packages/api/src/modules/x/newName.ts": "export const a = 1\nexport const b = 2\n" },
+    deleted: ["packages/api/src/modules/x/oldName.ts"],
   })
   try {
     const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/newName.ts", lines: [[1, 5], [2, 5]] }])
@@ -220,8 +222,9 @@ test("S8: renamed production file → target path found and measured", () => {
 // Scenario 9: Renamed file + executable code added + not covered → FAIL
 test("S9: renamed file + new executable line not covered → FAIL", () => {
   const { base, head, dir } = makeRepo({
-    base: { "packages/api/src/modules/x/oldName.ts": "export const a = 1\n" },
-    head: { "packages/api/src/modules/x/newName.ts": "export const a = 1\nexport const b = 2\n" },
+    base: { "packages/api/src/modules/x/oldName.ts": "export const a = 1\nexport const b = 2\n" },
+    head: { "packages/api/src/modules/x/newName.ts": "export const a = 1\nexport const b = 2\nexport const c = 3\n" },
+    deleted: ["packages/api/src/modules/x/oldName.ts"],
   })
   try {
     const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/newName.ts", lines: [[1, 5], [2, 0]] }])
@@ -236,6 +239,7 @@ test("S10: rename-only change (no new executable lines) → PASS", () => {
   const { base, head, dir } = makeRepo({
     base: { "packages/api/src/modules/x/oldName.ts": "export const a = 1\n" },
     head: { "packages/api/src/modules/x/newName.ts": "export const a = 1\n" },
+    deleted: ["packages/api/src/modules/x/oldName.ts"],
   })
   try {
     const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/newName.ts", lines: [[1, 5]] }])
@@ -484,4 +488,28 @@ test("S21: runtime import-equals is not silently classified as a type declaratio
     assert.equal(result.exit, 1, "runtime import-equals without a DA record must fail: " + result.combined)
     assert.ok(result.stdout.includes("UNCOVERED"))
   } finally { cleanup(dir) }
+})
+
+
+test("Git name-status parser recognizes R100/R087 and one-path type changes", () => {
+  assert.deepEqual(parseNameStatusOutput([
+    "R100\tpackages/api/src/modules/x/old.ts\tpackages/api/src/modules/x/new.ts",
+    "R087\tpackages/api/src/modules/y/old.ts\tpackages/api/src/modules/y/new.ts",
+    "T\tpackages/api/src/modules/z/type-change.ts",
+    "M\tpackages/api/src/modules/a/service.ts",
+    "A\tpackages/api/src/modules/b/new.ts",
+    "D\tpackages/api/src/modules/c/old.ts",
+  ].join("\n")), [
+    { status: "R", score: "100", oldPath: "packages/api/src/modules/x/old.ts", newPath: "packages/api/src/modules/x/new.ts" },
+    { status: "R", score: "087", oldPath: "packages/api/src/modules/y/old.ts", newPath: "packages/api/src/modules/y/new.ts" },
+    { status: "T", oldPath: "packages/api/src/modules/z/type-change.ts", newPath: "packages/api/src/modules/z/type-change.ts" },
+    { status: "M", oldPath: null, newPath: "packages/api/src/modules/a/service.ts" },
+    { status: "A", oldPath: null, newPath: "packages/api/src/modules/b/new.ts" },
+    { status: "D", oldPath: "packages/api/src/modules/c/old.ts", newPath: null },
+  ])
+})
+
+test("Git name-status parser fails closed on malformed rename and type-change records", () => {
+  assert.equal(parseNameStatusOutput("R100\tonly-one-path")[0].status, "AMBIGUOUS")
+  assert.equal(parseNameStatusOutput("T")[0].status, "AMBIGUOUS")
 })
