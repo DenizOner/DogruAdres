@@ -17,11 +17,13 @@ import { readFileSync, statSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { createRequire } from "node:module"
 import { classifyCoverageSource, validateCoverageEvidence } from "./coverage-source-matrix.mjs"
+import { getCoveragePolicy, validateCodecovPolicy } from "./coverage-policy.mjs"
 
 const require = createRequire(import.meta.url)
 const ts = require("typescript")
 
 const REPO_ROOT = process.cwd()
+const COVERAGE_POLICY = getCoveragePolicy()
 
 // DogruAdres-owned production source roots. Migrations are production code
 // and remain in scope; they need instrumentation but are not exempt from
@@ -425,6 +427,12 @@ function main() {
   const sfIndex = new Map()
   for (const [sf, lineMap] of coverage) sfIndex.set(normalizeSf(sf), lineMap)
 
+  const policyErrors = validateCodecovPolicy(readFileSync("codecov.yml", "utf8"))
+  if (policyErrors.length) {
+    console.error("coverage-completeness: shared Codecov/Foundation policy mismatch:")
+    for (const error of policyErrors) console.error("  POLICY_ERROR " + error)
+  }
+  console.log("coverage-completeness: canonical patch policy target=" + COVERAGE_POLICY.patch.targetPercent + "%; missing HEAD report=" + COVERAGE_POLICY.patch.ifNotFound)
   const unmeasured = [], uncoveredLines = [], unsupportedSources = [], astErrors = [], evidenceFailures = [], alternativeEvidence = []
   for (const file of productionChanged) {
     const classification = classifyCoverageSource(file)
@@ -459,9 +467,9 @@ function main() {
     for (const u of uncoveredLines) console.log(`  UNCOVERED ${u}`)
   }
 
-  if (unmeasured.length || uncoveredLines.length || unsupportedSources.length || astErrors.length || evidenceFailures.length) {
+  if (policyErrors.length || unmeasured.length || uncoveredLines.length || unsupportedSources.length || astErrors.length || evidenceFailures.length) {
     console.log(
-      `coverage-completeness: FAIL (${unmeasured.length} unmeasured files, ${uncoveredLines.length} uncovered lines, ${unsupportedSources.length} unsupported source types, ${astErrors.length} AST errors, ${evidenceFailures.length} evidence contract errors)`,
+      `coverage-completeness: FAIL (${unmeasured.length} unmeasured files, ${uncoveredLines.length} uncovered lines, ${unsupportedSources.length} unsupported source types, ${astErrors.length} AST errors, ${evidenceFailures.length} evidence contract errors, ${policyErrors.length} shared policy errors)`,
     )
     process.exit(1)
   }

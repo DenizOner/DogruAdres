@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "patch": {
+    "targetPercent": 100,
+    "thresholdPercent": 0,
+    "informational": false,
+    "ifNotFound": "failure"
+  },
+  "project": {
+    "informational": true
+  },
+  "trustedYamlBranch": "main",
+  "baselineWorkflow": ".github/workflows/coverage-main-baseline.yml",
+  "requiredChecks": [
+    "Foundation static checks",
+    "codecov/patch",
+    "API backend build — test configuration",
+    "R1 Windows native Authz — synthetic token/ACL only",
+    "MFA migration and transaction — isolated PostgreSQL 16",
+    "B22 browser acceptance and document scanner — Chrome and ClamAV"
+  ],
+  "guardrails": {
+    "missingHeadReport": "FAIL",
+    "missingBaseReport": "NO_SUBSTITUTION; require a report uploaded from the actual trusted main commit",
+    "ignoreOrExclusionDirectives": false,
+    "mergeRule": "All existing required status contexts remain required; this policy does not authorize removing or renaming any check"
+  }
+}
