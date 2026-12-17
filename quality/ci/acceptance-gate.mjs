@@ -16,6 +16,7 @@ export const REQUIRED_READY_JOBS = [
   "r1-windows-authz",
   "mfa-postgres16",
   "b22-browser-core",
+  "b22-audit-recovery",
   "b22-browser-admin-vehicle-verify",
 ]
 
@@ -34,6 +35,7 @@ export const JOB_TO_PLANNER_KEY = {
   "r1-windows-authz": "r1_windows",
   "mfa-postgres16": "mfa_postgres",
   "b22-browser-core": "b22_browser",
+  "b22-audit-recovery": "b22_browser",
   "b22-browser-admin-vehicle-verify": "b22_browser",
 }
 
