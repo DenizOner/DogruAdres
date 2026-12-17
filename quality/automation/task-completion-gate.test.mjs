@@ -358,7 +358,7 @@ test('historical v1: genuine zero-findings v1 PASS is accepted historically but 
 test('historical v1: multiple prior v1 reports keep separate finding sets and v1 BLOCKED findings never disappear', () => {
   const fx = makeHistoricalFixture()
   fx.savePrior(makeV1Prior({ reportId: 'v1-r1' }))
-  fx.savePrior(makeV1Prior({ reportId: 'v1-r2', verdict: 'CHANGES REQUIRED', findings: [{ id: 'R2-TOP', description: 'Second v1 report finding' }], rows: [{ id: 'R1', sources: ['S1', 'S3'], status: 'COMPLETE', criteria: [{ id: 'C1', status: 'VERIFIED', proof: 'executed' }] }], required_proof: 'VERIFIED', risks: [] }))
+  fx.savePrior(makeV1Prior({ reportId: 'v1-r2', verdict: 'CHANGES REQUIRED', findings: [{ id: 'R2-TOP', description: 'Second v1 report finding' }], rows: [{ id: 'R1', sources: ['S1', 'S3'], status: 'COMPLETE', criteria: [{ id: 'C1', status: 'VERIFIED', proof: 'executed' }, { id: 'C2', status: 'VERIFIED', proof: 'independent-executed' }] }, { id: 'R2', sources: ['S1', 'S2'], status: 'AUTHORIZED EXCLUSION', criteria: [] }], required_proof: 'VERIFIED', risks: [] }))
   const { report, closure } = fx.makeV2()
   assert.equal(report.reconciles.length, 2)
   assert.equal(checkTask(fx.localScope, report, closure, fx.localOpts()).reconciledReports, 2)
@@ -523,4 +523,104 @@ test('Section 4.6: unknown or missing row/criterion status and missing criteria 
   const fx = makeHistoricalFixture()
   fx.savePrior(unknownRowStatus)
   assert.throws(() => taskSnapshot(fx.localScope, fx.localOpts()), /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/)
+})
+
+// Section 4.6 (Critical Finding 1): Full historical scope coverage & adversarial v1 PASS checks
+test('Critical Finding 1: historical v1 PASS validates full historical scope rows, criteria, exclusions, sources, task, and scopeVersion', () => {
+  const fx = makeHistoricalFixture()
+  const histScope = JSON.parse(JSON.stringify(fx.localScope))
+  const histScopeVersion = reportVersion(histScope)
+
+  const fullV1Pass = {
+    schema: 'TASK-COMPLETION-PROVENANCE-v1',
+    reportId: 'v1-full-pass',
+    task: histScope.task,
+    scopeVersion: histScopeVersion,
+    verdict: 'PASS',
+    findings: [],
+    rows: [
+      {
+        id: 'R1',
+        sources: ['S1', 'S3'],
+        status: 'COMPLETE',
+        criteria: [
+          { id: 'C1', status: 'VERIFIED', proof: 'executed' },
+          { id: 'C2', status: 'VERIFIED', proof: 'independent-executed' },
+        ],
+      },
+      { id: 'R2', sources: ['S1', 'S2'], status: 'AUTHORIZED EXCLUSION', authorizationSource: 'S2', criteria: [] },
+    ],
+  }
+
+  // 1. Valid complete v1 PASS with historical scope -> VALID_HISTORICAL_ZERO_FINDINGS
+  const okInv = extractPriorReportFindings(fullV1Pass, { id: 'v1-full-pass', sha256: 'a'.repeat(64) }, histScope)
+  assert.equal(okInv.status, 'VALID_HISTORICAL_ZERO_FINDINGS')
+  assert.equal(okInv.findings.length, 0)
+
+  const expectReject = (mutator, label) => {
+    const bad = structuredClone(fullV1Pass)
+    mutator(bad)
+    assert.throws(
+      () => extractPriorReportFindings(bad, { id: bad.reportId ?? 'v1-full-pass', sha256: 'a'.repeat(64) }, histScope),
+      /UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT/,
+      label
+    )
+  }
+
+  // 2. rows: []
+  expectReject(r => { r.rows = [] }, 'rows: [] must fail closed')
+  // 3. Missing required row R1
+  expectReject(r => { r.rows = [r.rows[1]] }, 'omitted row R1 must fail closed')
+  // 4. Extra row R99 not in historical scope
+  expectReject(r => { r.rows.push({ id: 'R99', sources: ['S1'], status: 'COMPLETE', criteria: [{ id: 'C9', status: 'VERIFIED' }] }) }, 'extra row R99 must fail closed')
+  // 5. Duplicate row ID
+  expectReject(r => { r.rows.push(structuredClone(r.rows[0])) }, 'duplicate row ID must fail closed')
+  // 6. Required row missing criteria field
+  expectReject(r => { delete r.rows[0].criteria }, 'missing criteria field must fail closed')
+  // 7. Required row with criteria: []
+  expectReject(r => { r.rows[0].criteria = [] }, 'empty criteria: [] must fail closed')
+  // 8. Missing criterion C2
+  expectReject(r => { r.rows[0].criteria.pop() }, 'omitted criterion C2 must fail closed')
+  // 9. Extra criterion C99
+  expectReject(r => { r.rows[0].criteria.push({ id: 'C99', status: 'VERIFIED' }) }, 'extra criterion C99 must fail closed')
+  // 10. Duplicate criterion ID
+  expectReject(r => { r.rows[0].criteria.push(structuredClone(r.rows[0].criteria[0])) }, 'duplicate criterion ID must fail closed')
+  // 11. Criterion moved to wrong row (R2 is excluded, R1 loses C2)
+  expectReject(r => { r.rows[1].criteria.push(r.rows[0].criteria.pop()) }, 'criterion moved to wrong row must fail closed')
+  // 12. Unauthorized AUTHORIZED EXCLUSION on required row R1
+  expectReject(r => { r.rows[0].status = 'AUTHORIZED EXCLUSION' }, 'unauthorized row exclusion must fail closed')
+  // 13. Unauthorized AUTHORIZED EXCLUSION on required criterion C1
+  expectReject(r => { r.rows[0].criteria[0].status = 'AUTHORIZED EXCLUSION' }, 'unauthorized criterion exclusion must fail closed')
+  // 14. Wrong source IDs on row R1
+  expectReject(r => { r.rows[0].sources = ['S1'] }, 'wrong source IDs must fail closed')
+  // 15. Wrong task ID
+  expectReject(r => { r.task = 'other-task' }, 'wrong task ID must fail closed')
+  // 16. Wrong scopeVersion
+  expectReject(r => { r.scopeVersion = 'f'.repeat(64) }, 'wrong scopeVersion must fail closed')
+  // 17. Proof mismatch in PASS report
+  expectReject(r => { r.rows[0].criteria[0].proof = 'source' }, 'proof mismatch must fail closed')
+
+  // 18-20. Missing history / corrupt scope JSON / scope hash mismatch in taskSnapshot()
+  const fxBadScope = makeHistoricalFixture()
+  fxBadScope.savePrior(fullV1Pass)
+  const scopeEntry = fxBadScope.localHistory.scopes[0]
+  fxBadScope.localBytes.set(scopeEntry.file, Buffer.from('{corrupt-scope-json'))
+  assert.throws(() => taskSnapshot(fxBadScope.localScope, fxBadScope.localOpts()), /Input file changed|Unexpected|SyntaxError/)
+
+  const fxMissingHist = makeHistoricalFixture()
+  fxMissingHist.savePrior(fullV1Pass)
+  const v1WithBadScopeVer = { ...fullV1Pass, reportId: 'v1-bad-sv', scopeVersion: 'e'.repeat(64) }
+  const fileBad = '/private/prior-v1-bad-sv'
+  fxMissingHist.localBytes.set(fileBad, Buffer.from(JSON.stringify(v1WithBadScopeVer)))
+  const shaBad = sha256(fxMissingHist.localBytes.get(fileBad))
+  fxMissingHist.localScope.priorReports.push({ id: 'v1-bad-sv', file: fileBad, sha256: shaBad })
+  fxMissingHist.localHistory.reports.push({ id: 'v1-bad-sv', file: fileBad, sha256: shaBad })
+  fxMissingHist.anchor()
+  assert.throws(() => taskSnapshot(fxMissingHist.localScope, fxMissingHist.localOpts()), /absent from anchored history/)
+
+  // 21. Full valid end-to-end checkTask() with genuine zero-findings v1 PASS anchored in history
+  const fxOk = makeHistoricalFixture()
+  fxOk.savePrior(fullV1Pass)
+  const { report, closure } = fxOk.makeV2()
+  assert.equal(checkTask(fxOk.localScope, report, closure, fxOk.localOpts()).reconciledReports, 1)
 })

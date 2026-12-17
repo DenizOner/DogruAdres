@@ -55,6 +55,14 @@ export function normalizeAcceptanceError(err, fallbackCode = "INFRA_VERIFICATION
   return { code, causeCode, message }
 }
 
+function isNonEmptyString(v) {
+  return typeof v === "string" && v.trim().length > 0
+}
+
+function isNonEmptyId(v) {
+  return (typeof v === "string" && v.trim().length > 0) || (typeof v === "number" && Number.isSafeInteger(v))
+}
+
 function isPositiveInteger(v) {
   return typeof v === "number" && Number.isInteger(v) && v >= 1
 }
@@ -64,18 +72,22 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
     errors.push(`Producer manifest missing for '${jobId}' [MISSING_PRODUCER_EVIDENCE]`)
     return
   }
-  if (manifest.schema !== "PRODUCER-PROVENANCE-v2") {
-    errors.push(`Producer '${jobId}' schema mismatch: expected='PRODUCER-PROVENANCE-v2' actual='${manifest.schema ?? "none"}' [MISSING_PRODUCER_EVIDENCE]`)
+  if (!isNonEmptyString(manifest.schema)) {
+    errors.push(`Producer '${jobId}' missing schema [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (manifest.schema !== "PRODUCER-PROVENANCE-v2") {
+    errors.push(`Producer '${jobId}' schema mismatch: expected='PRODUCER-PROVENANCE-v2' actual='${manifest.schema}' [MISSING_PRODUCER_EVIDENCE]`)
   }
-  if (manifest.jobId !== jobId) {
-    errors.push(`Producer manifest jobId mismatch: expected='${jobId}' actual='${manifest.jobId ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
+  if (!isNonEmptyString(manifest.jobId)) {
+    errors.push(`Producer '${jobId}' missing jobId [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (manifest.jobId !== jobId) {
+    errors.push(`Producer manifest jobId mismatch: expected='${jobId}' actual='${manifest.jobId}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  if (!manifest.jobWorkflowName) {
+  if (!isNonEmptyString(manifest.jobWorkflowName)) {
     errors.push(`Producer '${jobId}' missing jobWorkflowName [MISSING_PRODUCER_EVIDENCE]`)
   } else if (manifest.jobWorkflowName !== def.jobWorkflowName) {
     errors.push(`Producer '${jobId}' jobWorkflowName mismatch: expected='${def.jobWorkflowName}' actual='${manifest.jobWorkflowName}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  if (!manifest.artifactName) {
+  if (!isNonEmptyString(manifest.artifactName)) {
     errors.push(`Producer '${jobId}' missing artifactName [MISSING_PRODUCER_EVIDENCE]`)
   } else if (manifest.artifactName !== def.artifactName) {
     errors.push(`Producer '${jobId}' artifactName mismatch: expected='${def.artifactName}' actual='${manifest.artifactName}' [PROVENANCE_IDENTITY_MISMATCH]`)
@@ -83,25 +95,41 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
   if (manifest._sourceArtifact && manifest._sourceArtifact !== def.artifactName) {
     errors.push(`Producer '${jobId}' loaded from wrong artifact '${manifest._sourceArtifact}' (expected '${def.artifactName}') [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  if (!manifest.gitHeadSha || manifest.gitHeadSha !== ctx.actualHeadSha) {
-    errors.push(`Producer '${jobId}' gitHeadSha mismatch: expected='${ctx.actualHeadSha}' actual='${manifest.gitHeadSha ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
+  if (!isNonEmptyString(manifest.gitHeadSha)) {
+    errors.push(`Producer '${jobId}' missing gitHeadSha [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (manifest.gitHeadSha !== ctx.actualHeadSha) {
+    errors.push(`Producer '${jobId}' gitHeadSha mismatch: expected='${ctx.actualHeadSha}' actual='${manifest.gitHeadSha}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
-  if (ctx.prHeadSha && manifest.prHeadSha !== ctx.prHeadSha) {
-    errors.push(`Producer '${jobId}' prHeadSha mismatch: expected='${ctx.prHeadSha}' actual='${manifest.prHeadSha ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
+  if (ctx.prHeadSha) {
+    if (!isNonEmptyString(manifest.prHeadSha)) {
+      errors.push(`Producer '${jobId}' missing prHeadSha [MISSING_PRODUCER_EVIDENCE]`)
+    } else if (manifest.prHeadSha !== ctx.prHeadSha) {
+      errors.push(`Producer '${jobId}' prHeadSha mismatch: expected='${ctx.prHeadSha}' actual='${manifest.prHeadSha}' [PROVENANCE_IDENTITY_MISMATCH]`)
+    }
   }
-  if (ctx.baseSha && manifest.baseSha !== ctx.baseSha) {
-    errors.push(`Producer '${jobId}' baseSha mismatch: expected='${ctx.baseSha}' actual='${manifest.baseSha ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
+  if (ctx.baseSha) {
+    if (!isNonEmptyString(manifest.baseSha)) {
+      errors.push(`Producer '${jobId}' missing baseSha [MISSING_PRODUCER_EVIDENCE]`)
+    } else if (manifest.baseSha !== ctx.baseSha) {
+      errors.push(`Producer '${jobId}' baseSha mismatch: expected='${ctx.baseSha}' actual='${manifest.baseSha}' [PROVENANCE_IDENTITY_MISMATCH]`)
+    }
   }
-  if (ctx.mergeRef && manifest.mergeRef !== ctx.mergeRef) {
-    errors.push(`Producer '${jobId}' mergeRef mismatch: expected='${ctx.mergeRef}' actual='${manifest.mergeRef ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
+  if (ctx.mergeRef) {
+    if (!isNonEmptyString(manifest.mergeRef)) {
+      errors.push(`Producer '${jobId}' missing mergeRef [MISSING_PRODUCER_EVIDENCE]`)
+    } else if (manifest.mergeRef !== ctx.mergeRef) {
+      errors.push(`Producer '${jobId}' mergeRef mismatch: expected='${ctx.mergeRef}' actual='${manifest.mergeRef}' [PROVENANCE_IDENTITY_MISMATCH]`)
+    }
   }
-  if (!manifest.runId || String(manifest.runId) !== String(ctx.runId)) {
-    errors.push(`Producer '${jobId}' runId mismatch (stale/foreign run): expected='${ctx.runId}' actual='${manifest.runId ?? "none"}' [PROVENANCE_IDENTITY_MISMATCH]`)
+  if (!isNonEmptyId(manifest.runId)) {
+    errors.push(`Producer '${jobId}' missing runId [MISSING_PRODUCER_EVIDENCE]`)
+  } else if (String(manifest.runId) !== String(ctx.runId)) {
+    errors.push(`Producer '${jobId}' runId mismatch (stale/foreign run): expected='${ctx.runId}' actual='${manifest.runId}' [PROVENANCE_IDENTITY_MISMATCH]`)
   }
   const manifestAttempt = manifest.runAttempt
   const currentAttempt = isPositiveInteger(ctx.runAttempt)
     ? ctx.runAttempt
-    : (typeof ctx.runAttempt === "string" && /^\d+$/.test(ctx.runAttempt) ? Number(ctx.runAttempt) : NaN)
+    : (typeof ctx.runAttempt === "string" && /^[1-9]\d*$/.test(ctx.runAttempt) ? Number(ctx.runAttempt) : NaN)
   if (!isPositiveInteger(manifestAttempt)) {
     errors.push(`Producer '${jobId}' missing or invalid runAttempt=${String(manifestAttempt ?? "none")} (expected positive integer) [MISSING_PRODUCER_EVIDENCE]`)
   } else if (Number.isInteger(currentAttempt) && manifestAttempt > currentAttempt) {
@@ -113,16 +141,25 @@ function validateProducerManifest(jobId, def, manifest, artifactIntegrity, attem
     errors.push(`Producer '${jobId}' attempt provenance missing or failed API verification [${normalized.code}]: ${attemptProof?.error ?? "missing"}`)
   } else {
     let identityMismatch = false
-    if (String(attemptProof.runId) !== String(ctx.runId)) {
-      errors.push(`Producer '${jobId}' API attempt runId mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${ctx.runId}' actual='${attemptProof.runId ?? "none"}'`)
+    if (!isNonEmptyId(attemptProof.runId)) {
+      errors.push(`Producer '${jobId}' API attempt missing runId [MISSING_PRODUCER_EVIDENCE]`)
+      identityMismatch = true
+    } else if (String(attemptProof.runId) !== String(ctx.runId)) {
+      errors.push(`Producer '${jobId}' API attempt runId mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${ctx.runId}' actual='${attemptProof.runId}'`)
       identityMismatch = true
     }
-    if (typeof attemptProof.runAttempt !== "number" || attemptProof.runAttempt !== manifestAttempt) {
-      errors.push(`Producer '${jobId}' API attempt mismatch [PROVENANCE_IDENTITY_MISMATCH]: manifest=${String(manifestAttempt)} api=${attemptProof.runAttempt ?? "none"}`)
+    if (!isPositiveInteger(attemptProof.runAttempt)) {
+      errors.push(`Producer '${jobId}' API attempt missing or invalid runAttempt [MISSING_PRODUCER_EVIDENCE]`)
+      identityMismatch = true
+    } else if (isPositiveInteger(manifestAttempt) && attemptProof.runAttempt !== manifestAttempt) {
+      errors.push(`Producer '${jobId}' API attempt mismatch [PROVENANCE_IDENTITY_MISMATCH]: manifest=${String(manifestAttempt)} api=${attemptProof.runAttempt}`)
       identityMismatch = true
     }
-    if (attemptProof.jobWorkflowName !== def.jobWorkflowName) {
-      errors.push(`Producer '${jobId}' API jobWorkflowName mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${def.jobWorkflowName}' actual='${attemptProof.jobWorkflowName ?? "none"}'`)
+    if (!isNonEmptyString(attemptProof.jobWorkflowName)) {
+      errors.push(`Producer '${jobId}' API missing jobWorkflowName [MISSING_PRODUCER_EVIDENCE]`)
+      identityMismatch = true
+    } else if (attemptProof.jobWorkflowName !== def.jobWorkflowName) {
+      errors.push(`Producer '${jobId}' API jobWorkflowName mismatch [PROVENANCE_IDENTITY_MISMATCH]: expected='${def.jobWorkflowName}' actual='${attemptProof.jobWorkflowName}'`)
       identityMismatch = true
     }
     if (!identityMismatch && (attemptProof.status !== "completed" || attemptProof.conclusion !== "success")) {

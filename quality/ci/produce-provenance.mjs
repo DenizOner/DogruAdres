@@ -92,6 +92,26 @@ function sha256File(filePath) {
   return hash.digest("hex")
 }
 
+export function parseStrictRunAttempt(value) {
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || value < 1) {
+      throw new Error(`Invalid runAttempt: ${String(value)}`)
+    }
+    return value
+  }
+  if (typeof value === "string") {
+    if (!/^[1-9]\d*$/.test(value)) {
+      throw new Error(`Invalid runAttempt: ${value}`)
+    }
+    const parsed = Number(value)
+    if (!Number.isSafeInteger(parsed) || parsed < 1) {
+      throw new Error(`Invalid runAttempt: ${value}`)
+    }
+    return parsed
+  }
+  throw new Error(`Invalid runAttempt: ${String(value)}`)
+}
+
 export function buildProducerProvenance({
   jobId,
   workflowName,
@@ -110,6 +130,8 @@ export function buildProducerProvenance({
   if (!artifactDir || !fs.existsSync(artifactDir)) {
     throw new Error(`Producer artifactDir missing: ${artifactDir}`)
   }
+
+  const parsedRunAttempt = parseStrictRunAttempt(runAttempt)
 
   const expectedTests = def.tests.map((t) => t.id)
   const executedTests = []
@@ -156,7 +178,7 @@ export function buildProducerProvenance({
     baseSha,
     mergeRef,
     runId: String(runId),
-    runAttempt: Number(runAttempt),
+    runAttempt: parsedRunAttempt,
     expectedTests,
     executedTests,
     actualResults,

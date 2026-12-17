@@ -10,7 +10,7 @@ import {
   loadArtifactDirectoryState,
   REQUIRED_READY_JOBS,
 } from "./acceptance-gate.mjs"
-import { buildProducerProvenance, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
+import { buildProducerProvenance, parseStrictRunAttempt, PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
 
 function allSuccessJobs() {
   return Object.fromEntries(REQUIRED_READY_JOBS.map((j) => [j, "success"]))
@@ -1527,6 +1527,102 @@ test("Section 5.1: manifest.runAttempt rejects string, boolean, null, float, NaN
       fetchImpl: async () => new Response(allProducerSuccessJobs(), { status: 200 }),
     })
     assert.equal(proofs["b22-browser-core"].code, "MISSING_PRODUCER_EVIDENCE", `fetchProducerAttemptProvenance must reject runAttempt=${String(badAttempt)}`)
+  }
+})
+
+// Critical Finding 2: Missing/empty/wrong-type identity => MISSING_PRODUCER_EVIDENCE vs wrong value => PROVENANCE_IDENTITY_MISMATCH
+test("Critical Finding 2: missing vs mismatched identity fields classify distinctly", () => {
+  const missingChecks = [
+    { jobId: undefined },
+    { jobId: "" },
+    { gitHeadSha: undefined },
+    { gitHeadSha: null },
+    { prHeadSha: "" },
+    { baseSha: undefined },
+    { mergeRef: null },
+    { runId: undefined },
+    { runId: "" },
+  ]
+  for (const patch of missingChecks) {
+    const res = evaluateAcceptanceGate(validInput({
+      producerManifests: validManifests({ "b22-browser-core": patch }),
+    }))
+    assert.equal(res.passed, false, `missing patch ${JSON.stringify(patch)} must fail`)
+    assert.ok(res.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)), `Expected MISSING_PRODUCER_EVIDENCE for ${JSON.stringify(patch)}: ${res.errors.join("; ")}`)
+    assert.ok(!res.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)), `Must not emit PROVENANCE_IDENTITY_MISMATCH for missing ${JSON.stringify(patch)}: ${res.errors.join("; ")}`)
+  }
+
+  const mismatchChecks = [
+    { jobId: "wrong-job-id" },
+    { gitHeadSha: "deadbeef" },
+    { prHeadSha: "wrong-pr-head" },
+    { baseSha: "wrong-base" },
+    { mergeRef: "refs/pull/999/merge" },
+    { runId: "111111" },
+  ]
+  for (const patch of mismatchChecks) {
+    const res = evaluateAcceptanceGate(validInput({
+      producerManifests: validManifests({ "b22-browser-core": patch }),
+    }))
+    assert.equal(res.passed, false, `mismatch patch ${JSON.stringify(patch)} must fail`)
+    assert.ok(res.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)), `Expected PROVENANCE_IDENTITY_MISMATCH for ${JSON.stringify(patch)}: ${res.errors.join("; ")}`)
+  }
+
+  // API attemptProof missing field vs wrong field
+  const missingApiRunId = evaluateAcceptanceGate(validInput({
+    producerAttemptProofs: validAttemptProofs({ "b22-browser-core": { runId: "" } }),
+  }))
+  assert.ok(missingApiRunId.errors.some((e) => /\[MISSING_PRODUCER_EVIDENCE\]/.test(e)))
+  assert.ok(!missingApiRunId.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+
+  const wrongApiRunId = evaluateAcceptanceGate(validInput({
+    producerAttemptProofs: validAttemptProofs({ "b22-browser-core": { runId: "111111" } }),
+  }))
+  assert.ok(wrongApiRunId.errors.some((e) => /\[PROVENANCE_IDENTITY_MISMATCH\]/.test(e)))
+})
+
+// Section 6: Producer-side strict runAttempt parsing (no silent coercion)
+test("Section 6: parseStrictRunAttempt & buildProducerProvenance reject invalid runAttempt inputs", () => {
+  assert.equal(parseStrictRunAttempt("1"), 1)
+  assert.equal(parseStrictRunAttempt("12"), 12)
+  assert.equal(parseStrictRunAttempt(3), 3)
+
+  for (const bad of ["0", "-1", "1.5", "1e2", "1a", " 1 ", "", "01", null, undefined, true, false, NaN, Infinity, 1.5, 0, -2, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => parseStrictRunAttempt(bad), /Invalid runAttempt/, `Must reject runAttempt=${String(bad)}`)
+  }
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "prov-attempt-"))
+  try {
+    fs.writeFileSync(
+      path.join(dir, "b22-core.log"),
+      PRODUCER_DEFINITIONS["b22-browser-core"].tests[0].markers.join("\n") + "\n"
+    )
+    assert.throws(() => buildProducerProvenance({
+      jobId: "b22-browser-core",
+      workflowName: "Identity Organization Foundation",
+      gitHeadSha: "merge1234",
+      prHeadSha: "prhead1234",
+      baseSha: "base1234",
+      mergeRef: "refs/pull/716/merge",
+      runId: "999999",
+      runAttempt: "1a",
+      artifactDir: dir,
+    }), /Invalid runAttempt/)
+
+    const ok = buildProducerProvenance({
+      jobId: "b22-browser-core",
+      workflowName: "Identity Organization Foundation",
+      gitHeadSha: "merge1234",
+      prHeadSha: "prhead1234",
+      baseSha: "base1234",
+      mergeRef: "refs/pull/716/merge",
+      runId: "999999",
+      runAttempt: "2",
+      artifactDir: dir,
+    })
+    assert.strictEqual(ok.runAttempt, 2)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })
 

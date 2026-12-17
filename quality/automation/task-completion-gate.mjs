@@ -32,7 +32,7 @@ function isSubstantiveResolutionEvidence(items) {
   return SOURCE_OR_CHANGE_REF_RE.test(joined) && VERIFICATION_REF_RE.test(joined)
 }
 
-export function extractPriorReportFindings(old, priorEntry) {
+export function extractPriorReportFindings(old, priorEntry, historicalScope = null) {
   const label = priorEntry?.id ?? old?.reportId ?? 'unknown'
   if (!old || typeof old !== 'object' || Array.isArray(old)) {
     throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid prior report object: ' + label)
@@ -114,10 +114,19 @@ export function extractPriorReportFindings(old, priorEntry) {
     extractList(old.findings, 'top_level_finding')
   }
 
+  if (old.rows.length === 0) {
+    throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Empty rows in prior report: ' + label)
+  }
+
+  const rowIdsSeen = new Set()
   for (const row of old.rows) {
     if (!row || typeof row !== 'object' || Array.isArray(row) || !text(row.id)) {
       throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Malformed row in prior report: ' + label)
     }
+    if (rowIdsSeen.has(row.id)) {
+      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Duplicate row id ' + row.id + ' in prior report: ' + label)
+    }
+    rowIdsSeen.add(row.id)
     if (typeof row.status !== 'string' || !ALLOWED_ROW_STATUSES.has(row.status)) {
       throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid or missing row status '${String(row.status)}' for ${row.id} in prior report: ${label}`)
     }
@@ -139,10 +148,15 @@ export function extractPriorReportFindings(old, priorEntry) {
       if (!Array.isArray(row.criteria)) {
         throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Missing prior criterion array for row ${row.id} in prior report: ${label}`)
       }
+      const critIdsSeen = new Set()
       for (const c of row.criteria) {
         if (!c || typeof c !== 'object' || Array.isArray(c) || !text(c.id)) {
           throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Malformed criterion in prior report: ' + label)
         }
+        if (critIdsSeen.has(c.id)) {
+          throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Duplicate criterion id ${row.id}/${c.id} in prior report: ${label}`)
+        }
+        critIdsSeen.add(c.id)
         if (typeof c.status !== 'string' || !ALLOWED_CRITERION_STATUSES.has(c.status)) {
           throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid or missing criterion status '${String(c.status)}' for ${row.id}/${c.id} in prior report: ${label}`)
         }
@@ -159,6 +173,99 @@ export function extractPriorReportFindings(old, priorEntry) {
             throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Non-array criterion.findings in prior report: ' + label)
           }
           extractList(c.findings, 'criterion_finding', { requirementId: row.id, criterionId: c.id })
+        }
+      }
+    }
+  }
+
+  if (historicalScope !== null) {
+    if (!historicalScope || typeof historicalScope !== 'object' || Array.isArray(historicalScope) ||
+        historicalScope.schema !== 'TASK-SCOPE-v1' || historicalScope.task !== old.task) {
+      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid or mismatched historical scope for prior report: ' + label)
+    }
+    if (old.scopeVersion !== undefined && old.scopeVersion !== version(historicalScope)) {
+      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Historical scopeVersion mismatch for prior report: ' + label)
+    }
+    if (!Array.isArray(historicalScope.requirements) || historicalScope.requirements.length === 0) {
+      throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Empty historical scope requirements for prior report: ' + label)
+    }
+    const histReqMap = new Map()
+    for (const hr of historicalScope.requirements) {
+      if (!hr || typeof hr !== 'object' || !text(hr.id) || histReqMap.has(hr.id)) {
+        throw Error('UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Invalid historical scope requirement for prior report: ' + label)
+      }
+      histReqMap.set(hr.id, hr)
+    }
+    const rowMap = new Map(old.rows.map(r => [r.id, r]))
+    // For a PASS report, row IDs must match historical scope requirements 1-to-1.
+    // For a non-PASS discovery report, all historical scope requirements must be covered (extra discovered rows are allowed).
+    for (const hr of histReqMap.values()) {
+      if (!rowMap.has(hr.id)) {
+        throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Historical requirement ${hr.id} omitted in prior report: ${label}`)
+      }
+    }
+    if (old.verdict === 'PASS') {
+      for (const rowId of rowMap.keys()) {
+        if (!histReqMap.has(rowId)) {
+          throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Unexpected row ${rowId} absent from historical scope in prior report: ${label}`)
+        }
+      }
+    }
+    for (const hr of histReqMap.values()) {
+      const row = rowMap.get(hr.id)
+      if (row.sources !== undefined) {
+        if (!Array.isArray(hr.sources) || !setEqual(row.sources, hr.sources)) {
+          throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Source mismatch for ${hr.id} in prior report: ${label}`)
+        }
+      } else if (old.verdict === 'PASS') {
+        throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Missing sources on row ${hr.id} in prior PASS report: ${label}`)
+      }
+      if (hr.disposition === 'excluded') {
+        if (row.status !== 'AUTHORIZED EXCLUSION') {
+          throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Excluded requirement ${hr.id} has non-exclusion status '${row.status}' in prior report: ${label}`)
+        }
+        if (row.authorizationSource !== undefined && row.authorizationSource !== hr.exclusion?.source) {
+          throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Wrong exclusion source for ${hr.id} in prior report: ${label}`)
+        }
+        if (Array.isArray(row.criteria) && row.criteria.length > 0) {
+          throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Excluded requirement ${hr.id} must have empty criteria in prior report: ${label}`)
+        }
+        continue
+      }
+      if (row.status === 'AUTHORIZED EXCLUSION') {
+        throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Unauthorized exclusion of required requirement ${hr.id} in prior report: ${label}`)
+      }
+      const histCriteria = Array.isArray(hr.criteria) ? hr.criteria : []
+      if (histCriteria.length === 0) {
+        throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Historical required requirement ${hr.id} has no criteria in prior report: ${label}`)
+      }
+      const allowLegacyNoCriteria = old.verdict !== 'PASS' && old.historyVersion == null && row.criteria === undefined
+      if (!allowLegacyNoCriteria) {
+        const critMap = new Map(row.criteria.map(c => [c.id, c]))
+        const histCritIds = histCriteria.map(c => c.id)
+        if (!setEqual([...critMap.keys()], histCritIds)) {
+          throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Criterion coverage mismatch for ${hr.id} in prior report: ${label}`)
+        }
+        for (const hc of histCriteria) {
+          const c = critMap.get(hc.id)
+          if (hc.disposition === 'excluded') {
+            if (c.status !== 'AUTHORIZED EXCLUSION') {
+              throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Excluded criterion ${hr.id}/${hc.id} has non-exclusion status '${c.status}' in prior report: ${label}`)
+            }
+            if (c.authorizationSource !== undefined && c.authorizationSource !== hc.exclusion?.source) {
+              throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Wrong criterion exclusion source for ${hr.id}/${hc.id} in prior report: ${label}`)
+            }
+          } else {
+            if (c.status === 'AUTHORIZED EXCLUSION') {
+              throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Unauthorized exclusion of required criterion ${hr.id}/${hc.id} in prior report: ${label}`)
+            }
+            if (old.verdict === 'PASS' && c.status === 'VERIFIED' && c.proof !== undefined) {
+              const proofOk = hc.proofKinds !== undefined ? hc.proofKinds.includes(c.proof) : c.proof === hc.proof
+              if (!proofOk) {
+                throw Error(`UNREADABLE_OR_UNRECONCILABLE_LEGACY_REPORT: Proof mismatch for ${hr.id}/${hc.id} in prior PASS report: ${label}`)
+              }
+            }
+          }
         }
       }
     }
@@ -249,6 +356,7 @@ function readHistory(scope, history, read) {
     checkedFile(reports.get(p.id),read)
   }
   const versions = new Set()
+  const scopeByVersion = new Map()
   const currentSources = index(scope.sources,'current source')
   const currentRequirements = index(scope.requirements,'current requirement')
   const currentDeliveries = index(scope.deliveries,'current delivery')
@@ -261,7 +369,7 @@ function readHistory(scope, history, read) {
     const old = JSON.parse(checkedFile(entry,read))
     const v = version(old)
     need(old?.schema === 'TASK-SCOPE-v1' && old.task === scope.task, 'Invalid historical scope')
-    versions.add(v); latest = v
+    versions.add(v); scopeByVersion.set(v, old); latest = v
     for (const src of index(old.sources,'historical source').values()) {
       const cur = currentSources.get(src.id)
       need(cur && ['kind','reference','revision','sha256'].every(k => cur[k] === src[k]),
@@ -326,8 +434,9 @@ function readHistory(scope, history, read) {
   for (const p of prior.values()) {
     const old = JSON.parse(checkedFile(p,read))
     need(versions.has(old.scopeVersion), 'Prior report scope is absent from anchored history: ' + p.id)
+    extractPriorReportFindings(old, p, scopeByVersion.get(old.scopeVersion))
   }
-  return history.sha256
+  return { historyVersion: history.sha256, scopeByVersion }
 }
 
 export function taskSnapshot(scope, { read = readFileSync, target = readIntegratedTarget, history } = {}) {
@@ -495,15 +604,17 @@ export function taskSnapshot(scope, { read = readFileSync, target = readIntegrat
       }
     }
   }
-  const historyVersion = readHistory(scope,history,read)
+  const { historyVersion, scopeByVersion } = readHistory(scope,history,read)
   const integrated = target(scope.ref)
   need(integrated?.repository === REPO && integrated.ref === scope.ref && sha(integrated.head) && sha(integrated.tree), 'Invalid integrated target')
-  return { task:scope.task, scopeVersion:version(scope), historyVersion, target:integrated }
+  return { task:scope.task, scopeVersion:version(scope), historyVersion, target:integrated, _scopeByVersion: scopeByVersion }
 }
 
 // This validates observable consistency, not semantic coverage, authorization, or genuine independent reasoning.
 export function checkTask(scope, report, closure, options = {}) {
   const current = taskSnapshot(scope,options)
+  const scopeByVersion = current._scopeByVersion
+  delete current._scopeByVersion
   const identity = x => x?.task === current.task && x.scopeVersion === current.scopeVersion && x.historyVersion === current.historyVersion && equal(x.target,current.target)
   need(report?.schema === FORMAT && text(report.reportId) && identity(report), 'Stale or wrong task audit')
   // A per-PR GAP report (TASK-GAP-AUDIT-v2) is evidence for that PR only; it
@@ -566,7 +677,7 @@ export function checkTask(scope, report, closure, options = {}) {
     if (r.priorSchema !== undefined) {
       need(r.priorSchema === old.schema, 'Prior schema mismatch in reconciliation: ' + p.id)
     }
-    const inv = extractPriorReportFindings(old, p)
+    const inv = extractPriorReportFindings(old, p, scopeByVersion?.get(old.scopeVersion) ?? null)
     if (inv.findings.length === 0) {
       need(evidence(r.evidence), 'Missing reconciliation evidence for zero-finding prior report: ' + p.id)
     } else {
@@ -629,7 +740,7 @@ export function checkTask(scope, report, closure, options = {}) {
       (Array.isArray(report.scenarioRows) && report.scenarioRows.length === 0),
       'Unexpected scenario evidence for none-applicable task')
   }
-  need(equal(current,taskSnapshot(scope,options)), 'Task evidence changed during check')
+  need(equal(current,(() => { const s = taskSnapshot(scope,options); delete s._scopeByVersion; return s })()), 'Task evidence changed during check')
   const requiredRows = [...requirements.values()].filter(r => r.disposition === 'required')
   const criteria = requiredRows.flatMap(r => r.criteria)
   return { ...current, reportId:report.reportId, reportVersion:version(report), closureVersion:version(closure), result:'TASK COMPLETION METADATA VERIFIED',
