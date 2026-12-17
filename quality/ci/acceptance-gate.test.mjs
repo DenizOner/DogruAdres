@@ -207,6 +207,74 @@ test("produce-provenance: isolated B22 audit recovery requires every native leas
   }
 })
 
+test("produce-provenance: B22 timing parser rejects every missing, malformed and unsafe event/summary state", () => {
+  const event = {
+    version: 1, index: 1, elapsedMs: 100, sincePreviousMs: 100,
+    marker: "PASS B22 scenario coverage",
+  }
+  const summary = {
+    version: 1, markerCount: 1, durationMs: 120, exitCode: 0, exitSignal: null,
+  }
+  const render = (events = [event], summaryValue = summary, summaryCount = 1) => [
+    ...events.map((value) => "B22_SCENARIO_TIMING " + JSON.stringify(value)),
+    ...Array.from({ length: summaryCount }, () =>
+      "B22_SCENARIO_TIMING_SUMMARY " + JSON.stringify(summaryValue)
+    ),
+  ].join("\n")
+  const rejects = (log, reason) => assert.throws(
+    () => parseB22ScenarioTiming(log),
+    reason
+  )
+
+  // Missing/ambiguous envelope and invalid JSON are all fail-closed.
+  rejects("B22_SCENARIO_TIMING_SUMMARY " + JSON.stringify(summary), /missing or ambiguous/)
+  rejects(render([event], summary, 2), /missing or ambiguous/)
+  rejects("B22_SCENARIO_TIMING {not-json}\nB22_SCENARIO_TIMING_SUMMARY " +
+    JSON.stringify(summary), /event JSON invalid/)
+  rejects("B22_SCENARIO_TIMING " + JSON.stringify(event) +
+    "\nB22_SCENARIO_TIMING_SUMMARY {not-json}", /summary JSON invalid/)
+
+  // Event object, schema version and contiguous one-based sequence.
+  rejects(render([null]), /event invalid/)
+  rejects(render([{ ...event, version: 2 }]), /event invalid/)
+  rejects(render([{ ...event, index: 2 }]), /event invalid/)
+
+  // Monotonic timestamps and exact deltas; exercise every numeric validation.
+  rejects(render([{ ...event, elapsedMs: "100" }]), /event invalid/)
+  rejects(render([{ ...event, elapsedMs: -1, sincePreviousMs: 0 }]), /event invalid/)
+  rejects(render([{ ...event, sincePreviousMs: "100" }]), /event invalid/)
+  rejects(render([{ ...event, sincePreviousMs: -1 }]), /event invalid/)
+  rejects(render([
+    event,
+    { ...event, index: 2, elapsedMs: 50, sincePreviousMs: 0 },
+  ]), /event invalid/)
+  rejects(render([{ ...event, sincePreviousMs: 99 }]), /event invalid/)
+
+  // Markers must be bounded source-authored PASS evidence, never arbitrary log text.
+  rejects(render([{ ...event, marker: null }]), /event invalid/)
+  rejects(render([{ ...event, marker: "OBSERVED B22 scenario" }]), /event invalid/)
+  rejects(render([{ ...event, marker: "PASS B22 " + "x".repeat(401) }]), /event invalid/)
+
+  // Summary object, count, duration and child exit state are all mandatory.
+  rejects(render([event], null), /summary invalid/)
+  rejects(render([event], { ...summary, version: 2 }), /summary invalid/)
+  rejects(render([event], { ...summary, markerCount: 2 }), /summary invalid/)
+  rejects(render([event], { ...summary, durationMs: "120" }), /summary invalid/)
+  rejects(render([
+    event,
+    { ...event, index: 2, elapsedMs: 260, sincePreviousMs: 160 },
+  ], { ...summary, markerCount: 2, durationMs: 250 }), /summary invalid/)
+  rejects(render([{ ...event, elapsedMs: 0, sincePreviousMs: 0 }],
+    { ...summary, durationMs: 0 }), /summary invalid/)
+  rejects(render([event], { ...summary, exitCode: 1 }), /summary invalid/)
+  rejects(render([event], { ...summary, exitSignal: "SIGTERM" }), /summary invalid/)
+
+  const accepted = parseB22ScenarioTiming(render([event], summary))
+  assert.equal(accepted.markerCount, 1)
+  assert.equal(accepted.durationMs, 120)
+  assert.equal(accepted.events[0].sincePreviousMs, 100)
+})
+
 test("acceptance-gate: passes when ready PR has all required jobs, artifacts, hashes, and producer provenance", () => {
   const res = evaluateAcceptanceGate(validInput())
   assert.equal(res.passed, true, res.errors.join("; "))
