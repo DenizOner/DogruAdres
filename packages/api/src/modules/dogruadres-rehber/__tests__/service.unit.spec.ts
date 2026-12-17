@@ -626,7 +626,7 @@ describe("RehberModuleService", () => {
     const linked = await svc.linkPersonToContact(
       "daorg_1",
       card.id,
-      { person_id: "daprs_target" },
+      { person_id: "daprs_target", linked_membership_id: "daomem_target" },
       adapter,
       { transactionManager: txManager } as any
     )
