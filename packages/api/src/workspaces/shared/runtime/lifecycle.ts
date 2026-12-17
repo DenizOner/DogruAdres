@@ -49,12 +49,16 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
   // KM-20 (#780): server-authoritative preferences win after login.
   // Cookie above is only the pre-login helper; once a session exists we
   // fetch canonical preferences and re-apply (same Person, any device).
-  if(typeof fetch==='function'){
-    fetch('/personal/appearance',{credentials:'same-origin'})
-      .then(r=>r.ok?r.json():null)
-      .then(d=>{if(d&&d.preferences)applyPersonalAppearance(d.preferences);})
-      .catch(()=>{});
+  async function refreshPersonalAppearance(){
+    if(typeof fetch!=='function')return;
+    try{
+      const r=await fetch('/personal/appearance',{credentials:'same-origin'});
+      if(!r.ok)return;
+      const d=await r.json().catch(()=>null);
+      if(d&&d.preferences)applyPersonalAppearance(d.preferences);
+    }catch{}
   }
+  void refreshPersonalAppearance();
   if(el('personal-appearance-panel')){
     el('personal-appearance-panel').onsubmit=async e=>{
       e.preventDefault();
@@ -275,7 +279,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     if(isPersRoute&&platformMailLinkToken&&!document.hidden&&
        (!platformMailLinkPreservedPerson||platformMailLinkPreservedPerson===me.person_id))
       setHidden('platform-closing-email-link-panel',false);
-    setHidden('da-session-loading',true);mfaFlowActive=false;setHidden('login',true);setHidden('register-details',true);setHidden('session-lock',false);if(el('session-lock'))el('session-lock').disabled=false;setHidden('notification-bell',false);void notifications();setHidden('workspace',false);resetIdleTimer();status('Oturum açık');
+    setHidden('da-session-loading',true);mfaFlowActive=false;setHidden('login',true);setHidden('register-details',true);setHidden('session-lock',false);if(el('session-lock'))el('session-lock').disabled=false;setHidden('notification-bell',false);void notifications();void refreshPersonalAppearance();setHidden('workspace',false);resetIdleTimer();status('Oturum açık');
     if(isPersRoute){
       // A legacy personal URL must not retain or imply an Organization scope.
       const personalQuery=new URLSearchParams(location.search);
