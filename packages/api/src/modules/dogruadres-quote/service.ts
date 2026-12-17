@@ -56,6 +56,53 @@ export type QuoteAuthorizationAdapter = (
 ) => Promise<VerifiedQuoteMutation>
 export type QuoteMutationContext = Context
 
+/** Resolve the SQL executor used by contact quote history.
+ * Kept as a pure adapter so each Medusa/MikroORM fallback can be tested
+ * without invoking the @InjectTransactionManager method decorator.
+ */
+export function resolveQuoteHistoryExecutor_(
+  sharedContext: any,
+  moduleConnection: { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined,
+  baseRepository: any,
+  injected?: (sql: string, params: unknown[]) => Promise<any>,
+) {
+  type PgExecutor = { execute: (sql: string, params: unknown[]) => Promise<any> }
+  if (injected) return { execute: injected } as PgExecutor
+  const tm = sharedContext?.transactionManager as PgExecutor | undefined
+  if (tm) return { execute: (sql: string, params: unknown[]) => tm.execute(sql, params) } as PgExecutor
+  // Runtime fallback: @InjectTransactionManager normally injects a
+  // transactionManager (baseRepository_.transaction), but a caller
+  // that passes an explicit context object WITHOUT one skips that
+  // branch, and some scope setups never reach the decorator at all.
+  // Fall back to the Medusa module connection (same ? dialect as
+  // __pg_connection__.raw, proven in this repo), then the driver
+  // connection's execute(). NOTE: MikroORM v6's EntityManager has NO
+  // execute() method at all (verified in @mikro-orm/core 6.6.17
+  // EntityManager.js — em.execute is dead code); raw SQL belongs on
+  // AbstractSqlConnection.execute(queryOrKnex, params, 'all', ctx)
+  // reached via em.getConnection(). Concrete ordering is
+  // tm -> __pg_connection__ -> connection.execute.
+  if (moduleConnection && typeof moduleConnection.raw === "function") {
+    return {
+      execute: async (sql: string, params: unknown[]) => (await moduleConnection.raw!(sql, params))?.rows ?? [],
+    } as PgExecutor
+  }
+  const em = baseRepository?.__em__ as any
+  const conn = typeof em?.getConnection === "function" ? em.getConnection() : undefined
+  if (conn && typeof conn.execute === "function") {
+    return { execute: (sql: string, params: unknown[]) => conn.execute(sql, params) } as PgExecutor
+  }
+  const repoConn = baseRepository?.getConnection?.() as any
+  if (repoConn && typeof repoConn.execute === "function") {
+    return { execute: (sql: string, params: unknown[]) => repoConn.execute(sql, params) } as PgExecutor
+  }
+  return {
+    execute: async () => {
+      throw new Error("QUOTE_HISTORY_PG_UNAVAILABLE")
+    },
+  } as PgExecutor
+}
+
 const QuoteBaseService = MedusaService({
   Quote,
   QuoteVersion,
@@ -496,48 +543,12 @@ export default class QuoteModuleService extends QuoteBaseService {
   ) {
     const limit = clampPageLimit_(options?.limit)
     const cursor = decodeQuoteCursor(options?.cursor)
-    type PgExecutor = { execute: (sql: string, params: unknown[]) => Promise<any> }
-    const resolveExecutor = (): PgExecutor => {
-      const injected = (this as any).quoteHistoryPgExecute_ as
-        | ((sql: string, params: unknown[]) => Promise<any>)
-        | undefined
-      if (injected) return { execute: injected }
-      const tm = (sharedContext as any)?.transactionManager as PgExecutor | undefined
-      if (tm) return { execute: (sql, params) => tm.execute(sql, params) }
-      // Runtime fallback: @InjectTransactionManager normally injects a
-      // transactionManager (baseRepository_.transaction), but a caller
-      // that passes an explicit context object WITHOUT one skips that
-      // branch, and some scope setups never reach the decorator at all.
-      // Fall back to the Medusa module connection (same ? dialect as
-      // __pg_connection__.raw, proven in this repo), then the driver
-      // connection's execute(). NOTE: MikroORM v6's EntityManager has NO
-      // execute() method at all (verified in @mikro-orm/core 6.6.17
-      // EntityManager.js — em.execute is dead code); raw SQL belongs on
-      // AbstractSqlConnection.execute(queryOrKnex, params, 'all', ctx)
-      // reached via em.getConnection(). Concrete ordering is
-      // tm -> __pg_connection__ -> connection.execute.
-      const pgConn = (this as any).__pg_connection__ as { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined
-      if (pgConn && typeof pgConn.raw === "function") {
-        return {
-          execute: async (sql, params) => (await pgConn.raw!(sql, params))?.rows ?? [],
-        }
-      }
-      const em = (this as any).baseRepository_?.__em__ as any
-      const conn = typeof em?.getConnection === "function" ? em.getConnection() : undefined
-      if (conn && typeof conn.execute === "function") {
-        return { execute: (sql, params) => conn.execute(sql, params) }
-      }
-      const repoConn = (this as any).baseRepository_?.getConnection?.() as any
-      if (repoConn && typeof repoConn.execute === "function") {
-        return { execute: (sql, params) => repoConn.execute(sql, params) }
-      }
-      return {
-        execute: async () => {
-          throw new Error("QUOTE_HISTORY_PG_UNAVAILABLE")
-        },
-      }
-    }
-    const executor = resolveExecutor()
+    const executor = resolveQuoteHistoryExecutor_(
+      sharedContext,
+      (this as any).__pg_connection__,
+      (this as any).baseRepository_,
+      (this as any).quoteHistoryPgExecute_,
+    )
     const cursorT = cursor?.t ?? null
     const cursorId = cursor?.id ?? null
     // Placeholder order mirrors QUOTE_CONTACT_HISTORY_PAGE_SQL exactly:

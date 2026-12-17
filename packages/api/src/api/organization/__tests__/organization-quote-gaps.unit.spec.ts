@@ -8,7 +8,7 @@
  * - G04 cursor pagination completeness (>100) and contact-history
  *   union/relation semantics; detail-route error masking fix
  */
-import QuoteModuleService, { decodeQuoteCursor, encodeQuoteCursor } from "../../../modules/dogruadres-quote/service"
+import QuoteModuleService, { decodeQuoteCursor, encodeQuoteCursor, resolveQuoteHistoryExecutor_ } from "../../../modules/dogruadres-quote/service"
 import { vehicleDocumentLines, renderQuotePdf, renderQuoteJpg, pdfHexToText } from "../../../modules/dogruadres-quote/document-renderer"
 import { missingQuoteCompanyFields, createQuoteSchema, updateQuoteSchema } from "../../../modules/dogruadres-quote/validation"
 import { DOGRUADRES_QUOTE_MODULE } from "../../../modules/dogruadres-quote"
@@ -610,33 +610,41 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     expect(result.next_cursor).toBeNull()
   })
 
-  it("uses __pg_connection__.raw and unwraps rows from the real module-connection result", async () => {
-    const svc = makeSvc()
+  it("__pg_connection__.raw is the second executor and unwraps .rows", async () => {
     const calls: string[] = []
-    svc.baseRepository_ = {}
-    svc.__pg_connection__ = { raw: async (sql: string) => { calls.push(sql); return { rows: await executeRows(sql) } } }
-    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, { transactionManager: {} } as any)
+    const executor = resolveQuoteHistoryExecutor_({}, { raw: async (sql: string) => { calls.push(sql); return { rows: await executeRows(sql) } } }, {})
+    const page = await executor.execute("WITH page AS (SELECT 1)", [])
+    const sends = await executor.execute("SELECT * FROM da_quote_send", [])
     expect(calls).toHaveLength(2)
-    expect(result.quotes[0].id).toBe("daqt_history_adapter")
-    expect(result.quotes[0].sends[0].id).toBe("daqs_history_adapter")
+    expect(page).toEqual(makePage())
+    expect(sends).toEqual(makeSend())
   })
 
-  it("uses the MikroORM EntityManager connection when the direct module connection is absent", async () => {
-    const svc = makeSvc()
+  it("uses the MikroORM EntityManager connection when the module connection is absent", async () => {
     const calls: string[] = []
-    svc.baseRepository_ = { __em__: { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) } }
-    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, { transactionManager: {} } as any)
+    const baseRepository = { __em__: { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) } }
+    const executor = resolveQuoteHistoryExecutor_({}, undefined, baseRepository)
+    const page = await executor.execute("WITH page AS (SELECT 1)", [])
+    const sends = await executor.execute("SELECT * FROM da_quote_send", [])
     expect(calls).toHaveLength(2)
-    expect(result.quotes[0].relation).toBe("recipient")
+    expect(page).toEqual(makePage())
+    expect(sends).toEqual(makeSend())
   })
 
   it("uses the repository connection fallback when EntityManager connection is unavailable", async () => {
-    const svc = makeSvc()
     const calls: string[] = []
-    svc.baseRepository_ = { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) }
-    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, { transactionManager: {} } as any)
+    const baseRepository = { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) }
+    const executor = resolveQuoteHistoryExecutor_({}, undefined, baseRepository)
+    const page = await executor.execute("WITH page AS (SELECT 1)", [])
+    const sends = await executor.execute("SELECT * FROM da_quote_send", [])
     expect(calls).toHaveLength(2)
-    expect(result.quotes[0].sends[0].recipient_contact_id).toBe(CONTACT)
+    expect(page).toEqual(makePage())
+    expect(sends).toEqual(makeSend())
+  })
+
+  it("fails closed when no transaction/module/repository executor exists", async () => {
+    const executor = resolveQuoteHistoryExecutor_({}, undefined, {})
+    await expect(executor.execute("SELECT 1", [])).rejects.toThrow("QUOTE_HISTORY_PG_UNAVAILABLE")
   })
 
 })
