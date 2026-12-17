@@ -422,6 +422,59 @@ test("S20: type-only external re-exports and import-equals remain structural", (
   } finally { cleanup(dir) }
 })
 
+test("S22: uninitialized class fields follow the owning TypeScript target", () => {
+  const apiSource = [
+    "export class LegacyTarget {",
+    "  value: string",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const adminSource = [
+    "export class ModernTarget {",
+    "  value: string",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({
+    base: {},
+    head: {
+      "packages/api/src/modules/x/legacy-target.ts": apiSource,
+      "apps/admin/src/modern-target.ts": adminSource,
+    },
+  })
+  try {
+    mkdirSync(join(dir, "packages/api"), { recursive: true })
+    writeFileSync(join(dir, "packages/api/tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2021" } }))
+    mkdirSync(join(dir, "apps/admin"), { recursive: true })
+    writeFileSync(join(dir, "apps/admin/tsconfig.app.json"), JSON.stringify({ compilerOptions: { target: "ES2022", useDefineForClassFields: true } }))
+    const lcov = writeLcov(dir, [
+      { sf: "packages/api/src/modules/x/legacy-target.ts", lines: [] },
+      { sf: "apps/admin/src/modern-target.ts", lines: [[1, 1]] },
+    ])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 1, "the ES2022 runtime field must remain uncovered: " + result.combined)
+    assert.ok(result.stdout.includes("apps/admin/src/modern-target.ts:2"), "expected emitted field line to fail: " + result.stdout)
+    assert.ok(!result.stdout.includes("packages/api/src/modules/x/legacy-target.ts:2"), "ES2021 erased field must stay structural: " + result.stdout)
+  } finally { cleanup(dir) }
+})
+
+test("S23: abstract and declared fields remain non-runtime under useDefineForClassFields", () => {
+  const content = [
+    "abstract class Contract {",
+    "  abstract id: string",
+    "  declare optional: string",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({
+    base: {},
+    head: { "apps/vendor/src/contracts.ts": content },
+  })
+  try {
+    mkdirSync(join(dir, "apps/vendor"), { recursive: true })
+    writeFileSync(join(dir, "apps/vendor/tsconfig.app.json"), JSON.stringify({ compilerOptions: { target: "ES2022", useDefineForClassFields: true } }))
+    const lcov = writeLcov(dir, [{ sf: "apps/vendor/src/contracts.ts", lines: [] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, "abstract/declare fields are erased: " + result.combined)
+  } finally { cleanup(dir) }
+})
 test("S21: runtime import-equals is not silently classified as a type declaration", () => {
   const content = 'import Legacy = require("./legacy")' + String.fromCharCode(10)
   const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/legacy.ts": content } })

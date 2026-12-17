@@ -16,6 +16,7 @@ import { execFileSync } from "node:child_process"
 import { readFileSync, statSync } from "node:fs"
 import { pathToFileURL } from "node:url"
 import { createRequire } from "node:module"
+import { dirname, resolve } from "node:path"
 import { classifyCoverageSource, validateCoverageEvidence } from "./coverage-source-matrix.mjs"
 import { getCoveragePolicy, validateCodecovPolicy } from "./coverage-policy.mjs"
 
@@ -275,6 +276,38 @@ const OMITTED_RUNTIME_WRAPPERS = new Set([
   ts.SyntaxKind.PartiallyEmittedExpression,
 ])
 
+// Production roots use distinct compiler configurations. Class fields without
+// initializers are runtime declarations only when useDefineForClassFields is
+// enabled; resolve the actual project config instead of guessing from syntax.
+const CLASS_FIELD_TSCONFIGS = [
+  { prefix: "packages/api/", path: "packages/api/tsconfig.json" },
+  { prefix: "apps/storefront/", path: "apps/storefront/tsconfig.json" },
+  { prefix: "apps/admin/src/", path: "apps/admin/tsconfig.app.json" },
+  { prefix: "apps/vendor/src/", path: "apps/vendor/tsconfig.app.json" },
+]
+const CLASS_FIELD_OPTIONS_CACHE = new Map()
+
+function getClassFieldOptions(file) {
+  const config = CLASS_FIELD_TSCONFIGS.find((entry) => file.startsWith(entry.prefix))
+  if (!config) throw new Error("MISSING_CLASS_FIELD_TSCONFIG:" + file)
+  if (CLASS_FIELD_OPTIONS_CACHE.has(config.path)) return CLASS_FIELD_OPTIONS_CACHE.get(config.path)
+  const configPath = resolve(REPO_ROOT, config.path)
+  const read = ts.readConfigFile(configPath, ts.sys.readFile)
+  if (read.error) throw new Error("TSCONFIG_READ_ERROR:" + config.path + ":" + ts.flattenDiagnosticMessageText(read.error.messageText, " "))
+  const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, dirname(configPath), undefined, configPath)
+  if (parsed.errors.length) throw new Error("TSCONFIG_PARSE_ERROR:" + config.path + ":" + ts.flattenDiagnosticMessageText(parsed.errors[0].messageText, " "))
+  const options = {
+    useDefineForClassFields: parsed.options.useDefineForClassFields ??
+      ((parsed.options.target ?? ts.ScriptTarget.ES3) >= ts.ScriptTarget.ES2022),
+  }
+  CLASS_FIELD_OPTIONS_CACHE.set(config.path, options)
+  return options
+}
+
+function hasModifier(node, kind) {
+  return Boolean(node.modifiers?.some((modifier) => modifier.kind === kind))
+}
+
 function getAstExecutableLines(file, content) {
   const dot = file.lastIndexOf(".")
   const extension = dot >= 0 ? file.slice(dot).toLowerCase() : ""
@@ -327,7 +360,15 @@ function getAstExecutableLines(file, content) {
     }
     if (ts.isPropertyDeclaration(node)) {
       if (node.decorators) for (const decorator of node.decorators) visit(decorator)
-      if (node.initializer) visit(node.initializer)
+      if (node.initializer) {
+        markStart(node)
+        visit(node.initializer)
+      } else if (!hasModifier(node, ts.SyntaxKind.AbstractKeyword) && !hasModifier(node, ts.SyntaxKind.DeclareKeyword)) {
+        const extension = file.slice(file.lastIndexOf(".")).toLowerCase()
+        const emitted = [".js", ".jsx", ".mjs", ".cjs"].includes(extension) ||
+          getClassFieldOptions(file).useDefineForClassFields
+        if (emitted) markStart(node)
+      }
       return
     }
     if (ts.isVariableStatement(node)) {
