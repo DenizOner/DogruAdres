@@ -826,10 +826,8 @@ async function run(){
           "Missing real Access/Index receipt, redaction and Organization timeline delivery for platform policy changes")
         assert.ok(audit.includes("PASS B22 real audit relay: primary native Customer Staff HTTPS policy events delivered with Customer actor, redacted durable ACKs and scoped Owner timeline"),
           "Missing linked Customer Staff HTTP producer and Access/Index relay acceptance")
-        for(const proof of ["PASS B22 audit real ACK: committed receipt lost,",
-          "PASS B22 audit natural lease: DB clock 60s,",
-          "PASS B22 audit native scheduler and crash restart: true Medusa cron,"])
-          assert.ok(audit.includes(proof),"Missing genuine native audit recovery: "+proof)
+        // The natural 60s lease, SIGKILL and native cron recovery now run
+        // in the separate b22-audit job with its own PostgreSQL 16 database.
       }
 
       if (scope === "b02") {
