@@ -114,12 +114,12 @@ test("Vehicle/Quote E2E proof is an exact allowlisted mandatory line, not a pref
 
 
 test("B22 child output relay and timing evidence use real LF boundaries", () => {
-  const realDelimiter = String.raw\`pending.indexOf("\\n")\`
-  const escapedDelimiter = String.raw\`pending.indexOf("\\\\n")\`
-  const realRelay = String.raw\`process.stdout.write(line+"\\n")\`
-  const escapedRelay = String.raw\`process.stdout.write(line+"\\\\n")\`
-  const realTiming = String.raw\`})+"\\n")\`
-  const escapedTiming = String.raw\`})+"\\\\n")\`
+  const realDelimiter = 'pending.indexOf("\\n")'
+  const escapedDelimiter = 'pending.indexOf("\\\\n")'
+  const realRelay = 'process.stdout.write(line+"\\n")'
+  const escapedRelay = 'process.stdout.write(line+"\\\\n")'
+  const realTiming = '})+"\\n")'
+  const escapedTiming = '})+"\\\\n")'
 
   assert.ok(consumer.includes(realDelimiter), "Child stdout must split on actual LF")
   assert.ok(!consumer.includes(escapedDelimiter), "Child stdout must not split on literal backslash-n")
