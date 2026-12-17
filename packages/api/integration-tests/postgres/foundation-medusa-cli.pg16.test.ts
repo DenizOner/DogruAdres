@@ -192,6 +192,23 @@ async function run(){
       const ledger=await target.unsafe("select count(*)::int as n from mikro_orm_migrations where name like 'Migration2026102%'")
       assert.ok(Number(ledger[0].n)>=1,"No Foundation migration history from Medusa CLI")
       if(scope==="b22-ui"){
+        // Fail before starting Chrome if a shared MikroORM migration-ledger
+        // collision skipped the HR repair. The marker makes this schema
+        // prerequisite explicit in B22 provenance/logs.
+        const hrRepair=await target.unsafe(
+          "select count(*)::int as n from mikro_orm_migrations where name='Migration20261217160000'"
+        )
+        assert.equal(Number(hrRepair[0]?.n),1,
+          "HR unique migration-ledger repair was not applied by native Medusa CLI")
+        const hrColumn=await target.unsafe(
+          "select count(*)::int as n from information_schema.columns where table_schema='public' and table_name='da_hr_employee' and column_name='linked_membership_id'"
+        )
+        assert.equal(Number(hrColumn[0]?.n),1,
+          "HR linked_membership_id column missing after native Medusa CLI migration")
+        process.stdout.write(
+          "PASS B22 HR migration ledger: unique HR repair recorded and linked_membership_id present on native PG16 child DB\\n"
+        )
+
         // SQL-only acceptance before the long, unrelated native Chrome flow:
         // LIKE copies the ACTUAL migrated CHECK and defaults, but NOT foreign
         // keys. The task-owned scratch table never contains a real Person.
