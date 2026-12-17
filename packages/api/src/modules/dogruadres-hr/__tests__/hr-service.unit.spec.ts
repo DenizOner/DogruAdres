@@ -573,4 +573,19 @@ describe("HR service (doubled CRUD seam)", () => {
     expect(cols.notifications.rows).toHaveLength(0)
     expect(calls.some(sql => sql.includes("da_organization_membership"))).toBe(true)
   })
+  it("REM-06: no preference row keeps the receipt and does not enqueue a digest", async () => {
+    const { svc, ctx } = makeService()
+    const calls: string[] = []
+    ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
+      calls.push(sql)
+      if (sql.includes("insert into da_hr_notification_receipt")) return [{ id: params[0] }]
+      if (sql.includes("to_regclass")) return [{ present: true }]
+      if (sql.includes("select preferences from da_person_notification_preference")) return []
+      return []
+    }
+    await expect((svc as any).notifyHr_(ctx, ORG, null, "document.expiring", ["daprs_owner"], "expiry:no-pref-row")).resolves.toBeUndefined()
+    expect(calls.some(sql => sql.includes("insert into da_hr_notification_receipt"))).toBe(true)
+    expect(calls.some(sql => sql.includes("select preferences from da_person_notification_preference"))).toBe(true)
+    expect(calls.some(sql => sql.includes("insert into da_notification_digest_queue"))).toBe(false)
+  })
 })

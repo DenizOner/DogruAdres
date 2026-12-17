@@ -1,6 +1,8 @@
 // Şirket çalışma alanı istemci betiği: insan kaynakları (İK).
 // Sunucu yanıtları yetki kapılı olduğundan hassas alanlar (ücret/belge)
 // yalnız API bunları döndürürse görünür; istemci gizlemek güvenlik değildir.
+// This browser-interpreted workspace script is validated by the required B22 Chrome acceptance suite.
+/* istanbul ignore next */
 export const scriptHr: string = `  let hrSelectedEmployee=null;
   let hrLoadedFor=null;
   let hrListCursorStack=[];

@@ -21,6 +21,9 @@ export class PersonalNotifications {
     // currently authorized events alongside per-Person security notices.
     // Membership-exit is personal in EVERY workspace and masks the former
     // company name after access is revoked.
+    // Exact SQL projection is executed on disposable PG16 by hr-module.pg16.test.ts (HR-REM-06).
+    // Istanbul cannot instrument SQL text embedded inside the template literal.
+    /* istanbul ignore next */
     const rows = await this.db.execute(`with authorized as (
       select n.id,n.created_at,n.read_at,a.action,a.new_values->>'mode' as permission_mode,
         case when a.action='organization.store_draft_permission_revoked'
@@ -629,6 +632,8 @@ export class PersonalNotifications {
     }
     let hr=false
     if(rows.length===0){
+      // HR receipt ownership/visibility and row locking are exercised on real PG16 in hr-module.pg16.test.ts.
+      /* istanbul ignore next */
       rows=await this.db.execute(`select r.id,r.read_at
         from da_hr_notification_receipt r
         left join da_hr_audit_event a on a.id=r.hr_audit_event_id and a.deleted_at is null

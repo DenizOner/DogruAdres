@@ -100,4 +100,28 @@ describe("PersonalNotifications HR projection", () => {
     expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("update da_hr_notification_receipt"))).toBe(false)
     expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("notification.read"))).toBe(false)
   })
+  it("preserves the pre-existing membership-joined notification projection beside HR events", async () => {
+    const db = makeDb()
+    db.execute.mockResolvedValueOnce([{
+      unread_count: 1, total: 1,
+      items: [{ id: "danot_legacy_joined", created_at: "2026-12-17T08:00:00Z", read_at: null, action: "organization.membership_joined", permission_mode: null, organization_name: "Eski Akış A.Ş." }],
+    }])
+    const result = await new PersonalNotifications(db as any).list(TOKEN)
+    expect(result.notifications[0]).toMatchObject({
+      id: "danot_legacy_joined", title: "Şirkete hoş geldiniz", context: "Eski Akış A.Ş.",
+    })
+    expect(result.notifications[0].description).toContain("Şirket üyeliğiniz etkinleştirildi")
+  })
+
+  it("still marks a Foundation-owned legacy receipt read when it is not an HR receipt", async () => {
+    const db = makeDb()
+    db.execute.mockImplementation(async (sql: string) => {
+      if (sql.includes("from da_notification_receipt n")) return [{ id: "danot_legacy_read", read_at: null }]
+      return []
+    })
+    await expect(new PersonalNotifications(db as any).read(TOKEN, "danot_legacy_read")).resolves.toEqual({ success: true })
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("update da_notification_receipt"))).toBe(true)
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("update da_hr_notification_receipt"))).toBe(false)
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("notification.read"))).toBe(true)
+  })
 })
