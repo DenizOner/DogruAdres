@@ -649,10 +649,14 @@ export default class RehberModuleService extends RehberBaseService {
       // the same MVCC snapshot point L as the authorization decision.
       // REH-044/F4: this verification runs BEFORE any idempotent shortcut,
       // so a revoked membership can never produce a false link success.
-      const memberSql = membershipId
-        ? `SELECT m.id, m.person_id FROM da_organization_membership m WHERE m.organization_id = ? AND m.person_id = ? AND m.status = 'active' AND m.deleted_at IS NULL AND m.revoked_at IS NULL AND m.id = ? LIMIT 2`
-        : `SELECT m.id, m.person_id FROM da_organization_membership m WHERE m.organization_id = ? AND m.person_id = ? AND m.status = 'active' AND m.deleted_at IS NULL AND m.revoked_at IS NULL LIMIT 2`
-      const memberRows = (await manager.execute(memberSql, membershipId ? [organizationId, personId, membershipId] : [organizationId, personId])) as any[]
+      let memberSql = "SELECT m.id, m.person_id FROM da_organization_membership m WHERE m.organization_id = ? AND m.person_id = ? AND m.status = 'active' AND m.deleted_at IS NULL AND m.revoked_at IS NULL"
+      const memberParams: any[] = [organizationId, personId]
+      if (membershipId) {
+        memberSql += " AND m.id = ?"
+        memberParams.push(membershipId)
+      }
+      memberSql += " LIMIT 2"
+      const memberRows = (await manager.execute(memberSql, memberParams)) as any[]
       if (!Array.isArray(memberRows) || memberRows.length !== 1) {
         throw new Error("REHBER_PERSON_NOT_ACTIVE_MEMBER")
       }

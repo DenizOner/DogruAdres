@@ -179,7 +179,7 @@ function whereClause(filter: Record<string, any>, meta: { columns: string[] }, p
         params.push(bindValue(key, value))
       }
     } else {
-      parts.push(`"${key}" = $${params.length + 1}::text`)
+      parts.push(`"${key}" = $${params.length + 1}${value instanceof Date ? "::timestamptz" : typeof value === "boolean" ? "::boolean" : typeof value === "number" ? "::integer" : "::text"}`)
       params.push(bindValue(key, value))
     }
   }
