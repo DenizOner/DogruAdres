@@ -125,10 +125,17 @@ export default async function({ container }: any) {
       code: proof.code,
       code_provider: "token",
     })
-    // Create the recipient's canonical Person/ActorMapping in its own committed
-    // module transaction before the invitation acceptance writes notification
-    // receipts with a real Person FK. This mirrors first-use identity mapping.
-    const memberIdentity = await foundation.ensureActorPerson_(member.actor, owner.actor)
+    // First-use identity mapping normally happens before an invitation is
+    // accepted. Provision a separate task-only bootstrap Organization so the
+    // member's canonical Person/ActorMapping is committed by the real public
+    // provisioning transaction before acceptance creates notification receipts.
+    const memberIdentityOrg = await foundation.provisionOrganization({
+      name: "B22 isolated audit member identity " + suffix,
+      provisioned_by: member.actor,
+      initial_owners: [member.actor],
+    })
+    assert.ok(memberIdentityOrg.organization?.id)
+    const memberIdentity = await foundation.resolvePersonForActor(member.actor)
     assert.ok(memberIdentity?.id, "Verified Member must resolve to a committed canonical Person")
     const accepted = await foundation.acceptOrganizationInvitation({
       token: deriveInvitationToken(acceptedInvitation.id),
