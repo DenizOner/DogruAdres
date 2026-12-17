@@ -23,7 +23,8 @@ function globMatches(pattern, relativePath) {
       i++
     } else if (ch === "*") expression += "[^/]*"
     else if (ch === "?") expression += "[^/]"
-    else expression += ch.replace(/[|\\{}()[\]^$+?.]/g, "\\$&")
+    else if ("|{}()[]^$+?.".includes(ch) || ch === "\\") expression += "\\" + ch
+    else expression += ch
   }
   expression += "$"
   return new RegExp(expression).test(path)
@@ -46,7 +47,7 @@ function listPg16Tests(repositoryRoot) {
 }
 
 function hasMigrationImportAndExecution(source, className) {
-  const imported = new RegExp("import\\s*\\{[^}]*\\b" + className + "\\b[^}]*\\}\\s*from\\s*[\\"']").test(source)
+  const imported = new RegExp("import\\s*\\{[^}]*\\b" + className + "\\b[^}]*\\}\\s*from").test(source)
   if (!imported) return false
 
   const directExecution = new RegExp(
