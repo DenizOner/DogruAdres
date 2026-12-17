@@ -635,11 +635,11 @@ test("test source paths and test headings use behavior names, not internal task 
   }
   // Python/pytest uses function and Test* class names instead of title strings.
   for (const path of testPaths.filter((item) => item.toLowerCase().endsWith(".py"))) {
-    const lines = readFileSync(path, "utf8").split(/\\r?\\n/);
+    const lines = readFileSync(path, "utf8").split(/\r?\n/);
     for (let index = 0; index < lines.length; index++) {
       const line = lines[index];
-      const definition = line.match(/^\\s*(?:async\\s+)?def\\s+([A-Za-z_]\\w*)\\s*\\(/);
-      const testClass = line.match(/^\\s*class\\s+(Test[A-Za-z_]\\w*)\\b/);
+      const definition = line.match(/^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/);
+      const testClass = line.match(/^\s*class\s+(Test[A-Za-z_]\w*)\b/);
       const name = definition && /^test_/.test(definition[1]) ? definition[1] : testClass?.[1];
       if (name && titleToken.test(name)) {
         titleViolations.push(path + ":" + (index + 1) + " " + name);
