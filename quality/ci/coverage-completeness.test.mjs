@@ -227,7 +227,7 @@ test("S9: renamed file + new executable line not covered → FAIL", () => {
     deleted: ["packages/api/src/modules/x/oldName.ts"],
   })
   try {
-    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/newName.ts", lines: [[1, 5], [2, 0]] }])
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/newName.ts", lines: [[1, 5], [2, 5], [3, 0]] }])
     const result = runChecker(dir, base, head, [lcov])
     assert.equal(result.exit, 1, `expected FAIL, got ${result.exit}: ${result.combined}`)
     assert.ok(result.stdout.includes("UNCOVERED"), `expected UNCOVERED: ${result.stdout}`)
@@ -248,8 +248,8 @@ test("S10: rename-only change (no new executable lines) → PASS", () => {
   } finally { cleanup(dir) }
 })
 
-// Scenario 11: Type-change → explicitly evaluated
-test("S11: type-change file → explicitly evaluated, not silently out of scope", () => {
+// Scenario 11: Source extension replacement (delete + add) → explicitly evaluated
+test("S11: source extension replacement is explicitly evaluated, not silently out of scope", () => {
   const { base, head, dir } = makeRepo({
     base: { "packages/api/src/modules/x/config.json": "{}\n" },
     head: { "packages/api/src/modules/x/config.ts": "export const cfg = {}\n" },
