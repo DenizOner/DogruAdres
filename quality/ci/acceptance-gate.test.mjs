@@ -519,7 +519,7 @@ test("impact decisions: skipped without a legitimising decision still fails clos
   assert.equal(failed.passed, false)
 })
 
-test("impact decisions: REUSED browser skip fails closed — B22 reuse is disabled", () => {
+test("impact decisions: REUSED browser skip fails closed — aggregate browser reuse is disabled", () => {
   const jobs = { ...allSuccessJobs(), "b22-browser-core": "skipped" }
   const result = evaluateAcceptanceGate(validInput({
     jobs,
