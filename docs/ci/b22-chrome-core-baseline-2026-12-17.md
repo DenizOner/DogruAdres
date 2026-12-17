@@ -66,7 +66,7 @@ Bunlar timeout bütçesidir; gözlenmiş süre veya hedef süre değildir.
 
 ## 3. Suite envanteri ve ayrıştırma için mevcut sınırlar
 
-Ana dosya packages/api/integration-tests/postgres/store-ui.exec.ts 740,911 byte / 11,233 satır ve tek bir export default async function({container}) olarak tanımlıdır. 43 import bildirimi (çok satırlı import blokları dahil) ve **112 line-start PASS B22 kanıt marker'ı** vardır.
+Ana dosya packages/api/integration-tests/postgres/store-ui.exec.ts 740,911 byte / 11,233 satır ve tek bir export default async function({container}) olarak tanımlıdır. 43 import bildirimi (çok satırlı import blokları dahil) ve **113 line-start PASS B22 kanıt marker'ı** vardır.
 
 Mevcut kaynak bölgeleri aşağıdaki envanter için başlangıç noktasıdır. Satır sınırları mevcut dosyanın bugünkü sırasını gösterir; bunlar bağımsız job sınırı olarak onaylanmış değildir. Aynı testin çağırdığı actor, native Seller, Cart, browser veya audit state başka bölgelerce tüketiliyor olabilir.
 
