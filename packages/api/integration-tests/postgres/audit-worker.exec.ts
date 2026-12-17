@@ -11,14 +11,18 @@ import {once} from "node:events"
 
 export default async function({container}:any){
   const u=new URL(process.env.DATABASE_URL??"postgres://invalid/invalid")
-  const isB22Auto=process.env.GITHUB_EVENT_NAME==="pull_request"&&process.env.B22_UI_AUTO_SCOPE==="b22-ui"
-  const isB22Dispatch=process.env.GITHUB_EVENT_NAME==="workflow_dispatch"&&process.env.B22_UI_DISPATCH_SCOPE==="b22-ui"
+  const isB22UiAuto=process.env.GITHUB_EVENT_NAME==="pull_request"&&process.env.B22_UI_AUTO_SCOPE==="b22-ui"
+  const isB22UiDispatch=process.env.GITHUB_EVENT_NAME==="workflow_dispatch"&&process.env.B22_UI_DISPATCH_SCOPE==="b22-ui"
+  const isB22AuditAuto=process.env.GITHUB_EVENT_NAME==="pull_request"&&process.env.B22_AUDIT_AUTO_SCOPE==="b22-audit"
+  const isB22AuditDispatch=process.env.GITHUB_EVENT_NAME==="workflow_dispatch"&&process.env.B22_AUDIT_DISPATCH_SCOPE==="b22-audit"
+  const isAllowedScope=process.env.PG_MFA_TEST_SCOPE==="b22-ui"||process.env.PG_MFA_TEST_SCOPE==="b22-audit"
   assert.ok(process.env.GITHUB_ACTIONS==="true"&&process.env.CI==="true"&&
-    (isB22Auto||isB22Dispatch)&&
-    process.env.PG_MFA_TEST_SCOPE==="b22-ui"&&
+    ((isB22UiAuto||isB22UiDispatch&&process.env.PG_MFA_TEST_SCOPE==="b22-ui")||
+      (isB22AuditAuto||isB22AuditDispatch)&&process.env.PG_MFA_TEST_SCOPE==="b22-audit")&&
+    isAllowedScope&&
     process.env.PG_MFA_TEST_SENTINEL==="mfa-pg16-disposable-ci-v1"&&
     process.env.PG_MFA_NATIVE_TEST_DATABASE===u.pathname.slice(1)&&
-    process.env.DOGRUADRES_B22_PG_LOCK_TEST==="true"&&
+    (process.env.PG_MFA_TEST_SCOPE!=="b22-ui"||process.env.DOGRUADRES_B22_PG_LOCK_TEST==="true")&&
     process.env.DOGRUADRES_IDENTITY_ENABLED==="true"&&
     u.protocol==="postgres:"&&u.hostname==="127.0.0.1"&&
     u.port==="5432"&&u.username==="mfa_test"&&
@@ -570,7 +574,7 @@ export default async function({container}:any){
 
 // B22 real native recovery: genuine PG16 claims and installed Medusa cron,
 // no mocked database writes, timestamp rewinds or replacement scheduler.
-async function realAuditRelayRecovery(
+export async function realAuditRelayRecovery(
   container:any,q:(sql:string,args?:unknown[])=>Promise<any[]>
 ) {
   const {spawn,spawnSync}=await import('node:child_process')
