@@ -64,9 +64,73 @@ export default async function({container}:any) {
     const cartService=container.resolve("cart") as any
     const query=container.resolve("query") as any
 
-    // Additional fixture and native checkout logic are appended below.
     assert.ok(auth && users && foundation && native && customerService && cartService && query)
-    process.stdout.write("PASS B22 isolated Redis bootstrap: native modules and task-owned PG16 are ready\\n")
+
+    // Synthetic primary User + canonical Person/ActorMapping. This is the
+    // existing guarded B22 fixture pattern; secondary bindings use public HTTP.
+    const ownerEmail="b22-redis-owner-"+suffix+"@example.invalid"
+    const ownerPassword=randomBytes(32).toString("base64url")
+    const ownerUser=await users.createUsers({email:ownerEmail})
+    assert.ok(ownerUser?.id)
+    const ownerRegistration=await auth.register("emailpass",{body:{email:ownerEmail,password:ownerPassword}})
+    assert.ok(ownerRegistration.success && ownerRegistration.authIdentity?.id)
+    await auth.updateAuthIdentities({id:ownerRegistration.authIdentity.id,app_metadata:{user_id:ownerUser.id}})
+    const [ownerPerson]=await foundation.createPeople([{}])
+    assert.ok(ownerPerson?.id)
+    await foundation.createActorMappings([{
+      actor_type:"user",actor_id:ownerUser.id,person_id:ownerPerson.id,
+      created_by_actor_type:"user",created_by_actor_id:ownerUser.id
+    }])
+    const binding=await q(
+      "insert into da_login_binding(auth_identity_id,person_id,actor_type,actor_id,verified_at) values($1,$2,'user',$3,now()) returning auth_identity_id",
+      [ownerRegistration.authIdentity.id,ownerPerson.id,ownerUser.id]
+    )
+    assert.equal(binding.length,1)
+    const ownerMfa=await auth.startAuthMfa({
+      auth_identity_id:ownerRegistration.authIdentity.id,
+      provider:"totp",issuer:"B22 isolated Redis Owner"
+    })
+    assert.ok(ownerMfa?.mfa?.id && ownerMfa?.secret)
+    await auth.verifyAuthMfa({
+      id:ownerMfa.mfa.id,auth_identity_id:ownerRegistration.authIdentity.id,
+      code:otp(ownerMfa.secret)
+    })
+
+    // Real personal API route server on the private loopback port. The route
+    // checks the configured exact public Origin and never exposes actor JWTs.
+    process.env.DOGRUADRES_PRIVATE_API="http://127.0.0.1:19042"
+    const require=createRequire(import.meta.url)
+    const mercurApi=join(dirname(require.resolve("@mercurjs/core")),"api")
+    app=await createPersonalHttpApp(container,[mercurApi])
+    server=plainServer(app.app)
+    await new Promise<void>((resolve,reject)=>{
+      server!.once("error",reject)
+      server!.listen(19042,"127.0.0.1",()=>resolve())
+    })
+    const origin=process.env.DOGRUADRES_PUBLIC_ORIGIN
+    assert.equal(origin,"http://127.0.0.1:19041")
+    const request=async(route:string,body:unknown,cookieHeader?:string,csrf?:string)=>{
+      const headers:Record<string,string>={origin:origin!,"content-type":"application/json"}
+      if(cookieHeader)headers.cookie=cookieHeader
+      if(csrf)headers["x-csrf-token"]=csrf
+      const response=await fetch("http://127.0.0.1:19042"+route,{
+        method:"POST",headers,body:JSON.stringify(body)
+      })
+      return {response,body:await response.json().catch(()=>({})) as any}
+    }
+    const login=await request("/personal/session",{email:ownerEmail,password:ownerPassword})
+    assert.equal(login.response.status,202)
+    assert.equal(login.body.challenge_required,true)
+    const challengeCookie=cookie(login.response,"da_challenge")
+    const challenge=await request("/personal/challenge",
+      {method:"totp",code:otp(ownerMfa.secret)},challengeCookie,login.body.csrf_token)
+    assert.equal(challenge.response.status,200)
+    const sessionCookie=cookie(challenge.response,"da_session")
+    const sessionToken=sessionCookie.slice("da_session=".length)
+    const sessionCsrf=challenge.body.csrf_token
+    assert.match(sessionToken,/^[A-Za-z0-9_-]{43}$/)
+    assert.match(sessionCsrf,/^[A-Za-z0-9_-]{43}$/)
+
   } finally {
     if(server) await new Promise<void>(resolve=>server!.close(()=>resolve()))
     if(app) await app.close()
