@@ -775,6 +775,19 @@ jobs:
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "DogruAdres coverage candidate reports: $count"
+      # Short-lived diagnostic copy of the exact normalized LCOV payload.
+      # This is non-gating and contains coverage paths/counts, not source code.
+      - name: Preserve normalized LCOV diagnostics (5 days)
+        if: ${{ always() && github.event_name == 'pull_request' && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dogruadres-lcov-${{ github.event.pull_request.number }}-${{ github.sha }}
+          path: |
+            packages/api/coverage/**/lcov.info
+            coverage/**/lcov.info
+          if-no-files-found: warn
+          retention-days: 5
       # Fail-closed completeness guard: every changed DogruAdres-owned
       # production source file must be represented in the combined LCOV
       # data before Codecov upload. Missing files or uncovered changed
