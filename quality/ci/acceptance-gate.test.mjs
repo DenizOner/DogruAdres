@@ -575,7 +575,7 @@ test("impact decisions: REUSED browser skip fails closed — B22 reuse is disabl
   const result = evaluateAcceptanceGate(validInput({
     jobs,
     impactDecisions: { b22_browser: "REUSED" },
-    presentArtifacts: ["b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    presentArtifacts: ["b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
   }))
   assert.equal(result.passed, false, result.errors.join("; "))
   const both = evaluateAcceptanceGate(validInput({
@@ -586,7 +586,7 @@ test("impact decisions: REUSED browser skip fails closed — B22 reuse is disabl
   assert.equal(both.passed, false, both.errors.join("; "))
   // NOT_APPLICABLE remains the legitimate planner skip for B22.
   const na = evaluateAcceptanceGate(validInput({
-    jobs: { ...jobs, "b22-browser-admin-vehicle-verify": "skipped" },
+    jobs: { ...jobs, "b22-audit-recovery": "skipped", "b22-browser-admin-vehicle-verify": "skipped" },
     impactDecisions: { b22_browser: "NOT_APPLICABLE" },
     presentArtifacts: [],
   }))
@@ -1095,8 +1095,9 @@ function cliInput(overrides = {}) {
     runAttempt: 1,
     jobs: allSuccessJobs(),
     requiredArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
-    presentArtifacts: ["b22-core-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
+    presentArtifacts: ["b22-core-provenance", "b22-audit-recovery-provenance", "b22-admin-smtp-chrome-http-pg16", "b22-admin-vehicle-provenance"],
     artifactIntegrity: {
+      "b22-audit-recovery-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
       "b22-core-provenance": { exists: true, byteLength: 512, hashMismatches: [] },
       "b22-admin-smtp-chrome-http-pg16": { exists: true, byteLength: 4096, hashMismatches: [] },
       "b22-admin-vehicle-provenance": { exists: true, byteLength: 1024, hashMismatches: [] },
