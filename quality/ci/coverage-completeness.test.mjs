@@ -394,6 +394,7 @@ test("S18: multiline generic type arguments do not become runtime lines", () => 
     const result = runChecker(dir, base, head, [lcov])
     assert.equal(result.exit, 0, "generic type syntax is structural: " + result.combined)
   } finally { cleanup(dir) }
+})
 
 test("S19: runtime re-exports require measured execution", () => {
   const content = 'export * from "./runtime-module"' + String.fromCharCode(10)
@@ -430,6 +431,4 @@ test("S21: runtime import-equals is not silently classified as a type declaratio
     assert.equal(result.exit, 1, "runtime import-equals without a DA record must fail: " + result.combined)
     assert.ok(result.stdout.includes("UNCOVERED"))
   } finally { cleanup(dir) }
-})
-
 })
