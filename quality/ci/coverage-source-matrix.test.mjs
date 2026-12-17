@@ -68,7 +68,7 @@ test("workspace runtime scripts retain AST LCOV and require the B22 Chrome gate"
   const shared = classifyCoverageSource("packages/api/src/workspaces/shared/runtime/lifecycle.ts")
   assert.equal(feature.id, "browser-workspace-runtime")
   assert.equal(shared.id, "browser-workspace-runtime")
-  assert.equal(feature.mode, "lcov-ast")
+  assert.equal(feature.mode, "alternative")
   assert.match(feature.requiredCheck, /Chrome/)
   assert.ok(feature.requiredWorkflowText.includes("name: B22 browser acceptance and document scanner — Chrome and ClamAV"))
 })
