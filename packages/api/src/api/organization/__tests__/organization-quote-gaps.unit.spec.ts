@@ -615,7 +615,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     const calls: string[] = []
     svc.baseRepository_ = {}
     svc.__pg_connection__ = { raw: async (sql: string) => { calls.push(sql); return { rows: await executeRows(sql) } } }
-    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, {} as any)
+    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, { transactionManager: {} } as any)
     expect(calls).toHaveLength(2)
     expect(result.quotes[0].id).toBe("daqt_history_adapter")
     expect(result.quotes[0].sends[0].id).toBe("daqs_history_adapter")
@@ -625,7 +625,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     const svc = makeSvc()
     const calls: string[] = []
     svc.baseRepository_ = { __em__: { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) } }
-    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, {} as any)
+    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, { transactionManager: {} } as any)
     expect(calls).toHaveLength(2)
     expect(result.quotes[0].relation).toBe("recipient")
   })
@@ -634,7 +634,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     const svc = makeSvc()
     const calls: string[] = []
     svc.baseRepository_ = { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) }
-    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, {} as any)
+    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, { transactionManager: {} } as any)
     expect(calls).toHaveLength(2)
     expect(result.quotes[0].sends[0].recipient_contact_id).toBe(CONTACT)
   })
