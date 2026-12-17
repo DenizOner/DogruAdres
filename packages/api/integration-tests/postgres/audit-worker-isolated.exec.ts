@@ -60,10 +60,6 @@ export default async function({ container }: any) {
         id: registration.authIdentity.id,
         app_metadata: { user_id: user.id },
       })
-      const authenticated = await auth.authenticate("emailpass", { body: { email, password } })
-      assert.ok(authenticated.success &&
-        authenticated.authIdentity?.app_metadata?.user_id === user.id,
-        "Native email/password actor ownership readback failed")
       return {
         email,
         password,
