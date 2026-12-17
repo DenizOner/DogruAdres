@@ -282,7 +282,7 @@ function isExecutableLine(lineText, inBlockComment) {
   if (trimmed.length === 0) return { executable: false, inBlockComment }
 
   // No LCOV DA record is expected for syntax-only TypeScript structure.
-  if (/\.tsx?$/.test(REPO_ROOT + "/coverage-structure-check.ts") && isTypeScriptStructuralLine(trimmed)) {
+  if (isTypeScriptStructuralLine(trimmed)) {
     return { executable: false, inBlockComment }
   }
 
