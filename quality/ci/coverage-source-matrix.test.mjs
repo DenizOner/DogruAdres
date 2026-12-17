@@ -72,3 +72,40 @@ test("workspace runtime scripts retain AST LCOV and require the B22 Chrome gate"
   assert.match(feature.requiredCheck, /Chrome/)
   assert.ok(feature.requiredWorkflowText.includes("name: B22 browser acceptance and document scanner — Chrome and ClamAV"))
 })
+test("quote SQL requires a dedicated executable PostgreSQL 16 contract", () => {
+  const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql")
+  assert.equal(rule.requiredFiles[0], "packages/api/integration-tests/postgres/quote-legacy-target-analysis.pg16.test.ts")
+  assert.ok(rule.requiredWorkflowText.includes("bun integration-tests/postgres/quote-legacy-target-analysis.pg16.test.ts"))
+})
+
+test("appearance migration is bound to its KM-20 PG16 acceptance test", () => {
+  const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
+  assert.equal(rule.id, "appearance-migration")
+  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts"))
+})
+
+test("non-LCOV production scripts and native sources have explicit evidence", () => {
+  const cases = [
+    ["packages/api/scripts/dashboard-csp.mjs", "dashboard-csp-script"],
+    ["packages/api/scripts/bundle-dashboards.mjs", "bundle-dashboards-script"],
+    ["packages/api/scripts/foundation-pg-backup-restore-proof.mjs", "backup-restore-script"],
+    ["packages/api/scripts/foundation-smtp-send-proof.mjs", "smtp-send-proof-script"],
+    ["packages/api/scripts/private-api.mjs", "private-api-script"],
+    ["packages/api/scripts/native-preflight.cjs", "native-preflight-script"],
+    ["packages/api/scripts/Test-BrowserPrerequisites.ps1", "browser-prerequisites-powershell"],
+    ["packages/api/src/scripts/r1-authz.cs", "r1-authz-csharp"],
+    ["apps/storefront/src/app/globals.css", "storefront-css-browser"],
+  ]
+  for (const [path, id] of cases) {
+    const rule = classifyCoverageSource(path)
+    assert.equal(rule?.id, id, path)
+    assert.ok(rule.requiredCheck, path + " must keep a required check")
+  }
+})
+
+test("unlisted MJS/CJS and unsupported source extensions fail closed", () => {
+  assert.equal(classifyCoverageSource("packages/api/scripts/new-untested-script.mjs"), null)
+  assert.equal(classifyCoverageSource("packages/api/scripts/new-untested-script.cjs"), null)
+  assert.equal(classifyCoverageSource("packages/api/src/modules/example/query.sql"), null)
+  assert.equal(classifyCoverageSource("apps/storefront/src/app/new-style.css")?.id, "storefront-css-browser")
+})
