@@ -115,6 +115,7 @@ export function parseB22ScenarioTiming(content) {
         !Number.isSafeInteger(event.elapsedMs) || event.elapsedMs < 0 ||
         !Number.isSafeInteger(event.sincePreviousMs) || event.sincePreviousMs < 0 ||
         event.elapsedMs < previousElapsed ||
+        event.sincePreviousMs !== event.elapsedMs - previousElapsed ||
         typeof event.marker !== "string" || !event.marker.startsWith("PASS B22") ||
         event.marker.length === 0 || event.marker.length > 400) {
       throw new Error("B22 scenario timing event invalid at index " + String(i + 1))
