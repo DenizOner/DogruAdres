@@ -85,8 +85,12 @@
       "mode": "alternative",
       "proof": "The exact KM-20 appearance migration is applied and its Person-scoped defaults, constraints and rollback policy are asserted on disposable PostgreSQL 16. Unit LCOV alone is not migration proof.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
-      "requiredFiles": [],
-      "requiredWorkflowText": []
+      "requiredFiles": [
+        "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts"
+      ],
+      "requiredWorkflowText": [
+        "bun integration-tests/postgres/appearance-km22.pg16.test.ts"
+      ]
     },
     {
       "id": "access-migrations",
