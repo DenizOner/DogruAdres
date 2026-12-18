@@ -149,7 +149,7 @@ test("alternative proof verifies the test file and workflow command", () => {
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test("browser-interpreted workspace runtime uses explicit B22 Chrome acceptance evidence", () => {
+test("browser-interpreted workspace runtime uses explicit Chrome acceptance evidence", () => {
   const feature = classifyCoverageSource("packages/api/src/workspaces/features/quotes/script.ts")
   const shared = classifyCoverageSource("packages/api/src/workspaces/shared/runtime/lifecycle.ts")
   assert.equal(feature.id, "browser-workspace-runtime")
@@ -281,7 +281,7 @@ test("migration evidence must import and execute the exact changed migration cla
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
-test("browser platform workspace wrapper is mapped to B22 alternative evidence", () => {
+test("browser platform workspace wrapper is mapped to browser alternative evidence", () => {
   const rule = classifyCoverageSource("packages/api/src/workspaces/platform/script.ts")
   assert.equal(rule.id, "browser-workspace-runtime")
   assert.equal(rule.mode, "alternative")
