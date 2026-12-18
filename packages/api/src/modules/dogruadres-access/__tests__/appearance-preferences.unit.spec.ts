@@ -141,7 +141,6 @@ describe("KM-20 model and public service execution", () => {
       }),
     }
     const service: any = Object.create(DogruAdresAccessModuleService.prototype)
-    const { IdentitySessions } = await import("../sessions/identity-session")
     const spy = jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValueOnce(null).mockResolvedValueOnce(null)
     await expect(service.personalAppearance(TOKEN, context(db))).resolves.toBeNull()
     await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).resolves.toBeNull()
