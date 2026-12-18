@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { describe, it, expect } from "bun:test"
 import en from "../en.json"
 import tr from "../tr.json"
 

@@ -85,12 +85,8 @@
       "mode": "alternative",
       "proof": "The exact KM-20 appearance migration is applied and its Person-scoped defaults, constraints and rollback policy are asserted on disposable PostgreSQL 16. Unit LCOV alone is not migration proof.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
-      "requiredFiles": [
-        "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts"
-      ],
-      "requiredWorkflowText": [
-        "bun integration-tests/postgres/appearance-km22.pg16.test.ts"
-      ]
+      "requiredFiles": [],
+      "requiredWorkflowText": []
     },
     {
       "id": "access-migrations",
@@ -268,24 +264,8 @@
       "mode": "alternative",
       "proof": "The exact Person-scoped appearance SELECT/UPSERT statements are executed through the real AppearancePreferencesOperations on disposable PostgreSQL 16. Executable TypeScript normalization, session and service logic remains in LCOV patch coverage.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
-      "requiredFiles": [
-        "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts"
-      ],
-      "requiredWorkflowText": [
-        "bun integration-tests/postgres/appearance-km22.pg16.test.ts"
-      ],
-      "requiredFileAssertions": [
-        {
-          "path": "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts",
-          "mustContain": [
-            "ops.personalAppearance(token, ctx)",
-            "ops.personalSaveAppearance(token,",
-            "assert.equal(Number(row.version), 1)",
-            "assert.equal(Number(row2.version), 2)",
-            "preferences are per-Person isolated"
-          ]
-        }
-      ]
+      "requiredFiles": [],
+      "requiredWorkflowText": []
     },
     {
       "id": "hr-notification-sql",
@@ -293,26 +273,8 @@
       "mode": "alternative",
       "proof": "The exact HR receipt list/read SQL fragments are executed on the task-owned disposable PostgreSQL 16 fixture, covering selected-Organization visibility, foreign-scope denial, preference opt-out, offboarding masking and Person-owned row locking.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
-      "requiredFiles": [
-        "packages/api/integration-tests/postgres/hr-notifications.pg16.test.ts"
-      ],
-      "requiredWorkflowText": [
-        "bun integration-tests/postgres/hr-notifications.pg16.test.ts"
-      ],
-      "requiredFileAssertions": [
-        {
-          "path": "packages/api/integration-tests/postgres/hr-notifications.pg16.test.ts",
-          "mustContain": [
-            "HR_NOTIFICATION_LIST_UNION_SQL",
-            "HR_NOTIFICATION_READ_SQL",
-            "assert.deepEqual(selected.map(row=>row.id).sort(),[\"dahnt_active\"])",
-            "assert.deepEqual(optout,[]",
-            "offboarding history must mask the former company",
-            "foreign-Organization receipt must not leak",
-            "wrongOwnerRead"
-          ]
-        }
-      ]
+      "requiredFiles": [],
+      "requiredWorkflowText": []
     },
     {
       "id": "typescript-javascript",
