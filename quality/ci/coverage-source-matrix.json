@@ -264,7 +264,7 @@
     },
     {
       "id": "appearance-preferences-sql",
-      "match": "^packages/api/src/modules/dogruadres-access/platform/appearance-preferences-sql\\\\.ts$",
+      "match": "^packages/api/src/modules/dogruadres-access/platform/appearance-preferences-sql\\.ts$",
       "mode": "alternative",
       "proof": "The exact Person-scoped appearance SELECT/UPSERT statements are executed through the real AppearancePreferencesOperations on disposable PostgreSQL 16. Executable TypeScript normalization, session and service logic remains in LCOV patch coverage.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
@@ -289,7 +289,7 @@
     },
     {
       "id": "hr-notification-sql",
-      "match": "^packages/api/src/modules/dogruadres-access/notifications/hr-notification-sql\\\\.ts$",
+      "match": "^packages/api/src/modules/dogruadres-access/notifications/hr-notification-sql\\.ts$",
       "mode": "alternative",
       "proof": "The exact HR receipt list/read SQL fragments are executed on the task-owned disposable PostgreSQL 16 fixture, covering selected-Organization visibility, foreign-scope denial, preference opt-out, offboarding masking and Person-owned row locking.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
