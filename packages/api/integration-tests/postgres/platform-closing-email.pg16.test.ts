@@ -19,55 +19,17 @@ import { Migration20261115184500 } from "../../src/modules/dogruadres-access/mig
 import { runPlatformClosingEmailTick, runOwnerClosingEmailTick } from "../../src/jobs/dogruadres-platform-closing-email"
 import { canonicalEventForOutbox } from "../../src/modules/dogruadres-access/audit/audit-delivery-policy"
 import { projectFoundationAuditEvent } from "../../src/modules/dogruadres-audit-index/envelope"
+import { db, q, bind, insertOutbox, testBarrier, waitForBarrier } from "./platform-closing-email/db-helpers"
+import type { Pg } from "./platform-closing-email/db-helpers"
 
-type Pg = { unsafe(query:string,params?:readonly unknown[]):Promise<any[]> }
 const url=new URL(process.env.PG_MFA_TEST_URL??"postgres://invalid/invalid")
-if(process.env.CI!=="true" || process.env.GITHUB_ACTIONS!=="true" ||
-  process.env.GITHUB_EVENT_NAME!=="pull_request" ||
-  process.env.PG_MFA_TEST_SENTINEL!=="mfa-pg16-disposable-ci-v1" ||
-  url.protocol!=="postgres:" || url.hostname!=="127.0.0.1" ||
-  url.port!=="5432" || url.username!=="mfa_test" ||
-  url.password!=="ci-disposable-only-not-a-real-secret" ||
-  url.pathname!=="/mfa_ci_ephemeral")
-  throw Error("REFUSED: B22 closing-email test requires task-only disposable PG16")
 const SQL=(globalThis as any).Bun?.SQL
 if(typeof SQL!=="function")throw Error("Bun native PG driver unavailable")
-const db=new SQL(url.toString())
-// CI-only worker-pool override; the fixture's independent q() remains free
-// to observe locks while the 2-slot worker pool is fully occupied.
-let activeWorkerPool=db
-const q=(statement:string,params:unknown[]=[])=>db.unsafe(statement,params)
-function bind(tx:Pg,statement:string,params:unknown[]=[]){
-  let n=0
-  const sql=statement.replace(/\?/g,()=>"$"+(++n))
-  assert.equal(n,params.length,"Bound SQL parameters")
-  return tx.unsafe(sql,params)
-}
-// Bun's typed JSON parameter inference may wrap a JSON string as a JSONB
-// scalar. Build the test-only canonical object in PostgreSQL explicitly, so
-// the actual source proof and Index contract get the object they require.
-async function insertOutbox(tx:Pg,id:string,item:any){
-  const e=item.envelope,a=e.actor
-  return bind(tx,"insert into da_audit_outbox "+
-    "(id,source_audit_event_id,source_module,envelope_version,envelope,status) "+
-    "values (?,?,?,?,"+
-    "jsonb_build_object('version',?::integer,'source_module',?::text,"+
-    "'source_audit_event_id',?::text,'organization_id',?::text,"+
-    "'actor',jsonb_build_object('person_id',?::text,'type',?::text,'id',?::text,'role_context',?::text),"+
-    "'action',?::text,'resource',?::text,'target_id',?::text,'occurred_at',?::text),?) returning *",[
-    id,item.source_audit_event_id,item.source_module,item.envelope_version,
-    e.version,e.source_module,e.source_audit_event_id,e.organization_id,
-    a.person_id,a.type,a.id,a.role_context,
-    e.action,e.resource,e.target_id,e.occurred_at,item.status
-  ])
-}
-async function migrate(Ctor:new (...args:any[])=>any){
-  const m=new Ctor()
-  const statements:string[]=[]
-  m.addSql=(s:string)=>statements.push(s)
-  await m.up()
-  for(const sql of statements)await q(sql)
-}
+type TestBarrier={entered:Promise<void>;proceed:Promise<void>;
+  arrive:()=>void;release:()=>void}
+let beforeOwnerSmtpConfig:TestBarrier|null=null
+// Only the disposable PG16 fixture can override a native verification result.
+let ownerProofFromPg=false
 const org="daorg_b22_email_pg16",owner="daprs_b22_mail_owner",staff="daprs_b22_mail_staff"
 const sha=(s:string)=>createHash("sha256").update(s).digest("hex")
 const uuid=()=>randomUUID().replace(/-/g,"")
@@ -75,14 +37,12 @@ let injectOutboxFailure=false
 const syntheticEmail="owner@example.invalid"
 const syntheticIdentity="auth_b22_mail_pg"
 const syntheticActor="user_b22_mail_pg"
-// A second synthetic native actor; never an external recipient or production user.
 const retryActor="user_b22_mail_pg_second_owner"
 const retryIdentity="auth_b22_mail_pg_second_owner"
 const retryEmail="recovered-owner@example.invalid"
 const linkedMemberActor="mem_b22_mail_extra_verified"
 const linkedMemberIdentity="auth_b22_mail_extra_verified"
 const linkedMemberEmail="another-owned-email@example.invalid"
-// Separate actor IDs for the real concurrency fixture; no cross-Person alias.
 const raceMemberActor="mem_b22_mail_race_member"
 const raceMemberIdentity="auth_b22_mail_race_member"
 const raceMemberEmail="race-member@example.invalid"
@@ -94,25 +54,7 @@ const otherProof="b22_unrelated_proof"
 const ownerProofId="b22_owner_mail_verified_primary"
 let testSmtp:{enabled:boolean;host:string;port:number;
   security:"none";from_email:string}|null=null
-type TestBarrier={entered:Promise<void>;proceed:Promise<void>;
-  arrive:()=>void;release:()=>void}
-function testBarrier():TestBarrier{
-  let arrive!:()=>void,release!:()=>void
-  const entered=new Promise<void>(resolve=>{arrive=resolve})
-  const proceed=new Promise<void>(resolve=>{release=resolve})
-  return {entered,proceed,arrive,release}
-}
-async function waitForBarrier(p:Promise<void>,label:string){
-  let timeout:ReturnType<typeof setTimeout>|undefined
-  try{
-    await Promise.race([p,new Promise<void>((_,reject)=>{
-      timeout=setTimeout(()=>reject(Error("Timed out awaiting "+label)),10000)
-    })])
-  }finally{if(timeout)clearTimeout(timeout)}
-}
-let beforeOwnerSmtpConfig:TestBarrier|null=null
-// Only the disposable PG16 fixture can override a native verification result.
-let ownerProofFromPg=false
+let activeWorkerPool:Pg=db
 
 function serviceFor(tx:Pg){
   const service=Object.create(AccessService.prototype) as any
@@ -216,6 +158,13 @@ const container:any={resolve:(name:string)=>{
   }
   return manager
 }}
+async function migrate(Ctor:new (...args:any[])=>any){
+  const m=new Ctor()
+  const statements:string[]=[]
+  m.addSql=(s:string)=>statements.push(s)
+  await m.up()
+  for(const sql of statements)await q(sql)
+}
 async function setup(){
   // Nothing from this isolated test touches real/production data.
   await q("drop schema if exists public cascade")
