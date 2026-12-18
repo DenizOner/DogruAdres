@@ -104,7 +104,7 @@ describe("personal ingress (unit contract only)",()=>{
     expect(next).not.toHaveBeenCalled()
     expect(res.status).toHaveBeenCalledWith(401)
   })
-  it("admits only B22 scoped Store application GET/POST and Store read GET (not native Seller mutations)",async()=>{
+  it("admits only Store-scoped application GET/POST and Store read GET (not native Seller mutations)",async()=>{
     for(const method of ["GET","POST"]){
       for(const path of ["/organization/store-applications","/organization/store-draft-permissions"]){
         const {next}=await probe(path,method)
@@ -362,7 +362,7 @@ describe("personal ingress (unit contract only)",()=>{
     }
   })
 
-  it("restricts B22 private Owner email readiness to exact personal GET ingress",async()=>{
+  it("restricts private Owner email readiness to exact personal GET ingress",async()=>{
     const path="/platform/store-closing-email-readiness"
     const allowed=await probe(path,"GET")
     expect(allowed.next).toHaveBeenCalledTimes(1)

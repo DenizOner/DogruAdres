@@ -38,7 +38,7 @@ jest.mock("../../../modules/dogruadres-access/organizations/documents/tax-certif
   currentClamdSignatureIdentity:jest.fn(),
 }))
 
-describe("B22 private business application DRAFT — never an Organization",()=>{
+describe("private business application DRAFT — never an Organization",()=>{
   const payload={
     application_id:"daorgapp_"+"a".repeat(32),expected_version:0,
     business_kind:"individual_business",legal_name:"Sentetik Ticari İşletme",

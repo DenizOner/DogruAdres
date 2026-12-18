@@ -64,7 +64,7 @@ describe("independently approved Docker mount boundary", () => {
   })
 })
 
-describe("B22 MFA request diagnostic header parsing",()=>{
+describe("MFA request diagnostic header parsing",()=>{
   // Purely synthetic CDP header data: no live session, cookie or Personal data.
   const token=Buffer.alloc(32,23).toString("base64url")
   const expectedDigest=createHash("sha256").update(token).digest("hex")
