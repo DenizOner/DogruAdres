@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process"
 import { isCoverageEligibleSource, parseNameStatusOutput } from "./coverage-completeness.mjs"
+import { pathToFileURL } from "node:url"
 import { isCodecovPatchPathIncluded } from "./coverage-source-matrix.mjs"
 
 const WORKFLOW_PATH = ".github/workflows/coverage-main-baseline.yml"
@@ -96,7 +97,7 @@ function main() {
   process.exit(1)
 }
 
-if (process.argv[1] && import.meta.url === new URL("file://" + process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try { main() }
   catch (error) {
     console.error("coverage-baseline: FAIL", error instanceof Error ? error.message : String(error))

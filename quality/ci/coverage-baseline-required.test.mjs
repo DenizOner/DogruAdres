@@ -1,5 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { getChangedCodecovSources } from "./coverage-baseline-required.mjs"
 import {
   isTrustedBaselineRun,
   hasTrustedBaselineArtifact,
@@ -35,4 +40,37 @@ test("trusted baseline requires the exact non-expired non-empty artifact", () =>
   assert.equal(hasTrustedBaselineArtifact([{ ...valid, size_in_bytes: 0 }], SHA), false)
   assert.equal(hasTrustedBaselineArtifact([{ ...valid, name: "dogruadres-main-baseline-other" }], SHA), false)
   assert.equal(hasTrustedBaselineArtifact([], SHA), false)
+})
+
+
+test("baseline gate requires baseline only for changed Codecov-eligible production files", () => {
+  const root = mkdtempSync(join(tmpdir(), "coverage-baseline-diff-"))
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
+  try {
+    git("init", "-b", "main")
+    git("config", "user.email", "coverage-test@example.invalid")
+    git("config", "user.name", "Coverage Contract Test")
+    mkdirSync(join(root, "packages/api/src/modules/dogruadres-quote"), { recursive: true })
+    writeFileSync(join(root, "packages/api/src/modules/dogruadres-quote/service.ts"), "export const quote = true\n")
+    git("add", ".")
+    git("commit", "-m", "base")
+    const base = git("rev-parse", "HEAD")
+
+    writeFileSync(join(root, "packages/api/src/modules/dogruadres-quote/service.ts"), "export const quote = false\n")
+    mkdirSync(join(root, "packages/api/src/modules/dogruadres-quote/migrations"), { recursive: true })
+    writeFileSync(join(root, "packages/api/src/modules/dogruadres-quote/migrations/Migration20990101000000.ts"), "export class Migration20990101000000 {}\n")
+    mkdirSync(join(root, "packages/api/src/workspaces/features/hr"), { recursive: true })
+    writeFileSync(join(root, "packages/api/src/workspaces/features/hr/script.ts"), "export const browserRuntime = true\n")
+    mkdirSync(join(root, "apps/admin/src/i18n/__tests__"), { recursive: true })
+    writeFileSync(join(root, "apps/admin/src/i18n/__tests__/resource.test.ts"), "export const contract = true\n")
+    git("add", ".")
+    git("commit", "-m", "PR changes")
+    const head = git("rev-parse", "HEAD")
+
+    assert.deepEqual(getChangedCodecovSources(base, head, root), [
+      "packages/api/src/modules/dogruadres-quote/service.ts",
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })
