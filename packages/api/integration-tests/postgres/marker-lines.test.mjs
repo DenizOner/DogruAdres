@@ -114,7 +114,7 @@ test("Vehicle/Quote E2E proof is an exact allowlisted mandatory line, not a pref
 })
 
 
-test("B22 child output relay and timing evidence use real LF boundaries", () => {
+test("child output relay and timing evidence use real LF boundaries", () => {
   const realDelimiter = 'pending.indexOf("\\n")'
   const escapedDelimiter = 'pending.indexOf("\\\\n")'
   const realRelay = 'process.stdout.write(line+"\\n")'
