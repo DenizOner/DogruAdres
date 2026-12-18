@@ -491,6 +491,56 @@ test("S21: runtime import-equals is not silently classified as a type declaratio
 })
 
 
+test("S24: SQL string and template literal contents do not require independent LCOV rows", () => {
+  const content = [
+    "const selectSql = [",
+    '  "select id, status",',
+    '  "from jobs where id = ?"',
+    '].join("\\n")',
+    "",
+    "export function read(db: any) {",
+    "  return db.execute(selectSql)",
+    "}",
+    "",
+    "const insertSql = `",
+    "insert into jobs(id, status)",
+    "values (?, ?)",
+    "`",
+    "",
+    "export function write(db: any) {",
+    "  return db.execute(insertSql)",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/sql.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{
+      sf: "packages/api/src/modules/x/sql.ts",
+      lines: [[1, 1], [7, 1], [10, 1], [16, 1]],
+    }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, "static SQL data is not independently instrumented: " + result.combined)
+  } finally { cleanup(dir) }
+})
+
+test("S25: istanbul ignore next uses the declared alternative execution proof", () => {
+  const content = [
+    "export async function read(db: any) {",
+    "  /* istanbul ignore next */",
+    '  const rows = await db.execute("select id from jobs")',
+    "  return rows.length",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/ignored-sql.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{
+      sf: "packages/api/src/modules/x/ignored-sql.ts",
+      lines: [[4, 1]],
+    }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, "explicit Istanbul ignore-next line must not be re-required by AST: " + result.combined)
+  } finally { cleanup(dir) }
+})
+
 test("Git name-status parser recognizes R100/R087 and one-path type changes", () => {
   assert.deepEqual(parseNameStatusOutput([
     "R100\tpackages/api/src/modules/x/old.ts\tpackages/api/src/modules/x/new.ts",

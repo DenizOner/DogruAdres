@@ -282,11 +282,6 @@ function getChangedNewLines(baseSha, headSha, file, oldFile = null) {
 // signatures and class braces are structural; function bodies are traversed.
 // Unsupported syntax fails closed instead of silently becoming a pass.
 const JS_TS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"])
-const OMITTED_RUNTIME_WRAPPERS = new Set([
-  ts.SyntaxKind.AsExpression, ts.SyntaxKind.TypeAssertionExpression,
-  ts.SyntaxKind.SatisfiesExpression, ts.SyntaxKind.NonNullExpression,
-  ts.SyntaxKind.PartiallyEmittedExpression,
-])
 
 // Production roots use distinct compiler configurations. Class fields without
 // initializers are runtime declarations only when useDefineForClassFields is
@@ -333,12 +328,34 @@ function getAstExecutableLines(file, content) {
   }
   const executable = new Set()
   const markStart = (node) => executable.add(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1)
+  const hasIgnoreNext = (node) => {
+    const comments = ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? []
+    return comments.some((range) => /\\b(?:istanbul|nyc|c8)\\s+ignore\\s+next\\b/i.test(
+      source.text.slice(range.pos, range.end),
+    ))
+  }
+  const markUnlessIgnored = (node) => {
+    if (!hasIgnoreNext(node)) markStart(node)
+  }
   const visit = (node) => {
     if (ts.isTypeNode(node) || (node.flags & ts.NodeFlags.Ambient)) return
     if (ts.isImportDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return
+    // Static literal contents (SQL strings, object/array data, constants) do
+    // not receive independent Istanbul DA counters. Their containing runtime
+    // statement is measured; the literal's text lines are not executable rows.
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNumericLiteral(node) ||
+      ts.isRegularExpressionLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      node.kind === ts.SyntaxKind.BigIntLiteral ||
+      node.kind === ts.SyntaxKind.TrueKeyword ||
+      node.kind === ts.SyntaxKind.FalseKeyword ||
+      node.kind === ts.SyntaxKind.NullKeyword
+    ) return
     // import type = require(...) is erased; runtime import-equals emits require.
     if (ts.isImportEqualsDeclaration(node)) {
-      if (!node.isTypeOnly) markStart(node)
+      if (!node.isTypeOnly) markUnlessIgnored(node)
       return
     }
     // Local exports do not execute a new module. External re-exports do.
@@ -350,14 +367,14 @@ function getAstExecutableLines(file, content) {
         ts.isNamespaceExport(clause) ||
         (ts.isNamedExports(clause) && clause.elements.some((element) => !element.isTypeOnly))
       )
-      if (hasRuntimeExport) markStart(node)
+      if (hasRuntimeExport) markUnlessIgnored(node)
       return
     }
     // Function signatures are structural. Visit defaults, decorators and body.
     if (ts.isFunctionLike(node)) {
-      if (node.decorators) for (const decorator of node.decorators) visit(decorator)
+      if (node.decorators) for (const decorator of node.decorators) markUnlessIgnored(decorator)
       for (const parameter of node.parameters ?? []) {
-        if (parameter.decorators) for (const decorator of parameter.decorators) visit(decorator)
+        if (parameter.decorators) for (const decorator of parameter.decorators) markUnlessIgnored(decorator)
         if (parameter.initializer) visit(parameter.initializer)
       }
       if (node.body) visit(node.body)
@@ -365,36 +382,35 @@ function getAstExecutableLines(file, content) {
     }
     // Class declarations/expressions are containers, not executable rows.
     if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
-      if (node.decorators) for (const decorator of node.decorators) visit(decorator)
+      if (node.decorators) for (const decorator of node.decorators) markUnlessIgnored(decorator)
       for (const clause of node.heritageClauses ?? []) visit(clause)
       for (const member of node.members) visit(member)
       return
     }
     if (ts.isPropertyDeclaration(node)) {
-      if (node.decorators) for (const decorator of node.decorators) visit(decorator)
+      if (node.decorators) for (const decorator of node.decorators) markUnlessIgnored(decorator)
       if (node.initializer) {
-        markStart(node)
+        markUnlessIgnored(node)
         visit(node.initializer)
       } else if (!hasModifier(node, ts.SyntaxKind.AbstractKeyword) && !hasModifier(node, ts.SyntaxKind.DeclareKeyword)) {
         const extension = file.slice(file.lastIndexOf(".")).toLowerCase()
         const emitted = [".js", ".jsx", ".mjs", ".cjs"].includes(extension) ||
           getClassFieldOptions(file).useDefineForClassFields
-        if (emitted) markStart(node)
+        if (emitted) markUnlessIgnored(node)
       }
       return
     }
     if (ts.isVariableStatement(node)) {
-      if (node.declarationList.declarations.some((decl) => Boolean(decl.initializer))) markStart(node)
+      if (node.declarationList.declarations.length > 0) markUnlessIgnored(node)
       ts.forEachChild(node, visit)
       return
     }
-    if (ts.isEnumDeclaration(node)) { markStart(node); ts.forEachChild(node, visit); return }
-    if (ts.isExpression(node)) {
-      if (!OMITTED_RUNTIME_WRAPPERS.has(node.kind) && node.kind !== ts.SyntaxKind.ArrowFunction && node.kind !== ts.SyntaxKind.FunctionExpression && node.kind !== ts.SyntaxKind.ClassExpression) markStart(node)
-      ts.forEachChild(node, visit)
-      return
-    }
-    if (ts.isStatement(node) && !ts.isBlock(node)) markStart(node)
+    if (ts.isEnumDeclaration(node)) { markUnlessIgnored(node); ts.forEachChild(node, visit); return }
+    // Coverage is line-based: Istanbul records statements, not every nested
+    // expression node. Walking expressions is still necessary to reach
+    // function bodies, but counting each child (e.g. a SQL string or .join())
+    // would require DA rows that the reporter never emits.
+    if (ts.isStatement(node) && !ts.isBlock(node)) markUnlessIgnored(node)
     ts.forEachChild(node, visit)
   }
   visit(source)
