@@ -1,6 +1,7 @@
 import { AppearancePreferencesOperations, DEFAULT_APPEARANCE } from "../platform/appearance-preferences"
 import { IdentityAccessDenied, IdentitySessions } from "../sessions/identity-session"
 import DogruAdresAccessModuleService from "../service"
+import { PersonAppearance } from "../models/person-appearance"
 
 const TOKEN = "a".repeat(43)
 const session = { id: "session_appearance", person_id: "daprs_appearance", auth_identity_id: "auth_appearance" }
@@ -99,5 +100,33 @@ describe("KM-20 access-service appearance wiring", () => {
     await expect(service.personalSaveAppearance(TOKEN, { ...DEFAULT_APPEARANCE, theme_mode: "dark" }, ctx)).resolves.toEqual({ ...DEFAULT_APPEARANCE, theme_mode: "dark" })
     expect(operations.personalAppearance).toHaveBeenCalledWith(TOKEN, ctx)
     expect(operations.personalSaveAppearance).toHaveBeenCalledWith(TOKEN, { ...DEFAULT_APPEARANCE, theme_mode: "dark" }, ctx)
+  })
+})
+
+describe("KM-20 model and public service execution", () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it("loads the canonical PersonAppearance Medusa model definition", () => {
+    expect(PersonAppearance).toBeTruthy()
+    expect(PersonAppearance).toBeDefined()
+  })
+
+  it("executes the concrete service factory and both session-scoped preference operations", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" }])
+        .mockResolvedValueOnce([{ ui_locale: "en", display_currency: "EUR", navigation_country: "DE", theme_mode: "dark" }]),
+    }
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    await expect(service.personalAppearance(TOKEN, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
+    await expect(service.personalSaveAppearance(TOKEN, {
+      ui_locale: "en", display_currency: "EUR", navigation_country: "de", theme_mode: "dark",
+    }, context(db))).resolves.toEqual({
+      ui_locale: "en", display_currency: "EUR", navigation_country: "DE", theme_mode: "dark",
+    })
+    expect(db.execute).toHaveBeenCalledTimes(2)
+    expect(db.execute.mock.calls[0][0]).toContain("from da_person_appearance")
+    expect(db.execute.mock.calls[1][0]).toContain("insert into da_person_appearance")
   })
 })
