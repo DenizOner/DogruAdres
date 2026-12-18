@@ -22,11 +22,8 @@ export class PersonalNotifications {
     // Membership-exit is personal in EVERY workspace and masks the former
     // company name after access is revoked.
     // Exact SQL projection is executed on disposable PG16 by hr-module.pg16.test.ts (HR-REM-06).
-    // HR-specific SQL is built from instrumentable lines; PostgreSQL 16 acceptance executes it.
-    // HR receipt projection is assembled as executable string entries so LCOV
-    // can measure query construction; hr-module.pg16.test.ts executes the query.
-    // HR receipt projection is represented as executable string entries so LCOV
-    // can measure query construction; hr-module.pg16.test.ts executes the query.
+    // HR receipt SQL uses executable string entries so LCOV can measure query
+    // construction; the PostgreSQL 16 suite verifies its actual behavior.
     const hrReceiptListSql = [
       "      union all",
       "      select r.id,r.created_at,r.read_at,",
@@ -663,7 +660,6 @@ export class PersonalNotifications {
         "        for update of r",
       ].join("\n")
       rows=await this.db.execute(hrReceiptReadSql,[id,s.person_id,organization??'',organization??''])
-        for update of r`,[id,s.person_id,organization??'',organization??''])
       hr=rows.length===1
     }
     if (rows.length !== 1) throw new IdentityAccessDenied()
