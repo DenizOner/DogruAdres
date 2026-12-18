@@ -1,5 +1,5 @@
 import {assert, randomBytes, Db} from "./helpers-platform-closing-appeal";
-import {verifyB22RealOrderedSellerDay31} from "./verify-b22-real-ordered-seller-day31";
+import {verifyB22RealOrderedSellerDay31} from "./verify-real-ordered-seller-day31";
 export async function verifyB22RealOrderedSellerDay31WithGrant(
   input:Parameters<typeof verifyB22RealOrderedSellerDay31>[0] & {
     authorizedStaffPersonId:string
