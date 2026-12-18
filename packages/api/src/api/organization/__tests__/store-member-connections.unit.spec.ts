@@ -7,7 +7,7 @@ jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 jest.mock("@mercurjs/core/workflows",()=>({addSellerMemberWorkflow:jest.fn()}))
-describe("B22 Owner-scoped native Store membership activation",()=>{
+describe("Owner-scoped native Store membership activation",()=>{
   const data={organization_id:"daorg_a",seller_id:"sel_a",membership_id:"damem_a"}
   let svc:any,native:any,req:any,res:any,run:any
   beforeEach(()=>{

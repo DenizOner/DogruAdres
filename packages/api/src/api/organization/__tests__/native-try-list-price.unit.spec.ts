@@ -2,7 +2,7 @@ import {nativeDirectTryListPrice} from "../catalog/native-try-list-price"
 import {ContainerRegistrationKeys,Modules} from "@medusajs/framework/utils"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
 
-describe("B22 direct TRY Offer list price through installed Medusa Pricing",()=>{
+describe("direct TRY Offer list price through installed Medusa Pricing",()=>{
   const offer={id:"offer_alpha",seller_id:"sel_alpha",
     product_id:"prod_shared",variant_id:"variant_shared"}
   let req:any,graph:jest.Mock,calculate:jest.Mock,prices:jest.Mock

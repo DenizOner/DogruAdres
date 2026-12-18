@@ -1,0 +1,289 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { classifyCoverageSource, validateCoverageEvidence, getCoverageSourceMatrix, isCodecovPatchPathIncluded } from "./coverage-source-matrix.mjs"
+
+test("source evidence matrix is explicit, versioned and has unique IDs", () => {
+  const matrix = getCoverageSourceMatrix()
+  assert.equal(matrix.schemaVersion, 1)
+  assert.ok(matrix.rules.length >= 7)
+  const ids = matrix.rules.map((rule) => rule.id)
+  assert.equal(new Set(ids).size, ids.length)
+  for (const rule of matrix.rules) {
+    assert.ok(rule.id && rule.match && rule.mode && rule.proof && rule.requiredCheck)
+    assert.ok(["lcov-ast", "alternative"].includes(rule.mode))
+    assert.ok(Array.isArray(rule.requiredFiles) && Array.isArray(rule.requiredWorkflowText))
+  }
+})
+
+test("production TS/JS uses AST-derived LCOV", () => {
+  assert.equal(classifyCoverageSource("packages/api/src/modules/example/service.ts").mode, "lcov-ast")
+  assert.equal(classifyCoverageSource("apps/storefront/src/lib/pricing.ts").mode, "lcov-ast")
+})
+
+
+test("real PostgreSQL 16 migration acceptance is the executable evidence for DB migration sources", () => {
+  const cases = [
+    ["packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", "quote-migrations", "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts", "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"],
+    ["packages/api/src/modules/dogruadres-hr/migrations/Migration20261215150000.ts", "hr-migrations", "packages/api/integration-tests/postgres/hr-module.pg16.test.ts", "bun integration-tests/postgres/hr-module.pg16.test.ts"],
+  ]
+  for (const [path, id, testFile, command] of cases) {
+    const rule = classifyCoverageSource(path)
+    assert.equal(rule.id, id, path)
+    assert.equal(rule.mode, "alternative", path)
+    assert.ok(rule.requiredFiles.includes(testFile), path)
+    assert.ok(rule.requiredWorkflowText.includes(command), path)
+  }
+  // appearance-migration has no required test file yet; only requiredCheck applies
+  const appearance = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
+  assert.equal(appearance.id, "appearance-migration")
+  assert.equal(appearance.requiredCheck, "MFA migration and transaction — isolated PostgreSQL 16")
+  assert.deepEqual(appearance.requiredFiles, [])
+  assert.deepEqual(appearance.requiredWorkflowText, [])
+  assert.equal(classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261017135550.ts").mode, "lcov-ast")
+})
+
+test("PG16 migration evidence fails closed when its exact test or workflow command is missing", () => {
+  const root = mkdtempSync(join(tmpdir(), "coverage-pg16-matrix-"))
+  try {
+    const testFile = "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+    const workflowFile = ".github/workflows/identity-organization-foundation.yml"
+    mkdirSync(join(root, "packages/api/integration-tests/postgres"), { recursive: true })
+    mkdirSync(join(root, ".github/workflows"), { recursive: true })
+    writeFileSync(join(root, testFile), [
+  'import { Migration20261215000001 } from "../../src/modules/dogruadres-quote/migrations/Migration20261215000001"',
+  "await applyMigration(new Migration20261215000001(null, null))",
+].join("\\n"))
+    writeFileSync(join(root, workflowFile), "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts")
+    assert.deepEqual(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", root), [])
+    writeFileSync(join(root, workflowFile), "workflow exists but does not run quote-lifecycle PG16 test")
+    assert.ok(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", root).some(v => v.includes("MISSING_REQUIRED_WORKFLOW_EVIDENCE")))
+    writeFileSync(join(root, workflowFile), "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts")
+    rmSync(join(root, testFile))
+    assert.ok(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", root).some(v => v.includes("MISSING_REQUIRED_TEST_FILE")))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+test("read-only quote SQL has a PostgreSQL 16 evidence rule", () => {
+  const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql")
+  assert.equal(rule.id, "quote-legacy-target-analysis-sql")
+  assert.equal(rule.mode, "alternative")
+  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"))
+})
+
+test("frontdoor MJS requires its real Node behavior contract", () => {
+  const rule = classifyCoverageSource("packages/api/scripts/personal-frontdoor.mjs")
+  assert.equal(rule.id, "personal-frontdoor-node")
+  assert.equal(rule.mode, "alternative")
+})
+
+test("quote, HR and appearance migrations require exact PostgreSQL 16 execution evidence", () => {
+  const cases = [
+    ["packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", "quote-migrations", "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts", "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"],
+    ["packages/api/src/modules/dogruadres-hr/migrations/Migration20261215150000.ts", "hr-migrations", "packages/api/integration-tests/postgres/hr-module.pg16.test.ts", "bun integration-tests/postgres/hr-module.pg16.test.ts"],
+  ]
+  for (const [path, id, testFile, workflowText] of cases) {
+    const rule = classifyCoverageSource(path)
+    assert.equal(rule.id, id, path)
+    assert.equal(rule.mode, "alternative", path)
+    assert.ok(rule.requiredFiles.includes(testFile), path)
+    assert.ok(rule.requiredWorkflowText.includes(workflowText), path)
+  }
+  // appearance-migration has no required test file yet; only requiredCheck applies
+  const appearance = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
+  assert.equal(appearance.id, "appearance-migration")
+  assert.equal(appearance.mode, "alternative")
+  assert.equal(appearance.requiredCheck, "MFA migration and transaction — isolated PostgreSQL 16")
+  assert.deepEqual(appearance.requiredFiles, [])
+  assert.deepEqual(appearance.requiredWorkflowText, [])
+})
+
+test("access migrations keep AST LCOV and also require the real migration-ledger PG16 contract", () => {
+  const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261017135550.ts")
+  assert.equal(rule.id, "access-migrations")
+  assert.equal(rule.mode, "lcov-ast")
+  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts"))
+})
+
+test("appearance and HR receipt SQL files require only the PG16 migration check (no test file yet)", () => {
+  const cases = [
+    {
+      path: "packages/api/src/modules/dogruadres-access/platform/appearance-preferences-sql.ts",
+      id: "appearance-preferences-sql",
+    },
+    {
+      path: "packages/api/src/modules/dogruadres-access/notifications/hr-notification-sql.ts",
+      id: "hr-notification-sql",
+    },
+  ]
+  const root = mkdtempSync(join(tmpdir(), "coverage-sql-matrix-"))
+  try {
+    const workflowFile = ".github/workflows/identity-organization-foundation.yml"
+    mkdirSync(join(root, ".github/workflows"), { recursive: true })
+    for (const item of cases) {
+      assert.equal(classifyCoverageSource(item.path)?.id, item.id)
+      assert.equal(isCodecovPatchPathIncluded(item.path), false, item.path)
+      assert.deepEqual(validateCoverageEvidence(item.path, root), [], item.id + " valid proof with only requiredCheck")
+    }
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test("unknown production file extensions fail closed", () => {
+  assert.equal(classifyCoverageSource("packages/api/src/modules/example/query.sql"), null)
+  assert.equal(classifyCoverageSource("packages/api/src/modules/example/component.vue"), null)
+})
+
+test("alternative proof verifies the test file and workflow command", () => {
+  const root = mkdtempSync(join(tmpdir(), "coverage-matrix-"))
+  try {
+    const testFile = "packages/api/integration-tests/session-vertical/frontdoor.unit.test.mjs"
+    const workflowFile = ".github/workflows/identity-organization-foundation.yml"
+    mkdirSync(join(root, "packages/api/integration-tests/session-vertical"), { recursive: true })
+    mkdirSync(join(root, ".github/workflows"), { recursive: true })
+    writeFileSync(join(root, testFile), "fixture")
+    writeFileSync(join(root, workflowFile), ["- name: Closed public front door unit contract", "node --test integration-tests/session-vertical/frontdoor.unit.test.mjs"].join(String.fromCharCode(10)))
+    assert.deepEqual(validateCoverageEvidence("packages/api/scripts/personal-frontdoor.mjs", root), [])
+    rmSync(join(root, testFile))
+    assert.ok(validateCoverageEvidence("packages/api/scripts/personal-frontdoor.mjs", root).some((v) => v.includes("MISSING_REQUIRED_TEST_FILE")))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test("browser-interpreted workspace runtime uses explicit Chrome acceptance evidence", () => {
+  const feature = classifyCoverageSource("packages/api/src/workspaces/features/quotes/script.ts")
+  const shared = classifyCoverageSource("packages/api/src/workspaces/shared/runtime/lifecycle.ts")
+  assert.equal(feature.id, "browser-workspace-runtime")
+  assert.equal(shared.id, "browser-workspace-runtime")
+  assert.equal(feature.mode, "alternative")
+  assert.match(feature.requiredCheck, /Chrome/)
+  assert.ok(feature.requiredWorkflowText.includes("name: B22 browser acceptance and document scanner — Chrome and ClamAV"))
+})
+test("quote SQL requires a dedicated executable PostgreSQL 16 contract", () => {
+  const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql")
+  assert.equal(rule.requiredFiles[0], "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts")
+  assert.ok(rule.requiredWorkflowText.includes("bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"))
+})
+
+test("appearance migration is bound to its KM-20 PG16 acceptance check", () => {
+  const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
+  assert.equal(rule.id, "appearance-migration")
+  assert.equal(rule.requiredCheck, "MFA migration and transaction — isolated PostgreSQL 16")
+  assert.deepEqual(rule.requiredFiles, [], "KM-20 acceptance test file does not exist yet; requiredFiles must be empty")
+})
+
+test("non-LCOV production scripts and native sources have explicit evidence", () => {
+  const cases = [
+    ["packages/api/scripts/dashboard-csp.mjs", "dashboard-csp-script"],
+    ["packages/api/scripts/bundle-dashboards.mjs", "bundle-dashboards-script"],
+    ["packages/api/scripts/foundation-pg-backup-restore-proof.mjs", "backup-restore-script"],
+    ["packages/api/scripts/foundation-smtp-send-proof.mjs", "smtp-send-proof-script"],
+    ["packages/api/scripts/private-api.mjs", "private-api-script"],
+    ["packages/api/scripts/native-preflight.cjs", "native-preflight-script"],
+    ["packages/api/scripts/Test-BrowserPrerequisites.ps1", "browser-prerequisites-powershell"],
+    ["packages/api/src/scripts/r1-authz.cs", "r1-authz-csharp"],
+    ["apps/storefront/src/app/globals.css", "storefront-css-browser"],
+  ]
+  for (const [path, id] of cases) {
+    const rule = classifyCoverageSource(path)
+    assert.equal(rule?.id, id, path)
+    assert.ok(rule.requiredCheck, path + " must keep a required check")
+  }
+})
+
+test("unlisted MJS/CJS and unsupported source extensions fail closed", () => {
+  assert.equal(classifyCoverageSource("packages/api/scripts/new-untested-script.mjs"), null)
+  assert.equal(classifyCoverageSource("packages/api/scripts/new-untested-script.cjs"), null)
+  assert.equal(classifyCoverageSource("packages/api/src/modules/example/query.sql"), null)
+  assert.equal(classifyCoverageSource("apps/storefront/src/app/new-style.css")?.id, "storefront-css-browser")
+})
+
+test("admin and vendor locale JSON use explicit parity evidence rather than blanket exclusion", () => {
+  const admin = classifyCoverageSource("apps/admin/src/i18n/en.json")
+  const vendor = classifyCoverageSource("apps/vendor/src/i18n/tr.json")
+  assert.equal(admin?.id, "admin-i18n-json")
+  assert.equal(vendor?.id, "vendor-i18n-json")
+  assert.equal(admin?.mode, "alternative")
+  assert.equal(vendor?.mode, "alternative")
+  assert.ok(admin.requiredFiles.includes("apps/admin/src/i18n/__tests__/resource-parity.unit.spec.ts"))
+  assert.ok(vendor.requiredFiles.includes("apps/vendor/src/i18n/__tests__/resource-parity.unit.spec.ts"))
+  assert.ok(vendor.requiredWorkflowText.includes("src/i18n/__tests__/resource-parity.unit.spec.ts"))
+  assert.deepEqual(validateCoverageEvidence("apps/admin/src/i18n/en.json"), [])
+  assert.deepEqual(validateCoverageEvidence("apps/vendor/src/i18n/tr.json"), [])
+})
+
+test("unknown JSON under production source roots fails closed unless explicitly classified", () => {
+  assert.equal(classifyCoverageSource("apps/admin/src/config/runtime.json"), null)
+  assert.equal(classifyCoverageSource("apps/vendor/src/i18n/en.json").id, "vendor-i18n-json")
+})
+
+
+
+test("Codecov patch paths agree with LCOV and alternative-evidence classifications", () => {
+  for (const path of [
+    "packages/api/src/modules/dogruadres-quote/service.ts",
+    "packages/api/src/modules/dogruadres-access/migrations/Migration20261218000000.ts",
+    "apps/storefront/src/lib/pricing.ts",
+    "apps/storefront/next.config.ts",
+  ]) assert.equal(isCodecovPatchPathIncluded(path), true, path)
+
+  for (const path of [
+    "packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts",
+    "packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql",
+    "packages/api/src/workspaces/features/quotes/script.ts",
+    "packages/api/src/workspaces/platform/script.ts",
+    "packages/api/src/workspaces/shared/runtime/lifecycle.ts",
+    "apps/storefront/src/app/globals.css",
+    "apps/admin/src/i18n/en.json",
+    "apps/vendor/src/i18n/tr.json",
+  ]) assert.equal(isCodecovPatchPathIncluded(path), false, path)
+})
+
+test("quote SQL alternative evidence requires the actual read-only PG16 execution contract", () => {
+  const root = mkdtempSync(join(tmpdir(), "coverage-sql-evidence-"))
+  try {
+    const testFile = "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+    const workflowFile = ".github/workflows/identity-organization-foundation.yml"
+    mkdirSync(join(root, "packages/api/integration-tests/postgres"), { recursive: true })
+    mkdirSync(join(root, ".github/workflows"), { recursive: true })
+    const sqlProof = [
+      'readFileSync(resolve(__dirname, "../../src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql"), "utf8")',
+      'await tx.unsafe("SET TRANSACTION READ ONLY")',
+      "return tx.unsafe(sql, [organizationId])",
+      "assert.deepEqual(actual, expected",
+      "PASS #779 legacy impact SQL executes on PG16 in READ ONLY mode",
+    ].join("\n")
+    writeFileSync(join(root, testFile), sqlProof)
+    writeFileSync(join(root, workflowFile), "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts")
+    assert.deepEqual(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql", root), [])
+    writeFileSync(join(root, testFile), "test exists but does not execute SQL")
+    assert.ok(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql", root).some(x => x.includes("MISSING_REQUIRED_TEST_BEHAVIOR")))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test("migration evidence must import and execute the exact changed migration class", () => {
+  const root = mkdtempSync(join(tmpdir(), "coverage-migration-evidence-"))
+  try {
+    const testFile = "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+    const workflowFile = ".github/workflows/identity-organization-foundation.yml"
+    mkdirSync(join(root, "packages/api/integration-tests/postgres"), { recursive: true })
+    mkdirSync(join(root, ".github/workflows"), { recursive: true })
+    writeFileSync(join(root, testFile), [
+      'import { Migration20990101000000 } from "../../src/modules/dogruadres-quote/migrations/Migration20990101000000"',
+      "await applyMigration(new Migration20990101000000(null, null))",
+    ].join("\n"))
+    writeFileSync(join(root, workflowFile), [
+      "name: MFA migration and transaction — isolated PostgreSQL 16",
+      "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts",
+    ].join("\n"))
+    assert.deepEqual(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20990101000000.ts", root), [])
+    writeFileSync(join(root, testFile), 'import { Migration20990101000000 } from "./migration";')
+    assert.ok(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20990101000000.ts", root).some(x => x.includes("MISSING_EXACT_PG16_MIGRATION_EXECUTION")))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test("browser platform workspace wrapper is mapped to browser alternative evidence", () => {
+  const rule = classifyCoverageSource("packages/api/src/workspaces/platform/script.ts")
+  assert.equal(rule.id, "browser-workspace-runtime")
+  assert.equal(rule.mode, "alternative")
+  assert.equal(isCodecovPatchPathIncluded("packages/api/src/workspaces/platform/script.ts"), false)
+})

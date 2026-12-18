@@ -4,7 +4,7 @@ import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
-describe("B22 selected buyer Organization is not Customer checkout authority",()=>{
+describe("selected buyer Organization is not Customer checkout authority",()=>{
   let req:any,res:any,svc:any
   beforeEach(()=>{
     jest.resetAllMocks()
