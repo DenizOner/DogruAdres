@@ -167,11 +167,10 @@ describe("PersonalNotifications HR projection", () => {
         return []
       }),
     }
-    const { PersonalNotifications } = await import("../notifications/personal-notifications.js")
-    const ops = new PersonalNotifications()
-    const listed = await ops.list("tok_1", { transactionManager: db as any } as any, { limit: 20, offset: 0 })
-    expect(listed?.items).toHaveLength(actions.length)
-    const readRes = await ops.markRead("tok_1", "hrnot_1", { transactionManager: db as any } as any)
+    const ops = new PersonalNotifications(db as any)
+    const listed = await ops.list("tok_1", 0, "daorg_1")
+    expect(listed.notifications).toHaveLength(actions.length)
+    const readRes = await ops.read("tok_1", "hrnot_1", "daorg_1")
     expect(readRes).toBeTruthy()
   })
 })
@@ -279,11 +278,10 @@ describe("PersonalNotifications legacy action projection matrix", () => {
         return []
       }),
     }
-    const { PersonalNotifications } = await import("../notifications/personal-notifications.js")
-    const ops = new PersonalNotifications()
-    const listed = await ops.list("tok_1", { transactionManager: db as any } as any, { limit: 20, offset: 0 })
-    expect(listed?.items).toHaveLength(actions.length)
-    const readRes = await ops.markRead("tok_1", "hrnot_1", { transactionManager: db as any } as any)
+    const ops = new PersonalNotifications(db as any)
+    const listed = await ops.list("tok_1", 0, "daorg_1")
+    expect(listed.notifications).toHaveLength(actions.length)
+    const readRes = await ops.read("tok_1", "hrnot_1", "daorg_1")
     expect(readRes).toBeTruthy()
   })
 })
