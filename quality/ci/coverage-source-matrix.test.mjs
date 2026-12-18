@@ -95,6 +95,60 @@ test("access migrations keep AST LCOV and also require the real migration-ledger
   assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts"))
 })
 
+test("appearance and HR receipt SQL files are excluded only with exact PG16 evidence", () => {
+  const cases = [
+    {
+      path: "packages/api/src/modules/dogruadres-access/platform/appearance-preferences-sql.ts",
+      id: "appearance-preferences-sql",
+      file: "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts",
+      command: "bun integration-tests/postgres/appearance-km22.pg16.test.ts",
+      assertions: [
+        "ops.personalAppearance(token, ctx)",
+        "ops.personalSaveAppearance(token,",
+        "assert.equal(Number(row.version), 1)",
+        "assert.equal(Number(row2.version), 2)",
+        "preferences are per-Person isolated",
+      ],
+    },
+    {
+      path: "packages/api/src/modules/dogruadres-access/notifications/hr-notification-sql.ts",
+      id: "hr-notification-sql",
+      file: "packages/api/integration-tests/postgres/hr-notifications.pg16.test.ts",
+      command: "bun integration-tests/postgres/hr-notifications.pg16.test.ts",
+      assertions: [
+        "HR_NOTIFICATION_LIST_UNION_SQL",
+        "HR_NOTIFICATION_READ_SQL",
+        'assert.deepEqual(selected.map(row=>row.id).sort(),["dahnt_active"])',
+        "assert.deepEqual(optout,[]",
+        "offboarding history must mask the former company",
+        "foreign-Organization receipt must not leak",
+        "wrongOwnerRead",
+      ],
+    },
+  ]
+  const root = mkdtempSync(join(tmpdir(), "coverage-sql-matrix-"))
+  try {
+    const workflowFile = ".github/workflows/identity-organization-foundation.yml"
+    mkdirSync(join(root, ".github/workflows"), { recursive: true })
+    for (const item of cases) {
+      assert.equal(classifyCoverageSource(item.path)?.id, item.id)
+      assert.equal(isCodecovPatchPathIncluded(item.path), false, item.path)
+      mkdirSync(join(root, item.file.split("/").slice(0, -1).join("/")), { recursive: true })
+      writeFileSync(join(root, item.file), item.assertions.join("\\n"))
+      writeFileSync(join(root, workflowFile), item.command)
+      assert.deepEqual(validateCoverageEvidence(item.path, root), [], item.id + " valid proof")
+      writeFileSync(join(root, item.file), "file exists but the exact SQL behavior is not executed")
+      assert.ok(validateCoverageEvidence(item.path, root).some(x => x.includes("MISSING_REQUIRED_TEST_BEHAVIOR")), item.id + " must fail when SQL assertions disappear")
+      rmSync(join(root, item.file))
+      writeFileSync(join(root, item.file.split("/").slice(0, -1).join("/"), "placeholder"), "")
+      assert.ok(validateCoverageEvidence(item.path, root).some(x => x.includes("MISSING_REQUIRED_TEST_FILE")), item.id + " must fail when PG16 test disappears")
+      writeFileSync(join(root, item.file), item.assertions.join("\\n"))
+      writeFileSync(join(root, workflowFile), "different PG16 test")
+      assert.ok(validateCoverageEvidence(item.path, root).some(x => x.includes("MISSING_REQUIRED_WORKFLOW_EVIDENCE")), item.id + " must fail when workflow registration disappears")
+    }
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
 test("unknown production file extensions fail closed", () => {
   assert.equal(classifyCoverageSource("packages/api/src/modules/example/query.sql"), null)
   assert.equal(classifyCoverageSource("packages/api/src/modules/example/component.vue"), null)

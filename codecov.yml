@@ -39,6 +39,8 @@ coverage:
           - "!packages/api/src/modules/dogruadres-quote/migrations/"
           - "!packages/api/src/modules/dogruadres-hr/migrations/"
           - "!packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts"
+          - "!packages/api/src/modules/dogruadres-access/platform/appearance-preferences-sql.ts"
+          - "!packages/api/src/modules/dogruadres-access/notifications/hr-notification-sql.ts"
           - "!packages/api/src/workspaces/features/**/script.ts"
           - "!packages/api/src/workspaces/platform/script.ts"
           - "!packages/api/src/workspaces/shared/runtime/lifecycle.ts"
