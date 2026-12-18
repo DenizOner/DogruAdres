@@ -1113,6 +1113,7 @@ jobs:
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts
+          bun integration-tests/postgres/appearance-km22.pg16.test.ts
           # HR module (#778 successor): employment periods, compensation,
           # leave ledger and org isolation on real PG16 with DB exclusion
           # constraints (see test header for the doubled CRUD seam boundary).

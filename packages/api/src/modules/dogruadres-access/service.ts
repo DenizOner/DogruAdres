@@ -8,7 +8,7 @@ import {
 } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 
-import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, OwnerRemoval, Person, PersonDeletionRequest, PersonEmailChange, PersonRecoveryRequest, PermissionGroup, PermissionGroupMembership, PersonalPermission } from "./models"
+import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, OwnerRemoval, Person, PersonAppearance, PersonDeletionRequest, PersonEmailChange, PersonRecoveryRequest, PermissionGroup, PermissionGroupMembership, PersonalPermission } from "./models"
 
 import { IdentitySessions, securitySql, type BrowserMfaPurpose, type SecuritySql } from "./sessions/identity-session"
 import { type MfaAuditActor } from "./mfa/mfa-persistence"
@@ -62,6 +62,7 @@ import { OwnerRemovalOperations } from "./authorization/owner-removals"
 import { AccountLifecycleOperations } from "./platform/account-lifecycle"
 import { EmailChangeOperations } from "./platform/email-change"
 import { ExceptionalRecoveryOperations } from "./platform/exceptional-recovery"
+import { AppearancePreferencesOperations } from "./platform/appearance-preferences"
 import { IdentityCoreOperations } from "./identity/identity-core-operations"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "./foundation-types"
 
@@ -92,6 +93,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   PersonDeletionRequest,
   PersonEmailChange,
   PersonRecoveryRequest,
+  PersonAppearance,
   Invitation,
   AuditEvent,
   AuditOutbox,
@@ -494,6 +496,9 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   @InjectTransactionManager() async personalConsumeExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}, container?: any) { return this.exceptionalRecovery_().personalConsumeExceptionalRecovery(token, input, context, container) }
   @InjectTransactionManager() async personalCancelExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalCancelExceptionalRecovery(token, input, context) }
   @InjectTransactionManager() async personalListExceptionalRecoveries(token:string, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalListExceptionalRecoveries(token, context) }
+  private appearance_() { return new AppearancePreferencesOperations(this) }
+  @InjectTransactionManager() async personalAppearance(token:string, @MedusaContext() context:Context={}) { return this.appearance_().personalAppearance(token, context) }
+  @InjectTransactionManager() async personalSaveAppearance(token:string,input:import("./platform/appearance-preferences").AppearancePreferences, @MedusaContext() context:Context={}) { return this.appearance_().personalSaveAppearance(token, input, context) }
   @InjectTransactionManager() async personalSuspendAccount(token:string,input:{person_id:string;reason:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalSuspendAccount(token, input, context) }
   @InjectTransactionManager() async personalReactivateAccount(token:string,input:{person_id:string;reason:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalReactivateAccount(token, input, context) }
   @InjectTransactionManager() async personalRequestAccountDeletion(token:string,input:{reason?:string}, @MedusaContext() context:Context={}) { return this.accountLifecycle_().personalRequestAccountDeletion(token, input, context) }

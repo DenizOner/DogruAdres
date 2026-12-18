@@ -1,0 +1,170 @@
+import { AppearancePreferencesOperations, DEFAULT_APPEARANCE } from "../platform/appearance-preferences"
+import { IdentityAccessDenied, IdentitySessions } from "../sessions/identity-session"
+import DogruAdresAccessModuleService from "../service"
+import { PersonAppearance } from "../models/person-appearance"
+
+const TOKEN = "a".repeat(43)
+const session = { id: "session_appearance", person_id: "daprs_appearance", auth_identity_id: "auth_appearance" }
+const context = (db: any) => ({ transactionManager: db } as any)
+
+describe("KM-20 appearance preference operations", () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it("fails closed on an absent session without querying the preference table", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(null as any)
+    const db = { execute: jest.fn() }
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalAppearance(TOKEN, context(db))).resolves.toBeNull()
+    await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, context(db))).resolves.toBeNull()
+    expect(db.execute).not.toHaveBeenCalled()
+  })
+
+  it("returns defaults when the row is absent or cardinality is ambiguous", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = { execute: jest.fn().mockResolvedValue([]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalAppearance(TOKEN, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
+    db.execute.mockResolvedValueOnce([{ ui_locale: "en" }, { ui_locale: "ar" }])
+    await expect(ops.personalAppearance(TOKEN, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
+  })
+
+  it("normalizes stored values, including case-folding a valid country code", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "ar", display_currency: "EUR", navigation_country: "de", theme_mode: "dark" }]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalAppearance(TOKEN, context(db))).resolves.toEqual({ ui_locale: "ar", display_currency: "EUR", navigation_country: "DE", theme_mode: "dark" })
+  })
+
+  it("falls back safely for invalid persisted locale, currency, country and theme values", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "xx", display_currency: "GBP", navigation_country: "USA", theme_mode: "automatic" }]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalAppearance(TOKEN, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
+  })
+
+  it("falls back when a stored navigation country is not a string", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "tr", display_currency: "TRY", navigation_country: 42, theme_mode: "system" }]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalAppearance(TOKEN, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
+  })
+
+  it("normalizes partial save input, persists one Person row and returns canonical values", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "en", display_currency: "USD", navigation_country: "US", theme_mode: "light" }]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalSaveAppearance(TOKEN, { ui_locale: "en", display_currency: "USD", navigation_country: "us", theme_mode: "light" }, context(db))).resolves.toEqual({ ui_locale: "en", display_currency: "USD", navigation_country: "US", theme_mode: "light" })
+    expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("on conflict (person_id) do update"), ["daprs_appearance", "en", "USD", "US", "light"])
+  })
+
+  it("normalizes invalid save input to safe defaults before persisting", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "xx", display_currency: "GBP", navigation_country: "USA", theme_mode: "automatic" }]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalSaveAppearance(TOKEN, {
+      ui_locale: "xx", display_currency: "GBP", navigation_country: "USA", theme_mode: "automatic",
+    } as any, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
+    expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("on conflict (person_id) do update"), [
+      "daprs_appearance", "tr", "TRY", "TR", "system",
+    ])
+  })
+
+  it("rejects a missing transaction manager before save SQL", async () => {
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, {} as any)).rejects.toBeInstanceOf(IdentityAccessDenied)
+  })
+
+  it("refuses a write whose database upsert returns no row", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = { execute: jest.fn().mockResolvedValue([]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, context(db))).rejects.toBeInstanceOf(IdentityAccessDenied)
+  })
+
+  it("rejects a missing transaction manager before running preference SQL", async () => {
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalAppearance(TOKEN, {} as any)).rejects.toBeInstanceOf(IdentityAccessDenied)
+  })
+})
+
+describe("KM-20 access-service appearance wiring", () => {
+  it("delegates both session-scoped methods to the dedicated operations object", async () => {
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    const operations = {
+      personalAppearance: jest.fn().mockResolvedValue({ ...DEFAULT_APPEARANCE }),
+      personalSaveAppearance: jest.fn().mockResolvedValue({ ...DEFAULT_APPEARANCE, theme_mode: "dark" }),
+    }
+    service.appearance_ = () => operations
+    const ctx = context({ execute: jest.fn() })
+    await expect(service.personalAppearance(TOKEN, ctx)).resolves.toEqual(DEFAULT_APPEARANCE)
+    await expect(service.personalSaveAppearance(TOKEN, { ...DEFAULT_APPEARANCE, theme_mode: "dark" }, ctx)).resolves.toEqual({ ...DEFAULT_APPEARANCE, theme_mode: "dark" })
+    expect(operations.personalAppearance).toHaveBeenCalledWith(TOKEN, ctx)
+    expect(operations.personalSaveAppearance).toHaveBeenCalledWith(TOKEN, { ...DEFAULT_APPEARANCE, theme_mode: "dark" }, ctx)
+  })
+})
+
+describe("KM-20 model and public service execution", () => {
+  afterEach(() => jest.restoreAllMocks())
+
+  it("loads the canonical PersonAppearance Medusa model definition", () => {
+    expect(PersonAppearance).toBeTruthy()
+    expect(PersonAppearance).toBeDefined()
+  })
+
+  it("executes the concrete service factory and both session-scoped preference operations", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([{ ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" }])
+        .mockResolvedValueOnce([{ ui_locale: "en", display_currency: "EUR", navigation_country: "DE", theme_mode: "dark" }]),
+    }
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    await expect(service.personalAppearance(TOKEN, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
+    await expect(service.personalSaveAppearance(TOKEN, {
+      ui_locale: "en", display_currency: "EUR", navigation_country: "de", theme_mode: "dark",
+    }, context(db))).resolves.toEqual({
+      ui_locale: "en", display_currency: "EUR", navigation_country: "DE", theme_mode: "dark",
+    })
+    expect(db.execute).toHaveBeenCalledTimes(2)
+    expect(db.execute.mock.calls[0][0]).toContain("from da_person_appearance")
+    expect(db.execute.mock.calls[1][0]).toContain("insert into da_person_appearance")
+  })
+
+  it("returns null when session is missing and normalizes existing row or throws on failed upsert", async () => {
+    const db: any = {
+      execute: jest.fn(async (sql: string) => {
+        if (sql.includes("from da_person_session")) return []
+        if (sql.includes("from da_person_appearance")) {
+          return [{ ui_locale: "ar", display_currency: "USD", navigation_country: "tr", theme_mode: "light" }]
+        }
+        return []
+      }),
+    }
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    const spy = jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue(session as any)
+    await expect(service.personalAppearance(TOKEN, context(db))).resolves.toBeNull()
+    await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).resolves.toBeNull()
+
+    db.execute = jest.fn(async (sql: string) => {
+      if (sql.includes("from da_person_session")) {
+        return [{
+          id: "dasess_1", person_id: "daprs_1", auth_actor_id: "auth_1",
+          person_status: "active", person_locked_until: null, person_deleted_at: null,
+          mfa_verified: false, selected_organization_id: null,
+          idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
+          absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
+        }]
+      }
+      if (sql.includes("from da_person_appearance")) {
+        return [{ ui_locale: "ar", display_currency: "USD", navigation_country: "tr", theme_mode: "light" }]
+      }
+      return []
+    })
+
+    await expect(service.personalAppearance(TOKEN, context(db))).resolves.toEqual({
+      ui_locale: "ar", display_currency: "USD", navigation_country: "TR", theme_mode: "light",
+    })
+    await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).rejects.toThrow()
+    spy.mockRestore()
+  })
+})

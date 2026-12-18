@@ -132,6 +132,26 @@ describe("personal ingress (unit contract only)",()=>{
       expect(res.status).toHaveBeenCalledWith(401)
     }
   })
+  it("admits only exact personal appearance GET/POST at native ingress", async () => {
+    for (const method of ["GET", "POST"]) {
+      const allowed = await probe("/personal/appearance", method)
+      expect(allowed.next).toHaveBeenCalledTimes(1)
+      expect(allowed.res.status).not.toHaveBeenCalled()
+    }
+    for (const [path, method] of [
+      ["/personal/appearance", "PUT"],
+      ["/personal/appearance", "PATCH"],
+      ["/personal/appearance", "DELETE"],
+      ["/personal/appearance", "OPTIONS"],
+      ["/personal/appearance/extra", "GET"],
+      ["/personal/appearance/extra", "POST"],
+    ]) {
+      const denied = await probe(path, method, "Bearer forged-native")
+      expect(denied.next).not.toHaveBeenCalled()
+      expect(denied.res.status).toHaveBeenCalledWith(401)
+    }
+  })
+
   it("allows only the exact Staff name-transfer personal route, not native or nested bypasses",async()=>{
     for(const method of ["GET","POST"]){
       const allowed=await probe("/platform/store-name-transfers",method)
