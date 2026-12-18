@@ -26,3 +26,10 @@ test("main baseline preserves exact-SHA LCOV artifacts and fails upload errors",
     "fail_ci_if_error: true",
   ]) assert.ok(workflow.includes(part), "missing exact-main baseline evidence: " + part)
 })
+
+test("Foundation fetches immutable base and head commits before baseline diff", () => {
+  const foundation = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8")
+  assert.ok(foundation.includes('git fetch --no-tags --depth=1 origin "$PR_BASE_SHA" "$PR_HEAD_SHA"'))
+  assert.ok(foundation.includes('git cat-file -e "$PR_BASE_SHA^{commit}"'))
+  assert.ok(foundation.includes('git cat-file -e "$PR_HEAD_SHA^{commit}"'))
+})

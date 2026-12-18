@@ -410,6 +410,16 @@ jobs:
       # A PR patch report is not a substitute for the base-commit report.
       # Verify that trusted main uploaded LCOV and Codecov accepted it for
       # the exact immutable base SHA before a coverage-eligible change can pass.
+      - name: Fetch exact PR base and head commits for coverage diff
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$PR_BASE_SHA" "$PR_HEAD_SHA"
+          git cat-file -e "$PR_BASE_SHA^{commit}"
+          git cat-file -e "$PR_HEAD_SHA^{commit}"
       - name: Verify exact trusted-main coverage baseline for changed sources
         if: ${{ github.event_name == 'pull_request' }}
         env:
