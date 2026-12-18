@@ -1,4 +1,4 @@
-import { PersonalNotifications } from "../notifications/personal-notifications"
+import { PersonalNotifications } from "../notifications/personal-notifications.js"
 import { IdentityAccessDenied, IdentitySessions } from "../sessions/identity-session"
 
 const TOKEN = "a".repeat(43)
@@ -167,7 +167,7 @@ describe("PersonalNotifications HR projection", () => {
         return []
       }),
     }
-    const { PersonalNotifications } = await import("../notifications/personal-notifications")
+    const { PersonalNotifications } = await import("../notifications/personal-notifications.js")
     const ops = new PersonalNotifications()
     const listed = await ops.list("tok_1", { transactionManager: db as any } as any, { limit: 20, offset: 0 })
     expect(listed?.items).toHaveLength(actions.length)
@@ -279,7 +279,7 @@ describe("PersonalNotifications legacy action projection matrix", () => {
         return []
       }),
     }
-    const { PersonalNotifications } = await import("../notifications/personal-notifications")
+    const { PersonalNotifications } = await import("../notifications/personal-notifications.js")
     const ops = new PersonalNotifications()
     const listed = await ops.list("tok_1", { transactionManager: db as any } as any, { limit: 20, offset: 0 })
     expect(listed?.items).toHaveLength(actions.length)
