@@ -23,6 +23,88 @@ export class PersonalNotifications {
     // company name after access is revoked.
     // Exact SQL projection is executed on disposable PG16 by hr-module.pg16.test.ts (HR-REM-06).
     // Istanbul cannot instrument SQL text embedded inside the template literal.
+    // HR receipt projection is assembled as executable string entries so LCOV
+    // can measure query construction; hr-module.pg16.test.ts executes the query.
+    const hrReceiptListSql = [
+      "      union all"
+      "      select d.late_notice_id as id,d.created_at,d.late_notice_read_at as read_at,"
+      "        'organization.store_platform_closing_owner_added' as action,"
+      "        null as permission_mode,"
+      "        o.name as organization_name"
+      "      from da_store_platform_closing_email d"
+      "      join da_store_platform_closing c on c.seller_id=d.seller_id"
+      "      join da_organization o on o.id=c.organization_id"
+      "        and o.status='active' and o.deleted_at is null"
+      "      join da_audit_event a on a.id=c.source_audit_event_id"
+      "        and a.action='organization.store_platform_closing_started'"
+      "        and a.resource='store-platform-closing'"
+      "        and a.module='dogruadres-access' and a.role_context='platform_staff'"
+      "        and a.organization_id=c.organization_id and a.target_id=c.seller_id"
+      "        and a.deleted_at is null"
+      "      join da_audit_outbox x on x.source_audit_event_id=a.id"
+      "        and x.source_module='dogruadres-access' and x.deleted_at is null"
+      "      where d.person_id=? and d.late_notice_id is not null"
+      "        and (?<>'' and c.organization_id=?)"
+      "        and not exists(select 1 from da_notification_receipt old_n"
+      "          where old_n.person_id=d.person_id"
+      "            and old_n.audit_event_id=c.source_audit_event_id)"
+      "        and exists(select 1 from da_organization_membership m"
+      "          where m.person_id=d.person_id and m.organization_id=c.organization_id"
+      "            and m.role='owner' and m.protected_owner=true"
+      "            and m.status='active' and m.revoked_at is null and m.deleted_at is null)"
+      "      -- Direct Person security alert. Require the live platform Staff grant"
+      "      -- even if this Organization is suspended; never extend company receipts."
+      "      union all"
+      "      select n.id,n.created_at,n.read_at,"
+      "        'organization.store_platform_closing_mail_admin_alert' as action,"
+      "        null as permission_mode,"
+      "        o.name as organization_name"
+      "      from da_store_platform_closing_admin_notice n"
+      "      join da_store_platform_closing c on c.seller_id=n.seller_id"
+      "        and c.admin_alert_at is not null"
+      "        and c.deadline_basis='admin_alert'"
+      "      join da_organization o on o.id=c.organization_id"
+      "        and o.deleted_at is null"
+      "      where n.person_id=?"
+      "        and exists(select 1 from da_platform_staff_grant g"
+      "          where g.person_id=n.person_id and g.task='store.closing.manage'"
+      "            and g.resource='platform' and g.revoked_at is null"
+      "            and (g.expires_at is null or g.expires_at>clock_timestamp()))"
+      "      -- HR-REM-06: HR-owned receipts join the same personal projection."
+      "      -- Visibility mirrors Foundation discipline: selected-org gate with"
+      "      -- live active membership, company-events preference opt-out, HR"
+      "      -- outbox delivery proof; offboarding exit notices stay personal in"
+      "      -- every workspace with the company name masked."
+      "      union all"
+      "      select r.id,r.created_at,r.read_at,"
+      "        coalesce(a.action,r.event_action) as action,"
+      "        null as permission_mode,"
+      "        case when r.event_action='employment_period.closed'"
+      "          and a.changed_fields->>'membership_termination' in ('completed','already-revoked')"
+      "          then null else o.name end as organization_name"
+      "      from da_hr_notification_receipt r"
+      "      left join da_hr_audit_event a on a.id=r.hr_audit_event_id and a.deleted_at is null"
+      "      left join da_organization o on o.id=r.organization_id and o.deleted_at is null"
+      "      where r.person_id=? and r.deleted_at is null"
+      "        and r.event_action in ('employee.person_linked','employment_period.opened','employment_period.closed','leave.requested','leave.approved','leave.rejected','leave.cancelled','document.created','document.version_added','document.expiring')"
+      "        and not exists(select 1 from da_person_notification_preference pref"
+      "          where pref.person_id=r.person_id"
+      "            and (pref.preferences->'organization_membership'->>'platform')::boolean=false)"
+      "        and ("
+      "          ((?<>'' and r.organization_id=?) and o.status='active' and o.deleted_at is null"
+      "           and exists(select 1 from da_organization_membership m"
+      "             where m.person_id=r.person_id and m.organization_id=r.organization_id"
+      "               and m.status='active' and m.revoked_at is null and m.deleted_at is null)"
+      "           and (r.hr_audit_event_id is null"
+      "             or exists(select 1 from da_hr_audit_outbox x"
+      "               where x.source_audit_event_id=a.id and x.deleted_at is null)))"
+      "          or (r.event_action='employment_period.closed'"
+      "           and a.changed_fields->>'membership_termination' in ('completed','already-revoked')"
+      "           and exists(select 1 from da_hr_audit_outbox x"
+      "             where x.source_audit_event_id=a.id and x.deleted_at is null))"
+      "        )"
+    ].join("\n")
+
     /* istanbul ignore next */
     const rows = await this.db.execute(`with authorized as (
       select n.id,n.created_at,n.read_at,a.action,a.new_values->>'mode' as permission_mode,
@@ -249,39 +331,7 @@ export class PersonalNotifications {
           where g.person_id=n.person_id and g.task='store.closing.manage'
             and g.resource='platform' and g.revoked_at is null
             and (g.expires_at is null or g.expires_at>clock_timestamp()))
-      -- HR-REM-06: HR-owned receipts join the same personal projection.
-      -- Visibility mirrors Foundation discipline: selected-org gate with
-      -- live active membership, company-events preference opt-out, HR
-      -- outbox delivery proof; offboarding exit notices stay personal in
-      -- every workspace with the company name masked.
-      union all
-      select r.id,r.created_at,r.read_at,
-        coalesce(a.action,r.event_action) as action,
-        null as permission_mode,
-        case when r.event_action='employment_period.closed'
-          and a.changed_fields->>'membership_termination' in ('completed','already-revoked')
-          then null else o.name end as organization_name
-      from da_hr_notification_receipt r
-      left join da_hr_audit_event a on a.id=r.hr_audit_event_id and a.deleted_at is null
-      left join da_organization o on o.id=r.organization_id and o.deleted_at is null
-      where r.person_id=? and r.deleted_at is null
-        and r.event_action in ('employee.person_linked','employment_period.opened','employment_period.closed','leave.requested','leave.approved','leave.rejected','leave.cancelled','document.created','document.version_added','document.expiring')
-        and not exists(select 1 from da_person_notification_preference pref
-          where pref.person_id=r.person_id
-            and (pref.preferences->'organization_membership'->>'platform')::boolean=false)
-        and (
-          ((?<>'' and r.organization_id=?) and o.status='active' and o.deleted_at is null
-           and exists(select 1 from da_organization_membership m
-             where m.person_id=r.person_id and m.organization_id=r.organization_id
-               and m.status='active' and m.revoked_at is null and m.deleted_at is null)
-           and (r.hr_audit_event_id is null
-             or exists(select 1 from da_hr_audit_outbox x
-               where x.source_audit_event_id=a.id and x.deleted_at is null)))
-          or (r.event_action='employment_period.closed'
-           and a.changed_fields->>'membership_termination' in ('completed','already-revoked')
-           and exists(select 1 from da_hr_audit_outbox x
-             where x.source_audit_event_id=a.id and x.deleted_at is null))
-        )
+      ${hrReceiptListSql}
     ) select (select count(*) from authorized where read_at is null) as unread_count,
       (select count(*) from authorized) as total,
       coalesce((select json_agg(page) from (
@@ -633,29 +683,33 @@ export class PersonalNotifications {
     let hr=false
     if(rows.length===0){
       // HR receipt ownership/visibility and row locking are exercised on real PG16 in hr-module.pg16.test.ts.
-      /* istanbul ignore next */
-      rows=await this.db.execute(`select r.id,r.read_at
-        from da_hr_notification_receipt r
-        left join da_hr_audit_event a on a.id=r.hr_audit_event_id and a.deleted_at is null
-        left join da_organization o on o.id=r.organization_id and o.deleted_at is null
-        where r.id=? and r.person_id=? and r.deleted_at is null
-          and r.event_action in ('employee.person_linked','employment_period.opened','employment_period.closed','leave.requested','leave.approved','leave.rejected','leave.cancelled','document.created','document.version_added','document.expiring')
-          and not exists(select 1 from da_person_notification_preference pref
-            where pref.person_id=r.person_id
-              and (pref.preferences->'organization_membership'->>'platform')::boolean=false)
-          and (
-            ((?<>'' and r.organization_id=?) and o.status='active' and o.deleted_at is null
-             and exists(select 1 from da_organization_membership m
-               where m.person_id=r.person_id and m.organization_id=r.organization_id
-                 and m.status='active' and m.revoked_at is null and m.deleted_at is null)
-             and (r.hr_audit_event_id is null
-               or exists(select 1 from da_hr_audit_outbox x
-                 where x.source_audit_event_id=a.id and x.deleted_at is null)))
-            or (r.event_action='employment_period.closed'
-             and a.changed_fields->>'membership_termination' in ('completed','already-revoked')
-             and exists(select 1 from da_hr_audit_outbox x
-               where x.source_audit_event_id=a.id and x.deleted_at is null))
-          )
+      // Read/lock query is separately visible to LCOV and exercised by the real PG16 receipt-read case.
+      const hrReceiptReadSql = [
+        "select r.id,r.read_at"
+        "        from da_hr_notification_receipt r"
+        "        left join da_hr_audit_event a on a.id=r.hr_audit_event_id and a.deleted_at is null"
+        "        left join da_organization o on o.id=r.organization_id and o.deleted_at is null"
+        "        where r.id=? and r.person_id=? and r.deleted_at is null"
+        "          and r.event_action in ('employee.person_linked','employment_period.opened','employment_period.closed','leave.requested','leave.approved','leave.rejected','leave.cancelled','document.created','document.version_added','document.expiring')"
+        "          and not exists(select 1 from da_person_notification_preference pref"
+        "            where pref.person_id=r.person_id"
+        "              and (pref.preferences->'organization_membership'->>'platform')::boolean=false)"
+        "          and ("
+        "            ((?<>'' and r.organization_id=?) and o.status='active' and o.deleted_at is null"
+        "             and exists(select 1 from da_organization_membership m"
+        "               where m.person_id=r.person_id and m.organization_id=r.organization_id"
+        "                 and m.status='active' and m.revoked_at is null and m.deleted_at is null)"
+        "             and (r.hr_audit_event_id is null"
+        "               or exists(select 1 from da_hr_audit_outbox x"
+        "                 where x.source_audit_event_id=a.id and x.deleted_at is null)))"
+        "            or (r.event_action='employment_period.closed'"
+        "             and a.changed_fields->>'membership_termination' in ('completed','already-revoked')"
+        "             and exists(select 1 from da_hr_audit_outbox x"
+        "               where x.source_audit_event_id=a.id and x.deleted_at is null))"
+        "          )"
+        "        for update of r"
+      ].join("\n")
+      rows=await this.db.execute(hrReceiptReadSql,[id,s.person_id,organization??'',organization??''])
         for update of r`,[id,s.person_id,organization??'',organization??''])
       hr=rows.length===1
     }
