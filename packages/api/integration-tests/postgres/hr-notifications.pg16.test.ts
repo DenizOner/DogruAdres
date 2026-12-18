@@ -99,7 +99,7 @@ async function main() {
 
     const personalExit = await bind(tx,listSql,[EXIT_PERSON,"",""])
     assert.deepEqual(personalExit.map(row=>row.id),["dahnt_exit"],"offboarding exit receipt remains personal after membership revocation")
-    assert.equal(personalExit[0].organization_name,null)
+    assert.equal(personalExit[0].organization_name,null,"offboarding history must mask the former company")
 
     const readable = await bind(tx,HR_NOTIFICATION_READ_SQL,["dahnt_active",PERSON,ORG,ORG])
     assert.equal(readable.length,1,"selected active-Organization receipt is readable by its owner")
