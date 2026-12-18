@@ -57,6 +57,10 @@ test("baseline gate requires baseline only for changed Codecov-eligible producti
     const base = git("rev-parse", "HEAD")
 
     writeFileSync(join(root, "packages/api/src/modules/dogruadres-quote/service.ts"), "export const quote = false\n")
+    mkdirSync(join(root, "apps/storefront"), { recursive: true })
+    writeFileSync(join(root, "apps/storefront/next.config.ts"), "export const runtime = true\\n")
+    mkdirSync(join(root, "apps/admin"), { recursive: true })
+    writeFileSync(join(root, "apps/admin/vite.config.ts"), "export const build = true\\n")
     mkdirSync(join(root, "packages/api/src/modules/dogruadres-quote/migrations"), { recursive: true })
     writeFileSync(join(root, "packages/api/src/modules/dogruadres-quote/migrations/Migration20990101000000.ts"), "export class Migration20990101000000 {}\n")
     mkdirSync(join(root, "packages/api/src/workspaces/features/hr"), { recursive: true })
@@ -68,6 +72,7 @@ test("baseline gate requires baseline only for changed Codecov-eligible producti
     const head = git("rev-parse", "HEAD")
 
     assert.deepEqual(getChangedCodecovSources(base, head, root), [
+      "apps/storefront/next.config.ts",
       "packages/api/src/modules/dogruadres-quote/service.ts",
     ])
   } finally {
