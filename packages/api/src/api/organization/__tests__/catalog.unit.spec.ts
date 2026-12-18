@@ -20,7 +20,7 @@ jest.mock("../catalog/native-group-try-reference",()=>({
   nativeBuyerGroupTryReference:jest.fn()
 }))
 
-describe("B22 selected Buyer Organization's bounded published Store Offer discovery",()=>{
+describe("selected Buyer Organization's bounded published Store Offer discovery",()=>{
   let req:any,res:any,svc:any,stores:any[],offers:any[],products:any[],
       sellerRead:jest.Mock,offerRead:jest.Mock,productRead:jest.Mock
   beforeEach(()=>{

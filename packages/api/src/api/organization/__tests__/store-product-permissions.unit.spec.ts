@@ -4,7 +4,7 @@ import {access,csrf,enabled,sessionToken} from "../../../infrastructure/http/sec
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
-describe("B22 Owner-only products.edit authority",()=>{
+describe("Owner-only products.edit authority",()=>{
   let req:any,res:any,svc:any,native:any
   beforeEach(()=>{
     jest.resetAllMocks()

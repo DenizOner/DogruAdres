@@ -6,7 +6,7 @@ jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 
-describe("B22 private historical OrderGroup read: canonical Buyer Organization first",()=>{
+describe("private historical OrderGroup read: canonical Buyer Organization first",()=>{
   let req:any,res:any,svc:any,groups:any[],carts:any[],customers:any[]
   let groupGraph:any,cartLinks:any,graph:jest.Mock
   const groupId="og_owner_a",cartId="cart_owner_a",customerId="cus_owner_a"

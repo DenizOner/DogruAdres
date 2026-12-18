@@ -5,7 +5,7 @@ jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 
-describe("B22 private 30-day Owner closing boundary (mock-only)",()=>{
+describe("private 30-day Owner closing boundary (mock-only)",()=>{
   const organization_id="daorg_A",seller_id="sel_A"
   const request_id="dasc_"+"a".repeat(32)
   let req:any,res:any,service:any

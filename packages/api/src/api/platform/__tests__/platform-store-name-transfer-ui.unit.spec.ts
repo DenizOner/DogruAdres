@@ -6,7 +6,7 @@ import {scriptPlatformStoreReviews} from "../../../workspaces/platform/store-rev
 // scripts (same harness as memberships.unit.spec.ts), then slice exactly
 // the store-reviews const out of the rendered bundle (asserted verbatim),
 // so a dropped or unembedded bundle fails here instead of passing silently.
-describe("B22 shipped Staff name-transfer Unicode decision guard",()=>{
+describe("shipped Staff name-transfer Unicode decision guard",()=>{
   it("counts real Unicode letters and numbers after HTML template rendering",()=>{
     const bundle=trustedInlineScripts(renderPlatformConsole("${nonce}")).join("\n")
     const start=bundle.indexOf("  let storeApprovalRequest=0,storeApprovalPage=0;")
