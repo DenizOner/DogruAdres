@@ -563,3 +563,47 @@ test("Git name-status parser fails closed on malformed rename and type-change re
   assert.equal(parseNameStatusOutput("R100\tonly-one-path")[0].status, "AMBIGUOUS")
   assert.equal(parseNameStatusOutput("T")[0].status, "AMBIGUOUS")
 })
+
+
+test("S26: PR patch uses merge-base and ignores source changes introduced only on the base branch", () => {
+  const root = mkdtempSync(join(tmpdir(), "cc-merge-base-"))
+  const gitCommand = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
+  try {
+    gitCommand("init", "-q", "-b", "main")
+    gitCommand("config", "user.email", "coverage-test@example.invalid")
+    gitCommand("config", "user.name", "Coverage Merge-Base Test")
+    mkdirSync(join(root, "packages/api/src/modules/x"), { recursive: true })
+    mkdirSync(join(root, "packages/api/src/modules/y"), { recursive: true })
+    writeFileSync(join(root, "packages/api/src/modules/x/service.ts"), "export const stable = 1\n")
+    writeFileSync(join(root, "packages/api/src/modules/y/main-only.ts"), "export const shared = 1\n")
+    gitCommand("add", ".")
+    gitCommand("commit", "-q", "-m", "common base")
+    gitCommand("branch", "pr-head")
+    const commonBase = gitCommand("rev-parse", "HEAD")
+
+    gitCommand("switch", "pr-head")
+    writeFileSync(join(root, "packages/api/src/modules/x/service.ts"), "export const stable = 1\nexport const feature = 2\n")
+    gitCommand("add", ".")
+    gitCommand("commit", "-q", "-m", "PR-only source change")
+    const head = gitCommand("rev-parse", "HEAD")
+
+    gitCommand("switch", "main")
+    writeFileSync(join(root, "packages/api/src/modules/x/service.ts"), "export const stable = 99\n")
+    writeFileSync(join(root, "packages/api/src/modules/y/main-only.ts"), "export const shared = 1\nexport const baseOnly = 2\n")
+    gitCommand("add", ".")
+    gitCommand("commit", "-q", "-m", "base-only source changes")
+    const latestBase = gitCommand("rev-parse", "HEAD")
+
+    const lcov = writeLcov(root, [{
+      sf: "packages/api/src/modules/x/service.ts",
+      lines: [[2, 5]],
+    }])
+    const result = runChecker(root, latestBase, head, [lcov])
+    assert.equal(result.exit, 0, "only PR-side line 2 needs coverage; base-only lines/files are not part of the PR patch: " + result.combined)
+    assert.ok(result.stdout.includes("coverage-completeness: PASS"))
+    assert.ok(result.stdout.includes("1 changed production file"))
+    assert.equal(gitCommand("merge-base", latestBase, head), commonBase)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

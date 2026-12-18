@@ -7,7 +7,7 @@ const WORKFLOW_PATH = ".github/workflows/coverage-main-baseline.yml"
 
 export function getChangedCodecovSources(baseSha, headSha, cwd = process.cwd()) {
   const output = execFileSync("git", [
-    "diff", "--find-renames", baseSha, headSha, "--name-status"
+    "diff", "--find-renames", baseSha + "..." + headSha, "--name-status"
   ], { cwd, encoding: "utf8", maxBuffer: 50 * 1024 * 1024 })
   const records = parseNameStatusOutput(output)
   const ambiguous = records.filter((record) => record.status === "AMBIGUOUS")

@@ -79,3 +79,42 @@ test("baseline gate requires baseline only for changed Codecov-eligible producti
     rmSync(root, { recursive: true, force: true })
   }
 })
+
+
+test("baseline source selection uses the PR merge-base, not changes made only on main after branch divergence", () => {
+  const root = mkdtempSync(join(tmpdir(), "coverage-baseline-merge-base-"))
+  const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
+  try {
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "coverage-test@example.invalid")
+    git("config", "user.name", "Coverage Baseline Merge-Base Test")
+    mkdirSync(join(root, "packages/api/src/modules/x"), { recursive: true })
+    mkdirSync(join(root, "packages/api/src/modules/y"), { recursive: true })
+    writeFileSync(join(root, "packages/api/src/modules/x/service.ts"), "export const stable = 1\n")
+    writeFileSync(join(root, "packages/api/src/modules/y/main-only.ts"), "export const shared = 1\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "common base")
+    git("branch", "pr-head")
+    const commonBase = git("rev-parse", "HEAD")
+
+    git("switch", "pr-head")
+    writeFileSync(join(root, "packages/api/src/modules/x/service.ts"), "export const stable = 1\nexport const feature = 2\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "PR-only source change")
+    const head = git("rev-parse", "HEAD")
+
+    git("switch", "main")
+    writeFileSync(join(root, "packages/api/src/modules/x/service.ts"), "export const stable = 99\n")
+    writeFileSync(join(root, "packages/api/src/modules/y/main-only.ts"), "export const shared = 1\nexport const baseOnly = 2\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "base-only source changes")
+    const latestBase = git("rev-parse", "HEAD")
+
+    assert.equal(git("merge-base", latestBase, head), commonBase)
+    assert.deepEqual(getChangedCodecovSources(latestBase, head, root), [
+      "packages/api/src/modules/x/service.ts",
+    ])
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})

@@ -225,7 +225,7 @@ export function parseNameStatusOutput(output) {
 }
 
 function getChangedFilesWithStatus(baseSha, headSha) {
-  const out = execFileSync("git", ["diff", "--find-renames", baseSha, headSha, "--name-status"], {
+  const out = execFileSync("git", ["diff", "--find-renames", baseSha + "..." + headSha, "--name-status"], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     maxBuffer: 50 * 1024 * 1024,
@@ -237,7 +237,7 @@ function getChangedFilesWithStatus(baseSha, headSha) {
 // Uses -U0 (no context) to only capture added lines.
 function getChangedNewLines(baseSha, headSha, file, oldFile = null) {
   const pathArgs = oldFile && oldFile !== file ? [oldFile, file] : [file]
-  const out = execFileSync("git", ["diff", "--find-renames", baseSha, headSha, "-U0", "--", ...pathArgs], {
+  const out = execFileSync("git", ["diff", "--find-renames", baseSha + "..." + headSha, "-U0", "--", ...pathArgs], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     maxBuffer: 50 * 1024 * 1024,
