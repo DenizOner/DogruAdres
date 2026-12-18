@@ -1076,6 +1076,8 @@ jobs:
           # leave ledger and org isolation on real PG16 with DB exclusion
           # constraints (see test header for the doubled CRUD seam boundary).
           bun integration-tests/postgres/hr-module.pg16.test.ts
+           # HR-REM-06: execute the exact PersonalNotifications HR receipt list/read SQL against synthetic PG16 fixtures.
+           bun integration-tests/postgres/hr-notifications.pg16.test.ts
           # #779 G03: Organization official company profile (Owner gate,
           # audit+outbox atomicity, missing-field reporting) on real PG16.
           bun integration-tests/postgres/organization-profile.pg16.test.ts
