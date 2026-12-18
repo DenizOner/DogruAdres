@@ -124,6 +124,56 @@ describe("PersonalNotifications HR projection", () => {
     expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("update da_hr_notification_receipt"))).toBe(false)
     expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("notification.read"))).toBe(true)
   })
+
+  it("maps HR notification actions and falls back to HR receipt on read", async () => {
+    const actions = [
+      "employee.person_linked",
+      "employment_period.opened",
+      "employment_period.closed",
+      "leave.requested",
+      "leave.approved",
+      "leave.rejected",
+      "leave.cancelled",
+      "document.created",
+      "document.version_added",
+      "document.expiring",
+    ]
+    const listRows = actions.map((action, i) => ({
+      id: `danot_${i}`,
+      audit_event_id: `daaud_${i}`,
+      action,
+      resource: "hr",
+      resource_id: `hr_${i}`,
+      organization_id: action === "employment_period.closed" ? null : "daorg_1",
+      organization_name: action === "employment_period.closed" ? null : "Org",
+      outcome: "success",
+      created_at: new Date().toISOString(),
+      read_at: null,
+      payload: {},
+    }))
+    const db = {
+      execute: jest.fn(async (sql: string) => {
+        if (sql.includes("from da_person_session")) {
+          return [{
+            id: "dasess_1", person_id: "daprs_1", auth_actor_id: "auth_1",
+            person_status: "active", person_locked_until: null, person_deleted_at: null,
+            mfa_verified: false, selected_organization_id: "daorg_1",
+            idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
+            absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
+          }]
+        }
+        if (sql.includes("from da_notification_receipt n")) return listRows
+        if (sql.includes("from da_hr_notification_receipt")) return [{ id: "hrnot_1", read_at: new Date().toISOString() }]
+        return []
+      }),
+    }
+    const { PersonalNotifications } = await import("../notifications/personal-notifications")
+    const ops = new PersonalNotifications()
+    const listed = await ops.list("tok_1", { transactionManager: db as any } as any, { limit: 20, offset: 0 })
+    expect(listed?.items).toHaveLength(actions.length)
+    const readRes = await ops.markRead("tok_1", "hrnot_1", { transactionManager: db as any } as any)
+    expect(readRes).toBeTruthy()
+  })
 })
 
 describe("PersonalNotifications legacy action projection matrix", () => {
@@ -185,5 +235,55 @@ describe("PersonalNotifications legacy action projection matrix", () => {
     expect(result.notifications[0].description).toContain(description)
     expect(result.notifications[0].context).toBe(organization ?? "Kişisel hesabınız")
     expect(JSON.stringify(result)).not.toMatch(/salary|amount|reason|compensation|staff_payload/i)
+  })
+
+  it("maps HR notification actions and falls back to HR receipt on read", async () => {
+    const actions = [
+      "employee.person_linked",
+      "employment_period.opened",
+      "employment_period.closed",
+      "leave.requested",
+      "leave.approved",
+      "leave.rejected",
+      "leave.cancelled",
+      "document.created",
+      "document.version_added",
+      "document.expiring",
+    ]
+    const listRows = actions.map((action, i) => ({
+      id: `danot_${i}`,
+      audit_event_id: `daaud_${i}`,
+      action,
+      resource: "hr",
+      resource_id: `hr_${i}`,
+      organization_id: action === "employment_period.closed" ? null : "daorg_1",
+      organization_name: action === "employment_period.closed" ? null : "Org",
+      outcome: "success",
+      created_at: new Date().toISOString(),
+      read_at: null,
+      payload: {},
+    }))
+    const db = {
+      execute: jest.fn(async (sql: string) => {
+        if (sql.includes("from da_person_session")) {
+          return [{
+            id: "dasess_1", person_id: "daprs_1", auth_actor_id: "auth_1",
+            person_status: "active", person_locked_until: null, person_deleted_at: null,
+            mfa_verified: false, selected_organization_id: "daorg_1",
+            idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
+            absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
+          }]
+        }
+        if (sql.includes("from da_notification_receipt n")) return listRows
+        if (sql.includes("from da_hr_notification_receipt")) return [{ id: "hrnot_1", read_at: new Date().toISOString() }]
+        return []
+      }),
+    }
+    const { PersonalNotifications } = await import("../notifications/personal-notifications")
+    const ops = new PersonalNotifications()
+    const listed = await ops.list("tok_1", { transactionManager: db as any } as any, { limit: 20, offset: 0 })
+    expect(listed?.items).toHaveLength(actions.length)
+    const readRes = await ops.markRead("tok_1", "hrnot_1", { transactionManager: db as any } as any)
+    expect(readRes).toBeTruthy()
   })
 })
