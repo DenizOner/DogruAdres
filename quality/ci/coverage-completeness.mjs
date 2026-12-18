@@ -330,7 +330,7 @@ function getAstExecutableLines(file, content) {
   const markStart = (node) => executable.add(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1)
   const hasIgnoreNext = (node) => {
     const comments = ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? []
-    return comments.some((range) => /\\b(?:istanbul|nyc|c8)\\s+ignore\\s+next\\b/i.test(
+    return comments.some((range) => /\b(?:istanbul|nyc|c8)\s+ignore\s+next\b/i.test(
       source.text.slice(range.pos, range.end),
     ))
   }
