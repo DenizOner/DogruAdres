@@ -250,6 +250,7 @@ jobs:
       - name: Checkout PR merge ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Record source provenance
         env:
@@ -417,7 +418,7 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "$PR_BASE_SHA" "$PR_HEAD_SHA"
+          git fetch --no-tags origin "$PR_BASE_SHA" "$PR_HEAD_SHA"
           git cat-file -e "$PR_BASE_SHA^{commit}"
           git cat-file -e "$PR_HEAD_SHA^{commit}"
       - name: Verify exact trusted-main coverage baseline for changed sources
@@ -818,8 +819,8 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && steps.coverage_reports.outputs.count != '0' }}
         shell: bash
         run: |
-          # Fetch base and head SHAs so git diff can resolve them in a shallow checkout.
-          git fetch --depth=1 origin ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} 2>/dev/null || true
+          # Fetch base and head SHAs so git diff can resolve merge-base in CI.
+          git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} 2>/dev/null || true
           node quality/ci/coverage-completeness.mjs \
             --base-sha ${{ github.event.pull_request.base.sha }} \
             --head-sha ${{ github.event.pull_request.head.sha }} \
