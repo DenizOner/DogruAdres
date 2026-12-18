@@ -90,8 +90,8 @@ async function main() {
       ${HR_NOTIFICATION_LIST_UNION_SQL}`
     const selected = await bind(tx,listSql,[PERSON,ORG,ORG])
     assert.deepEqual(selected.map(row=>row.id).sort(),["dahnt_active"])
-    const exitRow = selected.find(row=>row.id==="dahnt_exit")
-    assert.equal(exitRow?.organization_name,null,"offboarding history must mask the former company")
+    assert.equal(selected[0]?.organization_name,"Aktif Sentetik Şirket",
+      "the authorized receipt carries only the selected Organization name")
     assert.equal(selected.some(row=>row.id==="dahnt_foreign"),false,"foreign Organization receipt must not leak")
 
     const optout = await bind(tx,listSql,[OPTOUT_PERSON,ORG,ORG])
