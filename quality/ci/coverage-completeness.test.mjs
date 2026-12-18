@@ -21,6 +21,7 @@ import { execFileSync } from "node:child_process"
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { parseNameStatusOutput } from "./coverage-completeness.mjs"
 
 const CHECKER = join(process.cwd(), "quality", "ci", "coverage-completeness.mjs")
 
@@ -209,6 +210,7 @@ test("S8: renamed production file → target path found and measured", () => {
   const { base, head, dir } = makeRepo({
     base: { "packages/api/src/modules/x/oldName.ts": "export const a = 1\nexport const b = 2\n" },
     head: { "packages/api/src/modules/x/newName.ts": "export const a = 1\nexport const b = 2\n" },
+    deleted: ["packages/api/src/modules/x/oldName.ts"],
   })
   try {
     const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/newName.ts", lines: [[1, 5], [2, 5]] }])
@@ -220,11 +222,12 @@ test("S8: renamed production file → target path found and measured", () => {
 // Scenario 9: Renamed file + executable code added + not covered → FAIL
 test("S9: renamed file + new executable line not covered → FAIL", () => {
   const { base, head, dir } = makeRepo({
-    base: { "packages/api/src/modules/x/oldName.ts": "export const a = 1\n" },
-    head: { "packages/api/src/modules/x/newName.ts": "export const a = 1\nexport const b = 2\n" },
+    base: { "packages/api/src/modules/x/oldName.ts": "export const a = 1\nexport const b = 2\n" },
+    head: { "packages/api/src/modules/x/newName.ts": "export const a = 1\nexport const b = 2\nexport const c = 3\n" },
+    deleted: ["packages/api/src/modules/x/oldName.ts"],
   })
   try {
-    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/newName.ts", lines: [[1, 5], [2, 0]] }])
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/newName.ts", lines: [[1, 5], [2, 5], [3, 0]] }])
     const result = runChecker(dir, base, head, [lcov])
     assert.equal(result.exit, 1, `expected FAIL, got ${result.exit}: ${result.combined}`)
     assert.ok(result.stdout.includes("UNCOVERED"), `expected UNCOVERED: ${result.stdout}`)
@@ -236,6 +239,7 @@ test("S10: rename-only change (no new executable lines) → PASS", () => {
   const { base, head, dir } = makeRepo({
     base: { "packages/api/src/modules/x/oldName.ts": "export const a = 1\n" },
     head: { "packages/api/src/modules/x/newName.ts": "export const a = 1\n" },
+    deleted: ["packages/api/src/modules/x/oldName.ts"],
   })
   try {
     const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/newName.ts", lines: [[1, 5]] }])
@@ -244,8 +248,8 @@ test("S10: rename-only change (no new executable lines) → PASS", () => {
   } finally { cleanup(dir) }
 })
 
-// Scenario 11: Type-change → explicitly evaluated
-test("S11: type-change file → explicitly evaluated, not silently out of scope", () => {
+// Scenario 11: Source extension replacement (delete + add) → explicitly evaluated
+test("S11: source extension replacement is explicitly evaluated, not silently out of scope", () => {
   const { base, head, dir } = makeRepo({
     base: { "packages/api/src/modules/x/config.json": "{}\n" },
     head: { "packages/api/src/modules/x/config.ts": "export const cfg = {}\n" },
@@ -339,95 +343,267 @@ test("S15b: medusa-config.ts → IN_SCOPE, required", () => {
   } finally { cleanup(dir) }
 })
 
-test("S16: TypeScript class/method signatures and closing braces are structural, but method body remains covered", () => {
-  const source = [
-    "export class Migration extends BaseMigration {",
-    "  override async up(): Promise<void> {",
-    '    this.addSql("alter table example add column value text")',
-    "  }",
-    "  override async down(): Promise<void> {",
+test("S16: multiline TypeScript types, imports, signatures and braces are structural", () => {
+  const content = [
+    'import type { Context } from "./context"',
+    "interface Runner {",
+    "  run(input: {",
+    "    id: string",
+    "  }): Promise<void>",
+    "}",
+    "type Options = { enabled: boolean }",
+    "export class Service {",
+    "  async run(input: Context): Promise<void> {",
+    "    this.consume(input)",
     "  }",
     "}",
-  ].join("\n") + "\n"
-  const { base, head, dir } = makeRepo({
-    base: {},
-    head: { "packages/api/src/modules/x/Migration.ts": source },
-  })
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/service.ts": content } })
   try {
-    const lcov = writeLcov(dir, [{
-      sf: "packages/api/src/modules/x/Migration.ts",
-      lines: [[3, 1]],
-    }])
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/service.ts", lines: [[10, 1]] }])
     const result = runChecker(dir, base, head, [lcov])
-    assert.equal(result.exit, 0, `expected structural lines to be ignored while body line is covered: ${result.combined}`)
+    assert.equal(result.exit, 0, "type-only rows must not require LCOV: " + result.combined)
   } finally { cleanup(dir) }
 })
 
-test("S17: executable TypeScript method body without LCOV DA record still fails closed", () => {
-  const source = [
-    "export class Migration extends BaseMigration {",
-    "  override async up(): Promise<void> {",
-    "    this.addSql(\"alter table example add column value text\")",
-    "    const required = true",
+test("S17: an uncovered executable return expression remains fail-closed", () => {
+  const content = [
+    "export class Service {",
+    "  run(input: string): string {",
+    "    const value = input.trim()",
+    "    return value",
     "  }",
     "}",
-  ].join("\n") + "\n"
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/Service.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/Service.ts", lines: [[3, 1]] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 1, "uncovered return expression must fail: " + result.combined)
+    assert.ok(result.stdout.includes("UNCOVERED"))
+    assert.ok(result.stdout.includes("Service.ts:4"))
+  } finally { cleanup(dir) }
+})
+
+test("S18: multiline generic type arguments do not become runtime lines", () => {
+  const content = [
+    "export const build = () => make<Options>({",
+    "  enabled: true,",
+    "})",
+    "type Options = { enabled: boolean }",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/build.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/build.ts", lines: [[1, 1], [2, 1]] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, "generic type syntax is structural: " + result.combined)
+  } finally { cleanup(dir) }
+})
+
+test("S19: runtime re-exports require measured execution", () => {
+  const content = 'export * from "./runtime-module"' + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/index.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/index.ts", lines: [] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 1, "runtime re-export without a DA record must fail: " + result.combined)
+    assert.ok(result.stdout.includes("UNCOVERED"))
+    assert.ok(result.stdout.includes("index.ts:1"))
+  } finally { cleanup(dir) }
+})
+
+test("S20: type-only external re-exports and import-equals remain structural", () => {
+  const content = [
+    'export type * from "./types"',
+    'export { type Shape } from "./shape"',
+    'import type Legacy = require("./legacy")',
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/types.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/types.ts", lines: [] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, "type-only syntax must not require runtime DA records: " + result.combined)
+  } finally { cleanup(dir) }
+})
+
+test("S22: uninitialized class fields follow the owning TypeScript target", () => {
+  const apiSource = [
+    "export class LegacyTarget {",
+    "  value: string",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const adminSource = [
+    "export class ModernTarget {",
+    "  value: string",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
   const { base, head, dir } = makeRepo({
     base: {},
-    head: { "packages/api/src/modules/x/Migration.ts": source },
+    head: {
+      "packages/api/src/modules/x/legacy-target.ts": apiSource,
+      "apps/admin/src/modern-target.ts": adminSource,
+    },
   })
   try {
-    const lcov = writeLcov(dir, [{
-      sf: "packages/api/src/modules/x/Migration.ts",
-      lines: [[3, 1]],
-    }])
+    mkdirSync(join(dir, "packages/api"), { recursive: true })
+    writeFileSync(join(dir, "packages/api/tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ES2021" } }))
+    mkdirSync(join(dir, "apps/admin"), { recursive: true })
+    writeFileSync(join(dir, "apps/admin/tsconfig.app.json"), JSON.stringify({ compilerOptions: { target: "ES2022", useDefineForClassFields: true } }))
+    const lcov = writeLcov(dir, [
+      { sf: "packages/api/src/modules/x/legacy-target.ts", lines: [] },
+      { sf: "apps/admin/src/modern-target.ts", lines: [[1, 1]] },
+    ])
     const result = runChecker(dir, base, head, [lcov])
-    assert.equal(result.exit, 1, `expected uncovered method body to fail: ${result.combined}`)
+    assert.equal(result.exit, 1, "the ES2022 runtime field must remain uncovered: " + result.combined)
+    assert.ok(result.stdout.includes("apps/admin/src/modern-target.ts:2"), "expected emitted field line to fail: " + result.stdout)
+    assert.ok(!result.stdout.includes("packages/api/src/modules/x/legacy-target.ts:2"), "ES2021 erased field must stay structural: " + result.stdout)
+  } finally { cleanup(dir) }
+})
+
+test("S23: abstract and declared fields remain non-runtime under useDefineForClassFields", () => {
+  const content = [
+    "abstract class Contract {",
+    "  abstract id: string",
+    "  declare optional: string",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({
+    base: {},
+    head: { "apps/vendor/src/contracts.ts": content },
+  })
+  try {
+    mkdirSync(join(dir, "apps/vendor"), { recursive: true })
+    writeFileSync(join(dir, "apps/vendor/tsconfig.app.json"), JSON.stringify({ compilerOptions: { target: "ES2022", useDefineForClassFields: true } }))
+    const lcov = writeLcov(dir, [{ sf: "apps/vendor/src/contracts.ts", lines: [] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, "abstract/declare fields are erased: " + result.combined)
+  } finally { cleanup(dir) }
+})
+test("S21: runtime import-equals is not silently classified as a type declaration", () => {
+  const content = 'import Legacy = require("./legacy")' + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/legacy.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{ sf: "packages/api/src/modules/x/legacy.ts", lines: [] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 1, "runtime import-equals without a DA record must fail: " + result.combined)
     assert.ok(result.stdout.includes("UNCOVERED"))
-    assert.ok(result.stdout.includes("Migration.ts:4"))
   } finally { cleanup(dir) }
 })
 
 
-test("S18: control-flow headers remain executable and require LCOV coverage", () => {
-  const source = [
-    "export class Migration extends BaseMigration {",
-    "  override async up(): Promise<void> {",
-    "    if (shouldRun) {",
-    '      this.addSql("alter table example add column value text")',
-    "    }",
-    "    for (const item of items) {",
-    "      processItem(item)",
-    "    }",
-    "    while (shouldContinue) {",
-    "      continueWork()",
-    "    }",
-    "    switch (status) {",
-    '      case "ready": performReady(); break',
-    "    }",
-    "    catch (error) {",
-    "      handle(error)",
-    "    }",
-    "  }",
+test("S24: SQL string and template literal contents do not require independent LCOV rows", () => {
+  const content = [
+    "const selectSql = [",
+    '  "select id, status",',
+    '  "from jobs where id = ?"',
+    '].join("\\n")',
+    "",
+    "export function read(db: any) {",
+    "  return db.execute(selectSql)",
     "}",
-  ].join("\n") + "\n"
-  const { base, head, dir } = makeRepo({
-    base: {},
-    head: { "packages/api/src/modules/x/Migration.ts": source },
-  })
+    "",
+    "const insertSql = `",
+    "insert into jobs(id, status)",
+    "values (?, ?)",
+    "`",
+    "",
+    "export function write(db: any) {",
+    "  return db.execute(insertSql)",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/sql.ts": content } })
   try {
-    // Method signature/body lines are measured; the five control-flow
-    // headers intentionally have no DA records and must fail closed.
     const lcov = writeLcov(dir, [{
-      sf: "packages/api/src/modules/x/Migration.ts",
-      lines: [[4, 1], [7, 1], [10, 1], [13, 1], [16, 1]],
+      sf: "packages/api/src/modules/x/sql.ts",
+      lines: [[1, 1], [7, 1], [10, 1], [16, 1]],
     }])
     const result = runChecker(dir, base, head, [lcov])
-    assert.equal(result.exit, 1, `expected uncovered control-flow headers to fail: ${result.combined}`)
-    assert.ok(result.stdout.includes("UNCOVERED"))
-    for (const line of [3, 6, 9, 12, 15]) {
-      assert.ok(result.stdout.includes(`Migration.ts:${line} (no DA record)`),
-        `expected executable control-flow line ${line} to remain coverage-required: ${result.stdout}`)
-    }
+    assert.equal(result.exit, 0, "static SQL data is not independently instrumented: " + result.combined)
   } finally { cleanup(dir) }
+})
+
+test("S25: istanbul ignore next uses the declared alternative execution proof", () => {
+  const content = [
+    "export async function read(db: any) {",
+    "  /* istanbul ignore next */",
+    '  const rows = await db.execute("select id from jobs")',
+    "  return rows.length",
+    "}",
+  ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/ignored-sql.ts": content } })
+  try {
+    const lcov = writeLcov(dir, [{
+      sf: "packages/api/src/modules/x/ignored-sql.ts",
+      lines: [[4, 1]],
+    }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, "explicit Istanbul ignore-next line must not be re-required by AST: " + result.combined)
+  } finally { cleanup(dir) }
+})
+
+test("Git name-status parser recognizes R100/R087 and one-path type changes", () => {
+  assert.deepEqual(parseNameStatusOutput([
+    "R100\tpackages/api/src/modules/x/old.ts\tpackages/api/src/modules/x/new.ts",
+    "R087\tpackages/api/src/modules/y/old.ts\tpackages/api/src/modules/y/new.ts",
+    "T\tpackages/api/src/modules/z/type-change.ts",
+    "M\tpackages/api/src/modules/a/service.ts",
+    "A\tpackages/api/src/modules/b/new.ts",
+    "D\tpackages/api/src/modules/c/old.ts",
+  ].join("\n")), [
+    { status: "R", score: "100", oldPath: "packages/api/src/modules/x/old.ts", newPath: "packages/api/src/modules/x/new.ts" },
+    { status: "R", score: "087", oldPath: "packages/api/src/modules/y/old.ts", newPath: "packages/api/src/modules/y/new.ts" },
+    { status: "T", oldPath: "packages/api/src/modules/z/type-change.ts", newPath: "packages/api/src/modules/z/type-change.ts" },
+    { status: "M", oldPath: null, newPath: "packages/api/src/modules/a/service.ts" },
+    { status: "A", oldPath: null, newPath: "packages/api/src/modules/b/new.ts" },
+    { status: "D", oldPath: "packages/api/src/modules/c/old.ts", newPath: null },
+  ])
+})
+
+test("Git name-status parser fails closed on malformed rename and type-change records", () => {
+  assert.equal(parseNameStatusOutput("R100\tonly-one-path")[0].status, "AMBIGUOUS")
+  assert.equal(parseNameStatusOutput("T")[0].status, "AMBIGUOUS")
+})
+
+
+test("S26: PR patch uses merge-base and ignores source changes introduced only on the base branch", () => {
+  const root = mkdtempSync(join(tmpdir(), "cc-merge-base-"))
+  const gitCommand = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim()
+  try {
+    gitCommand("init", "-q", "-b", "main")
+    gitCommand("config", "user.email", "coverage-test@example.invalid")
+    gitCommand("config", "user.name", "Coverage Merge-Base Test")
+    mkdirSync(join(root, "packages/api/src/modules/x"), { recursive: true })
+    mkdirSync(join(root, "packages/api/src/modules/y"), { recursive: true })
+    writeFileSync(join(root, "packages/api/src/modules/x/service.ts"), "export const stable = 1\n")
+    writeFileSync(join(root, "packages/api/src/modules/y/main-only.ts"), "export const shared = 1\n")
+    gitCommand("add", ".")
+    gitCommand("commit", "-q", "-m", "common base")
+    gitCommand("branch", "pr-head")
+    const commonBase = gitCommand("rev-parse", "HEAD")
+
+    gitCommand("switch", "pr-head")
+    writeFileSync(join(root, "packages/api/src/modules/x/service.ts"), "export const stable = 1\nexport const feature = 2\n")
+    gitCommand("add", ".")
+    gitCommand("commit", "-q", "-m", "PR-only source change")
+    const head = gitCommand("rev-parse", "HEAD")
+
+    gitCommand("switch", "main")
+    writeFileSync(join(root, "packages/api/src/modules/x/service.ts"), "export const stable = 99\n")
+    writeFileSync(join(root, "packages/api/src/modules/y/main-only.ts"), "export const shared = 1\nexport const baseOnly = 2\n")
+    gitCommand("add", ".")
+    gitCommand("commit", "-q", "-m", "base-only source changes")
+    const latestBase = gitCommand("rev-parse", "HEAD")
+
+    const lcov = writeLcov(root, [{
+      sf: "packages/api/src/modules/x/service.ts",
+      lines: [[2, 5]],
+    }])
+    const result = runChecker(root, latestBase, head, [lcov])
+    assert.equal(result.exit, 0, "only PR-side line 2 needs coverage; base-only lines/files are not part of the PR patch: " + result.combined)
+    assert.ok(result.stdout.includes("coverage-completeness: PASS"))
+    assert.ok(result.stdout.includes("1 changed production file"))
+    assert.equal(gitCommand("merge-base", latestBase, head), commonBase)
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
 })

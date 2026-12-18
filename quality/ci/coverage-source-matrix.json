@@ -1,0 +1,289 @@
+{
+  "schemaVersion": 1,
+  "workflow": ".github/workflows/identity-organization-foundation.yml",
+  "rules": [
+    {
+      "id": "browser-workspace-runtime",
+      "match": "^packages/api/src/workspaces/(?:features/.+/script|platform/script|shared/runtime/lifecycle)\\.ts$",
+      "mode": "alternative",
+      "proof": "Browser-interpreted workspace runtime is verified by real B22 Chrome acceptance; do not invent LCOV rows for script templates that the unit reporter does not instrument",
+      "requiredCheck": "B22 browser acceptance and document scanner — Chrome and ClamAV",
+      "requiredFiles": [],
+      "requiredWorkflowText": [
+        "name: B22 Chrome Core — Store, Buyer, Seller & ClamAV",
+        "name: B22 browser acceptance and document scanner — Chrome and ClamAV"
+      ]
+    },
+    {
+      "id": "quote-legacy-target-analysis-sql",
+      "match": "^packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis\\.sql$",
+      "mode": "alternative",
+      "proof": "The existing real PG16 quote lifecycle acceptance suite directly executes this SELECT against isolated synthetic legacy quote fixtures and checks every classification bucket",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+      ],
+      "requiredWorkflowText": [
+        "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+      ],
+      "requiredFileAssertions": [
+        {
+          "path": "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts",
+          "mustContain": [
+            "readFileSync(resolve(__dirname, \"../../src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql\"), \"utf8\")",
+            "await tx.unsafe(\"SET TRANSACTION READ ONLY\")",
+            "return tx.unsafe(sql, [organizationId])",
+            "assert.deepEqual(actual, expected",
+            "PASS #779 legacy impact SQL executes on PG16 in READ ONLY mode"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "personal-frontdoor-node",
+      "match": "^packages/api/scripts/personal-frontdoor\\.mjs$",
+      "mode": "alternative",
+      "proof": "Node behavior contract suite; raw Node V8 coverage is not presented as LCOV",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [
+        "packages/api/integration-tests/session-vertical/frontdoor.unit.test.mjs"
+      ],
+      "requiredWorkflowText": [
+        "- name: Closed public front door unit contract",
+        "node --test integration-tests/session-vertical/frontdoor.unit.test.mjs"
+      ]
+    },
+    {
+      "id": "quote-migrations",
+      "match": "^packages/api/src/modules/dogruadres-quote/migrations/.+\\.ts$",
+      "mode": "alternative",
+      "proof": "The exact quote repair migration is applied and asserted on disposable PostgreSQL 16; its SQL impact report is separately executed read-only against synthetic fixtures. Migration statements are runtime SQL, so line-only LCOV is not accepted as migration proof.",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+      ],
+      "requiredWorkflowText": [
+        "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"
+      ]
+    },
+    {
+      "id": "hr-migrations",
+      "match": "^packages/api/src/modules/dogruadres-hr/migrations/.+\\.ts$",
+      "mode": "alternative",
+      "proof": "The exact HR receipt migration is applied and its table, FK, unique dedup index and Person-history index are asserted on disposable PostgreSQL 16. Unit LCOV alone is not migration proof.",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "packages/api/integration-tests/postgres/hr-module.pg16.test.ts"
+      ],
+      "requiredWorkflowText": [
+        "bun integration-tests/postgres/hr-module.pg16.test.ts"
+      ]
+    },
+    {
+      "id": "appearance-migration",
+      "match": "^packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000\\.ts$",
+      "mode": "alternative",
+      "proof": "The exact KM-20 appearance migration is applied and its Person-scoped defaults, constraints and rollback policy are asserted on disposable PostgreSQL 16. Unit LCOV alone is not migration proof.",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [],
+      "requiredWorkflowText": []
+    },
+    {
+      "id": "access-migrations",
+      "match": "^packages/api/src/modules/dogruadres-access/migrations/.+\\.ts$",
+      "mode": "lcov-ast",
+      "proof": "AST-derived LCOV plus real PostgreSQL 16 migration-ledger acceptance",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "packages/api/integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts"
+      ],
+      "requiredWorkflowText": [
+        "bun integration-tests/postgres/mfa-migrator-ledger.pg16.test.ts"
+      ]
+    },
+    {
+      "id": "generic-migrations",
+      "match": "(?:^|/)migrations/.+\\.ts$",
+      "mode": "lcov-ast",
+      "proof": "AST-derived LCOV plus isolated PostgreSQL 16 migration acceptance",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [],
+      "requiredWorkflowText": [
+        "name: MFA migration and transaction — isolated PostgreSQL 16"
+      ]
+    },
+    {
+      "id": "dashboard-csp-script",
+      "match": "^packages/api/scripts/dashboard-csp\\.mjs$",
+      "mode": "alternative",
+      "proof": "Node unit contract for exact first-party CSP head placement and fail-closed malformed/permissive-policy cases",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [
+        "packages/api/scripts/dashboard-csp.unit.test.mjs"
+      ],
+      "requiredWorkflowText": [
+        "node --test packages/api/scripts/dashboard-csp.unit.test.mjs"
+      ]
+    },
+    {
+      "id": "bundle-dashboards-script",
+      "match": "^packages/api/scripts/bundle-dashboards\\.mjs$",
+      "mode": "alternative",
+      "proof": "API production build executes the dashboard bundler in the real Medusa build pipeline",
+      "requiredCheck": "API backend build — test configuration",
+      "requiredFiles": [],
+      "requiredWorkflowText": [
+        "name: API backend build — test configuration",
+        "bun run build"
+      ]
+    },
+    {
+      "id": "backup-restore-script",
+      "match": "^packages/api/scripts/foundation-pg-backup-restore-proof\\.mjs$",
+      "mode": "alternative",
+      "proof": "Source contracts plus isolated disposable PostgreSQL 16 backup/restore smoke",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "quality/e2e/foundation-backup-guards.unit.test.mjs"
+      ],
+      "requiredWorkflowText": [
+        "quality/e2e/foundation-backup-guards.unit.test.mjs",
+        "node scripts/foundation-pg-backup-restore-proof.mjs"
+      ]
+    },
+    {
+      "id": "smtp-send-proof-script",
+      "match": "^packages/api/scripts/foundation-smtp-send-proof\\.mjs$",
+      "mode": "alternative",
+      "proof": "Source contract plus actual loopback-only SMTP capture/send execution",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "quality/e2e/foundation-proof.unit.test.mjs"
+      ],
+      "requiredWorkflowText": [
+        "quality/e2e/foundation-proof.unit.test.mjs",
+        "bun scripts/foundation-smtp-send-proof.mjs"
+      ]
+    },
+    {
+      "id": "private-api-script",
+      "match": "^packages/api/scripts/private-api\\.mjs$",
+      "mode": "alternative",
+      "proof": "Closed-frontdoor HTTP contract spawns and verifies the private API process in an isolated local fixture",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [
+        "packages/api/integration-tests/session-vertical/frontdoor.unit.test.mjs"
+      ],
+      "requiredWorkflowText": [
+        "node --test integration-tests/session-vertical/frontdoor.unit.test.mjs"
+      ]
+    },
+    {
+      "id": "native-preflight-script",
+      "match": "^packages/api/scripts/native-preflight\\.cjs$",
+      "mode": "alternative",
+      "proof": "Static safety contract for exact-head pinning, task-owned disposable tmpfs PG16, protected evidence snapshots and owned-resource cleanup",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [
+        "quality/ci/native-preflight-contract.test.mjs"
+      ],
+      "requiredWorkflowText": [
+        "quality/ci/native-preflight-contract.test.mjs"
+      ]
+    },
+    {
+      "id": "browser-prerequisites-powershell",
+      "match": "^packages/api/scripts/Test-BrowserPrerequisites\\.ps1$",
+      "mode": "alternative",
+      "proof": "PowerShell AST syntax validation on Windows plus source contract for loopback-only, read-only browser prerequisite inspection",
+      "requiredCheck": "R1 Windows native Authz — synthetic token/ACL only",
+      "requiredFiles": [
+        "quality/ci/browser-prerequisites-contract.test.mjs"
+      ],
+      "requiredWorkflowText": [
+        "quality/ci/browser-prerequisites-contract.test.mjs",
+        "Syntax-check read-only Windows browser preflight script"
+      ]
+    },
+    {
+      "id": "r1-authz-csharp",
+      "match": "^packages/api/src/scripts/r1-authz\\.cs$",
+      "mode": "alternative",
+      "proof": "Windows Add-Type compilation and native Authz allow/deny plus uncommissioned-SID fail-closed execution",
+      "requiredCheck": "R1 Windows native Authz — synthetic token/ACL only",
+      "requiredFiles": [
+        "packages/api/src/scripts/__tests__/r1-activation.unit.spec.ts"
+      ],
+      "requiredWorkflowText": [
+        "Add-Type -Path 'packages/api/src/scripts/r1-authz.cs'"
+      ]
+    },
+    {
+      "id": "storefront-css-browser",
+      "match": "^apps/storefront/src/.+\\.css$",
+      "mode": "alternative",
+      "proof": "Actual B22 Chrome Core and aggregate browser acceptance against the changed storefront styles",
+      "requiredCheck": "B22 browser acceptance and document scanner — Chrome and ClamAV",
+      "requiredFiles": [],
+      "requiredWorkflowText": [
+        "name: B22 Chrome Core — Store, Buyer, Seller & ClamAV",
+        "name: B22 browser acceptance and document scanner — Chrome and ClamAV"
+      ]
+    },
+    {
+      "id": "admin-i18n-json",
+      "match": "^apps/admin/src/i18n/(?:en|tr)\\.json$",
+      "mode": "alternative",
+      "proof": "Exact EN/TR leaf-key parity and non-empty string validation; the real Admin build consumes both locale resources",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [
+        "apps/admin/src/i18n/__tests__/resource-parity.unit.spec.ts"
+      ],
+      "requiredWorkflowText": [
+        "Admin DogruAdres unit coverage (first CI execution)",
+        "src/i18n/__tests__/resource-parity.unit.spec.ts"
+      ]
+    },
+    {
+      "id": "vendor-i18n-json",
+      "match": "^apps/vendor/src/i18n/(?:en|tr)\\.json$",
+      "mode": "alternative",
+      "proof": "Dedicated Vendor EN/TR locale parity test validates identical leaf keys and non-empty string values; the Vendor Vite build also consumes both resources",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [
+        "apps/vendor/src/i18n/__tests__/resource-parity.unit.spec.ts"
+      ],
+      "requiredWorkflowText": [
+        "Vendor DogruAdres unit coverage (first CI execution)",
+        "src/i18n/__tests__/resource-parity.unit.spec.ts"
+      ]
+    },
+    {
+      "id": "appearance-preferences-sql",
+      "match": "^packages/api/src/modules/dogruadres-access/platform/appearance-preferences-sql\\.ts$",
+      "mode": "alternative",
+      "proof": "The exact Person-scoped appearance SELECT/UPSERT statements are executed through the real AppearancePreferencesOperations on disposable PostgreSQL 16. Executable TypeScript normalization, session and service logic remains in LCOV patch coverage.",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [],
+      "requiredWorkflowText": []
+    },
+    {
+      "id": "hr-notification-sql",
+      "match": "^packages/api/src/modules/dogruadres-access/notifications/hr-notification-sql\\.ts$",
+      "mode": "alternative",
+      "proof": "The exact HR receipt list/read SQL fragments are executed on the task-owned disposable PostgreSQL 16 fixture, covering selected-Organization visibility, foreign-scope denial, preference opt-out, offboarding masking and Person-owned row locking.",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [],
+      "requiredWorkflowText": []
+    },
+    {
+      "id": "typescript-javascript",
+      "match": "^.*\\.(?:ts|tsx|mts|cts|js|jsx)$",
+      "mode": "lcov-ast",
+      "proof": "TypeScript compiler AST-derived executable-line LCOV",
+      "requiredCheck": "Foundation static checks",
+      "requiredFiles": [],
+      "requiredWorkflowText": []
+    }
+  ]
+}
