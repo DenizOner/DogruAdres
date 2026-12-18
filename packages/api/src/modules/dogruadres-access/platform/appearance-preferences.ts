@@ -1,4 +1,5 @@
 import type { Context } from "@medusajs/framework/types"
+import { APPEARANCE_SELECT_SQL, APPEARANCE_UPSERT_SQL } from "./appearance-preferences-sql"
 import {
   IdentitySessions,
   securitySql,
@@ -39,8 +40,7 @@ export class AppearancePreferencesOperations {
 
   private async rowFor(db: SecuritySql, personId: string): Promise<AppearancePreferences> {
     const rows = await db.execute(
-      `select ui_locale, display_currency, navigation_country, theme_mode
-       from da_person_appearance where person_id = ? and deleted_at is null`,
+      APPEARANCE_SELECT_SQL,
       [personId],
     )
     if (rows.length !== 1) return { ...DEFAULT_APPEARANCE }
@@ -66,17 +66,7 @@ export class AppearancePreferencesOperations {
     if (!current) return null
     const prefs = normalize(input)
     const rows = await db.execute(
-      `insert into da_person_appearance (person_id, ui_locale, display_currency, navigation_country, theme_mode, version)
-       values (?, ?, ?, ?, ?, 1)
-       on conflict (person_id) do update
-         set ui_locale = excluded.ui_locale,
-             display_currency = excluded.display_currency,
-             navigation_country = excluded.navigation_country,
-             theme_mode = excluded.theme_mode,
-             version = da_person_appearance.version + 1,
-             updated_at = clock_timestamp(),
-             deleted_at = null
-       returning ui_locale, display_currency, navigation_country, theme_mode`,
+      APPEARANCE_UPSERT_SQL,
       [current.person_id, prefs.ui_locale, prefs.display_currency, prefs.navigation_country, prefs.theme_mode],
     )
     if (rows.length !== 1) throw new IdentityAccessDenied()
