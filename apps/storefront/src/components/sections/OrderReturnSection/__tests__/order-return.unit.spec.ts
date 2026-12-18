@@ -171,7 +171,7 @@ describe("Storefront Return Submission & Double-Submit Protection (IR-10)", () =
     await triggerSubmit()
 
     expect(isSubmitting).toBe(false)
-    expect(submitError).toBe("Request failed: 403 Forbidden")
+    expect(submitError).toBe<string | null>("Request failed: 403 Forbidden")
   })
 
   it("handles missing return request ID in response, resetting submission lock", async () => {
@@ -204,6 +204,6 @@ describe("Storefront Return Submission & Double-Submit Protection (IR-10)", () =
     await triggerSubmit()
 
     expect(isSubmitting).toBe(false)
-    expect(submitError).toBe("Return request could not be processed. Please try again.")
+    expect(submitError).toBe<string | null>("Return request could not be processed. Please try again.")
   })
 })

@@ -11,7 +11,7 @@ describe("lock screen workspace return allowlist", () => {
     "/personal?section=notification-preferences#settings",
     "/platform/?tab=review#target", "/organization?organization=one&filter=two",
     "/personal?next=https%3A%2F%2Felsewhere.example.invalid",
-  ])("preserves legitimate workspace document %s", (raw) => {
+  ])("preserves legitimate workspace document %s", (raw: string) => {
     expect(safeWorkspaceReturnTo(raw)).toBe(raw)
     const url = new URL(safeWorkspaceReturnTo(raw), origin)
     expect(url.origin).toBe(origin)
@@ -28,7 +28,7 @@ describe("lock screen workspace return allowlist", () => {
     "/organization/Atlas", "/organization/atlas/extra", "/platform/smtp", "/personal//other",
     "/personal/../admin", "/personal%2fother", "/personal%3fother",
     "/%70ersonal", "/PERSONAL", " /personal", "/personal ", "/login",
-  ])("rejects non-workspace or malformed input %s", (raw) => {
+  ])("rejects non-workspace or malformed input %s", (raw: string | null) => {
     expect(safeWorkspaceReturnTo(raw)).toBe("/personal")
     expect(new URL(safeWorkspaceReturnTo(raw), origin).href).toBe(origin + "/personal")
   })
