@@ -144,7 +144,6 @@ describe("KM-20 model and public service execution", () => {
     const spy = jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue(session as any)
     await expect(service.personalAppearance(TOKEN, context(db))).resolves.toBeNull()
     await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).resolves.toBeNull()
-    spy.mockRestore()
 
     db.execute = jest.fn(async (sql: string) => {
       if (sql.includes("from da_person_session")) {
@@ -166,5 +165,6 @@ describe("KM-20 model and public service execution", () => {
       ui_locale: "ar", display_currency: "USD", navigation_country: "TR", theme_mode: "light",
     })
     await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).rejects.toThrow()
+    spy.mockRestore()
   })
 })
