@@ -129,4 +129,40 @@ describe("KM-20 model and public service execution", () => {
     expect(db.execute.mock.calls[0][0]).toContain("from da_person_appearance")
     expect(db.execute.mock.calls[1][0]).toContain("insert into da_person_appearance")
   })
+
+  it("returns null when session is missing and normalizes existing row or throws on failed upsert", async () => {
+    const db = {
+      execute: jest.fn(async (sql: string) => {
+        if (sql.includes("from da_person_session")) return []
+        if (sql.includes("from da_person_appearance")) {
+          return [{ ui_locale: "ar", display_currency: "USD", navigation_country: "tr", theme_mode: "light" }]
+        }
+        return []
+      }),
+    }
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    await expect(service.personalAppearance(TOKEN, context(db))).resolves.toBeNull()
+    await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).resolves.toBeNull()
+
+    db.execute = jest.fn(async (sql: string) => {
+      if (sql.includes("from da_person_session")) {
+        return [{
+          id: "dasess_1", person_id: "daprs_1", auth_actor_id: "auth_1",
+          person_status: "active", person_locked_until: null, person_deleted_at: null,
+          mfa_verified: false, selected_organization_id: null,
+          idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
+          absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
+        }]
+      }
+      if (sql.includes("from da_person_appearance")) {
+        return [{ ui_locale: "ar", display_currency: "USD", navigation_country: "tr", theme_mode: "light" }]
+      }
+      return []
+    })
+
+    await expect(service.personalAppearance(TOKEN, context(db))).resolves.toEqual({
+      ui_locale: "ar", display_currency: "USD", navigation_country: "TR", theme_mode: "light",
+    })
+    await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).rejects.toThrow()
+  })
 })
