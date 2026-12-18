@@ -103,7 +103,19 @@ describe("Foundation canonical audit and outbox persistence contract", () => {
     await f.service.changeMembership({ ...input, membership_id: "member_target", role: "admin" }, f.context)
     await f.service.createOrganizationInvitation({ ...input, email: "recipient@example.invalid", role: "member" }, f.context)
     await f.service.revokeOrganizationInvitation({ ...input, invitation_id: "invitation_test" }, f.context)
+    const manager = f.context.transactionManager as any
+    const flushCallsBeforeAcceptance = manager.flush.mock.calls.length
+    const executeCallsBeforeAcceptance = manager.execute.mock.calls.length
     await f.service.acceptOrganizationInvitation({ token: "unit-token", email: "recipient@example.invalid", email_verified: true, actor }, f.context)
+    expect(manager.flush).toHaveBeenCalledTimes(flushCallsBeforeAcceptance + 1)
+    const receiptProbeIndex = manager.execute.mock.calls.findIndex(
+      ([sql]: any[], index: number) => index >= executeCallsBeforeAcceptance &&
+        String(sql).includes("to_regclass('public.da_notification_receipt')")
+    )
+    expect(receiptProbeIndex).toBeGreaterThanOrEqual(0)
+    expect(manager.flush.mock.invocationCallOrder.at(-1)).toBeLessThan(
+      manager.execute.mock.invocationCallOrder[receiptProbeIndex]
+    )
     expect(f.audits.mock.calls.map(call => call[0][0].action)).toEqual([
       "organization.membership_changed", "organization.invitation_created", "organization.invitation_revoked", "organization.invitation_accepted", "organization.membership_joined",
     ])
