@@ -131,7 +131,7 @@ describe("KM-20 model and public service execution", () => {
   })
 
   it("returns null when session is missing and normalizes existing row or throws on failed upsert", async () => {
-    const db = {
+    const db: any = {
       execute: jest.fn(async (sql: string) => {
         if (sql.includes("from da_person_session")) return []
         if (sql.includes("from da_person_appearance")) {
