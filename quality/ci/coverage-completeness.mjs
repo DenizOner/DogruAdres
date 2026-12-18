@@ -123,6 +123,14 @@ function scopeDecision(relPath) {
   return SCOPE_DECISIONS[posix] ?? null
 }
 
+// Shared source-scope predicate used by the exact-base Codecov baseline gate.
+// Keep this in one place so both checks apply identical production/test rules.
+export function isCoverageEligibleSource(relPath, sourceRoots = DEFAULT_SOURCE_ROOTS) {
+  const decision = scopeDecision(relPath)
+  if (decision) return decision.decision === "IN_SCOPE"
+  return isProductionSource(relPath, sourceRoots)
+}
+
 // Parse LCOV into: Map<sfPath, Map<lineNo, count>>
 function parseLcov(reportPath) {
   const text = readFileSync(reportPath, "utf8")

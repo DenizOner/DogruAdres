@@ -17,3 +17,12 @@ test("main baseline executes locked source suites and requires all normalized re
     assert.ok(workflow.includes(part), "missing trusted baseline requirement: " + part)
   }
 })
+
+test("main baseline preserves exact-SHA LCOV artifacts and fails upload errors", () => {
+  for (const part of [
+    "dogruadres-main-baseline-",
+    "retention-days: 90",
+    "if-no-files-found: error",
+    "fail_ci_if_error: true",
+  ]) assert.ok(workflow.includes(part), "missing exact-main baseline evidence: " + part)
+})

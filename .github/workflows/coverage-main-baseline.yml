@@ -82,6 +82,17 @@ jobs:
           done
           echo "files=$api,$storefront,$admin,$vendor" >> "$GITHUB_OUTPUT"
           echo "Trusted main baseline reports validated: 4"
+      - name: Preserve exact-main LCOV evidence artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dogruadres-main-baseline-${{ github.sha }}
+          path: |
+            packages/api/coverage/main-baseline/lcov.info
+            coverage/bun-storefront-main-baseline/lcov.info
+            coverage/bun-admin-main-baseline/lcov.info
+            coverage/bun-vendor-main-baseline/lcov.info
+          if-no-files-found: error
+          retention-days: 90
       - name: Upload trusted main coverage baseline to Codecov
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
