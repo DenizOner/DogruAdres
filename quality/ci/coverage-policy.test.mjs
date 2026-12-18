@@ -34,5 +34,6 @@ test("canonical patch path filters preserve LCOV sources and exclude named alter
   assert.ok(paths.includes("packages/api/src/"))
   assert.ok(paths.includes("packages/api/medusa-config.ts"))
   assert.ok(paths.includes("apps/storefront/src/"))
+  assert.ok(paths.includes("apps/storefront/next.config.ts"))
   for (const path of ["!packages/api/src/modules/dogruadres-quote/migrations/","!packages/api/src/modules/dogruadres-hr/migrations/","!packages/api/src/workspaces/features/**/script.ts","!packages/api/src/workspaces/shared/runtime/lifecycle.ts","!apps/storefront/src/**/*.css","!apps/admin/src/i18n/*.json","!apps/vendor/src/i18n/*.json"]) assert.ok(paths.includes(path), path)
 })

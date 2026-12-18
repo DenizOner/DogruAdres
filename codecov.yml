@@ -35,6 +35,7 @@ coverage:
           - "apps/admin/src/"
           - "apps/vendor/src/"
           - "apps/storefront/src/"
+          - "apps/storefront/next.config.ts"
           - "!packages/api/src/modules/dogruadres-quote/migrations/"
           - "!packages/api/src/modules/dogruadres-hr/migrations/"
           - "!packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts"

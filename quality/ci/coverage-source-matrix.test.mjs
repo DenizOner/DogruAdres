@@ -188,6 +188,7 @@ test("Codecov patch paths agree with LCOV and alternative-evidence classificatio
     "packages/api/src/modules/dogruadres-quote/service.ts",
     "packages/api/src/modules/dogruadres-access/migrations/Migration20261218000000.ts",
     "apps/storefront/src/lib/pricing.ts",
+    "apps/storefront/next.config.ts",
   ]) assert.equal(isCodecovPatchPathIncluded(path), true, path)
 
   for (const path of [

@@ -10,6 +10,7 @@
       "packages/api/medusa-config.ts",
       "apps/admin/src/",
       "apps/vendor/src/",
+      "apps/storefront/next.config.ts",
       "apps/storefront/src/",
       "!packages/api/src/modules/dogruadres-quote/migrations/",
       "!packages/api/src/modules/dogruadres-hr/migrations/",
