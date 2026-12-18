@@ -207,13 +207,45 @@ export function findOrphans(repoRoot) {
   return { inventory, orphans, staleAllowlist, invalidAllowlist }
 }
 
+// #887: Source-type coverage matrix. Classifies every DogruAdres source file
+// by source type so CI can apply the appropriate coverage requirement per type:
+// production TS/JS → LCOV + unit/integration tests; SQL migrations → PG16
+// migration ledger + schema/data assertions; browser/workspace → real browser
+// acceptance; .mjs/.cjs helpers → V8/Node coverage; comments/imports/type-only
+// → excluded from coverage.
+export function classifySourceType(relPath){
+  if(/\.unit\.(spec|test)\.[jt]sx?$|__tests__\/|^[^/]+\.test\.[jt]sx?$/.test(relPath))return "test"
+  if(/Migration\d{14}\.ts$/.test(relPath))return "migration"
+  if(/medusa-config\.ts$|vite\.config\.ts$|\.config\.ts$/.test(relPath))return "config"
+  if(relPath.startsWith(".github/workflows/"))return "workflow"
+  if(/\/scripts\//.test(relPath))return "script"
+  if(/\/jobs\//.test(relPath))return "job"
+  if(/\.(ts|tsx|mjs|cjs|js)$/.test(relPath)&&/\/src\//.test(relPath))return "production"
+  return "other"
+}
+
+export function coverageMatrix(repoRoot){
+  const inventory=collectInventory(repoRoot)
+  const byType=new Map()
+  for(const rel of inventory){
+    const type=classifySourceType(rel)
+    const list=byType.get(type)??[]
+    list.push(rel)
+    byType.set(type,list)
+  }
+  return byType
+}
+
 const isMain =
   process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href
 if (isMain) {
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
-  const { inventory, orphans, staleAllowlist, invalidAllowlist } = findOrphans(repoRoot)
+  const {inventory,orphans,staleAllowlist,invalidAllowlist}=findOrphans(repoRoot)
   console.log(`inventory: ${inventory.length} DogruAdres unit suites`)
-  if (invalidAllowlist.length) {
+  const matrix=coverageMatrix(repoRoot)
+  console.log("source-type coverage matrix:")
+  for(const [type,files]of matrix.entries())console.log(`  ${type}: ${files.length}`)
+  if(invalidAllowlist.length){
     console.log(`INVALID allowlist entries (path+reason required): ${invalidAllowlist.join(", ")}`)
   }
   if (staleAllowlist.length) {

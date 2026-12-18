@@ -5,7 +5,7 @@ import "../../../workspaces/features/launchers/__tests__/company-launcher.unit.s
 import "./personal-entry.unit.spec"
 import "../../../modules/dogruadres-access/__tests__/company-launcher.unit.spec"
 
-describe("B22 personal launcher is disabled pending Organization-scoped B20", () => {
+describe("personal launcher is disabled pending Organization-scoped B20", () => {
   it.each([["GET", GET], ["POST", POST]] as const)(
     "%s denies Person-only preferences without loading native or Foundation data",
     async (_method, handler) => {

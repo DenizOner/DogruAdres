@@ -4,7 +4,7 @@ import { access, csrf, enabled, sessionToken } from "../../../infrastructure/htt
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
-describe("B22 Owner temporary pause personal API boundary (mock-only)",()=>{
+describe("Owner temporary pause personal API boundary (mock-only)",()=>{
   const organization_id="daorg_A",seller_id="sel_A"
   const request_id="dasp_"+"a".repeat(32)
   let req:any,res:any,service:any

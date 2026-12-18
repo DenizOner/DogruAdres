@@ -163,7 +163,7 @@ test("produce-provenance: parses real logs, computes SHA-256 hashes, and fails c
   }
 })
 
-test("produce-provenance: isolated B22 audit recovery requires every native lease, crash, and cron proof", () => {
+test("produce-provenance: isolated audit recovery requires every native lease, crash, and cron proof", () => {
   const spec = PRODUCER_DEFINITIONS["b22-audit-recovery"]
   assert.ok(spec, "isolated B22 audit producer definition is required")
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "b22-audit-prov-test-"))
@@ -207,7 +207,7 @@ test("produce-provenance: isolated B22 audit recovery requires every native leas
   }
 })
 
-test("produce-provenance: B22 timing parser rejects every missing, malformed and unsafe event/summary state", () => {
+test("produce-provenance: timing parser rejects every missing, malformed and unsafe event/summary state", () => {
   const event = {
     version: 1, index: 1, elapsedMs: 100, sincePreviousMs: 100,
     marker: "PASS B22 scenario coverage",
@@ -665,7 +665,7 @@ test("impact decisions: skipped without a legitimising decision still fails clos
   assert.equal(failed.passed, false)
 })
 
-test("impact decisions: REUSED browser skip fails closed — B22 reuse is disabled", () => {
+test("impact decisions: REUSED browser skip fails closed — aggregate browser reuse is disabled", () => {
   const jobs = { ...allSuccessJobs(), "b22-browser-core": "skipped" }
   const result = evaluateAcceptanceGate(validInput({
     jobs,

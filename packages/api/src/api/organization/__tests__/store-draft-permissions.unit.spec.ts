@@ -4,7 +4,7 @@ import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
-describe("B22 private Store draft Member grant route (unit, not Chrome/PG16)",()=>{
+describe("private Store draft Member grant route (unit, not Chrome/PG16)",()=>{
   let req:any,res:any,svc:any
   beforeEach(()=>{
     jest.resetAllMocks()
