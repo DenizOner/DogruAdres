@@ -40,6 +40,9 @@ const ORG_RE = /^daorg_[A-Za-z0-9_-]{1,80}$/
 const MEMBERSHIP_RE = /^[A-Za-z0-9_-]{1,128}$/
 const GROUP_RE = /^[A-Za-z0-9_-]{1,128}$/
 const PERSON_RE = /^daprs_[A-Za-z0-9_-]+$/
+const OWNER_GROUP_INSERT_SQL = "insert into da_organization_permission_group (id, organization_id, name, is_system_owner_group, actions, version, created_by_person_id, updated_by_person_id) values (?, ?, 'Owner', true, ?::text::jsonb, 1, ?, ?) on conflict do nothing"
+const NORMAL_GROUP_INSERT_SQL = "insert into da_organization_permission_group (id, organization_id, name, is_system_owner_group, actions, version, created_by_person_id, updated_by_person_id) values (?, ?, ?, false, ?::text::jsonb, 1, ?, ?)"
+const NORMAL_GROUP_UPDATE_SQL = "update da_organization_permission_group set name = ?, actions = ?::text::jsonb, version = version + 1, updated_by_person_id = ?, updated_at = clock_timestamp() where id = ? and deleted_at is null"
 
 function assertOrg(v: string) {
   if (!ORG_RE.test(v)) throw new IdentityAccessDenied()
@@ -130,13 +133,7 @@ export class PermissionGroupOperations {
     // migration get their system group lazily under the org lock (the
     // unique partial index is the backstop against a race).
     const id = "daggrp_" + randomUUID()
-    await db.execute(
-      `insert into da_organization_permission_group
-         (id, organization_id, name, is_system_owner_group, actions, version, created_by_person_id, updated_by_person_id)
-       values (?, ?, 'Owner', true, ?, 1, ?, ?)
-       on conflict do nothing`,
-      [id, org, [...DEFAULT_OWNER_ACTIONS], createIfMissingBy, createIfMissingBy],
-    )
+    await db.execute(OWNER_GROUP_INSERT_SQL, [id, org, JSON.stringify([...DEFAULT_OWNER_ACTIONS]), createIfMissingBy, createIfMissingBy])
     const again = await db.execute(
       `select id, actions, version from da_organization_permission_group
        where organization_id = ? and is_system_owner_group = true and deleted_at is null`,
@@ -231,12 +228,7 @@ export class PermissionGroupOperations {
       new_values: { group_id: id, name, actions },
       occurred_at: new Date(),
     })
-    await db.execute(
-      `insert into da_organization_permission_group
-         (id, organization_id, name, is_system_owner_group, actions, version, created_by_person_id, updated_by_person_id)
-       values (?, ?, ?, false, ?, 1, ?, ?)`,
-      [id, input.organization_id, name, actions, owner.current.person_id, owner.current.person_id],
-    )
+    await db.execute(NORMAL_GROUP_INSERT_SQL, [id, input.organization_id, name, JSON.stringify(actions), owner.current.person_id, owner.current.person_id])
     void audit
     return { id, name, is_system_owner_group: false, actions, version: 1 }
   }
@@ -281,12 +273,7 @@ export class PermissionGroupOperations {
       new_values: { group_id: input.group_id, name: nextName, actions: nextActions, version: Number(group.version) + 1 },
       occurred_at: new Date(),
     })
-    await db.execute(
-      `update da_organization_permission_group
-       set name = ?, actions = ?, version = version + 1, updated_by_person_id = ?, updated_at = clock_timestamp()
-       where id = ? and deleted_at is null`,
-      [nextName, nextActions, owner.current.person_id, input.group_id],
-    )
+    await db.execute(NORMAL_GROUP_UPDATE_SQL, [nextName, JSON.stringify(nextActions), owner.current.person_id, input.group_id])
     void audit
     return { id: input.group_id, name: nextName, is_system_owner_group: false, actions: nextActions, version: Number(group.version) + 1 }
   }

@@ -340,6 +340,8 @@ export class OrganizationInvitationOperations {
         ],
         sharedContext
       )
+      const auditManager = sharedContext.transactionManager as { flush(): Promise<void> }
+      await auditManager.flush()
       await insertNotificationReceipt(db, person.id, joinedAudit.id)
     }
     return { membership, invitation: accepted }
