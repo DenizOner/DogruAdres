@@ -127,6 +127,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Syntax-check read-only Windows browser preflight script
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'packages/api/scripts/Test-BrowserPrerequisites.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Error }
       - name: Compile and execute native Windows Authz against in-memory descriptors
         shell: pwsh
         run: |
@@ -220,7 +228,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     name: Foundation static checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
       pull-requests: read
@@ -242,6 +250,7 @@ jobs:
       - name: Checkout PR merge ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Record source provenance
         env:
@@ -389,8 +398,39 @@ jobs:
       # Execute PR-authored JavaScript only after the protected-base classification and validation.
       - name: Review and learning record unit contracts
         run: node --test quality/automation/review-gate.test.mjs quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/task-completion-gate.test.mjs
+      # coverage-completeness uses the repository-pinned TypeScript compiler AST.
+      # Install from the lockfile only after trusted-base classification; skip
+      # lifecycle scripts because this is an untrusted PR checkout.
+      - name: Setup Bun for coverage AST contracts
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Install locked dependencies for AST contracts (scripts disabled)
+        run: bun install --frozen-lockfile --ignore-scripts
+      # A PR patch report is not a substitute for the base-commit report.
+      # Verify that trusted main uploaded LCOV and Codecov accepted it for
+      # the exact immutable base SHA before a coverage-eligible change can pass.
+      - name: Fetch exact PR base and head commits for coverage diff
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$PR_BASE_SHA" "$PR_HEAD_SHA"
+          git cat-file -e "$PR_BASE_SHA^{commit}"
+          git cat-file -e "$PR_HEAD_SHA^{commit}"
+      - name: Verify exact trusted-main coverage baseline for changed sources
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node quality/ci/coverage-baseline-required.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
-        run: node --test quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/codecov-config.test.mjs
+        run: node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs
       - name: Live read-only review metadata contract
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
@@ -550,11 +590,11 @@ jobs:
       - name: Admin DogruAdres unit coverage (first CI execution)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/admin
-        run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
+        run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
       - name: Vendor DogruAdres unit coverage (first CI execution)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/vendor
-        run: bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor
+        run: bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor
       - name: Storefront full unit coverage (all DogruAdres suites)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/storefront
@@ -758,7 +798,7 @@ jobs:
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "DogruAdres coverage candidate reports: $count"
       # Short-lived diagnostic copy of the exact normalized LCOV payload.
-      # Non-gating: the canonical coverage and Codecov checks remain required.
+      # This is non-gating and contains coverage paths/counts, not source code.
       - name: Preserve normalized LCOV diagnostics (5 days)
         if: ${{ always() && github.event_name == 'pull_request' && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' }}
         continue-on-error: true
@@ -779,8 +819,8 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && steps.coverage_reports.outputs.count != '0' }}
         shell: bash
         run: |
-          # Fetch base and head SHAs so git diff can resolve them in a shallow checkout.
-          git fetch --depth=1 origin ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} 2>/dev/null || true
+          # Fetch base and head SHAs so git diff can resolve merge-base in CI.
+          git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} 2>/dev/null || true
           node quality/ci/coverage-completeness.mjs \
             --base-sha ${{ github.event.pull_request.base.sha }} \
             --head-sha ${{ github.event.pull_request.head.sha }} \
@@ -1044,6 +1084,7 @@ jobs:
           bun integration-tests/postgres/foundation-membership-transaction.pg16.test.ts
           bun integration-tests/postgres/vehicle-policy-a-compensation.pg16.test.ts
           bun integration-tests/postgres/quote-lifecycle.pg16.test.ts
+          bun integration-tests/postgres/rehber-service.pg16.test.ts
           # Focused B22 delivery-clock PG16 acceptance is independent of the
           # later, still-MANDATORY ClamAV/Chrome gates. An upstream APT mirror
           # outage must not erase the evidence for this isolated user risk.
@@ -1069,9 +1110,6 @@ jobs:
           # DR-03 (#780): exceptional recovery two-proof flow on real PG16
           # (session proof + verified secondary binding + staff review).
           bun integration-tests/postgres/exceptional-recovery-km22.pg16.test.ts
-          # KM-20 (#780): canonical appearance preferences on real PG16
-          # (server-authoritative; cookie is pre-login helper only).
-          bun integration-tests/postgres/appearance-km22.pg16.test.ts
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts

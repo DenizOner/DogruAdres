@@ -1,0 +1,39 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import test from "node:test"
+import { getCoveragePolicy, validateCodecovPolicy, getRequiredCoverageChecks } from "./coverage-policy.mjs"
+
+test("canonical policy keeps 100% blocking patch coverage and fails on missing HEAD report", () => {
+  const policy = getCoveragePolicy()
+  assert.deepEqual(policy.patch, { targetPercent: 100, thresholdPercent: 0, informational: false, ifNotFound: "failure", paths: ["packages/api/src/","packages/api/medusa-config.ts","apps/admin/src/","apps/vendor/src/","apps/storefront/next.config.ts","apps/storefront/src/","!packages/api/src/modules/dogruadres-quote/migrations/","!packages/api/src/modules/dogruadres-hr/migrations/","!packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts","!packages/api/src/modules/dogruadres-access/platform/appearance-preferences-sql.ts","!packages/api/src/modules/dogruadres-access/notifications/hr-notification-sql.ts","!packages/api/src/workspaces/features/**/script.ts","!packages/api/src/workspaces/platform/script.ts","!packages/api/src/workspaces/shared/runtime/lifecycle.ts","!packages/api/src/scripts/r1-authz.cs","!apps/storefront/src/**/*.css","!apps/admin/src/i18n/*.json","!apps/vendor/src/i18n/*.json"] })
+  assert.equal(policy.project.informational, true)
+  assert.equal(policy.trustedYamlBranch, "main")
+})
+
+test("trusted Codecov YAML is checked against the same policy consumed by Foundation", () => {
+  const yaml = readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8")
+  assert.deepEqual(validateCodecovPolicy(yaml), [])
+})
+
+test("coverage merge checks remain explicitly required and are not renamed or removed", () => {
+  const checks = getRequiredCoverageChecks()
+  assert.ok(checks.includes("Foundation static checks"))
+  assert.ok(checks.includes("codecov/patch"))
+  assert.ok(checks.includes("MFA migration and transaction — isolated PostgreSQL 16"))
+  assert.ok(checks.includes("B22 browser acceptance and document scanner — Chrome and ClamAV"))
+})
+
+test("canonical policy rejects weakened, informational or missing-report-success Codecov YAML", () => {
+  const yaml = readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8")
+  const weakened = yaml.replace("target: 100%", "target: 99%").replace("if_not_found: failure", "if_not_found: success")
+  assert.ok(validateCodecovPolicy(weakened).length >= 2)
+})
+
+test("canonical patch path filters preserve LCOV sources and exclude named alternative-evidence families", () => {
+  const paths = getCoveragePolicy().patch.paths
+  assert.ok(paths.includes("packages/api/src/"))
+  assert.ok(paths.includes("packages/api/medusa-config.ts"))
+  assert.ok(paths.includes("apps/storefront/src/"))
+  assert.ok(paths.includes("apps/storefront/next.config.ts"))
+  for (const path of ["!packages/api/src/modules/dogruadres-quote/migrations/","!packages/api/src/modules/dogruadres-hr/migrations/","!packages/api/src/workspaces/features/**/script.ts","!packages/api/src/workspaces/shared/runtime/lifecycle.ts","!apps/storefront/src/**/*.css","!apps/admin/src/i18n/*.json","!apps/vendor/src/i18n/*.json"]) assert.ok(paths.includes(path), path)
+})

@@ -7,6 +7,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
+import { getCoveragePolicy, validateCodecovPolicy } from "./coverage-policy.mjs"
 
 const CONFIG_PATH = join(process.cwd(), "codecov.yml")
 
@@ -81,4 +82,16 @@ test("codecov.yml contains only project and patch status sections", () => {
   const patchCount = (text.match(/patch:/g) || []).length
   assert.ok(projectCount >= 1, "project section must be present")
   assert.ok(patchCount >= 1, "patch section must be present")
+})
+
+test("missing PR-head report fails without weakening the 100% patch target", () => {
+  const text = readConfig()
+  assert.ok(text.includes("if_not_found: failure"))
+  assert.ok(text.includes("target: 100%"))
+})
+test("codecov.yml agrees with the canonical Foundation/Codecov policy", () => {
+  const policy = getCoveragePolicy()
+  const text = readConfig()
+  assert.deepEqual(validateCodecovPolicy(text), [])
+  assert.ok(text.includes("target: " + policy.patch.targetPercent + "%"))
 })
