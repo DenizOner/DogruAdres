@@ -15,8 +15,16 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync, statSync } from "node:fs"
 import { pathToFileURL } from "node:url"
+import { createRequire } from "node:module"
+import { dirname, resolve } from "node:path"
+import { classifyCoverageSource, validateCoverageEvidence } from "./coverage-source-matrix.mjs"
+import { getCoveragePolicy, validateCodecovPolicy } from "./coverage-policy.mjs"
+
+const require = createRequire(import.meta.url)
+const ts = require("typescript")
 
 const REPO_ROOT = process.cwd()
+const COVERAGE_POLICY = getCoveragePolicy()
 
 // DogruAdres-owned production source roots. Migrations are production code
 // and remain in scope; they need instrumentation but are not exempt from
@@ -46,7 +54,7 @@ const EXCLUDE_PATTERNS = [
   ".snapshot-",
   ".snap",
   // Non-executable data/config file extensions that are never production source.
-  ".txt", ".md", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf",
+  ".txt", ".md", ".yaml", ".yml", ".toml", ".ini", ".cfg", ".conf",
   ".gitignore", ".dockerignore", ".env",
   // Image/asset/build output extensions.
   ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".eot",
@@ -115,6 +123,14 @@ function scopeDecision(relPath) {
   return SCOPE_DECISIONS[posix] ?? null
 }
 
+// Shared source-scope predicate used by the exact-base Codecov baseline gate.
+// Keep this in one place so both checks apply identical production/test rules.
+export function isCoverageEligibleSource(relPath, sourceRoots = DEFAULT_SOURCE_ROOTS) {
+  const decision = scopeDecision(relPath)
+  if (decision) return decision.decision === "IN_SCOPE"
+  return isProductionSource(relPath, sourceRoots)
+}
+
 // Parse LCOV into: Map<sfPath, Map<lineNo, count>>
 function parseLcov(reportPath) {
   const text = readFileSync(reportPath, "utf8")
@@ -171,53 +187,57 @@ function normalizeSf(sf) {
 // Parse `git diff --name-status` output into change records.
 // Returns array of { status, oldPath, newPath }.
 // Statuses: A (added), C (copied), M (modified), R (renamed), T (type changed), D (deleted).
-function getChangedFilesWithStatus(baseSha, headSha) {
-  const out = execFileSync("git", ["diff", baseSha, headSha, "--name-status"], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    maxBuffer: 50 * 1024 * 1024,
-  })
+export function parseNameStatusOutput(output) {
   const records = []
-  for (const line of out.split("\n").filter(Boolean)) {
+  for (const line of String(output).split("\n").filter(Boolean)) {
     const parts = line.split("\t")
-    if (parts.length < 1) continue
-    const status = parts[0]
+    if (parts.length < 2) {
+      records.push({ status: "AMBIGUOUS", oldPath: null, newPath: null, raw: line })
+      continue
+    }
+    const statusToken = parts[0]
+    const status = statusToken[0]
     if (status === "R" || status === "C") {
-      // R100 oldPath\tnewPath or C100 oldPath\tnewPath
+      // Git emits similarity-suffixed statuses such as R100 and C087.
       if (parts.length >= 3) {
-        records.push({ status, oldPath: posixPath(parts[1]), newPath: posixPath(parts[2]) })
+        records.push({ status, score: statusToken.slice(1), oldPath: posixPath(parts[1]), newPath: posixPath(parts[2]) })
       } else {
-        // Ambiguous rename/copy without clear paths → fail closed
         records.push({ status: "AMBIGUOUS", oldPath: null, newPath: null, raw: line })
       }
     } else if (status === "T") {
-      // Type change: oldPath\tnewPath (same content, different mode/type)
-      if (parts.length >= 3) {
+      // Actual Git type-change records contain one path: T<TAB>path.
+      if (parts.length === 2) {
+        records.push({ status, oldPath: posixPath(parts[1]), newPath: posixPath(parts[1]) })
+      } else if (parts.length >= 3) {
         records.push({ status, oldPath: posixPath(parts[1]), newPath: posixPath(parts[2]) })
       } else {
         records.push({ status: "AMBIGUOUS", oldPath: null, newPath: null, raw: line })
       }
     } else if (status === "A" || status === "M") {
-      if (parts.length >= 2) {
-        records.push({ status, oldPath: null, newPath: posixPath(parts[1]) })
-      }
+      records.push({ status, oldPath: null, newPath: posixPath(parts[1]) })
     } else if (status === "D") {
-      // Deleted: oldPath only
-      if (parts.length >= 2) {
-        records.push({ status, oldPath: posixPath(parts[1]), newPath: null })
-      }
+      records.push({ status, oldPath: posixPath(parts[1]), newPath: null })
     } else {
-      // Unknown status → fail closed
       records.push({ status: "AMBIGUOUS", oldPath: null, newPath: null, raw: line })
     }
   }
   return records
 }
 
+function getChangedFilesWithStatus(baseSha, headSha) {
+  const out = execFileSync("git", ["diff", "--find-renames", baseSha + "..." + headSha, "--name-status"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    maxBuffer: 50 * 1024 * 1024,
+  })
+  return parseNameStatusOutput(out)
+}
+
 // Returns the Set of new-file line numbers added in the diff for a given file.
 // Uses -U0 (no context) to only capture added lines.
-function getChangedNewLines(baseSha, headSha, file) {
-  const out = execFileSync("git", ["diff", baseSha, headSha, "-U0", "--", file], {
+function getChangedNewLines(baseSha, headSha, file, oldFile = null) {
+  const pathArgs = oldFile && oldFile !== file ? [oldFile, file] : [file]
+  const out = execFileSync("git", ["diff", "--find-renames", baseSha + "..." + headSha, "-U0", "--", ...pathArgs], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     maxBuffer: 50 * 1024 * 1024,
@@ -257,87 +277,159 @@ function getChangedNewLines(baseSha, headSha, file) {
   return added
 }
 
-// Source-aware executable line detection.
-// Heuristic: a line is potentially executable if it is not blank,
-// not a single-line comment, and not inside a block comment region.
-// This is intentionally conservative: if we cannot determine executable
-// status, we treat the line as needing coverage (fail closed).
-function isExecutableLine(lineText, inBlockComment) {
-  const trimmed = lineText.trim()
+// AST-derived executable line detection. TypeScript syntax nodes distinguish
+// runtime statements/expressions from erased type-only syntax. Function
+// signatures and class braces are structural; function bodies are traversed.
+// Unsupported syntax fails closed instead of silently becoming a pass.
+const JS_TS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"])
 
-  // Blank line → not executable
-  if (trimmed.length === 0) return { executable: false, inBlockComment }
+// Production roots use distinct compiler configurations. Class fields without
+// initializers are runtime declarations only when useDefineForClassFields is
+// enabled; resolve the actual project config instead of guessing from syntax.
+const CLASS_FIELD_TSCONFIGS = [
+  { prefix: "packages/api/", path: "packages/api/tsconfig.json" },
+  { prefix: "apps/storefront/", path: "apps/storefront/tsconfig.json" },
+  { prefix: "apps/admin/src/", path: "apps/admin/tsconfig.app.json" },
+  { prefix: "apps/vendor/src/", path: "apps/vendor/tsconfig.app.json" },
+]
+const CLASS_FIELD_OPTIONS_CACHE = new Map()
 
-  // Track block comment state
-  let inBlock = inBlockComment
-  let cursor = trimmed
-
-  // Handle /* ... */ block comments on this line
-  const blockStart = cursor.indexOf("/*")
-  const blockEnd = cursor.indexOf("*/")
-
-  if (blockStart !== -1 && blockEnd !== -1 && blockEnd > blockStart) {
-    // Block comment opens and closes on same line
-    const before = cursor.slice(0, blockStart).trim()
-    const after = cursor.slice(blockEnd + 2).trim()
-    const rest = (before + " " + after).trim()
-    if (rest.length === 0 || rest.startsWith("//")) return { executable: false, inBlockComment: false }
-    // There's code outside the block comment → potentially executable
-    return { executable: true, inBlockComment: false }
+function getClassFieldOptions(file) {
+  const config = CLASS_FIELD_TSCONFIGS.find((entry) => file.startsWith(entry.prefix))
+  if (!config) throw new Error("MISSING_CLASS_FIELD_TSCONFIG:" + file)
+  if (CLASS_FIELD_OPTIONS_CACHE.has(config.path)) return CLASS_FIELD_OPTIONS_CACHE.get(config.path)
+  const configPath = resolve(REPO_ROOT, config.path)
+  const read = ts.readConfigFile(configPath, ts.sys.readFile)
+  if (read.error) throw new Error("TSCONFIG_READ_ERROR:" + config.path + ":" + ts.flattenDiagnosticMessageText(read.error.messageText, " "))
+  const parsed = ts.parseJsonConfigFileContent(read.config, ts.sys, dirname(configPath), undefined, configPath)
+  if (parsed.errors.length) throw new Error("TSCONFIG_PARSE_ERROR:" + config.path + ":" + ts.flattenDiagnosticMessageText(parsed.errors[0].messageText, " "))
+  const options = {
+    useDefineForClassFields: parsed.options.useDefineForClassFields ??
+      ((parsed.options.target ?? ts.ScriptTarget.ES3) >= ts.ScriptTarget.ES2022),
   }
-
-  if (blockStart !== -1 && (blockEnd === -1 || blockEnd < blockStart)) {
-    // Block comment opens but doesn't close on this line
-    const before = cursor.slice(0, blockStart).trim()
-    if (before.length === 0 || before.startsWith("//")) return { executable: false, inBlockComment: true }
-    return { executable: true, inBlockComment: true }
-  }
-
-  if (inBlock) {
-    // We're inside a block comment from a previous line
-    if (blockEnd !== -1) {
-      // Block comment closes on this line
-      const after = cursor.slice(blockEnd + 2).trim()
-      if (after.length === 0 || after.startsWith("//")) return { executable: false, inBlockComment: false }
-      return { executable: true, inBlockComment: false }
-    }
-    return { executable: false, inBlockComment: true }
-  }
-
-  // Single-line comment → not executable
-  if (trimmed.startsWith("//")) return { executable: false, inBlockComment: false }
-
-  // Anything else → potentially executable (fail closed: treat as needing coverage)
-  return { executable: true, inBlockComment: false }
+  CLASS_FIELD_OPTIONS_CACHE.set(config.path, options)
+  return options
 }
 
-// Get executable added line numbers for a file, using source-aware detection.
-function getExecutableAddedLines(baseSha, headSha, file) {
-  const allAdded = getChangedNewLines(baseSha, headSha, file)
-  if (allAdded.size === 0) return new Set()
+function hasModifier(node, kind) {
+  return Boolean(node.modifiers?.some((modifier) => modifier.kind === kind))
+}
 
-  // Read the head version of the file to check line content.
-  let fileContent
-  try {
-    fileContent = readFileSync(file, "utf8").split("\n")
-  } catch {
-    // File doesn't exist in working tree (e.g., deleted) → can't analyze.
-    // Return all added lines as potentially executable (fail closed).
-    return allAdded
+function getAstExecutableLines(file, content) {
+  const dot = file.lastIndexOf(".")
+  const extension = dot >= 0 ? file.slice(dot).toLowerCase() : ""
+  if (!JS_TS_EXTENSIONS.has(extension)) throw new Error("UNSUPPORTED_AST_SOURCE_EXTENSION:" + extension)
+  const scriptKind = extension === ".tsx" ? ts.ScriptKind.TSX : extension === ".jsx" ? ts.ScriptKind.JSX : [".js", ".jsx", ".mjs", ".cjs"].includes(extension) ? ts.ScriptKind.JS : ts.ScriptKind.TS
+  const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true, scriptKind)
+  if (source.parseDiagnostics.length) {
+    const first = source.parseDiagnostics[0]
+    const line = source.getLineAndCharacterOfPosition(first.start ?? 0).line + 1
+    throw new Error("AST_PARSE_ERROR:" + file + ":" + line + ":" + ts.flattenDiagnosticMessageText(first.messageText, " "))
   }
-
   const executable = new Set()
-  let inBlockComment = false
-  for (const lineNo of allAdded) {
-    // Line numbers are 1-indexed.
-    const lineText = fileContent[lineNo - 1] ?? ""
-    const result = isExecutableLine(lineText, inBlockComment)
-    inBlockComment = result.inBlockComment
-    if (result.executable) executable.add(lineNo)
+  const markStart = (node) => executable.add(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1)
+  const hasIgnoreNext = (node) => {
+    const comments = ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? []
+    return comments.some((range) => /\b(?:istanbul|nyc|c8)\s+ignore\s+next\b/i.test(
+      source.text.slice(range.pos, range.end),
+    ))
   }
+  const markUnlessIgnored = (node) => {
+    if (!hasIgnoreNext(node)) markStart(node)
+  }
+  const visit = (node) => {
+    if (ts.isTypeNode(node) || (node.flags & ts.NodeFlags.Ambient)) return
+    if (ts.isImportDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return
+    // Static literal contents (SQL strings, object/array data, constants) do
+    // not receive independent Istanbul DA counters. Their containing runtime
+    // statement is measured; the literal's text lines are not executable rows.
+    if (
+      ts.isStringLiteral(node) ||
+      ts.isNumericLiteral(node) ||
+      ts.isRegularExpressionLiteral(node) ||
+      ts.isNoSubstitutionTemplateLiteral(node) ||
+      node.kind === ts.SyntaxKind.BigIntLiteral ||
+      node.kind === ts.SyntaxKind.TrueKeyword ||
+      node.kind === ts.SyntaxKind.FalseKeyword ||
+      node.kind === ts.SyntaxKind.NullKeyword
+    ) return
+    // import type = require(...) is erased; runtime import-equals emits require.
+    if (ts.isImportEqualsDeclaration(node)) {
+      if (!node.isTypeOnly) markUnlessIgnored(node)
+      return
+    }
+    // Local exports do not execute a new module. External re-exports do.
+    // Count export-star, namespace exports and value-bearing named exports.
+    if (ts.isExportDeclaration(node)) {
+      const clause = node.exportClause
+      const hasRuntimeExport = !node.isTypeOnly && Boolean(node.moduleSpecifier) && (
+        !clause ||
+        ts.isNamespaceExport(clause) ||
+        (ts.isNamedExports(clause) && clause.elements.some((element) => !element.isTypeOnly))
+      )
+      if (hasRuntimeExport) markUnlessIgnored(node)
+      return
+    }
+    // Function signatures are structural. Visit defaults, decorators and body.
+    if (ts.isFunctionLike(node)) {
+      if (node.decorators) for (const decorator of node.decorators) markUnlessIgnored(decorator)
+      for (const parameter of node.parameters ?? []) {
+        if (parameter.decorators) for (const decorator of parameter.decorators) markUnlessIgnored(decorator)
+        if (parameter.initializer) visit(parameter.initializer)
+      }
+      if (node.body) visit(node.body)
+      return
+    }
+    // Class declarations/expressions are containers, not executable rows.
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+      if (node.decorators) for (const decorator of node.decorators) markUnlessIgnored(decorator)
+      for (const clause of node.heritageClauses ?? []) visit(clause)
+      for (const member of node.members) visit(member)
+      return
+    }
+    if (ts.isPropertyDeclaration(node)) {
+      if (node.decorators) for (const decorator of node.decorators) markUnlessIgnored(decorator)
+      if (node.initializer) {
+        markUnlessIgnored(node)
+        visit(node.initializer)
+      } else if (!hasModifier(node, ts.SyntaxKind.AbstractKeyword) && !hasModifier(node, ts.SyntaxKind.DeclareKeyword)) {
+        const extension = file.slice(file.lastIndexOf(".")).toLowerCase()
+        const emitted = [".js", ".jsx", ".mjs", ".cjs"].includes(extension) ||
+          getClassFieldOptions(file).useDefineForClassFields
+        if (emitted) markUnlessIgnored(node)
+      }
+      return
+    }
+    if (ts.isVariableStatement(node)) {
+      if (node.declarationList.declarations.length > 0) markUnlessIgnored(node)
+      ts.forEachChild(node, visit)
+      return
+    }
+    if (ts.isEnumDeclaration(node)) { markUnlessIgnored(node); ts.forEachChild(node, visit); return }
+    // Coverage is line-based: Istanbul records statements, not every nested
+    // expression node. Walking expressions is still necessary to reach
+    // function bodies, but counting each child (e.g. a SQL string or .join())
+    // would require DA rows that the reporter never emits.
+    if (ts.isStatement(node) && !ts.isBlock(node)) markUnlessIgnored(node)
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
   return executable
 }
 
+function getExecutableAddedLines(baseSha, headSha, file, oldFile = null) {
+  const added = getChangedNewLines(baseSha, headSha, file, oldFile)
+  if (added.size === 0) return { lines: new Set(), astError: null }
+  let content
+  try { content = readFileSync(file, "utf8") }
+  catch { return { lines: added, astError: "HEAD_SOURCE_FILE_UNREADABLE:" + file } }
+  try {
+    const executable = getAstExecutableLines(file, content)
+    return { lines: new Set([...added].filter((line) => executable.has(line))), astError: null }
+  } catch (error) {
+    return { lines: added, astError: error instanceof Error ? error.message : String(error) }
+  }
+}
 function main() {
   const args = parseArgs(process.argv.slice(2))
   const failures = []
@@ -384,6 +476,7 @@ function main() {
 
   // Determine production changed files (new path is what matters for coverage).
   const productionChanged = []
+  const renameOldPathByNew = new Map()
   const outOfScopeConfig = []
   for (const r of records) {
     if (r.status === "D") continue // Deleted files don't need new coverage
@@ -399,17 +492,19 @@ function main() {
       }
       // IN_SCOPE → include
       productionChanged.push(targetPath)
+      if (r.status === "R" && r.oldPath) renameOldPathByNew.set(targetPath, r.oldPath)
       continue
     }
 
     // Default source root / exclude logic.
     if (isProductionSource(targetPath, args.sourceRoots)) {
       productionChanged.push(targetPath)
+      if (r.status === "R" && r.oldPath) renameOldPathByNew.set(targetPath, r.oldPath)
     }
   }
 
   if (productionChanged.length === 0) {
-    console.log("coverage-completeness: no changed DogruAdres production source files")
+    console.log("coverage-completeness: NOT_AFFECTED (verified diff has no changed DogruAdres production source files)")
     if (outOfScopeConfig.length > 0) {
       console.log("coverage-completeness: out-of-scope config files (no coverage required):")
       for (const o of outOfScopeConfig) console.log(`  OUT_OF_SCOPE ${o.path} — ${o.reason}`)
@@ -421,27 +516,37 @@ function main() {
   const sfIndex = new Map()
   for (const [sf, lineMap] of coverage) sfIndex.set(normalizeSf(sf), lineMap)
 
-  const unmeasured = []
-  const uncoveredLines = []
+  const policyErrors = validateCodecovPolicy(readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8"))
+  if (policyErrors.length) {
+    console.error("coverage-completeness: shared Codecov/Foundation policy mismatch:")
+    for (const error of policyErrors) console.error("  POLICY_ERROR " + error)
+  }
+  console.log("coverage-completeness: canonical patch policy target=" + COVERAGE_POLICY.patch.targetPercent + "%; missing HEAD report=" + COVERAGE_POLICY.patch.ifNotFound)
+  const unmeasured = [], uncoveredLines = [], unsupportedSources = [], astErrors = [], evidenceFailures = [], alternativeEvidence = []
   for (const file of productionChanged) {
+    const classification = classifyCoverageSource(file)
+    if (!classification) { unsupportedSources.push(file); continue }
+    for (const failure of validateCoverageEvidence(file, REPO_ROOT)) evidenceFailures.push(failure)
+    console.log("SOURCE_CLASS " + file + " -> " + classification.id + " [" + classification.mode + "]")
+    if (classification.mode === "alternative") { alternativeEvidence.push({ file, proof: classification.proof, requiredCheck: classification.requiredCheck }); continue }
     const lineMap = sfIndex.get(file)
-    if (!lineMap) {
-      unmeasured.push(file)
-      continue
-    }
-    const executableLines = getExecutableAddedLines(args.baseSha, args.headSha, file)
-    if (executableLines.size === 0) continue
-    for (const lineNo of executableLines) {
+    if (!lineMap) { unmeasured.push(file); continue }
+    const astResult = getExecutableAddedLines(args.baseSha, args.headSha, file, renameOldPathByNew.get(file) ?? null)
+    if (astResult.astError) astErrors.push(astResult.astError)
+    for (const lineNo of astResult.lines) {
       const count = lineMap.get(lineNo)
-      if (count === undefined) {
-        // No DA record → not measured.
-        uncoveredLines.push(`${file}:${lineNo} (no DA record)`)
-      } else if (count === 0) {
-        uncoveredLines.push(`${file}:${lineNo} (execution count 0)`)
-      }
+      if (count === undefined) uncoveredLines.push(file + ":" + lineNo + " (no DA record)")
+      else if (count === 0) uncoveredLines.push(file + ":" + lineNo + " (execution count 0)")
     }
   }
-
+  if (alternativeEvidence.length) console.log("coverage-completeness: required alternative evidence (not excluded):")
+  for (const item of alternativeEvidence) console.log("  ALTERNATIVE_EVIDENCE " + item.file + " — " + item.proof + "; required check: " + item.requiredCheck)
+  if (unsupportedSources.length) console.error("coverage-completeness: unsupported production source types; add an explicit evidence rule:")
+  for (const file of unsupportedSources) console.error("  UNSUPPORTED_SOURCE_TYPE " + file)
+  if (evidenceFailures.length) console.error("coverage-completeness: alternative evidence contract missing:")
+  for (const failure of evidenceFailures) console.error("  EVIDENCE_CONTRACT_FAIL " + failure)
+  if (astErrors.length) console.error("coverage-completeness: AST analysis failed closed:")
+  for (const error of astErrors) console.error("  AST_ERROR " + error)
   if (unmeasured.length) {
     console.log("coverage-completeness: UNMEASURED changed production files:")
     for (const f of unmeasured) console.log(`  UNMEASURED ${f}`)
@@ -451,9 +556,9 @@ function main() {
     for (const u of uncoveredLines) console.log(`  UNCOVERED ${u}`)
   }
 
-  if (unmeasured.length || uncoveredLines.length) {
+  if (policyErrors.length || unmeasured.length || uncoveredLines.length || unsupportedSources.length || astErrors.length || evidenceFailures.length) {
     console.log(
-      `coverage-completeness: FAIL (${unmeasured.length} unmeasured files, ${uncoveredLines.length} uncovered lines)`,
+      `coverage-completeness: FAIL (${unmeasured.length} unmeasured files, ${uncoveredLines.length} uncovered lines, ${unsupportedSources.length} unsupported source types, ${astErrors.length} AST errors, ${evidenceFailures.length} evidence contract errors, ${policyErrors.length} shared policy errors)`,
     )
     process.exit(1)
   }
@@ -462,7 +567,7 @@ function main() {
     ? ` (${outOfScopeConfig.length} out-of-scope config file(s) excluded with justification)`
     : ""
   console.log(
-    `coverage-completeness: PASS (${productionChanged.length} changed production file(s) fully measured across ${coverage.size} source file(s) in coverage data)${scopeNote}`,
+    `coverage-completeness: PASS (${productionChanged.length} changed production file(s) have required LCOV/alternative evidence across ${coverage.size} LCOV source file(s))${scopeNote}`,
   )
   process.exit(0)
 }
