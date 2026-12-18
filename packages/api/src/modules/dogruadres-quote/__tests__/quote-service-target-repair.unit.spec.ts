@@ -3,8 +3,8 @@ import QuoteModuleService from "../service"
 describe("QuoteModuleService target repair unit coverage", () => {
   it("listContactQuoteHistory executes sendsSql when page has rows", async () => {
     const executed: Array<{ sql: string; params: unknown[] }> = []
-    const svc = new QuoteModuleService({} as any) as any
-    svc.executor_ = () => ({
+    const svc = Object.create(QuoteModuleService.prototype) as any
+    const tm = {
       execute: async (sql: string, params: unknown[]) => {
         executed.push({ sql, params })
         if (executed.length === 1) {
@@ -26,11 +26,14 @@ describe("QuoteModuleService target repair unit coverage", () => {
           },
         ]
       },
-    })
+    }
 
-    const res = await svc.listContactQuoteHistory("org_1", "c_1", {
-      limit: 10,
-    })
+    const res = await svc.listContactQuoteHistory(
+      "org_1",
+      "c_1",
+      { limit: 10 },
+      { transactionManager: tm }
+    )
 
     expect(executed).toHaveLength(2)
     expect(res.quotes).toHaveLength(1)
@@ -39,7 +42,7 @@ describe("QuoteModuleService target repair unit coverage", () => {
   })
 
   it("updateQuoteVersion rejects empty target when recipient_contact_id is explicitly null and no vehicle_id", async () => {
-    const svc = new QuoteModuleService({} as any) as any
+    const svc = Object.create(QuoteModuleService.prototype) as any
     svc.requireOrgQuote_ = async () => ({
       id: "q_1",
       organization_id: "org_1",
@@ -70,7 +73,13 @@ describe("QuoteModuleService target repair unit coverage", () => {
     ]
 
     await expect(
-      svc.updateQuoteVersion("org_1", "q_1", "p_1", { recipient_contact_id: null })
+      svc.updateQuoteVersion(
+        "org_1",
+        "q_1",
+        "p_1",
+        { recipient_contact_id: null },
+        { transactionManager: { execute: async () => [] } }
+      )
     ).rejects.toThrow("QUOTE_TARGET_REQUIRED")
   })
 })
