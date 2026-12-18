@@ -153,7 +153,7 @@ describe("PersonalNotifications HR projection", () => {
     }))
     const db = {
       execute: jest.fn(async (sql: string) => {
-        if (sql.includes("from da_person_session")) {
+        if (sql.includes("with authorized as") || sql.includes("from da_person_session")) {
           return [{
             id: "dasess_1", person_id: "daprs_1", auth_actor_id: "auth_1",
             person_status: "active", person_locked_until: null, person_deleted_at: null,
@@ -163,7 +163,7 @@ describe("PersonalNotifications HR projection", () => {
           }]
         }
         if (sql.includes("from da_notification_receipt n")) return listRows
-        if (sql.includes("from da_hr_notification_receipt")) return [{ id: "hrnot_1", read_at: new Date().toISOString() }]
+        if (sql.includes("from da_hr_notification_receipt r")) return [{ id: "hrnot_1", read_at: null }]
         return []
       }),
     }
@@ -264,7 +264,7 @@ describe("PersonalNotifications legacy action projection matrix", () => {
     }))
     const db = {
       execute: jest.fn(async (sql: string) => {
-        if (sql.includes("from da_person_session")) {
+        if (sql.includes("with authorized as") || sql.includes("from da_person_session")) {
           return [{
             id: "dasess_1", person_id: "daprs_1", auth_actor_id: "auth_1",
             person_status: "active", person_locked_until: null, person_deleted_at: null,
@@ -274,7 +274,7 @@ describe("PersonalNotifications legacy action projection matrix", () => {
           }]
         }
         if (sql.includes("from da_notification_receipt n")) return listRows
-        if (sql.includes("from da_hr_notification_receipt")) return [{ id: "hrnot_1", read_at: new Date().toISOString() }]
+        if (sql.includes("from da_hr_notification_receipt r")) return [{ id: "hrnot_1", read_at: null }]
         return []
       }),
     }
