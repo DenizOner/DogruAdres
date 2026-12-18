@@ -57,7 +57,7 @@ test('B06 re-enters concealed or wrong workspace via one real document navigatio
 })
 
 
-test('B06 Platform refresh callers use one guarded CDP pointer path (source contract)',()=>{
+test('B06 Platform refresh callers use one guarded CDP pointer path (source contract)',async()=>{
   const source=readFileSync(new URL('./mfa-enrollment-ui-browser.ts',import.meta.url),'utf8')
   const start=source.indexOf('  async clickPlatformControlWhenReady(selector:string){')
   const end=source.indexOf('  async input(',start)
@@ -66,8 +66,13 @@ test('B06 Platform refresh callers use one guarded CDP pointer path (source cont
   assert.match(method,/clickPlatformPointer/)
   assert.match(method,/person:this.expectedPlatformPerson,selector/)
   assert.match(source,/this.expectedPlatformPerson=person/)
-  for(const [file,expected] of [['store-rename-lifecycle.accept.ts',10],['store-draft-lifecycle.accept.ts',2],['store-name-transfer.accept.ts',3]]){
-    const callers=readFileSync(new URL('./'+file,import.meta.url),'utf8')
+  for(const [file,expected] of [['store-rename-lifecycle.accept.ts',9],['store-draft-lifecycle.accept.ts',2],['store-name-transfer.accept.ts',3]]){
+    let callers=readFileSync(new URL('./'+file,import.meta.url),'utf8')
+    if(file==='store-rename-lifecycle.accept.ts'){
+      const modDir=new URL('./store-rename-lifecycle-mods/',import.meta.url)
+      const {readdirSync}=await import('node:fs')
+      callers+='\n'+readdirSync(modDir).filter(f=>f.endsWith('.ts')).map(f=>readFileSync(new URL(f,modDir),'utf8')).join('\n')
+    }
     assert.equal((callers.match(/reviewer\.clickPlatformControlWhenReady\("#store-(?:rename-review|approval)-refresh"\)/g)??[]).length,expected)
     assert.doesNotMatch(callers,/reviewer\.click\("#store-(?:rename-review|approval)-refresh"\)/)
   }

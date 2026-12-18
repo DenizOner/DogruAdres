@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import * as planner from "./ci-impact-plan.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
@@ -537,7 +538,7 @@ test("foundation workflow wires proof retrieval and per-job proof emission", asy
   assert.ok(wf.includes("actions: read"));
 });
 
-test("B22 REUSED is disabled: draft aggregate success with skipped producers never reuses", async t => {
+test("REUSED is disabled: draft aggregate success with skipped producers never reuses", async t => {
   const files = [F("packages/api/src/a.ts")];
   const base = plan(files);
   assert.equal(Object.hasOwn(TARGET_JOB_NAME_BY_KEY, "b22_browser"), false);
@@ -597,4 +598,53 @@ test("CLI: malformed event publishes full-fallback decisions; missing output fai
     const run2 = spawnSync(process.execPath, [cliPath], { env: env2, encoding: "utf8" });
     assert.equal(run2.status, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+
+test("test source paths and test headings use behavior names, not internal task labels", () => {
+  // Construct the forbidden internal label without embedding it in this test.
+  const internalTaskLabel = String.fromCharCode(66, 50, 50);
+  const tracked = execFileSync("git", ["ls-files", "-z"], { encoding: "utf8" })
+    .split(String.fromCharCode(0)).filter(Boolean);
+  const isTestSource = (path) =>
+    path.includes("/__tests__/") ||
+    path.includes("/integration-tests/") ||
+    /\.(?:test|spec)\.[cm]?[jt]sx?$/i.test(path) ||
+    /(?:^|\/)test_[^/]+\.py$/i.test(path);
+  const testPaths = tracked.filter(isTestSource);
+  const pathViolations = testPaths.filter((path) =>
+    path.toLowerCase().includes(internalTaskLabel.toLowerCase())
+  );
+  assert.deepEqual(pathViolations, [], "test file paths must not contain internal task labels");
+
+  const titleViolations = [];
+  const titleToken = new RegExp("\\b" + internalTaskLabel + "(?:-\\d+)?\\b", "i");
+  for (const path of testPaths.filter((item) => /\.(?:[cm]?[jt]sx?)$/i.test(item))) {
+    const lines = readFileSync(path, "utf8").split(/\r?\n/);
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      if (!/^\s*(?:describe|test|it)(?:\.[\w$]+)*\s*\(/.test(line)) continue;
+      const direct = line.match(/^\s*(?:describe|test|it)(?:\.[\w$]+)*\s*\(\s*(["'])([^"'\r\n]*)\1/);
+      const parameterized = line.match(/^\s*(?:describe|test|it)\.each\([^)]*\)\s*\(\s*(["'])([^"'\r\n]*)\1/);
+      const title = direct?.[2] ?? parameterized?.[2];
+      if (title && titleToken.test(title)) {
+        titleViolations.push(path + ":" + (index + 1) + " " + title);
+      }
+    }
+  }
+  // Python/pytest uses function and Test* class names instead of title strings.
+  for (const path of testPaths.filter((item) => item.toLowerCase().endsWith(".py"))) {
+    const lines = readFileSync(path, "utf8").split(/\r?\n/);
+    for (let index = 0; index < lines.length; index++) {
+      const line = lines[index];
+      const definition = line.match(/^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/);
+      const testClass = line.match(/^\s*class\s+(Test[A-Za-z_]\w*)\b/);
+      const name = definition && /^test_/.test(definition[1]) ? definition[1] : testClass?.[1];
+      if (name && titleToken.test(name)) {
+        titleViolations.push(path + ":" + (index + 1) + " " + name);
+      }
+    }
+  }
+  assert.deepEqual(titleViolations, [], "test headings must not contain internal task labels");
 });

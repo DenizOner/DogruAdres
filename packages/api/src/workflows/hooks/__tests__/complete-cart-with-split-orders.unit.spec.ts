@@ -6,7 +6,7 @@ import {
 import { DOGRUADRES_ACCESS_MODULE } from "../../../modules/dogruadres-access/constants"
 import { nativeIngress } from "../../../infrastructure/http/security"
 
-describe("B22 Split Cart Validation Hook & Checkout Security Contract (#254)", () => {
+describe("Split Cart Validation Hook & Checkout Security Contract (#254)", () => {
   const validCartId = "cart_01JBCDEF0123456789ABCDEF01"
   const validCustomerId = "cus_01JBCDEF0123456789ABCDEF01"
   const validSellerId1 = "sel_01JBCDEF0123456789ABCDEF01"

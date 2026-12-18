@@ -5,7 +5,7 @@ jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 
-describe("B22 private Store rename REQUEST, not native Store mutation",()=>{
+describe("private Store rename REQUEST, not native Store mutation",()=>{
   const data={
     request_id:"dasrn_"+"a".repeat(32),
     organization_id:"daorg_one",seller_id:"sel_one",

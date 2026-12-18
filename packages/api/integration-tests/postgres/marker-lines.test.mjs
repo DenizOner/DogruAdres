@@ -14,7 +14,7 @@ function messages(source) {
     match => JSON.parse(match[1]))
 }
 
-test("B22 direct literal stdout records terminate in real LF, not backslash-n", () => {
+test("direct literal stdout records terminate in real LF, not backslash-n", () => {
   const main = messages(runner)
   const helper = messages(journeys)
   assert.ok(main.length > 100, "B22 literal producer inventory unexpectedly missing")
@@ -114,7 +114,7 @@ test("Vehicle/Quote E2E proof is an exact allowlisted mandatory line, not a pref
 })
 
 
-test("B22 child output relay and timing evidence use real LF boundaries", () => {
+test("child output relay and timing evidence use real LF boundaries", () => {
   const realDelimiter = 'pending.indexOf("\\n")'
   const escapedDelimiter = 'pending.indexOf("\\\\n")'
   const realRelay = 'process.stdout.write(line+"\\n")'
