@@ -77,7 +77,7 @@ describe("QuoteModuleService target repair unit coverage", () => {
         "org_1",
         "q_1",
         "p_1",
-        { recipient_contact_id: null },
+        { target_contact_id: null, items: [{ description: "Item", quantity: 1, unit_price_kurus: 100 }] },
         { transactionManager: { execute: async () => [] } }
       )
     ).rejects.toThrow("QUOTE_TARGET_REQUIRED")
