@@ -45,7 +45,7 @@ describe("QuoteModuleService target repair unit coverage", () => {
     const svc = Object.create(QuoteModuleService.prototype) as any
     svc.authorizeMutation_ = async () => ({ organization_id: "org_1", person_id: "p_1", permissions: ["quote.update"] })
     svc.assertActor_ = () => {}
-    svc.requireOrgQuote_ = async () => ({
+    const existingQuote = {
       id: "q_1",
       organization_id: "org_1",
       status: "draft",
@@ -63,7 +63,9 @@ describe("QuoteModuleService target repair unit coverage", () => {
       subtotal_kurus: 100,
       tax_kurus: 20,
       total_kurus: 120,
-    })
+    }
+    svc.listQuotes = async () => [existingQuote]
+    svc.requireOrgQuote_ = async () => existingQuote
     svc.listQuoteVersions = async () => [
       {
         version_number: 1,
