@@ -151,19 +151,20 @@ describe("PersonalNotifications HR projection", () => {
       read_at: null,
       payload: {},
     }))
+    const sessionRow = [{
+      id: "dasess_1", person_id: "daprs_1", auth_actor_id: "auth_1",
+      person_status: "active", person_locked_until: null, person_deleted_at: null,
+      mfa_verified: false, selected_organization_id: "daorg_1",
+      idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
+      absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
+    }]
     const db = {
-      execute: jest.fn(async (sql: string) => {
-        if (sql.includes("from da_hr_notification_receipt r")) return [{ id: "hrnot_1", read_at: null }]
-        if (sql.includes("update da_hr_notification_receipt") || sql.includes("insert into")) return []
-        if (sql.includes("da_notification_receipt")) return [{ items: listRows, unread_count: listRows.length, has_more: false }]
-        return [{
-          id: "dasess_1", person_id: "daprs_1", auth_actor_id: "auth_1",
-          person_status: "active", person_locked_until: null, person_deleted_at: null,
-          mfa_verified: false, selected_organization_id: "daorg_1",
-          idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
-          absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
-        }]
-      }),
+      execute: jest.fn()
+        .mockResolvedValueOnce(sessionRow)
+        .mockResolvedValueOnce([{ items: listRows, unread_count: listRows.length, has_more: false }])
+        .mockResolvedValueOnce(sessionRow)
+        .mockResolvedValueOnce([{ id: "hrnot_1", read_at: null }])
+        .mockResolvedValue([]),
     }
     const ops = new PersonalNotifications(db as any)
     const listed = await ops.list("tok_1", 0)
@@ -260,19 +261,20 @@ describe("PersonalNotifications legacy action projection matrix", () => {
       read_at: null,
       payload: {},
     }))
+    const sessionRow = [{
+      id: "dasess_1", person_id: "daprs_1", auth_actor_id: "auth_1",
+      person_status: "active", person_locked_until: null, person_deleted_at: null,
+      mfa_verified: false, selected_organization_id: "daorg_1",
+      idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
+      absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
+    }]
     const db = {
-      execute: jest.fn(async (sql: string) => {
-        if (sql.includes("from da_hr_notification_receipt r")) return [{ id: "hrnot_1", read_at: null }]
-        if (sql.includes("update da_hr_notification_receipt") || sql.includes("insert into")) return []
-        if (sql.includes("da_notification_receipt")) return [{ items: listRows, unread_count: listRows.length, has_more: false }]
-        return [{
-          id: "dasess_1", person_id: "daprs_1", auth_actor_id: "auth_1",
-          person_status: "active", person_locked_until: null, person_deleted_at: null,
-          mfa_verified: false, selected_organization_id: "daorg_1",
-          idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
-          absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
-        }]
-      }),
+      execute: jest.fn()
+        .mockResolvedValueOnce(sessionRow)
+        .mockResolvedValueOnce([{ items: listRows, unread_count: listRows.length, has_more: false }])
+        .mockResolvedValueOnce(sessionRow)
+        .mockResolvedValueOnce([{ id: "hrnot_1", read_at: null }])
+        .mockResolvedValue([]),
     }
     const ops = new PersonalNotifications(db as any)
     const listed = await ops.list("tok_1", 0)
