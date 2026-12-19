@@ -1,4 +1,5 @@
 import { PersonalNotifications } from "../notifications/personal-notifications"
+import { IdentitySessions } from "../sessions/identity-session"
 import { IdentityAccessDenied, IdentitySessions } from "../sessions/identity-session"
 
 const TOKEN = "a".repeat(43)
@@ -158,7 +159,6 @@ describe("PersonalNotifications HR projection", () => {
       idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
       absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
     }]
-    const { IdentitySessions } = await import("../sessions/identity-session")
     const spy = jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(sessionRow[0] as any)
     const db = {
       execute: jest.fn()
@@ -269,7 +269,6 @@ describe("PersonalNotifications legacy action projection matrix", () => {
       idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
       absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
     }]
-    const { IdentitySessions } = await import("../sessions/identity-session")
     const spy = jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(sessionRow[0] as any)
     const db = {
       execute: jest.fn()
