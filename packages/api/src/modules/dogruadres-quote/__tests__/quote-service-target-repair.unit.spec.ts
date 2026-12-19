@@ -43,6 +43,8 @@ describe("QuoteModuleService target repair unit coverage", () => {
 
   it("updateQuoteVersion rejects empty target when recipient_contact_id is explicitly null and no vehicle_id", async () => {
     const svc = Object.create(QuoteModuleService.prototype) as any
+    svc.authorizeMutation_ = async () => ({ organization_id: "org_1", person_id: "p_1", permissions: ["quote.update"] })
+    svc.assertActor_ = () => {}
     svc.requireOrgQuote_ = async () => ({
       id: "q_1",
       organization_id: "org_1",
