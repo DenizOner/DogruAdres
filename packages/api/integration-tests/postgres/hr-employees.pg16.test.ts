@@ -54,6 +54,9 @@ import { Migration20261028150000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
 import { Migration20261211130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261211130000"
 import { Migration20261212000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212000000"
+import { Migration20261125120000 } from "../../src/modules/dogruadres-access/migrations/Migration20261125120000"
+import { Migration20261111110000 } from "../../src/modules/dogruadres-access/migrations/Migration20261111110000"
+import { Migration20261111170000 } from "../../src/modules/dogruadres-access/migrations/Migration20261111170000"
 import HrModuleService from "../../src/modules/dogruadres-hr/service"
 import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213120000"
 import { Migration20261213130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213130000"
@@ -61,10 +64,12 @@ import { Migration20261213140000 } from "../../src/modules/dogruadres-hr/migrati
 import { Migration20261214120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261214120000"
 import { Migration20261215130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215130000"
 import { Migration20261215140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215140000"
+import { Migration20261215150000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215150000"
 import { Migration20261217160000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261217160000"
 import { resolveHrTargetMembership } from "../../src/modules/dogruadres-access/commerce/hr/hr-permission"
 import { PermissionGroupOperations } from "../../src/modules/dogruadres-access/authorization/permission-groups"
 import { securitySql } from "../../src/modules/dogruadres-access/sessions/identity-session"
+import { PersonalNotifications } from "../../src/modules/dogruadres-access/notifications/personal-notifications"
 import { Migration20261202000000 as RehberMigration20261202000000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261202000000"
 import { Migration20261211100000 as RehberMigration20261211100000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261211100000"
 import { Migration20261211120000 as RehberMigration20261211120000 } from "../../src/modules/dogruadres-rehber/migrations/Migration20261211120000"
@@ -214,12 +219,14 @@ const HR_TABLES: Record<string, string> = {
   HrLeaveRequests: "da_hr_leave_request", HrLeaveBalanceEntries: "da_hr_leave_balance_entry",
   HrDocuments: "da_hr_document", HrDocumentVersions: "da_hr_document_version",
   HrAuditEvents: "da_hr_audit_event", HrAuditOutboxes: "da_hr_audit_outbox",
+  HrNotificationReceipts: "da_hr_notification_receipt",
 }
 const HR_PREFIXES: Record<string, string> = {
   HrEmployees: "dahem", HrEmploymentPeriods: "dahep", HrDepartments: "dahed",
   HrTitles: "dahet", HrCompensations: "dahcp", HrLeaveTypes: "dahlt",
   HrLeaveRequests: "dahlr", HrLeaveBalanceEntries: "dahlb", HrDocuments: "dahdc",
   HrDocumentVersions: "dahdv", HrAuditEvents: "dahae", HrAuditOutboxes: "dahao",
+  HrNotificationReceipts: "dahnt",
 }
 const hrVal = (v: unknown) =>
   v instanceof Date ? v.toISOString() : v && typeof v === "object" ? JSON.stringify(v) : v
@@ -297,6 +304,9 @@ async function main() {
       await migrate(tx, Migration20261103200000)
       await migrate(tx, Migration20261209130000)
       await migrate(tx, Migration20261211130000)
+      await migrate(tx, Migration20261111110000)
+      await migrate(tx, Migration20261111170000)
+      await migrate(tx, Migration20261125120000)
       const people: string[] = [OWNER, REVOKED_PERSON, FOREIGN_OWNER]
       for (let i = 0; i < MEMBER_COUNT; i++) people.push(memberPerson(i))
       await tx.unsafe(
@@ -335,6 +345,7 @@ async function main() {
       await migrate(tx, Migration20261214120000)
       await migrate(tx, Migration20261215130000)
       await migrate(tx, Migration20261215140000)
+      await migrate(tx, Migration20261215150000)
       await migrate(tx, Migration20261217160000)
     })
 
@@ -930,6 +941,65 @@ async function main() {
         assert.equal(renamed.id, dept2.id)
         const names = await tx.unsafe("select name from da_hr_department where id=$1", [dept2.id])
         assert.equal(names[0].name, "REM05 Depo ve Sevkiyat")
+      })
+    })
+
+    await check("HR-REM-06 notifications: leave lifecycle receipts reach linked employee + owners, personal bell lists and marks HR notices read, digest queues only for daily_digest preference, expiry warnings dedup across runs", async () => {
+      const ownerAdapter = async (_op: string, organizationId: string) => ({
+        organizationId, personId: OWNER, actorType: "user" as const, actorId: "user_" + OWNER, role: "owner" as const,
+      })
+      const targetAdapter = (person: string) => async (_op: string, organizationId: string) => ({
+        organizationId, personId: person, actorType: "user" as const, actorId: "user_" + person, role: "member" as const,
+      })
+      const employeePerson = memberPerson(0)
+      await db.unsafe(
+        "insert into da_org_contact(id,organization_id,card_kind,first_name,last_name,display_name,contact_type,created_by_person_id,updated_by_person_id) values ('dacnt_rem06_x',$1,'person','Bildirim','Sahibi','Bildirim Sahibi','employee',$2,$2)",
+        [ORG, OWNER],
+      )
+      await db.begin(async (tx: Query) => {
+        const hr = makeHrCtx(tx)
+        const acc = makeCtx(tx)
+        const emp: any = await hr.service.createEmployee(ORG,
+          { org_contact_id: "dacnt_rem06_x", employee_number: "REM06-1" }, ownerAdapter, hr.context, async () => true)
+        await hr.service.linkEmployeePerson(ORG, emp.id, employeePerson, targetAdapter(employeePerson), hr.context, memberMembership(0))
+        const type: any = await hr.service.createLeaveType(ORG, { name: "REM06 Yillik", minutes_per_day: 480 }, ownerAdapter, hr.context)
+        await hr.service.adjustLeaveBalance(ORG, emp.id,
+          { leave_type_id: type.id, kind: "grant", amount_minutes: 9600, reason: "tanım" }, ownerAdapter, hr.context)
+        const req: any = await hr.service.createLeaveRequest(ORG, emp.id,
+          { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03", reason: "dinlenme" }, ownerAdapter, hr.context)
+        // Receipts: linked employee + protected owner, amounts stay out.
+        const receipts = await tx.unsafe(
+          "select person_id,event_action,dedup_key from da_hr_notification_receipt where organization_id=$1 order by created_at,id", [ORG])
+        const requested = receipts.filter((r: any) => r.event_action === "leave.requested")
+        assert.ok(requested.some((r: any) => r.person_id === employeePerson), "employee notified of own request")
+        assert.ok(requested.some((r: any) => r.person_id === OWNER), "protected owner notified of request")
+        assert.ok(!JSON.stringify(requested).includes("960"), "receipts carry no quantity/amount payload")
+        // Personal bell: employee sees the HR notice in org workspace and can mark it read.
+        const bell = new PersonalNotifications(securitySql(acc.context.transactionManager))
+        const listed: any = await bell.list(memberToken, 0, ORG)
+        const notice = listed.notifications.find((n: any) => n.title === "İzin talebiniz alındı")
+        assert.ok(notice, "employee bell lists HR leave.requested notice")
+        await bell.read(memberToken, notice.id, ORG)
+        const readRow = (await tx.unsafe("select read_at from da_hr_notification_receipt where id=$1", [notice.id]))[0]
+        assert.ok(readRow.read_at, "HR receipt marked read in HR-owned table")
+        // Daily-digest preference queues a digest entry on decide (no amount).
+        await tx.unsafe(
+          "insert into da_person_notification_preference(id,person_id,preferences,version) values ('dapref_rem06',$1,$2::text::jsonb,1) on conflict (person_id) do update set preferences=excluded.preferences",
+          [employeePerson, JSON.stringify({ organization_membership: { platform: true, email: "daily_digest", mobile: false } })],
+        )
+        await hr.service.decideLeave(ORG, req.id, "approve", null, ownerAdapter, hr.context)
+        const digest = await tx.unsafe(
+          "select category,event_action,summary_key from da_notification_digest_queue where person_id=$1 and event_action='leave.approved'", [employeePerson])
+        assert.equal(digest.length, 1)
+        assert.equal(digest[0].category, "organization_membership")
+        // Expiry warnings: dedup across repeated daily runs.
+        const validTo = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10)
+        await hr.service.createDocument(ORG, emp.id,
+          { title: "REM06 Sertifika", valid_from: "2026-01-01", valid_to: validTo }, ownerAdapter, hr.context)
+        const first: any = await hr.service.queueDocumentExpiryNotifications(new Date(), hr.context)
+        assert.ok(first.queued >= 1, "first expiry run queues warnings")
+        const second: any = await hr.service.queueDocumentExpiryNotifications(new Date(), hr.context)
+        assert.equal(second.queued, 0, "second expiry run is fully deduped")
       })
     })
 

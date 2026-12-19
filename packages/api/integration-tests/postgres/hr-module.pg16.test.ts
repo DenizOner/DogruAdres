@@ -20,12 +20,18 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import HrModuleService from "../../src/modules/dogruadres-hr/service"
+import { Migration20261020230000 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230000"
+import { Migration20261017135550 } from "../../src/modules/dogruadres-access/migrations/Migration20261017135550"
+import { Migration20261111110000 } from "../../src/modules/dogruadres-access/migrations/Migration20261111110000"
+import { Migration20261111170000 } from "../../src/modules/dogruadres-access/migrations/Migration20261111170000"
+import { Migration20261212000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261212000000"
 import { Migration20261213120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213120000"
 import { Migration20261213130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213130000"
 import { Migration20261213140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261213140000"
 import { Migration20261214120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261214120000"
 import { Migration20261215130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215130000"
 import { Migration20261215140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215140000"
+import { Migration20261215150000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215150000"
 import { Migration20261217160000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261217160000"
 
 const url = new URL(process.env.PG_MFA_TEST_URL ?? "postgres://bad/invalid")
@@ -72,12 +78,14 @@ const TABLES: Record<string, string> = {
   HrLeaveRequests: "da_hr_leave_request", HrLeaveBalanceEntries: "da_hr_leave_balance_entry",
   HrDocuments: "da_hr_document", HrDocumentVersions: "da_hr_document_version",
   HrAuditEvents: "da_hr_audit_event", HrAuditOutboxes: "da_hr_audit_outbox",
+  HrNotificationReceipts: "da_hr_notification_receipt",
 }
 const PREFIXES: Record<string, string> = {
   HrEmployees: "dahem", HrEmploymentPeriods: "dahep", HrDepartments: "dahed",
   HrTitles: "dahet", HrCompensations: "dahcp", HrLeaveTypes: "dahlt",
   HrLeaveRequests: "dahlr", HrLeaveBalanceEntries: "dahlb", HrDocuments: "dahdc",
   HrDocumentVersions: "dahdv", HrAuditEvents: "dahae", HrAuditOutboxes: "dahao",
+  HrNotificationReceipts: "dahnt",
 }
 
 function makeCtx(tx: Query) {
@@ -139,12 +147,18 @@ async function main() {
     await db.unsafe("drop schema if exists public cascade")
     await db.unsafe("create schema public")
     await db.begin(async (tx: Query) => {
+      await migrate(tx, Migration20261017135550)
       await migrate(tx, Migration20261213120000)
+      await migrate(tx, Migration20261020230000)
+      await migrate(tx, Migration20261212000000)
+      await migrate(tx, Migration20261111110000)
+      await migrate(tx, Migration20261111170000)
       await migrate(tx, Migration20261213130000)
       await migrate(tx, Migration20261213140000)
       await migrate(tx, Migration20261214120000)
       await migrate(tx, Migration20261215130000)
       await migrate(tx, Migration20261215140000)
+      await migrate(tx, Migration20261215150000)
       await migrate(tx, Migration20261217160000)
     })
 

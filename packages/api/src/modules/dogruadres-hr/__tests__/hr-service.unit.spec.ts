@@ -37,6 +37,7 @@ function makeService() {
     leaveRequests: makeCollection("dahlr"), balanceEntries: makeCollection("dahlb"),
     documents: makeCollection("dahdc"), docVersions: makeCollection("dahdv"),
     audits: makeCollection("dahae"), outboxes: makeCollection("dahao"),
+    notifications: makeCollection("dahnt"),
   }
   const auditCalls: any[] = []
   const bind = (name: string, col: ReturnType<typeof makeCollection>, kind: "list" | "create" | "update") => {
@@ -61,6 +62,7 @@ function makeService() {
   bind("listHrDocuments", cols.documents, "list"); bind("createHrDocuments", cols.documents, "create"); bind("updateHrDocuments", cols.documents, "update")
   bind("listHrDocumentVersions", cols.docVersions, "list"); bind("createHrDocumentVersions", cols.docVersions, "create"); bind("updateHrDocumentVersions", cols.docVersions, "update")
   bind("createHrAuditEvents", cols.audits, "create"); bind("createHrAuditOutboxes", cols.outboxes, "create")
+  bind("listHrNotificationReceipts", cols.notifications, "list"); bind("createHrNotificationReceipts", cols.notifications, "create"); bind("updateHrNotificationReceipts", cols.notifications, "update")
   const ctx: any = { transactionManager: { execute: async () => [], flush: async () => undefined } }
   const ownerAdapter = async (operation: HrOperation, organizationId: string) => ({
     organizationId, personId: "daprs_owner", actorType: "user" as const,
@@ -437,6 +439,56 @@ describe("HR service (doubled CRUD seam)", () => {
     expect(cols.departments.rows.find((r: any) => r.id === d2.id).name).toBe("Depo ve Sevkiyat")
   })
 
+  it("REM-06: leave lifecycle writes receipts to the linked employee only (no amounts), expiry queue dedups by document window", async () => {
+    const { svc, cols, ctx, ownerAdapter } = makeService()
+    // Raw-SQL dispatcher: receipt INSERT ... ON CONFLICT RETURNING through
+    // the doubled manager records into the notifications collection.
+    const baseExecute2 = ctx.transactionManager.execute
+    ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
+      if (sql.includes("to_regclass")) return [{ present: true }]
+      if (sql.includes("insert into da_hr_notification_receipt")) {
+        const row: any = { id: params[0], organization_id: params[1], person_id: params[2], hr_audit_event_id: params[3], event_action: params[4], dedup_key: params[5] }
+        cols.notifications.rows.push(row)
+        return [row]
+      }
+      if (sql.includes("da_notification_digest_queue") || sql.includes("da_person_notification_preference")) return []
+      if (sql.includes("from da_organization_membership")) return [{ person_id: "daprs_second_owner" }]
+      return baseExecute2(sql, params)
+    }
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx, "daomem_t1")
+    expect(cols.notifications.rows.some((r: any) => r.event_action === "employee.person_linked" && r.person_id === "daprs_owner")).toBe(true)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik", minutes_per_day: 480 }, ownerAdapter, ctx)
+    await svc.adjustLeaveBalance(ORG, emp.id, { leave_type_id: type.id, kind: "grant", amount_minutes: 9600, reason: "tanım" }, ownerAdapter, ctx)
+    const req: any = await svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03" }, ownerAdapter, ctx)
+    const requested = cols.notifications.rows.filter((r: any) => r.event_action === "leave.requested")
+    expect(requested.map((r: any) => r.person_id).sort()).toEqual(["daprs_owner", "daprs_second_owner"])
+    expect(JSON.stringify(requested)).not.toContain("960")
+    const managerAdapter = async (_op: string, organizationId: string) => ({
+      organizationId, personId: "daprs_manager", actorType: "user" as const,
+      actorId: "user_manager", role: "admin" as const,
+    })
+    await svc.decideLeave(ORG, req.id, "approve", null, managerAdapter as any, ctx)
+    const approved = cols.notifications.rows.filter((r: any) => r.event_action === "leave.approved")
+    expect(approved.length).toBe(1)
+    expect(approved[0].person_id).toBe("daprs_owner")
+    // Expiry queue: document valid_to within 30 days of injected now.
+    // The expiry scan + owner resolution run as raw SQL, so this test
+    // focuses the double's manager on those two statements.
+    const doc: any = await svc.createDocument(ORG, emp.id, { title: "Sertifika", valid_from: "2026-01-01", valid_to: "2026-01-20" }, ownerAdapter, ctx)
+    const baseExecute = ctx.transactionManager.execute
+    ctx.transactionManager.execute = async (sql: string, _params: unknown[]) => {
+      if (sql.includes("from da_hr_document")) {
+        return [{ id: doc.id, organization_id: ORG, employee_id: emp.id, valid_to: "2026-01-20T00:00:00.000Z" }]
+      }
+      return baseExecute(sql, _params)
+    }
+    const first = await svc.queueDocumentExpiryNotifications(new Date("2026-01-10T00:00:00Z"), ctx)
+    expect(first.queued).toBeGreaterThanOrEqual(1)
+    expect(cols.notifications.rows.some((r: any) => r.event_action === "document.expiring" && r.dedup_key.startsWith("expiry:"))).toBe(true)
+  })
+
   it("versions documents append-only", async () => {
     const { svc, cols, ctx, ownerAdapter } = makeService()
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
@@ -446,5 +498,94 @@ describe("HR service (doubled CRUD seam)", () => {
     const v2: any = await svc.addDocumentVersion(ORG, doc.id, { content_type: "application/pdf" }, ownerAdapter, ctx)
     expect(v2.version_number).toBe(2)
     expect(cols.docVersions.rows.length).toBe(2)
+  })
+  it("REM-06: receipt delivery ignores invalid/duplicate Persons and digest failures never abort the HR receipt", async () => {
+    const { svc, ctx } = makeService()
+    const calls: Array<{ sql: string; params: unknown[] }> = []
+    ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
+      calls.push({ sql, params })
+      if (sql.includes("insert into da_hr_notification_receipt")) return [{ id: params[0] }]
+      if (sql.includes("to_regclass")) return [{ present: true }]
+      if (sql.includes("select preferences from da_person_notification_preference")) {
+        return [{ preferences: { organization_membership: { email: params[0] === "daprs_owner" ? "daily_digest" : "immediate" } } }]
+      }
+      if (sql.includes("insert into da_notification_digest_queue")) throw new Error("synthetic digest delivery failure")
+      return []
+    }
+    await expect((svc as any).notifyHr_(ctx, ORG, { id: "dahae_delivery" }, "document.expiring",
+      ["bad-person", "daprs_owner", "daprs_owner", "daprs_second_owner"], "expiry:synthetic")).resolves.toBeUndefined()
+    expect(calls.filter(x => x.sql.includes("insert into da_hr_notification_receipt"))).toHaveLength(2)
+    expect(calls.filter(x => x.sql.includes("select to_regclass"))).toHaveLength(2)
+    expect(calls.filter(x => x.sql.includes("insert into da_notification_digest_queue"))).toHaveLength(1)
+    expect(calls.filter(x => x.sql.includes("insert into da_hr_notification_receipt")).map(x => x.params[5])).toEqual([
+      "expiry:synthetic:daprs_owner", "expiry:synthetic:daprs_second_owner",
+    ])
+  })
+
+  it("REM-06: existing dedup receipt skips all preference and digest work", async () => {
+    const { svc, ctx } = makeService()
+    const calls: string[] = []
+    ctx.transactionManager.execute = async (sql: string) => {
+      calls.push(sql)
+      if (sql.includes("insert into da_hr_notification_receipt")) return [] // ON CONFLICT DO NOTHING
+      return []
+    }
+    await expect((svc as any).notifyHr_(ctx, ORG, null, "document.expiring", ["daprs_owner"], "expiry:existing")).resolves.toBeUndefined()
+    expect(calls.filter(sql => sql.includes("insert into da_hr_notification_receipt"))).toHaveLength(1)
+    expect(calls.some(sql => sql.includes("to_regclass"))).toBe(false)
+    expect(calls.some(sql => sql.includes("select preferences from da_person_notification_preference"))).toBe(false)
+  })
+
+  it("REM-06: missing preference table keeps the receipt but skips digest lookup", async () => {
+    const { svc, ctx } = makeService()
+    const calls: string[] = []
+    ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
+      calls.push(sql)
+      if (sql.includes("insert into da_hr_notification_receipt")) return [{ id: params[0] }]
+      if (sql.includes("to_regclass")) return [{ present: false }]
+      return []
+    }
+    await expect((svc as any).notifyHr_(ctx, ORG, null, "document.expiring", ["daprs_owner"], "expiry:no-pref-table")).resolves.toBeUndefined()
+    expect(calls.filter(sql => sql.includes("insert into da_hr_notification_receipt"))).toHaveLength(1)
+    expect(calls.filter(sql => sql.includes("to_regclass"))).toHaveLength(1)
+    expect(calls.some(sql => sql.includes("select preferences from da_person_notification_preference"))).toBe(false)
+  })
+
+  it("REM-06: empty expiry scan returns zero without touching employee, owner or receipt projections", async () => {
+    const { svc, ctx } = makeService()
+    const calls: string[] = []
+    ctx.transactionManager.execute = async (sql: string) => { calls.push(sql); return [] }
+    await expect(svc.queueDocumentExpiryNotifications(new Date("2026-01-10T00:00:00Z"), ctx)).resolves.toEqual({ queued: 0 })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain("from da_hr_document")
+  })
+
+  it("REM-06: an orphaned document with no linked Person and no owner-table is a safe zero-delivery result", async () => {
+    const { svc, ctx, cols } = makeService()
+    const calls: string[] = []
+    ctx.transactionManager.execute = async (sql: string) => {
+      calls.push(sql)
+      if (sql.includes("from da_hr_document")) return [{ id: "dahdc_orphan", organization_id: ORG, employee_id: "dahem_missing", valid_to: "2026-01-20T00:00:00Z" }]
+      if (sql.includes("to_regclass")) return [{ present: false }]
+      return []
+    }
+    await expect(svc.queueDocumentExpiryNotifications(new Date("2026-01-10T00:00:00Z"), ctx)).resolves.toEqual({ queued: 0 })
+    expect(cols.notifications.rows).toHaveLength(0)
+    expect(calls.some(sql => sql.includes("da_organization_membership"))).toBe(true)
+  })
+  it("REM-06: no preference row keeps the receipt and does not enqueue a digest", async () => {
+    const { svc, ctx } = makeService()
+    const calls: string[] = []
+    ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
+      calls.push(sql)
+      if (sql.includes("insert into da_hr_notification_receipt")) return [{ id: params[0] }]
+      if (sql.includes("to_regclass")) return [{ present: true }]
+      if (sql.includes("select preferences from da_person_notification_preference")) return []
+      return []
+    }
+    await expect((svc as any).notifyHr_(ctx, ORG, null, "document.expiring", ["daprs_owner"], "expiry:no-pref-row")).resolves.toBeUndefined()
+    expect(calls.some(sql => sql.includes("insert into da_hr_notification_receipt"))).toBe(true)
+    expect(calls.some(sql => sql.includes("select preferences from da_person_notification_preference"))).toBe(true)
+    expect(calls.some(sql => sql.includes("insert into da_notification_digest_queue"))).toBe(false)
   })
 })

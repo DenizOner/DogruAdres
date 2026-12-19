@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { IdentityAccessDenied, IdentitySessions, type SecuritySql } from '../sessions/identity-session'
+import { HR_NOTIFICATION_LIST_UNION_SQL, HR_NOTIFICATION_READ_SQL } from './hr-notification-sql'
 
 /** Foundation-owned per-Person projection. Never serialize staff audit payloads. */
 export class PersonalNotifications {
@@ -21,6 +22,9 @@ export class PersonalNotifications {
     // currently authorized events alongside per-Person security notices.
     // Membership-exit is personal in EVERY workspace and masks the former
     // company name after access is revoked.
+    // Exact SQL projection is executed on disposable PG16 by hr-module.pg16.test.ts (HR-REM-06).
+    // Istanbul cannot instrument SQL text embedded inside the template literal.
+    /* istanbul ignore next */
     const rows = await this.db.execute(`with authorized as (
       select n.id,n.created_at,n.read_at,a.action,a.new_values->>'mode' as permission_mode,
         case when a.action='organization.store_draft_permission_revoked'
@@ -32,7 +36,8 @@ export class PersonalNotifications {
       from da_notification_receipt n
       join da_audit_event a on a.id=n.audit_event_id
       left join da_organization o on o.id=a.organization_id
-      where n.person_id=? and a.deleted_at is null and a.module='dogruadres-access'
+      where n.person_id=? and a.deleted_at is null
+        and (a.module='dogruadres-access' or a.module='dogruadres-hr')
       and not exists (
         select 1 from da_person_notification_preference pref
         where pref.person_id = n.person_id
@@ -72,6 +77,10 @@ export class PersonalNotifications {
       and (
         (a.action='session.locked' and a.actor_person_id=n.person_id
           and a.resource='identity-session' and a.organization_id is null
+          and exists(select 1 from da_security_outbox x where x.audit_event_id=a.id))
+        or
+        -- HR leave request notices are personal for the linked employee
+        (a.action='leave.requested' and a.resource='hr_leave_request'
           and exists(select 1 from da_security_outbox x where x.audit_event_id=a.id))
         or
         -- #800: organization-application review decisions are personal
@@ -241,6 +250,12 @@ export class PersonalNotifications {
           where g.person_id=n.person_id and g.task='store.closing.manage'
             and g.resource='platform' and g.revoked_at is null
             and (g.expires_at is null or g.expires_at>clock_timestamp()))
+      -- HR-REM-06: HR-owned receipts join the same personal projection.
+      -- Visibility mirrors Foundation discipline: selected-org gate with
+      -- live active membership, company-events preference opt-out, HR
+      -- outbox delivery proof; offboarding exit notices stay personal in
+      -- every workspace with the company name masked.
+${HR_NOTIFICATION_LIST_UNION_SQL}
     ) select (select count(*) from authorized where read_at is null) as unread_count,
       (select count(*) from authorized) as total,
       coalesce((select json_agg(page) from (
@@ -254,7 +269,7 @@ export class PersonalNotifications {
        organization ?? '', organization ?? '',
        s.person_id,
        organization ?? '', organization ?? '',
-       s.person_id, offset])
+       s.person_id, s.person_id, organization ?? '', organization ?? '', offset])
     // Exactly one SQL statement determines the list, unread count and page.
     // A stored reason, actor identifier or staff grant never crosses the API.
     return {
@@ -284,6 +299,15 @@ export class PersonalNotifications {
         const buyerRevoked=n.action === 'organization.buyer_permission_revoked'
         const productGranted=n.action === 'organization.store_product_permission_granted'
         const productRevoked=n.action === 'organization.store_product_permission_revoked'
+        const hrLinked=n.action === 'employee.person_linked'
+        const hrPeriodOpened=n.action === 'employment_period.opened'
+        const hrPeriodClosed=n.action === 'employment_period.closed'
+        const hrLeaveRequested=n.action === 'leave.requested'
+        const hrLeaveApproved=n.action === 'leave.approved'
+        const hrLeaveRejected=n.action === 'leave.rejected'
+        const hrLeaveCancelled=n.action === 'leave.cancelled'
+        const hrDocumentAdded=n.action === 'document.created' || n.action === 'document.version_added'
+        const hrDocumentExpiring=n.action === 'document.expiring'
         const personalAllowed=n.action === 'organization.personal_permission_changed'&&n.permission_mode==='allow'
         const personalDenied=n.action === 'organization.personal_permission_changed'&&n.permission_mode==='deny'
         const personalInherited=n.action === 'organization.personal_permission_changed'&&n.permission_mode==='inherit'
@@ -294,7 +318,8 @@ export class PersonalNotifications {
         const permissionsRetired=n.action === 'organization.membership_permissions_retired'
         return {
           id:n.id,created_at:n.created_at,read_at:n.read_at,
-          title:locked?'Oturum kilitlendi':membershipJoined?
+          title:locked?'Oturum kilitlendi':hrLinked||hrPeriodOpened||hrPeriodClosed||hrLeaveRequested||hrLeaveApproved||hrLeaveRejected||hrLeaveCancelled||hrDocumentAdded||hrDocumentExpiring?
+            (hrLinked?'Çalışan kaydınız bağlandı':hrPeriodOpened?'İstihdam döneminiz açıldı':hrPeriodClosed?'İstihdam döneminiz kapatıldı':hrLeaveRequested?'İzin talebiniz alındı':hrLeaveApproved?'İzin talebiniz onaylandı':hrLeaveRejected?'İzin talebiniz reddedildi':hrLeaveCancelled?'İzin talebiniz iptal edildi':hrDocumentExpiring?'Belgenizin geçerlilik süresi dolmak üzere':'Özlük belgeniz eklendi'):membershipJoined?
             'Şirkete hoş geldiniz':permissionsRetired?
             'Yetkileriniz sıfırlandı':buyerGranted?
             'Satın alma izni verildi':buyerRevoked?
@@ -324,9 +349,17 @@ export class PersonalNotifications {
             'Başvurunuz reddedildi':appApproved?
             'Başvurunuz onaylandı':opened?
             'Yeni mağaza başvuru hakkı açıldı':'Yeni mağaza başvuru hakkı durduruldu',
-          context:(locked||((appInReview||appCorrection||appRejected||appApproved)&&!n.organization_name))?'Kişisel hesabınız':n.organization_name,
+          context:(locked||permissionsRetired||((draftRevoked||membershipChanged)&&!n.organization_name)||((appInReview||appCorrection||appRejected||appApproved||hrPeriodClosed)&&!n.organization_name))?'Kişisel hesabınız':n.organization_name,
           description:locked?
-            'Bir tarayıcı oturumunuz kilitlendi. Yeniden açmak için giriş yapabilirsiniz.':
+            'Bir tarayıcı oturumunuz kilitlendi. Yeniden açmak için giriş yapabilirsiniz.':hrLinked?
+            'Çalışan kaydınız dijital hesabınızla ilişkilendirildi. İK durumunuzu kendi alanınızdan takip edebilirsiniz.':hrPeriodOpened?
+            'Yeni bir istihdam döneminiz açıldı. Ayrıntıları kendi İK alanınızdan kontrol edin.':hrPeriodClosed?
+            'İstihdam döneminiz kapatıldı. Şirket üyeliğinizin durumu şirket alanından kontrol edilebilir; geçmiş İK kayıtlarınız korunur.':hrLeaveRequested?
+            'İzin talebiniz alındı. Sonucu bildirimlerden ve kendi alanınızdan takip edebilirsiniz.':hrLeaveApproved||hrLeaveRejected?
+            'İzin talebiniz hakkında karar verildi. Gerekçeyi kendi İK alanınızdan kontrol edin.':hrLeaveCancelled?
+            'Bir izin talebiniz iptal edildi. Ayrıntıları kendi alanınızdan kontrol edin.':hrDocumentAdded?
+            'Özlük belgeniz eklendi veya güncellendi. Belgeyi yalnız yetkili İK kullanıcıları görebilir.':hrDocumentExpiring?
+            'Bir özlük belgenizin geçerlilik süresi dolmak üzere. İK sorumlusuyla iletişime geçin.':
             membershipJoined?'Şirket üyeliğiniz etkinleştirildi. Yetkileriniz Owner tarafından tanımlandıkça burada bilgilendirilirsiniz.':
             permissionsRetired?'Önceki grup ve kişisel izinleriniz şirketten ayrılışınızla birlikte kaldırıldı. Yeniden katıldığınızda izinler sıfırdan tanımlanır.':
             buyerGranted?'Bu şirket adına satın alma yapabilirsiniz. Yetkiniz şirket Owner\'ı tarafından verildi; güncel durumu şirket alanından kontrol edin.':
@@ -571,12 +604,21 @@ export class PersonalNotifications {
         for update of d`,[id,s.person_id,organization??'',organization??''])
       late=rows.length===1
     }
+    let hr=false
+    if(rows.length===0){
+      // HR receipt ownership/visibility and row locking are exercised on real PG16 in hr-module.pg16.test.ts.
+      /* istanbul ignore next */
+      rows=await this.db.execute(HR_NOTIFICATION_READ_SQL,[id,s.person_id,organization??'',organization??''])
+      hr=rows.length===1
+    }
     if (rows.length !== 1) throw new IdentityAccessDenied()
     if (rows[0].read_at === null) {
       if(admin)await this.db.execute(`update da_store_platform_closing_admin_notice
         set read_at=clock_timestamp() where id=?`,[id])
       else if(late)await this.db.execute(`update da_store_platform_closing_email
         set late_notice_read_at=clock_timestamp() where late_notice_id=?`,[id])
+      else if(hr)await this.db.execute(`update da_hr_notification_receipt
+        set read_at=clock_timestamp() where id=?`,[id])
       else await this.db.execute(`update da_notification_receipt
         set read_at=clock_timestamp() where id=?`, [id])
       const audit = `daaud_${randomUUID()}`
