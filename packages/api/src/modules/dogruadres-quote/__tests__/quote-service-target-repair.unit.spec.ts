@@ -76,7 +76,7 @@ describe("QuoteModuleService target repair unit coverage", () => {
       svc.updateQuoteVersion(
         "org_1",
         "q_1",
-        { target_contact_id: null },
+        { expected_version: 1, target_contact_id: null },
         undefined,
         { transactionManager: { execute: async () => [] } }
       )
