@@ -1,5 +1,4 @@
 import { PersonalNotifications } from "../notifications/personal-notifications"
-import { IdentitySessions } from "../sessions/identity-session"
 import { IdentityAccessDenied, IdentitySessions } from "../sessions/identity-session"
 
 const TOKEN = "a".repeat(43)
