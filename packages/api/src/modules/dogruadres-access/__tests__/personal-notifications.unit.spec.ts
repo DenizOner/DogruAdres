@@ -158,11 +158,11 @@ describe("PersonalNotifications HR projection", () => {
       idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
       absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
     }]
+    const { IdentitySessions } = await import("../sessions/identity-session")
+    const spy = jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(sessionRow[0] as any)
     const db = {
       execute: jest.fn()
-        .mockResolvedValueOnce(sessionRow)
         .mockResolvedValueOnce([{ items: listRows, unread_count: listRows.length, has_more: false }])
-        .mockResolvedValueOnce(sessionRow)
         .mockResolvedValueOnce([{ id: "hrnot_1", read_at: null }])
         .mockResolvedValue([]),
     }
@@ -171,6 +171,7 @@ describe("PersonalNotifications HR projection", () => {
     expect(listed.notifications).toHaveLength(actions.length)
     const readRes = await ops.read("tok_1", "hrnot_1")
     expect(readRes).toBeTruthy()
+    spy.mockRestore()
   })
 })
 
@@ -268,11 +269,11 @@ describe("PersonalNotifications legacy action projection matrix", () => {
       idle_expires_at: new Date(Date.now() + 60_000).toISOString(),
       absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
     }]
+    const { IdentitySessions } = await import("../sessions/identity-session")
+    const spy = jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(sessionRow[0] as any)
     const db = {
       execute: jest.fn()
-        .mockResolvedValueOnce(sessionRow)
         .mockResolvedValueOnce([{ items: listRows, unread_count: listRows.length, has_more: false }])
-        .mockResolvedValueOnce(sessionRow)
         .mockResolvedValueOnce([{ id: "hrnot_1", read_at: null }])
         .mockResolvedValue([]),
     }
@@ -281,5 +282,6 @@ describe("PersonalNotifications legacy action projection matrix", () => {
     expect(listed.notifications).toHaveLength(actions.length)
     const readRes = await ops.read("tok_1", "hrnot_1")
     expect(readRes).toBeTruthy()
+    spy.mockRestore()
   })
 })
