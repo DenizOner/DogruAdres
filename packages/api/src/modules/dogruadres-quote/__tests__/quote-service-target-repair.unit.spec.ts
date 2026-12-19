@@ -76,8 +76,8 @@ describe("QuoteModuleService target repair unit coverage", () => {
       svc.updateQuoteVersion(
         "org_1",
         "q_1",
-        "p_1",
         { target_contact_id: null, items: [{ description: "Item", quantity: 1, unit_price_kurus: 100 }] },
+        "p_1",
         { transactionManager: { execute: async () => [] } }
       )
     ).rejects.toThrow("QUOTE_TARGET_REQUIRED")
