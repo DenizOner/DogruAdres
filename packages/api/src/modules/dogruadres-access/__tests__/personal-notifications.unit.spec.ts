@@ -162,7 +162,7 @@ describe("PersonalNotifications HR projection", () => {
             absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
           }]
         }
-        if (sql.includes("from da_notification_receipt n")) return listRows
+        if (sql.includes("from da_notification_receipt n")) return [{ items: listRows, unread_count: listRows.length, has_more: false }]
         if (sql.includes("from da_hr_notification_receipt r")) return [{ id: "hrnot_1", read_at: null }]
         return []
       }),
@@ -273,7 +273,7 @@ describe("PersonalNotifications legacy action projection matrix", () => {
             absolute_expires_at: new Date(Date.now() + 60_000).toISOString(),
           }]
         }
-        if (sql.includes("from da_notification_receipt n")) return listRows
+        if (sql.includes("from da_notification_receipt n")) return [{ items: listRows, unread_count: listRows.length, has_more: false }]
         if (sql.includes("from da_hr_notification_receipt r")) return [{ id: "hrnot_1", read_at: null }]
         return []
       }),
