@@ -168,9 +168,9 @@ describe("PersonalNotifications HR projection", () => {
       }),
     }
     const ops = new PersonalNotifications(db as any)
-    const listed = await ops.list("tok_1", 0, "daorg_1")
+    const listed = await ops.list("tok_1", 0)
     expect(listed.notifications).toHaveLength(actions.length)
-    const readRes = await ops.read("tok_1", "hrnot_1", "daorg_1")
+    const readRes = await ops.read("tok_1", "hrnot_1")
     expect(readRes).toBeTruthy()
   })
 })
@@ -279,9 +279,9 @@ describe("PersonalNotifications legacy action projection matrix", () => {
       }),
     }
     const ops = new PersonalNotifications(db as any)
-    const listed = await ops.list("tok_1", 0, "daorg_1")
+    const listed = await ops.list("tok_1", 0)
     expect(listed.notifications).toHaveLength(actions.length)
-    const readRes = await ops.read("tok_1", "hrnot_1", "daorg_1")
+    const readRes = await ops.read("tok_1", "hrnot_1")
     expect(readRes).toBeTruthy()
   })
 })
