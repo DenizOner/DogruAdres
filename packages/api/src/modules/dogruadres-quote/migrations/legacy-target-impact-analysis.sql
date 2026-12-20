@@ -65,12 +65,17 @@ classified AS (
       WHEN q."target_contact_id" IS NOT NULL
         AND EXISTS (
           SELECT 1
-          FROM "da_quote_version" ev
-          WHERE ev."quote_id" = q."id"
-            AND ev."organization_id" = q."organization_id"
-            AND ev."deleted_at" IS NULL
-            AND ev."recipient_contact_id" IS NOT NULL
-            AND ev."target_contact_id" = q."target_contact_id"
+          FROM LATERAL (
+            SELECT v."recipient_contact_id", v."version_number"
+            FROM "da_quote_version" v
+            WHERE v."quote_id" = q."id"
+              AND v."organization_id" = q."organization_id"
+              AND v."deleted_at" IS NULL
+              AND v."recipient_contact_id" IS NOT NULL
+            ORDER BY v."created_at" ASC, v."version_number" ASC
+            LIMIT 1
+          ) ev
+          WHERE ev."recipient_contact_id" = q."target_contact_id"
         )
         AND EXISTS (
           SELECT 1 FROM "da_quote_send" bs
@@ -86,21 +91,25 @@ classified AS (
           WHERE e."quote_id" = q."id" AND e."organization_id" = q."organization_id"
         )
         AND NOT EXISTS (
-          -- Mirror Migration20261215000001 exactly: the earliest version
-          -- is preserved when a higher-numbered version already existed
-          -- strictly before the first proven pre-boundary send. That newer
-          -- row proves the earliest version was not the send-time active row.
+          -- Mirror Migration20261215000001 exactly: preserve the earliest
+          -- version when a higher-numbered version already existed strictly
+          -- before the first proven pre-boundary send. That proves the
+          -- earliest version was not the send-time active row.
           SELECT 1
-          FROM "da_quote_version" ev
-          JOIN "da_quote_version" nv
-            ON nv."quote_id" = ev."quote_id"
-           AND nv."organization_id" = ev."organization_id"
-           AND nv."deleted_at" IS NULL
-           AND nv."version_number" > ev."version_number"
-          WHERE ev."quote_id" = q."id"
-            AND ev."organization_id" = q."organization_id"
-            AND ev."deleted_at" IS NULL
-            AND ev."recipient_contact_id" = q."target_contact_id"
+          FROM "da_quote_version" nv
+          WHERE nv."quote_id" = q."id"
+            AND nv."organization_id" = q."organization_id"
+            AND nv."deleted_at" IS NULL
+            AND nv."version_number" > (
+              SELECT ev."version_number"
+              FROM "da_quote_version" ev
+              WHERE ev."quote_id" = q."id"
+                AND ev."organization_id" = q."organization_id"
+                AND ev."deleted_at" IS NULL
+                AND ev."recipient_contact_id" IS NOT NULL
+              ORDER BY ev."created_at" ASC, ev."version_number" ASC
+              LIMIT 1
+            )
             AND nv."created_at" < (
               SELECT min(sa."first_sent_audit_at")
               FROM sent_audit sa
