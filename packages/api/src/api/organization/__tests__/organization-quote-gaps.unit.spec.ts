@@ -627,6 +627,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
 
   it("listContactQuoteHistory treats a non-array sends adapter result as no sends", async () => {
     const svc = makeSvc()
+    svc.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
     let calls = 0
     svc.quoteHistoryPgExecute_ = async (sql: string) => {
       calls += 1
