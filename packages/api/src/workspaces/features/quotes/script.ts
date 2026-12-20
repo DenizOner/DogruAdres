@@ -201,7 +201,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     populateQuoteSelect('company-quote-edit-vehicle-select',cachedQuoteVehicles,'Araç seçilmedi',v=>String(v.plate||v.vin||v.id)+' '+(v.make||'')+' '+(v.model||''));
     if(f.elements.title)f.elements.title.value=q.title||'';
     if(f.elements.recipient_contact_id){
-      const cid=String(q.target_contact_id||q.recipient_contact_id||'');
+      const cid=String(q.target_legacy_unknown?'':(q.target_contact_id||q.recipient_contact_id)||'');
       if(cid&&![...f.elements.recipient_contact_id.options].some(o=>o.value===cid)){
         const opt=document.createElement('option');opt.value=cid;opt.textContent=((q.target_name||q.recipient_name)?(q.target_name||q.recipient_name)+' (Kayıtlı)':'Kayıtlı kişi');
         f.elements.recipient_contact_id.append(opt);
@@ -216,7 +216,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       }
       f.elements.vehicle_id.value=vid;
     }
-    if(f.elements.recipient_name)f.elements.recipient_name.value=q.target_name||q.recipient_name||'';
+    if(f.elements.recipient_name)f.elements.recipient_name.value=q.target_legacy_unknown?'':(q.target_name||q.recipient_name||'');
     if(f.elements.validity_business_days)f.elements.validity_business_days.value=String(q.validity_business_days||7);
     if(f.elements.watermark_text)f.elements.watermark_text.value=q.watermark_text||'TASLAK';
     if(f.elements.draft_watermark_enabled)f.elements.draft_watermark_enabled.checked=q.draft_watermark_enabled!==false;
@@ -247,14 +247,14 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     if(f.elements.recipient_contact_id){
       // Preselecting the target as a suggested send recipient is only a
       // form convenience; saving records a send, never a target change.
-      const cid=String(q.target_contact_id||q.recipient_contact_id||'');
+      const cid=String(q.target_legacy_unknown?'':(q.target_contact_id||q.recipient_contact_id)||'');
       if(cid&&![...f.elements.recipient_contact_id.options].some(o=>o.value===cid)){
         const opt=document.createElement('option');opt.value=cid;opt.textContent=((q.target_name||q.recipient_name)?(q.target_name||q.recipient_name)+' (Kayıtlı)':'Kayıtlı kişi');
         f.elements.recipient_contact_id.append(opt);
       }
       f.elements.recipient_contact_id.value=cid;
     }
-    if(f.elements.recipient_name)f.elements.recipient_name.value=q.target_name||q.recipient_name||'';
+    if(f.elements.recipient_name)f.elements.recipient_name.value=q.target_legacy_unknown?'':(q.target_name||q.recipient_name||'');
     if(f.elements.recipient_channel)f.elements.recipient_channel.value=q.recipient_channel||'manual';
     setQuoteFormState('company-quote-send-form',true);
     if(f.elements.recipient_name&&typeof f.elements.recipient_name.focus==='function')f.elements.recipient_name.focus();
@@ -269,7 +269,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
     if(q.created_by_display_name)attrParts.push('Oluşturan: '+q.created_by_display_name);
     if(q.approved_by_display_name)attrParts.push('Onaylayan: '+q.approved_by_display_name+(q.approved_version?' (v'+q.approved_version+')':''));
     // #779 G02: target and latest-send sender are distinct facts.
-    const targetLabel=q.target_name||q.recipient_name||'';
+    const targetLabel=q.target_legacy_unknown?'':(q.target_name||q.recipient_name||'');
     if(targetLabel)attrParts.push('Hedef: '+targetLabel);
     else if(q.target_legacy_unknown)attrParts.push('Hedef: eski kayıtta belirsiz');
     if(q.sent_at)attrParts.push('Son Gönderen: '+(q.sent_by_display_name||'Yetkili Gönderici')+' ('+(q.recipient_channel||'')+')');
@@ -307,7 +307,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
         const head=document.createElement('div');
         head.textContent='v'+v.version_number+' — '+(QUOTE_STATUS_LABELS[v.status]||v.status)+' — '+formatTryKurus(v.total_kurus)+' — Geçerlilik: '+String(v.valid_until||'').slice(0,10);
         detailBox.append(head);
-        const vTarget=v.target_name||v.recipient_name||'';
+        const vTarget=v.target_name||'';
         if(vTarget){const tl=document.createElement('div');tl.textContent='Hedef: '+vTarget;detailBox.append(tl);}
         // #779 G01: vehicle snapshot frozen on this version (VIN full).
         const vVehLabel=v.vehicle_label||[v.vehicle_plate,v.vehicle_make,v.vehicle_model,v.vehicle_model_year].filter(Boolean).join(' ');
@@ -772,7 +772,7 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
       if(collected.error){if(errEl)errEl.textContent=collected.error;return;}
       const contactId=String(f.elements.recipient_contact_id?.value||'').trim()||null;
       const vehIdEdit=String(f.elements.vehicle_id?.value||'').trim()||null;
-      if(!contactId&&!vehIdEdit&&!q.vehicle_id&&!q.recipient_contact_id){if(errEl)errEl.textContent='En az bir rehber kişisi veya araç seçilmelidir.';return;}
+      if(!contactId&&!vehIdEdit&&!q.vehicle_id&&!(q.target_legacy_unknown?null:(q.target_contact_id||q.recipient_contact_id))){if(errEl)errEl.textContent='En az bir rehber kişisi veya araç seçilmelidir.';return;}
       const recipientName=String(f.elements.recipient_name?.value||'').trim().slice(0,120)||null;
       const validityRaw=String(f.elements.validity_business_days?.value||'').trim();
       // #779/N4: only send validity when the user actually changed it away

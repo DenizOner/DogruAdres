@@ -56,6 +56,53 @@ export type QuoteAuthorizationAdapter = (
 ) => Promise<VerifiedQuoteMutation>
 export type QuoteMutationContext = Context
 
+/** Resolve the SQL executor used by contact quote history.
+ * Kept as a pure adapter so each Medusa/MikroORM fallback can be tested
+ * without invoking the @InjectTransactionManager method decorator.
+ */
+export function resolveQuoteHistoryExecutor_(
+  sharedContext: any,
+  moduleConnection: { raw?: (sql: string, params: unknown[]) => Promise<any> } | undefined,
+  baseRepository: any,
+  injected?: (sql: string, params: unknown[]) => Promise<any>,
+) {
+  type PgExecutor = { execute: (sql: string, params: unknown[]) => Promise<any> }
+  if (injected) return { execute: injected } as PgExecutor
+  const tm = sharedContext?.transactionManager as PgExecutor | undefined
+  if (tm && typeof tm.execute === "function") return { execute: (sql: string, params: unknown[]) => tm.execute(sql, params) } as PgExecutor
+  // Runtime fallback: @InjectTransactionManager normally injects a
+  // transactionManager (baseRepository_.transaction), but a caller
+  // that passes an explicit context object WITHOUT one skips that
+  // branch, and some scope setups never reach the decorator at all.
+  // Fall back to the Medusa module connection (same ? dialect as
+  // __pg_connection__.raw, proven in this repo), then the driver
+  // connection's execute(). NOTE: MikroORM v6's EntityManager has NO
+  // execute() method at all (verified in @mikro-orm/core 6.6.17
+  // EntityManager.js — em.execute is dead code); raw SQL belongs on
+  // AbstractSqlConnection.execute(queryOrKnex, params, 'all', ctx)
+  // reached via em.getConnection(). Concrete ordering is
+  // tm -> __pg_connection__ -> connection.execute.
+  if (moduleConnection && typeof moduleConnection.raw === "function") {
+    return {
+      execute: async (sql: string, params: unknown[]) => (await moduleConnection.raw!(sql, params))?.rows ?? [],
+    } as PgExecutor
+  }
+  const em = baseRepository?.__em__ as any
+  const conn = typeof em?.getConnection === "function" ? em.getConnection() : undefined
+  if (conn && typeof conn.execute === "function") {
+    return { execute: (sql: string, params: unknown[]) => conn.execute(sql, params) } as PgExecutor
+  }
+  const repoConn = baseRepository?.getConnection?.() as any
+  if (repoConn && typeof repoConn.execute === "function") {
+    return { execute: (sql: string, params: unknown[]) => repoConn.execute(sql, params) } as PgExecutor
+  }
+  return {
+    execute: async () => {
+      throw new Error("QUOTE_HISTORY_PG_UNAVAILABLE")
+    },
+  } as PgExecutor
+}
+
 const QuoteBaseService = MedusaService({
   Quote,
   QuoteVersion,
@@ -92,7 +139,101 @@ export type QuoteCompanySnapshot = {
   address: string | null
 }
 
+/**
+ * #779 G04 (DA-QUOTE-REPAIR): DB-level keyset history query.
+ * Placeholder style is `?` because this codebase's executors
+ * (transactionManager.execute / __pg_connection__.raw) are MikroORM
+ * connection executors, not pg-style $n binders — claimQuoteAuditOutbox
+ * above uses the same convention. The (created_at, id) tuple comparison
+ * implements the cursor predicate inside the database; LIMIT ? is the
+ * page size + 1 has_more probe. Sends are fetched separately for page
+ * ids only; the sends query uses a dynamically expanded IN (?,…) list
+ * (QUOTE_CONTACT_HISTORY_SENDS_PREFIX) because MikroORM's formatQuery
+ * expands a JS array parameter into a comma-separated literal list,
+ * which is incompatible with ANY(?::text[]) array binding.
+ */
+const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
+  WITH page AS (
+    SELECT q."id", q."created_at",
+      EXISTS (
+        SELECT 1 FROM "da_quote_send" s
+        WHERE s."organization_id" = q."organization_id"
+          AND s."quote_id" = q."id"
+          AND s."recipient_contact_id" = ?
+          AND s."deleted_at" IS NULL
+      ) AS "is_recipient"
+    FROM "da_quote" q
+    WHERE q."organization_id" = ?
+      AND q."deleted_at" IS NULL
+      AND (
+        q."target_contact_id" = ?
+        OR EXISTS (
+          SELECT 1 FROM "da_quote_send" s
+          WHERE s."organization_id" = q."organization_id"
+            AND s."quote_id" = q."id"
+            AND s."recipient_contact_id" = ?
+            AND s."deleted_at" IS NULL
+        )
+      )
+      AND (? IS NULL OR (q."created_at", q."id") < (?::timestamptz, ?))
+    ORDER BY q."created_at" DESC, q."id" DESC
+    LIMIT ?
+  )
+  SELECT q.*, COALESCE(p."is_recipient", false) AS "_is_recipient"
+  FROM page p
+  JOIN "da_quote" q ON q."id" = p."id" AND q."organization_id" = ?
+  ORDER BY q."created_at" DESC, q."id" DESC;
+`
+
+const QUOTE_CONTACT_HISTORY_SENDS_PREFIX = `
+  SELECT * FROM "da_quote_send"
+  WHERE "organization_id" = ?
+    AND "deleted_at" IS NULL
+    AND "recipient_contact_id" = ?
+    AND "quote_id" IN (`
 export type QuoteVehicleSnapshot = QuoteVehicleSnapshotInput
+
+/**
+ * #779 legacy-target repair (DA-QUOTE-REPAIR-AND-CLOSURE-01): a quote row
+ * whose original commercial target cannot be proven from pre-send evidence
+ * carries `target_legacy_unknown=true`. For such rows the legacy
+ * `recipient_*` columns hold the LAST SEND recipient (old recordSend used
+ * to overwrite them), never a proven target, so readers must not fall back
+ * to them. Only `target_*` itself is trusted.
+ */
+export function quoteHasUnknownLegacyTarget_(row: any): boolean {
+  return Boolean(row?.target_legacy_unknown)
+}
+
+/** Trusted target pair of a quote row (null when unknown/legacy). */
+export function trustedQuoteTarget_(row: any): { contactId: string | null; name: string | null } {
+  if (!row || quoteHasUnknownLegacyTarget_(row)) return { contactId: null, name: null }
+  return {
+    contactId: row.target_contact_id ?? null,
+    name: row.target_name ?? null,
+  }
+}
+
+/**
+ * Trusted target pair of a VERSION row. Post-repair migrations clear
+ * `target_*` on unproven versions (the version row has no legacy flag of
+ * its own), so a present `target_*` pair is trustworthy; the legacy
+ * `recipient_*` mirror is only trusted when the quote itself is not
+ * flagged unknown.
+ */
+export function trustedVersionTarget_(
+  versionRow: any,
+  quoteRow?: any
+): { contactId: string | null; name: string | null } {
+  if (!versionRow) return { contactId: null, name: null }
+  if (quoteRow && quoteHasUnknownLegacyTarget_(quoteRow)) {
+    return { contactId: versionRow.target_contact_id ?? null, name: versionRow.target_name ?? null }
+  }
+  return {
+    contactId: versionRow.target_contact_id ?? versionRow.recipient_contact_id ?? null,
+    name: versionRow.target_name ?? versionRow.recipient_name ?? null,
+  }
+}
 
 
 export default class QuoteModuleService extends QuoteBaseService {
@@ -393,133 +534,79 @@ export default class QuoteModuleService extends QuoteBaseService {
    * and `sends` carries this contact's send rows for the quote.
    * Cursor pagination over (created_at DESC, id DESC) at quote level.
    */
+  @InjectTransactionManager()
   async listContactQuoteHistory(
     organizationId: string,
     contactId: string,
-    options?: { cursor?: string | null; limit?: number }
+    options?: { cursor?: string | null; limit?: number },
+    @MedusaContext() sharedContext?: QuoteMutationContext
   ) {
     const limit = clampPageLimit_(options?.limit)
     const cursor = decodeQuoteCursor(options?.cursor)
-    const candidates = new Map<string, { id: string; created_at: string; isTarget: boolean; isRecipient: boolean }>()
-
-    // Stream A: quotes targeting this contact.
-    let skipA = 0
-    while (true) {
-      const rows = await this.listQuotes(
-        { organization_id: organizationId, target_contact_id: contactId },
-        { order: { created_at: "DESC", id: "DESC" }, take: 200, skip: skipA }
-      )
-      const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
-      if (!Array.isArray(batch) || batch.length === 0) break
-      for (const q of batch) {
-        if (q.deleted_at || !q.id) continue
-        candidates.set(String(q.id), { id: String(q.id), created_at: cursorTimeOf(q.created_at), isTarget: true, isRecipient: false })
-      }
-      if (batch.length < 200) break
-      skipA += batch.length
-    }
-
-    // Stream B: distinct quotes with a send to this contact.
-    const recipientQuoteIds = new Set<string>()
-    let skipB = 0
-    while (true) {
-      const rows = await this.listQuoteSends(
-        { organization_id: organizationId, recipient_contact_id: contactId },
-        { order: { sent_at: "DESC", id: "DESC" }, take: 200, skip: skipB }
-      )
-      const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
-      if (!Array.isArray(batch) || batch.length === 0) break
-      for (const s of batch) {
-        if (s.deleted_at || !s.quote_id) continue
-        recipientQuoteIds.add(String(s.quote_id))
-      }
-      if (batch.length < 200) break
-      skipB += batch.length
-    }
-    if (recipientQuoteIds.size > 0) {
-      const ids = [...recipientQuoteIds]
-      for (let i = 0; i < ids.length; i += 200) {
-        const chunk = ids.slice(i, i + 200)
-        // Already-known target quotes need no created_at lookup.
-        const missing = chunk.filter((id) => !candidates.has(id))
-        if (missing.length === 0) continue
-        const rows = await this.listQuotes(
-          { organization_id: organizationId, id: missing },
-          { order: { created_at: "DESC", id: "DESC" }, take: missing.length }
-        )
-        const batch: any[] = Array.isArray((rows as any)?.[0]) ? (rows as any)[0] : (rows as any) || []
-        for (const q of batch || []) {
-          if (q.deleted_at || !q.id) continue
-          candidates.set(String(q.id), { id: String(q.id), created_at: cursorTimeOf(q.created_at), isTarget: false, isRecipient: true })
-        }
-      }
-      for (const id of recipientQuoteIds) {
-        const entry = candidates.get(id)
-        if (entry) entry.isRecipient = true
-      }
-    }
-
-    const sorted = [...candidates.values()].sort((a, b) => {
-      if (a.created_at !== b.created_at) return a.created_at < b.created_at ? 1 : -1
-      return a.id < b.id ? 1 : a.id > b.id ? -1 : 0
-    })
-    const afterCursor = cursor
-      ? sorted.filter((c) => c.created_at < cursor.t || (c.created_at === cursor.t && c.id < cursor.id))
-      : sorted
-    const page = afterCursor.slice(0, limit)
-    const hasMore = afterCursor.length > limit
+    const executor = resolveQuoteHistoryExecutor_(
+      sharedContext,
+      (this as any).__pg_connection__,
+      (this as any).baseRepository_,
+      (this as any).quoteHistoryPgExecute_,
+    )
+    const cursorT = cursor?.t ?? null
+    const cursorId = cursor?.id ?? null
+    // Placeholder order mirrors QUOTE_CONTACT_HISTORY_PAGE_SQL exactly:
+    // EXISTS(recipient) / org / target / EXISTS(recipient) / cursor-null /
+    // cursor-ts / cursor-id / limit+1 / outer-join org.
+    const pageRows: any[] = await executor.execute(QUOTE_CONTACT_HISTORY_PAGE_SQL, [
+      contactId,
+      organizationId,
+      contactId,
+      contactId,
+      cursorT,
+      cursorT,
+      cursorId,
+      limit + 1,
+      organizationId,
+    ])
+    const fetched = (Array.isArray(pageRows) ? pageRows : []).filter((r: any) => r && !r.deleted_at)
+    const page = fetched.slice(0, limit)
+    const hasMore = fetched.length > limit
     const last = page[page.length - 1]
 
     const quotes: any[] = []
     if (page.length > 0) {
-      const pageIds = page.map((c) => c.id)
-      const quoteRows = await this.listQuotes(
-        { organization_id: organizationId, id: pageIds },
-        { take: pageIds.length }
-      )
-      const quoteList: any[] = Array.isArray((quoteRows as any)?.[0]) ? (quoteRows as any)[0] : (quoteRows as any) || []
-      const byId = new Map<string, any>()
-      for (const q of quoteList || []) if (q && !q.deleted_at) byId.set(String(q.id), q)
-      // This contact's sends for the page quotes (relation evidence).
-      // Category B1 closure: batched completeness scan — no silent
-      // per-page cap (previously take:1000 truncated a quote's sends).
-      const sendList: any[] = []
-      let sendSkip = 0
-      while (true) {
-        const sendRows = await this.listQuoteSends(
-          { organization_id: organizationId, quote_id: pageIds, recipient_contact_id: contactId },
-          { order: { sent_at: "ASC", id: "ASC" }, take: 500, skip: sendSkip }
-        )
-        const batch: any[] = Array.isArray((sendRows as any)?.[0]) ? (sendRows as any)[0] : (sendRows as any) || []
-        if (!Array.isArray(batch) || batch.length === 0) break
-        sendList.push(...batch)
-        if (batch.length < 500) break
-        sendSkip += batch.length
-      }
+      const pageIds = page.map((r: any) => String(r.id))
+      // Dynamic IN (?,…) expansion: MikroORM formatQuery would expand a
+      // JS array param into a comma list, breaking ANY(?::text[]).
+      const sendsSql = QUOTE_CONTACT_HISTORY_SENDS_PREFIX +
+        pageIds.map(() => "?").join(",") +
+        `) ORDER BY "sent_at" ASC, "id" ASC;`
+      const sendRows: any[] = await executor.execute(sendsSql, [
+        organizationId,
+        contactId,
+        ...pageIds,
+      ])
       const sendsByQuote = new Map<string, any[]>()
-      for (const s of sendList || []) {
+      for (const s of Array.isArray(sendRows) ? sendRows : []) {
         if (!s || s.deleted_at) continue
         const arr = sendsByQuote.get(String(s.quote_id)) ?? []
         arr.push(s)
         sendsByQuote.set(String(s.quote_id), arr)
       }
-      for (const c of page) {
-        const q = byId.get(c.id)
-        if (!q) continue
+      for (const r of page) {
+        const { _is_recipient, ...q } = r
+        const isTarget = q.target_contact_id != null && String(q.target_contact_id) === contactId
+        const isRecipient = _is_recipient === true || _is_recipient === "t"
         quotes.push({
           ...q,
-          relation: c.isTarget && c.isRecipient ? "both" : c.isTarget ? "target" : "recipient",
-          sends: sendsByQuote.get(c.id) ?? [],
+          relation: isTarget && isRecipient ? "both" : isTarget ? "target" : "recipient",
+          sends: sendsByQuote.get(String(q.id)) ?? [],
         })
       }
     }
     return {
       quotes,
       has_more: hasMore,
-      next_cursor: hasMore && last ? encodeQuoteCursor({ t: last.created_at, id: last.id }) : null,
+      next_cursor: hasMore && last ? encodeQuoteCursor({ t: cursorTimeOf(last.created_at), id: String(last.id) }) : null,
     }
   }
-
   async getOrgSettings(organizationId: string) {
     const rows = await this.listQuoteOrgSettings({ organization_id: organizationId }, { take: 2 })
     const live = (rows || []).filter((r: any) => !r.deleted_at)
@@ -802,16 +889,21 @@ export default class QuoteModuleService extends QuoteBaseService {
     const title = parsed.title ?? existing.title
     const notes = parsed.notes !== undefined ? parsed.notes : existing.notes
 
-    const nextContactId =
-      parsed.target_contact_id !== undefined
-        ? parsed.target_contact_id
-        : parsed.recipient_contact_id !== undefined
-          ? parsed.recipient_contact_id
-          : (existing.target_contact_id ?? existing.recipient_contact_id)
+    const targetContactProvided = parsed.target_contact_id !== undefined || parsed.recipient_contact_id !== undefined
+    const existingUnknown = quoteHasUnknownLegacyTarget_(existing)
+    const trustedExisting = trustedQuoteTarget_(existing)
+    const nextContactId = targetContactProvided
+      ? (parsed.target_contact_id ?? parsed.recipient_contact_id ?? null)
+      : trustedExisting.contactId
     const nextTargetName =
       parsed.recipient_name !== undefined
         ? parsed.recipient_name
-        : (existing.target_name ?? existing.recipient_name ?? null)
+        : targetContactProvided
+          ? null
+          : trustedExisting.name
+    // Unknown stays unknown unless the user explicitly picks/confirms a
+    // contact in this edit; a free-text name alone never converts it.
+    const nextLegacyUnknown = existingUnknown && !targetContactProvided
     const nextVehicleId =
       parsed.vehicle_id !== undefined ? parsed.vehicle_id : existing.vehicle_id
     if (!nextVehicleId && !nextContactId) {
@@ -893,7 +985,7 @@ export default class QuoteModuleService extends QuoteBaseService {
         recipient_contact_id: nextContactId,
         target_contact_id: nextContactId,
         target_name: nextTargetName,
-        target_legacy_unknown: false,
+        target_legacy_unknown: nextLegacyUnknown,
         notes,
         active_version: nextVersionNumber,
       },
@@ -939,7 +1031,20 @@ export default class QuoteModuleService extends QuoteBaseService {
       "quote.version_created",
       "quote",
       existing.id,
-      ["active_version", "title", "items", "total_kurus"],
+      // DA-QUOTE-REPAIR Denetçi A1: when the edit carries an explicit
+      // target choice, name it in changed_fields so the forward repair
+      // migration (Migration20261215000001 explicit CTE) can tell a
+      // deliberate re-target from a send-overwritten legacy backfill.
+      // Historically this list was hardcoded without the field, which
+      // made the repair's explicit-choice protection vacuous in
+      // production (only PG16 seeds injected it).
+      [
+        "active_version",
+        "title",
+        "items",
+        "total_kurus",
+        ...(targetContactProvided ? ["recipient_contact_id"] : []),
+      ],
       sharedContext
     )
     return { ...updated, latest_version: newVersion }
@@ -989,6 +1094,10 @@ export default class QuoteModuleService extends QuoteBaseService {
       throw new Error("QUOTE_ITEMS_REQUIRED")
     }
     const baseTitle = String(source.title ?? "").slice(0, 152).trimEnd() || "Teklif"
+    if (!source.vehicle_id && quoteHasUnknownLegacyTarget_(source)) {
+      throw new Error("QUOTE_TARGET_REQUIRED")
+    }
+    const sourceTarget = trustedQuoteTarget_(source)
     const cloned = await this.createQuote(
       organizationId,
       {
@@ -1001,8 +1110,8 @@ export default class QuoteModuleService extends QuoteBaseService {
           unit_price_kurus: it.unit_price_kurus,
           tax_rate_bps: it.tax_rate_bps ?? 2000,
         })),
-        recipient_name: source.target_name ?? source.recipient_name ?? null,
-        recipient_contact_id: source.target_contact_id ?? source.recipient_contact_id ?? null,
+        recipient_name: sourceTarget.name,
+        recipient_contact_id: sourceTarget.contactId,
         notes: source.notes ?? null,
       },
       adapter,
@@ -1083,6 +1192,9 @@ export default class QuoteModuleService extends QuoteBaseService {
       {
         id: existing.id,
         status: "approved",
+        target_legacy_unknown: quoteHasUnknownLegacyTarget_(existing)
+          ? true
+          : (existing.target_legacy_unknown ?? false),
         approved_by_person_id: actor.personId,
         approved_at: new Date(),
         approved_version: Number(existing.active_version || 1),
@@ -1213,7 +1325,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     // (target_* or legacy recipient_* mirror columns).
     const sendRecipientContactId =
       parsed.recipient_contact_id !== undefined ? parsed.recipient_contact_id : null
-    const targetContactId = existing.target_contact_id ?? existing.recipient_contact_id ?? null
+    const targetContactId = trustedQuoteTarget_(existing).contactId
     if (!existing.vehicle_id && !targetContactId && !sendRecipientContactId) {
       throw new Error("QUOTE_TARGET_REQUIRED")
     }
@@ -1360,8 +1472,11 @@ export default class QuoteModuleService extends QuoteBaseService {
       vehicle_model: versionRow.vehicle_model ?? null,
       vehicle_model_year: versionRow.vehicle_model_year ?? null,
       vehicle_label: versionRow.vehicle_label ?? null,
-      // Document addressee is the version's commercial TARGET.
-      recipient_name: versionRow.target_name ?? versionRow.recipient_name ?? null,
+      // Document addressee is the version's commercial TARGET. Legacy
+      // rows flagged unknown never print the last send recipient; an
+      // as-yet-unknown target on the ACTIVE version prints nothing too
+      // (the legacy mirror is only trusted for proven rows).
+      recipient_name: trustedVersionTarget_(versionRow, quote).name,
       notes: versionRow.notes ?? null,
       items: this.coerceItemsJson_(versionRow.items_json) as any[],
       company_legal_name: versionRow.company_legal_name ?? null,

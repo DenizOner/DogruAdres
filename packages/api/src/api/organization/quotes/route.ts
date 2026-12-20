@@ -3,7 +3,11 @@ import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { DOGRUADRES_QUOTE_MODULE } from "../../../modules/dogruadres-quote"
 import type QuoteModuleService from "../../../modules/dogruadres-quote/service"
-import type { QuoteAuthorizationAdapter } from "../../../modules/dogruadres-quote/service"
+import {
+  quoteHasUnknownLegacyTarget_,
+  trustedQuoteTarget_,
+  type QuoteAuthorizationAdapter,
+} from "../../../modules/dogruadres-quote/service"
 import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
@@ -385,7 +389,16 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       const srcRows = await quoteSvc.listQuotes({ id: parsedSource.data, organization_id: orgParam }, { take: 1 })
       const src = (srcRows || []).find((r: any) => !r.deleted_at)
       if (!src) return res.status(404).json({ message: "Teklif bulunamadı" })
-      const srcTarget = await verifyTargets(req, orgParam, src.vehicle_id, src.target_contact_id ?? src.recipient_contact_id)
+      if (!src.vehicle_id && quoteHasUnknownLegacyTarget_(src)) {
+        return res.status(400).json({ message: "Geçersiz teklif verisi" })
+      }
+      const srcTrusted = trustedQuoteTarget_(src)
+      const srcTarget = await verifyTargets(
+        req,
+        orgParam,
+        src.vehicle_id,
+        quoteHasUnknownLegacyTarget_(src) ? null : srcTrusted.contactId
+      )
       if (srcTarget.error) return res.status(srcTarget.error.status).json({ message: srcTarget.error.message })
       const [quote, names] = await Promise.all([
         quoteSvc.cloneQuote(orgParam, parsedSource.data, adapter, {}, {
@@ -507,7 +520,7 @@ export async function PATCH(req: MedusaRequest, res: MedusaResponse) {
         ? (rest.target_contact_id as string | null)
         : rest.recipient_contact_id !== undefined
           ? (rest.recipient_contact_id as string | null)
-          : (existing.target_contact_id ?? existing.recipient_contact_id)
+          : trustedQuoteTarget_(existing).contactId
     const nextVehicleId = rest.vehicle_id !== undefined ? (rest.vehicle_id as string | null) : existing.vehicle_id
     const targetCheck = await verifyTargets(req, orgParam, nextVehicleId, nextContactId)
     if (targetCheck.error) return res.status(targetCheck.error.status).json({ message: targetCheck.error.message })
