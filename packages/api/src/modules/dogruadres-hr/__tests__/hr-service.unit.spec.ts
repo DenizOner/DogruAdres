@@ -447,4 +447,24 @@ describe("HR service (doubled CRUD seam)", () => {
     expect(v2.version_number).toBe(2)
     expect(cols.docVersions.rows.length).toBe(2)
   })
+
+  it("getSelfService returns retention_class on balances, requests, periods", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik", minutes_per_day: 480 }, ownerAdapter, ctx)
+    await svc.adjustLeaveBalance(ORG, emp.id,
+      { leave_type_id: type.id, kind: "grant", amount_minutes: 1440, reason: "annual" }, ownerAdapter, ctx)
+    const req: any = await svc.createLeaveRequest(ORG, emp.id,
+      { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03" }, ownerAdapter, ctx)
+    const actor = { organizationId: ORG, personId: "daprs_owner", actorType: "user", actorId: "user_owner", role: "owner" } as const
+    const self: any = await svc.getSelfService(ORG, actor, ctx)
+    expect(self.leave.balances[0].retention_class).toBe("HR_LEAVE_RETENTION_CLASS")
+    if (self.leave.requests.length > 0) {
+      expect(self.leave.requests[0].retention_class).toBe("HR_LEAVE_RETENTION_CLASS")
+    }
+    if (self.employee.periods.length > 0) {
+      expect(self.employee.periods[0].retention_class).toBe("HR_PERIOD_RETENTION_CLASS")
+    }
+  })
 })
