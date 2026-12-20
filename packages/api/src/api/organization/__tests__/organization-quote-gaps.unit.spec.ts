@@ -625,6 +625,20 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     await expect(executor.execute("SELECT * FROM page", [])).resolves.toEqual([])
   })
 
+  it("listContactQuoteHistory treats a non-array sends adapter result as no sends", async () => {
+    const svc = makeSvc()
+    let calls = 0
+    svc.quoteHistoryPgExecute_ = async (sql: string) => {
+      calls += 1
+      return sql.includes("FROM page") ? makePage() : undefined
+    }
+    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, undefined as any)
+    expect(calls).toBe(2)
+    expect(result.quotes).toHaveLength(1)
+    expect(result.quotes[0].sends).toEqual([])
+    expect(result.quotes[0].relation).toBe("recipient")
+  })
+
   it("listContactQuoteHistory treats a non-array page adapter result as an empty page", async () => {
     const svc = makeSvc()
     svc.quoteHistoryPgExecute_ = async () => undefined
