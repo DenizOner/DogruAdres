@@ -896,7 +896,9 @@ async function run() {
   // differs from its recipient. This is the sibling that must NOT
   // suppress clearing of v1.
   await seedVersionFull(`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy", t3)
-  await overwriteVersionRecipient(`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy")
+  // v2 target (Mehmet) DIFFERS from v2 recipient (Veli) — deliberate
+  // per-version choice that must survive migration Rule 4.
+  await overwriteVersionRecipient(`daqt_leg_o_${legSuffix}`, 2, "dact_veli_leg", "Veli Legacy")
   // No explicit quote.version_created audit — the quote-level target
   // must be reset by the repair, not preserved by Rule 1.
   await seedAudit(`daqt_leg_o_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
@@ -911,7 +913,27 @@ async function run() {
   await db.unsafe(`ALTER TABLE "da_quote_version" ADD COLUMN IF NOT EXISTS "recipient_contact_id" text`)
   for (const flush of pendingVersionOverwrites) await flush()
   await applyMigration(new Migration20261211000001(null as any, null as any))
+  // Insert the backfill send row AFTER Migration20261211000001 creates the
+  // da_quote_send table, BEFORE Migration20261212120000's backfill reads it.
+  await db.unsafe(
+    `INSERT INTO "da_quote_send" (id, organization_id, quote_id, recipient_contact_id, recipient_name, sent_at, sent_by_person_id, deleted_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,null)`,
+    [`daqs_leg_o_${legSuffix}`, legOrg, `daqt_leg_o_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t2, legCreator]
+  )
   await applyMigration(new Migration20261212120000(null as any, null as any))
+
+  // The version target columns are created and the historical backfill is
+  // complete at this point. Model the later explicit v2 choice only now;
+  // v1 remains the pre-send overwritten legacy snapshot (target equals
+  // recipient) and must be cleared by Rule 4.
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET target_contact_id=$3, target_name=$4 WHERE quote_id=$1 AND version_number=$2`,
+    [`daqt_leg_o_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy"]
+  )
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET target_contact_id=$3, target_name=$4 WHERE quote_id=$1 AND version_number=$2`,
+    [`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy"]
+  )
 
   const [legA] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_a_${legSuffix}`])
   assert.equal(legA.target_contact_id, "dact_leg_a1", "never-sent quote target backfills from recipient")
