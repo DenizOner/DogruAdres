@@ -64,6 +64,62 @@ function hasMigrationImportAndExecution(source, className) {
   )
 }
 
+function extractWorkflowRunText(workflow) {
+  const lines = String(workflow).replace(/\r\n/g, "\n").split("\n")
+  const output = []
+  const addCommand = (line) => {
+    const value = String(line).trim()
+    if (!value || value.startsWith("#")) return
+    if (/^(?:echo|printf|cat)\s/.test(value)) return
+    output.push(line)
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const match = lines[i].match(/^(\s*)(?:- )?run:\s*(.*)$/)
+    if (!match) continue
+    const keyIndent = match[1].length + (lines[i].slice(match[1].length).startsWith("- ") ? 2 : 0)
+    const rest = match[2]
+    if (/^[|>][0-9+-]*\s*$/.test(rest)) {
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1]
+        if (next.trim() && next.match(/^\s*/)[0].length <= keyIndent) break
+        addCommand(next)
+        i++
+      }
+    } else {
+      addCommand(rest)
+      // Plain-scalar multiline run values continue on deeper-indented lines.
+      while (i + 1 < lines.length) {
+        const next = lines[i + 1]
+        if (next.trim() && next.match(/^\s*/)[0].length <= keyIndent) break
+        addCommand(next)
+        i++
+      }
+    }
+  }
+  return output.join("\n")
+}
+
+function workflowNames(workflow) {
+  return String(workflow).replace(/\r\n/g, "\n").split("\n").flatMap((line) => {
+    const match = line.match(/^(\s*)(?:- )?name:\s*(.*?)\s*$/)
+    if (!match || match[1].length > 8) return []
+    return [match[2].replace(/^["']|["']$/g, "")]
+  })
+}
+
+function hasWorkflowEvidence(workflow, requiredText) {
+  const expected = String(requiredText).trim()
+  if (expected.startsWith("name: ")) {
+    return workflowNames(workflow).includes(expected.slice(6).trim())
+  }
+  if (expected.startsWith("- name: ")) {
+    return workflowNames(workflow).includes(expected.slice(8).trim())
+  }
+  // Evidence must appear in an actual run: value, never in comments,
+  // job/step names, env variables or arbitrary YAML metadata.
+  return extractWorkflowRunText(workflow).includes(expected)
+}
+
 function validateMigrationExecution(relativePath, classification, repositoryRoot, workflow) {
   const className = basename(relativePath).replace(/\.ts$/, "")
   if (!/^Migration[A-Za-z0-9_]+$/.test(className)) return []
@@ -76,7 +132,7 @@ function validateMigrationExecution(relativePath, classification, repositoryRoot
     const source = readFileSync(fullPath, "utf8")
     if (!hasMigrationImportAndExecution(source, className)) continue
     const command = "bun integration-tests/postgres/" + basename(candidate)
-    if (workflow.includes(command)) executedBy.push(candidate)
+    if (hasWorkflowEvidence(workflow, command)) executedBy.push(candidate)
   }
   return executedBy.length
     ? []
@@ -139,7 +195,7 @@ export function validateCoverageEvidence(relativePath, repositoryRoot = process.
       workflow = readFileSync(workflowPath, "utf8")
     }
     for (const requiredText of classification.requiredWorkflowText ?? []) {
-      if (!workflow.includes(requiredText)) {
+      if (!hasWorkflowEvidence(workflow, requiredText)) {
         failures.push("MISSING_REQUIRED_WORKFLOW_EVIDENCE:" + requiredText + " (source " + relativePath + ")")
       }
     }
