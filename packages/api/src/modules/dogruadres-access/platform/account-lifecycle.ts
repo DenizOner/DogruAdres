@@ -380,7 +380,7 @@ export class AccountLifecycleOperations {
       new_values: { request_id: request.id, state: "anonymized", epoch, assessment },
       occurred_at: new Date(),
     })
-    await db.execute(
+    const anonymized = await db.execute(
       `update da_person set display_name = 'Silinmiş Kullanıcı', mobile_phone = null,
            mobile_version = mobile_version + 1,
            disabled_at = coalesce(disabled_at, clock_timestamp()),

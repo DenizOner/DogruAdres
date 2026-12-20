@@ -13,4 +13,4 @@ export const PersonAppearance = model
     theme_mode: model.enum(["system", "light", "dark"]).default("system"),
     version: model.number().default(1),
   })
-  .indexes([{ properties: ["person"], unique: true }])
+  .indexes([{ on: ["person_id"], unique: true }])
