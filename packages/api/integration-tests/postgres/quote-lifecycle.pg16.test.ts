@@ -890,6 +890,14 @@ async function run() {
     `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
     [`daqt_leg_o_${legSuffix}`, "dact_veli_leg", t2, legCreator]
   )
+  // Create a send row so Migration20261212120000's backfill sees the first
+  // send at t2. v2 is created at t3 (> t2), so its deliberate target must
+  // NOT be overwritten by the legacy backfill.
+  await db.unsafe(
+    `INSERT INTO "da_quote_send" (id, organization_id, quote_id, recipient_contact_id, recipient_name, sent_at, sent_by_person_id, deleted_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,null)`,
+    [`daqs_leg_o_${legSuffix}`, legOrg, `daqt_leg_o_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t2, legCreator]
+  )
   // #784 recordSend overwrote the ACTIVE version at send time (v1).
   await overwriteVersionRecipient(`daqt_leg_o_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy")
   // v2 is a deliberate post-send choice with a NON-NULL target that
@@ -899,6 +907,18 @@ async function run() {
   // v2 target (Mehmet) DIFFERS from v2 recipient (Veli) — deliberate
   // per-version choice that must survive migration Rule 4.
   await overwriteVersionRecipient(`daqt_leg_o_${legSuffix}`, 2, "dact_veli_leg", "Veli Legacy")
+  // Explicitly store the version-level targets: v1 equals its recipient
+  // (overwritten legacy target that must be cleared); v2 differs (deliberate
+  // choice that must survive). seedVersionFull only sets recipient_*, not
+  // target_contact_id — we add them here to represent real persisted state.
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET target_contact_id=$3, target_name=$4 WHERE quote_id=$1 AND version_number=$2`,
+    [`daqt_leg_o_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy"]
+  )
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET target_contact_id=$3, target_name=$4 WHERE quote_id=$1 AND version_number=$2`,
+    [`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy"]
+  )
   // No explicit quote.version_created audit — the quote-level target
   // must be reset by the repair, not preserved by Rule 1.
   await seedAudit(`daqt_leg_o_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
