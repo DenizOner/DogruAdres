@@ -1,6 +1,8 @@
 // Şirket çalışma alanı istemci betiği: insan kaynakları (İK).
 // Sunucu yanıtları yetki kapılı olduğundan hassas alanlar (ücret/belge)
 // yalnız API bunları döndürürse görünür; istemci gizlemek güvenlik değildir.
+// This browser-interpreted workspace script is validated by the required B22 Chrome acceptance suite.
+/* istanbul ignore next */
 export const scriptHr: string = `  let hrSelectedEmployee=null;
   let hrLoadedFor=null;
   let hrListCursorStack=[];
@@ -39,6 +41,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       if(cursor)path+='&cursor='+encodeURIComponent(cursor);
       if(hrListSearch)path+='&search='+encodeURIComponent(hrListSearch);
       const data=await hrApi(path);
+      if(hrOrg()!==org)return;
       list.replaceChildren();
       if(!data||!Array.isArray(data.employees))throw new Error('Invalid HR response');
       for(const e of data.employees){
@@ -90,6 +93,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
         if(!cursor||!rows.length)break;
       }
     }catch(err){ hrContactsCache=[]; }
+    if(hrOrg()!==org)return;
     hrRenderContactOptions();
   }
   let hrLookupsCache={departments:[],titles:[],leaveTypes:[]};
@@ -129,6 +133,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     const sel=el('hr-period-store'); if(!sel||!org)return;
     try{
       const data=await hrApi('/organization/stores?organization='+encodeURIComponent(org));
+      if(hrOrg()!==org)return;
       const rows=Array.isArray(data&&data.stores)?data.stores:[];
       sel.replaceChildren();
       const none=document.createElement('option');none.value='';none.textContent='(bağlama)';sel.append(none);
@@ -146,6 +151,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     hrLookupsFor=org;
     try{
       const data=await hrApi('/organization/hr?organization='+encodeURIComponent(org)+'&mode=lookups');
+      if(hrOrg()!==org)return;
       hrLookupsCache={
         departments:Array.isArray(data.departments)?data.departments:[],
         titles:Array.isArray(data.titles)?data.titles:[],
@@ -215,6 +221,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     try{
       const detail=await hrApi('/organization/hr?organization='+encodeURIComponent(org)+'&mode=detail&employee_id='+encodeURIComponent(employeeId));
       const leave=await hrApi('/organization/hr?organization='+encodeURIComponent(org)+'&mode=leave&employee_id='+encodeURIComponent(employeeId)).catch(()=>null);
+      if(hrOrg()!==org)return;
       body.replaceChildren();
       const lines=[];
       lines.push('Çalışan numarası: '+detail.employee_number);
@@ -366,6 +373,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
         if(!cursor||!rows.length)break;
       }
     }catch(err){ hrGroupMembersCache=[]; }
+    if(hrOrg()!==org){ hrGroupMembersCache=[]; hrGroupMembersFor=null; return; }
     hrFillMemberSelect('hr-group-member-person','Üye seçin');
     hrFillMemberSelect('hr-personal-member','Üye seçin');
     hrFillMemberSelect('hr-effective-member','Üye seçin');
@@ -374,6 +382,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     const host=el('hr-groups-list'); if(!host)return;
     try{
       const data=await hrApi('/organization/permission-groups?organization='+encodeURIComponent(org));
+      if(hrOrg()!==org)return;
       hrGroupsCache=Array.isArray(data.groups)?data.groups:[];
       host.replaceChildren();
       for(const g of hrGroupsCache){
@@ -435,6 +444,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     if(!membershipId){ host.textContent='Önce bir üye seçin.'; return; }
     try{
       const data=await hrApi('/organization/permission-groups?organization='+encodeURIComponent(org)+'&membership_id='+encodeURIComponent(membershipId));
+      if(hrOrg()!==org)return;
       const eff=data.effective||{};
       const head=document.createElement('p'); head.style.cssText='margin:.25rem 0;font-weight:700';
       head.textContent='Etkin yetkiler — '+hrMemberNameById(eff.membership_id||membershipId)+' — kapsam: '+(eff.scope==='organization'?'Şirket':'')+' — durum: '+(eff.status||'')+(eff.protected_owner?' — korunan Owner':'');
@@ -457,6 +467,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
     const panel=el('hr-self-panel'); if(!panel||!org)return;
     try{
       const data=await hrApi('/organization/hr?organization='+encodeURIComponent(org)+'&mode=self');
+      if(hrOrg()!==org)return;
       panel.hidden=false;
       const body=el('hr-self-body'); body.replaceChildren();
       const e=data.employee||{};
@@ -484,7 +495,36 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
         for(const t of hrSelfTypesCache){ const o=document.createElement('option');o.value=t.id;o.textContent=hrLeaveTypeLabel(t);typeSel.append(o); }
       }
       hrSyncLeaveQuantity('hr-self-leave-type','hr-self-leave-half-wrap','hr-self-leave-minutes-wrap','hr-self-leave-unit-hint',hrSelfTypesCache);
-    }catch(err){ /* hesapsız veya bağlı olmayan çalışanlarda panel gizli kalır */ }
+    }catch(err){
+      // #657: a failed/denied self load must never leave the previous
+      // organization's personal data (or another employee's) on screen.
+      const body=el('hr-self-body'); if(body)body.replaceChildren();
+      hrSelfTypesCache=[];
+      const typeSel=el('hr-self-leave-type'); if(typeSel)typeSel.replaceChildren();
+      const panel=el('hr-self-panel'); if(panel)panel.hidden=true;
+    }
+  }
+  function hrClearSensitivePanels(){
+    // #657: switching organization (or losing access) drops every
+    // employee-scoped rendering immediately — amounts and documents from
+    // the previous context must not linger until the next fetch settles.
+    // Loaders additionally discard completions whose captured org no
+    // longer matches the workspace org (generation guard below).
+    hrSelectedEmployee=null;
+    const detailBody=el('hr-detail-body'); if(detailBody)detailBody.replaceChildren();
+    const detailStatus=el('hr-detail-status'); if(detailStatus)detailStatus.textContent='';
+    const selfBody=el('hr-self-body'); if(selfBody)selfBody.replaceChildren();
+    hrSelfTypesCache=[];
+    const typeSel=el('hr-self-leave-type'); if(typeSel)typeSel.replaceChildren();
+    const docPeriod=el('hr-doc-period'); if(docPeriod)docPeriod.replaceChildren();
+    const groupsList=el('hr-groups-list'); if(groupsList)groupsList.replaceChildren();
+    const effResults=el('hr-effective-results'); if(effResults)effResults.replaceChildren();
+    hrGroupsCache=[];
+    hrGroupMembersCache=[]; hrGroupMembersFor=null;
+    hrLookupsCache={departments:[],titles:[],leaveTypes:[]}; hrLookupsFor=null;
+    for(const sid of ['hr-group-edit-select','hr-group-member-group','hr-group-member-person','hr-personal-member','hr-effective-member','hr-period-department','hr-period-title','hr-period-store','hr-leave-type','hr-balance-type','hr-archive-id','hr-rename-id']){
+      const s=el(sid); if(s)s.replaceChildren();
+    }
   }
   function hrClearAll(){
     hrSelectedEmployee=null;
@@ -505,8 +545,7 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
   function initHr(){
     const org=hrOrg();
     if(!org){ hrClearAll(); return; }
-    if(document.getElementById('hr-panel')&&hrLoadedFor!==org){ hrLoadedFor=org; hrResetList(org); loadHrContacts(org); loadHrGroupMembers(org); loadHrGroups(org); loadHrLookups(org); loadHrStores(org); }
-    if(document.getElementById('hr-self-panel')&&org!==initHr._selfFor){ initHr._selfFor=org; loadHrSelf(org); }
+    if(document.getElementById('hr-panel')&&hrLoadedFor!==org){ hrLoadedFor=org; hrClearSensitivePanels(); hrResetList(org); loadHrContacts(org); loadHrGroupMembers(org); loadHrGroups(org); loadHrLookups(org); loadHrStores(org); }
   }
   if(typeof document!=='undefined'&&typeof document.addEventListener==='function')document.addEventListener('DOMContentLoaded',()=>{
     const create=el('hr-create-form');

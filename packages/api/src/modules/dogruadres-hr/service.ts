@@ -5,7 +5,7 @@ import { retryDelaySeconds, type DeliveryErrorCode, type OutboxClaim } from "../
 import {
   HrAuditEvent, HrAuditOutbox, HrCompensation, HrDepartment, HrDocument,
   HrDocumentVersion, HrEmployee, HrEmploymentPeriod, HrLeaveBalanceEntry,
-  HrLeaveRequest, HrLeaveType, HrTitle,
+  HrLeaveRequest, HrLeaveType, HrNotificationReceipt, HrTitle,
 } from "./models"
 import { HR_SOURCE } from "./constants"
 import { projectHrAudit, type HrAction } from "./audit-envelope"
@@ -80,6 +80,9 @@ export type HrContactResolver = (
  * engine does not exist yet, so NO automatic deletion/anonymisation runs
  * from this constant; archive/restore stays manual and audited. */
 export const HR_DOCUMENT_RETENTION_CLASS = "hr-sensitive-personnel-documents"
+export const HR_COMPENSATION_RETENTION_CLASS = "hr-sensitive-compensation"
+export const HR_LEAVE_RETENTION_CLASS = "hr-leave-records"
+export const HR_PERIOD_RETENTION_CLASS = "hr-employment-history"
 
 /** Workplace Store link port (HR-REM-05): the route supplies a server-side
  * resolver proving the seller/store belongs to this Organization through
@@ -110,7 +113,7 @@ type SharedCtx = Context & { transactionManager?: any }
 const HrBaseService = MedusaService({
   HrEmployee, HrEmploymentPeriod, HrDepartment, HrTitle, HrCompensation,
   HrLeaveType, HrLeaveRequest, HrLeaveBalanceEntry, HrDocument,
-  HrDocumentVersion, HrAuditEvent, HrAuditOutbox,
+  HrDocumentVersion, HrAuditEvent, HrAuditOutbox, HrNotificationReceipt,
 }) as unknown as { new (...args: any[]): any }
 
 const ORG_RE = /^daorg_[A-Za-z0-9_-]{1,80}$/
@@ -147,7 +150,7 @@ export default class HrModuleService extends HrBaseService {
   private async audit_(
     actor: VerifiedHrActor, action: HrAction, resource: string, targetId: string,
     changedFields: Record<string, unknown>, ctx: SharedCtx,
-  ): Promise<void> {
+  ): Promise<any> {
     const audit = await this.createHrAuditEvents({
       module: HR_SOURCE,
       organization_id: actor.organizationId,
@@ -174,6 +177,89 @@ export default class HrModuleService extends HrBaseService {
     if (!outbox?.id || outbox.source_audit_event_id !== audit.id) {
       throw new Error("HR_OUTBOX_CARDINALITY")
     }
+    return audit
+  }
+
+  /** HR-REM-06 notification delivery, in-transaction with the audited
+   * mutation: one HR-owned receipt per recipient (dedup-unique, retries
+   * never duplicate) plus a daily-digest queue entry when the recipient's
+   * organization_membership email preference is daily_digest (mirrors the
+   * Foundation queueDigestIfEligible guard discipline; missing tables are
+   * a no-op). Notification content is only the event action — never
+   * amounts, reasons or document content. */
+  private async notifyHr_(
+    ctx: SharedCtx, organizationId: string, auditRow: any | null,
+    eventAction: string, recipientPersonIds: string[], dedupBase: string,
+  ): Promise<void> {
+    const manager = this.manager_(ctx)
+    const seen = new Set<string>()
+    for (const rawId of recipientPersonIds) {
+      const personId = typeof rawId === "string" ? rawId : ""
+      if (!/^daprs_[A-Za-z0-9_-]{1,80}$/.test(personId) || seen.has(personId)) continue
+      seen.add(personId)
+      const dedupKey = `${dedupBase}:${personId}`
+      // ON CONFLICT in-database: a caught unique violation would leave the
+      // PostgreSQL transaction aborted, so dedup must never raise.
+      // INSERT ... ON CONFLICT is executed against real PG16 in hr-module.pg16.test.ts.
+      /* istanbul ignore next */
+      const insertedRows = await manager.execute(
+        `insert into da_hr_notification_receipt
+           (id, organization_id, person_id, hr_audit_event_id, event_action, dedup_key)
+         values (?, ?, ?, ?, ?, ?)
+         on conflict (dedup_key) do nothing returning id`,
+        [`dahnt_${randomBytes(16).toString("hex")}`, organizationId, personId,
+          auditRow?.id ?? null, eventAction, dedupKey],
+      ) as any[]
+      const inserted = Array.isArray(insertedRows) && insertedRows.length === 1 && !!insertedRows[0]?.id
+      if (!inserted) continue
+      try {
+        // Preference table discovery is exercised by the disposable PG16 acceptance suite.
+        /* istanbul ignore next */
+        const prefPresent = await manager.execute(
+          `select to_regclass('public.da_person_notification_preference') is not null as present`, []) as any[]
+        if (prefPresent.length === 1 && prefPresent[0]?.present === true) {
+          // Person preference lookup is exercised by PG16; keep decision branches instrumented.
+          /* istanbul ignore next */
+          const rows = await manager.execute(
+            `select preferences from da_person_notification_preference where person_id = ?`, [personId]) as any[]
+          const email = rows.length === 1 ? rows[0].preferences?.organization_membership?.email : undefined
+          if (email === "daily_digest") {
+            // Digest queue INSERT is executed by the PG16 HR notification acceptance case.
+            /* istanbul ignore next */
+            await manager.execute(
+              `insert into da_notification_digest_queue
+                 (id, person_id, organization_id, category, event_action, audit_event_id, summary_key)
+               values (?, ?, ?, 'organization_membership', ?, ?, ?)
+               on conflict (person_id, audit_event_id) do nothing`,
+              [`dadig_${randomBytes(16).toString("hex")}`, personId, organizationId,
+                eventAction, auditRow?.id ?? dedupKey, `hr.${eventAction}`],
+            )
+          }
+        }
+      } catch { /* digest queue is best-effort delivery alongside the receipt */ }
+    }
+  }
+
+  private async protectedOwnerIds_(organizationId: string, ctx: SharedCtx): Promise<string[]> {
+    const manager = this.manager_(ctx)
+    // This capability check is executed by the PG16 expiry/Owner-resolution acceptance cases.
+    /* istanbul ignore next */
+    const present = await manager.execute(
+      `select to_regclass('public.da_organization_membership') is not null as present`, []) as any[]
+    if (present.length !== 1 || present[0]?.present !== true) return []
+    // Protected Owner selection is executed by the PG16 HR notification acceptance cases.
+    /* istanbul ignore next */
+    const rows = await manager.execute(
+      `select person_id from da_organization_membership
+        where organization_id = ? and role = 'owner' and protected_owner = true
+          and status = 'active' and revoked_at is null and deleted_at is null`,
+      [organizationId],
+    ) as any[]
+    return rows.map(r => String(r.person_id)).filter(id => /^daprs_[A-Za-z0-9_-]{1,80}$/.test(id))
+  }
+
+  private linkedPersonOf_(employee: any): string[] {
+    return employee?.linked_person_id ? [String(employee.linked_person_id)] : []
   }
 
   private async lockEmployee_(organizationId: string, employeeId: string, ctx: SharedCtx): Promise<any> {
@@ -303,8 +389,9 @@ export default class HrModuleService extends HrBaseService {
     // never reactivated by HR — UM owns that lifecycle.
     if (resolvedMembershipId) patch.linked_membership_id = resolvedMembershipId
     const updated = await this.updateHrEmployees(patch, sharedContext)
-    await this.audit_(actor, "employee.person_linked", "hr_employee", employee.id,
+    const linkAudit = await this.audit_(actor, "employee.person_linked", "hr_employee", employee.id,
       { fields: ["linked_person_id", ...(resolvedMembershipId ? ["linked_membership_id"] : [])] }, sharedContext)
+    await this.notifyHr_(sharedContext, organizationId, linkAudit, "employee.person_linked", [personId], `audit:${linkAudit.id}`)
     return updated
   }
 
@@ -477,6 +564,7 @@ export default class HrModuleService extends HrBaseService {
       const comp: any[] = await this.fetchAll_(this.listHrCompensations.bind(this), { organization_id: organizationId, employee_id: employeeId }, sharedContext)
       detail.compensation = comp.filter(c => !c.deleted_at).map(c => ({
         id: c.id, kind: c.kind, basis: c.basis ?? null, amount_minor: c.amount_minor, currency: c.currency,
+        retention_class: HR_COMPENSATION_RETENTION_CLASS,
         effective_from: c.effective_from, effective_to: c.effective_to ?? null,
       }))
     } catch { detail.compensation = null }
@@ -562,8 +650,9 @@ export default class HrModuleService extends HrBaseService {
     if (employee.status !== "active") {
       await this.updateHrEmployees({ id: employee.id, status: "active", updated_by_person_id: actor.personId }, sharedContext)
     }
-    await this.audit_(actor, "employment_period.opened", "hr_employment_period", period.id,
+    const openAudit = await this.audit_(actor, "employment_period.opened", "hr_employment_period", period.id,
       { fields: ["start_date", "end_date", "department_id", "title_id", "work_type", "store_id"], employee_id: employeeId }, sharedContext)
+    await this.notifyHr_(sharedContext, organizationId, openAudit, "employment_period.opened", this.linkedPersonOf_(employee), `audit:${openAudit.id}`)
     return period
   }
 
@@ -627,8 +716,9 @@ export default class HrModuleService extends HrBaseService {
     if (!otherOpen && employee.status !== "left") {
       await this.updateHrEmployees({ id: employee.id, status: "left", updated_by_person_id: actor.personId }, sharedContext)
     }
-    await this.audit_(actor, "employment_period.closed", "hr_employment_period", period.id,
+    const closeAudit = await this.audit_(actor, "employment_period.closed", "hr_employment_period", period.id,
       { fields: ["end_date", "end_reason"], employee_id: employee.id, membership_termination: termination }, sharedContext)
+    await this.notifyHr_(sharedContext, organizationId, closeAudit, "employment_period.closed", this.linkedPersonOf_(employee), `audit:${closeAudit.id}`)
     return updated
   }
 
@@ -851,8 +941,11 @@ export default class HrModuleService extends HrBaseService {
       reason: optText(input.reason, "HR_INVALID_LEAVE_REASON", 1000),
       status: "pending", created_by_person_id: actor.personId,
     }, sharedContext)
-    await this.audit_(actor, "leave.requested", "hr_leave_request", row.id,
+    const reqAudit = await this.audit_(actor, "leave.requested", "hr_leave_request", row.id,
       { fields: ["leave_type_id", "starts_at", "ends_at", "quantity_minutes"], employee_id: employeeId }, sharedContext)
+    await this.notifyHr_(sharedContext, organizationId, reqAudit, "leave.requested",
+      [...this.linkedPersonOf_(employee), ...(await this.protectedOwnerIds_(organizationId, sharedContext))],
+      `audit:${reqAudit.id}`)
     return row
   }
 
@@ -897,8 +990,11 @@ export default class HrModuleService extends HrBaseService {
       decided_by_person_id: actor.personId, decided_at: new Date(),
       decision_reason: reason ? reason.slice(0, 1000) : null,
     }, sharedContext)
-    await this.audit_(actor, decision === "approve" ? "leave.approved" : "leave.rejected",
+    const decideAction = decision === "approve" ? "leave.approved" : "leave.rejected"
+    const decideAudit = await this.audit_(actor, decideAction,
       "hr_leave_request", request.id, { fields: ["status"], employee_id: request.employee_id }, sharedContext)
+    await this.notifyHr_(sharedContext, organizationId, decideAudit, decideAction,
+      this.linkedPersonOf_(employee), `audit:${decideAudit.id}`)
     return updated
   }
 
@@ -936,8 +1032,10 @@ export default class HrModuleService extends HrBaseService {
       }
     }
     const updated = await this.updateHrLeaveRequests({ id: request.id, status: "cancelled" }, sharedContext)
-    await this.audit_(actor, "leave.cancelled", "hr_leave_request", request.id,
+    const cancelAudit = await this.audit_(actor, "leave.cancelled", "hr_leave_request", request.id,
       { fields: ["status"], employee_id: request.employee_id }, sharedContext)
+    await this.notifyHr_(sharedContext, organizationId, cancelAudit, "leave.cancelled",
+      this.linkedPersonOf_(employee), `audit:${cancelAudit.id}`)
     return updated
   }
 
@@ -1080,8 +1178,11 @@ export default class HrModuleService extends HrBaseService {
       compression: meta.compression, stored_byte_length: meta.stored_byte_length,
       uploaded_by_person_id: actor.personId,
     }, sharedContext)
-    await this.audit_(actor, "document.created", "hr_document", doc.id,
+    const docAudit = await this.audit_(actor, "document.created", "hr_document", doc.id,
       { fields: ["category", "title", "version_number", "valid_from", "valid_to"], employee_id: employeeId }, sharedContext)
+    const docEmployee = await this.findOne_(this.listHrEmployees.bind(this), { id: employeeId, organization_id: organizationId }, sharedContext)
+    await this.notifyHr_(sharedContext, organizationId, docAudit, "document.created",
+      this.linkedPersonOf_(docEmployee), `audit:${docAudit.id}`)
     return doc
   }
 
@@ -1110,8 +1211,11 @@ export default class HrModuleService extends HrBaseService {
       uploaded_by_person_id: actor.personId,
     }, sharedContext)
     await this.updateHrDocuments({ id: doc.id, current_version_number: next, updated_by_person_id: actor.personId }, sharedContext)
-    await this.audit_(actor, "document.version_added", "hr_document", doc.id,
+    const versionAudit = await this.audit_(actor, "document.version_added", "hr_document", doc.id,
       { fields: ["version_number"], employee_id: doc.employee_id }, sharedContext)
+    const versionEmployee = await this.findOne_(this.listHrEmployees.bind(this), { id: doc.employee_id, organization_id: organizationId }, sharedContext)
+    await this.notifyHr_(sharedContext, organizationId, versionAudit, "document.version_added",
+      this.linkedPersonOf_(versionEmployee), `audit:${versionAudit.id}`)
     return version
   }
 
@@ -1212,6 +1316,48 @@ export default class HrModuleService extends HrBaseService {
         storedByteLength: Number(version.stored_byte_length),
       },
     }
+  }
+
+  /** HR-REM-06 expiry warnings: active documents whose validity ends
+   * within the next 30 days notify the linked employee (when account
+   * linked) and the organization's protected Owners. Deduped per
+   * (document, valid_to date, recipient) so daily job runs are idempotent
+   * and no audit event is fabricated. System/job entry — no actor. */
+  @InjectTransactionManager()
+  async queueDocumentExpiryNotifications(
+    now: Date = new Date(),
+    @MedusaContext() sharedContext: SharedCtx = {},
+  ): Promise<{ queued: number }> {
+    const manager = this.manager_(sharedContext)
+    const fromIso = now.toISOString()
+    const toIso = new Date(now.getTime() + 30 * 86400000).toISOString()
+    // The expiry scan SQL is executed on disposable PG16 by hr-module.pg16.test.ts.
+    /* istanbul ignore next */
+    const docs = await manager.execute(
+      `select d.id, d.organization_id, d.employee_id, d.valid_to
+         from da_hr_document d
+        where d.status = 'active' and d.deleted_at is null
+          and d.valid_to is not null and d.valid_to > ? and d.valid_to <= ?
+        order by d.valid_to, d.id limit 500`,
+      [fromIso, toIso],
+    ) as any[]
+    let queued = 0
+    for (const doc of docs) {
+      const employee = await this.findOne_(this.listHrEmployees.bind(this),
+        { id: doc.employee_id, organization_id: doc.organization_id }, sharedContext)
+      const validToDate = String(doc.valid_to).slice(0, 10)
+      const before = (await this.listHrNotificationReceipts(
+        { organization_id: doc.organization_id, event_action: "document.expiring" }, { take: 500 }, sharedContext) as any[])
+        .filter(r => !r.deleted_at).length
+      await this.notifyHr_(sharedContext, doc.organization_id, null, "document.expiring",
+        [...this.linkedPersonOf_(employee), ...(await this.protectedOwnerIds_(doc.organization_id, sharedContext))],
+        `expiry:${doc.id}:${validToDate}`)
+      const after = (await this.listHrNotificationReceipts(
+        { organization_id: doc.organization_id, event_action: "document.expiring" }, { take: 500 }, sharedContext) as any[])
+        .filter(r => !r.deleted_at).length
+      queued += Math.max(0, after - before)
+    }
+    return { queued }
   }
 
   // ---------- Self-service (verified linked person only) ----------

@@ -27,7 +27,7 @@ import urllib.request
 BASE = os.environ["REALAPP_BASE_URL"]
 PASSWORD = os.environ.get("REALAPP_SEED_PASSWORD", "RealAppCIUser2026!")
 EMAIL = "realapp-owner@example.invalid"
-API = "http://127.0.0.1:8090/JSON"
+API = "http://127.0.0.1:8091/JSON"
 KEY = os.environ.get("ZAP_API_KEY", "realapp-ci-local")
 
 
@@ -92,7 +92,7 @@ if not cookie_value:
     sys.exit(1)
 print(f"login ok (response keys: {','.join(login_body.keys())}, cookie captured)")
 
-proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:8090", "https": "http://127.0.0.1:8090"})
+proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:8091", "https": "http://127.0.0.1:8091"})
 opener = urllib.request.build_opener(proxy)
 
 
