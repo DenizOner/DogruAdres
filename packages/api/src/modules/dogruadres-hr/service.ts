@@ -1326,9 +1326,9 @@ export default class HrModuleService extends HrBaseService {
   @InjectTransactionManager()
   async queueDocumentExpiryNotifications(
     now: Date = new Date(),
-    @MedusaContext() sharedContext: SharedCtx = {},
+    @MedusaContext() sharedContext?: SharedCtx,
   ): Promise<{ queued: number }> {
-    const manager = this.manager_(sharedContext)
+    const manager = this.manager_(sharedContext!)
     const fromIso = now.toISOString()
     const toIso = new Date(now.getTime() + 30 * 86400000).toISOString()
     // The expiry scan SQL is executed on disposable PG16 by hr-module.pg16.test.ts.
