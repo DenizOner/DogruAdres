@@ -227,6 +227,18 @@ describe("HR service (doubled CRUD seam)", () => {
     expect(detail.employee_number).toBe("E-1")
   })
 
+  it("includes compensation detail when compensation.read is granted and compensation exists", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.createCompensation(ORG, emp.id,
+      { kind: "gross", basis: "monthly", amount_minor: 2000, currency: "TRY", effective_from: "2026-01-01" }, ownerAdapter, ctx)
+    const fullAdapter = async (op: HrOperation, organizationId: string) => ownerAdapter(op, organizationId)
+    const detail: any = await svc.getEmployeeDetail(ORG, emp.id, fullAdapter as any, ctx)
+    expect(detail.compensation).toHaveLength(1)
+    expect(detail.compensation[0].retention_class).toBeDefined()
+    expect(detail.compensation[0].amount_minor).toBe(2000)
+  })
+
   it("rejects overlapping leave requests and self-approval", async () => {
     const { svc, ctx, ownerAdapter } = makeService()
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
