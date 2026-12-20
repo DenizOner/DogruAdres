@@ -178,4 +178,30 @@ describe("KM-20 model and public service execution", () => {
     expect(result).toEqual(DEFAULT_APPEARANCE)
     expect(mockOps.personalSaveAppearance).toHaveBeenCalledWith(TOKEN, { theme_mode: "dark" }, expect.anything())
   })
+
+  it("personalAppearance default ctx is used when omitted", async () => {
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalAppearance(TOKEN)).rejects.toBeInstanceOf(IdentityAccessDenied)
+  })
+
+  it("personalSaveAppearance default ctx is used when omitted", async () => {
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" })).rejects.toBeInstanceOf(IdentityAccessDenied)
+  })
+
+  it("service personalAppearance default context is injected by decorator", async () => {
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    service.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
+    service.appearance_ = () => ({ personalAppearance: jest.fn().mockResolvedValue(DEFAULT_APPEARANCE) })
+    const result = await service.personalAppearance(TOKEN)
+    expect(result).toEqual(DEFAULT_APPEARANCE)
+  })
+
+  it("service personalSaveAppearance default context is injected by decorator", async () => {
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    service.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
+    service.appearance_ = () => ({ personalSaveAppearance: jest.fn().mockResolvedValue(DEFAULT_APPEARANCE) })
+    const result = await service.personalSaveAppearance(TOKEN, { theme_mode: "dark" })
+    expect(result).toEqual(DEFAULT_APPEARANCE)
+  })
 })
