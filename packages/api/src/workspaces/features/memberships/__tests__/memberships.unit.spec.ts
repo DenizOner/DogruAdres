@@ -386,6 +386,23 @@ describe("personal memberships route", () => {
       expect(completed.textContent).toBe("Tamamlandı.")
     })
 
+    it("clears visible loading status nodes without changing hidden or completed statuses", async () => {
+      const h = createUiHarness()
+      const visible = h.el("store-applications-status")
+      visible.textContent = "Yükleniyor…"
+      const hidden = h.el("hidden-feature-status")
+      hidden.hidden = true
+      hidden.textContent = "Yükleniyor…"
+      const completed = h.el("completed-feature-status")
+      completed.textContent = "Tamamlandı."
+
+      await selection(h)
+
+      expect(visible.textContent).toBe("")
+      expect(hidden.textContent).toBe("Yükleniyor…")
+      expect(completed.textContent).toBe("Tamamlandı.")
+    })
+
     it("only shows protected Owner controls to the active protected Owner and submits the explicit action", async () => {
       const h = createUiHarness()
       runInContext("currentPersonId='p_owner'", h.context)
