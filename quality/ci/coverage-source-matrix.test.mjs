@@ -94,6 +94,7 @@ test("quote, HR and appearance migrations require exact PostgreSQL 16 execution 
   const cases = [
     ["packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", "quote-migrations", "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts", "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"],
     ["packages/api/src/modules/dogruadres-hr/migrations/Migration20261215150000.ts", "hr-migrations", "packages/api/integration-tests/postgres/hr-module.pg16.test.ts", "bun integration-tests/postgres/hr-module.pg16.test.ts"],
+    ["packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts", "appearance-migration", "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts", "bun integration-tests/postgres/appearance-km22.pg16.test.ts"],
   ]
   for (const [path, id, testFile, workflowText] of cases) {
     const rule = classifyCoverageSource(path)
@@ -102,13 +103,7 @@ test("quote, HR and appearance migrations require exact PostgreSQL 16 execution 
     assert.ok(rule.requiredFiles.includes(testFile), path)
     assert.ok(rule.requiredWorkflowText.includes(workflowText), path)
   }
-  // appearance-migration has no required test file yet; only requiredCheck applies
-  const appearance = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
-  assert.equal(appearance.id, "appearance-migration")
-  assert.equal(appearance.mode, "alternative")
-  assert.equal(appearance.requiredCheck, "MFA migration and transaction — isolated PostgreSQL 16")
-  assert.deepEqual(appearance.requiredFiles, [])
-  assert.deepEqual(appearance.requiredWorkflowText, [])
+  assert.equal(classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261017135550.ts").mode, "lcov-ast")
 })
 
 test("access migrations keep AST LCOV and also require the real migration-ledger PG16 contract", () => {
@@ -243,7 +238,8 @@ test("appearance migration is bound to its KM-20 PG16 acceptance check", () => {
   const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
   assert.equal(rule.id, "appearance-migration")
   assert.equal(rule.requiredCheck, "MFA migration and transaction — isolated PostgreSQL 16")
-  assert.deepEqual(rule.requiredFiles, [], "KM-20 acceptance test file does not exist yet; requiredFiles must be empty")
+  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts"))
+  assert.ok(rule.requiredWorkflowText.includes("bun integration-tests/postgres/appearance-km22.pg16.test.ts"))
 })
 
 test("non-LCOV production scripts and native sources have explicit evidence", () => {
@@ -328,7 +324,14 @@ test("quote SQL alternative evidence requires the actual read-only PG16 executio
       "PASS #779 legacy impact SQL executes on PG16 in READ ONLY mode",
     ].join("\n")
     writeFileSync(join(root, testFile), sqlProof)
-    writeFileSync(join(root, workflowFile), "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts")
+    writeFileSync(join(root, workflowFile), [
+      "jobs:",
+      "  pg16:",
+      "    steps:",
+      "      - name: quote legacy SQL PG16 execution",
+      "        run: |",
+      "          bun integration-tests/postgres/quote-lifecycle.pg16.test.ts",
+    ].join("\n"))
     assert.deepEqual(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql", root), [])
     writeFileSync(join(root, testFile), "test exists but does not execute SQL")
     assert.ok(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/legacy-target-impact-analysis.sql", root).some(x => x.includes("MISSING_REQUIRED_TEST_BEHAVIOR")))
@@ -347,8 +350,13 @@ test("migration evidence must import and execute the exact changed migration cla
       "await applyMigration(new Migration20990101000000(null, null))",
     ].join("\n"))
     writeFileSync(join(root, workflowFile), [
-      "name: MFA migration and transaction — isolated PostgreSQL 16",
-      "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts",
+      "jobs:",
+      "  pg16:",
+      "    name: MFA migration and transaction — isolated PostgreSQL 16",
+      "    steps:",
+      "      - name: run exact quote migration test",
+      "        run: |",
+      "          bun integration-tests/postgres/quote-lifecycle.pg16.test.ts",
     ].join("\n"))
     assert.deepEqual(validateCoverageEvidence("packages/api/src/modules/dogruadres-quote/migrations/Migration20990101000000.ts", root), [])
     writeFileSync(join(root, testFile), 'import { Migration20990101000000 } from "./migration";')

@@ -125,8 +125,11 @@ export function validateCodecovPolicy(text) {
       errors.push("CODECOV_CONFIG_MISMATCH:" + label + " expected " + expected + " at " + path)
     }
   }
-  if (JSON.stringify(lists.get("coverage.status.patch.default.paths") ?? null) !==
-      JSON.stringify(POLICY.patch.paths)) {
+  const actualPaths = lists.get("coverage.status.patch.default.paths") ?? []
+  const expectedPaths = POLICY.patch.paths
+  // Codecov path filters are set-like: their order has no policy meaning.
+  // Sorting still detects additions, removals and duplicate entries.
+  if (JSON.stringify([...actualPaths].sort()) !== JSON.stringify([...expectedPaths].sort())) {
     errors.push("CODECOV_CONFIG_MISMATCH:patch path filters must exactly match canonical policy")
   }
   for (const path of [...values.keys(), ...lists.keys()]) {
