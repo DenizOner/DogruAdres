@@ -190,18 +190,17 @@ export default class HrModuleService extends HrBaseService {
   private async notifyHr_(
     ctx: SharedCtx, organizationId: string, auditRow: any | null,
     eventAction: string, recipientPersonIds: string[], dedupBase: string,
-  ): Promise<void> {
+  ): Promise<number> {
     const manager = this.manager_(ctx)
     const seen = new Set<string>()
+    let inserted = 0
     for (const rawId of recipientPersonIds) {
       const personId = typeof rawId === "string" ? rawId : ""
       if (!/^daprs_[A-Za-z0-9_-]{1,80}$/.test(personId) || seen.has(personId)) continue
       seen.add(personId)
       const dedupKey = `${dedupBase}:${personId}`
-      // ON CONFLICT in-database: a caught unique violation would leave the
-      // PostgreSQL transaction aborted, so dedup must never raise.
-      // INSERT ... ON CONFLICT is executed against real PG16 in hr-module.pg16.test.ts.
-      /* istanbul ignore next */
+      // INSERT ... ON CONFLICT is executed against real PG16 in
+      // hr-module.pg16.test.ts.
       const insertedRows = await manager.execute(
         `insert into da_hr_notification_receipt
            (id, organization_id, person_id, hr_audit_event_id, event_action, dedup_key)
@@ -210,31 +209,31 @@ export default class HrModuleService extends HrBaseService {
         [`dahnt_${randomBytes(16).toString("hex")}`, organizationId, personId,
           auditRow?.id ?? null, eventAction, dedupKey],
       ) as any[]
-      const inserted = Array.isArray(insertedRows) && insertedRows.length === 1 && !!insertedRows[0]?.id
-      if (!inserted) continue
-      try {
-        // Preference table discovery is exercised by the disposable PG16 acceptance suite.
-        /* istanbul ignore next */
-        const prefPresent = await manager.execute(
-          `select to_regclass('public.da_person_notification_preference') is not null as present`, []) as any[]
-        if (prefPresent.length === 1 && prefPresent[0]?.present === true) {
-          // Person preference lookup is exercised by PG16; keep decision branches instrumented.
-          /* istanbul ignore next */
-          const rows = await manager.execute(
-            `select preferences from da_person_notification_preference where person_id = ?`, [personId]) as any[]
-          const email = rows.length === 1 ? rows[0].preferences?.organization_membership?.email : undefined
-          if (email === "daily_digest") {
-            // Digest queue INSERT is executed by the PG16 HR notification acceptance case.
-            /* istanbul ignore next */
-            await manager.execute(
-              `insert into da_notification_digest_queue
-                 (id, person_id, organization_id, category, event_action, audit_event_id, summary_key)
-               values (?, ?, ?, 'organization_membership', ?, ?, ?)
-               on conflict (person_id, audit_event_id) do nothing`,
-              [`dadig_${randomBytes(16).toString("hex")}`, personId, organizationId,
-                eventAction, auditRow?.id ?? dedupKey, `hr.${eventAction}`],
-            )
+      if (Array.isArray(insertedRows) && insertedRows.length === 1 && !!insertedRows[0]?.id) {
+        inserted++
+        try {
+          const prefPresent = await manager.execute(
+            `select to_regclass('public.da_person_notification_preference') is not null as present`, []) as any[]
+          if (prefPresent.length === 1 && prefPresent[0]?.present === true) {
+            const rows = await manager.execute(
+              `select preferences from da_person_notification_preference where person_id = ?`, [personId]) as any[]
+            const email = rows.length === 1 ? rows[0].preferences?.organization_membership?.email : undefined
+            if (email === "daily_digest") {
+              await manager.execute(
+                `insert into da_notification_digest_queue
+                   (id, person_id, organization_id, category, event_action, audit_event_id, summary_key)
+                 values (?, ?, ?, 'organization_membership', ?, ?, ?)
+                 on conflict (person_id, audit_event_id) do nothing`,
+                [`dadig_${randomBytes(16).toString("hex")}`, personId, organizationId,
+                  eventAction, auditRow?.id ?? dedupKey, `hr.${eventAction}`],
+              )
+            }
           }
+        } catch { /* digest queue is best-effort delivery alongside the receipt */ }
+      }
+    }
+    return inserted
+  }
         }
       } catch { /* digest queue is best-effort delivery alongside the receipt */ }
     }
@@ -1332,31 +1331,41 @@ export default class HrModuleService extends HrBaseService {
     const manager = this.manager_(sharedContext)
     const fromIso = now.toISOString()
     const toIso = new Date(now.getTime() + 30 * 86400000).toISOString()
-    // The expiry scan SQL is executed on disposable PG16 by hr-module.pg16.test.ts.
-    /* istanbul ignore next */
-    const docs = await manager.execute(
-      `select d.id, d.organization_id, d.employee_id, d.valid_to
-         from da_hr_document d
-        where d.status = 'active' and d.deleted_at is null
-          and d.valid_to is not null and d.valid_to > ? and d.valid_to <= ?
-        order by d.valid_to, d.id limit 500`,
-      [fromIso, toIso],
-    ) as any[]
+    // Keyset pagination on (valid_to, id) so documents beyond the first 500
+    // are never starved by a capped scan. Each page processes up to 500
+    // eligible documents; the loop continues until no more rows match.
+    let lastValidTo: string | null = null
+    let lastId: string | null = null
     let queued = 0
-    for (const doc of docs) {
-      const employee = await this.findOne_(this.listHrEmployees.bind(this),
-        { id: doc.employee_id, organization_id: doc.organization_id }, sharedContext)
-      const validToDate = String(doc.valid_to).slice(0, 10)
-      const before = (await this.listHrNotificationReceipts(
-        { organization_id: doc.organization_id, event_action: "document.expiring" }, { take: 500 }, sharedContext) as any[])
-        .filter(r => !r.deleted_at).length
-      await this.notifyHr_(sharedContext, doc.organization_id, null, "document.expiring",
-        [...this.linkedPersonOf_(employee), ...(await this.protectedOwnerIds_(doc.organization_id, sharedContext))],
-        `expiry:${doc.id}:${validToDate}`)
-      const after = (await this.listHrNotificationReceipts(
-        { organization_id: doc.organization_id, event_action: "document.expiring" }, { take: 500 }, sharedContext) as any[])
-        .filter(r => !r.deleted_at).length
-      queued += Math.max(0, after - before)
+    for (;;) {
+      const docs = await manager.execute(
+        `select d.id, d.organization_id, d.employee_id, d.valid_to
+           from da_hr_document d
+          where d.status = 'active' and d.deleted_at is null
+            and d.valid_to is not null and d.valid_to > ? and d.valid_to <= ?
+            ${lastValidTo !== null
+              ? `and (d.valid_to > ? or (d.valid_to = ? and d.id > ?))`
+              : ``}
+         order by d.valid_to, d.id limit 501`,
+        lastValidTo !== null
+          ? [fromIso, toIso, lastValidTo, lastValidTo, lastId]
+          : [fromIso, toIso],
+      ) as any[]
+      // 501st row signals more pages; only process the first 500.
+      const page = docs.slice(0, 500)
+      if (page.length === 0) break
+      for (const doc of page) {
+        const employee = await this.findOne_(this.listHrEmployees.bind(this),
+          { id: doc.employee_id, organization_id: doc.organization_id }, sharedContext)
+        const validToDate = String(doc.valid_to).slice(0, 10)
+        queued += await this.notifyHr_(sharedContext, doc.organization_id, null, "document.expiring",
+          [...this.linkedPersonOf_(employee), ...(await this.protectedOwnerIds_(doc.organization_id, sharedContext))],
+          `expiry:${doc.id}:${validToDate}`)
+      }
+      if (docs.length <= 500) break
+      const last = page[page.length - 1]
+      lastValidTo = last.valid_to
+      lastId = last.id
     }
     return { queued }
   }
