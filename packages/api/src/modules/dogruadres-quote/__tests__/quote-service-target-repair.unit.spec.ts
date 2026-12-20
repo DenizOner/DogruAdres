@@ -1,4 +1,4 @@
-import QuoteModuleService from "../service"
+import QuoteModuleService, { resolveQuoteHistoryExecutor_, trustedVersionTarget_ } from "../service"
 
 describe("QuoteModuleService target repair unit coverage", () => {
   it("listContactQuoteHistory executes sendsSql when page has rows", async () => {
@@ -85,5 +85,79 @@ describe("QuoteModuleService target repair unit coverage", () => {
         { transactionManager: { execute: async () => [] } }
       )
     ).rejects.toThrow("QUOTE_TARGET_REQUIRED")
+  })
+
+  it("resolveQuoteHistoryExecutor_ uses injected executor when provided", () => {
+    const injected = async (sql: string, params: unknown[]) => [{ row: 1 }]
+    const result = resolveQuoteHistoryExecutor_(null, null, null, injected)
+    expect(result.execute).toBeDefined()
+  })
+
+  it("resolveQuoteHistoryExecutor_ uses transactionManager when available", async () => {
+    const executed: string[] = []
+    const tm = { execute: async (sql: string) => { executed.push(sql); return [] } }
+    const result = resolveQuoteHistoryExecutor_({ transactionManager: tm }, null, null)
+    await result.execute("SELECT 1", [])
+    expect(executed).toEqual(["SELECT 1"])
+  })
+
+  it("resolveQuoteHistoryExecutor_ uses moduleConnection.raw as fallback", async () => {
+    const executed: Array<{ sql: string; params: unknown[] }> = []
+    const moduleConnection = {
+      raw: async (sql: string, params: unknown[]) => {
+        executed.push({ sql, params })
+        return { rows: [{ id: 1 }] }
+      },
+    }
+    const result = resolveQuoteHistoryExecutor_(null, moduleConnection, null)
+    const rows = await result.execute("SELECT ?", [1])
+    expect(executed).toEqual([{ sql: "SELECT ?", params: [1] }])
+    expect(rows).toEqual([{ id: 1 }])
+  })
+
+  it("resolveQuoteHistoryExecutor_ uses baseRepository.__em__.getConnection()", () => {
+    const conn = { execute: (sql: string) => [{ row: 1 }] }
+    const em = { getConnection: () => conn }
+    const baseRepository = { __em__: em }
+    const result = resolveQuoteHistoryExecutor_(null, null, baseRepository)
+    expect(result.execute("SELECT 1")).toEqual([{ row: 1 }])
+  })
+
+  it("resolveQuoteHistoryExecutor_ uses baseRepository.getConnection()", () => {
+    const repoConn = { execute: (sql: string) => [{ row: 2 }] }
+    const baseRepository = { getConnection: () => repoConn }
+    const result = resolveQuoteHistoryExecutor_(null, null, baseRepository)
+    expect(result.execute("SELECT 1")).toEqual([{ row: 2 }])
+  })
+
+  it("resolveQuoteHistoryExecutor_ throws QUOTE_HISTORY_PG_UNAVAILABLE when no executor available", async () => {
+    const result = resolveQuoteHistoryExecutor_(null, null, null)
+    await expect(result.execute("SELECT 1")).rejects.toThrow("QUOTE_HISTORY_PG_UNAVAILABLE")
+  })
+
+  it("trustedVersionTarget_ returns null for missing version row", () => {
+    const result = trustedVersionTarget_(null)
+    expect(result).toEqual({ contactId: null, name: null })
+  })
+
+  it("trustedVersionTarget_ uses version target_contact_id when quote is not unknown legacy", () => {
+    const versionRow = { target_contact_id: "c_v", target_name: "Version Target", recipient_contact_id: "c_r", recipient_name: "Recipient" }
+    const quoteRow = { target_legacy_unknown: false }
+    const result = trustedVersionTarget_(versionRow, quoteRow)
+    expect(result).toEqual({ contactId: "c_v", name: "Version Target" })
+  })
+
+  it("trustedVersionTarget_ falls back to recipient_contact_id when version has no target", () => {
+    const versionRow = { target_contact_id: null, target_name: null, recipient_contact_id: "c_r", recipient_name: "Recipient" }
+    const quoteRow = { target_legacy_unknown: false }
+    const result = trustedVersionTarget_(versionRow, quoteRow)
+    expect(result).toEqual({ contactId: "c_r", name: "Recipient" })
+  })
+
+  it("trustedVersionTarget_ uses version target even when quote has unknown legacy", () => {
+    const versionRow = { target_contact_id: "c_v", target_name: "Version Target", recipient_contact_id: null, recipient_name: null }
+    const quoteRow = { target_legacy_unknown: true }
+    const result = trustedVersionTarget_(versionRow, quoteRow)
+    expect(result).toEqual({ contactId: "c_v", name: "Version Target" })
   })
 })
