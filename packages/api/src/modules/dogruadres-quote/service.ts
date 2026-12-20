@@ -575,8 +575,7 @@ export default class QuoteModuleService extends QuoteBaseService {
       const pageIds = page.map((r: any) => String(r.id))
       // Dynamic IN (?,…) expansion: MikroORM formatQuery would expand a
       // JS array param into a comma list, breaking ANY(?::text[]).
-      const sendsSql =
-        QUOTE_CONTACT_HISTORY_SENDS_PREFIX +
+      const sendsSql = QUOTE_CONTACT_HISTORY_SENDS_PREFIX +
         pageIds.map(() => "?").join(",") +
         `) ORDER BY "sent_at" ASC, "id" ASC;`
       const sendRows: any[] = await executor.execute(sendsSql, [
@@ -890,8 +889,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     const title = parsed.title ?? existing.title
     const notes = parsed.notes !== undefined ? parsed.notes : existing.notes
 
-    const targetContactProvided =
-      parsed.target_contact_id !== undefined || parsed.recipient_contact_id !== undefined
+    const targetContactProvided = parsed.target_contact_id !== undefined || parsed.recipient_contact_id !== undefined
     const existingUnknown = quoteHasUnknownLegacyTarget_(existing)
     const trustedExisting = trustedQuoteTarget_(existing)
     const nextContactId = targetContactProvided
