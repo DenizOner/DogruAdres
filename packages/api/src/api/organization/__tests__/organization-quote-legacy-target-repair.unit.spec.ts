@@ -103,6 +103,13 @@ describe("DA-QUOTE-REPAIR legacy unknown target helpers", () => {
     })
     const proven = { target_contact_id: "dact_ahmet1", target_name: "Ahmet", recipient_contact_id: "dact_veli_last", recipient_name: "Veli Son Alıcı" }
     expect(trustedVersionTarget_(proven, UNKNOWN_QUOTE)).toEqual({ contactId: "dact_ahmet1", name: "Ahmet" })
+    // When both the version target and legacy mirror are absent, the
+    // helper must normalize the final nullish fallback instead of leaking
+    // undefined into document rendering.
+    expect(trustedVersionTarget_({ target_contact_id: null, target_name: null, recipient_contact_id: null, recipient_name: null })).toEqual({
+      contactId: null,
+      name: null,
+    })
   })
 })
 
