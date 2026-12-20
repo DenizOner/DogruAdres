@@ -206,6 +206,24 @@ describe("HR service (doubled CRUD seam)", () => {
     await expect(svc.getSelfService(ORG, undefined, ctx)).rejects.toThrow(/HR_ACCESS_DENIED/)
   })
 
+  it("getSelfService returns retention_class on balances", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx)
+    const type: any = await svc.createLeaveType(ORG, { name: "Yillik", minutes_per_day: 480 }, ownerAdapter, ctx)
+    await svc.adjustLeaveBalance(ORG, emp.id,
+      { leave_type_id: type.id, kind: "grant", amount_minutes: 1440, reason: "annual" }, ownerAdapter, ctx)
+    const actor = { organizationId: ORG, personId: "daprs_owner", actorType: "user" as const, actorId: "user_owner", role: "owner" as const }
+    const self: any = await svc.getSelfService(ORG, actor, ctx)
+    expect(self.leave.balances[0].retention_class).toBe("hr-leave-records")
+    if (self.leave.requests.length > 0) {
+      expect(self.leave.requests[0].retention_class).toBe("hr-leave-records")
+    }
+    if (self.employee.periods.length > 0) {
+      expect(self.employee.periods[0].retention_class).toBe("hr-employment-history")
+    }
+  })
+
   it("requires the Rehber contact resolver (fail closed without it)", async () => {
     const { svc, ctx, ownerAdapter } = makeService()
     await expect(svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-9" }, ownerAdapter, ctx))
