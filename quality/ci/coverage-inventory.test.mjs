@@ -136,18 +136,16 @@ describe("findOrphans fail-closed fixtures", () => {
     const root = fixture()
     try {
       const orphanPath = "packages/api/src/x/__tests__/orphan.unit.spec.ts"
-      // The api-src glob executes this file, so use a vendor orphan instead:
-      mkdirSync(join(root, "apps/vendor/src/routes/v/__tests__"), { recursive: true })
-      writeFileSync(join(root, "apps/vendor/src/routes/v/__tests__/v.unit.spec.ts"), "export {}\n")
+      // Without the verified full TEST_TYPE=unit coverage step, this API
+      // suite is also an orphan; its path alone does not earn glob credit.
       let result = findOrphans(root)
-      assert.ok(result.orphans.includes("apps/vendor/src/routes/v/__tests__/v.unit.spec.ts"))
-      assert.ok(!result.orphans.includes(orphanPath))
+      assert.ok(result.orphans.includes(orphanPath))
 
       writeFileSync(
         join(root, "quality/ci/coverage-inventory-allowlist.json"),
         JSON.stringify({
           entries: [
-            { path: "apps/vendor/src/routes/v/__tests__/v.unit.spec.ts", reason: "fixture reason" },
+            { path: orphanPath, reason: "fixture reason" },
             { path: "apps/vendor/src/routes/gone.unit.spec.ts", reason: "stale fixture" },
           ],
         }),
@@ -189,8 +187,10 @@ describe("full API Jest unit-glob execution contract", () => {
     const root = mkdtempSync(join(tmpdir(), "coverage-api-glob-"))
     try {
       const suite = "packages/api/src/modules/example/__tests__/example.unit.spec.ts"
+      const unrelatedSuite = "packages/api/src/modules/other/__tests__/other.unit.spec.ts"
       const workflow = ".github/workflows/identity-organization-foundation.yml"
       mkdirSync(join(root, "packages/api/src/modules/example/__tests__"), { recursive: true })
+      mkdirSync(join(root, "packages/api/src/modules/other/__tests__"), { recursive: true })
       mkdirSync(join(root, ".github/workflows"), { recursive: true })
       writeFileSync(join(root, "packages/api/jest.config.js"), [
         'if (process.env.TEST_TYPE === "integration:http") {}',
@@ -199,6 +199,7 @@ describe("full API Jest unit-glob execution contract", () => {
         '}',
       ].join("\n"))
       writeFileSync(join(root, suite), "test('example', () => {})\n")
+      writeFileSync(join(root, unrelatedSuite), "test('other', () => {})\n")
       const fullRun = [
         "jobs:",
         "  static:",
@@ -224,8 +225,10 @@ describe("full API Jest unit-glob execution contract", () => {
         "        run: bun run jest --runInBand --runTestsByPath src/modules/example/__tests__/example.unit.spec.ts --coverage",
       ].join("\n"))
       assert.equal(hasFullApiUnitCoverageStep(root), false)
-      assert.ok(findOrphans(root).orphans.includes(suite),
-        "a named subset cannot stand in for the full API unit glob")
+      assert.ok(!findOrphans(root).orphans.includes(suite),
+        "a suite directly named by runTestsByPath is a configured explicit run")
+      assert.ok(findOrphans(root).orphans.includes(unrelatedSuite),
+        "an unreferenced suite must not inherit coverage credit from a named subset")
 
       writeFileSync(join(root, workflow), fullRun)
       writeFileSync(join(root, "packages/api/jest.config.js"), [
