@@ -486,9 +486,25 @@ export const scriptHr: string = `  let hrSelectedEmployee=null;
       hrSyncLeaveQuantity('hr-self-leave-type','hr-self-leave-half-wrap','hr-self-leave-minutes-wrap','hr-self-leave-unit-hint',hrSelfTypesCache);
     }catch(err){ /* hesapsız veya bağlı olmayan çalışanlarda panel gizli kalır */ }
   }
+  function hrClearAll(){
+    hrSelectedEmployee=null;
+    hrLoadedFor=null;
+    hrListCursorStack=[]; hrListNextCursor=null; hrListCurrentCursor=null; hrListSearch='';
+    hrContactsCache=[]; hrContactsFor=null;
+    hrLookupsCache={departments:[],titles:[],leaveTypes:[]}; hrLookupsFor=null;
+    hrSelfTypesCache=[];
+    const panels=['hr-panel','hr-self-panel','hr-groups-panel','hr-effective-panel','hr-detail-panel','hr-lookups-panel','hr-stores-panel'];
+    for(const id of panels){const p=el(id); if(p)p.hidden=true; }
+    const lists=['hr-employees','hr-self-body','hr-groups-body','hr-effective-body','hr-detail-body','hr-lookups-body','hr-stores-body'];
+    for(const id of lists){const l=el(id); if(l)l.replaceChildren(); }
+    const status=el('hr-status'); if(status)status.textContent='';
+    const contactSel=el('hr-contact-id'); if(contactSel)contactSel.replaceChildren();
+    const contactFilter=el('hr-contact-filter'); if(contactFilter)contactFilter.value='';
+    const searchInput=el('hr-search'); if(searchInput)searchInput.value='';
+  }
   function initHr(){
     const org=hrOrg();
-    if(!org)return;
+    if(!org){ hrClearAll(); return; }
     if(document.getElementById('hr-panel')&&hrLoadedFor!==org){ hrLoadedFor=org; hrResetList(org); loadHrContacts(org); loadHrGroupMembers(org); loadHrGroups(org); loadHrLookups(org); loadHrStores(org); }
     if(document.getElementById('hr-self-panel')&&org!==initHr._selfFor){ initHr._selfFor=org; loadHrSelf(org); }
   }
