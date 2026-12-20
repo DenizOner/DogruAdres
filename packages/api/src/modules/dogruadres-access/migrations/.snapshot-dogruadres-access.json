@@ -3786,7 +3786,7 @@
           "constraint": false,
           "primary": false,
           "unique": true,
-          "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_da_person_appearance_person_id\" ON \"da_person_appearance\" (\"person_id\") WHERE deleted_at IS NULL"
+          "expression": "CREATE UNIQUE INDEX IF NOT EXISTS \"IDX_da_person_appearance_person_id\" ON \"da_person_appearance\" (\"person_id\")"
         }
       ],
       "checks": [
@@ -3801,6 +3801,10 @@
         {
           "constraintName": "da_person_appearance_theme_mode_check",
           "expression": "theme_mode in ('system','light','dark')"
+        },
+        {
+          "constraintName": "da_person_appearance_navigation_country_check",
+          "expression": "navigation_country ~ '^[A-Z]{2}$'"
         }
       ],
       "foreignKeys": {
