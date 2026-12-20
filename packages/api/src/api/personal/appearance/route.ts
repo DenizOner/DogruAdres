@@ -45,10 +45,10 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   const parsed = postBody.safeParse(req.body)
   if (!parsed.success) return res.status(400).json({ message: "Invalid input" })
   try {
-    const current = await access(req).personalAppearance(sessionToken(req))
-    if (!current) return res.status(403).json({ message: "Access denied" })
-    const merged = { ...current, ...parsed.data }
-    const saved = await access(req).personalSaveAppearance(sessionToken(req), merged)
+    // Forward only supplied fields; the SQL upsert preserves omitted values
+    // from the stored row (or canonical defaults for a new row). No
+    // GET-then-merge outside the transaction.
+    const saved = await access(req).personalSaveAppearance(sessionToken(req), parsed.data)
     if (!saved) return res.status(403).json({ message: "Access denied" })
     return res.json({ preferences: saved })
   } catch (error) {

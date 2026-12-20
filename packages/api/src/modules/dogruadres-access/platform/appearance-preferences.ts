@@ -26,13 +26,19 @@ export const DEFAULT_APPEARANCE: AppearancePreferences = {
   theme_mode: "system",
 }
 
-function normalize(input: Partial<AppearancePreferences>): AppearancePreferences {
-  const locale = input.ui_locale === "en" || input.ui_locale === "ar" ? input.ui_locale : "tr"
-  const currency = input.display_currency === "USD" || input.display_currency === "EUR" ? input.display_currency : "TRY"
-  const countryRaw = typeof input.navigation_country === "string" ? input.navigation_country.trim().toUpperCase() : "TR"
-  const country = /^[A-Z]{2}$/.test(countryRaw) ? countryRaw : "TR"
-  const theme = input.theme_mode === "light" || input.theme_mode === "dark" ? input.theme_mode : "system"
-  return { ui_locale: locale, display_currency: currency, navigation_country: country, theme_mode: theme }
+function normalize(input: Partial<AppearancePreferences>): Partial<AppearancePreferences> {
+  const out: Partial<AppearancePreferences> = {}
+  if (input.ui_locale === "en" || input.ui_locale === "ar") out.ui_locale = input.ui_locale
+  else if (input.ui_locale !== undefined) out.ui_locale = "tr"
+  if (input.display_currency === "USD" || input.display_currency === "EUR") out.display_currency = input.display_currency
+  else if (input.display_currency !== undefined) out.display_currency = "TRY"
+  if (input.navigation_country !== undefined) {
+    const countryRaw = input.navigation_country.trim().toUpperCase()
+    out.navigation_country = /^[A-Z]{2}$/.test(countryRaw) ? countryRaw : "TR"
+  }
+  if (input.theme_mode === "light" || input.theme_mode === "dark") out.theme_mode = input.theme_mode
+  else if (input.theme_mode !== undefined) out.theme_mode = "system"
+  return out
 }
 
 export class AppearancePreferencesOperations {
