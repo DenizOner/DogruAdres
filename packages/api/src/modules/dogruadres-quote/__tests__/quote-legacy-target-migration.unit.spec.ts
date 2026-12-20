@@ -14,7 +14,12 @@ describe("DA-QUOTE-REPAIR forward-only migration unit contract", () => {
     expect(statements[0]).toMatch(/target_contact_id.*recipient_contact_id/is)
     expect(statements[1]).toMatch(/update "da_quote_version"/i)
     expect(statements[1]).toMatch(/target_contact_id.*recipient_contact_id/is)
-    expect(statements[1]).toMatch(/not exists/i)
+    expect(statements[1]).toMatch(/target_legacy_unknown/i)
+    expect(statements[1]).toMatch(/daqs_backfill_%/i)
+    // Rule 4 uses row-level EXISTS predicates (quote-level unknown flag and
+    // backfill send), NOT a quote-wide NOT EXISTS guard that would suppress
+    // clearing one version when a sibling has a deliberate mismatch.
+    expect(statements[1]).not.toMatch(/not exists/i)
     expect(statements[2]).toMatch(/update "da_quote" q/i)
     expect(statements[2]).toMatch(/target_legacy_unknown" = true/i)
     for (const statement of statements) {
