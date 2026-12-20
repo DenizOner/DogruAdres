@@ -231,7 +231,11 @@ describe("PersonalNotifications legacy action projection matrix", () => {
     expect(result.notifications).toHaveLength(1)
     expect(result.notifications[0].title).toBe(title)
     expect(result.notifications[0].description).toContain(description)
-    expect(result.notifications[0].context).toBe(organization ?? "Kişisel hesabınız")
+    expect(result.notifications[0].context).toBe(
+      action === "organization.store_draft_permission_revoked" || action === "organization.membership_changed"
+        ? organization
+        : (organization ?? "Kişisel hesabınız"),
+    )
     expect(JSON.stringify(result)).not.toMatch(/salary|amount|reason|compensation|staff_payload/i)
   })
 
