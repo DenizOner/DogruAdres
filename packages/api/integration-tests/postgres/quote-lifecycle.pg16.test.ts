@@ -899,18 +899,6 @@ async function run() {
   // v2 target (Mehmet) DIFFERS from v2 recipient (Veli) — deliberate
   // per-version choice that must survive migration Rule 4.
   await overwriteVersionRecipient(`daqt_leg_o_${legSuffix}`, 2, "dact_veli_leg", "Veli Legacy")
-  // Explicitly store the version-level targets: v1 equals its recipient
-  // (overwritten legacy target that must be cleared); v2 differs (deliberate
-  // choice that must survive). seedVersionFull only sets recipient_*, not
-  // target_contact_id — we add them here to represent real persisted state.
-  await db.unsafe(
-    `UPDATE "da_quote_version" SET target_contact_id=$3, target_name=$4 WHERE quote_id=$1 AND version_number=$2`,
-    [`daqt_leg_o_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy"]
-  )
-  await db.unsafe(
-    `UPDATE "da_quote_version" SET target_contact_id=$3, target_name=$4 WHERE quote_id=$1 AND version_number=$2`,
-    [`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy"]
-  )
   // No explicit quote.version_created audit — the quote-level target
   // must be reset by the repair, not preserved by Rule 1.
   await seedAudit(`daqt_leg_o_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
@@ -933,6 +921,14 @@ async function run() {
     [`daqs_leg_o_${legSuffix}`, legOrg, `daqt_leg_o_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t2, legCreator]
   )
   await applyMigration(new Migration20261212120000(null as any, null as any))
+
+  // The version target columns are created and the historical backfill is
+  // complete at this point. Model the later explicit v2 choice only now;
+  // v1 remains the pre-send overwritten legacy snapshot and must be cleared.
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET target_contact_id=$3, target_name=$4 WHERE quote_id=$1 AND version_number=$2`,
+    [`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy"]
+  )
 
   const [legA] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_a_${legSuffix}`])
   assert.equal(legA.target_contact_id, "dact_leg_a1", "never-sent quote target backfills from recipient")
