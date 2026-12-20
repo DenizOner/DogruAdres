@@ -87,18 +87,23 @@ describe("QuoteModuleService target repair unit coverage", () => {
     ).rejects.toThrow("QUOTE_TARGET_REQUIRED")
   })
 
-  it("resolveQuoteHistoryExecutor_ uses injected executor when provided", () => {
-    const injected = async (sql: string, params: unknown[]) => [{ row: 1 }]
-    const result = resolveQuoteHistoryExecutor_(null, null, null, injected)
-    expect(result.execute).toBeDefined()
+  it("resolveQuoteHistoryExecutor_ uses injected executor when provided", async () => {
+    const received: Array<{ sql: string; params: unknown[] }> = []
+    const injected = async (sql: string, params: unknown[]) => {
+      received.push({ sql, params })
+      return [{ row: 1 }]
+    }
+    const result = resolveQuoteHistoryExecutor_(null, undefined, null, injected)
+    await expect(result.execute("SELECT 1", [])).resolves.toEqual([{ row: 1 }])
+    expect(received).toEqual([{ sql: "SELECT 1", params: [] }])
   })
 
   it("resolveQuoteHistoryExecutor_ uses transactionManager when available", async () => {
-    const executed: string[] = []
-    const tm = { execute: async (sql: string) => { executed.push(sql); return [] } }
-    const result = resolveQuoteHistoryExecutor_({ transactionManager: tm }, null, null)
+    const executed: Array<{ sql: string; params: unknown[] }> = []
+    const tm = { execute: async (sql: string, params: unknown[]) => { executed.push({ sql, params }); return [] } }
+    const result = resolveQuoteHistoryExecutor_({ transactionManager: tm }, undefined, null)
     await result.execute("SELECT 1", [])
-    expect(executed).toEqual(["SELECT 1"])
+    expect(executed).toEqual([{ sql: "SELECT 1", params: [] }])
   })
 
   it("resolveQuoteHistoryExecutor_ uses moduleConnection.raw as fallback", async () => {
@@ -115,24 +120,24 @@ describe("QuoteModuleService target repair unit coverage", () => {
     expect(rows).toEqual([{ id: 1 }])
   })
 
-  it("resolveQuoteHistoryExecutor_ uses baseRepository.__em__.getConnection()", () => {
-    const conn = { execute: (sql: string) => [{ row: 1 }] }
+  it("resolveQuoteHistoryExecutor_ uses baseRepository.__em__.getConnection()", async () => {
+    const conn = { execute: async (sql: string, params: unknown[]) => [{ row: 1 }] }
     const em = { getConnection: () => conn }
     const baseRepository = { __em__: em }
-    const result = resolveQuoteHistoryExecutor_(null, null, baseRepository)
-    expect(result.execute("SELECT 1")).toEqual([{ row: 1 }])
+    const result = resolveQuoteHistoryExecutor_(null, undefined, baseRepository)
+    await expect(result.execute("SELECT 1", [])).resolves.toEqual([{ row: 1 }])
   })
 
-  it("resolveQuoteHistoryExecutor_ uses baseRepository.getConnection()", () => {
-    const repoConn = { execute: (sql: string) => [{ row: 2 }] }
+  it("resolveQuoteHistoryExecutor_ uses baseRepository.getConnection()", async () => {
+    const repoConn = { execute: async (sql: string, params: unknown[]) => [{ row: 2 }] }
     const baseRepository = { getConnection: () => repoConn }
-    const result = resolveQuoteHistoryExecutor_(null, null, baseRepository)
-    expect(result.execute("SELECT 1")).toEqual([{ row: 2 }])
+    const result = resolveQuoteHistoryExecutor_(null, undefined, baseRepository)
+    await expect(result.execute("SELECT 1", [])).resolves.toEqual([{ row: 2 }])
   })
 
   it("resolveQuoteHistoryExecutor_ throws QUOTE_HISTORY_PG_UNAVAILABLE when no executor available", async () => {
-    const result = resolveQuoteHistoryExecutor_(null, null, null)
-    await expect(result.execute("SELECT 1")).rejects.toThrow("QUOTE_HISTORY_PG_UNAVAILABLE")
+    const result = resolveQuoteHistoryExecutor_(null, undefined, null)
+    await expect(result.execute("SELECT 1", [])).rejects.toThrow("QUOTE_HISTORY_PG_UNAVAILABLE")
   })
 
   it("trustedVersionTarget_ returns null for missing version row", () => {
