@@ -628,6 +628,7 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
   it("listContactQuoteHistory treats a non-array page adapter result as an empty page", async () => {
     const svc = makeSvc()
     svc.quoteHistoryPgExecute_ = async () => undefined
+    svc.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
     const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 })
     expect(result.quotes).toEqual([])
     expect(result.has_more).toBe(false)
