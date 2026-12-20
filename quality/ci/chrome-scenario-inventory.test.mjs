@@ -13,6 +13,19 @@ const manifest = JSON.parse(readFileSync(
 ))
 const allowedTags = new Set(manifest.candidateTags)
 
+test("Chrome source-marker extractor accepts static stdout and console string literals only", () => {
+  const source = [
+    'process.stdout.write("PASS B22 from double-quoted stdout\\n")',
+    "console.log('PASS B06 from single-quoted console')",
+    "console.log('PASS B22 ' + dynamic)",
+    "process.stdout.write(dynamicMarker)",
+  ].join("\n")
+  assert.deepEqual(collectChromeSourceMarkers(source), [
+    "PASS B22 from double-quoted stdout",
+    "PASS B06 from single-quoted console",
+  ])
+})
+
 test("Chrome source-marker manifest is bound to exact source blobs", () => {
   assert.equal(manifest.schema, "CHROME-SOURCE-MARKER-INVENTORY-v1")
   assert.equal(manifest.executionBoundary.workflowJob, "B22 Chrome Core — Store, Buyer, Seller & ClamAV")

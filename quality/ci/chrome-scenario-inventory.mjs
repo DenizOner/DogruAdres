@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 
-const DIRECT_WRITE_MARKER = /(?:process\.stdout\.write|console\.log)\(\s*("(?:\\.|[^"\\])*")\s*\)/gs
+const DIRECT_WRITE_MARKER = /(?:process\.stdout\.write|console\.log)\(\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')\s*\)/gs
 const CHROME_MARKER = /^(?:PASS|OBSERVED|NOT TESTED|FAIL) B22(?:\b|:)|^PASS Medusa 2\.21\.2 CLI db:migrate:|^PASS B06 disposable native activation\b/
 
 export function gitBlobSha(contents) {
@@ -16,7 +16,19 @@ export function collectChromeSourceMarkers(contents) {
   for (const call of String(contents).matchAll(DIRECT_WRITE_MARKER)) {
     let value
     try {
-      value = JSON.parse(call[1])
+      const literal = call[1]
+      if (literal.startsWith('"')) {
+        value = JSON.parse(literal)
+      } else {
+        // Single-quoted static JS strings are accepted; interpolation and
+        // template literals are deliberately not evaluated.
+        value = literal.slice(1, -1)
+          .replace(/\\n/g, "\n")
+          .replace(/\\r/g, "\r")
+          .replace(/\\t/g, "\t")
+          .replace(/\\'/g, "'")
+          .replace(/\\\\/g, "\\")
+      }
     } catch {
       throw new Error("Invalid stdout marker string literal in Chrome scenario inventory")
     }
