@@ -924,7 +924,12 @@ async function run() {
 
   // The version target columns are created and the historical backfill is
   // complete at this point. Model the later explicit v2 choice only now;
-  // v1 remains the pre-send overwritten legacy snapshot and must be cleared.
+  // v1 remains the pre-send overwritten legacy snapshot (target equals
+  // recipient) and must be cleared by Rule 4.
+  await db.unsafe(
+    `UPDATE "da_quote_version" SET target_contact_id=$3, target_name=$4 WHERE quote_id=$1 AND version_number=$2`,
+    [`daqt_leg_o_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy"]
+  )
   await db.unsafe(
     `UPDATE "da_quote_version" SET target_contact_id=$3, target_name=$4 WHERE quote_id=$1 AND version_number=$2`,
     [`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy"]
