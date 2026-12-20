@@ -64,25 +64,50 @@ classified AS (
       THEN 'definite_repair_direct'
       WHEN q."target_contact_id" IS NOT NULL
         AND EXISTS (
-          SELECT 1 FROM "da_quote_send" bs
-          WHERE bs."quote_id" = q."id" AND bs."organization_id" = q."organization_id"
-            AND bs."deleted_at" IS NULL AND bs."id" LIKE 'daqs_backfill_%'
-            AND bs."recipient_contact_id" = q."target_contact_id"
-            AND bs."recipient_contact_id" = q."recipient_contact_id"
+          SELECT 1
+          FROM "da_quote_version" ev
+          WHERE ev."quote_id" = q."id"
+            AND ev."organization_id" = q."organization_id"
+            AND ev."deleted_at" IS NULL
+            AND ev."recipient_contact_id" IS NOT NULL
+            AND ev."target_contact_id" = q."target_contact_id"
         )
         AND EXISTS (
-          SELECT 1 FROM "da_quote_version" ev
-          WHERE ev."quote_id" = q."id" AND ev."organization_id" = q."organization_id"
-            AND ev."deleted_at" IS NULL
-            AND ev."recipient_contact_id" = q."target_contact_id"
-            AND ev."version_number" = q."active_version"
+          SELECT 1 FROM "da_quote_send" bs
+          WHERE bs."quote_id" = q."id"
+            AND bs."organization_id" = q."organization_id"
+            AND bs."deleted_at" IS NULL
+            AND bs."id" LIKE 'daqs_backfill_%'
+            AND bs."recipient_contact_id" = q."target_contact_id"
         )
         AND NOT EXISTS (
-          SELECT 1 FROM sent_audit sa
-          WHERE sa."quote_id" = q."id" AND sa."organization_id" = q."organization_id"
-            AND sa."first_sent_audit_at" < '2026-12-13T15:49:00Z'::timestamptz
-            AND sa."first_sent_audit_at" <= (SELECT min(v2."created_at") FROM "da_quote_version" v2
-                  WHERE v2."quote_id" = q."id" AND v2."organization_id" = q."organization_id" AND v2."deleted_at" IS NULL)
+          SELECT 1
+          FROM explicit e
+          WHERE e."quote_id" = q."id" AND e."organization_id" = q."organization_id"
+        )
+        AND NOT EXISTS (
+          -- Mirror Migration20261215000001 exactly: the earliest version
+          -- is preserved when a higher-numbered version already existed
+          -- strictly before the first proven pre-boundary send. That newer
+          -- row proves the earliest version was not the send-time active row.
+          SELECT 1
+          FROM "da_quote_version" ev
+          JOIN "da_quote_version" nv
+            ON nv."quote_id" = ev."quote_id"
+           AND nv."organization_id" = ev."organization_id"
+           AND nv."deleted_at" IS NULL
+           AND nv."version_number" > ev."version_number"
+          WHERE ev."quote_id" = q."id"
+            AND ev."organization_id" = q."organization_id"
+            AND ev."deleted_at" IS NULL
+            AND ev."recipient_contact_id" = q."target_contact_id"
+            AND nv."created_at" < (
+              SELECT min(sa."first_sent_audit_at")
+              FROM sent_audit sa
+              WHERE sa."quote_id" = q."id"
+                AND sa."organization_id" = q."organization_id"
+                AND sa."first_sent_audit_at" < '2026-12-13T15:49:00Z'::timestamptz
+            )
         )
       THEN 'definite_repair_earliest_version'
       WHEN q."target_contact_id" IS NOT NULL
@@ -94,7 +119,6 @@ classified AS (
         )
       THEN 'suspect_manual_review'
       WHEN q."target_contact_id" IS NULL
-        AND q."target_legacy_unknown" = true
         AND q."recipient_contact_id" IS NOT NULL
         AND (
           EXISTS (
