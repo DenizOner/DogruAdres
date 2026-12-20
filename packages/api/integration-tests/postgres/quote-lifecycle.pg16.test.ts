@@ -890,14 +890,6 @@ async function run() {
     `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
     [`daqt_leg_o_${legSuffix}`, "dact_veli_leg", t2, legCreator]
   )
-  // Create a send row so Migration20261212120000's backfill sees the first
-  // send at t2. v2 is created at t3 (> t2), so its deliberate target must
-  // NOT be overwritten by the legacy backfill.
-  await db.unsafe(
-    `INSERT INTO "da_quote_send" (id, organization_id, quote_id, recipient_contact_id, recipient_name, sent_at, sent_by_person_id, deleted_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,null)`,
-    [`daqs_leg_o_${legSuffix}`, legOrg, `daqt_leg_o_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t2, legCreator]
-  )
   // #784 recordSend overwrote the ACTIVE version at send time (v1).
   await overwriteVersionRecipient(`daqt_leg_o_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy")
   // v2 is a deliberate post-send choice with a NON-NULL target that
@@ -933,6 +925,13 @@ async function run() {
   await db.unsafe(`ALTER TABLE "da_quote_version" ADD COLUMN IF NOT EXISTS "recipient_contact_id" text`)
   for (const flush of pendingVersionOverwrites) await flush()
   await applyMigration(new Migration20261211000001(null as any, null as any))
+  // Insert the backfill send row AFTER Migration20261211000001 creates the
+  // da_quote_send table, BEFORE Migration20261212120000's backfill reads it.
+  await db.unsafe(
+    `INSERT INTO "da_quote_send" (id, organization_id, quote_id, recipient_contact_id, recipient_name, sent_at, sent_by_person_id, deleted_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,null)`,
+    [`daqs_leg_o_${legSuffix}`, legOrg, `daqt_leg_o_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t2, legCreator]
+  )
   await applyMigration(new Migration20261212120000(null as any, null as any))
 
   const [legA] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_a_${legSuffix}`])
