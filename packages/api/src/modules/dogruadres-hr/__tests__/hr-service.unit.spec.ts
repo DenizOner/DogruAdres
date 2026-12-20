@@ -678,4 +678,33 @@ describe("HR service (doubled CRUD seam)", () => {
     expect(result.queued).toBeGreaterThanOrEqual(0)
     expect(cols.notifications.rows.some((r: any) => r.event_action === "document.expiring")).toBe(true)
   })
+
+  it("queueDocumentExpiryNotifications counts inserted receipts via notifyHr_ return value", async () => {
+    const { svc, ctx, ownerAdapter } = makeService()
+    const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
+    await svc.linkEmployeePerson(ORG, emp.id, "daprs_owner", ownerAdapter as any, ctx)
+    // Two documents expiring soon
+    await svc.createDocument(ORG, emp.id, { title: "Cert1", valid_from: "2026-01-01", valid_to: "2026-01-15" }, ownerAdapter, ctx)
+    await svc.createDocument(ORG, emp.id, { title: "Cert2", valid_from: "2026-01-01", valid_to: "2026-01-20" }, ownerAdapter, ctx)
+    // Mock document query to return both docs, and notification INSERT to return inserted rows
+    ctx.transactionManager.execute = async (sql: string) => {
+      if (sql.includes("from da_hr_document")) {
+        return [
+          { id: "doc1", organization_id: ORG, employee_id: emp.id, valid_to: "2026-01-15T00:00:00.000Z" },
+          { id: "doc2", organization_id: ORG, employee_id: emp.id, valid_to: "2026-01-20T00:00:00.000Z" },
+        ]
+      }
+      if (sql.includes("da_hr_notification_receipt")) {
+        return [{ id: `dahnt_${Math.random().toString(16).slice(2)}` }]
+      }
+      return []
+    }
+    // Mock linkedPersonOf_ to return the owner
+    svc.linkedPersonOf_ = async (e: any) => ["daprs_owner"]
+    // Mock protectedOwnerIds_ to return empty (only the linked person)
+    svc.protectedOwnerIds_ = async (orgId: string, c: any) => []
+    const result = await svc.queueDocumentExpiryNotifications(new Date("2026-01-10T00:00:00Z"), ctx)
+    // 2 documents × 1 recipient each = 2 inserted receipts
+    expect(result.queued).toBe(2)
+  })
 })
