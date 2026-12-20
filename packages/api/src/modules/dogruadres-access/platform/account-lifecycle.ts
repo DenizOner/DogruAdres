@@ -380,9 +380,8 @@ export class AccountLifecycleOperations {
       new_values: { request_id: request.id, state: "anonymized", epoch, assessment },
       occurred_at: new Date(),
     })
-    const anonymized = await db.execute(
-      `update da_person
-       set display_name = 'Silinmiş Kullanıcı', mobile_phone = null,
+    await db.execute(
+      `update da_person set display_name = 'Silinmiş Kullanıcı', mobile_phone = null,
            mobile_version = mobile_version + 1,
            disabled_at = coalesce(disabled_at, clock_timestamp()),
            updated_at = clock_timestamp()
@@ -390,6 +389,10 @@ export class AccountLifecycleOperations {
       [personId],
     )
     if (anonymized.length !== 1) throw new IdentityAccessDenied()
+    await db.execute(
+      `delete from da_person_appearance where person_id = ?`,
+      [personId],
+    )
     await db.execute(
       `update da_login_binding set revoked_at = clock_timestamp()
        where person_id = ? and revoked_at is null`,
