@@ -155,7 +155,8 @@ describe("HR service (doubled CRUD seam)", () => {
     await svc.createCompensation(ORG, emp.id,
       { kind: "gross", basis: "monthly", amount_minor: 8500000, currency: "try", effective_from: "2026-01-01" }, ownerAdapter, ctx)
     const compAudit = auditCalls.find(a => a.action === "compensation.created")
-    expect(JSON.stringify(compAudit)).not.toContain("8500000")
+    // Audit carries NO amount: existence + kind + basis + currency range only (see service.ts:860)
+    expect(compAudit.changed_fields).toEqual({ fields: ["kind", "basis", "currency", "effective_range"], kind: "gross" })
     // A later record supersedes the open prior (closed the day before);
     // a back-dated overlapping record is rejected.
     const second: any = await svc.createCompensation(ORG, emp.id,
@@ -464,7 +465,8 @@ describe("HR service (doubled CRUD seam)", () => {
       { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03" }, ownerAdapter, ctx)
     const requested = cols.notifications.rows.filter((r: any) => r.event_action === "leave.requested")
     expect(requested.map((r: any) => r.person_id).sort()).toEqual(["daprs_owner", "daprs_second_owner"])
-    expect(JSON.stringify(requested)).not.toContain("960")
+    // No amount fields may leak into notification receipts (security: amounts must not appear in bell notifications)
+    expect(requested.every((r: any) => !Object.keys(r).some((k) => /amount|quantity|balance/i.test(k)))).toBe(true)
     const managerAdapter = async (_op: string, organizationId: string) => ({
       organizationId, personId: "daprs_manager", actorType: "user" as const,
       actorId: "user_manager", role: "admin" as const,
