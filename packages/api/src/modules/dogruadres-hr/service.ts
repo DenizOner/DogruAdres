@@ -538,6 +538,7 @@ export default class HrModuleService extends HrBaseService {
       work_type: p.work_type ?? null, store_id: p.store_id ?? null,
       start_date: p.start_date, end_date: p.end_date ?? null, end_reason: p.end_reason ?? null,
       is_open: p.end_date == null,
+      retention_class: HR_PERIOD_RETENTION_CLASS,
     }))
   }
 
@@ -1398,6 +1399,7 @@ export default class HrModuleService extends HrBaseService {
         unit: t.unit === "hours" ? "hour" : "day",
         minutes_per_day: t.minutes_per_day ?? null,
         balance_minutes: await this.balanceMinutes_(organizationId, employee.id, t.id, sharedContext),
+        retention_class: HR_LEAVE_RETENTION_CLASS,
       })
     }
     return {
@@ -1418,6 +1420,7 @@ export default class HrModuleService extends HrBaseService {
           unit: r.unit, quantity_minutes: r.quantity_minutes,
           minutes_per_day_snapshot: r.minutes_per_day_snapshot ?? null,
           reason: r.reason ?? null, decision_reason: r.decision_reason ?? null, status: r.status,
+          retention_class: HR_LEAVE_RETENTION_CLASS,
         })),
       },
     }
