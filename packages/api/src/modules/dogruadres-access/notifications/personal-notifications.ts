@@ -349,7 +349,7 @@ ${HR_NOTIFICATION_LIST_UNION_SQL}
             'Başvurunuz reddedildi':appApproved?
             'Başvurunuz onaylandı':opened?
             'Yeni mağaza başvuru hakkı açıldı':'Yeni mağaza başvuru hakkı durduruldu',
-          context:(locked||((appInReview||appCorrection||appRejected||appApproved||hrPeriodClosed)&&!n.organization_name))?'Kişisel hesabınız':n.organization_name,
+          context:(locked||((appInReview||appCorrection||appRejected||appApproved||hrPeriodClosed||permissionsRetired)&&!n.organization_name))?'Kişisel hesabınız':n.organization_name,
           description:locked?
             'Bir tarayıcı oturumunuz kilitlendi. Yeniden açmak için giriş yapabilirsiniz.':hrLinked?
             'Çalışan kaydınız dijital hesabınızla ilişkilendirildi. İK durumunuzu kendi alanınızdan takip edebilirsiniz.':hrPeriodOpened?
