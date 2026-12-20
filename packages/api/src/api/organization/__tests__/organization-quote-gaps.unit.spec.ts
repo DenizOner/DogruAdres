@@ -620,6 +620,20 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     expect(sends).toEqual(makeSend())
   })
 
+  it("__pg_connection__.raw normalizes a result without rows to an empty array", async () => {
+    const executor = resolveQuoteHistoryExecutor_({}, { raw: async () => undefined }, {})
+    await expect(executor.execute("SELECT * FROM page", [])).resolves.toEqual([])
+  })
+
+  it("listContactQuoteHistory treats a non-array page adapter result as an empty page", async () => {
+    const svc = makeSvc()
+    svc.quoteHistoryPgExecute_ = async () => undefined
+    const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 })
+    expect(result.quotes).toEqual([])
+    expect(result.has_more).toBe(false)
+    expect(result.next_cursor).toBeNull()
+  })
+
   it("uses the MikroORM EntityManager connection when the module connection is absent", async () => {
     const calls: string[] = []
     const baseRepository = { __em__: { getConnection: () => ({ execute: async (sql: string) => { calls.push(sql); return await executeRows(sql) } }) } }
