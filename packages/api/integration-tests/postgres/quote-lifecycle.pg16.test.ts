@@ -896,7 +896,9 @@ async function run() {
   // differs from its recipient. This is the sibling that must NOT
   // suppress clearing of v1.
   await seedVersionFull(`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy", t3)
-  await overwriteVersionRecipient(`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy")
+  // v2 target (Mehmet) DIFFERS from v2 recipient (Veli) — deliberate
+  // per-version choice that must survive migration Rule 4.
+  await overwriteVersionRecipient(`daqt_leg_o_${legSuffix}`, 2, "dact_veli_leg", "Veli Legacy")
   // No explicit quote.version_created audit — the quote-level target
   // must be reset by the repair, not preserved by Rule 1.
   await seedAudit(`daqt_leg_o_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
@@ -1042,7 +1044,7 @@ async function run() {
   const [legOv2] = await db.unsafe(`SELECT target_contact_id, target_name, recipient_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=2`, [`daqt_leg_o_${legSuffix}`])
   assert.equal(legOv2.target_contact_id, "dact_mehmet_leg", "O: v2 deliberate mismatch target preserved")
   assert.equal(legOv2.target_name, "Mehmet Legacy")
-  assert.equal(legOv2.recipient_contact_id, "dact_mehmet_leg", "O: v2 recipient mirror preserved")
+  assert.equal(legOv2.recipient_contact_id, "dact_veli_leg", "O: v2 recipient mirror differs from target")
   // Idempotency: second run changes nothing.
   await applyMigration(new Migration20261215000001(null as any, null as any))
   const [legOBagain] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_o_${legSuffix}`])
