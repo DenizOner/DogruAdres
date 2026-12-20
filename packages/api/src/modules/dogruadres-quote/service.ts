@@ -539,12 +539,12 @@ export default class QuoteModuleService extends QuoteBaseService {
     organizationId: string,
     contactId: string,
     options?: { cursor?: string | null; limit?: number },
-    @MedusaContext() sharedContext: QuoteMutationContext = {}
+    @MedusaContext() sharedContext?: QuoteMutationContext
   ) {
     const limit = clampPageLimit_(options?.limit)
     const cursor = decodeQuoteCursor(options?.cursor)
     const executor = resolveQuoteHistoryExecutor_(
-      sharedContext,
+      sharedContext ?? {},
       (this as any).__pg_connection__,
       (this as any).baseRepository_,
       (this as any).quoteHistoryPgExecute_,
