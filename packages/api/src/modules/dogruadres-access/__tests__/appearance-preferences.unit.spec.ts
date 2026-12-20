@@ -167,4 +167,15 @@ describe("KM-20 model and public service execution", () => {
     await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).rejects.toThrow()
     spy.mockRestore()
   })
+
+  it("Access.personalSaveAppearance delegates to appearance_().personalSaveAppearance()", async () => {
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    const mockOps = { personalSaveAppearance: jest.fn().mockResolvedValue(DEFAULT_APPEARANCE) }
+    jest.spyOn(service, "appearance_").mockReturnValue(mockOps)
+
+    const result = await service.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, context({ execute: jest.fn() }))
+
+    expect(result).toEqual(DEFAULT_APPEARANCE)
+    expect(mockOps.personalSaveAppearance).toHaveBeenCalledWith(TOKEN, { theme_mode: "dark" }, expect.anything())
+  })
 })
