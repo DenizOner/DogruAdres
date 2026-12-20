@@ -16,7 +16,7 @@ This directory and its companion workflows under `.github/workflows/` implement 
 
 ## B22 source-marker inventory and extraction boundary
 
-- \`quality/ci/b22-scenario-manifest.json\` inventories **202** direct line-start B22 source markers across the monolithic runner, its PG16 harness and 14 directly invoked local acceptance helpers. The current declaration inventory has 194 \`PASS\`, 5 \`OBSERVED\`, and 3 \`NOT TESTED\` entries; these states are not interchangeable.
+- \`quality/ci/chrome-scenario-manifest.json\` inventories **202** direct line-start B22 source markers across the monolithic runner, its PG16 harness and 14 directly invoked local acceptance helpers. The current declaration inventory has 194 \`PASS\`, 5 \`OBSERVED\`, and 3 \`NOT TESTED\` entries; these states are not interchangeable.
 - Scenario IDs are derived from the exact source path and marker text, not line numbers. A source-file Git blob SHA is pinned in the manifest; moving code without changing the marker preserves the ID, while changing marker/source content requires an explicit manifest refresh.
 - Candidate analysis tags (identity/access, Store lifecycle, Buyer/Seller commerce, documents/review, security/session and reliability) are planning metadata only. Every entry remains owned by \`b22-browser-core\`, uses the shared task-owned fixture boundary, and is marked \`NOT_EXTRACTED\` / not independently runnable.
 - The manifest is a source declaration inventory, not runtime PASS evidence. Actual execution remains proven only by the exact run's producer artifact/log, required markers, artifact hashes and job conclusion. The seven producer-required core markers are cross-checked against this inventory.

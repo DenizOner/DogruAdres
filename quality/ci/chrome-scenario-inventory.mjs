@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 
 const DIRECT_WRITE_MARKER = /process\.stdout\.write\(\s*("(?:\\.|[^"\\])*")\s*\)/gs
-const B22_MARKER = /^(?:PASS|OBSERVED|NOT TESTED|FAIL) B22(?:\b|:)/
+const CHROME_MARKER = /^(?:PASS|OBSERVED|NOT TESTED|FAIL) B22(?:\b|:)/
 
 export function gitBlobSha(contents) {
   const bytes = Buffer.isBuffer(contents) ? contents : Buffer.from(contents, "utf8")
@@ -11,24 +11,24 @@ export function gitBlobSha(contents) {
     .digest("hex")
 }
 
-export function collectB22SourceMarkers(contents) {
+export function collectChromeSourceMarkers(contents) {
   const markers = []
   for (const call of String(contents).matchAll(DIRECT_WRITE_MARKER)) {
     let value
     try {
       value = JSON.parse(call[1])
     } catch {
-      throw new Error("Invalid direct process.stdout.write string literal in B22 source inventory")
+      throw new Error("Invalid direct process.stdout.write string literal in Chrome scenario inventory")
     }
     for (const line of value.split(/\r?\n/)) {
       const marker = line.trimStart().trimEnd()
-      if (B22_MARKER.test(marker)) markers.push(marker)
+      if (CHROME_MARKER.test(marker)) markers.push(marker)
     }
   }
   return markers
 }
 
-export function stableB22ScenarioId(sourcePath, marker) {
+export function stableChromeScenarioId(sourcePath, marker) {
   // FNV-1a 64-bit over UTF-8 source path + marker: stable when line numbers move.
   let hash = 14695981039346656037n
   for (const byte of Buffer.from(sourcePath + "\0" + marker, "utf8")) {

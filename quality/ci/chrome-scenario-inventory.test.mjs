@@ -4,17 +4,17 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 import { PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
-import { collectB22SourceMarkers, gitBlobSha, stableB22ScenarioId } from "./b22-scenario-inventory.mjs"
+import { collectChromeSourceMarkers, gitBlobSha, stableChromeScenarioId } from "./chrome-scenario-inventory.mjs"
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
 const manifest = JSON.parse(readFileSync(
-  new URL("./b22-scenario-manifest.json", import.meta.url),
+  new URL("./chrome-scenario-manifest.json", import.meta.url),
   "utf8",
 ))
 const allowedTags = new Set(manifest.candidateTags)
 
-test("B22 source-marker manifest is bound to exact source blobs", () => {
-  assert.equal(manifest.schema, "B22-SOURCE-MARKER-INVENTORY-v1")
+test("Chrome source-marker manifest is bound to exact source blobs", () => {
+  assert.equal(manifest.schema, "CHROME-SOURCE-MARKER-INVENTORY-v1")
   assert.equal(manifest.executionBoundary.workflowJob, "B22 Chrome Core — Store, Buyer, Seller & ClamAV")
   assert.equal(manifest.executionBoundary.independentlyRunnable, false)
   assert.equal(manifest.executionBoundary.splitStatus, "NOT_EXTRACTED")
@@ -23,7 +23,7 @@ test("B22 source-marker manifest is bound to exact source blobs", () => {
     const bytes = readFileSync(join(repoRoot, source.path))
     assert.equal(gitBlobSha(bytes), source.gitBlobSha,
       "source changed without refreshing B22 marker inventory: " + source.path)
-    const actual = collectB22SourceMarkers(bytes.toString("utf8"))
+    const actual = collectChromeSourceMarkers(bytes.toString("utf8"))
     const expected = manifest.entries
       .filter(entry => entry.sourcePath === source.path)
       .map(entry => entry.marker)
@@ -35,11 +35,11 @@ test("B22 source-marker manifest is bound to exact source blobs", () => {
   }
 })
 
-test("B22 scenario IDs are line-number independent and unique per source marker", () => {
+test("Scenario identifiers are line-number independent and unique per source marker", () => {
   const ids = new Set()
   const pairs = new Set()
   for (const entry of manifest.entries) {
-    assert.equal(entry.id, stableB22ScenarioId(entry.sourcePath, entry.marker))
+    assert.equal(entry.id, stableChromeScenarioId(entry.sourcePath, entry.marker))
     assert.ok(!ids.has(entry.id), "duplicate scenario ID: " + entry.id)
     ids.add(entry.id)
     const pair = entry.sourcePath + "\0" + entry.marker
@@ -57,7 +57,7 @@ test("B22 scenario IDs are line-number independent and unique per source marker"
   }
 })
 
-test("all B22 core producer-required markers are represented in the source inventory", () => {
+test("all core producer-required markers are represented in the source inventory", () => {
   const producer = PRODUCER_DEFINITIONS["b22-browser-core"]
   assert.ok(producer, "B22 core producer definition must remain present")
   const required = producer.tests.flatMap(item => item.markers)

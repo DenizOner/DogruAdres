@@ -1,5 +1,5 @@
 {
-  "schema": "B22-SOURCE-MARKER-INVENTORY-v1",
+  "schema": "CHROME-SOURCE-MARKER-INVENTORY-v1",
   "owner": "b22-browser-core",
   "scope": "The monolithic B22 Store/Buyer/Seller Chrome+HTTPS+PG16 producer and the directly invoked local acceptance source files listed in sourceFiles.",
   "sourceExtraction": "Only line-start B22 markers emitted from direct process.stdout.write(<double-quoted string literal>) calls are inventoried.",
