@@ -234,10 +234,6 @@ export default class HrModuleService extends HrBaseService {
     }
     return inserted
   }
-        }
-      } catch { /* digest queue is best-effort delivery alongside the receipt */ }
-    }
-  }
 
   private async protectedOwnerIds_(organizationId: string, ctx: SharedCtx): Promise<string[]> {
     const manager = this.manager_(ctx)
