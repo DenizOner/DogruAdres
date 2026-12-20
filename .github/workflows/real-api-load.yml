@@ -3,8 +3,10 @@ name: Real API Load (k6)
 # Real-API load acceptance (#752): starts the real Medusa server via the
 # shared real-app runtime (build/migrate/seed/login), then runs k6 business
 # scenarios over real HTTP with persisted-state checks. The legacy synthetic
-# k6-smoke job in mutation-and-load-testing.yml is unchanged. Thresholds are
-# derived from measured baseline run 48865651271 @04deaeba (3 VU x 20s,
+# k6-smoke job in mutation-and-load-testing.yml is unchanged. A separate
+# weekly real-app smoke runs Wednesday 06:13 UTC on a disposable Medusa/PG16
+# runner; its thresholds remain measured CI guards, not production capacity.
+# Its thresholds are derived from measured baseline run 48865651271 @04deaeba (3 VU x 20s,
 # 94 iterations, 659 requests, 1034/1034 checks): http_req_duration
 # med=18.73ms p(95)=41.18ms max=100.25ms -> threshold p(95)<250ms (~6x
 # measured p95, >2x measured max, for CI variance); http_req_failed
@@ -18,6 +20,8 @@ on:
       - "quality/performance/**"
       - ".github/actions/real-app-runtime/**"
       - ".github/workflows/real-api-load.yml"
+  schedule:
+    - cron: "13 6 * * 3"
   workflow_dispatch:
 
 permissions:

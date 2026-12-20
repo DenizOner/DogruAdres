@@ -2,10 +2,10 @@ name: Real Application DAST (OWASP ZAP)
 
 # Passive baseline scan of the REAL Medusa application started as a separate
 # process on a runner-local loopback port against a disposable PostgreSQL 16
-# (#751). The legacy synthetic-target ZAP job in security-deep-audit.yml is
-# unchanged and remains the only scheduled ZAP coverage; this workflow is the
-# real-surface acceptance gate and only runs for relevant API/auth/security
-# changes or manual dispatch (no periodic cost).
+# (#751). A weekly real-app passive baseline runs Wednesday 08:13 UTC against
+# disposable PG16 and synthetic seeded data. The synthetic-target ZAP schedule
+# remains separate. No active scan, production endpoint, or production data is
+# involved; PR/manual triggers remain change-scoped and independently available.
 
 on:
   pull_request:
@@ -16,6 +16,8 @@ on:
       - "quality/security/**"
       - ".github/actions/real-app-runtime/**"
       - ".github/workflows/real-application-dast.yml"
+  schedule:
+    - cron: "13 8 * * 3"
   workflow_dispatch:
 
 permissions:

@@ -1,0 +1,3239 @@
+{
+  "schema": "B22-SOURCE-MARKER-INVENTORY-v1",
+  "owner": "b22-browser-core",
+  "scope": "The monolithic B22 Store/Buyer/Seller Chrome+HTTPS+PG16 producer and the directly invoked local acceptance source files listed in sourceFiles.",
+  "sourceExtraction": "Only line-start B22 markers emitted from direct process.stdout.write(<double-quoted string literal>) calls are inventoried.",
+  "sourceEvidenceLimit": "A source marker declaration is not proof it ran in a particular Actions attempt. Runtime execution is established by the exact producer artifact/log and successful job conclusion.",
+  "executionBoundary": {
+    "workflowJob": "B22 Chrome Core — Store, Buyer, Seller & ClamAV",
+    "suite": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
+    "mainFile": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+    "fixture": "one task-owned PG16/Medusa/Chrome/Redis context shared by the B22 UI flow and local acceptance helpers",
+    "independentlyRunnable": false,
+    "splitStatus": "NOT_EXTRACTED",
+    "reason": "Helpers consume identities, Organizations, Stores, Seller/Buyer, Cart, Offer, PG16 services and browser sessions created by the monolithic runner. Candidate tags are planning metadata, not independently executable suite boundaries."
+  },
+  "candidateTags": [
+    "identity-access",
+    "store-lifecycle",
+    "buyer-seller-commerce",
+    "documents-review",
+    "security-session",
+    "reliability",
+    "cross-domain"
+  ],
+  "producerDefinition": {
+    "artifactName": "b22-core-provenance",
+    "requiredMarkerCount": 7,
+    "requiredMarkers": [
+      "PASS B22 test fixture: two native primary identities prepared for existing signed R1 preflight",
+      "PASS B22 Chrome: M0 canonical Person private mobile GET",
+      "PASS B22 native Mercur product workflow: draft persisted",
+      "PASS B22 Chrome: Organization notification settings real keyboard activation",
+      "PASS B22 Chrome/HTTPS/PG16: verified Owner initial Store applications GET simulated 503",
+      "PASS B22 Chrome: Owner Store draft saved, edited, reloaded",
+      "PASS B22 real audit relay: Owner 30-day closing/withdrawal delivered to Index"
+    ]
+  },
+  "sourceFiles": [
+    {
+      "path": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "gitBlobSha": "6a82ab0d0e3e3fd0d4dcb1548cbf54940ccba48f",
+      "markerCount": 134,
+      "role": "main-monolithic-runner"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
+      "gitBlobSha": "a35984b4aace0d5ea781368ffb984bcb1e65b1f6",
+      "markerCount": 5,
+      "role": "task-owned-pg16-harness"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "gitBlobSha": "c55fe1785acc4477a3e9aa7d7e0ea5feaa96c97b",
+      "markerCount": 8,
+      "role": "core-audit-relay-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "gitBlobSha": "98a43c9133a5f111a24f9679f40ec621774940c7",
+      "markerCount": 14,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/store-commerce-multiorg.accept.ts",
+      "gitBlobSha": "54663b607681c6eb3f9774951010f7366362ed0b",
+      "markerCount": 8,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/personal-journeys.accept.ts",
+      "gitBlobSha": "68bb0da7aa8fa93bcc742b700da469ddecae37e4",
+      "markerCount": 1,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/vehicle-quote-e2e.accept.ts",
+      "gitBlobSha": "1a6ac57bbe910964c2b850c0a9654ae216754cbe",
+      "markerCount": 1,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/store-name-transfer.accept.ts",
+      "gitBlobSha": "71c411ab81510db0395dfc1becb3759832471318",
+      "markerCount": 9,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/scheduled-seller-window.accept.ts",
+      "gitBlobSha": "1eaca67fda2fc528a543f396777965111c878d6a",
+      "markerCount": 1,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/repeated-rename-history.accept.ts",
+      "gitBlobSha": "950e9f04aabb16c8f98b3bebb974e09abe4f8092",
+      "markerCount": 2,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/reactivation-rename-claim.accept.ts",
+      "gitBlobSha": "64a09751c9abbc5e63d199d0115dd5ac19c1271f",
+      "markerCount": 1,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/store-name-transfer-staff-race.accept.ts",
+      "gitBlobSha": "afd3f9bc7f41d50ef131fdaabdb93d8e082f5507",
+      "markerCount": 1,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/order-history.accept.ts",
+      "gitBlobSha": "4b3393e7914e589237db9a8f667b0f5dccb4496d",
+      "markerCount": 4,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/native-member-private-notice.accept.ts",
+      "gitBlobSha": "0e1af03cc4a2f31936099a90fe2a9b2f5d4ccfa0",
+      "markerCount": 1,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      "gitBlobSha": "4523a826d223f36d545acdd24c8571a6464de3b2",
+      "markerCount": 8,
+      "role": "local-acceptance-helper"
+    },
+    {
+      "path": "packages/api/integration-tests/postgres/store-security-policies.accept.ts",
+      "gitBlobSha": "cbc11c1c7fe5b603806537e8fac1c3b9cad9d4af",
+      "markerCount": 4,
+      "role": "local-acceptance-helper"
+    }
+  ],
+  "entries": [
+    {
+      "id": "B22-a19a715c71229f57",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 test fixture: two native primary identities prepared for existing signed R1 preflight",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "cross-domain"
+      ],
+      "producerRequired": true,
+      "producerMarkerPrefix": "PASS B22 test fixture: two native primary identities prepared for existing signed R1 preflight",
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-31e51c5b3273c94d",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: M0 canonical Person private mobile GET, real UI save and PG16 readback, audit/outbox privacy, foreign query400, CSRF403, stale409, no duplicate mutation",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": true,
+      "producerMarkerPrefix": "PASS B22 Chrome: M0 canonical Person private mobile GET",
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-f5a715f163a22681",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 PG16: concurrent Person session creation and mobile POST obey Person-first lock; one no-op write, no deadlock",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-7ffcb121c44ebd8d",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: no personal launcher; old GET/POST 403, historic preference rows untouched",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c963d4a2fb40704f",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 native Mercur product workflow: draft persisted, only selected Seller linked; no visitor writer/permission claim",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": true,
+      "producerMarkerPrefix": "PASS B22 native Mercur product workflow: draft persisted",
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-1170f2705ce1610b",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Organization notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "documents-review"
+      ],
+      "producerRequired": true,
+      "producerMarkerPrefix": "PASS B22 Chrome: Organization notification settings real keyboard activation",
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c210c0902874757e",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Owner Store draft saved, edited, reloaded with version and audit/outbox; stale409, CSRF403, foreign403; zero native Seller applications",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": true,
+      "producerMarkerPrefix": "PASS B22 Chrome: Owner Store draft saved, edited, reloaded",
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-63b0dc8a71771c6b",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 PG16/Chrome: global normalized Store name claim; case/NFKC/native legacy conflicts409, no second application or Seller",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-824ff0a11acb804f",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Platform notification settings real keyboard activation, separate personal HTTPS document and authorized preference GET, target focus",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-1b98bf01a10b6f6a",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: paused company Store draft remains editable but native Owner submit is denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-4924e1caf4ee004c",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: delayed native A draft reply cannot corrupt new B version; B durable update with browser-only malformed 200 remains uncertain, duplicate blocked, two private drafts, no Seller created",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-695839852f8f8d60",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: native successful Store draft POST with parseable mismatched 200 JSON remains uncertain; single persistent B v3, one audit/outbox, no duplicate request or Seller application",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-8fe7ac061a2de2b9",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: platform company Store application pause/reopen, private Owner 403, CSRF 403, native pending on hold, old Store open, audit/outbox and no auto-approval",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-69a7b6250eed2069",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: real Staff Organization provision HTTP201 and protected Owner persisted, two canonical platform_staff audit/outboxes project safely; CSRF/foreign actor/revoked grant denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5f5607c5b23ad0b7",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: native Mercur Seller approval holds company policy SHARE lock, concurrent platform disable waits then commits, one audit/outbox and current Owner notice; post-disable Owner application403; existing Store open; policy reopened",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-7cd22dee9df10a0e",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Staff grant revoke waits during real native Seller approval; HTTP200 and Seller open before revoke commit, later Staff HTTP403; authoritative origin retained",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-115bb24fc5d8ce8f",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Owner grants and revokes private Member Store draft access; separate signed-in Member saves durable Organization draft, cannot submit/grant, revocation blocks stale GET/POST, audit/outbox/notifications retained, zero Seller",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-b94dfd05166d8904",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: same-name active Members with distinct canonical mobiles on pages 1 and 4: Owner revokes only selected page-4 member, other grant remains; exactly one revoke audit/outbox, zero Seller",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-fa5241dc22f3a089",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: two existing active grants with identical later name across page 1 and 4: no ambiguous individual revoke UI/HTTP/audit, both grants intact, zero Seller",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-4b49ea0a34b1bdfc",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: 101 active Members; cross-page identical no-invite names disabled, zero unauthorized grants/audit/outbox, unrelated Organization ignored; last identifiable Member grant/revoke and uncertain POST recovery, audit/outbox, foreign Person 403, invalid cursor 400, zero Seller",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-b686c1d1d35c732c",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/PG16: revoked Member loses draft grant atomically; synthetic same-membership reactivation grants no automatic right; fresh Owner grant and canonical audit/outbox verified",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-6f91ca4e0ae95600",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 native cart ownership: real Medusa Cart belongs to verified Customer, foreign and missing carts denied, Org not attributed, no payment or checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-e9bd1905788a5c37",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 second Owner Store: real application and separate platform approval, two audited Org→Store links, native pending denied then approved; no automatic permission",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-7c7b53a3019bb635",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Mercur 2.4 Store regions: two approved task-only Sellers explicitly linked to native Region; unapproved Seller excluded",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-1358836f47771386",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 native Store BuyerOrg group PriceList capability: native group+Offer-scoped TRY override selected only for matching Store/group; anonymous, foreign group and second Store kept base price; no Person Customer enrollment",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-3e851763ae8f7ba6",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: early authorized HTTPS GET plus repeated Store switches cannot clear a still-pending native grant; PG16 one write/one audit",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-9a72e8468af56c84",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: pending native grant POST A-B-A retains warning and unlocked controls; authorized HTTPS record recheck clears only after PG16 grant and single audit are confirmed",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-6c4af88435aed8c2",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: group-picker Store-switch race: pending native HTTPS GET cannot lock new Store controls, previous result remains uncertain, selection resets; original Store works again",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-fe16d5d2b3d950cd",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: F-01 real idempotent native grant + PG16, delayed 200 after same-Store Buyer edit cannot claim success for new Buyer; exact original-scope read reconciles, no extra audit",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ad5ade217bc73de7",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Buyer catalogue native Seller page 1 and back to 0, bounded no-count HTTP and page 5 rejected, private TRY remains scoped, PG16 audit unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-96446172a81f3c05",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: real native HTTPS revoke/PG16 single audit with browser-only synthetic terminal 503; A-B-A warning and authorized subsequent GET recovery, no second write",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-d467c3afbbfa264f",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 BuyerOrg native private TRY reference: real Chrome/HTTPS/PG16 active Store group grants only 950.25 TRY to Beta, other Store and Buyer base TRY; revoke and Seller suspension hide price, no checkout or audit writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-21515bff57659e90",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 audited Store price group: real Owner Chrome grant/revoke, Mercur SellerCustomerGroup link, Buyer Org PG16 audit/outbox, foreign Person/Store/CSRF denied; no checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-34c661e0f0b4ece7",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: F-02 native HTTPS/PG16 idempotent revoke, browser-only malformed 200 JSON remains uncertain; same-key POST blocked and authorized GET does not guess settlement; no extra audit",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-25c3d1d2972ba923",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Buyer catalogue: real Chrome HTTPS and PG16 two published Mercur Offers under approved Buyer Org, foreign and forged scopes 403/400, no private inventory leakage and no audit writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-18e16df7025bd4d0",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 native TRY Offer list price: two seller-scoped Medusa prices on a shared native variant, EUR-only excluded, browser reference display, no checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-67cddedf25ae09c6",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Buyer Organization Owner follows and unfollows approved Store; foreign/CSRF/replay denied, PG16 v1-v2 and two outboxed audits, no checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-6b8dbc2f0d8b6b77",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: active Beta Owner follows Store then unfollows after Seller Organization suspension removes all catalogue rows; selected Buyer-only list, PG16 v2 and two audits/outboxes, no checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-d06161b0fd56740b",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 suspended Seller Organization: real PG16 legal Owner status hides both approved Offers from active Buyer Beta; reactivation restores, no buyer bypass",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5b3312c17092d71c",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 two platform-approved Stores: each Store's buyer block separately denies whole multi-Store scope; unblock A cannot lift B; both unblocked restores 200, no cart writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-f078847b672aaf1b",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 audited Owner Store Buyer Organization block: two-Store scope 403 if one blocked, idempotent unblock restores 200; no checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-bf6c7eb851c396df",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 native Seller suspension: one Store suspends -> entire two-Store scope 403, native reopen -> 200; no checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-d906d971dcab264e",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 real two-Store Offer Cart: native Mercur Offers and Medusa addToCartWorkflow persist 2 separate Seller links; Chrome read-only scope counts 2 with both Store origin links verified and checkout closed",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c4c245b209991685",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 audited Buyer Organization Cart attribution: real Chrome POST + Foundation PG16 audit/outbox, exact replay, foreign Customer/Organization denied, no Medusa cart mutation or checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c45b329cb9ee6164",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 linked Customer profile reload and buyer Organization privacy-safe UI check",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-404ed21afae30f73",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: native Customer dual-proof, Alpha Member grant and independent Beta Owner eligibility; forged Customer 400, immutable Buyer attribution",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5c2098bdbdb83e5d",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/PG16: separate legal Organization Owner cannot reuse Alpha normalized Store name; Gamma original Seller retained",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-f5109ee4095e8823",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Mercur native split-order POST ingress: real Buyer/Owner/forged Bearer 401, zero OrderGroups, unchanged two-item Cart; no payment or checkout writer",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-28d439c0795bea25",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: native private HTTP and signed-in HTTPS payment callbacks return 403; Cart open, zero OrderGroup and payment links; no provider/capture",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-33343046c0f8fd64",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Alpha/Gamma separate legal Seller Organizations and Beta legal Buyer: two native Offers/Cart, two platform-approved Owner-origin links, wrong issuer 403, each Store block denies full scope, cross-Buyer isolation, independent unblock and audit history, checkout closed",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-1be02d9b4297431b",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Owner role policy: fixed buyer.purchase keeps eligible HTTPS and PG16 checkout L despite legacy setting; zero OrderGroup",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-3c0bf411c9c799ca",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 pre-revocation control: real Customer + immutable Beta Cart attribution + approved Gamma Store + active buyer.purchase passes Foundation L; zero-value Cart remains open",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-81f89805023a28d2",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 real Mercur validate: real Chrome Gamma Store Buyer block denies attributed Beta Cart before OrderGroup/Order/payment writes; unblock restores L without completing Cart",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ed923b29de4750b8",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: authorized zero-value native Mercur split-order persisted one OrderGroup/Order and completed Cart with immutable Beta attribution; no payment or visitor checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-9e3a00ab0e24326e",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 native payment simulation: system provider authorized before L/order; native Mercur persisted single OrderGroup/Order; only then system capture recorded; no external payment, callback or visitor checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-0e8e419b5ca0f8a3",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 native completed Cart retry: second Mercur split-order invocation denied; original OrderGroup/Order and single system-provider capture unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce",
+        "security-session",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-328e471069410b8f",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 native payment denial: pre-authorized system-provider Cart blocked by real Store Owner before L; Mercur rejected with zero OrderGroup/Order/capture and preserved immutable Buyer attribution",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5174bd6397a40d72",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 post-L cutoff: native OrderGroup INSERT waited after validate L, real Chrome Store block committed during wait; checkout persisted one OrderGroup/Order with unchanged Buyer and zero payment; later L denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-8eb8719415b5a02d",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 PostgreSQL expired lock behavior: task-owned one-second lock remained after expiration and rejected reacquisition; only explicit scoped release cleared it; crash recovery is NOT proven",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-951bc706a1bc6eae",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "OBSERVED B22 abrupt Medusa process exit: expired provider lock persists and rejects reacquisition; exact task-only cleanup; checkout recovery BLOCKED",
+      "markerKind": "OBSERVED",
+      "analysisTags": [
+        "buyer-seller-commerce",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-4c86686da592fcc1",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 official Redis provider: independent process exit, live-lock denial, automatic TTL recovery; native Mercur Cart checkout NOT TESTED on Redis",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-bc5100f3d9ca3547",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 native Cart TTL units: actual PostgreSQL Cart lease bounded by 120 seconds on Mercur 2.4; checkout/payment still disabled",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-3e085efe7b361ba8",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 concurrent native Cart checkout: two separate Medusa processes observed shared PostgreSQL Cart lock after L at PG16 OrderGroup INSERT barrier; one completed Cart, one OrderGroup/Order, zero payment, unchanged Buyer attribution",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-58a09914b2e31549",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Owner authority: advisory barrier proved a real grant revocation commit; native Buyer scope remains authorized by protected Owner, not an obsolete self-grant",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-e44a09245d2b6f1a",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 real Mercur validate: protected Owner still authorized after self-grant revoke, but Store Buyer Organization block denies native checkout with zero OrderGroup/Order/payment; unblock restores L",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-0754c8d59bc8b256",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "NOT TESTED B22: successful order placement, authorization/capture with a real payment provider, post-L overlap orchestration, independent exact-PR acceptance",
+      "markerKind": "NOT_TESTED",
+      "analysisTags": [
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-6c92fceb06fd205e",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: explicit buyer.purchase remains mandatory for Alpha Member; cross-Organization, forged actor and revoked Member denied; protected Owner independent",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-b416a28541a42bc7",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Owner grants and revokes Alpha Member buyer.purchase with real audit/outbox, idempotent replay; independent protected Owner authority creates no self-grant",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ba431eca4d4d4957",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: no new Organization Admin assignment; Owner HTTP400, membership/audit unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ac0f5e05834ed33b",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: retired company Admin invitation Owner HTTP400; no invitation or audit write",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-16b1f0fa5eec78df",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: protected Owner excluded from individual products.edit; forged grant/revoke HTTP403, PG16 grant/audit unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ebaa8a19cf44fbb4",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Owner grants active Member scoped products.edit, retry idempotent, foreign Member/staff 403, Owner revokes with PG16 audit/outbox",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-1d05b6c3a98e4d4d",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: Owner revokes legacy Admin products.edit through existing API without restoring Admin grants",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-6c36d7fd56e2ea2e",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Owner member-permission policy: protected Owner grant/list 200 despite legacy setting; revoke 200 with audit/outbox",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c2a35f246124c06d",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 protected Owner mutation negatives: role-only Owner HTTP 403 on membership role-change and invitation revoke; membership/invitation states and canonical audit/outbox unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-1d88cbe61be5761a",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 protected Owner management: active role-only Owner 403 membership/invitation/audit/Store reads, invitation create and membership revoke; no invitations, membership or audit/outbox writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-3ba77240430144ed",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 CR-03 real Chrome/HTTP/PG16: active unprotected Owner 403 for grants and listings; service denies block and revoke, zero audit/outbox writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-9fda5f2d95873382",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 protected Owner management: real pending invitation HTTP 403 for role-only Owner with no DB/audit mutation; same invitation HTTPS 200 revoked by protected Owner with single audit/outbox",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-79b116de38594859",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Owner role policy: fixed invitation.manage keeps Owner HTTPS list200; protected Owner revokes with audit/outbox",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-d7894d3c340a2de1",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 explicit permission: protected Owner reads 200; role-only Admin private reads, role edit and invitation create 403; no PG16 writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-8524621e810fbe54",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Owner role policy: fixed membership.list keeps Owner HTTPS GET200; Admin403; PG16 data unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-a9dbd47d665e3eac",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Owner role policy: fixed products.edit keeps approved Store visible via HTTP with legacy setting; no product intent write",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c84010c0c3d15f24",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 native reconciliation confirmed: real Mercur draft already committed, Foundation reserved, authenticated Chrome repair with canonical audit/outbox and zero duplicate products; absent native record stays reserved",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "cross-domain"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-bb7cdf860959e015",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: protected Owner native draft without self grant, PG16 product_seller/audit/outbox, exact replay no duplicate, conflicting key/foreign Member denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-fd705c16d03a193d",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: native Store member connection unauthorized/foreign/CSRF/forged denied, no SellerMember or audit",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-68c611d0abc012be",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: native Store member connection via Owner UI persisted one SellerMember and one canonical audit; replay unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-bcef2e39cf90f91c",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: denied native Member/Store UI stays visible without product submit; verified association enables product form",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-4cdd0675f10fe265",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: revoked products.edit prevents native Store connection via Owner HTTP; SellerMember and canonical audit unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-4245426358e92f43",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: real native Member product INSERT and Owner products.edit revoke serialized on PG16; committed product/audit predates revoke; next Member HTTP 403 and zero new product",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-27593099a801ecc3",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: native Mercur Seller creation holds company policy SHARE lock, concurrent platform disable waits then commits, single audit/outbox and two Owner notices; later creation403; pending Seller preserved on reopen",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-929fe680ec6a6af9",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: native Seller creation serialized before denied protected Owner removal; Seller pending, Owner remains active, no unauthorized membership audit",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-a7be90b81aa6c3ca",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Seller context UI includes selected Organization and authorized native Seller; missing-Organization HTTP 400 retained",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-aab835d81d1cbd82",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: observer concealed stale Organization UI; same session explicitly locked over CSRF-protected HTTP, fresh Chrome reload lands on the canonical lock screen (never the credential form)",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5c019190beb9b102",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: native pending Seller on page 2 approved, newer Owner Store separately approved, 30 older non-native records fail closed",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-f958ec74684a00b0",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: two Person browsers, platform staff-approved native Seller, Owner sees only approved Store; revoked staff denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-d80b4481b3656d6a",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Owner Store application creates pending native Seller and direct Organization link, replay deduped and foreign Organization denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-a028dd3197aad539",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: native suspension hides only affected Store; unrelated Organization unaffected; approved Store reopens through native workflow",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-dd97673d7a8a15e8",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: native OPEN Seller with no approved_at remains hidden despite platform association and Member link",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-3c7baa86528a1186",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: locked personal session clears Store UI, old opaque cookie rejected and PG16 session locked (unlockable, not revoked)",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5cc5cdd71a3b6936",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: real MFA and dual-proof Member link with two Organization scopes; approved synthetic Store fixtures read and revoked access denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-e950d3924fe07373",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: MFA session differential, real revoked Staff A cookie ordinary/observer Organization GET403; distinct active-current post-recovery Chrome cookie ordinary/observer GET200, CDP requestId correlated and PG16 verified; no secrets logged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-4a63b42492c4f58d",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Store price group F-01/F-02: suspended/de-approved Seller and suspended Buyer GET403; real first-party Member unlink between native HTTP scope and Foundation write denies grant403, zero group/audit mutation",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-8141b45a9f537789",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: primary Customer native MFA Person session and explicit Staff grant changed company policy through HTTPS, CSRF denied, two canonical Customer audit/outboxes and Owner-only notices; foreign audit denied, revoked task 403",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-221239c64f045551",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 PG16: duplicate activity direct SQL 23514; original private draft unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "cross-domain"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-2cb935dacac4e538",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: declared activities and primary activity saved in PG16; foreign and invalid primary denied; reload restores selection",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-94de887062575acc",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Person private Organization draft reload; version-2 reappears in list; Taslağı düzenle opens populated form; zero new draft/Organization/Owner/audit write",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-61fd0c499a85a876",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: Person private Organization draft save/edit, foreign/unauthenticated/CSRF/replay denies, PG16 audit without Organization or Owner",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-57fc51636f86cd24",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 PG16/Chrome: legacy-shaped empty activity draft []/NULL, private GET and visible edit persist same id/person to v2; no Organization/Owner",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-dac7971f637db68c",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: delayed real draft POST locks selection/form; no stale-value rewrite or silent version overwrite",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-7e61b9a5360ecf76",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: 103 private drafts across keyset pages; oldest opened via visible button; foreign Person empty; no Organization/Owner",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-32534ba928fab6f5",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: private applicant withdraws draft; foreign/CSRF/stale/replay denied; persisted audit, no Organization/Owner",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-17007738924cda26",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: delayed reviewer response after pagehide cannot repopulate private application DOM",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-f5f392e0b4421b79",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: upload scans once and same-signature private preview remains unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-36c989d8b2d880fe",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: scanned PNG preview loaded and reviewer approval UI gated",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5cec171cab6e9c81",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: full two-page PDF preview, approval disabled until final page scrolled",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-e79364af17c052cc",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: changed signature triggers genuine re-scan; unchanged reuse; damaged PNG regenerated",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-a62f3ad38e560a8d",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: staff unscanned document denied, applicant original retained, foreign denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "documents-review",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-e26bb2210877b2d5",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: corrected tax certificate resubmission required new upload; two versions retained; withdrawn approval denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "documents-review",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-859514c066625f02",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: PNG drag drop requires visible upload, private hash persisted, multi-drop denied, withdrawn without Organization",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "documents-review",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-792fec0d134c3e0c",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: details-only edit preserves scanned document, submit UI and one private revision",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-e2d35cde9a33eb69",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: page-1 safe document preview still works after page-2 pagination",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5639f9b69fde1376",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: stale staff reject HTTP409 shows visible conflict and never overwrites withdrawn application",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ae4fc31973050469",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: staff starts in_review, applicant sees stage and withdraws; forged and replayed decisions denied, audit preserved",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-2e7966b47877ce71",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: staff UI approve button provisions organization with audit/outbox and protected Owner",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-78aec23f1654881f",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: staff self-review denied on real routes (preview and decision), applicant decision notifications visible with read persistence, processed tab lists decided applications",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "documents-review",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-03800a38d51cbd2a",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: staff UI correction and reject buttons persist audited decisions; anonymous, wrong-task, CSRF-less and revoked-grant attempts denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c6aab0117a8cbb3c",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: reviewer 101 submitted queue pages, unauthorized denied, stale view cleared",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "documents-review",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-d11eae27a7941d51",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: individual business PNG two retained versions, independent staff approval, one Person two protected Owner Organizations, foreign denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "documents-review",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-910147ee598dbe76",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome/HTTP/PG16: 10 MiB tax cert upload, 10 MiB+1 rejection, private download, corrupt-file submit denial, duplicate-tax confidential flag, staff correction, applicant withdrawal, staff approval/protected Owner",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-92270553e82f53cf",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: primary Customer protected in UI, no unlink control, forged unlink403 and unchanged PG16 login/proof/audit",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-4528d1c2d98842b8",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: first Person signup HTTPS/PG16, mandatory mobile400, native Customer to one Person, persistent private self-read, no Organization/Staff grant, safe retry and audit privacy",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-e87aa06dc72e0ee7",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 real PG16: post-primary-proof forced audit failure rolls back six Foundation tables",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "cross-domain"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-38ea28631c0c58db",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "PASS B22 Chrome: distinct real TLS client IPs share login/signup budget per source only; 61st login 429, forged headers ignored, independent source 401/409, no Person mutation",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ef60ef5c4e023298",
+      "sourcePath": "packages/api/integration-tests/postgres/store-ui.exec.ts",
+      "marker": "NOT TESTED B22 Chrome: buyer checkout, independent acceptance and atomic cross-module revocation",
+      "markerKind": "NOT_TESTED",
+      "analysisTags": [
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-fc42febcddd9fc62",
+      "sourcePath": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
+      "marker": "PASS B22 HR migration ledger: unique HR repair recorded and linked_membership_id present on native PG16 child DB\\n",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "cross-domain"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-302df7b40d8dff3b",
+      "sourcePath": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
+      "marker": "PASS B22 PG16 Mercur 2.4.1 migration collision guard: native hashed invites + audited price group, unique repair ledger",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ceda8225b87f7375",
+      "sourcePath": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
+      "marker": "PASS B22 PG16 Mercur 2.4.0 legacy token hash repair: temp-only SHA-256 conversion, old index replaced, no double-hash\\n",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "cross-domain"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-dab5cecf139856af",
+      "sourcePath": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
+      "marker": "PASS B22 PG16 migrated CHECK: valid multi-activity, duplicate 23514 and unchanged row; legacy-shaped []/NULL default on isolated copy",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "cross-domain"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-faf9356863781fb5",
+      "sourcePath": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
+      "marker": "NOT TESTED B22 native HTTP: real MFA/Chrome, verified Member link, approved Store assignment, authorized Store list",
+      "markerKind": "NOT_TESTED",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c44d724c706e81ae",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 audit worker: real Medusa Access/Index job delivered canonical Staff events, ACK and single Index entry on lost-ACK replay; crash recovery NOT TESTED",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-f3a95df270ed2140",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 real audit relay: Owner temporary pause/resume events delivered to Index with redacted envelopes, durable ACKs and single row on retry",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-13d7983d3d374f46",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 real audit relay: Owner 30-day closing/withdrawal delivered to Index, private countdown redacted, durable ACK and lost-ACK retry deduplicated",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": true,
+      "producerMarkerPrefix": "PASS B22 real audit relay: Owner 30-day closing/withdrawal delivered to Index",
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ef86b48a525c07b3",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 real audit relay: native Owner Store follow/unfollow delivered by Medusa worker to Buyer-only Audit Index, two matching envelopes and durable ACKs",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-9bf66d22cd81c3ba",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 real audit relay: platform company policy disable/reopen delivered by native Medusa Access/Index, redacted envelopes, durable ACKs and scoped timeline",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-9d447244ce911388",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 real audit relay: primary native Customer Staff HTTPS policy events delivered with Customer actor, redacted durable ACKs and scoped Owner timeline",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-f1ce689c4e8fdfc0",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 real audit relay: two Owner Store draft sources delivered by native Medusa worker; redacted per-Organization envelopes, single Index rows and durable ACKs",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-290bcadafa13c395",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 real audit relay: Owner grant, Member private Store draft and Owner revocation delivered through native Medusa worker, redacted envelopes, one Index row/ACK each",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-2064eccaf5419ebc",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: legacy approved Store association with native Seller and strong Staff; revoked and foreign Origin HTTP403; single closing/audit/outbox and Owner notice durable; original application proof restored",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-e7dcd8b8498ce589",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: verified Owner initial Store applications GET simulated 503 and malformed response each recover by refresh; actual authorized HTTPS GET, no Store draft/Seller/audit writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": true,
+      "producerMarkerPrefix": "PASS B22 Chrome/HTTPS/PG16: verified Owner initial Store applications GET simulated 503",
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-e21086dac7c7dcfc",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/PG16: concurrent Store draft GET and Person mobile POST both wait Person-first, epoch NOWAIT free, HTTPS200 each, one private audit/outbox, draft unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-434ac0a83dfa50cd",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/PG16: Store draft and Owner closing GET wait Person-first, epoch NOWAIT free, HTTPS200 each, no draft or closing writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-f4a3e98848b8afcf",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome: revoked Member's preserved Store draft submitted once by fresh-MFA protected Owner through native Mercur; duplicate/stale/CSRF/Member denied, PG16 draft/app/ownership/audit/outbox persisted, Seller pending only",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-04cf7083b9632755",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/PG16: two distinct protected Owners same draft/application ID; second HTTPS reserve waits application row before draft; first native claim finish draft NOWAIT free; loser403, creating/submitting and Seller/audit unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-d8b56804f63564a7",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/PG16: before-submit stale draft409/zero Seller; concurrent distinct application keys 201+409, one native pending Seller and one durable Origin/audit/outbox",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "security-session",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ddccb9c6f14331e8",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/PG16: genuine Owner's expired strong proof and temporarily disabled company policy deny same draft with 403, zero native Seller and unchanged private draft",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-7caec03b1d55f548",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/PG16: injected native Seller finalization interruption 503, durable creating/submitting, same/different retry409, no duplicate Seller, fault trigger removed",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-67e5f695a93dc33d",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: revoked Store ownership preserves historical application but hides live Seller status and private rejection reason in Owner HTTP and UI; no new audit",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5538eee964efb4e5",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 real PG16: 51 unrelated audited Store associations do not hide bounded historical Seller proof; revoked candidate denied; global guard retained and fixture rolled back",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-9f7872911c855036",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/PG16: protected platform Staff reasoned pending Seller rejection during company pause, native terminated without approval, private Owner status and redacted notice, one audit/outbox, Owner/CSRF/short reason/replay denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-6bbbd77966ea5729",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/PG16: simultaneous Alpha/Gamma normalized Store name 201+409; one native Seller, one durable application, Origin/audit/outbox, loser zero side effects",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-74408bd8a19dac2e",
+      "sourcePath": "packages/api/integration-tests/postgres/store-draft-lifecycle.accept.ts",
+      "marker": "PASS B22 PG16/Chrome: invisible Store names HTTP400; zero application, native Seller, audit/outbox effects",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5b1a5717ce64aa11",
+      "sourcePath": "packages/api/integration-tests/postgres/store-commerce-multiorg.accept.ts",
+      "marker": "PASS B22 real PG16 native multi-Seller OrderGroup: two Seller-bound Orders share one Group; seller_id group filters include foreign Order, exact native per-Order attribution verified, no payment or finance clearance",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-db6eb41517e9d964",
+      "sourcePath": "packages/api/integration-tests/postgres/store-commerce-multiorg.accept.ts",
+      "marker": "PASS B22-02 real Chrome/HTTPS/PG16: one authorized Organization creates two distinct native pending Sellers, actual independent Staff UI clicks open A then B; cross-target 403, Owner 403, replay 409, grant revoke 403, two current Organization links and canonical audit/outbox, Owner UI sees both",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c304249ea3bf125f",
+      "sourcePath": "packages/api/integration-tests/postgres/store-commerce-multiorg.accept.ts",
+      "marker": "PASS B22 Chrome: one MFA Owner in two active Organizations, Alpha two Staff-approved Stores plus Gamma one; both scoped 200, revoked/foreign 403 and no IDs/names, forged header 400, durable links/outboxes; original fixture restored",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-2824be3d4367a336",
+      "sourcePath": "packages/api/integration-tests/postgres/store-commerce-multiorg.accept.ts",
+      "marker": "OBSERVED B22 native Redis workflow execution persisted after crash",
+      "markerKind": "OBSERVED",
+      "analysisTags": [
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-cda3554ccb6c7c8f",
+      "sourcePath": "packages/api/integration-tests/postgres/store-commerce-multiorg.accept.ts",
+      "marker": "OBSERVED B22 native Redis crash orphan before retry; diagnosis only, not PASS",
+      "markerKind": "OBSERVED",
+      "analysisTags": [
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-8f58029a63265040",
+      "sourcePath": "packages/api/integration-tests/postgres/store-commerce-multiorg.accept.ts",
+      "marker": "OBSERVED B22 native Redis checkpoint retry returned success; checking SQL uniqueness",
+      "markerKind": "OBSERVED",
+      "analysisTags": [
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-2f448db5bc1c321e",
+      "sourcePath": "packages/api/integration-tests/postgres/store-commerce-multiorg.accept.ts",
+      "marker": "PASS B22 Redis native Cart crash recovery: authorized zero-value Cart blocked before OrderGroup INSERT, independent live lock denied, process group terminated, real 120s TTL recovery, one OrderGroup/Order, unchanged Buyer, zero payment",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce",
+        "security-session",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-1820ec5a77d2630e",
+      "sourcePath": "packages/api/integration-tests/postgres/store-commerce-multiorg.accept.ts",
+      "marker": "OBSERVED B22 Redis native Cart end-to-end order recovery deferred: native Mercur retry did not complete; 120s TTL and lock denial were observed, zero payment preserved, one OrderGroup/Order recovery NOT PROVEN; upstream limitation tracked under #464",
+      "markerKind": "OBSERVED",
+      "analysisTags": [
+        "buyer-seller-commerce",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-bae6c568ee4a58bd",
+      "sourcePath": "packages/api/integration-tests/postgres/personal-journeys.accept.ts",
+      "marker": "PASS B22 Chrome: real secondary Customer unlink control, authorized POST and refreshed GET, PG16 revocation and retired credential, stale native GET denied",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-0eaf6852e6900812",
+      "sourcePath": "packages/api/integration-tests/postgres/vehicle-quote-e2e.accept.ts",
+      "marker": "PASS B22 Chrome+HTTP+PG16 E2E: full Vehicle, Rehber-Vehicle, multi-item Manual Quote lifecycle, PDF/JPG export, archived read-only & negative paths verified",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "documents-review"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-36243d7584a82f21",
+      "sourcePath": "packages/api/integration-tests/postgres/store-name-transfer.accept.ts",
+      "marker": "PASS B22 PG16: future native Seller approval denies real zero-payment pre-Order hook; no OrderGroup/Cart mutation; approval timestamp restored",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-cad4e57674881774",
+      "sourcePath": "packages/api/integration-tests/postgres/store-name-transfer.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: native scheduled Seller closure denies actual zero-payment Cart before OrderGroup, preserves open Cart, and restores exact PG16 bounds; subsequent lawful native Order completes once",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-20a24ee60ffe895c",
+      "sourcePath": "packages/api/integration-tests/postgres/store-name-transfer.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: in-flight rename claim Owner+Staff read, safe disabled UI, POST409, no new decision audit; synthetic PG status restored",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-01c743c45463fa79",
+      "sourcePath": "packages/api/integration-tests/postgres/store-name-transfer.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: assigned recipient B reopens same native Seller before source A 30-day hold expires, Staff HTTP200, Owner403, replay409; missing transfer outbox HTTP409 review-only with zero audit; one claim+completion outbox and Owner receipt",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-a298b529a4813b63",
+      "sourcePath": "packages/api/integration-tests/postgres/store-name-transfer.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: completed native source OrderGroup/Order IDs, Order-Cart FK, source Seller/Offer and immutable Buyer attribution unchanged across A→B transfer, A same-ID recovery and B name adoption; zero payment",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-65e00731a9723543",
+      "sourcePath": "packages/api/integration-tests/postgres/store-name-transfer.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: pre-existing native two-Seller Cart identity, Customer, line/Offer/Seller links and immutable Buyer attribution unchanged across A→B name right assignment, A same-ID recovery and B native adoption; historical Orders NOT TESTED",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-2596d32ac73b3208",
+      "sourcePath": "packages/api/integration-tests/postgres/store-name-transfer.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: recipient B native name and URL adopted after source A vacates, historical 30-day hold retained, unrelated Store C HTTP409 before/after, Staff approval and audit/outbox durable",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-609f0f73f28aa557",
+      "sourcePath": "packages/api/integration-tests/postgres/store-name-transfer.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: transferred old name remains reserved for B after source hold day 30, C HTTPS409 without request/audit, original timestamp restored, B native adoption succeeds",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "cross-domain"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-27e3def28e284bb6",
+      "sourcePath": "packages/api/integration-tests/postgres/store-name-transfer.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: exceptional suspended Seller name-right assigned to approved separate Store; Owner new name and Staff reopen same ID, native/Order untouched before rename, foreign/CSRF/replay denied, audit/outbox and recipient reservation",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-23c245dce1f3e8d4",
+      "sourcePath": "packages/api/integration-tests/postgres/scheduled-seller-window.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: planned native Seller closure Buyer catalogue before=visible, during=hidden, after=visible, reversed=hidden; unrelated Store visible, original PG16 schedule restored, no audit or checkout",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "store-lifecycle",
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-3be9547fd1704b4d",
+      "sourcePath": "packages/api/integration-tests/postgres/repeated-rename-history.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: repeated B name with two lawful approvals reopens same native Seller once using newest proven name+URL; forged newest handle returns 409 and no reactivation audit; Owner denied, Staff HTTP200, replay409",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-f50ef8fd2e9afab6",
+      "sourcePath": "packages/api/integration-tests/postgres/repeated-rename-history.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: real A-B-C-B-D native Seller rename history, two lawful B approvals, latest name+URL provenance, forged newest handle HTTP409, final Staff HTTP200, unique audits/outbox and Owner private readback; historical timestamp restored",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-b179391dd3e841d1",
+      "sourcePath": "packages/api/integration-tests/postgres/reactivation-rename-claim.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: unresolved post-native Store reactivation claim blocks prior Staff rename HTTP409 and new Owner rename HTTP409; Owner withdraws old request, no extra rename audit or native Seller change, later reconciliation remains available",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-d3a068d7f8ad0a48",
+      "sourcePath": "packages/api/integration-tests/postgres/store-name-transfer-staff-race.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: two independent strong Staff Persons race same first Store name-right transfer on observed PG advisory lock; HTTP201+409, one transfer/audit/outbox, replay200, both native Seller IDs unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-065221a7e900c2c1",
+      "sourcePath": "packages/api/integration-tests/postgres/order-history.accept.ts",
+      "marker": "PASS B22 Chrome: OrderGroup history HTTPS/PG16 verified Buyer reads own zero-value completed OrderGroup, keyboard Space and accessible label/status render private minimal items; no audit writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "buyer-seller-commerce"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-7a571ddbbe5e553d",
+      "sourcePath": "packages/api/integration-tests/postgres/order-history.accept.ts",
+      "marker": "PASS B22 Chrome: OrderGroup history HTTPS/PG16 unrelated verified native Customer denied foreign Buyer OrderGroup 403, generic body, no audit writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-d382d65c9792a609",
+      "sourcePath": "packages/api/integration-tests/postgres/order-history.accept.ts",
+      "marker": "PASS B22 Chrome: historical OrderGroup authorized own-Org Customer denies foreign completed OrderGroup HTTP403 with no private fields or audit/outbox writes",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ab9663307cfd725a",
+      "sourcePath": "packages/api/integration-tests/postgres/order-history.accept.ts",
+      "marker": "PASS B22 Chrome: historical OrderGroup revoked Buyer cookie HTTP403 generic response, audit/outbox unchanged; isolated session restored and own order HTTP200",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-0032d03387c3598e",
+      "sourcePath": "packages/api/integration-tests/postgres/native-member-private-notice.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: second Person native SellerMember linked through Owner UI; member GET403, test-only protected Owner GET200 own queued receipt and 2/2 coverage, foreign Org403, reversible role removal GET403 and no mailbox delivery/finalizer",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-1431f44fec448dc9",
+      "sourcePath": "packages/api/integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: after second Owner native SMTP 250, first Owner HTTPS/UI keeps own accepted-not-delivered status; unlinked second Owner and foreign Org HTTP403; canonical receipts remain 2, no terminal finalization",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-349fcc5ade1dd428",
+      "sourcePath": "packages/api/integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      "marker": "PASS B22 real closing security: concurrent HTTP 200+409 one commit; revoked Owner/stale session HTTP403 no writes; expired 30-day withdraw HTTP409 no writes; both active Owners read private notices, two receipts each; native Seller unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-093066aaf1d04ea9",
+      "sourcePath": "packages/api/integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      "marker": "PASS B22 real Owner 30-day closing intent/withdraw: Chrome/HTTPS/PG16, exact server deadline, protected Owner notices, whole-Cart L deny then restore, CSRF/foreign/replay denied; native Seller unchanged; irreversible finalization disabled",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-34e3697c03786821",
+      "sourcePath": "packages/api/integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: concurrent full Store-list refresh during committed pending Owner pause preserves second selected Seller and starts zero premature pause GET; uncertain response keeps both actions locked until authorized readback",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5c7be5b615bee1d0",
+      "sourcePath": "packages/api/integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: Owner refresh during real committed pause POST with HTTP200 response held starts zero premature GET, keeps Store selector and both buttons locked; release gives uncertain, only post-settle authorized GET reopens controls",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c90ee6541eac2d11",
+      "sourcePath": "packages/api/integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      "marker": "PASS B22 Chrome/HTTPS/PG16: actual Owner pause/resume each persisted once but client HTTP200 truncated JSON or mismatched Organization response remained uncertain; both buttons disabled until fresh authorized GET, no replay and two durable audit/outbox",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-c634879ef803adbe",
+      "sourcePath": "packages/api/integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      "marker": "PASS B22 real Owner temporary pause/resume: Chrome/HTTPS/PG16 UI, same native Seller ID/name and existing Cart, two audit/outbox, CSRF/foreign/replay/platform-suspend denied, two-Store final L blocked then restored; checkout remains closed",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "buyer-seller-commerce",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-b1770c9baf6294b4",
+      "sourcePath": "packages/api/integration-tests/postgres/store-closing-lifecycle.accept.ts",
+      "marker": "PASS B22 real Owner pause concurrency/authorization: two HTTPS requests 200+409, one durable pause; revoked Owner and stale strong session denied without writes; resume restores unchanged Seller",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-ca5aae3d6d23a6ce",
+      "sourcePath": "packages/api/integration-tests/postgres/store-security-policies.accept.ts",
+      "marker": "PASS B22 Chrome: native Admin SMTP same-origin MFA/grant GET200, browser save/version/PG16/refresh, stale409 unchanged, unauthorized/expired/revoked403, real503 form hidden and same-document private reset; disabled synthetic SMTP, no send",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle",
+        "documents-review",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-4e7dc2f70a0f50a0",
+      "sourcePath": "packages/api/integration-tests/postgres/store-security-policies.accept.ts",
+      "marker": "PASS B22 Owner role policy: fixed membership.manage under legacy setting; real Owner HTTP legacy Admin reduction audited",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-f8ebb76b34e8fdd4",
+      "sourcePath": "packages/api/integration-tests/postgres/store-security-policies.accept.ts",
+      "marker": "PASS B22 Owner role policy: fixed audit.timeline.read keeps Owner HTTPS200 and Admin403; PG16 membership/audit/outbox unchanged",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "store-lifecycle"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-13f4f7d9f733cc66",
+      "sourcePath": "packages/api/integration-tests/postgres/store-security-policies.accept.ts",
+      "marker": "PASS B22 native organization.read role policy: protected Owner remains allowed with legacy setting; Admin/Member unchanged, foreign/role-only Owner denied, native ingress401",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "identity-access",
+        "security-session"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    }
+  ]
+}

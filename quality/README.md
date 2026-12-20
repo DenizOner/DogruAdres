@@ -10,9 +10,24 @@ This directory and its companion workflows under `.github/workflows/` implement 
   - `dependency-cruiser`, `ast-grep`, `jscpd` on source/config changes (`architecture-and-code-quality.yml`).
   - `OSV-Scanner` on `bun.lock` / `package.json` changes and `Semgrep CE` (OSS local rules only) on source changes (`security-deep-audit.yml`).
 - **Class C (Risk-based deep checks):** `StrykerJS` mutation testing on critical `dogruadres-access` and `dogruadres-vehicle` modules (`mutation-and-load-testing.yml`).
-- **Class D (Periodic weekly):** Full-history `Gitleaks`, full `actionlint`/`zizmor`, `Knip` unused inventory, `OSV-Scanner`, `Semgrep CE`, `OWASP ZAP` ephemeral baseline, `StrykerJS`, and `k6 OSS` ephemeral load smoke.
+- **Class D (Periodic weekly):** Full-history `Gitleaks`, full `actionlint`/`zizmor`, `Knip` unused inventory, `OSV-Scanner`, `Semgrep CE`, synthetic-target `OWASP ZAP`, `StrykerJS`, and synthetic `k6 OSS` smoke; additionally, separate real Medusa + disposable PG16 k6 and passive ZAP runs execute weekly on Wednesday.
 - **Class E (On-demand):** `workflow_dispatch` on all four workflows.
 
+
+## B22 source-marker inventory and extraction boundary
+
+- \`quality/ci/b22-scenario-manifest.json\` inventories **202** direct line-start B22 source markers across the monolithic runner, its PG16 harness and 14 directly invoked local acceptance helpers. The current declaration inventory has 194 \`PASS\`, 5 \`OBSERVED\`, and 3 \`NOT TESTED\` entries; these states are not interchangeable.
+- Scenario IDs are derived from the exact source path and marker text, not line numbers. A source-file Git blob SHA is pinned in the manifest; moving code without changing the marker preserves the ID, while changing marker/source content requires an explicit manifest refresh.
+- Candidate analysis tags (identity/access, Store lifecycle, Buyer/Seller commerce, documents/review, security/session and reliability) are planning metadata only. Every entry remains owned by \`b22-browser-core\`, uses the shared task-owned fixture boundary, and is marked \`NOT_EXTRACTED\` / not independently runnable.
+- The manifest is a source declaration inventory, not runtime PASS evidence. Actual execution remains proven only by the exact run's producer artifact/log, required markers, artifact hashes and job conclusion. The seven producer-required core markers are cross-checked against this inventory.
+- Do not split a tagged area into a separate job until its fixture is independently created and torn down, no-cross-shard-state is demonstrated, producer provenance is exact-SHA/run-attempt bound, and the complete parallel acceptance workflow has three consecutive successful runs. The Redis Cart's natural 120-second lease and native audit/worker recovery semantics must remain unchanged.
+
+## Periodic real-application acceptance
+
+- `.github/workflows/real-api-load.yml` runs every Wednesday at **06:13 UTC** and remains available for relevant PR changes and manual dispatch. It starts a fresh real Medusa server with a disposable PostgreSQL 16.15 service, executes the measured k6 business scenarios, verifies every expected scenario check, and runs its named negative-threshold control.
+- `.github/workflows/real-application-dast.yml` runs every Wednesday at **08:13 UTC** and remains available for relevant PR changes and manual dispatch. It scans the fresh real Medusa loopback service anonymously and with a synthetic authenticated account using passive ZAP baseline checks only.
+- The scheduled jobs are separated by two hours; each has a 45-minute timeout and its own runner/database. Reports are retained for seven days. Their combined configured upper bound is 90 GitHub-hosted runner minutes per week (actual runtime is measured and usually lower). The jobs do not target production hosts, production databases, production accounts, or production documents.
+- The real-app jobs complement rather than replace the synthetic scheduled k6/ZAP checks. The k6 thresholds are measured CI regression guards, not production capacity claims; the ZAP workflow is passive baseline analysis, not an active penetration test.
 
 ## Coverage and test-evidence contract
 

@@ -1,0 +1,84 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+import test from "node:test"
+import { PRODUCER_DEFINITIONS } from "./produce-provenance.mjs"
+import { collectB22SourceMarkers, gitBlobSha, stableB22ScenarioId } from "./b22-scenario-inventory.mjs"
+
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
+const manifest = JSON.parse(readFileSync(
+  new URL("./b22-scenario-manifest.json", import.meta.url),
+  "utf8",
+))
+const allowedTags = new Set(manifest.candidateTags)
+
+test("B22 source-marker manifest is bound to exact source blobs", () => {
+  assert.equal(manifest.schema, "B22-SOURCE-MARKER-INVENTORY-v1")
+  assert.equal(manifest.executionBoundary.workflowJob, "B22 Chrome Core — Store, Buyer, Seller & ClamAV")
+  assert.equal(manifest.executionBoundary.independentlyRunnable, false)
+  assert.equal(manifest.executionBoundary.splitStatus, "NOT_EXTRACTED")
+
+  for (const source of manifest.sourceFiles) {
+    const bytes = readFileSync(join(repoRoot, source.path))
+    assert.equal(gitBlobSha(bytes), source.gitBlobSha,
+      "source changed without refreshing B22 marker inventory: " + source.path)
+    const actual = collectB22SourceMarkers(bytes.toString("utf8"))
+    const expected = manifest.entries
+      .filter(entry => entry.sourcePath === source.path)
+      .map(entry => entry.marker)
+    assert.deepEqual(actual, expected,
+      "source B22 line-start markers changed without an inventory update: " + source.path)
+    assert.equal(source.markerCount, actual.length)
+    assert.equal(new Set(actual).size, actual.length,
+      "duplicate source marker in " + source.path)
+  }
+})
+
+test("B22 scenario IDs are line-number independent and unique per source marker", () => {
+  const ids = new Set()
+  const pairs = new Set()
+  for (const entry of manifest.entries) {
+    assert.equal(entry.id, stableB22ScenarioId(entry.sourcePath, entry.marker))
+    assert.ok(!ids.has(entry.id), "duplicate scenario ID: " + entry.id)
+    ids.add(entry.id)
+    const pair = entry.sourcePath + "\0" + entry.marker
+    assert.ok(!pairs.has(pair), "duplicate source marker: " + pair)
+    pairs.add(pair)
+    assert.ok(entry.analysisTags.length > 0)
+    for (const tag of entry.analysisTags) assert.ok(allowedTags.has(tag), "unknown analysis tag: " + tag)
+    assert.equal(entry.currentOwnerJob, "b22-browser-core")
+    assert.equal(entry.independentlyRunnable, false)
+    assert.equal(entry.splitStatus, "NOT_EXTRACTED")
+    const kind = entry.marker.startsWith("NOT TESTED") ? "NOT_TESTED" :
+      entry.marker.startsWith("OBSERVED") ? "OBSERVED" :
+      entry.marker.startsWith("FAIL") ? "FAIL" : "PASS"
+    assert.equal(entry.markerKind, kind)
+  }
+})
+
+test("all B22 core producer-required markers are represented in the source inventory", () => {
+  const producer = PRODUCER_DEFINITIONS["b22-browser-core"]
+  assert.ok(producer, "B22 core producer definition must remain present")
+  const required = producer.tests.flatMap(item => item.markers)
+  assert.deepEqual(manifest.producerDefinition.requiredMarkers, required)
+  for (const marker of required) {
+    const entry = manifest.entries.find(item => item.producerRequired && item.marker.startsWith(marker))
+    assert.ok(entry, "producer-required marker missing from source inventory: " + marker)
+  }
+  for (const entry of manifest.entries) {
+    const match = required.find(marker => entry.marker.startsWith(marker)) ?? null
+    assert.equal(entry.producerRequired, match !== null)
+    assert.equal(entry.producerMarkerPrefix, match)
+  }
+})
+
+test("source inventory preserves PASS, OBSERVED and NOT TESTED as distinct states", () => {
+  const counts = Object.fromEntries(["PASS", "OBSERVED", "NOT_TESTED", "FAIL"].map(kind => [
+    kind,
+    manifest.entries.filter(entry => entry.markerKind === kind).length,
+  ]))
+  assert.deepEqual(counts, { PASS: 194, OBSERVED: 5, NOT_TESTED: 3, FAIL: 0 })
+  assert.equal(manifest.sourceFiles.length, 16)
+  assert.equal(manifest.entries.length, 202)
+})
