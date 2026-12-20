@@ -491,6 +491,12 @@ async function verifyLegacyTargetImpactAnalysisSql() {
     const uncertain = await insertQuote(tx, "uncertain", { recipientContactId: target, unknown: true, status: "sent", sentAt: "2026-12-12T10:00:00Z" })
     await insertSend(tx, uncertain, "uncertain", target, false)
 
+    // The repair migration also flags legacy rows that still have the default
+    // unknown=false value. The analysis must count them in the same bucket,
+    // rather than requiring the migration's postcondition to be pre-existing.
+    const uncertainUnflagged = await insertQuote(tx, "uncertain-unflagged", { recipientContactId: target, unknown: false })
+    await insertSend(tx, uncertainUnflagged, "uncertain-unflagged", target, false)
+
     // Bucket: already_correct_explicit — an auditable post-boundary target choice
     // takes precedence over the legacy heuristics.
     const explicit = await insertQuote(tx, "explicit", { targetContactId: other, recipientContactId: target })
@@ -528,7 +534,7 @@ async function verifyLegacyTargetImpactAnalysisSql() {
     ["definite_repair_direct", 1],
     ["definite_repair_earliest_version", 1],
     ["suspect_manual_review", 1],
-    ["uncertain_stays_unknown", 1],
+    ["uncertain_stays_unknown", 2],
   ] as [string, number][]
   if (JSON.stringify(actual) !== JSON.stringify(expected)) {
     const diagnostic = await db.begin(async (tx: Query) => {
