@@ -51,19 +51,16 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
  *     created after) and the overwrite is unprovable, so reset
  *     applies. PG16 scenario N (v2 created t1 < send t2, send back to
  *     the original target) proves preservation.
- *  4. Version rows of candidates (and any version whose target equals
- *     its own recipient while a backfilled send exists for a quote
- *     whose legacy recipient equals that backfilled send) are cleared
- *     to NULL as unproven — EXCEPT versions whose target differs from
- *     the version's OWN recipient (a deliberate per-version choice,
- *     e.g. E/F v2 Mehmet/Can): those snapshots must survive even when
- *     the quote-level target was reset by rule 3. Without this guard
- *     the E/F scenarios were being wiped by this step (proven by PG16
- *     CI runs 49539785540 / 49564693405). The guard replaces the
- *     earlier explicit-audit NOT EXISTS clause entirely: an audit can
- *     only prove a choice existed, never which contact it named, and
- *     the target≠recipient predicate is self-sufficient evidence on
- *     the row itself.
+ *  4. Version rows of candidates are cleared to NULL as unproven when
+ *     the version's own target equals its own recipient and a backfilled
+ *     send exists for that recipient — EXCEPT the row-level identity
+ *     `target != recipient` is self-sufficient: a version with a
+ *     deliberate per-version target (e.g. E/F v2 Mehmet/Can) simply
+ *     fails the `target = recipient` predicate and is never touched.
+ *     The earlier quote-wide NOT EXISTS guard was removed because it
+ *     suppressed clearing of one equal-target version merely because a
+ *     SIBLING version had a deliberate mismatch. Each version is now
+ *     evaluated independently at its own row scope.
  *  5. Remaining non-deleted quotes with target_contact_id NULL,
  *     recipient_contact_id NOT NULL, and ANY send evidence (a real
  *     send row or a `quote.sent_recorded` audit) are flagged
@@ -195,18 +192,6 @@ export class Migration20261215000001 extends Migration {
                 AND bs."deleted_at" IS NULL
                 AND bs."id" LIKE 'daqs_backfill_%'
                 AND bs."recipient_contact_id" = v."recipient_contact_id"
-            )
-            AND NOT EXISTS (
-              -- Deliberate-choice guard (rule 4): a version whose target
-              -- DIFFERS from its own recipient record is never cleared,
-              -- even when the quote is a reset candidate. The buggy
-              -- equal-target rows are exactly what rule 3 promotes.
-              SELECT 1 FROM "da_quote_version" dv
-              WHERE dv."quote_id" = v."quote_id"
-                AND dv."organization_id" = v."organization_id"
-                AND dv."deleted_at" IS NULL
-                AND dv."target_contact_id" IS NOT NULL
-                AND dv."target_contact_id" IS DISTINCT FROM dv."recipient_contact_id"
             )
         );
     `)

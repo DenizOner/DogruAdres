@@ -15,8 +15,14 @@
 --     backfilled recipient but the strict repair conditions do not all
 --     hold (e.g. earliest version is not the active version, or an
 --     audit precedes the earliest version) → manual review.
---   bucket C (uncertain_unknown): target already NULL + unknown=true
---     with send evidence → stays unknown, no action needed.
+--   bucket C (uncertain_stays_unknown): target NULL + recipient NOT NULL
+--     with any send evidence (a da_quote_send row or a quote.sent_recorded
+--     audit). This includes rows that already carry
+--     target_legacy_unknown=true AND rows that still carry the legacy
+--     default target_legacy_unknown=false — the migration rule 5 flags
+--     the latter, so the analysis intentionally counts them together
+--     rather than requiring the migration's postcondition to be
+--     pre-existing. → stays unknown, no manual action needed.
 --   bucket D (already_correct): everything else (target proven or
 --     never-sent) → untouched by the repair.
 --

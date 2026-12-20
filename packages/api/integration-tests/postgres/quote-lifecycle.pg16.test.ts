@@ -875,6 +875,32 @@ async function run() {
   await seedAudit(`daqt_leg_m_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
   await seedAudit(`daqt_leg_m_${legSuffix}`, "quote.version_created", "2026-12-14T12:00:00Z", ["active_version", "title", "items", "total_kurus"])
 
+  // O (Rule 4 quote-wide guard regression): v1 has target = recipient
+  // (overwritten legacy target that must be cleared), v2 has target !=
+  // recipient (deliberate version-level choice that must be preserved).
+  // The quote qualifies for legacy-unknown treatment (no explicit
+  // post-boundary audit). The Rule 4 NOT EXISTS guard previously used
+  // to scan ALL quote versions and suppress clearing v1 merely because
+  // v2 had a deliberate mismatch. After the fix each version is
+  // evaluated independently: v1's target must be cleared, v2's must
+  // survive.
+  await seedQuoteFull(`daqt_leg_o_${legSuffix}`, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await seedVersionFull(`daqt_leg_o_${legSuffix}`, 1, "dact_ahmet_leg", "Ahmet Legacy", t1)
+  await db.unsafe(
+    `UPDATE "da_quote" SET status='sent', recipient_contact_id=$2, recipient_name='Veli Legacy', recipient_channel='manual', sent_at=$3, sent_by_person_id=$4, active_version=2, updated_at=$3 WHERE id=$1`,
+    [`daqt_leg_o_${legSuffix}`, "dact_veli_leg", t2, legCreator]
+  )
+  // #784 recordSend overwrote the ACTIVE version at send time (v1).
+  await overwriteVersionRecipient(`daqt_leg_o_${legSuffix}`, 1, "dact_veli_leg", "Veli Legacy")
+  // v2 is a deliberate post-send choice with a NON-NULL target that
+  // differs from its recipient. This is the sibling that must NOT
+  // suppress clearing of v1.
+  await seedVersionFull(`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy", t3)
+  await overwriteVersionRecipient(`daqt_leg_o_${legSuffix}`, 2, "dact_mehmet_leg", "Mehmet Legacy")
+  // No explicit quote.version_created audit — the quote-level target
+  // must be reset by the repair, not preserved by Rule 1.
+  await seedAudit(`daqt_leg_o_${legSuffix}`, "quote.sent_recorded", t2, ["status", "recipient_name", "recipient_channel", "sent_at"])
+
   // Historical order: 11100001 runs AFTER the legacy sends/edits above,
   // so its active-version backfill + partial daqs_backfill_* insert
   // operate on post-send state exactly as in production.
@@ -1002,11 +1028,26 @@ async function run() {
   assert.equal(legBQuote.recipient_contact_id, "dact_veli_leg", "quote legacy recipient preserved")
   const [legBSends] = await db.unsafe(`SELECT count(*)::int AS n FROM "da_quote_send" WHERE quote_id=$1 AND deleted_at IS NULL AND id LIKE 'daqs_backfill_%'`, [`daqt_leg_b_${legSuffix}`])
   assert.equal(Number(legBSends.n), 1, "backfill send history preserved")
+  // O (Rule 4 quote-wide guard regression): v1 (target = recipient,
+  // overwritten legacy target) must be CLEARED; v2 (target != recipient,
+  // deliberate choice) must be PRESERVED. The quote-level target is
+  // reset to NULL + unknown because there is no explicit audit.
+  const [legOQuote] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_o_${legSuffix}`])
+  assert.equal(legOQuote.target_contact_id, null, "O: quote-level target reset (no explicit audit)")
+  assert.equal(Boolean(legOQuote.target_legacy_unknown), true, "O: quote flagged legacy-unknown")
+  const [legOv1] = await db.unsafe(`SELECT target_contact_id, target_name, recipient_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=1`, [`daqt_leg_o_${legSuffix}`])
+  assert.equal(legOv1.target_contact_id, null, "O: v1 equal-target snapshot cleared (NOT blocked by v2 sibling)")
+  assert.equal(legOv1.target_name, null)
+  assert.equal(legOv1.recipient_contact_id, "dact_veli_leg", "O: v1 legacy recipient mirror preserved")
+  const [legOv2] = await db.unsafe(`SELECT target_contact_id, target_name, recipient_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=2`, [`daqt_leg_o_${legSuffix}`])
+  assert.equal(legOv2.target_contact_id, "dact_mehmet_leg", "O: v2 deliberate mismatch target preserved")
+  assert.equal(legOv2.target_name, "Mehmet Legacy")
+  assert.equal(legOv2.recipient_contact_id, "dact_mehmet_leg", "O: v2 recipient mirror preserved")
   // Idempotency: second run changes nothing.
   await applyMigration(new Migration20261215000001(null as any, null as any))
-  const [legBAgain] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_b_${legSuffix}`])
-  assert.equal(legBAgain.target_contact_id, null)
-  assert.equal(Boolean(legBAgain.target_legacy_unknown), true)
+  const [legOBagain] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_o_${legSuffix}`])
+  assert.equal(legOBagain.target_contact_id, null, "O: idempotent after second run")
+  assert.equal(Boolean(legOBagain.target_legacy_unknown), true, "O: idempotent unknown flag")
   console.log("PASS DA-QUOTE-REPAIR historical-order migration chain + forward repair (buggy reset, explicit preserved)")
 
   // G03 access backfill: only the linked APPROVED application's values.
