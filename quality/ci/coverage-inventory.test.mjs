@@ -192,8 +192,12 @@ describe("full API Jest unit-glob execution contract", () => {
       const workflow = ".github/workflows/identity-organization-foundation.yml"
       mkdirSync(join(root, "packages/api/src/modules/example/__tests__"), { recursive: true })
       mkdirSync(join(root, ".github/workflows"), { recursive: true })
-      writeFileSync(join(root, "packages/api/jest.config.js"),
-        'module.exports.testMatch = ["**/src/**/__tests__/**/*.unit.spec.[jt]s"]\n')
+      writeFileSync(join(root, "packages/api/jest.config.js"), [
+        'if (process.env.TEST_TYPE === "integration:http") {}',
+        'else if (process.env.TEST_TYPE === "unit") {',
+        '  module.exports.testMatch = ["**/src/**/__tests__/**/*.unit.spec.[jt]s"]',
+        '}',
+      ].join("\n"))
       writeFileSync(join(root, suite), "test('example', () => {})\n")
       const fullRun = [
         "jobs:",
@@ -224,8 +228,12 @@ describe("full API Jest unit-glob execution contract", () => {
         "a named subset cannot stand in for the full API unit glob")
 
       writeFileSync(join(root, workflow), fullRun)
-      writeFileSync(join(root, "packages/api/jest.config.js"),
-        'module.exports.testMatch = ["**/src/**/__tests__/**/*.unit.spec.tsx"]\n')
+      writeFileSync(join(root, "packages/api/jest.config.js"), [
+        'if (process.env.TEST_TYPE === "integration:http") {}',
+        'else if (process.env.TEST_TYPE === "unit") {',
+        '  module.exports.testMatch = ["**/src/**/__tests__/**/*.unit.spec.tsx"]',
+        '}',
+      ].join("\n"))
       assert.equal(hasFullApiUnitCoverageStep(root), false,
         "a changed Jest testMatch cannot be silently treated as the known [jt]s glob")
       assert.ok(findOrphans(root).orphans.includes(suite))

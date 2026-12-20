@@ -145,7 +145,7 @@ test("appearance and HR receipt SQL files require exact PG16 test and workflow e
       "  pg16:",
       "    name: MFA migration and transaction — isolated PostgreSQL 16",
       "    steps:",
-      ...cases.flatMap((item, index) => [
+      ...cases.flatMap((item) => [
         "      - name: " + item.id + " acceptance",
         "        run: |",
         "          " + item.command,
