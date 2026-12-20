@@ -1,4 +1,4 @@
-import QuoteModuleService, { resolveQuoteHistoryExecutor_, trustedVersionTarget_ } from "../service"
+import QuoteModuleService, { resolveQuoteHistoryExecutor_, trustedVersionTarget_, trustedQuoteTarget_ } from "../service"
 
 describe("QuoteModuleService target repair unit coverage", () => {
   it("listContactQuoteHistory executes sendsSql when page has rows", async () => {
@@ -164,5 +164,12 @@ describe("QuoteModuleService target repair unit coverage", () => {
     const quoteRow = { target_legacy_unknown: true }
     const result = trustedVersionTarget_(versionRow, quoteRow)
     expect(result).toEqual({ contactId: "c_v", name: "Version Target" })
+  })
+
+  it("trustedQuoteTarget_ returns null contactId when target_contact_id is nullish and not unknown legacy", () => {
+    expect(trustedQuoteTarget_({ target_legacy_unknown: false, target_contact_id: null, target_name: null }))
+      .toEqual({ contactId: null, name: null })
+    expect(trustedQuoteTarget_({ target_legacy_unknown: false, target_contact_id: undefined, target_name: "X" }))
+      .toEqual({ contactId: null, name: "X" })
   })
 })

@@ -332,6 +332,35 @@ describe("DA-QUOTE-REPAIR approve + export with unknown target", () => {
     expect(quoteUpdate.status).toBe("approved")
   })
 
+  test("approveQuote with known target keeps target_legacy_unknown=false", async () => {
+    const svc = makeSvc()
+    let quoteUpdate: any = null
+    svc.listQuotes = async () => [{ ...UNKNOWN_QUOTE, status: "draft", target_legacy_unknown: false }]
+    svc.listQuoteVersions = async () => [{ version_number: 1, ...COMPLETE_COMPANY, deleted_at: null }]
+    svc.updateQuotes = async (d: any) => {
+      quoteUpdate = d
+      return d
+    }
+    await svc.approveQuote(ORG, "daqt_legacy_unknown", actor("p_approver"), TX, { expected_version: 1 })
+    expect(quoteUpdate.target_legacy_unknown).toBe(false)
+    expect(quoteUpdate.status).toBe("approved")
+  })
+
+  test("approveQuote without target_legacy_unknown defaults to false", async () => {
+    const svc = makeSvc()
+    let quoteUpdate: any = null
+    const { target_legacy_unknown: _, ...quoteWithoutFlag } = { ...UNKNOWN_QUOTE, status: "draft" }
+    svc.listQuotes = async () => [quoteWithoutFlag]
+    svc.listQuoteVersions = async () => [{ version_number: 1, ...COMPLETE_COMPANY, deleted_at: null }]
+    svc.updateQuotes = async (d: any) => {
+      quoteUpdate = d
+      return d
+    }
+    await svc.approveQuote(ORG, "daqt_legacy_unknown", actor("p_approver"), TX, { expected_version: 1 })
+    expect(quoteUpdate.target_legacy_unknown).toBe(false)
+    expect(quoteUpdate.status).toBe("approved")
+  })
+
   function exportSvc(quoteRow: any, versionRow: any) {
     const svc = makeSvc()
     svc.listQuotes = async () => [quoteRow]

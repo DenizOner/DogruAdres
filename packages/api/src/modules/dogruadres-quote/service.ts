@@ -544,7 +544,7 @@ export default class QuoteModuleService extends QuoteBaseService {
     const limit = clampPageLimit_(options?.limit)
     const cursor = decodeQuoteCursor(options?.cursor)
     const executor = resolveQuoteHistoryExecutor_(
-      sharedContext ?? {},
+      sharedContext,
       (this as any).__pg_connection__,
       (this as any).baseRepository_,
       (this as any).quoteHistoryPgExecute_,
