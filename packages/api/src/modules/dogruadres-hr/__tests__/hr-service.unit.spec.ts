@@ -725,8 +725,8 @@ describe("HR service (doubled CRUD seam)", () => {
         receiptSequence += 1
         return [{ id: `dahnt_expiry_${receiptSequence}` }]
       }
-      // No protected Owners in this fixture. This is the real helper's
-      // missing-table fail-safe branch, not an override of a private method.
+      // Exercise the real protectedOwnerIds_() method, with one current
+      // protected Owner returned by its membership lookup.
       if (sql.includes("to_regclass")) return [{ present: true }]
       if (sql.includes("from da_organization_membership")) return [{ person_id: "daprs_protected_owner" }]
       return []
