@@ -72,7 +72,9 @@ export { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInpu
 // if an imported model is not a runtime constructor instead of silently
 // registering an invalid value.
 function requireRegisteredModel<T>(name: string, model: T): T {
-  if (typeof model !== "function") {
+  // Medusa model.define() returns a model-definition object, not a
+  // JavaScript constructor. Only a missing export is invalid here.
+  if (model === null || model === undefined) {
     throw new Error(`DOGRUADRES_MODEL_REGISTRATION_INVALID:${name}`)
   }
   return model
