@@ -141,6 +141,7 @@ describe("KM-20 appearance preference operations", () => {
   it("rejects a missing transaction manager before save SQL", async () => {
     const ops = new AppearancePreferencesOperations({} as any)
     await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, {} as any)).rejects.toBeInstanceOf(IdentityAccessDenied)
+    await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, undefined)).rejects.toBeInstanceOf(IdentityAccessDenied)
   })
 
   it("treats an unchanged patch as a read-only no-op without incrementing version", async () => {
@@ -175,6 +176,7 @@ describe("KM-20 appearance preference operations", () => {
   it("rejects a missing transaction manager before running preference SQL", async () => {
     const ops = new AppearancePreferencesOperations({} as any)
     await expect(ops.personalAppearance(TOKEN, {} as any)).rejects.toBeInstanceOf(IdentityAccessDenied)
+    await expect(ops.personalAppearance(TOKEN, undefined)).rejects.toBeInstanceOf(IdentityAccessDenied)
   })
 })
 
