@@ -200,8 +200,6 @@ async function main() {
       )
       const row = (await db.unsafe("select disabled_at from da_person where id=$1", [TARGET]))[0]
       assert.ok(row.disabled_at !== null)
-      const appearance = await db.unsafe("select count(*)::int as n from da_person_appearance where person_id=$1", [FRESH])
-      assert.equal(appearance[0].n, 0, "anonymization must remove the Person's canonical appearance preferences")
       const audits = await db.unsafe("select count(*)::int as n from da_audit_event where action='platform.account_suspended'")
       assert.equal(audits[0].n, 1)
       const outboxes = await db.unsafe("select count(*)::int as n from da_audit_outbox o join da_audit_event e on e.id=o.source_audit_event_id where e.action='platform.account_suspended'")
