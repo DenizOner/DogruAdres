@@ -148,7 +148,7 @@ describe("KM-20 model and public service execution", () => {
   it("materializes the lazy Person belongsTo relation through Medusa's DML entity builder", () => {
     const entity = toMikroORMEntity(PersonAppearance)
     expect(entity).toBeDefined()
-    expect(entity.name).toBe("PersonAppearance")
+    expect(entity.name).toBe("DaPersonAppearance")
   })
 
   it("executes the concrete service factory and both session-scoped preference operations", async () => {
