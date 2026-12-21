@@ -74,7 +74,10 @@ export class AppearancePreferencesOperations {
   ): Promise<AppearancePreferences | null> {
     const db = securitySql(ctx?.transactionManager)
     const sessions = new IdentitySessions(db)
-    const current = await sessions.current(token, false)
+    // Person-scoped writes lock Person before session/security rows. This
+    // matches account lifecycle and session-creation lock order, preventing
+    // deadlocks and writes racing Person anonymization.
+    const current = await sessions.currentWithPersonLock(token, false, true)
     if (!current) return null
     const prefs = normalize(input)
     // An empty patch is a read-only no-op: it never bumps version or
