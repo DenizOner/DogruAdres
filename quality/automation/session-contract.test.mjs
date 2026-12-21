@@ -7,16 +7,24 @@ import {
   sessionIndependenceFailureReasons,
 } from "./session-contract.mjs"
 
-test("session contract: same denizoner account + different real sessions => PASS", () => {
+test("session contract: same denizoner account + distinct execution identity tokens => PASS", () => {
   assert.equal(validateSessionIndependence("session-A", "session-B").valid, true)
   assert.equal(validateSessionIndependence("session-A,session-C", "session-B").valid, true)
   assert.deepEqual(validateSessionIndependence("session-A,session-C", "session-B").writers, ["session-A", "session-C"])
   assert.equal(validateSessionIndependence("session-A", "session-B").reviewer, "session-B")
   assert.deepEqual(validateSessionIndependence("session-A", "session-B").reasons, [])
 })
-test("session contract: same human/model/agent + different real session => PASS", () => {
+test("session contract: same human/model/agent + distinct execution identities => PASS", () => {
   assert.equal(validateSessionIndependence("writer-session-A", "reviewer-session-B").valid, true)
   assert.deepEqual(validateSessionIndependence("writer-session-A", "reviewer-session-B").reasons, [])
+})
+test("session contract: task-issued execution tokens are valid when distinct", () => {
+  assert.equal(validateSessionIndependence("task-exec-writer-7f6a", "task-exec-reviewer-9b2d").valid, true)
+  assert.equal(validateSessionIndependence("task-exec-writer-7f6a", "task-exec-writer-7f6a").valid, false)
+})
+test("session contract: retrospective owner-attested aliases remain distinct opaque tokens", () => {
+  assert.equal(validateSessionIndependence("owner-attested-writer-pr839-a1", "reviewer-native-c16c").valid, true)
+  assert.equal(validateSessionIndependence("owner-attested-writer-pr839-a1", "owner-attested-writer-pr839-a1").valid, false)
 })
 test("session contract: same session ID writer and reviewer => BLOCKED", () => {
   assert.equal(validateSessionIndependence("session-A", "session-A").valid, false)
