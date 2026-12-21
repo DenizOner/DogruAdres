@@ -89,7 +89,7 @@ describe('Organization selection response ordering (UI-only)',()=>{
     await settle()
     h.pending.find(p=>p.path==='/organization/memberships?organization=A')!.resolve({memberships:[]})
     await selection
-    expect(visible.textContent).toBe('')
+    expect(visible.textContent).toBe('Gösterilecek üyelik bulunmuyor.')
     expect(hidden.textContent).toBe('Gizli alan yükleniyor…')
     expect(completed.textContent).toBe('Tamamlandı.')
   })
