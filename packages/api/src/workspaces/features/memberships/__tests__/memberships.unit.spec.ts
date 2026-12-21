@@ -269,18 +269,24 @@ describe("personal memberships route", () => {
       const pending: Array<{ path: string; options?: any; resolve: (x: any) => void; reject: (e: Error) => void }> = []
       const state = { status: "", url: "/personal", pending, el }
       const doc = {
-        // The shipped store-workspace loader queries visible status nodes
-        // before starting its first read. Model the iterable NodeList and
-        // closest('[hidden]') contract used by real Chrome; a plain object
-        // without querySelectorAll is not a valid DOM harness.
+        // The Organization selection flow also starts the Store Applications
+        // workspace. Model the iterable status NodeList and closest('[hidden]')
+        // contract used by the shipped storeApplications() implementation.
         querySelectorAll: (selector: string) => {
           if (selector !== '[id$="-status"]') return []
           return [...nodes.entries()]
             .filter(([id]) => id.endsWith("-status"))
             .map(([id, node]) => {
               node.id = id
-              node.closest = (ancestor: string) =>
-                ancestor === "[hidden]" && node.hidden ? node : null
+              node.closest = (ancestor: string) => {
+                if (ancestor !== "[hidden]") return null
+                let current: any = node
+                while (current) {
+                  if (current.hidden) return current
+                  current = current.parentElement ?? null
+                }
+                return null
+              }
               return node
             })
         },
@@ -369,38 +375,33 @@ describe("personal memberships route", () => {
       return { done, read: h.state.pending.filter(p => p.path === `/organization/memberships?organization=${id}`).at(-1)! }
     }
 
-    it("clears only visible loading status nodes while initializing store applications", async () => {
+    it("clears only visible loading statuses during Organization Store Applications initialization", async () => {
       const h = createUiHarness()
-      const visible = h.el("store-applications-status")
-      visible.textContent = "Yükleniyor…"
-      const hidden = h.el("hidden-feature-status")
+      h.el("memberships-status").textContent = "Üyelikler yükleniyor…"
+      const hidden = h.el("private-hidden-status")
       hidden.hidden = true
-      hidden.textContent = "Yükleniyor…"
-      const completed = h.el("completed-feature-status")
-      completed.textContent = "Tamamlandı."
+      hidden.textContent = "Gizli alan yükleniyor…"
+      h.el("completed-status").textContent = "Tamamlandı."
 
-      await selection(h)
+      const { done, read } = await selection(h, orgId, "owner")
+      read.resolve({ memberships: [] })
+      await settle()
 
-      expect(visible.textContent).toBe("")
-      expect(hidden.textContent).toBe("Yükleniyor…")
-      expect(completed.textContent).toBe("Tamamlandı.")
-    })
+      const storeRead = h.state.pending.find(
+        p => p.path === "/organization/store-applications?organization_id=" + orgId,
+      )
+      storeRead?.resolve({
+        store_application_enabled: false,
+        drafts: [],
+        has_more_drafts: false,
+        draft_role: "owner",
+        applications: [],
+      })
+      await done
 
-    it("clears visible loading status nodes without changing hidden or completed statuses", async () => {
-      const h = createUiHarness()
-      const visible = h.el("store-applications-status")
-      visible.textContent = "Yükleniyor…"
-      const hidden = h.el("hidden-feature-status")
-      hidden.hidden = true
-      hidden.textContent = "Yükleniyor…"
-      const completed = h.el("completed-feature-status")
-      completed.textContent = "Tamamlandı."
-
-      await selection(h)
-
-      expect(visible.textContent).toBe("")
-      expect(hidden.textContent).toBe("Yükleniyor…")
-      expect(completed.textContent).toBe("Tamamlandı.")
+      expect(h.el("memberships-status").textContent).toBe("Gösterilecek üyelik bulunmuyor.")
+      expect(hidden.textContent).toBe("Gizli alan yükleniyor…")
+      expect(h.el("completed-status").textContent).toBe("Tamamlandı.")
     })
 
     it("only shows protected Owner controls to the active protected Owner and submits the explicit action", async () => {

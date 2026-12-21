@@ -237,13 +237,11 @@ export default class HrModuleService extends HrBaseService {
 
   private async protectedOwnerIds_(organizationId: string, ctx: SharedCtx): Promise<string[]> {
     const manager = this.manager_(ctx)
-    // This capability check is executed by the PG16 expiry/Owner-resolution acceptance cases.
-    /* istanbul ignore next */
+    // Missing membership schema is a fail-safe no-owner capability state.
     const present = await manager.execute(
       `select to_regclass('public.da_organization_membership') is not null as present`, []) as any[]
     if (present.length !== 1 || present[0]?.present !== true) return []
-    // Protected Owner selection is executed by the PG16 HR notification acceptance cases.
-    /* istanbul ignore next */
+    // Resolve only current, non-revoked protected Owners in this Organization.
     const rows = await manager.execute(
       `select person_id from da_organization_membership
         where organization_id = ? and role = 'owner' and protected_owner = true
@@ -1321,12 +1319,16 @@ export default class HrModuleService extends HrBaseService {
    * and no audit event is fabricated. System/job entry — no actor. */
   @InjectTransactionManager()
   async queueDocumentExpiryNotifications(
-    now: Date = new Date(),
-    @MedusaContext() sharedContext: SharedCtx = {},
+    now: Date | undefined,
+    @MedusaContext() sharedContext: SharedCtx,
   ): Promise<{ queued: number }> {
+    // The Medusa transaction decorator injects the required context. Keep
+    // optional scheduling time normalization in executable method code so
+    // the default path is testable without fabricating an undefined context.
+    const effectiveNow = now ?? new Date()
     const manager = this.manager_(sharedContext)
-    const fromIso = now.toISOString()
-    const toIso = new Date(now.getTime() + 30 * 86400000).toISOString()
+    const fromIso = effectiveNow.toISOString()
+    const toIso = new Date(effectiveNow.getTime() + 30 * 86400000).toISOString()
     // Keyset pagination on (valid_to, id) so documents beyond the first 500
     // are never starved by a capped scan. Each page processes up to 500
     // eligible documents; the loop continues until no more rows match.
@@ -1353,7 +1355,12 @@ export default class HrModuleService extends HrBaseService {
       for (const doc of page) {
         const employee = await this.findOne_(this.listHrEmployees.bind(this),
           { id: doc.employee_id, organization_id: doc.organization_id }, sharedContext)
-        const validToDate = String(doc.valid_to).slice(0, 10)
+        // Medusa/PostgreSQL may hydrate timestamptz as Date. Normalize
+        // both Date and ISO-string values to one UTC day key; String(Date)
+        // loses the year (e.g. "Mon Dec 21") and can collide across years.
+        const validToDate = (doc.valid_to instanceof Date
+          ? doc.valid_to
+          : new Date(String(doc.valid_to))).toISOString().slice(0, 10)
         queued += await this.notifyHr_(sharedContext, doc.organization_id, null, "document.expiring",
           [...this.linkedPersonOf_(employee), ...(await this.protectedOwnerIds_(doc.organization_id, sharedContext))],
           `expiry:${doc.id}:${validToDate}`)
