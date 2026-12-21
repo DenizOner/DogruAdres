@@ -1038,6 +1038,17 @@ async function main() {
         assert.equal(pageReceipts[0].recipients, 2)
         assert.deepEqual(pageReceipts[0].expiry_days, [expiryDay],
           "Date-valued timestamptz must produce an ISO YYYY-MM-DD dedup day")
+        const expiryDigests = await tx.unsafe(
+          `select count(*)::int as total, count(distinct audit_event_id)::int as unique_events
+             from da_notification_digest_queue
+            where person_id=$1 and event_action='document.expiring'
+              and audit_event_id like 'expiry:dahdc_rem06_page_%'`,
+          [employeePerson],
+        )
+        assert.equal(expiryDigests[0].total, 501,
+          "daily_digest preference queues one synthetic expiry digest per document")
+        assert.equal(expiryDigests[0].unique_events, 501,
+          "synthetic expiry dedup identity is stable and unique per document/recipient")
         const pagedAgain: any = await hr.service.queueDocumentExpiryNotifications(new Date(), hr.context)
         assert.equal(pagedAgain.queued, 0, "all 501 × 2 expiry receipts are deduped on the second run")
       })
