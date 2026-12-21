@@ -22,6 +22,10 @@ test("session contract: task-issued execution tokens are valid when distinct", (
   assert.equal(validateSessionIndependence("task-exec-writer-7f6a", "task-exec-reviewer-9b2d").valid, true)
   assert.equal(validateSessionIndependence("task-exec-writer-7f6a", "task-exec-writer-7f6a").valid, false)
 })
+test("session contract: a legacy owner-attested writer-set token is valid against a distinct reviewer", () => {
+  assert.equal(validateSessionIndependence("owner-attested-writer-set-pr839-20261221", "reviewer-native-c16c").valid, true)
+  assert.equal(validateSessionIndependence("owner-attested-writer-set-pr839-20261221", "owner-attested-writer-set-pr839-20261221").valid, false)
+})
 test("session contract: retrospective owner-attested aliases remain distinct opaque tokens", () => {
   assert.equal(validateSessionIndependence("owner-attested-writer-pr839-a1", "reviewer-native-c16c").valid, true)
   assert.equal(validateSessionIndependence("owner-attested-writer-pr839-a1", "owner-attested-writer-pr839-a1").valid, false)
