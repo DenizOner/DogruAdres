@@ -751,7 +751,10 @@ jobs:
           API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
           # The complete Jest TEST_TYPE=unit glob is the sole API unit LCOV source.
           add_report "packages/api/coverage/unit-all/lcov.info" required "$API_ABS" "$API_SRC"
-          for name in bun-api-smtp bun-api-secrets bun-api-helpers; do
+                # Focused ASVS/authz unit contracts produce their own LCOV; include it
+      # in the single combined upload so changed service wiring reached by those
+      # tests is not falsely reported as uncovered.
+for name in bun-api-smtp bun-api-secrets bun-api-helpers bun-api-security; do
             add_report "coverage/$name/lcov.info" required "$API_ABS" "$API_SRC" "$API_INTEG"
           done
           add_report "coverage/bun-storefront-price/lcov.info" optional 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
