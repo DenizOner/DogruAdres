@@ -601,6 +601,9 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, context)
     expect(calls).toHaveLength(2)
     expect(calls[0].sql).toContain("WITH page AS")
+    // The first cursor parameter is explicitly typed even when null; PG16
+    // otherwise cannot infer the type of the standalone "? IS NULL" bind.
+    expect(calls[0].sql).toContain("(?::timestamptz IS NULL OR")
     expect(calls[0].params).toEqual([CONTACT, ORG, CONTACT, CONTACT, null, null, null, 11, ORG])
     expect(calls[1].params).toEqual([ORG, CONTACT, "daqt_history_adapter"])
     expect(result.quotes).toHaveLength(1)

@@ -175,7 +175,7 @@ const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
             AND s."deleted_at" IS NULL
         )
       )
-      AND (? IS NULL OR (q."created_at", q."id") < (?::timestamptz, ?))
+      AND (?::timestamptz IS NULL OR (q."created_at", q."id") < (?::timestamptz, ?))
     ORDER BY q."created_at" DESC, q."id" DESC
     LIMIT ?
   )
