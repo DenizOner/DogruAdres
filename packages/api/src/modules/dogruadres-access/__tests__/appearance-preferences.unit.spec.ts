@@ -83,12 +83,21 @@ describe("KM-20 appearance preference operations", () => {
   it("treats an unchanged patch as a read-only no-op without incrementing version", async () => {
     jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
     const current = { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark" }
-    const db = { execute: jest.fn().mockResolvedValue([current]) }
+    const db = {
+      execute: jest.fn()
+        .mockResolvedValueOnce([]) // ON CONFLICT ... WHERE is unchanged; RETURNING is empty.
+        .mockResolvedValueOnce([current]), // Read the existing canonical row.
+    }
     const ops = new AppearancePreferencesOperations({} as any)
     await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, context(db))).resolves.toEqual(current)
-    expect(db.execute).toHaveBeenCalledTimes(1)
-    expect(db.execute.mock.calls[0][0]).toContain("from da_person_appearance")
-    expect(db.execute.mock.calls[0][0]).not.toContain("insert into da_person_appearance")
+    expect(db.execute).toHaveBeenCalledTimes(2)
+    expect(db.execute.mock.calls[0][0]).toContain("on conflict (person_id) do update")
+    expect(db.execute.mock.calls[1][0]).toContain("from da_person_appearance")
+    expect(db.execute.mock.calls[0][1]).toEqual([
+      "daprs_appearance", null, null, null, "dark",
+      false, false, false, true,
+      false, false, false, true,
+    ])
   })
 
   it("treats an empty patch as a read-only no-op", async () => {
@@ -183,7 +192,9 @@ describe("KM-20 model and public service execution", () => {
     await expect(service.personalAppearance(TOKEN, context(db))).resolves.toEqual({
       ui_locale: "ar", display_currency: "USD", navigation_country: "TR", theme_mode: "light",
     })
-    await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).rejects.toThrow()
+    await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).resolves.toEqual({
+      ui_locale: "ar", display_currency: "USD", navigation_country: "TR", theme_mode: "light",
+    })
     spy.mockRestore()
   })
 
