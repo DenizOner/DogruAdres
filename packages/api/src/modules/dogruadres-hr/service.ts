@@ -214,7 +214,7 @@ export default class HrModuleService extends HrBaseService {
         // A caught PostgreSQL statement error still aborts its transaction.
         // Isolate this optional digest write so it can genuinely fail best-effort
         // without rolling back the audited HR mutation and its required receipt.
-        await manager.execute("savepoint hr_rem06_digest_best_effort")
+        await manager.execute("savepoint hr_rem06_digest_best_effort", [])
         try {
           const prefPresent = await manager.execute(
             `select to_regclass('public.da_person_notification_preference') is not null as present`, []) as any[]
@@ -233,10 +233,10 @@ export default class HrModuleService extends HrBaseService {
               )
             }
           }
-          await manager.execute("release savepoint hr_rem06_digest_best_effort")
+          await manager.execute("release savepoint hr_rem06_digest_best_effort", [])
         } catch {
-          await manager.execute("rollback to savepoint hr_rem06_digest_best_effort")
-          await manager.execute("release savepoint hr_rem06_digest_best_effort")
+          await manager.execute("rollback to savepoint hr_rem06_digest_best_effort", [])
+          await manager.execute("release savepoint hr_rem06_digest_best_effort", [])
         }
       }
     }
