@@ -88,7 +88,8 @@ describe("KM-20 appearance preference operations", () => {
   })
 
   it("fails closed if the atomic appearance upsert returns multiple rows", async () => {
-    jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
+    const lockSpy = jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
+    const currentSpy = jest.spyOn(IdentitySessions.prototype, "current")
     const db = { execute: jest.fn().mockResolvedValue([
       { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark" },
       { ui_locale: "en", display_currency: "EUR", navigation_country: "DE", theme_mode: "light" },
