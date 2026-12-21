@@ -25,7 +25,7 @@ describe("personal ingress (unit contract only)",()=>{
       expect(app.disable).toHaveBeenCalledWith("x-powered-by")
       expect(app.set).toHaveBeenCalledWith("x-powered-by",false)
       expect(removeHeader).toHaveBeenCalledWith("X-Powered-By")
-      expect(res.setHeader).toHaveBeenCalledWith("X-Content-Type-Options","nosniff")
+      expect(setHeader).toHaveBeenCalledWith("X-Content-Type-Options","nosniff")
       res.setHeader("X-Powered-By","Express")
       expect(setHeader).not.toHaveBeenCalledWith("X-Powered-By","Express")
       if(path==="/not-allowed"){
