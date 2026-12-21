@@ -216,23 +216,22 @@ export function trustedQuoteTarget_(row: any): { contactId: string | null; name:
 }
 
 /**
- * Trusted target pair of a VERSION row. Post-repair migrations clear
- * `target_*` on unproven versions (the version row has no legacy flag of
- * its own), so a present `target_*` pair is trustworthy; the legacy
- * `recipient_*` mirror is only trusted when the quote itself is not
- * flagged unknown.
+ * Trusted target pair of a VERSION row. Target provenance is version-scoped:
+ * only this version's target_* snapshot is evidence of its commercial target.
+ * The recipient_* mirror is mutable legacy send-recipient data and must never
+ * be promoted to a historical target based on the current quote's flag.
+ *
+ * The optional quote argument is retained for call-site compatibility only;
+ * a later explicit target selection cannot retroactively prove an older row.
  */
 export function trustedVersionTarget_(
   versionRow: any,
-  quoteRow?: any
+  _quoteRow?: any
 ): { contactId: string | null; name: string | null } {
   if (!versionRow) return { contactId: null, name: null }
-  if (quoteRow && quoteHasUnknownLegacyTarget_(quoteRow)) {
-    return { contactId: versionRow.target_contact_id ?? null, name: versionRow.target_name ?? null }
-  }
   return {
-    contactId: versionRow.target_contact_id ?? versionRow.recipient_contact_id ?? null,
-    name: versionRow.target_name ?? versionRow.recipient_name ?? null,
+    contactId: versionRow.target_contact_id ?? null,
+    name: versionRow.target_name ?? null,
   }
 }
 
