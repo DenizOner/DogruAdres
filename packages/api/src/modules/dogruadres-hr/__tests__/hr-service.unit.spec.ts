@@ -702,14 +702,18 @@ describe("HR service (doubled CRUD seam)", () => {
       id: `dahdc_page_${String(i + 1).padStart(4, "0")}`,
       organization_id: ORG,
       employee_id: employee.id,
-      valid_to: "2026-01-20T00:00:00.000Z",
+      valid_to: new Date("2026-01-20T00:00:00.000Z"),
     }))
     ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
       if (sql.includes("from da_hr_document")) {
         documentQueries += 1
         if (documentQueries === 1) return firstPage
         expect(documentQueries).toBe(2)
-        expect(params.slice(-3)).toEqual(["2026-01-20T00:00:00.000Z", "2026-01-20T00:00:00.000Z", "dahdc_page_0500"])
+        expect(params.slice(-3)).toEqual([
+          new Date("2026-01-20T00:00:00.000Z"),
+          new Date("2026-01-20T00:00:00.000Z"),
+          "dahdc_page_0500",
+        ])
         return [{
           id: "dahdc_page_0501",
           organization_id: ORG,
