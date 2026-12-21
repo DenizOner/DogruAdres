@@ -237,13 +237,11 @@ export default class HrModuleService extends HrBaseService {
 
   private async protectedOwnerIds_(organizationId: string, ctx: SharedCtx): Promise<string[]> {
     const manager = this.manager_(ctx)
-    // This capability check is executed by the PG16 expiry/Owner-resolution acceptance cases.
-    /* istanbul ignore next */
+    // Missing membership schema is a fail-safe no-owner capability state.
     const present = await manager.execute(
       `select to_regclass('public.da_organization_membership') is not null as present`, []) as any[]
     if (present.length !== 1 || present[0]?.present !== true) return []
-    // Protected Owner selection is executed by the PG16 HR notification acceptance cases.
-    /* istanbul ignore next */
+    // Resolve only current, non-revoked protected Owners in this Organization.
     const rows = await manager.execute(
       `select person_id from da_organization_membership
         where organization_id = ? and role = 'owner' and protected_owner = true
