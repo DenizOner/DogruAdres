@@ -14,11 +14,24 @@ const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PRO
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
+// Conversation comments are fetched in client.read() from GitHub REST
+// /issues/{pr}/comments. That canonical REST shape supplies user.type and
+// author_association. gh pr view is metadata-only here; its author.login-only
+// projection is not a trusted-author substitute.
 const trusted = c => c.user?.type === 'User' && ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association)
 const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' && c.user?.type === 'Bot'
+// Codecov's mutable PR summary is a rendering of the required codecov/patch
+// check, not independent human feedback. Its check-run identity and publisher
+// remain bound by ciEvidenceFingerprint; the comment is only presentation.
+const codecovStatusComment = c => c?.user?.type === 'Bot' && c?.user?.login === 'codecov[bot]'
 const marked = (c, marker) => typeof c.body === 'string' && c.body.startsWith(marker + '\n')
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
+// Stable comparison of two live reads: CI is independently settled later,
+// while Codecov's mutable status comment is duplicated by its required check.
+export function stableReadFingerprint(s) {
+  return digest({ ...s, ci: undefined, comments: s.comments.filter(c => !codecovStatusComment(c)) })
+}
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
 const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v[12]\b/.test(c.body)
@@ -180,24 +193,95 @@ function classifyTagsLocal(filename) {
   if (filename.startsWith('quality/security/')) add('auth-sec')
   return tags
 }
-function reviewState(s) {
-  const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
-    .filter(c => trusted(c) && reportLike(c))
+function reviewStateResult(s) {
+  const source = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
+  const reportShaped = source.filter(reportLike)
+  const reports = reportShaped.filter(c => trusted(c))
   const target = REPO + ' PR #' + s.pr
-  const current = reports.map(c => ({ c, r: report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
-    .filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
+  const parsed = reports.map(c => ({ c, r: report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
+  const current = parsed.filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
   const validPass = ({ r }) => r?.schema === 'REVIEW-PROVENANCE-v2' && r.target === target && r.verdict === 'PASS' &&
     r.required_proof === 'VERIFIED' && r.findings === 'none' &&
     r.reviewFingerprint === reviewDiffFingerprint(s) &&
     validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id).valid &&
     !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writer_session_ids + ' ' + r.reviewer_session_id)
   const passes = current.filter(validPass)
-  if (!passes.length) return null
-  // Invalid positive reports are adverse evidence too. Untrusted comments are not review authority.
-  if (current.filter(x => !validPass(x)).some(({ c }) => !passes.some(({ c: p, r }) =>
+  // Invalid positive reports are adverse evidence too. A later valid PASS must
+  // resolve their exact immutable version; editing/deleting them is not allowed.
+  const unresolved = current.filter(x => !validPass(x)).filter(({ c }) => !passes.some(({ c: p, r }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
-    r.resolves.split(',').includes(version(c))))) return null
-  return current.map(({ c }) => version(c)).sort()
+    r.resolves.split(',').includes(version(c))))
+  const valid = passes.length > 0 && unresolved.length === 0
+
+  const expectedFingerprint = reviewDiffFingerprint(s)
+  const exactTarget = parsed.filter(({ r }) => r?.target === target)
+  const exactSource = exactTarget.filter(({ r }) => r.HEAD_SHA === s.head && r.base_SHA === s.base)
+  const reasonCodes = new Set()
+  if (!valid) {
+    if (reportShaped.length === 0) reasonCodes.add('REVIEW_REPORT_MISSING')
+    else if (reports.length === 0) reasonCodes.add('REVIEW_REPORT_UNTRUSTED_AUTHOR')
+    if (reports.length > 0 && exactSource.length === 0) {
+      if (exactTarget.length > 0) reasonCodes.add('REVIEW_REPORT_STALE_HEAD_BASE')
+      else if (parsed.some(({ r }) => r === null)) reasonCodes.add('REVIEW_REPORT_SCHEMA_INVALID')
+      else reasonCodes.add('REVIEW_REPORT_WRONG_TARGET')
+    }
+    for (const { r } of exactSource) {
+      if (!r) {
+        reasonCodes.add('REVIEW_REPORT_SCHEMA_INVALID')
+        continue
+      }
+      if (r.schema !== 'REVIEW-PROVENANCE-v2') reasonCodes.add('REVIEW_REPORT_V2_REQUIRED')
+      if (r.reviewFingerprint !== expectedFingerprint) reasonCodes.add('REVIEW_FINGERPRINT_MISMATCH')
+      if (r.verdict !== 'PASS') reasonCodes.add('REVIEW_VERDICT_NOT_PASS')
+      if (r.required_proof !== 'VERIFIED') reasonCodes.add('REVIEW_PROOF_INCOMPLETE')
+      if (r.findings !== 'none') reasonCodes.add('REVIEW_FINDINGS_OPEN')
+      const independence = validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id)
+      if (!independence.valid || /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(
+        String(r.writer_session_ids) + ' ' + String(r.reviewer_session_id))) {
+        reasonCodes.add('REVIEW_SESSION_INDEPENDENCE_INVALID')
+      }
+    }
+    if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('REVIEW_PRIOR_REPORT_UNRESOLVED')
+    if (reasonCodes.size === 0) reasonCodes.add('REVIEW_REPORT_REJECTED')
+  }
+
+  const diagnosticReports = reportShaped.map(c => {
+    const isTrusted = trusted(c)
+    const r = isTrusted ? (report2Like(c) ? parseReviewV2(c) : parseReview(c)) : null
+    return {
+      commentId: Number.isSafeInteger(c.id) ? c.id : null,
+      trusted: isTrusted,
+      schema: report2Like(c) ? 'REVIEW-PROVENANCE-v2' : 'REVIEW-PROVENANCE-v1',
+      target: r?.target ?? null,
+      headSha: r?.HEAD_SHA ?? null,
+      baseSha: r?.base_SHA ?? null,
+      verdict: r?.verdict ?? null,
+      requiredProof: r?.required_proof ?? null,
+      reportedFingerprint: r?.reviewFingerprint ?? null,
+      fingerprintMatches: r?.reviewFingerprint === expectedFingerprint,
+      version: isTrusted && Number.isSafeInteger(c.id) ? version(c) : null
+    }
+  })
+  const diagnostics = {
+    valid,
+    reasonCodes: [...reasonCodes],
+    target,
+    head: s.head,
+    base: s.base,
+    expectedFingerprint,
+    reportCount: reportShaped.length,
+    trustedReportCount: reports.length,
+    reports: diagnosticReports
+  }
+  return { versions: valid ? current.map(({ c }) => version(c)).sort() : null, diagnostics }
+}
+
+export function reviewStateDiagnostics(s) {
+  return reviewStateResult(s).diagnostics
+}
+
+function reviewState(s) {
+  return reviewStateResult(s).versions
 }
 
 // Final per-PR GAP audit (TASK-GAP-AUDIT-v1). Codex is optional feedback and
@@ -371,10 +455,41 @@ export function ciEvidenceFingerprint(ci) {
   const statuses = [...ci.statuses].map(x => ({ id: x.id ?? null, context: x.context, state: x.state }))
     .sort((a, b) => (a.context < b.context ? -1 : a.context > b.context ? 1 : a.id - b.id))
   const requiredContexts = Array.isArray(ci.requiredContexts) ? [...ci.requiredContexts].sort() : null
+  const requiredCheckPublishers = Array.isArray(ci.requiredCheckPublishers)
+    ? [...ci.requiredCheckPublishers].map(x => ({ context: x.context, integration_id: x.integration_id ?? null }))
+      .sort((a, b) => (a.context < b.context ? -1 : a.context > b.context ? 1 :
+        (a.integration_id ?? 0) - (b.integration_id ?? 0)))
+    : null
   return digest({ pr: ci.pr ?? null, headSha: ci.headSha ?? null, mergeTreeId: ci.mergeTreeId ?? null,
-    requiredContexts, checks, runs, statuses, plan: planEvidence(ci),
+    requiredContexts, requiredCheckPublishers, checks, runs, statuses, plan: planEvidence(ci),
     proofVerifications: proofVerificationsFingerprint(ci) })
 }
+export function normalizeRequiredStatusChecks(ruleSets) {
+  if (!Array.isArray(ruleSets)) return null
+  const required = []
+  for (const set of ruleSets) {
+    for (const rule of set?.rules ?? []) {
+      if (rule.type !== 'required_status_checks') continue
+      for (const check of rule.parameters?.required_status_checks ?? []) {
+        if (!nonempty(check.context)) continue
+        const integration_id = check.integration_id ?? null
+        if (integration_id !== null && (!Number.isSafeInteger(integration_id) || integration_id < 1)) return null
+        required.push({ context: check.context, integration_id })
+      }
+    }
+  }
+  if (!required.length) return null
+  const unique = new Map()
+  for (const item of required) unique.set(JSON.stringify([item.context, item.integration_id]), item)
+  const requiredCheckPublishers = [...unique.values()].sort((a, b) =>
+    (a.context < b.context ? -1 : a.context > b.context ? 1 :
+      (a.integration_id ?? 0) - (b.integration_id ?? 0)))
+  return {
+    contexts: [...new Set(requiredCheckPublishers.map(x => x.context))].sort(),
+    requiredCheckPublishers
+  }
+}
+
 function validPlan(ci) {
   const p = ci.plan
   return !!p && typeof p === 'object' && p.schema === 'CI-IMPACT-PLAN-v1' &&
@@ -423,6 +538,17 @@ export function ciSettled(ci) {
   if (!Array.isArray(ci.requiredContexts) || !ci.requiredContexts.length ||
       ci.requiredContexts.some(c => !nonempty(c)) ||
       new Set(ci.requiredContexts).size !== ci.requiredContexts.length) return false
+  if (!Array.isArray(ci.requiredCheckPublishers) || !ci.requiredCheckPublishers.length) return false
+  const publisherPairs = new Set()
+  for (const requirement of ci.requiredCheckPublishers) {
+    if (!requirement || !nonempty(requirement.context) || !ci.requiredContexts.includes(requirement.context) ||
+        !(requirement.integration_id === null ||
+          (Number.isSafeInteger(requirement.integration_id) && requirement.integration_id > 0))) return false
+    const pair = JSON.stringify([requirement.context, requirement.integration_id])
+    if (publisherPairs.has(pair)) return false
+    publisherPairs.add(pair)
+  }
+  if (ci.requiredContexts.some(context => !ci.requiredCheckPublishers.some(x => x.context === context))) return false
   if (!validPlan(ci)) return false
   const duplicateIds = items => {
     const ids = items.map(x => x.id).filter(Number.isSafeInteger)
@@ -446,12 +572,14 @@ export function ciSettled(ci) {
   // only with a matching planner NOT_APPLICABLE decision or a REUSED proof
   // whose identity the gate independently re-verified against the Actions
   // run/job API; any other skipped required check blocks GAP.
-  for (const context of ci.requiredContexts) {
+  for (const requirement of ci.requiredCheckPublishers) {
+    const context = requirement.context
     const key = CONTEXT_TO_KEY.get(context)
     if (!key) return false
     const job = ci.plan.jobs[key]
     if (!job || job.context !== context) return false
-    const check = checks.find(x => x.name === context)
+    const check = checks.find(x => x.name === context && x.headSha === ci.headSha &&
+      (requirement.integration_id === null || x.app === requirement.integration_id))
     if (!check || check.headSha !== ci.headSha) return false
     if (check.conclusion === 'success') continue
     if (check.conclusion === 'skipped' || check.conclusion === 'neutral') {
@@ -568,6 +696,9 @@ export function feedbackInventory(s) {
   }
   for (const [kind, records] of [['conversation', s.comments], ['inline', s.inline], ['submitted', s.submitted]]) {
     for (const c of records) {
+      // Codecov status presentation is independently represented by its required
+      // check-run and must not churn the human/reviewer feedback inventory.
+      if (kind === 'conversation' && codecovStatusComment(c)) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
@@ -905,6 +1036,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
     const root = 'repos/' + REPO
     const main = api(root + '/branches/main').commit.sha
     const comparison = api(root + '/compare/' + p.baseRefOid + '...' + p.headRefOid)
+    // Use REST issue comments for the stable user.type + author_association
+    // trust contract; gh pr view above is intentionally limited to PR metadata.
     const comments = pages(root + '/issues/' + pr + '/comments?per_page=100')
     const timeline = pages(root + '/issues/' + pr + '/timeline?per_page=100')
     const inline = pages(root + '/pulls/' + pr + '/comments?per_page=100')
@@ -933,18 +1066,14 @@ export function client(run = gh, runBuffer = ghBuffer) {
     // Live required contexts from the active branch rulesets (never hardcoded).
     function fetchRequiredContexts() {
       try {
-        const contexts = []
         const sets = api(root + '/rulesets')
         if (!Array.isArray(sets)) return null
+        const details = []
         for (const set of sets) {
           if (set.target !== 'branch') continue
-          const detail = api(root + '/rulesets/' + set.id)
-          for (const rule of detail.rules ?? [])
-            if (rule.type === 'required_status_checks')
-              for (const c of rule.parameters?.required_status_checks ?? [])
-                if (nonempty(c.context)) contexts.push(c.context)
+          details.push(api(root + '/rulesets/' + set.id))
         }
-        return contexts.length ? [...new Set(contexts)] : null
+        return normalizeRequiredStatusChecks(details)
       } catch { return null }
     }
     // Trusted planner artifact for this exact PR (ci-impact-plan-<merge sha>;
@@ -972,7 +1101,10 @@ export function client(run = gh, runBuffer = ghBuffer) {
     // against the real Actions run + attempt job list before GAP can settle.
     const mergeSha = fetchMergeSha()
     const planDoc = fetchPlan(mergeSha)
-    const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha, requiredContexts: fetchRequiredContexts(),
+    const requiredStatusChecks = fetchRequiredContexts()
+    const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
+      requiredContexts: requiredStatusChecks?.contexts ?? null,
+      requiredCheckPublishers: requiredStatusChecks?.requiredCheckPublishers ?? null,
       checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
         sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
     if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
@@ -982,12 +1114,10 @@ export function client(run = gh, runBuffer = ghBuffer) {
   }
   function load(pr) {
     const first = read(pr), second = read(pr)
-    // CI progress alone is not feedback-evidence drift (same invariant as
-    // feedbackVersion): concurrent runs legitimately add/update check entries
-    // between the two reads. Compare everything except volatile CI metadata;
-    // a settled-vs-running transition is still caught downstream by ciSettled.
-    const stable = s => ({ ...s, ci: undefined })
-    if (digest(stable(first)) !== digest(stable(second))) throw Error('PR evidence changed during check; retry from a fresh read')
+    // CI progress and its mutable Codecov summary are not reviewer feedback.
+    // Required check-run identities remain bound by ciEvidenceFingerprint.
+    if (stableReadFingerprint(first) !== stableReadFingerprint(second))
+      throw Error('PR evidence changed during check; retry from a fresh read')
     return second
   }
   function record(pr, input, phase) {
@@ -995,7 +1125,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
     if (s.author !== api('user').login) throw Error('Only the accountable PR author may update its learning slot')
     const value = makeRecord(s, input, phase), body = writeSlot(s.body, value)
     if (body === s.body) return 'unchanged'
-    if (digest(s) !== digest(load(pr))) throw Error('PR changed before write')
+    if (stableReadFingerprint(s) !== stableReadFingerprint(load(pr))) throw Error('PR changed before write')
     // One PR-body slot prevents duplicate creation. Single writer remains mandatory; PATCH is not CAS.
     run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }))
     const after = load(pr)
@@ -1027,6 +1157,7 @@ function main() {
   if (command === 'snapshot') {
     console.log(JSON.stringify({ ...analysisContext(s), gapFeedbackVersion: gapFeedbackVersion(s),
       ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci), reviewFingerprint: reviewDiffFingerprint(s),
+      reviewDiffFileCount: s.prFiles.length, reviewDiagnostics: reviewStateDiagnostics(s),
       ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures }))
     return
   }
@@ -1035,7 +1166,12 @@ function main() {
     return
   }
   const result = evaluateStage(s, command, JSON.parse(readFileSync(phase, 'utf8')))
-  if (result.failures.length) throw Error(result.failures.join(', '))
+  if (result.failures.length) {
+    const reviewDetail = result.failures.includes('PR-READY-03')
+      ? '; reviewDiagnostics=' + JSON.stringify(reviewStateDiagnostics(s))
+      : ''
+    throw Error(result.failures.join(', ') + reviewDetail)
+  }
   const { mode, pr: number, head, base, feedbackVersion } = result
   console.log(JSON.stringify({ stage: command, result: mode === 'reconcile' ? 'RECONCILIATION ONLY' : 'GREEN',
     mode, pr: number, head, base, feedbackVersion }))
