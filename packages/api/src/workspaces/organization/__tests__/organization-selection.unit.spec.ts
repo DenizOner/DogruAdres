@@ -25,7 +25,29 @@ function harness() {
   }
   const pending:Array<{path:string;resolve:(x:any)=>void;reject:(e:Error)=>void}>=[]
   const state={status:'',url:'/organization',pending,el}
-  const context=createContext({el,clearNotifications:()=>{el('notification-list').replaceChildren();el('notification-bell').hidden=true},notifications:async()=>{},status:(s:string)=>{state.status=s},history:{replaceState:(_:unknown,__:unknown,url:string)=>{state.url=url}},document:{hidden:false,createElement:()=>({textContent:''})},crypto:{randomUUID:()=> '00000000-0000-4000-8000-000000000000'},FormData:class{constructor(private form:any){}get(key:string){return key==='email'?this.form.value:'member'}},api:(path:string)=>new Promise((resolve,reject)=>pending.push({path,resolve,reject}))})
+  const document={
+    hidden:false,
+    querySelectorAll:(selector:string)=>{
+      if(selector!=='[id$="-status"]')return []
+      return [...nodes.entries()]
+        .filter(([id])=>id.endsWith('-status'))
+        .map(([id,node])=>{
+          node.id=id
+          node.closest=(ancestor:string)=>{
+            if(ancestor!=='[hidden]')return null
+            let current:any=node
+            while(current){
+              if(current.hidden)return current
+              current=current.parentElement??null
+            }
+            return null
+          }
+          return node
+        })
+    },
+    createElement:()=>({textContent:'',children:[],append(...items:any[]){this.children.push(...items)}}),
+  }
+  const context=createContext({el,clearNotifications:()=>{el('notification-list').replaceChildren();el('notification-bell').hidden=true},notifications:async()=>{},status:(s:string)=>{state.status=s},history:{replaceState:(_:unknown,__:unknown,url:string)=>{state.url=url}},document,crypto:{randomUUID:()=> '00000000-0000-4000-8000-000000000000'},FormData:class{constructor(private form:any){}get(key:string){return key==='email'?this.form.value:'member'}},api:(path:string)=>new Promise((resolve,reject)=>pending.push({path,resolve,reject}))})
   const privateStart=source.indexOf("  function clearPrivateClosingEmailLink(")
   const privateEnd=privateStart>=0?source.indexOf("  const hashMatch",privateStart):-1
   if(privateStart>=0&&privateEnd>privateStart){
@@ -39,6 +61,24 @@ const settle=()=>new Promise<void>(resolve=>setImmediate(resolve))
 const org=(id:string)=>({organizations:[{id,slug:`slug-${id.toLowerCase()}`,name:id,role:'owner'}]})
 
 describe('Organization selection response ordering (UI-only)',()=>{
+  it('clears only visible loading status nodes when store applications load',async()=>{
+    const h=harness()
+    const visible=h.el('memberships-status')
+    visible.textContent='Üyelikler yükleniyor…'
+    const hidden=h.el('private-hidden-status')
+    hidden.hidden=true
+    hidden.textContent='Gizli alan yükleniyor…'
+    const completed=h.el('other-feature-status')
+    completed.textContent='Tamamlandı.'
+    const selection=h.select('A')
+    h.pending[0].resolve(org('A'))
+    await settle()
+    h.pending.find(p=>p.path==='/organization/memberships?organization=A')!.resolve({memberships:[]})
+    await selection
+    expect(visible.textContent).toBe('')
+    expect(hidden.textContent).toBe('Gizli alan yükleniyor…')
+    expect(completed.textContent).toBe('Tamamlandı.')
+  })
   it('keeps the latest selection when an older read resolves last',async()=>{
     const h=harness(),a=h.select('A'),b=h.select('B')
     h.pending[1].resolve(org('B'));await settle()
