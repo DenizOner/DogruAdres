@@ -59,8 +59,8 @@ export class AppearancePreferencesOperations {
     return normalizeComplete(rows[0] as Partial<AppearancePreferences>)
   }
 
-  async personalAppearance(token: string, ctx: Context = {}): Promise<AppearancePreferences | null> {
-    const db = securitySql(ctx.transactionManager)
+  async personalAppearance(token: string, ctx?: Context): Promise<AppearancePreferences | null> {
+    const db = securitySql(ctx?.transactionManager)
     const sessions = new IdentitySessions(db)
     const current = await sessions.current(token, false)
     if (!current) return null
@@ -70,9 +70,9 @@ export class AppearancePreferencesOperations {
   async personalSaveAppearance(
     token: string,
     input: Partial<AppearancePreferences>,
-    ctx: Context = {},
+    ctx?: Context,
   ): Promise<AppearancePreferences | null> {
-    const db = securitySql(ctx.transactionManager)
+    const db = securitySql(ctx?.transactionManager)
     const sessions = new IdentitySessions(db)
     const current = await sessions.current(token, false)
     if (!current) return null
