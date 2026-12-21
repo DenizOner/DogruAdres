@@ -24,7 +24,7 @@ for (const path of paths) {
     signal: AbortSignal.timeout(5000),
     headers: { Accept: "application/json, text/html;q=0.9, */*;q=0.8" },
   })
-  const poweredBy = response.headers.get("x-powered-by")
+  const poweredBy = response.headers.get("X-Powered-By")
   const noSniff = response.headers.get("x-content-type-options")
   await response.arrayBuffer()
   assert.equal(poweredBy, null, path + " exposed the Express framework banner")

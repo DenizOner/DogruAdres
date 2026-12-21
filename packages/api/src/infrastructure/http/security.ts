@@ -8,15 +8,30 @@ import Access from "../../modules/dogruadres-access/service"
 export const enabled = () => process.env.DOGRUADRES_IDENTITY_ENABLED === "true"
 
 type ResponseSecurityRequest = {
-  app?: { disable?: (setting: string) => unknown }
+  app?: { disable?: (setting: string) => unknown; set?: (setting: string, value: unknown) => unknown }
 }
 type ResponseSecurityResponse = {
+  app?: { disable?: (setting: string) => unknown; set?: (setting: string, value: unknown) => unknown }
   setHeader: (name: string, value: string) => unknown
+  removeHeader?: (name: string) => unknown
 }
 
-/** Suppress framework fingerprinting and MIME sniffing on every API response. */
+/**
+ * Suppress framework fingerprinting and MIME sniffing on every API response.
+ * Express can add X-Powered-By late, while serializing the body. Turn off the
+ * app setting and guard the response setter so later framework code cannot
+ * re-introduce the header.
+ */
 export function applyApiResponseSecurityHeaders(req: ResponseSecurityRequest, res: ResponseSecurityResponse): void {
-  req.app?.disable?.("x-powered-by")
+  const app = res.app ?? req.app
+  app?.disable?.("x-powered-by")
+  app?.set?.("x-powered-by", false)
+  res.removeHeader?.("X-Powered-By")
+  const setHeader = res.setHeader.bind(res)
+  res.setHeader = ((name: string, value: string) => {
+    if (name.toLowerCase() === "x-powered-by") return res
+    return setHeader(name, value)
+  }) as ResponseSecurityResponse["setHeader"]
   res.setHeader("X-Content-Type-Options", "nosniff")
 }
 export const secureCookies = () => process.env.NODE_ENV==='production'||process.env.DOGRUADRES_PUBLIC_ORIGIN?.startsWith('https://')===true
