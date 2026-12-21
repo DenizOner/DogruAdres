@@ -1351,7 +1351,12 @@ export default class HrModuleService extends HrBaseService {
       for (const doc of page) {
         const employee = await this.findOne_(this.listHrEmployees.bind(this),
           { id: doc.employee_id, organization_id: doc.organization_id }, sharedContext)
-        const validToDate = String(doc.valid_to).slice(0, 10)
+        // Medusa/PostgreSQL may hydrate timestamptz as Date. Normalize
+        // both Date and ISO-string values to one UTC day key; String(Date)
+        // loses the year (e.g. "Mon Dec 21") and can collide across years.
+        const validToDate = (doc.valid_to instanceof Date
+          ? doc.valid_to
+          : new Date(String(doc.valid_to))).toISOString().slice(0, 10)
         queued += await this.notifyHr_(sharedContext, doc.organization_id, null, "document.expiring",
           [...this.linkedPersonOf_(employee), ...(await this.protectedOwnerIds_(doc.organization_id, sharedContext))],
           `expiry:${doc.id}:${validToDate}`)
