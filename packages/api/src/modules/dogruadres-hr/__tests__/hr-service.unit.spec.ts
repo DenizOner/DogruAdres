@@ -621,9 +621,22 @@ describe("HR service (doubled CRUD seam)", () => {
     expect(calls.some(sql => sql.includes("insert into da_notification_digest_queue"))).toBe(false)
   })
 
-  it("notifyHr_ skips non-string recipient ids without crashing (string guard branch)", async () => {
+  it("notifyHr_ skips non-string recipient ids and counts only returned inserts", async () => {
     const { svc, ctx } = makeService()
-    await expect((svc as any).notifyHr_(ctx, ORG, null, "test.event", ["daprs_owner", 123 as any, null as any], "dedup:test")).resolves.toBe(1)
+    const calls: Array<{ sql: string; params: unknown[] }> = []
+    ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
+      calls.push({ sql, params })
+      return []
+    }
+    await expect((svc as any).notifyHr_(
+      ctx, ORG, null, "test.event",
+      ["daprs_owner", 123 as any, null as any],
+      "dedup:test",
+    )).resolves.toBe(0)
+    const inserts = calls.filter(call => call.sql.includes("insert into da_hr_notification_receipt"))
+    expect(inserts).toHaveLength(1)
+    expect(inserts[0].params).toContain("daprs_owner")
+    expect(inserts[0].params).not.toContain(123)
   })
 
   it("decideLeave with reject produces leave.rejected audit action", async () => {
