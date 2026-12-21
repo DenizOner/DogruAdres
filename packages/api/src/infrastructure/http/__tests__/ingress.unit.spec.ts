@@ -1,4 +1,4 @@
-import { nativeIngress, trustedOrigin } from "../security"
+import { applyApiResponseSecurityHeaders, nativeIngress, trustedOrigin } from "../security"
 import middlewareConfig from "../../../api/middlewares"
 import { GET as organizationsGet } from "../../../api/personal/organizations/route"
 const routeContracts = require("../../../../integration-tests/session-vertical/public-route-contract.js")
@@ -11,6 +11,14 @@ describe("personal ingress (unit contract only)",()=>{
     await nativeIngress({app,originalUrl:path,method,headers:{authorization},...(authorization?.startsWith('Basic ')?{auth_context:{actor_type:'api-key',actor_id:'key'}}:{}),body,scope:{resolve:()=>({personalNativeCredential:async()=>bound?{}:null,personalMachineGrant:async()=>true})}} as any,res,next)
     return {next,res,app,setHeader,removeHeader}
   }
+  it("does not assume Node response methods exist on minimal unit-test doubles", () => {
+    const app = { disable: jest.fn(), set: jest.fn() }
+    const res: any = { app, removeHeader: jest.fn() }
+    expect(() => applyApiResponseSecurityHeaders({ app }, res)).not.toThrow()
+    expect(app.disable).toHaveBeenCalledWith("x-powered-by")
+    expect(app.set).toHaveBeenCalledWith("x-powered-by", false)
+    expect(res.removeHeader).toHaveBeenCalledWith("X-Powered-By")
+  })
   it("hardens allowed and denied API responses before route handling",async()=>{
     for(const path of ["/personal/session","/organization/vehicles","/not-allowed"]){
       const {app,res,next,setHeader,removeHeader}=await probe(path)

@@ -12,7 +12,7 @@ type ResponseSecurityRequest = {
 }
 type ResponseSecurityResponse = {
   app?: { disable?: (setting: string) => unknown; set?: (setting: string, value: unknown) => unknown }
-  setHeader: (name: string, value: string) => unknown
+  setHeader?: (name: string, value: string) => unknown
   removeHeader?: (name: string) => unknown
 }
 
@@ -27,12 +27,15 @@ export function applyApiResponseSecurityHeaders(req: ResponseSecurityRequest, re
   app?.disable?.("x-powered-by")
   app?.set?.("x-powered-by", false)
   res.removeHeader?.("X-Powered-By")
-  const setHeader = res.setHeader.bind(res)
-  res.setHeader = ((name: string, value: string) => {
-    if (name.toLowerCase() === "x-powered-by") return res
-    return setHeader(name, value)
-  }) as ResponseSecurityResponse["setHeader"]
-  res.setHeader("X-Content-Type-Options", "nosniff")
+  const originalSetHeader = res.setHeader
+  if (typeof originalSetHeader === "function") {
+    const setHeader = originalSetHeader.bind(res)
+    res.setHeader = ((name: string, value: string) => {
+      if (name.toLowerCase() === "x-powered-by") return res
+      return setHeader(name, value)
+    }) as NonNullable<ResponseSecurityResponse["setHeader"]>
+    res.setHeader("X-Content-Type-Options", "nosniff")
+  }
 }
 export const secureCookies = () => process.env.NODE_ENV==='production'||process.env.DOGRUADRES_PUBLIC_ORIGIN?.startsWith('https://')===true
 export const access = (req: MedusaRequest): Access => req.scope.resolve("dogruadresAccess")
