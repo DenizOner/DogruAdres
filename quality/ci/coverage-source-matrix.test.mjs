@@ -37,7 +37,7 @@ test("real PostgreSQL 16 migration acceptance is the executable evidence for DB 
     assert.ok(rule.requiredFiles.includes(testFile), path)
     assert.ok(rule.requiredWorkflowText.includes(command), path)
   }
-  // appearance-migration has no required test file yet; only requiredCheck applies
+  // Appearance migrations use exact disposable-PG16 alternative evidence rather than LCOV AST coverage.
   const appearance = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
   assert.equal(appearance.id, "appearance-migration")
   assert.equal(appearance.requiredCheck, "MFA migration and transaction — isolated PostgreSQL 16")
@@ -109,7 +109,7 @@ test("quote, HR and appearance migrations require exact PostgreSQL 16 execution 
     assert.ok(rule.requiredFiles.includes(testFile), path)
     assert.ok(rule.requiredWorkflowText.includes(workflowText), path)
   }
-  // appearance-migration has no required test file yet; only requiredCheck applies
+  // Appearance migrations use exact disposable-PG16 alternative evidence rather than LCOV AST coverage.
   const appearance = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
   assert.equal(appearance.id, "appearance-migration")
   assert.equal(appearance.mode, "alternative")
