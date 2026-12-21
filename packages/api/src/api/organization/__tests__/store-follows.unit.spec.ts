@@ -5,7 +5,7 @@ jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 
-describe("B22 Buyer Organization × Store follow private ingress",()=>{
+describe("Buyer Organization × Store follow private ingress",()=>{
   const organization_id="daorg_buyer",seller_id="sel_approved"
   let req:any,res:any,service:any,native:any
   beforeEach(()=>{

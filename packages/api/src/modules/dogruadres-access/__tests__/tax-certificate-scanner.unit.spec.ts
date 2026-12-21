@@ -8,7 +8,7 @@ import {
 } from "../organizations/documents/tax-certificate-scanner"
 import { makeSafeTaxCertificatePreview, TaxCertificateSafePreviewUnavailable } from "../organizations/documents/tax-certificate-safe-preview"
 
-describe("B22 local ClamAV scanner fail-closed transport", () => {
+describe("local ClamAV scanner fail-closed transport", () => {
   const sample = Buffer.from("%PDF-1.7\n% synthetic scanner-only fixture\n%%EOF\n")
   async function withDaemon(
     verdict: string, date: string,
@@ -148,7 +148,7 @@ describe("B22 local ClamAV scanner fail-closed transport", () => {
   })
 })
 
-describe("B22 isolated safe preview admission", () => {
+describe("isolated safe preview admission", () => {
   it("fails closed when no genuine local ClamAV daemon is configured", async () => {
     const old = process.env.DOGRUADRES_CLAMD_SOCKET
     process.env.DOGRUADRES_CLAMD_SOCKET =

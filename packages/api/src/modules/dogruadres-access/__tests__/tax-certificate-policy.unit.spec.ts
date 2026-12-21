@@ -28,7 +28,7 @@ const png=Buffer.from(
   "base64"
 )
 
-describe("B22 tax certificate ingress format gate (NOT a public upload)",()=>{
+describe("tax certificate ingress format gate (NOT a public upload)",()=>{
   it("recognizes synthetic PDF, JPG/JPEG, and PNG",()=>{
     expect(inspectTaxCertificate("belge.pdf",pdf,"application/pdf"))
       .toEqual({mimeType:"application/pdf",extension:"pdf",byteLength:pdf.length})
@@ -106,7 +106,7 @@ describe("B22 tax certificate ingress format gate (NOT a public upload)",()=>{
 })
 
 
-describe("B22 lossless private-document preparation — no storage or upload",()=>{
+describe("lossless private-document preparation — no storage or upload",()=>{
   it("assigns independent UUID v4 names without applicant PII or predictable names",()=>{
     const a=prepareTaxCertificate("Ozel-Isletme-VKN12345.pdf",pdf)
     const b=prepareTaxCertificate("Ozel-Isletme-VKN12345.pdf",pdf)
@@ -216,7 +216,7 @@ it("Medusa LocalFileService native contract: private bytes, prefixed key, public
 }, 30000)
 
 
-describe("B22 immutable private directory — real OS synthetic files, no HTTP",()=>{
+describe("immutable private directory — real OS synthetic files, no HTTP",()=>{
   const fs=require("node:fs/promises") as typeof import("node:fs/promises")
   const os=require("node:os") as typeof import("node:os")
   const path=require("node:path") as typeof import("node:path")

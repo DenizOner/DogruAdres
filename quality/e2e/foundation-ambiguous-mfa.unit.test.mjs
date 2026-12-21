@@ -79,10 +79,12 @@ test('catalog envelopes written by the service match the index schema', () => {
   }
 });
 
-test('ten workflows exist and MFA12 workflow is task-scoped', () => {
+test('eleven workflows exist and MFA12 workflow is task-scoped', () => {
   const wfDir = new URL('../../.github/workflows/', import.meta.url);
   const files = readdirSync(wfDir).filter(f => f.endsWith('.yml'));
-  // #780: real-api-load.yml (#767, merged) raised the inventory 9 -> 10.
+  // #780: real-api-load.yml raised the inventory 9 -> 10.
+  // #884: coverage-main-baseline.yml adds the trusted main baseline uploader.
   // The fence guards drift on BOTH sides: a removed workflow also fails.
-  assert.equal(files.length, 10, `workflow count drift: ${files.join(',')}`);
+  assert.equal(files.length, 11, `workflow count drift: ${files.join(',')}`);
+  assert.ok(files.includes('coverage-main-baseline.yml'), 'trusted main baseline workflow missing');
 });

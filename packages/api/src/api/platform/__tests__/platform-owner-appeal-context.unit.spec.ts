@@ -43,7 +43,7 @@ function closingState(overrides: Record<string, unknown> = {}) {
   }
 }
 
-describe("B22-06 protected Owner appeal: 10+20-day context and stale privacy", () => {
+describe("protected Owner appeal: 10+20-day context and stale privacy", () => {
   async function mountOwnerInlineUI() {
     const inline = trustedInlineScripts(renderOrganizationConsole("${nonce}")).join("\n")
     const start = inline.indexOf("  let platformOwnerRead=0,platformOwnerPending=false,platformOwnerUncertain=false;")

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "patch": {
+    "targetPercent": 100,
+    "thresholdPercent": 0,
+    "informational": false,
+    "ifNotFound": "failure",
+    "paths": [
+      "packages/api/src/",
+      "packages/api/medusa-config.ts",
+      "apps/admin/src/",
+      "apps/vendor/src/",
+      "apps/storefront/next.config.ts",
+      "apps/storefront/src/",
+      "!packages/api/src/modules/dogruadres-quote/migrations/",
+      "!packages/api/src/modules/dogruadres-hr/migrations/",
+      "!packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts",
+      "!packages/api/src/modules/dogruadres-access/platform/appearance-preferences-sql.ts",
+      "!packages/api/src/modules/dogruadres-access/notifications/hr-notification-sql.ts",
+      "!packages/api/src/workspaces/features/**/script.ts",
+      "!packages/api/src/workspaces/platform/script.ts",
+      "!packages/api/src/workspaces/shared/runtime/lifecycle.ts",
+      "!packages/api/src/scripts/r1-authz.cs",
+      "!apps/storefront/src/**/*.css",
+      "!apps/admin/src/i18n/*.json",
+      "!apps/vendor/src/i18n/*.json"
+    ]
+  },
+  "project": {
+    "informational": true
+  },
+  "trustedYamlBranch": "main",
+  "baselineWorkflow": ".github/workflows/coverage-main-baseline.yml",
+  "requiredChecks": [
+    "Foundation static checks",
+    "codecov/patch",
+    "API backend build — test configuration",
+    "R1 Windows native Authz — synthetic token/ACL only",
+    "MFA migration and transaction — isolated PostgreSQL 16",
+    "B22 browser acceptance and document scanner — Chrome and ClamAV"
+  ],
+  "guardrails": {
+    "missingHeadReport": "FAIL",
+    "missingBaseReport": "NO_SUBSTITUTION; require a report uploaded from the actual trusted main commit",
+    "ignoreOrExclusionDirectives": false,
+    "mergeRule": "All existing required status contexts remain required; this policy does not authorize removing or renaming any check",
+    "patchPathSemantics": "Codecov patch status measures LCOV/AST sources only. Alternative-evidence sources remain blocking through Foundation's source matrix and their named PG16, Chrome, Node or native checks."
+  }
+}

@@ -2,7 +2,7 @@ import {nativeBuyerGroupTryReference} from "../catalog/native-group-try-referenc
 import {ContainerRegistrationKeys,Modules} from "@medusajs/framework/utils"
 import {IdentityAccessDenied} from "../../../modules/dogruadres-access/sessions/identity-session"
 
-describe("B22 Buyer Organization private TRY via native Seller-group PriceList",()=>{
+describe("Buyer Organization private TRY via native Seller-group PriceList",()=>{
   const offer={id:"offer_alpha",seller_id:"sel_alpha",
     product_id:"prod_shared",variant_id:"variant_shared"}
   let req:any,graph:jest.Mock,calculate:jest.Mock,

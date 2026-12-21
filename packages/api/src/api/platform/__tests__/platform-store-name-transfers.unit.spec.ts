@@ -6,7 +6,7 @@ jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 
-describe("B22 exceptional Store name-right assignment boundary",()=>{
+describe("exceptional Store name-right assignment boundary",()=>{
   const value={
     transfer_id:"dastr_"+"a".repeat(32),
     source_application_id:"daapp_"+"b".repeat(32),

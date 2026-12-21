@@ -78,7 +78,7 @@ describe("DogruAdres organization security rules", () => {
     expect(verifiedEmailForActor({ ...context, verifications: [{ ...context.verifications[0], deleted_at: new Date() }] })).toBeNull()
     expect(verifiedEmailForActor({ ...context, authProvider: undefined })).toBeNull()
   })
-  it("B22: protected Owner permissions stay fixed; legacy member grants remain separate", () => {
+  it("protected Owner permissions stay fixed; legacy member grants remain separate", () => {
     const previous=process.env.DOGRUADRES_OWNER_ROLE_ACTIONS
     try {
       for(const setting of ["", "buyer.purchase,products.edit", "buyer.purchase,buyer.purchase", "unrecognized.action"]){

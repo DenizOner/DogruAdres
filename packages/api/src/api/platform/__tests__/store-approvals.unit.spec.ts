@@ -7,7 +7,7 @@ jest.mock("../../../infrastructure/http/security",()=>({
 }))
 jest.mock("@mercurjs/core/workflows",()=>({approveSellerWorkflow:jest.fn()}))
 
-describe("B22 platform Store approval guard",()=>{
+describe("platform Store approval guard",()=>{
   const candidate={application_id:"daapp_"+"a".repeat(32),
     seller_id:"sel_example",organization_id:"daorg_example",organization_name:"Organization"}
   let service:any,native:any,req:any,res:any,run:any

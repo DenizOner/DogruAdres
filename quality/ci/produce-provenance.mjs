@@ -30,6 +30,24 @@ export const PRODUCER_DEFINITIONS = {
       },
     ],
   },
+  "b22-audit-recovery": {
+    artifactName: "b22-audit-recovery-provenance",
+    jobWorkflowName: "B22 Audit Lease & Native Worker Recovery — isolated PG16",
+    tests: [
+      {
+        id: "audit-worker-recovery:isolated",
+        logFile: "b22-audit-recovery.log",
+        markers: [
+          "PASS Medusa 2.21.2 CLI db:migrate: Foundation discovered and ledger recorded on disposable PG16",
+          "PASS B22 isolated audit fixture: native User/AuthIdentity, protected Owner, Organization, verified Member invitation, revoke and membership change; four canonical pending audit/outbox event types",
+          "PASS B22 audit real ACK: committed receipt lost, PG16 delivered, exactly one Index record, stale ACK rejected",
+          "PASS B22 audit natural lease: DB clock 60s, new token, attempt=2, stale denial, noncommitted ACK recovery and one Index record",
+          "PASS B22 audit native scheduler and crash restart: true Medusa cron, natural expired PG16 claim, persisted ACK, one Index record",
+          "PASS B22 isolated audit recovery: lost ACK, natural 60s PG16 lease expiry, task-owned SIGKILL and native Medusa cron verified on a separate disposable database",
+        ],
+      },
+    ],
+  },
   "b22-browser-admin-vehicle-verify": {
     artifactName: "b22-admin-vehicle-provenance",
     jobWorkflowName: "B22 Chrome — Vehicle, Admin SMTP & Verification",
@@ -92,6 +110,64 @@ function sha256File(filePath) {
   return hash.digest("hex")
 }
 
+export function parseB22ScenarioTiming(content) {
+  const lines = String(content).split(/\r?\n/)
+  const eventPrefix = "B22_SCENARIO_TIMING "
+  const summaryPrefix = "B22_SCENARIO_TIMING_SUMMARY "
+  const eventLines = lines.filter((line) => line.startsWith(eventPrefix))
+  const summaryLines = lines.filter((line) => line.startsWith(summaryPrefix))
+  if (eventLines.length === 0 || summaryLines.length !== 1) {
+    throw new Error("B22 scenario timing evidence missing or ambiguous")
+  }
+
+  const events = []
+  let previousElapsed = 0
+  for (let i = 0; i < eventLines.length; i++) {
+    let event
+    try {
+      event = JSON.parse(eventLines[i].slice(eventPrefix.length))
+    } catch {
+      throw new Error("B22 scenario timing event JSON invalid")
+    }
+    if (!event || event.version !== 1 || event.index !== i + 1 ||
+        !Number.isSafeInteger(event.elapsedMs) || event.elapsedMs < 0 ||
+        !Number.isSafeInteger(event.sincePreviousMs) || event.sincePreviousMs < 0 ||
+        event.elapsedMs < previousElapsed ||
+        event.sincePreviousMs !== event.elapsedMs - previousElapsed ||
+        typeof event.marker !== "string" || !event.marker.startsWith("PASS B22") ||
+        event.marker.length > 400) {
+      throw new Error("B22 scenario timing event invalid at index " + String(i + 1))
+    }
+    previousElapsed = event.elapsedMs
+    events.push({
+      index: event.index,
+      elapsedMs: event.elapsedMs,
+      sincePreviousMs: event.sincePreviousMs,
+      marker: event.marker,
+    })
+  }
+
+  let summary
+  try {
+    summary = JSON.parse(summaryLines[0].slice(summaryPrefix.length))
+  } catch {
+    throw new Error("B22 scenario timing summary JSON invalid")
+  }
+  if (!summary || summary.version !== 1 ||
+      summary.markerCount !== events.length ||
+      !Number.isSafeInteger(summary.durationMs) || summary.durationMs < previousElapsed ||
+      summary.durationMs < 1 || summary.exitCode !== 0 || summary.exitSignal !== null) {
+    throw new Error("B22 scenario timing summary invalid or incomplete")
+  }
+
+  return {
+    schema: "B22-SCENARIO-TIMING-v1",
+    markerCount: events.length,
+    durationMs: summary.durationMs,
+    events,
+  }
+}
+
 export function parseStrictRunAttempt(value) {
   if (typeof value === "number") {
     if (!Number.isSafeInteger(value) || value < 1) {
@@ -122,6 +198,7 @@ export function buildProducerProvenance({
   runId,
   runAttempt,
   artifactDir,
+  requireB22ScenarioTiming = false,
 }) {
   const def = PRODUCER_DEFINITIONS[jobId]
   if (!def) {
@@ -139,6 +216,7 @@ export function buildProducerProvenance({
   const markers = []
   const markerEvidence = {}
   const evidenceFiles = []
+  let b22ScenarioTiming
   const fileHashes = {}
 
   for (const spec of def.tests) {
@@ -151,6 +229,15 @@ export function buildProducerProvenance({
       throw new Error(`Empty execution log '${spec.logFile}' for test '${spec.id}'`)
     }
     const content = fs.readFileSync(logPath, "utf8")
+    if (jobId === "b22-browser-core" && spec.id === "foundation-medusa-cli:b22") {
+      const hasTimingEvidence = content.split(/\r?\n/).some((line) =>
+        line.startsWith("B22_SCENARIO_TIMING ") ||
+        line.startsWith("B22_SCENARIO_TIMING_SUMMARY ")
+      )
+      if (requireB22ScenarioTiming || hasTimingEvidence) {
+        b22ScenarioTiming = parseB22ScenarioTiming(content)
+      }
+    }
     const parsed = findLineStartMarkers(content, spec.markers)
     if (parsed.missing.length > 0) {
       throw new Error(
@@ -184,6 +271,7 @@ export function buildProducerProvenance({
     actualResults,
     markers,
     markerEvidence,
+    ...(b22ScenarioTiming ? { performance: { scenarioTiming: b22ScenarioTiming } } : {}),
     evidenceFiles,
     fileHashes,
     generatedAt: new Date().toISOString(),
@@ -193,6 +281,9 @@ export function buildProducerProvenance({
 function main() {
   const jobId = process.env.PRODUCER_JOB_ID
   const artifactDir = process.env.PRODUCER_ARTIFACT_DIR
+  if (jobId === "b22-browser-core" && process.env.B22_SCENARIO_TIMING_REQUIRED !== "true") {
+    throw new Error("B22 scenario timing provenance must be explicitly required by the workflow")
+  }
   const payload = buildProducerProvenance({
     jobId,
     workflowName: process.env.GITHUB_WORKFLOW ?? "Identity Organization Foundation",
@@ -203,6 +294,7 @@ function main() {
     runId: process.env.RUN_ID,
     runAttempt: process.env.RUN_ATTEMPT,
     artifactDir,
+    requireB22ScenarioTiming: jobId === "b22-browser-core",
   })
   const outPath = path.join(artifactDir, "provenance.json")
   fs.writeFileSync(outPath, JSON.stringify(payload, null, 2))

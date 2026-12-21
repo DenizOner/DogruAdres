@@ -7,7 +7,7 @@ jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 jest.mock("@mercurjs/core/workflows",()=>({createProductsWorkflow:jest.fn()}))
-describe("B22 native product drafts are Person/Org/Store action scoped",()=>{
+describe("native product drafts are Person/Org/Store action scoped",()=>{
   const base={request_id:"dapd_"+"a".repeat(32),organization_id:"daorg_a",
     seller_id:"sel_a",title:"A real draft"}
   const scope={person_id:"daprs_a",organization_id:"daorg_a",seller_id:"sel_a"}

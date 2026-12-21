@@ -31,7 +31,7 @@ const tick=()=>new Promise<void>(r=>setImmediate(r))
 async function answer(h:ReturnType<typeof harness>,path:string,data:any,ok=true){const p=h.pending.find(p=>p.path===path&&!p.answered)!;p.answered=true;p.resolve({ok,status:ok?200:403,json:async()=>data});await tick()}
 async function loaded(h:ReturnType<typeof harness>){await answer(h,'/personal/session',{person_id:'private-person',csrf_token:'csrf'});await answer(h,'/personal/organizations',{person_id:'private-person',organizations:[{id:'A',name:'private-org',role:'owner'}]})}
 
-describe('B22 platform Store application policy write response',()=>{
+describe('platform Store application policy write response',()=>{
   it('treats unreadable HTTP 200 as an uncertain mutation, never a safe rejection',async()=>{
     const h=harness()
     const outcome=runInContext(
@@ -71,7 +71,7 @@ describe('selected Organization native Seller UI (script regression, not backend
     expect(h.el('actor-result').textContent).toBe('');
   });
 });
-describe('B22 Buyer catalogue Seller-window navigation (shipped browser JS)',()=>{
+describe('Buyer catalogue Seller-window navigation (shipped browser JS)',()=>{
   it('moves to a later bounded Store window, back to first, and never enables checkout',async()=>{
     const h=harness()
     h.el('workspace').hidden=false
@@ -166,7 +166,7 @@ describe('B22 Buyer catalogue Seller-window navigation (shipped browser JS)',()=
     expect(h.el('buyer-catalog-next').disabled).toBe(true)
   })
 })
-describe('B22 Store follow malformed HTTP 200 (shipped UI + real api() wrapper)',()=>{
+describe('Store follow malformed HTTP 200 (shipped UI + real api() wrapper)',()=>{
   const org='daorg_a',seller='sel_a'
   const catalogPath='/organization/catalog?organization_id='+org+'&page=0'
   const followPath='/organization/store-follows'
@@ -247,7 +247,7 @@ describe('B22 Store follow malformed HTTP 200 (shipped UI + real api() wrapper)'
   })
 })
 
-describe('B22 native Store price-group selector request lifetime',()=>{
+describe('native Store price-group selector request lifetime',()=>{
   it('does not strand action buttons or show a stale result after switching Stores',async()=>{
     const h=harness()
     const form=h.el('store-price-group-form')
@@ -581,7 +581,7 @@ describe('B22 native Store price-group selector request lifetime',()=>{
     expect(runInContext("priceGroupUncertain.size",h.context)).toBe(1)
   })
 })
-describe('B22 Store follow management outside catalogue visibility',()=>{
+describe('Store follow management outside catalogue visibility',()=>{
   it('shows a followed but catalog-invisible Store and sends one safe unfollow',async()=>{
     const h=harness(true),org='daorg_a',seller='sel_hidden'
     h.el('workspace').hidden=false

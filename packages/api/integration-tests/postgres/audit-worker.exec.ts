@@ -1,7 +1,7 @@
 /**
- * B22 isolated native audit-worker acceptance. Runs ONLY after the existing
- * Chrome user journey on the SAME random PostgreSQL 16 CI database.
- * Real Medusa Access, workflow and Index services; no private/prod data.
+ * B22 Chrome-owned native audit relay acceptance. Runs after the Store UI
+ * journey and validates business-event delivery/ACK on its task DB.
+ * Long lease/crash/cron recovery is isolated in audit-worker-isolated.exec.ts.
  */
 import assert from "node:assert/strict"
 import {Client} from "@medusajs/framework/pg"
@@ -11,14 +11,17 @@ import {once} from "node:events"
 
 export default async function({container}:any){
   const u=new URL(process.env.DATABASE_URL??"postgres://invalid/invalid")
-  const isB22Auto=process.env.GITHUB_EVENT_NAME==="pull_request"&&process.env.B22_UI_AUTO_SCOPE==="b22-ui"
-  const isB22Dispatch=process.env.GITHUB_EVENT_NAME==="workflow_dispatch"&&process.env.B22_UI_DISPATCH_SCOPE==="b22-ui"
-  assert.ok(process.env.GITHUB_ACTIONS==="true"&&process.env.CI==="true"&&
-    (isB22Auto||isB22Dispatch)&&
-    process.env.PG_MFA_TEST_SCOPE==="b22-ui"&&
+  const isB22UiAuto=process.env.GITHUB_EVENT_NAME==="pull_request"&&process.env.B22_UI_AUTO_SCOPE==="b22-ui"
+  const isB22UiDispatch=process.env.GITHUB_EVENT_NAME==="workflow_dispatch"&&process.env.B22_UI_DISPATCH_SCOPE==="b22-ui"
+  const isB22AuditAuto=process.env.GITHUB_EVENT_NAME==="pull_request"&&process.env.B22_AUDIT_AUTO_SCOPE==="b22-audit"
+  const isB22AuditDispatch=process.env.GITHUB_EVENT_NAME==="workflow_dispatch"&&process.env.B22_AUDIT_DISPATCH_SCOPE==="b22-audit"
+  const isAllowedScope=
+    ((isB22UiAuto||isB22UiDispatch)&&process.env.PG_MFA_TEST_SCOPE==="b22-ui")||
+    ((isB22AuditAuto||isB22AuditDispatch)&&process.env.PG_MFA_TEST_SCOPE==="b22-audit")
+  assert.ok(process.env.GITHUB_ACTIONS==="true"&&process.env.CI==="true"&&isAllowedScope&&
     process.env.PG_MFA_TEST_SENTINEL==="mfa-pg16-disposable-ci-v1"&&
     process.env.PG_MFA_NATIVE_TEST_DATABASE===u.pathname.slice(1)&&
-    process.env.DOGRUADRES_B22_PG_LOCK_TEST==="true"&&
+    (process.env.PG_MFA_TEST_SCOPE!=="b22-ui"||process.env.DOGRUADRES_B22_PG_LOCK_TEST==="true")&&
     process.env.DOGRUADRES_IDENTITY_ENABLED==="true"&&
     u.protocol==="postgres:"&&u.hostname==="127.0.0.1"&&
     u.port==="5432"&&u.username==="mfa_test"&&
@@ -557,7 +560,9 @@ export default async function({container}:any){
           await q("update da_audit_outbox set created_at=$2 where id=$1",
             [original.id,original.created_at])
       }
-      await realAuditRelayRecovery(container,q)
+      // The genuine 60s lease / SIGKILL / native cron recovery suite runs
+      // in the independent b22-audit PG16 job. Keep this Chrome-owned audit
+      // relay suite limited to real business-event delivery/ACK assertions.
     }finally{
       for(const row of originals)
         await q("update da_audit_outbox set created_at=$2 where id=$1",[row.id,row.created_at])
@@ -570,7 +575,7 @@ export default async function({container}:any){
 
 // B22 real native recovery: genuine PG16 claims and installed Medusa cron,
 // no mocked database writes, timestamp rewinds or replacement scheduler.
-async function realAuditRelayRecovery(
+export async function realAuditRelayRecovery(
   container:any,q:(sql:string,args?:unknown[])=>Promise<any[]>
 ) {
   const {spawn,spawnSync}=await import('node:child_process')

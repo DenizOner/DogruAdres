@@ -45,6 +45,7 @@ export async function verifyB22MultiOrgStaleStoreResponse(input:{
       if(globalThis.__da365StaleRace)throw Error('Race hook already armed')
       const state={
         original:window.fetch,alphaId,gammaId,alphaRequests:0,gammaRequests:0,
+        alphaOtherRequests:0,gammaOtherRequests:0,captureOrg:null,
         alphaReady:false,gammaReady:false,alphaStatus:null,gammaStatus:null,
         alphaFailed:false,writes:0,released:false,releaseAlpha:null,
         originalStores:window.organizationStores,alphaStoreStarts:0,
@@ -57,10 +58,17 @@ export async function verifyB22MultiOrgStaleStoreResponse(input:{
       // fetch, Response.json(), stale-context guard and async finally.
       // Return the exact original Promise without changing product behavior.
       window.organizationStores=function(...args){
-        if(args[0]!==alphaId)
-          return Reflect.apply(state.originalStores,this,args)
+        const org=args[0]
+        // Only the exact native Owner list call initiated by this wrapper is
+        // correlated with the immediately-issued fetch below. HR and Buyer
+        // panels independently call the same read-only endpoint; their
+        // legitimate concurrent GETs must not be mistaken for this UI request.
+        state.captureOrg=(org===alphaId||org===gammaId)?org:null
+        let pending
+        try{pending=Reflect.apply(state.originalStores,this,args)}
+        finally{state.captureOrg=null}
+        if(org!==alphaId)return pending
         state.alphaStoreStarts++
-        const pending=Reflect.apply(state.originalStores,this,args)
         Promise.resolve(pending).then(
           ()=>{state.alphaStoreSettled++},
           ()=>{state.alphaStoreRejected=true;state.alphaStoreSettled++}
@@ -78,8 +86,9 @@ export async function verifyB22MultiOrgStaleStoreResponse(input:{
           method==='GET'&&!url.searchParams.has('purpose')
         const org=url.searchParams.get('organization')
         if(isList&&org===alphaId){
-          state.alphaRequests++
-          if(state.alphaRequests===1){
+          if(state.captureOrg===alphaId){
+            state.captureOrg=null
+            state.alphaRequests++
             return Promise.resolve(Reflect.apply(state.original,window,args))
               .then(response=>{
                 state.alphaStatus=response.status
@@ -93,14 +102,19 @@ export async function verifyB22MultiOrgStaleStoreResponse(input:{
                 })
               },error=>{state.alphaFailed=true;throw error})
           }
+          state.alphaOtherRequests++
         }
         if(isList&&org===gammaId){
-          state.gammaRequests++
-          return Promise.resolve(Reflect.apply(state.original,window,args))
-            .then(response=>{
-              state.gammaReady=true;state.gammaStatus=response.status
-              return response
-            })
+          if(state.captureOrg===gammaId){
+            state.captureOrg=null
+            state.gammaRequests++
+            return Promise.resolve(Reflect.apply(state.original,window,args))
+              .then(response=>{
+                state.gammaReady=true;state.gammaStatus=response.status
+                return response
+              })
+          }
+          state.gammaOtherRequests++
         }
         return Reflect.apply(state.original,window,args)
       }

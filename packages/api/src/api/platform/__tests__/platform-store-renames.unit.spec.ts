@@ -8,7 +8,7 @@ jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),csrf:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn()
 }))
 
-describe("B22 guarded platform review of Store rename requests",()=>{
+describe("guarded platform review of Store rename requests",()=>{
   const item={
     request_id:"dasrn_"+"b".repeat(32),
     seller_id:"sel_store",organization_id:"daorg_company",

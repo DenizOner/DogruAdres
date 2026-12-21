@@ -11,7 +11,7 @@ jest.mock("@mercurjs/core/workflows",()=>({
   approveSellerWorkflow:jest.fn(),
   unsuspendSellerWorkflow:jest.fn()
 }))
-describe("B22 revoked Organization cannot observe a native Seller's private state",()=>{
+describe("revoked Organization cannot observe a native Seller's private state",()=>{
   let svc:any,native:any,req:any,res:any
   const original={id:"daapp_"+"a".repeat(32),status:"created",seller_id:"sel_historical",created_at:"2026-11-01"}
   beforeEach(()=>{
@@ -68,7 +68,7 @@ describe("B22 revoked Organization cannot observe a native Seller's private stat
   })
 })
 
-describe("B22 protected Owner Store application gate",()=>{
+describe("protected Owner Store application gate",()=>{
   const data={organization_id:"daorg_a",application_id:"daapp_"+"a".repeat(32),
     name:"Owner Store",email:"owner@example.invalid",currency_code:"try"}
   let req:any,res:any,svc:any,run:any,native:any
@@ -225,7 +225,7 @@ describe("B22 protected Owner Store application gate",()=>{
 /** Native Mercur remains the Seller lifecycle authority. These are targeted
  * handler contracts; real HTTPS/native-PG16 proof is tracked separately.
  */
-describe("B22 platform staff reasoned pending Store rejection",()=>{
+describe("platform staff reasoned pending Store rejection",()=>{
   const target={application_id:"daapp_"+"a".repeat(32),seller_id:"sel_pending_a"}
   const reason="Synthetic policy rejection for this pending application"
   let req:any,res:any,svc:any,native:any,terminateRun:any,approveRun:any
@@ -320,7 +320,7 @@ describe("B22 platform staff reasoned pending Store rejection",()=>{
  * contract, but must not elevate a native seller or reuse a transferred name.
  * Full Chrome/PG16 acceptance remains a separate gate.
  */
-describe("B22 Staff reopens only a suspended Store with retained name rights",()=>{
+describe("Staff reopens only a suspended Store with retained name rights",()=>{
   const target={application_id:"daapp_"+"a".repeat(32),seller_id:"sel_suspended_a"}
   const name="B22 Existing Store",handle="b22-existing-store"
   let req:any,res:any,svc:any,native:any,run:any

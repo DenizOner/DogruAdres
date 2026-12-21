@@ -961,7 +961,11 @@ if(crashedAllOrders > beforeNativeOrderCount){
   assert.equal(crashedAllOrders,beforeNativeOrderCount,
     "Native Cart SIGKILL left an unlinked Seller Order before recovery")
 }
-process.stdout.write("\nPASS B22 Redis native Cart crash recovery: authorized zero-value Cart blocked before OrderGroup INSERT, independent live lock denied, process group terminated, real 120s TTL recovery, one OrderGroup/Order, unchanged Buyer, zero payment\n")
+if(nativeRetrySuccess){
+  process.stdout.write("\nPASS B22 Redis native Cart crash recovery: authorized zero-value Cart blocked before OrderGroup INSERT, independent live lock denied, process group terminated, real 120s TTL recovery, one OrderGroup/Order, unchanged Buyer, zero payment\n")
+}else{
+  process.stdout.write("\nOBSERVED B22 Redis native Cart end-to-end order recovery deferred: native Mercur retry did not complete; 120s TTL and lock denial were observed, zero payment preserved, one OrderGroup/Order recovery NOT PROVEN; upstream limitation tracked under #464\n")
+}
 }
 
 

@@ -7,7 +7,7 @@ on:
         description: Authorized isolated acceptance scope
         required: true
         type: choice
-        options: [b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui, b19-ui, closure-20x]
+        options: [b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui, b19-ui, b22-audit, closure-20x]
   pull_request:
     branches: [main]
     # Draft changes use targeted local checks; complete CI starts when ready.
@@ -127,6 +127,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Syntax-check read-only Windows browser preflight script
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'packages/api/scripts/Test-BrowserPrerequisites.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) { $errors | Format-List | Out-String | Write-Error }
       - name: Compile and execute native Windows Authz against in-memory descriptors
         shell: pwsh
         run: |
@@ -220,7 +228,7 @@ jobs:
     if: github.event_name != 'workflow_dispatch'
     name: Foundation static checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     permissions:
       contents: read
       pull-requests: read
@@ -242,6 +250,7 @@ jobs:
       - name: Checkout PR merge ref
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Record source provenance
         env:
@@ -389,8 +398,39 @@ jobs:
       # Execute PR-authored JavaScript only after the protected-base classification and validation.
       - name: Review and learning record unit contracts
         run: node --test quality/automation/review-gate.test.mjs quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/task-completion-gate.test.mjs
+      # coverage-completeness uses the repository-pinned TypeScript compiler AST.
+      # Install from the lockfile only after trusted-base classification; skip
+      # lifecycle scripts because this is an untrusted PR checkout.
+      - name: Setup Bun for coverage AST contracts
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Install locked dependencies for AST contracts (scripts disabled)
+        run: bun install --frozen-lockfile --ignore-scripts
+      # A PR patch report is not a substitute for the base-commit report.
+      # Verify that trusted main uploaded LCOV and Codecov accepted it for
+      # the exact immutable base SHA before a coverage-eligible change can pass.
+      - name: Fetch exact PR base and head commits for coverage diff
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$PR_BASE_SHA" "$PR_HEAD_SHA"
+          git cat-file -e "$PR_BASE_SHA^{commit}"
+          git cat-file -e "$PR_HEAD_SHA^{commit}"
+      - name: Verify exact trusted-main coverage baseline for changed sources
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node quality/ci/coverage-baseline-required.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
-        run: node --test quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/codecov-config.test.mjs
+        run: node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs quality/ci/real-app-periodic-workflow.test.mjs quality/ci/chrome-scenario-inventory.test.mjs
       - name: Live read-only review metadata contract
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
@@ -541,20 +581,14 @@ jobs:
             node scripts/verify-image-optimizer.mjs
             node scripts/verify-image-dev.mjs
           fi
-      - name: Storefront security headers and configuration unit tests
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: apps/storefront
-        run: bun test next.config.headers.test.ts src/lib/auth/safe-workspace-return.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-security
-      # DogruAdres app suites that existed but were executed by no CI job;
-      # run them under Bun with coverage so app-layer code enters Codecov.
       - name: Admin DogruAdres unit coverage (first CI execution)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/admin
-        run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
+        run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
       - name: Vendor DogruAdres unit coverage (first CI execution)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/vendor
-        run: bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor
+        run: bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor
       - name: Storefront full unit coverage (all DogruAdres suites)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/storefront
@@ -576,21 +610,11 @@ jobs:
         run: |
           node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs
           bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-smtp
-      - name: Focused security and authorization unit tests
-        id: asvs_authz_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        run: bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/actor-email.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/scripts/__tests__/task-mfa-bootstrap.unit.spec.ts src/scripts/__tests__/reviewer-execution-grant.unit.spec.ts src/scripts/__tests__/native-fixture-runtime.unit.spec.ts src/scripts/__tests__/r1-readiness.unit.spec.ts src/scripts/__tests__/r1-readback.unit.spec.ts src/scripts/__tests__/r1-activation.unit.spec.ts src/scripts/__tests__/seed-security.unit.spec.ts src/scripts/__tests__/realapp-seed.guard.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-security
       - name: Production HTTP secret guard regressions
         id: asvs_secrets_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: bun test src/infrastructure/config/__tests__/production-secrets.unit.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-secrets
-      - name: Inactive session policy and DTO unit contracts
-        id: asvs_session_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        run: bun test src/modules/dogruadres-access/__tests__/session-policy.unit.spec.ts src/infrastructure/http/__tests__/session-policy-contract.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-session
       - name: API TypeScript check
         # Runtime/PostgreSQL/browser evidence is collected separately; this is unit-only.
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -625,47 +649,18 @@ jobs:
             apps/vendor/dist/
           if-no-files-found: error
           retention-days: 1
-      - name: Token privacy and native SMTP notification regressions
-        id: asvs_token_privacy_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/subscribers/__tests__/auth-verification-requested.unit.spec.ts src/modules/notification-smtp/__tests__/notification-smtp.unit.spec.ts src/modules/notification-smtp/__tests__/notification-transport.unit.spec.ts src/modules/notification-smtp/__tests__/verification-origin.unit.spec.ts src/workspaces/shared/__tests__/token-privacy.unit.spec.ts src/api/auth/__tests__/verify-email.unit.spec.ts src/api/organization/__tests__/organization-catalog-access-control.unit.spec.ts src/api/organization/__tests__/organization-return-requests.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-1 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
-      - name: Personal session, Organization selection and ingress unit contracts
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/identity-session.unit.spec.ts src/modules/dogruadres-access/__tests__/person-mobile.unit.spec.ts src/modules/dogruadres-access/__tests__/person-registration.unit.spec.ts src/modules/dogruadres-access/__tests__/legal-store-ownership.unit.spec.ts src/modules/dogruadres-access/__tests__/memberships-service.unit.spec.ts src/modules/dogruadres-access/__tests__/invitation-resend-service.unit.spec.ts src/modules/dogruadres-access/__tests__/actor-delegation.unit.spec.ts src/modules/dogruadres-access/__tests__/account-linking.unit.spec.ts src/infrastructure/config/__tests__/ingress-config.unit.spec.ts src/infrastructure/http/__tests__/ingress.unit.spec.ts src/api/personal/__tests__/profile.unit.spec.ts src/api/personal/__tests__/register.unit.spec.ts src/api/personal/__tests__/organization-applications.unit.spec.ts src/modules/dogruadres-access/organizations/__tests__/organization-slug.unit.spec.ts src/api/platform/__tests__/platform-organization-applications.unit.spec.ts src/api/organization/__tests__/organization-return-requests.unit.spec.ts src/modules/dogruadres-access/__tests__/tax-certificate-policy.unit.spec.ts src/modules/dogruadres-access/__tests__/tax-certificate-scanner.unit.spec.ts src/workspaces/organization/__tests__/organization-selection.unit.spec.ts src/api/organization/__tests__/organization-stores.unit.spec.ts src/api/organization/__tests__/store-owner-pause.unit.spec.ts src/api/organization/__tests__/store-owner-closing.unit.spec.ts src/api/platform/__tests__/store-approvals.unit.spec.ts src/api/organization/__tests__/store-product-permissions.unit.spec.ts src/api/organization/__tests__/store-member-connections.unit.spec.ts src/api/organization/__tests__/buyer-permissions.unit.spec.ts src/api/organization/__tests__/buyer-context.unit.spec.ts src/api/organization/__tests__/catalog.unit.spec.ts src/api/organization/__tests__/native-try-list-price.unit.spec.ts src/api/organization/__tests__/native-group-try-reference.unit.spec.ts src/api/organization/__tests__/store-price-groups.unit.spec.ts src/api/organization/__tests__/product-drafts.unit.spec.ts src/api/personal/__tests__/launcher.unit.spec.ts src/workspaces/features/launchers/__tests__/platform-launcher-ui.unit.spec.ts src/workspaces/shared/__tests__/workspace-lifetime.unit.spec.ts src/workspaces/features/notifications/__tests__/notifications.unit.spec.ts src/api/personal/__tests__/notification-preferences.unit.spec.ts src/workspaces/features/memberships/__tests__/memberships.unit.spec.ts src/modules/dogruadres-hr/__tests__/hr-service.unit.spec.ts src/modules/dogruadres-access/commerce/hr/__tests__/hr-permission.unit.spec.ts src/workspaces/features/hr/__tests__/hr.unit.spec.ts src/api/organization/__tests__/invitations.unit.spec.ts src/infrastructure/http/__tests__/audit-timeline.unit.spec.ts src/api/personal/__tests__/audit-timeline.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-policy.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-login-decision.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-persistence.unit.spec.ts src/modules/dogruadres-access/__tests__/audit-persistence.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/envelope.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/relay.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-settings-service.unit.spec.ts src/modules/dogruadres-access/__tests__/native-mfa-summary.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-enrollment-ticket.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-session-scope.unit.spec.ts src/api/personal/__tests__/mfa-settings.unit.spec.ts src/api/personal/__tests__/mfa-management.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-management.unit.spec.ts src/workspaces/shared/__tests__/mfa-shell.unit.spec.ts src/api/personal/__tests__/mfa-enrollment.unit.spec.ts src/api/personal/__tests__/mfa-login-runtime.unit.spec.ts src/api/personal/__tests__/mfa-challenge-recovery.unit.spec.ts src/modules/dogruadres-access/__tests__/provision-personal-organization.unit.spec.ts src/api/platform/__tests__/platform.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-client.unit.spec.ts src/workspaces/platform/__tests__/platform-smtp.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-settings.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-crypto.unit.spec.ts src/api/organization/__tests__/store-applications.unit.spec.ts src/api/organization/__tests__/store-rename-requests.unit.spec.ts src/api/platform/__tests__/platform-store-renames.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-2 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
-      - name: Vehicle module unit tests (#221, ADR-0006)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/api/dogruadres/__tests__/vehicle-routes.unit.spec.ts src/workspaces/features/vehicles/__tests__/company-vehicles-console.unit.spec.ts src/api/organization/__tests__/organization-vehicles-ingress.unit.spec.ts src/api/organization/__tests__/organization-vehicles-route.unit.spec.ts src/api/organization/__tests__/organization-vehicle-contacts.unit.spec.ts src/api/organization/__tests__/organization-vehicle-orders.unit.spec.ts src/api/organization/__tests__/organization-quotes.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/service.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/validation.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/vehicle-relay.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/authorization.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/vehicle-uow.unit.spec.ts src/jobs/__tests__/dogruadres-audit-relay.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/service.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-3 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
-      - name: DA-CAT unit tests (Rehber, Canonical Merge & Inventory)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-rehber/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-rehber/__tests__/service.unit.spec.ts src/modules/dogruadres-rehber/__tests__/validation.unit.spec.ts src/api/organization/__tests__/organization-contacts-access.unit.spec.ts src/modules/dogruadres-catalog-merge/__tests__/service.unit.spec.ts src/api/platform/__tests__/platform-catalog-merges.unit.spec.ts src/modules/dogruadres-inventory/__tests__/service.unit.spec.ts src/api/organization/__tests__/organization-inventory-access.unit.spec.ts src/modules/dogruadres-access/__tests__/platform-launcher.unit.spec.ts src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/api/organization/__tests__/organization-membership-access-control.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts src/modules/dogruadres-access/__tests__/permission-policy.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-4 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
-      # Coverage collect/upload lives after ALL coverage-producing steps
-      # (see "Collect DogruAdres coverage reports for Codecov" below).
       - name: Closed public front door unit contract
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: node --test integration-tests/session-vertical/frontdoor.unit.test.mjs
-      - name: KM permission groups and phone contract regressions (#780, KM-01..04/06/12/13)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/permission-policy.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts
-      # Full-glob run (TEST_TYPE=unit testMatch) executes every DogruAdres api
-      # unit suite, including suites the curated lists above do not name, so
-      # coverage numerator spans the whole packages/api/src denominator.
+      # This one TEST_TYPE=unit full-glob run executes every suite matched by
+      # packages/api/jest.config.js. Earlier named subsets duplicated suites
+      # and generated overlapping LCOV reports; they are intentionally removed.
+      # Keep separate Bun/Node, PG16 and Chrome contracts as independent layers.
+      # Authorization and session-policy .unit.spec.ts files also run in this
+      # full Jest glob; do not execute or upload parallel Bun subsets again.
       - name: Full API unit coverage - all DogruAdres suites
+        id: api_unit_all
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         env:
@@ -731,14 +726,13 @@ jobs:
           API_ABS='s|^SF:.*/packages/api/|SF:packages/api/|'
           API_SRC='s|^SF:src/|SF:packages/api/src/|'
           API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
-          for dir in unit-1 unit-2 unit-3 unit-4 unit-all; do
-            add_report "packages/api/coverage/$dir/lcov.info" required "$API_ABS" "$API_SRC"
-          done
-          for name in bun-api-smtp bun-api-security bun-api-secrets bun-api-session bun-api-helpers; do
+          # The complete Jest TEST_TYPE=unit glob is the sole API unit LCOV source.
+          add_report "packages/api/coverage/unit-all/lcov.info" required "$API_ABS" "$API_SRC"
+          for name in bun-api-smtp bun-api-secrets bun-api-helpers; do
             add_report "coverage/$name/lcov.info" required "$API_ABS" "$API_SRC" "$API_INTEG"
           done
           add_report "coverage/bun-storefront-price/lcov.info" optional 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
-          for name in bun-storefront-security bun-storefront-all; do
+          for name in bun-storefront-all; do
             add_report "coverage/$name/lcov.info" required 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
           done
           add_report "coverage/bun-admin/lcov.info" required 's|^SF:.*/apps/admin/|SF:apps/admin/|' 's|^SF:src/|SF:apps/admin/src/|'
@@ -757,6 +751,19 @@ jobs:
           echo "files=$files" >> "$GITHUB_OUTPUT"
           echo "count=$count" >> "$GITHUB_OUTPUT"
           echo "DogruAdres coverage candidate reports: $count"
+      # Short-lived diagnostic copy of the exact normalized LCOV payload.
+      # This is non-gating and contains coverage paths/counts, not source code.
+      - name: Preserve normalized LCOV diagnostics (5 days)
+        if: ${{ always() && github.event_name == 'pull_request' && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dogruadres-lcov-${{ github.event.pull_request.number }}-${{ github.sha }}
+          path: |
+            packages/api/coverage/**/lcov.info
+            coverage/**/lcov.info
+          if-no-files-found: warn
+          retention-days: 5
       # Fail-closed completeness guard: every changed DogruAdres-owned
       # production source file must be represented in the combined LCOV
       # data before Codecov upload. Missing files or uncovered changed
@@ -766,8 +773,8 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && steps.coverage_reports.outputs.count != '0' }}
         shell: bash
         run: |
-          # Fetch base and head SHAs so git diff can resolve them in a shallow checkout.
-          git fetch --depth=1 origin ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} 2>/dev/null || true
+          # Fetch base and head SHAs so git diff can resolve merge-base in CI.
+          git fetch --no-tags origin ${{ github.event.pull_request.base.sha }} ${{ github.event.pull_request.head.sha }} 2>/dev/null || true
           node quality/ci/coverage-completeness.mjs \
             --base-sha ${{ github.event.pull_request.base.sha }} \
             --head-sha ${{ github.event.pull_request.head.sha }} \
@@ -789,20 +796,20 @@ jobs:
         if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' }}
         env:
           ASVS_SMTP_HTTP: ${{ steps.asvs_smtp_http.outcome }}
-          ASVS_AUTHZ_UNIT: ${{ steps.asvs_authz_unit.outcome }}
+          ASVS_AUTHZ_UNIT: ${{ steps.api_unit_all.outcome }}
           ASVS_SECRETS_UNIT: ${{ steps.asvs_secrets_unit.outcome }}
-          ASVS_SESSION_UNIT: ${{ steps.asvs_session_unit.outcome }}
-          ASVS_TOKEN_PRIVACY_UNIT: ${{ steps.asvs_token_privacy_unit.outcome }}
+          ASVS_SESSION_UNIT: ${{ steps.api_unit_all.outcome }}
+          ASVS_TOKEN_PRIVACY_UNIT: ${{ steps.api_unit_all.outcome }}
         run: |
           {
             echo '### OWASP ASVS 5.0 — existing test evidence (partial, not compliance)'
             echo '| Related ASVS area | Existing test step | Actual step outcome | Evidence limit |'
             echo '|---|---|---|---|'
-            echo "| V8.2 / V8.3 | Focused security and authorization unit tests | ${ASVS_AUTHZ_UNIT} | Unit authorization contracts; not full tenant HTTP proof |"
-            echo "| V7 | Inactive session policy and DTO unit contracts | ${ASVS_SESSION_UNIT} | Domain/DTO contracts; not full session termination E2E |"
+            echo "| V8.2 / V8.3 | Full API unit glob (includes authorization contracts) | ${ASVS_AUTHZ_UNIT} | Aggregate unit outcome; not full tenant HTTP proof |"
+            echo "| V7 | Full API unit glob (includes session policy/DTO contracts) | ${ASVS_SESSION_UNIT} | Aggregate unit outcome; not full session termination E2E |"
             echo "| V13 | Production HTTP secret guard regressions | ${ASVS_SECRETS_UNIT} | Rejects weak secrets; does not establish secrets vault controls |"
             echo "| V14 / V16 | Native SMTP HTTPS privacy negative regressions | ${ASVS_SMTP_HTTP} | Synthetic HTTP negative tests; not production egress verification |"
-            echo "| V14 | Token privacy and native SMTP notification regressions | ${ASVS_TOKEN_PRIVACY_UNIT} | Unit privacy contracts; not all sensitive-data flows |"
+            echo "| V14 | Full API unit glob (includes token privacy and SMTP suites) | ${ASVS_TOKEN_PRIVACY_UNIT} | Aggregate unit step; tests are not a standalone security verification |"
             echo ''
             echo 'Other pre-existing checks: CodeQL JS/TS (separate ready PR job), isolated PostgreSQL 16/Chrome (separate ready PR job), Governance Chromium (separate ready workflow). Inspect their actual runs; this summary does not infer their outcomes.'
             echo ''
@@ -1063,6 +1070,12 @@ jobs:
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts
+          # REM-06 HR receipt SQL acceptance is introduced with the feature
+          # test file. Run it on that exact PR ref; the source matrix requires
+          # both the file and this real run command for the SQL source.
+          if [ -f integration-tests/postgres/hr-notifications.pg16.test.ts ]; then
+            bun integration-tests/postgres/hr-notifications.pg16.test.ts
+          fi
           # HR module (#778 successor): employment periods, compensation,
           # leave ledger and org isolation on real PG16 with DB exclusion
           # constraints (see test header for the doubled CRUD seam boundary).
@@ -1361,6 +1374,7 @@ jobs:
           MERGE_REF: ${{ github.ref }}
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
+          B22_SCENARIO_TIMING_REQUIRED: "true"
       - name: Upload B22 core producer provenance
         if: github.event_name != 'workflow_dispatch'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1527,6 +1541,95 @@ jobs:
           command -v google-chrome
           set -o pipefail
           bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b19-ui-evidence.log"
+
+  b22-audit-recovery:
+    # Independent real PG16 + native Medusa recovery job; no Chrome/ClamAV/Redis.
+    needs: static
+    if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope == 'b22-audit') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK'))) }}
+    name: B22 Audit Lease & Native Worker Recovery — isolated PG16
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: mfa_test
+          POSTGRES_PASSWORD: ci-disposable-only-not-a-real-secret
+          POSTGRES_DB: mfa_ci_ephemeral
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mfa_test -d mfa_ci_ephemeral"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Checkout exact PR merge ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+      - name: Setup Bun
+        id: setup_bun
+        continue-on-error: true
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+      - name: Fallback to official pinned Bun from npm
+        if: steps.setup_bun.outcome == 'failure'
+        run: npm install -g --no-audit --no-fund bun@1.4.2
+      - name: Verify exact Bun runtime
+        run: test "$(bun --version)" = "1.4.2"
+      - name: Cache Bun package store
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-cache-${{ runner.os }}-1.4.2-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-cache-${{ runner.os }}-1.4.2-
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Run isolated native B22 audit recovery on disposable PG16
+        working-directory: packages/api
+        timeout-minutes: 12
+        env:
+          CI: 'true'
+          PG_MFA_TEST_SENTINEL: mfa-pg16-disposable-ci-v1
+          PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
+          PG_MFA_TEST_SCOPE: b22-audit
+          B22_AUDIT_AUTO_SCOPE: b22-audit
+          B22_AUDIT_DISPATCH_SCOPE: b22-audit
+        run: |
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/b22-audit-recovery-provenance"
+          bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee "$RUNNER_TEMP/b22-audit-recovery-provenance/b22-audit-recovery.log"
+      - name: Record isolated B22 audit producer provenance
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          GIT_HEAD_SHA="$(git rev-parse HEAD)"
+          export GIT_HEAD_SHA
+          node quality/ci/produce-provenance.mjs
+        env:
+          PRODUCER_JOB_ID: b22-audit-recovery
+          PRODUCER_ARTIFACT_DIR: ${{ runner.temp }}/b22-audit-recovery-provenance
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_REF: ${{ github.ref }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+      - name: Upload isolated B22 audit provenance
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: b22-audit-recovery-provenance
+          path: ${{ runner.temp }}/b22-audit-recovery-provenance
+          if-no-files-found: error
+          retention-days: 7
 
   b22-browser-admin-vehicle-verify:
     # Parallel Chrome/PG16 job for Vehicle WCAG, Admin SMTP, and full verification.
@@ -1706,6 +1809,7 @@ jobs:
       - r1-windows-authz
       - mfa-postgres16
       - b22-browser-core
+      - b22-audit-recovery
       - b22-browser-admin-vehicle-verify
     if: always() && github.event_name != 'workflow_dispatch'
     name: B22 browser acceptance and document scanner — Chrome and ClamAV
@@ -1730,6 +1834,12 @@ jobs:
         with:
           name: b22-core-provenance
           path: ${{ runner.temp }}/gate-artifacts/b22-core-provenance
+      - name: Download isolated B22 audit recovery provenance
+        if: ${{ github.event.pull_request.draft == false && (needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK') && needs.b22-audit-recovery.result == 'success' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: b22-audit-recovery-provenance
+          path: ${{ runner.temp }}/gate-artifacts/b22-audit-recovery-provenance
       - name: Download Admin SMTP evidence artifact
         if: ${{ github.event.pull_request.draft == false && (needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK') && needs.b22-browser-admin-vehicle-verify.result == 'success' }}
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -1748,7 +1858,7 @@ jobs:
           ACCEPTANCE_ARTIFACTS_DIR: ${{ runner.temp }}/gate-artifacts
           GATE_BASE_JSON: >-
             ${{ toJSON(fromJSON(format(
-              '{{"eventName":"{0}","isDraft":{1},"docsOnly":{2},"expectedHeadSha":"{3}","prHeadSha":"{4}","baseSha":"{5}","mergeRef":"{6}","runId":"{7}","runAttempt":{8},"jobs":{{"static":"{9}","build":"{10}","codeql-javascript-typescript":"{11}","r1-windows-authz":"{12}","mfa-postgres16":"{13}","b22-browser-core":"{14}","b22-browser-admin-vehicle-verify":"{15}"}},"impactDecisions":{{"foundation_static":"{16}","api_build":"{17}","codeql_js_ts":"{18}","r1_windows":"{19}","mfa_postgres":"{20}","b22_browser":"{21}"}},"requiredArtifacts":["b22-core-provenance","b22-admin-smtp-chrome-http-pg16","b22-admin-vehicle-provenance"]}}',
+              '{{"eventName":"{0}","isDraft":{1},"docsOnly":{2},"expectedHeadSha":"{3}","prHeadSha":"{4}","baseSha":"{5}","mergeRef":"{6}","runId":"{7}","runAttempt":{8},"jobs":{{"static":"{9}","build":"{10}","codeql-javascript-typescript":"{11}","r1-windows-authz":"{12}","mfa-postgres16":"{13}","b22-browser-core":"{14}","b22-audit-recovery":"{15}","b22-browser-admin-vehicle-verify":"{16}"}},"impactDecisions":{{"foundation_static":"{17}","api_build":"{18}","codeql_js_ts":"{19}","r1_windows":"{20}","mfa_postgres":"{21}","b22_browser":"{22}"}},"requiredArtifacts":["b22-core-provenance","b22-audit-recovery-provenance","b22-admin-smtp-chrome-http-pg16","b22-admin-vehicle-provenance"]}}',
               github.event_name,
               github.event.pull_request.draft == true,
               needs.static.outputs.docs_only == 'true',
@@ -1764,6 +1874,7 @@ jobs:
               needs.r1-windows-authz.result,
               needs.mfa-postgres16.result,
               needs.b22-browser-core.result,
+              needs.b22-audit-recovery.result,
               needs.b22-browser-admin-vehicle-verify.result,
               needs.static.outputs.decision_foundation_static,
               needs.static.outputs.decision_api_build,

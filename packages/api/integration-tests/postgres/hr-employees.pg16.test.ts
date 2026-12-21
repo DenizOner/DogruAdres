@@ -61,6 +61,7 @@ import { Migration20261213140000 } from "../../src/modules/dogruadres-hr/migrati
 import { Migration20261214120000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261214120000"
 import { Migration20261215130000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215130000"
 import { Migration20261215140000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261215140000"
+import { Migration20261217160000 } from "../../src/modules/dogruadres-hr/migrations/Migration20261217160000"
 import { resolveHrTargetMembership } from "../../src/modules/dogruadres-access/commerce/hr/hr-permission"
 import { PermissionGroupOperations } from "../../src/modules/dogruadres-access/authorization/permission-groups"
 import { securitySql } from "../../src/modules/dogruadres-access/sessions/identity-session"
@@ -334,6 +335,7 @@ async function main() {
       await migrate(tx, Migration20261214120000)
       await migrate(tx, Migration20261215130000)
       await migrate(tx, Migration20261215140000)
+      await migrate(tx, Migration20261217160000)
     })
 
     await db.begin(async (tx: Query) => {

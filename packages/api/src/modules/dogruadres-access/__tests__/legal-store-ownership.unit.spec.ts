@@ -3,7 +3,7 @@ import { authorizedLegalSellerIds, authorizedProductEditScope, verifiedStoreProd
 import { organizationActionAllowed, ownerRoleAllows, DEFAULT_OWNER_ACTIONS } from "../authorization/role-action-policy"
 import { authorizedBuyerOrganization } from "../commerce/buyer/buyer-permission"
 
-describe("B22 legal Organization ownership candidate gate (SQL-mock, NOT PostgreSQL acceptance)", () => {
+describe("legal Organization ownership candidate gate (SQL-mock, NOT PostgreSQL acceptance)", () => {
   afterEach(() => jest.restoreAllMocks())
   const token = "x".repeat(43), org = "daorg_A"
   const allowed = { person_id: "daprs_A", organizations: [{ id: org, role: "owner" }] }
@@ -55,7 +55,7 @@ describe("B22 legal Organization ownership candidate gate (SQL-mock, NOT Postgre
   })
 })
 
-describe("B22 bounded historical Store ownership proof (SQL mock, NOT PG16)",()=>{
+describe("bounded historical Store ownership proof (SQL mock, NOT PG16)",()=>{
   const org="daorg_A"
   it("reads only listed Sellers, not 51 unrelated verified Organization Stores",async()=>{
     const all=Array.from({length:51},(_,i)=>({seller_id:"sel_unrelated_"+i}))
@@ -97,7 +97,7 @@ describe("B22 bounded historical Store ownership proof (SQL mock, NOT PG16)",()=
   })
 })
 
-describe("B22 distinct products.edit grant (SQL mock only)",()=>{
+describe("distinct products.edit grant (SQL mock only)",()=>{
   afterEach(()=>jest.restoreAllMocks())
   const person="daprs_A",org="daorg_A",seller="sel_A",token="x".repeat(43)
   it("requires current membership, recorded Store and independently issued product action",async()=>{
@@ -159,7 +159,7 @@ describe("B22 distinct products.edit grant (SQL mock only)",()=>{
   })
 })
 
-describe("B22 shared Owner action policy (pure decision, NOT live policy administration)",()=>{
+describe("shared Owner action policy (pure decision, NOT live policy administration)",()=>{
   it("grants the currently approved Owner defaults only with fresh protected membership proof",()=>{
     expect(DEFAULT_OWNER_ACTIONS).toEqual(["buyer.purchase","products.edit","invitation.manage","membership.manage","membership.list","audit.timeline.read","organization.read","price.group.manage","store.follow","store.application.draft.manage","contacts.read","contacts.manage","contacts.create","contacts.update","contacts.archive","contacts.delete","contacts.merge","contacts.identity.link","contacts.sensitive.read","contacts.sensitive.manage","contacts.import","inventory.read","inventory.manage","vehicle.read","vehicle.create","vehicle.update","vehicle.delete","quote.create","quote.read","quote.update","quote.approve","quote.send","quote.export","quote.delete","quote.settings","hr.employees.read","hr.employees.create","hr.employees.update","hr.periods.manage","hr.departments.manage","hr.titles.manage","hr.compensation.read","hr.compensation.manage","hr.leave.read","hr.leave.create","hr.leave.decide","hr.leave.balance","hr.documents.read","hr.documents.manage","hr.config.manage","hr.audit.read"])
     expect(Object.isFrozen(DEFAULT_OWNER_ACTIONS)).toBe(true)
@@ -203,7 +203,7 @@ describe("B22 shared Owner action policy (pure decision, NOT live policy adminis
   })
 })
 
-describe("B22 fixed protected Owner policy under legacy deployment settings",()=>{
+describe("fixed protected Owner policy under legacy deployment settings",()=>{
   const previous=process.env.DOGRUADRES_OWNER_ROLE_ACTIONS
   afterEach(()=>{
     if(previous===undefined)delete process.env.DOGRUADRES_OWNER_ROLE_ACTIONS

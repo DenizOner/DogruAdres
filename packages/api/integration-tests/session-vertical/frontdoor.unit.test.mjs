@@ -6,7 +6,7 @@ import {once} from 'node:events'
 import {allowedPublicRequest,startFrontdoor} from '../../scripts/personal-frontdoor.mjs'
 import contracts from './public-route-contract.js'
 
-test("B22 Owner temporary pause permits only exact GET/POST first-party relay",()=>{
+test("Owner temporary pause permits only exact GET/POST first-party relay",()=>{
   for(const method of ["GET","POST"])
     assert.equal(allowedPublicRequest(method,"/organization/store-owner-pause"),true)
   for(const method of ["HEAD","OPTIONS","PUT","DELETE","PATCH"])
@@ -17,7 +17,7 @@ test("B22 Owner temporary pause permits only exact GET/POST first-party relay",(
       assert.equal(allowedPublicRequest(method,path),false)
 })
 
-test('B22 Owner and Staff Store rename API paths require exact GET/POST relay',()=>{
+test('Owner and Staff Store rename API paths require exact GET/POST relay',()=>{
   for(const path of ['/organization/store-rename-requests','/platform/store-renames']){
     for(const method of ['GET','POST'])
       assert.equal(allowedPublicRequest(method,path),true)
@@ -29,7 +29,7 @@ test('B22 Owner and Staff Store rename API paths require exact GET/POST relay',(
   }
 })
 
-test('B22 real frontdoor HTTP forwards exact Owner/Staff rename methods and rejects alternatives',async()=>{
+test('real frontdoor HTTP forwards exact Owner/Staff rename methods and rejects alternatives',async()=>{
   const seen=[]
   const upstream=http.createServer(async(req,res)=>{
     const chunks=[]
@@ -97,7 +97,7 @@ test('B22 real frontdoor HTTP forwards exact Owner/Staff rename methods and reje
   }
 })
 
-test("B22 historic order read uses only the exact personal GET relay",()=>{
+test("historic order read uses only the exact personal GET relay",()=>{
   assert.equal(allowedPublicRequest("GET","/organization/order-groups"),true)
   for(const method of ["POST","PUT","PATCH","DELETE","HEAD","OPTIONS"])
     assert.equal(allowedPublicRequest(method,"/organization/order-groups"),false)
@@ -105,7 +105,7 @@ test("B22 historic order read uses only the exact personal GET relay",()=>{
     "/store/order-groups","/store/order-groups/og_other","/organization/ORDER-GROUPS"])
     assert.equal(allowedPublicRequest("GET",path),false)
 })
-test("B22 Store follow has exact private GET and CSRF POST ingress only",()=>{
+test("Store follow has exact private GET and CSRF POST ingress only",()=>{
   for(const method of ["GET","POST"])
     assert.equal(allowedPublicRequest(method,"/organization/store-follows"),true)
   for(const method of ["PUT","PATCH","DELETE","HEAD","OPTIONS"])
@@ -116,7 +116,7 @@ test("B22 Store follow has exact private GET and CSRF POST ingress only",()=>{
       assert.equal(allowedPublicRequest(method,path),false)
 })
 
-test("B22 Store applications and active Store read have exact public method/path contracts",()=>{
+test("Store applications and active Store read have exact public method/path contracts",()=>{
   for(const method of ["GET","POST"])
     for(const path of ["/organization/store-applications","/organization/store-draft-permissions"])
       assert.equal(allowedPublicRequest(method,path),true)
@@ -272,7 +272,7 @@ test('closed AI4B frontdoor rejects catalog and search before contacting native 
 
 // Verify privacy metadata at the actual public HTTP boundary, including
 // denied requests. Never trust/cache/index an upstream override.
-test('B22 private catalogue and historical order both have fixed noindex and Cookie Vary at the frontdoor',async()=>{
+test('private catalogue and historical order both have fixed noindex and Cookie Vary at the frontdoor',async()=>{
   const seen=[]
   const upstream=http.createServer((req,res)=>{
     seen.push(req.url)
@@ -417,7 +417,7 @@ test('real public email CORS enforces configured Storefront origin and exact JSO
   }
 })
 
-test('B22 independent Staff decision exposes exact protected GET/POST only',()=>{
+test('independent Staff decision exposes exact protected GET/POST only',()=>{
   const path='/platform/store-closing-reviews'
   for(const method of ['GET','POST'])
     assert.equal(allowedPublicRequest(method,path),true)
@@ -428,7 +428,7 @@ test('B22 independent Staff decision exposes exact protected GET/POST only',()=>
       assert.equal(allowedPublicRequest(method,nested),false)
 })
 
-test('B22 second-stage Owner review accepts exact POST only at the public TLS ingress',()=>{
+test('second-stage Owner review accepts exact POST only at the public TLS ingress',()=>{
   const path='/organization/store-platform-closing-final-review'
   assert.equal(allowedPublicRequest('POST',path),true)
   for(const method of ['GET','PUT','PATCH','DELETE','OPTIONS'])
@@ -437,7 +437,7 @@ test('B22 second-stage Owner review accepts exact POST only at the public TLS in
     assert.equal(allowedPublicRequest('POST',nested),false)
 })
 
-test('B22 Owner email link accepts exact POST only, not scanner GET or native paths',()=>{
+test('Owner email link accepts exact POST only, not scanner GET or native paths',()=>{
   const path='/organization/store-platform-closing-email-visit'
   assert.equal(allowedPublicRequest('POST',path),true)
   for(const method of ['GET','PUT','PATCH','DELETE','OPTIONS'])
@@ -446,7 +446,7 @@ test('B22 Owner email link accepts exact POST only, not scanner GET or native pa
     assert.equal(allowedPublicRequest('POST',nested),false)
 })
 
-test('B22 mandatory Owner email preflight relays only exact GET, never native or write verbs',()=>{
+test('mandatory Owner email preflight relays only exact GET, never native or write verbs',()=>{
   const path='/platform/store-closing-email-readiness'
   assert.equal(allowedPublicRequest('GET',path),true)
   for(const method of ['POST','PUT','PATCH','DELETE','OPTIONS'])
