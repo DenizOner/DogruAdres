@@ -269,6 +269,27 @@ describe("personal memberships route", () => {
       const pending: Array<{ path: string; options?: any; resolve: (x: any) => void; reject: (e: Error) => void }> = []
       const state = { status: "", url: "/personal", pending, el }
       const doc = {
+        // The Organization selection flow also starts the Store Applications
+        // workspace. Model the iterable status NodeList and closest('[hidden]')
+        // contract used by the shipped storeApplications() implementation.
+        querySelectorAll: (selector: string) => {
+          if (selector !== '[id$="-status"]') return []
+          return [...nodes.entries()]
+            .filter(([id]) => id.endsWith("-status"))
+            .map(([id, node]) => {
+              node.id = id
+              node.closest = (ancestor: string) => {
+                if (ancestor !== "[hidden]") return null
+                let current: any = node
+                while (current) {
+                  if (current.hidden) return current
+                  current = current.parentElement ?? null
+                }
+                return null
+              }
+              return node
+            })
+        },
         createElement: (tag: string) => {
           const element: any = { tag, textContent: "", children: [] as any[], disabled: false, style: {}, append(...xs: any[]) { this.children.push(...xs) }, focus() {} }
           if (tag === "select") {
@@ -353,6 +374,35 @@ describe("personal memberships route", () => {
       await settle()
       return { done, read: h.state.pending.filter(p => p.path === `/organization/memberships?organization=${id}`).at(-1)! }
     }
+
+    it("clears only visible loading statuses during Organization Store Applications initialization", async () => {
+      const h = createUiHarness()
+      h.el("memberships-status").textContent = "Üyelikler yükleniyor…"
+      const hidden = h.el("private-hidden-status")
+      hidden.hidden = true
+      hidden.textContent = "Gizli alan yükleniyor…"
+      h.el("completed-status").textContent = "Tamamlandı."
+
+      const { done, read } = await selection(h, orgId, "owner")
+      read.resolve({ memberships: [] })
+      await settle()
+
+      const storeRead = h.state.pending.find(
+        p => p.path === "/organization/store-applications?organization_id=" + orgId,
+      )
+      storeRead?.resolve({
+        store_application_enabled: false,
+        drafts: [],
+        has_more_drafts: false,
+        draft_role: "owner",
+        applications: [],
+      })
+      await done
+
+      expect(h.el("memberships-status").textContent).toBe("")
+      expect(hidden.textContent).toBe("Gizli alan yükleniyor…")
+      expect(h.el("completed-status").textContent).toBe("Tamamlandı.")
+    })
 
     it("only shows protected Owner controls to the active protected Owner and submits the explicit action", async () => {
       const h = createUiHarness()
