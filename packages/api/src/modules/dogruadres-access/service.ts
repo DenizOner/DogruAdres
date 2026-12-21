@@ -8,7 +8,7 @@ import {
 } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
 
-import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, OwnerRemoval, Person, PersonAppearance, PersonDeletionRequest, PersonEmailChange, PersonRecoveryRequest, PermissionGroup, PermissionGroupMembership, PersonalPermission } from "./models"
+import { ActorMapping, AuditEvent, AuditOutbox, Invitation, Membership, Organization, OwnerRemoval, Person, PersonAppearance, PersonDeletionRequest, PersonEmailChange, PersonRecoveryRequest, PermissionGroup, PermissionGroupMembership, PersonalPermission, requireRegisteredModel } from "./models"
 
 import { IdentitySessions, securitySql, type BrowserMfaPurpose, type SecuritySql } from "./sessions/identity-session"
 import { type MfaAuditActor } from "./mfa/mfa-persistence"
@@ -67,18 +67,6 @@ import { IdentityCoreOperations } from "./identity/identity-core-operations"
 import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput } from "./foundation-types"
 
 export { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput }
-
-// Model registrations are evaluated during module construction. Fail at boot
-// if an imported model is not a runtime constructor instead of silently
-// registering an invalid value.
-function requireRegisteredModel<T>(name: string, model: T): T {
-  // Medusa model.define() returns a model-definition object, not a
-  // JavaScript constructor. Only a missing export is invalid here.
-  if (model === null || model === undefined) {
-    throw new Error(`DOGRUADRES_MODEL_REGISTRATION_INVALID:${name}`)
-  }
-  return model
-}
 
 // Historical invitation contact may distinguish Members only if SQL
 // accepts it as a conservative ASCII address. The database computes the
