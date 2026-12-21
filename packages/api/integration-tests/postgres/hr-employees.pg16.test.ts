@@ -972,22 +972,16 @@ async function main() {
           "insert into da_person_notification_preference(id,person_id,preferences,version) values ('dapref_rem06',$1,$2::text::jsonb,1) on conflict (person_id) do update set preferences=excluded.preferences",
           [employeePerson, JSON.stringify({ organization_membership: { platform: true, email: "daily_digest", mobile: false } })],
         )
-        await tx.unsafe(`
-          create function pg_temp.reject_hr_digest() returns trigger language plpgsql as $
-          begin
-            if new.event_action = 'leave.requested' then
-              raise exception 'synthetic best-effort digest insert failure';
-            end if;
-            return new;
-          end
-          $`)
-        await tx.unsafe(`
-          create trigger reject_hr_digest before insert on da_notification_digest_queue
-          for each row execute function pg_temp.reject_hr_digest()`)
+        // A real CHECK violation makes only leave.requested digest inserts fail.
+        // The constraint remains outside the service savepoint, so the test
+        // verifies the insert is rejected while the enclosing HR transaction
+        // is still usable and can commit the required mutation/receipt.
+        await tx.unsafe(
+          "alter table da_notification_digest_queue add constraint rem06_reject_leave_requested check (event_action <> 'leave.requested')",
+        )
         const req: any = await hr.service.createLeaveRequest(ORG, emp.id,
           { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03", reason: "dinlenme" }, ownerAdapter, hr.context)
-        await tx.unsafe("drop trigger reject_hr_digest on da_notification_digest_queue")
-        await tx.unsafe("drop function pg_temp.reject_hr_digest()")
+        await tx.unsafe("alter table da_notification_digest_queue drop constraint rem06_reject_leave_requested")
         const failedDigest = await tx.unsafe(
           "select count(*)::int as n from da_notification_digest_queue where person_id=$1 and event_action='leave.requested'",
           [employeePerson],
