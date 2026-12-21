@@ -730,6 +730,33 @@ test('final preflight preserves every original readiness condition and requires 
   stageBlocked({ ...s, comments: [review()] }, 'check')
 })
 
+test('Codecov status comments do not churn feedback; codecov/patch check evidence remains authoritative', () => {
+  const s = snapshot()
+  const before = feedbackInventory(s)
+  const statusComment = {
+    ...comment('## Codecov Report\\n:white_check_mark: All modified lines are covered.', 91, early),
+    user: { login: 'codecov[bot]', type: 'Bot' },
+    author_association: 'NONE'
+  }
+  s.comments.push(statusComment)
+  const withStatus = feedbackInventory(s)
+  assert.deepEqual(withStatus.items, before.items)
+  assert.equal(withStatus.feedbackVersion, before.feedbackVersion)
+  assert.equal(withStatus.items.some(item => item.key === 'conversation:91'), false)
+
+  const updated = structuredClone(s)
+  const updatedStatus = updated.comments.find(c => c.id === 91)
+  updatedStatus.updated_at = late
+  updatedStatus.body = '## Codecov Report\\n:white_check_mark: Updated patch coverage.'
+  assert.equal(feedbackInventory(updated).feedbackVersion, before.feedbackVersion)
+
+  // The comment is presentation only; the independently required Codecov
+  // check-run still participates in the settled CI evidence fingerprint.
+  const changedCheck = structuredClone(s)
+  changedCheck.ci.checks.find(c => c.name === 'codecov/patch').conclusion = 'failure'
+  assert.notEqual(ciEvidenceFingerprint(changedCheck.ci), ciEvidenceFingerprint(s.ci))
+})
+
 test('feedback inventory fails closed for ambiguous or incomplete metadata', () => {
   for (const patch of [
     { inline: null }, { threads: [{ id: 'x' }] },
