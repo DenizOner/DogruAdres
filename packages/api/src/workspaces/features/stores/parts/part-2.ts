@@ -8,6 +8,14 @@ export const scriptStoresPart2: string = `  async function storeApplications(org
     // Keep it for a read-only retry even when this first GET is 503/malformed.
     // Each retry rechecks live server permission; 401/403 still fail closed.
     applicationRole=role;
+    // Clear stale 'yükleniyor' status from concurrent feature loadings
+    // (memberships, notifications, etc.) triggered by the same org change.
+    // Otherwise the B06 Chrome click guard blocks the refresh button.
+    for (const el of document.querySelectorAll('[id$="-status"]')) {
+      if (!el.closest('[hidden]') && el.textContent.toLowerCase().includes('yükleniyor')) {
+        el.textContent = '';
+      }
+    }
     const sequence=++applicationRequest;
     const panel=el('store-application-panel'),list=el('store-application-list'),message=el('store-application-status');
     panel.hidden=false;
