@@ -907,9 +907,10 @@ export default class QuoteModuleService extends QuoteBaseService {
         : targetContactProvided
           ? null
           : trustedExisting.name
-    // Unknown stays unknown unless the user explicitly picks/confirms a
-    // contact in this edit; a free-text name alone never converts it.
-    const nextLegacyUnknown = existingUnknown && !targetContactProvided
+    // Unknown stays unknown until this version has an actual contact ID.
+    // Sending target_contact_id:null only clears the contact; it is not proof
+    // of the historical recipient mirror and must not unlock old versions.
+    const nextLegacyUnknown = existingUnknown && !nextContactId
     const nextVehicleId =
       parsed.vehicle_id !== undefined ? parsed.vehicle_id : existing.vehicle_id
     if (!nextVehicleId && !nextContactId) {
