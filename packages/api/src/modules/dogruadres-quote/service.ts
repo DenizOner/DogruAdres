@@ -155,6 +155,7 @@ export type QuoteCompanySnapshot = {
 const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
   WITH page AS (
     SELECT q."id", q."created_at",
+      to_char(q."created_at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "_cursor_created_at",
       EXISTS (
         SELECT 1 FROM "da_quote_send" s
         WHERE s."organization_id" = q."organization_id"
@@ -175,11 +176,11 @@ const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
             AND s."deleted_at" IS NULL
         )
       )
-      AND (? IS NULL OR (q."created_at", q."id") < (?::timestamptz, ?))
+      AND (?::timestamptz IS NULL OR (q."created_at", q."id") < (?::timestamptz, ?))
     ORDER BY q."created_at" DESC, q."id" DESC
     LIMIT ?
   )
-  SELECT q.*, COALESCE(p."is_recipient", false) AS "_is_recipient"
+  SELECT q.*, p."_cursor_created_at", COALESCE(p."is_recipient", false) AS "_is_recipient"
   FROM page p
   JOIN "da_quote" q ON q."id" = p."id" AND q."organization_id" = ?
   ORDER BY q."created_at" DESC, q."id" DESC;
@@ -215,23 +216,22 @@ export function trustedQuoteTarget_(row: any): { contactId: string | null; name:
 }
 
 /**
- * Trusted target pair of a VERSION row. Post-repair migrations clear
- * `target_*` on unproven versions (the version row has no legacy flag of
- * its own), so a present `target_*` pair is trustworthy; the legacy
- * `recipient_*` mirror is only trusted when the quote itself is not
- * flagged unknown.
+ * Trusted target pair of a VERSION row. Target provenance is version-scoped:
+ * only this version's target_* snapshot is evidence of its commercial target.
+ * The recipient_* mirror is mutable legacy send-recipient data and must never
+ * be promoted to a historical target based on the current quote's flag.
+ *
+ * The optional quote argument is retained for call-site compatibility only;
+ * a later explicit target selection cannot retroactively prove an older row.
  */
 export function trustedVersionTarget_(
   versionRow: any,
-  quoteRow?: any
+  _quoteRow?: any
 ): { contactId: string | null; name: string | null } {
   if (!versionRow) return { contactId: null, name: null }
-  if (quoteRow && quoteHasUnknownLegacyTarget_(quoteRow)) {
-    return { contactId: versionRow.target_contact_id ?? null, name: versionRow.target_name ?? null }
-  }
   return {
-    contactId: versionRow.target_contact_id ?? versionRow.recipient_contact_id ?? null,
-    name: versionRow.target_name ?? versionRow.recipient_name ?? null,
+    contactId: versionRow.target_contact_id ?? null,
+    name: versionRow.target_name ?? null,
   }
 }
 
@@ -601,10 +601,16 @@ export default class QuoteModuleService extends QuoteBaseService {
         })
       }
     }
+    const lastCursorTime = last && typeof last._cursor_created_at === "string" &&
+      Number.isFinite(Date.parse(last._cursor_created_at))
+      ? last._cursor_created_at
+      : last ? cursorTimeOf(last.created_at) : null
     return {
       quotes,
       has_more: hasMore,
-      next_cursor: hasMore && last ? encodeQuoteCursor({ t: cursorTimeOf(last.created_at), id: String(last.id) }) : null,
+      next_cursor: hasMore && last && lastCursorTime
+        ? encodeQuoteCursor({ t: lastCursorTime, id: String(last.id) })
+        : null,
     }
   }
   async getOrgSettings(organizationId: string) {
@@ -901,9 +907,10 @@ export default class QuoteModuleService extends QuoteBaseService {
         : targetContactProvided
           ? null
           : trustedExisting.name
-    // Unknown stays unknown unless the user explicitly picks/confirms a
-    // contact in this edit; a free-text name alone never converts it.
-    const nextLegacyUnknown = existingUnknown && !targetContactProvided
+    // Unknown stays unknown until this version has an actual contact ID.
+    // Sending target_contact_id:null only clears the contact; it is not proof
+    // of the historical recipient mirror and must not unlock old versions.
+    const nextLegacyUnknown = existingUnknown && !nextContactId
     const nextVehicleId =
       parsed.vehicle_id !== undefined ? parsed.vehicle_id : existing.vehicle_id
     if (!nextVehicleId && !nextContactId) {
@@ -1663,7 +1670,10 @@ export function decodeQuoteCursor(raw: unknown): QuoteCursorKey | null {
     const keys = Object.keys(item).sort().join(",")
     if (keys !== "id,t" || typeof item.t !== "string" || typeof item.id !== "string") throw new Error("bad cursor")
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(item.id) || !Number.isFinite(Date.parse(item.t))) throw new Error("bad cursor")
-    return { t: new Date(item.t).toISOString(), id: item.id }
+    // Preserve exact cursor text. Contact-history timestamps are emitted by
+    // PostgreSQL with microsecond precision; normalizing through Date would
+    // truncate them to milliseconds and can skip same-transaction rows.
+    return { t: item.t, id: item.id }
   } catch {
     throw new Error("QUOTE_CURSOR_INVALID")
   }

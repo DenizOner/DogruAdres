@@ -152,11 +152,13 @@ describe("QuoteModuleService target repair unit coverage", () => {
     expect(result).toEqual({ contactId: "c_v", name: "Version Target" })
   })
 
-  it("trustedVersionTarget_ falls back to recipient_contact_id when version has no target", () => {
+  it("trustedVersionTarget_ never promotes the mutable recipient mirror, even after the quote is retargeted", () => {
     const versionRow = { target_contact_id: null, target_name: null, recipient_contact_id: "c_r", recipient_name: "Recipient" }
-    const quoteRow = { target_legacy_unknown: false }
-    const result = trustedVersionTarget_(versionRow, quoteRow)
-    expect(result).toEqual({ contactId: "c_r", name: "Recipient" })
+
+    expect(trustedVersionTarget_(versionRow, { target_legacy_unknown: true }))
+      .toEqual({ contactId: null, name: null })
+    expect(trustedVersionTarget_(versionRow, { target_legacy_unknown: false }))
+      .toEqual({ contactId: null, name: null })
   })
 
   it("trustedVersionTarget_ uses version target even when quote has unknown legacy", () => {

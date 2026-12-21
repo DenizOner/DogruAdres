@@ -7,8 +7,10 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
+import { parseReviewGateDispatchEvent } from './review-gate-input.mjs'
+import { normalizeRequiredStatusChecks } from './review-gate.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
@@ -60,7 +62,9 @@ function planFixture(decisions = {}) {
 }
 function ciFixture() {
   const contexts = REQUIRED_CHECKS.map(r => r.context)
-  const checks = contexts.map((name, i) => ({ id: 100 + i, app: 15368, appSlug: 'github-actions', name,
+  const checks = contexts.map((name, i) => ({ id: 100 + i,
+    app: name === 'codecov/patch' ? 254 : 15368,
+    appSlug: name === 'codecov/patch' ? 'codecov' : 'github-actions', name,
     status: 'completed', conclusion: 'success', started: early, completed: done, headSha: head,
     externalId: 'external-' + (100 + i), checkSuiteId: 900 + i,
     detailsUrl: 'https://github.com/DenizOner/DogruAdres/actions/runs/' + (500 + i) + '/job/' + (100 + i) }))
@@ -70,8 +74,10 @@ function ciFixture() {
       attempt: 1, status: 'completed', conclusion: 'success', updated: done },
     { id: 700, workflow: 12345, workflowPath: '.github/workflows/codeql.yml', workflowName: 'CodeQL',
       event: 'pull_request', headSha: head, attempt: 1, status: 'completed', conclusion: 'success', updated: done }]
-  return { pr: 1, headSha: head, mergeTreeId: 'e'.repeat(40), requiredContexts: contexts, checks, runs, statuses: [],
-    plan: planFixture(), proofVerifications: {} }
+  return { pr: 1, headSha: head, mergeTreeId: 'e'.repeat(40), requiredContexts: contexts,
+    requiredCheckPublishers: contexts.map(context => ({
+      context, integration_id: context === 'codecov/patch' ? 254 : null
+    })), checks, runs, statuses: [], plan: planFixture(), proofVerifications: {} }
 }
 const input = { dedupChecked: true, disposition: 'no-proposal', summary: 'No enduring change supported.', search: 'Existing rules and PR search checked.' }
 const ci = ciFixture
@@ -155,7 +161,8 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
     headSha: ci => { ci.headSha = 'c'.repeat(40); ci.plan.headSha = 'c'.repeat(40) },
     targetJob: ci => { ci.checks.find(x => x.name === apiContext).detailsUrl = 'https://github.com/DenizOner/DogruAdres/actions/runs/500/job/999' },
     workflowPath: ci => { ci.runs[0].workflowPath = '.github/workflows/other.yml' },
-    disposition: ci => { ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE' }
+    disposition: ci => { ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE' },
+    requiredPublisher: ci => { ci.requiredCheckPublishers.find(x => x.context === 'codecov/patch').integration_id = 255 }
   }
   for (const [label, mutate] of Object.entries(variants)) {
     const ci = structuredClone(s0.ci); mutate(ci)
@@ -206,6 +213,14 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   assert.equal(ciSettled(noPlan), false)
   const noContexts = structuredClone(s0.ci); noContexts.requiredContexts = null
   assert.equal(ciSettled(noContexts), false)
+  const noPublisherMetadata = structuredClone(s0.ci); noPublisherMetadata.requiredCheckPublishers = null
+  assert.equal(ciSettled(noPublisherMetadata), false)
+  const wrongPublisher = structuredClone(s0.ci)
+  wrongPublisher.checks.find(x => x.name === 'codecov/patch').app = 15368
+  assert.equal(ciSettled(wrongPublisher), false, 'same context from a different App cannot satisfy the ruleset')
+  const wrongContextPublisher = structuredClone(s0.ci)
+  wrongContextPublisher.requiredCheckPublishers.find(x => x.context === 'codecov/patch').integration_id = 15368
+  assert.equal(ciSettled(wrongContextPublisher), false, 'ruleset publisher mismatch blocks')
   // Skipped required check without planner justification blocks the GAP gate itself.
   const s = good()
   s.ci.checks.find(x => x.name === apiContext).conclusion = 'skipped'
@@ -239,6 +254,51 @@ test('review applicability: unrelated main delta reuses, relevant delta requires
   assert.equal(assessReviewApplicability(prior, cur(undefined)).reuse, false)
   assert.equal(assessReviewApplicability(prior, { ...cur([]), prFiles: [{ filename: 'packages/api/src/a.ts' }],
     mainDeltaFiles: [{ filename: 'packages/api/src/a.ts' }] }).reuse, false)
+})
+
+test('review fingerprint is canonical across REST file ordering and binds path, status, blob SHA and rename identity', () => {
+  const files = [
+    { filename: 'src/b.ts', status: 'modified', sha: 'b'.repeat(40) },
+    { filename: 'src/a.ts', status: 'renamed', sha: 'a'.repeat(40), previous_filename: 'src/old-a.ts' }
+  ]
+  const expected = 'c76e791b18b311a92388a0e17a990f7f6c74e0bc5ad0ff339dbf3d8255b9905b'
+  assert.equal(reviewDiffFingerprint({ prFiles: files }), expected)
+  assert.equal(reviewDiffFingerprint({ prFiles: [...files].reverse() }), expected)
+  assert.notEqual(reviewDiffFingerprint({ prFiles: files.map(f => f.filename === 'src/a.ts' ? { ...f, sha: 'c'.repeat(40) } : f) }), expected)
+  assert.notEqual(reviewDiffFingerprint({ prFiles: files.map(f => f.filename === 'src/a.ts' ? { ...f, previous_filename: 'src/other-a.ts' } : f) }), expected)
+  assert.notEqual(reviewDiffFingerprint({ prFiles: files.map(f => f.filename === 'src/a.ts' ? { ...f, status: 'modified' } : f) }), expected)
+})
+
+test('REST user.type is the trusted review-author contract; author.login-only CLI projection fails closed', () => {
+  const restComment = review()
+  assert.equal(parseReviewV2(restComment).verdict, 'PASS')
+  const authorOnlyProjection = { ...restComment, user: undefined, author: { login: 'maintainer' } }
+  assert.equal(parseReviewV2(authorOnlyProjection), null)
+  const botComment = { ...restComment, user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' } }
+  assert.equal(parseReviewV2(botComment), null)
+})
+
+test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-version reconciliation', () => {
+  const s = good()
+  s.prFiles = [{ filename: 'src/example.ts', status: 'modified', sha: 'd'.repeat(40) }]
+  const expected = reviewDiffFingerprint(s)
+  const stale = review({ reviewFingerprint: '0'.repeat(64) }, 10, early)
+  s.comments[0] = stale
+
+  const blockedState = reviewStateDiagnostics(s)
+  assert.equal(blockedState.valid, false)
+  assert.ok(blockedState.reasonCodes.includes('REVIEW_FINGERPRINT_MISMATCH'))
+  assert.equal(blockedState.expectedFingerprint, expected)
+  assert.equal(blockedState.reports.find(r => r.commentId === 10).reportedFingerprint, '0'.repeat(64))
+  assert.equal(blockedState.reports.find(r => r.commentId === 10).fingerprintMatches, false)
+  blocked(s, 'PR-READY-03')
+
+  const corrected = review({ reviewFingerprint: expected, resolves: version(stale) }, 11, late)
+  s.comments.splice(1, 0, corrected)
+  const acceptedState = reviewStateDiagnostics(s)
+  assert.equal(acceptedState.valid, true)
+  assert.deepEqual(acceptedState.reasonCodes, [])
+  assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-READY-03'))
 })
 
 test('adverse GAP reports require later resolving GAP PASS; edits invalidate resolution', () => {
@@ -668,6 +728,38 @@ test('final preflight preserves every original readiness condition and requires 
   // Missing GAP blocks only the final check, never pre-ci (GAP runs after CI settles).
   stagePass({ ...s, comments: [review()] }, 'pre-ci')
   stageBlocked({ ...s, comments: [review()] }, 'check')
+})
+
+test('Codecov status comments do not churn feedback; codecov/patch check evidence remains authoritative', () => {
+  const s = snapshot()
+  const before = feedbackInventory(s)
+  const statusComment = {
+    ...comment('## Codecov Report\\n:white_check_mark: All modified lines are covered.', 91, early),
+    user: { login: 'codecov[bot]', type: 'Bot' },
+    author_association: 'NONE'
+  }
+  s.comments.push(statusComment)
+  const withStatus = feedbackInventory(s)
+  assert.deepEqual(withStatus.items, before.items)
+  assert.equal(withStatus.feedbackVersion, before.feedbackVersion)
+  assert.equal(withStatus.items.some(item => item.key === 'conversation:91'), false)
+
+  const updated = structuredClone(s)
+  const updatedStatus = updated.comments.find(c => c.id === 91)
+  updatedStatus.updated_at = late
+  updatedStatus.body = '## Codecov Report\\n:white_check_mark: Updated patch coverage.'
+  assert.equal(feedbackInventory(updated).feedbackVersion, before.feedbackVersion)
+  assert.equal(stableReadFingerprint(s), stableReadFingerprint(updated))
+
+  const humanFeedback = structuredClone(s)
+  humanFeedback.comments.push(comment('New human reviewer finding', 92, late))
+  assert.notEqual(stableReadFingerprint(humanFeedback), stableReadFingerprint(s))
+
+  // The comment is presentation only; the independently required Codecov
+  // check-run still participates in the settled CI evidence fingerprint.
+  const changedCheck = structuredClone(s)
+  changedCheck.ci.checks.find(c => c.name === 'codecov/patch').conclusion = 'failure'
+  assert.notEqual(ciEvidenceFingerprint(changedCheck.ci), ciEvidenceFingerprint(s.ci))
 })
 
 test('feedback inventory fails closed for ambiguous or incomplete metadata', () => {
@@ -1759,3 +1851,46 @@ test('F4: pagination completeness and duplicate job across pages', () => {
 })
 
 
+
+test('remote review-gate workflow accepts only owner-dispatched, default-branch, exact-PR assessment inputs', () => {
+  const assessment = { pr: 839, head, base, feedbackVersion: 'c'.repeat(64), mode: 'reconcile', dispositions: [] }
+  const event = {
+    repository: { full_name: 'DenizOner/DogruAdres', default_branch: 'main' },
+    inputs: { stage: 'pre-review', pr_number: '839', assessment_json: JSON.stringify(assessment) }
+  }
+  const context = { repository: 'DenizOner/DogruAdres', actor: 'DenizOner',
+    triggeringActor: 'DenizOner', ref: 'refs/heads/main' }
+  assert.deepEqual(parseReviewGateDispatchEvent(event, context), { stage: 'pre-review', pr: 839, assessment })
+  assert.deepEqual(parseReviewGateDispatchEvent(event, { ...context, actor: 'DenizOner', triggeringActor: 'denizoner' }),
+    { stage: 'pre-review', pr: 839, assessment }, 'owner may rerun their own workflow')
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, actor: 'contributor', triggeringActor: 'contributor' }), /repository owner/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, triggeringActor: 'contributor' }), /trigger or rerun/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, triggeringActor: undefined }), /trigger or rerun/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, ref: 'refs/heads/feature' }), /default branch/)
+  assert.throws(() => parseReviewGateDispatchEvent({ ...event, repository: { ...event.repository, full_name: 'other/repo' } }, context), /repository mismatch/)
+  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, pr_number: '840' } }, context), /identity or shape/)
+  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'snapshot' } }, context), /stage/)
+  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, assessment_json: '{broken' } }, context), /valid JSON/)
+  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'check' } }, context), /only for pre-review/)
+})
+
+
+test('live ruleset metadata preserves required check publisher IDs', () => {
+  const normalized = normalizeRequiredStatusChecks([
+    { rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [
+      { context: 'codecov/patch', integration_id: 254 },
+      { context: 'Foundation static checks' },
+      { context: 'codecov/patch', integration_id: 254 }
+    ] } }] }
+  ])
+  assert.deepEqual(normalized, {
+    contexts: ['Foundation static checks', 'codecov/patch'],
+    requiredCheckPublishers: [
+      { context: 'Foundation static checks', integration_id: null },
+      { context: 'codecov/patch', integration_id: 254 }
+    ]
+  })
+  assert.equal(normalizeRequiredStatusChecks([{ rules: [{ type: 'required_status_checks',
+    parameters: { required_status_checks: [{ context: 'broken', integration_id: -1 }] } }] }]), null)
+  assert.equal(normalizeRequiredStatusChecks([{ rules: [] }]), null)
+})

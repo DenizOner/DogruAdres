@@ -94,22 +94,17 @@ describe("DA-QUOTE-REPAIR legacy unknown target helpers", () => {
     expect(quoteHasUnknownLegacyTarget_({ target_legacy_unknown: false })).toBe(false)
   })
 
-  test("trustedVersionTarget_ ignores legacy mirror only when the quote is flagged unknown", () => {
-    const v = { target_contact_id: null, target_name: null, recipient_contact_id: "dact_veli_last", recipient_name: "Veli Son Alıcı" }
-    expect(trustedVersionTarget_(v, UNKNOWN_QUOTE)).toEqual({ contactId: null, name: null })
-    expect(trustedVersionTarget_(v, { ...UNKNOWN_QUOTE, target_legacy_unknown: false })).toEqual({
-      contactId: "dact_veli_last",
-      name: "Veli Son Alıcı",
-    })
+  test("trustedVersionTarget_ never promotes a version's recipient mirror", () => {
+    const unproven = { target_contact_id: null, target_name: null, recipient_contact_id: "dact_veli_last", recipient_name: "Veli Son Alıcı" }
+    expect(trustedVersionTarget_(unproven, UNKNOWN_QUOTE)).toEqual({ contactId: null, name: null })
+    // A later explicit target on the parent quote cannot retroactively
+    // prove the historical version's mutable recipient mirror.
+    expect(trustedVersionTarget_(unproven, { ...UNKNOWN_QUOTE, target_legacy_unknown: false, target_contact_id: "dactsecildi1" }))
+      .toEqual({ contactId: null, name: null })
     const proven = { target_contact_id: "dact_ahmet1", target_name: "Ahmet", recipient_contact_id: "dact_veli_last", recipient_name: "Veli Son Alıcı" }
     expect(trustedVersionTarget_(proven, UNKNOWN_QUOTE)).toEqual({ contactId: "dact_ahmet1", name: "Ahmet" })
-    // When both the version target and legacy mirror are absent, the
-    // helper must normalize the final nullish fallback instead of leaking
-    // undefined into document rendering.
-    expect(trustedVersionTarget_({ target_contact_id: null, target_name: null, recipient_contact_id: null, recipient_name: null })).toEqual({
-      contactId: null,
-      name: null,
-    })
+    expect(trustedVersionTarget_({ target_contact_id: null, target_name: null, recipient_contact_id: null, recipient_name: null }))
+      .toEqual({ contactId: null, name: null })
   })
 })
 
@@ -252,6 +247,33 @@ describe("DA-QUOTE-REPAIR updateQuoteVersion with unknown target", () => {
     expect(quoteUpdate.target_legacy_unknown).toBe(false)
     expect(versionRow.target_contact_id).toBe("dactsecildi1")
     expect(versionRow.target_name).toBe("Seçilen Kişi")
+  })
+
+  test("null contact does not clear legacy uncertainty on a vehicle quote", async () => {
+    const svc = makeSvc()
+    let quoteUpdate: any = null
+    let versionRow: any = null
+    svc.listQuotes = async () => [{ ...UNKNOWN_QUOTE, vehicle_id: "daveh_01" }]
+    svc.listQuoteVersions = async () => baseVersions()
+    svc.updateQuotes = async (d: any) => {
+      quoteUpdate = d
+      return d
+    }
+    svc.createQuoteVersions = async (d: any) => {
+      versionRow = d
+      return d
+    }
+    await svc.updateQuoteVersion(
+      ORG,
+      "daqt_legacy_unknown",
+      { title: "Kişi hedefini temizle", target_contact_id: null, expected_version: 1 },
+      actor("p_editor"),
+      TX
+    )
+    expect(quoteUpdate.target_contact_id).toBeNull()
+    expect(quoteUpdate.target_legacy_unknown).toBe(true)
+    expect(versionRow.target_contact_id).toBeNull()
+    expect(versionRow.target_name).toBeNull()
   })
 })
 
@@ -429,6 +451,32 @@ describe("DA-QUOTE-REPAIR approve + export with unknown target", () => {
     expect(text).toContain("Ahmet")
     expect(text).not.toContain("Veli Son Alıcı")
     expect(text).not.toContain("Seçilen Kişi")
+  })
+
+  test("PDF of an unproven historical version stays unknown after the quote is retargeted", async () => {
+    const svc = exportSvc(
+      {
+        ...baseQuote,
+        ...UNKNOWN_QUOTE,
+        active_version: 2,
+        target_contact_id: "dactsecildi1",
+        target_name: "Seçilen Kişi",
+        target_legacy_unknown: false,
+      },
+      {
+        ...baseVersion,
+        version_number: 1,
+        target_name: null,
+        target_contact_id: null,
+        recipient_name: "Veli Son Alıcı",
+        recipient_contact_id: "dact_veli_last",
+      }
+    )
+    const doc = await svc.exportQuoteDocument(ORG, "daqt_legacy_unknown", "pdf", actor("p_owner"), TX, { versionNumber: 1 })
+    const text = pdfTextOf(doc.buffer)
+    expect(text).not.toContain("Veli Son Alıcı")
+    expect(text).not.toContain("Seçilen Kişi")
+    expect(text).not.toContain("Alıcı:")
   })
 
   test("JPG renderer carries only the trusted target name (unknown prints nothing)", () => {

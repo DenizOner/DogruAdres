@@ -601,6 +601,9 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     const result = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 10 }, context)
     expect(calls).toHaveLength(2)
     expect(calls[0].sql).toContain("WITH page AS")
+    // The first cursor parameter is explicitly typed even when null; PG16
+    // otherwise cannot infer the type of the standalone "? IS NULL" bind.
+    expect(calls[0].sql).toContain("(?::timestamptz IS NULL OR")
     expect(calls[0].params).toEqual([CONTACT, ORG, CONTACT, CONTACT, null, null, null, 11, ORG])
     expect(calls[1].params).toEqual([ORG, CONTACT, "daqt_history_adapter"])
     expect(result.quotes).toHaveLength(1)
@@ -608,6 +611,52 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     expect(result.quotes[0].sends).toEqual(makeSend())
     expect(result.has_more).toBe(false)
     expect(result.next_cursor).toBeNull()
+  })
+
+  it("contact-history keyset cursor preserves PostgreSQL microsecond precision", async () => {
+    const svc = makeSvc()
+    // The production method is decorated with @InjectTransactionManager;
+    // provide the minimal repository transaction boundary that the
+    // decorator expects before exercising the injected SQL adapter.
+    svc.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
+    const newer = "2026-12-17T10:00:00.123456Z"
+    const older = "2026-12-17T10:00:00.123455Z"
+    const pageRows = [
+      { ...makePage()[0], id: "daqt_micro_newer", created_at: newer, _cursor_created_at: newer },
+      { ...makePage()[0], id: "daqt_micro_older", created_at: older, _cursor_created_at: older },
+    ]
+    const calls: Array<{ sql: string; params: unknown[] }> = []
+    svc.quoteHistoryPgExecute_ = async (sql: string, params: unknown[]) => {
+      if (sql.includes("FROM page")) {
+        calls.push({ sql, params })
+        return calls.length === 1 ? pageRows : [pageRows[1]]
+      }
+      const quoteId = String(params[2])
+      const validSend = { ...makeSend()[0], id: `daqs_${quoteId}`, quote_id: quoteId }
+      // Exercise both fail-closed filters: null rows and soft-deleted sends
+      // are ignored, while the live send for the current page is retained.
+      return [
+        null,
+        { ...validSend, id: `daqs_deleted_${quoteId}`, deleted_at: "2026-12-17T12:00:00.000Z" },
+        validSend,
+      ]
+    }
+
+    const first = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 1 })
+    expect(first.quotes.map((q: any) => q.id)).toEqual(["daqt_micro_newer"])
+    expect(first.quotes[0].sends).toEqual([
+      expect.objectContaining({ quote_id: "daqt_micro_newer" }),
+    ])
+    expect(first.has_more).toBe(true)
+    expect(calls[0].sql).toContain('"_cursor_created_at"')
+    const second = await svc.listContactQuoteHistory(ORG, CONTACT, { cursor: first.next_cursor, limit: 1 })
+    expect(calls[1].params[4]).toBe(newer)
+    expect(calls[1].params[5]).toBe(newer)
+    expect(second.quotes.map((q: any) => q.id)).toEqual(["daqt_micro_older"])
+    expect(second.quotes[0].sends).toEqual([
+      expect.objectContaining({ quote_id: "daqt_micro_older" }),
+    ])
+    expect(second.has_more).toBe(false)
   })
 
   it("__pg_connection__.raw is the second executor and unwraps .rows", async () => {

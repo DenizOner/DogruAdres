@@ -1232,6 +1232,52 @@ async function run() {
     assert.equal(read.state, "valid")
     auditId = String((read as any).event.id)
     assert.equal(await svc.acknowledgeQuoteAudit(claim!, ctx as any), true)
+
+    // #779 G02: contact-history keyset pagination must execute its own SQL on
+    // the real PG16 transaction; send-history page 2 above is a different API.
+    const targetHistoryQuote = await svc.createQuote(
+      orgId,
+      {
+        vehicle_id: "daveh_test1",
+        title: "Rehber hedef sayfa 2",
+        target_contact_id: "dact_veli_99",
+        recipient_name: "Veli",
+        items: [{ description: "Rehber sayfalama", quantity: 1, unit_price_kurus: 1000 }],
+      },
+      allowOwner,
+      ctx as any
+    )
+    const contactHistoryPage1 = await svc.listContactQuoteHistory(
+      orgId, "dact_veli_99", { limit: 1 }, ctx as any
+    )
+    assert.equal(contactHistoryPage1.quotes.length, 1)
+    assert.equal(contactHistoryPage1.has_more, true)
+    assert.ok(contactHistoryPage1.next_cursor)
+    const contactHistoryPage2 = await svc.listContactQuoteHistory(
+      orgId, "dact_veli_99", { cursor: contactHistoryPage1.next_cursor, limit: 1 }, ctx as any
+    )
+    assert.equal(contactHistoryPage2.quotes.length, 1)
+    assert.equal(contactHistoryPage2.has_more, false)
+    assert.equal(contactHistoryPage2.next_cursor, null)
+    const contactHistoryRows = [...contactHistoryPage1.quotes, ...contactHistoryPage2.quotes]
+    assert.equal(new Set(contactHistoryRows.map(q => q.id)).size, 2)
+    assert.deepEqual(new Set(contactHistoryRows.map(q => q.id)), new Set([quoteId, targetHistoryQuote.id]))
+    const recipientHistoryRow = contactHistoryRows.find(q => q.id === quoteId)
+    const targetHistoryRow = contactHistoryRows.find(q => q.id === targetHistoryQuote.id)
+    assert.equal(recipientHistoryRow.relation, "recipient")
+    assert.equal(recipientHistoryRow.sends.length, 1)
+    assert.equal(recipientHistoryRow.sends[0].recipient_contact_id, "dact_veli_99")
+    assert.equal(targetHistoryRow.relation, "target")
+    assert.equal(targetHistoryRow.sends.length, 0)
+    const [firstHistoryRow] = contactHistoryPage1.quotes
+    const [secondHistoryRow] = contactHistoryPage2.quotes
+    const exactCursor = JSON.parse(Buffer.from(contactHistoryPage1.next_cursor!, "base64url").toString("utf8"))
+    assert.match(firstHistoryRow._cursor_created_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/)
+    assert.equal(exactCursor.t, firstHistoryRow._cursor_created_at)
+    const firstTime = String(firstHistoryRow._cursor_created_at)
+    const secondTime = String(secondHistoryRow._cursor_created_at)
+    assert.ok(firstTime > secondTime || (firstTime === secondTime && firstHistoryRow.id > secondHistoryRow.id),
+      "contact-history pages preserve the exact microsecond (created_at DESC, id DESC) cursor order")
   })
 
   // 1b. #779 G03 PG16: draft tolerates incomplete company data, approve
