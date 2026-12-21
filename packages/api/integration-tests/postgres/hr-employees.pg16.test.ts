@@ -1000,6 +1000,46 @@ async function main() {
         assert.ok(first.queued >= 1, "first expiry run queues warnings")
         const second: any = await hr.service.queueDocumentExpiryNotifications(new Date(), hr.context)
         assert.equal(second.queued, 0, "second expiry run is fully deduped")
+
+        // Real PG16 keyset boundary: 501 documents share one validity instant,
+        // so page 2 must resume by (valid_to,id), not by date alone. Seed the
+        // disposable DB directly to isolate the scheduled read/receipt path;
+        // authorization, recipient resolution and every INSERT stay production
+        // SQL inside this transaction.
+        const expiryInstant = new Date(Date.now() + 10 * 86400000).toISOString()
+        const expiryDay = expiryInstant.slice(0, 10)
+        await tx.unsafe(
+          `insert into da_hr_document
+             (id, organization_id, employee_id, employment_period_id, category, title,
+              valid_from, valid_to, status, current_version_number,
+              created_by_person_id, updated_by_person_id)
+           select 'dahdc_rem06_page_' || lpad(n::text, 4, '0'),
+                  $1, $2, null, 'certificate', 'REM06 page ' || n,
+                  clock_timestamp(), $3::timestamptz, 'active', 0, $4, $4
+             from generate_series(1,501) as n`,
+          [ORG, emp.id, expiryInstant, OWNER],
+        )
+        const paged: any = await hr.service.queueDocumentExpiryNotifications(new Date(), hr.context)
+        assert.equal(paged.queued, 1002,
+          "501 documents × linked employee + protected Owner proves both keyset pages and exact INSERT RETURNING counts")
+        const pageReceipts = await tx.unsafe(
+          `select count(*)::int as total,
+                  count(distinct dedup_key)::int as unique_keys,
+                  count(distinct split_part(dedup_key, ':', 2))::int as documents,
+                  count(distinct person_id)::int as recipients,
+                  array_agg(distinct split_part(dedup_key, ':', 3)) as expiry_days
+             from da_hr_notification_receipt
+            where organization_id=$1 and dedup_key like 'expiry:dahdc_rem06_page_%'`,
+          [ORG],
+        )
+        assert.equal(pageReceipts[0].total, 1002)
+        assert.equal(pageReceipts[0].unique_keys, 1002)
+        assert.equal(pageReceipts[0].documents, 501)
+        assert.equal(pageReceipts[0].recipients, 2)
+        assert.deepEqual(pageReceipts[0].expiry_days, [expiryDay],
+          "Date-valued timestamptz must produce an ISO YYYY-MM-DD dedup day")
+        const pagedAgain: any = await hr.service.queueDocumentExpiryNotifications(new Date(), hr.context)
+        assert.equal(pagedAgain.queued, 0, "all 501 × 2 expiry receipts are deduped on the second run")
       })
     })
 
