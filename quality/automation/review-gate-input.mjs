@@ -9,10 +9,12 @@ const STAGES = new Set(['pre-review', 'pre-ready', 'pre-ci', 'check'])
 export function parseReviewGateDispatchEvent(event, context = {}) {
   const repository = context.repository
   const actor = context.actor
+  const triggeringActor = context.triggeringActor
   const ref = context.ref
   if (!repository || !/^[^/]+\/[^/]+$/.test(repository)) throw Error('Missing or invalid GITHUB_REPOSITORY')
   const owner = repository.split('/')[0]
   if (actor?.toLowerCase() !== owner.toLowerCase()) throw Error('Only the repository owner may run PR feedback preflight')
+  if (triggeringActor?.toLowerCase() !== owner.toLowerCase()) throw Error('Only the repository owner may trigger or rerun PR feedback preflight')
   const defaultBranch = event?.repository?.default_branch
   if (!defaultBranch || ref !== 'refs/heads/' + defaultBranch) throw Error('Preflight workflow must run from the repository default branch')
   if (event?.repository?.full_name?.toLowerCase() !== repository.toLowerCase()) throw Error('Workflow event repository mismatch')
@@ -48,6 +50,7 @@ function main() {
   const request = parseReviewGateDispatchEvent(event, {
     repository: process.env.GITHUB_REPOSITORY,
     actor: process.env.GITHUB_ACTOR,
+    triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR,
     ref: process.env.GITHUB_REF
   })
   mkdirSync(dirname(outputPath), { recursive: true })

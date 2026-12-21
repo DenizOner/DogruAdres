@@ -31,7 +31,7 @@ concurrency:
 
 jobs:
   preflight:
-    if: ${{ github.actor == github.repository_owner && github.ref == 'refs/heads/main' }}
+    if: ${{ github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' }}
     name: PR feedback gate — ${{ inputs.stage }} — #${{ inputs.pr_number }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
@@ -57,6 +57,8 @@ jobs:
 
       - name: Validate owner-supplied assessment input
         id: input
+        env:
+          GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: node quality/automation/review-gate-input.mjs "${{ runner.temp }}/pr-review-preflight/assessment.json"
 
       - name: Execute read-only gate against live GitHub state

@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent } from './review-gate-input.mjs'
+import { normalizeRequiredStatusChecks } from './review-gate.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
@@ -61,7 +62,9 @@ function planFixture(decisions = {}) {
 }
 function ciFixture() {
   const contexts = REQUIRED_CHECKS.map(r => r.context)
-  const checks = contexts.map((name, i) => ({ id: 100 + i, app: 15368, appSlug: 'github-actions', name,
+  const checks = contexts.map((name, i) => ({ id: 100 + i,
+    app: name === 'codecov/patch' ? 254 : 15368,
+    appSlug: name === 'codecov/patch' ? 'codecov' : 'github-actions', name,
     status: 'completed', conclusion: 'success', started: early, completed: done, headSha: head,
     externalId: 'external-' + (100 + i), checkSuiteId: 900 + i,
     detailsUrl: 'https://github.com/DenizOner/DogruAdres/actions/runs/' + (500 + i) + '/job/' + (100 + i) }))
@@ -71,8 +74,10 @@ function ciFixture() {
       attempt: 1, status: 'completed', conclusion: 'success', updated: done },
     { id: 700, workflow: 12345, workflowPath: '.github/workflows/codeql.yml', workflowName: 'CodeQL',
       event: 'pull_request', headSha: head, attempt: 1, status: 'completed', conclusion: 'success', updated: done }]
-  return { pr: 1, headSha: head, mergeTreeId: 'e'.repeat(40), requiredContexts: contexts, checks, runs, statuses: [],
-    plan: planFixture(), proofVerifications: {} }
+  return { pr: 1, headSha: head, mergeTreeId: 'e'.repeat(40), requiredContexts: contexts,
+    requiredCheckPublishers: contexts.map(context => ({
+      context, integration_id: context === 'codecov/patch' ? 254 : null
+    })), checks, runs, statuses: [], plan: planFixture(), proofVerifications: {} }
 }
 const input = { dedupChecked: true, disposition: 'no-proposal', summary: 'No enduring change supported.', search: 'Existing rules and PR search checked.' }
 const ci = ciFixture
@@ -156,7 +161,8 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
     headSha: ci => { ci.headSha = 'c'.repeat(40); ci.plan.headSha = 'c'.repeat(40) },
     targetJob: ci => { ci.checks.find(x => x.name === apiContext).detailsUrl = 'https://github.com/DenizOner/DogruAdres/actions/runs/500/job/999' },
     workflowPath: ci => { ci.runs[0].workflowPath = '.github/workflows/other.yml' },
-    disposition: ci => { ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE' }
+    disposition: ci => { ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE' },
+    requiredPublisher: ci => { ci.requiredCheckPublishers.find(x => x.context === 'codecov/patch').integration_id = 255 }
   }
   for (const [label, mutate] of Object.entries(variants)) {
     const ci = structuredClone(s0.ci); mutate(ci)
@@ -207,6 +213,14 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   assert.equal(ciSettled(noPlan), false)
   const noContexts = structuredClone(s0.ci); noContexts.requiredContexts = null
   assert.equal(ciSettled(noContexts), false)
+  const noPublisherMetadata = structuredClone(s0.ci); noPublisherMetadata.requiredCheckPublishers = null
+  assert.equal(ciSettled(noPublisherMetadata), false)
+  const wrongPublisher = structuredClone(s0.ci)
+  wrongPublisher.checks.find(x => x.name === 'codecov/patch').app = 15368
+  assert.equal(ciSettled(wrongPublisher), false, 'same context from a different App cannot satisfy the ruleset')
+  const wrongContextPublisher = structuredClone(s0.ci)
+  wrongContextPublisher.requiredCheckPublishers.find(x => x.context === 'codecov/patch').integration_id = 15368
+  assert.equal(ciSettled(wrongContextPublisher), false, 'ruleset publisher mismatch blocks')
   // Skipped required check without planner justification blocks the GAP gate itself.
   const s = good()
   s.ci.checks.find(x => x.name === apiContext).conclusion = 'skipped'
@@ -1812,13 +1826,39 @@ test('remote review-gate workflow accepts only owner-dispatched, default-branch,
     repository: { full_name: 'DenizOner/DogruAdres', default_branch: 'main' },
     inputs: { stage: 'pre-review', pr_number: '839', assessment_json: JSON.stringify(assessment) }
   }
-  const context = { repository: 'DenizOner/DogruAdres', actor: 'DenizOner', ref: 'refs/heads/main' }
+  const context = { repository: 'DenizOner/DogruAdres', actor: 'DenizOner',
+    triggeringActor: 'DenizOner', ref: 'refs/heads/main' }
   assert.deepEqual(parseReviewGateDispatchEvent(event, context), { stage: 'pre-review', pr: 839, assessment })
-  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, actor: 'contributor' }), /repository owner/)
+  assert.deepEqual(parseReviewGateDispatchEvent(event, { ...context, actor: 'DenizOner', triggeringActor: 'denizoner' }),
+    { stage: 'pre-review', pr: 839, assessment }, 'owner may rerun their own workflow')
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, actor: 'contributor', triggeringActor: 'contributor' }), /repository owner/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, triggeringActor: 'contributor' }), /trigger or rerun/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, triggeringActor: undefined }), /trigger or rerun/)
   assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, ref: 'refs/heads/feature' }), /default branch/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, repository: { ...event.repository, full_name: 'other/repo' } }, context), /repository mismatch/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, pr_number: '840' } }, context), /identity or shape/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'snapshot' } }, context), /stage/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, assessment_json: '{broken' } }, context), /valid JSON/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'check' } }, context), /only for pre-review/)
+})
+
+
+test('live ruleset metadata preserves required check publisher IDs', () => {
+  const normalized = normalizeRequiredStatusChecks([
+    { rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [
+      { context: 'codecov/patch', integration_id: 254 },
+      { context: 'Foundation static checks' },
+      { context: 'codecov/patch', integration_id: 254 }
+    ] } }] }
+  ])
+  assert.deepEqual(normalized, {
+    contexts: ['Foundation static checks', 'codecov/patch'],
+    requiredCheckPublishers: [
+      { context: 'Foundation static checks', integration_id: null },
+      { context: 'codecov/patch', integration_id: 254 }
+    ]
+  })
+  assert.equal(normalizeRequiredStatusChecks([{ rules: [{ type: 'required_status_checks',
+    parameters: { required_status_checks: [{ context: 'broken', integration_id: -1 }] } }] }]), null)
+  assert.equal(normalizeRequiredStatusChecks([{ rules: [] }]), null)
 })

@@ -446,10 +446,41 @@ export function ciEvidenceFingerprint(ci) {
   const statuses = [...ci.statuses].map(x => ({ id: x.id ?? null, context: x.context, state: x.state }))
     .sort((a, b) => (a.context < b.context ? -1 : a.context > b.context ? 1 : a.id - b.id))
   const requiredContexts = Array.isArray(ci.requiredContexts) ? [...ci.requiredContexts].sort() : null
+  const requiredCheckPublishers = Array.isArray(ci.requiredCheckPublishers)
+    ? [...ci.requiredCheckPublishers].map(x => ({ context: x.context, integration_id: x.integration_id ?? null }))
+      .sort((a, b) => (a.context < b.context ? -1 : a.context > b.context ? 1 :
+        (a.integration_id ?? 0) - (b.integration_id ?? 0)))
+    : null
   return digest({ pr: ci.pr ?? null, headSha: ci.headSha ?? null, mergeTreeId: ci.mergeTreeId ?? null,
-    requiredContexts, checks, runs, statuses, plan: planEvidence(ci),
+    requiredContexts, requiredCheckPublishers, checks, runs, statuses, plan: planEvidence(ci),
     proofVerifications: proofVerificationsFingerprint(ci) })
 }
+export function normalizeRequiredStatusChecks(ruleSets) {
+  if (!Array.isArray(ruleSets)) return null
+  const required = []
+  for (const set of ruleSets) {
+    for (const rule of set?.rules ?? []) {
+      if (rule.type !== 'required_status_checks') continue
+      for (const check of rule.parameters?.required_status_checks ?? []) {
+        if (!nonempty(check.context)) continue
+        const integration_id = check.integration_id ?? null
+        if (integration_id !== null && (!Number.isSafeInteger(integration_id) || integration_id < 1)) return null
+        required.push({ context: check.context, integration_id })
+      }
+    }
+  }
+  if (!required.length) return null
+  const unique = new Map()
+  for (const item of required) unique.set(JSON.stringify([item.context, item.integration_id]), item)
+  const requiredCheckPublishers = [...unique.values()].sort((a, b) =>
+    (a.context < b.context ? -1 : a.context > b.context ? 1 :
+      (a.integration_id ?? 0) - (b.integration_id ?? 0)))
+  return {
+    contexts: [...new Set(requiredCheckPublishers.map(x => x.context))].sort(),
+    requiredCheckPublishers
+  }
+}
+
 function validPlan(ci) {
   const p = ci.plan
   return !!p && typeof p === 'object' && p.schema === 'CI-IMPACT-PLAN-v1' &&
@@ -498,6 +529,17 @@ export function ciSettled(ci) {
   if (!Array.isArray(ci.requiredContexts) || !ci.requiredContexts.length ||
       ci.requiredContexts.some(c => !nonempty(c)) ||
       new Set(ci.requiredContexts).size !== ci.requiredContexts.length) return false
+  if (!Array.isArray(ci.requiredCheckPublishers) || !ci.requiredCheckPublishers.length) return false
+  const publisherPairs = new Set()
+  for (const requirement of ci.requiredCheckPublishers) {
+    if (!requirement || !nonempty(requirement.context) || !ci.requiredContexts.includes(requirement.context) ||
+        !(requirement.integration_id === null ||
+          (Number.isSafeInteger(requirement.integration_id) && requirement.integration_id > 0))) return false
+    const pair = JSON.stringify([requirement.context, requirement.integration_id])
+    if (publisherPairs.has(pair)) return false
+    publisherPairs.add(pair)
+  }
+  if (ci.requiredContexts.some(context => !ci.requiredCheckPublishers.some(x => x.context === context))) return false
   if (!validPlan(ci)) return false
   const duplicateIds = items => {
     const ids = items.map(x => x.id).filter(Number.isSafeInteger)
@@ -521,12 +563,14 @@ export function ciSettled(ci) {
   // only with a matching planner NOT_APPLICABLE decision or a REUSED proof
   // whose identity the gate independently re-verified against the Actions
   // run/job API; any other skipped required check blocks GAP.
-  for (const context of ci.requiredContexts) {
+  for (const requirement of ci.requiredCheckPublishers) {
+    const context = requirement.context
     const key = CONTEXT_TO_KEY.get(context)
     if (!key) return false
     const job = ci.plan.jobs[key]
     if (!job || job.context !== context) return false
-    const check = checks.find(x => x.name === context)
+    const check = checks.find(x => x.name === context && x.headSha === ci.headSha &&
+      (requirement.integration_id === null || x.app === requirement.integration_id))
     if (!check || check.headSha !== ci.headSha) return false
     if (check.conclusion === 'success') continue
     if (check.conclusion === 'skipped' || check.conclusion === 'neutral') {
@@ -1010,18 +1054,14 @@ export function client(run = gh, runBuffer = ghBuffer) {
     // Live required contexts from the active branch rulesets (never hardcoded).
     function fetchRequiredContexts() {
       try {
-        const contexts = []
         const sets = api(root + '/rulesets')
         if (!Array.isArray(sets)) return null
+        const details = []
         for (const set of sets) {
           if (set.target !== 'branch') continue
-          const detail = api(root + '/rulesets/' + set.id)
-          for (const rule of detail.rules ?? [])
-            if (rule.type === 'required_status_checks')
-              for (const c of rule.parameters?.required_status_checks ?? [])
-                if (nonempty(c.context)) contexts.push(c.context)
+          details.push(api(root + '/rulesets/' + set.id))
         }
-        return contexts.length ? [...new Set(contexts)] : null
+        return normalizeRequiredStatusChecks(details)
       } catch { return null }
     }
     // Trusted planner artifact for this exact PR (ci-impact-plan-<merge sha>;
@@ -1049,7 +1089,10 @@ export function client(run = gh, runBuffer = ghBuffer) {
     // against the real Actions run + attempt job list before GAP can settle.
     const mergeSha = fetchMergeSha()
     const planDoc = fetchPlan(mergeSha)
-    const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha, requiredContexts: fetchRequiredContexts(),
+    const requiredStatusChecks = fetchRequiredContexts()
+    const ci = { pr, headSha: p.headRefOid, mergeTreeId: mergeSha,
+      requiredContexts: requiredStatusChecks?.contexts ?? null,
+      requiredCheckPublishers: requiredStatusChecks?.requiredCheckPublishers ?? null,
       checks, runs, statuses, plan: planDoc, proofVerifications: fetchProofVerifications({ planDoc, apiImpl: api,
         sleepImpl: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) } }) }
     if (p.reviewDecision === 'CHANGES_REQUESTED') reviews.push({ state: 'CHANGES_REQUESTED' })
