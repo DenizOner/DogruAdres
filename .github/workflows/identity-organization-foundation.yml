@@ -430,7 +430,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: node quality/ci/coverage-baseline-required.mjs
       - name: CI impact planner and acceptance gate contract tests (PR tree)
-        run: node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs
+        run: node --test quality/ci/coverage-baseline-required.test.mjs quality/ci/ci-impact-plan.test.mjs quality/ci/docs-only-classifier.test.mjs quality/ci/acceptance-gate.test.mjs quality/ci/coverage-completeness.test.mjs quality/ci/coverage-source-matrix.test.mjs quality/ci/coverage-policy.test.mjs quality/ci/codecov-config.test.mjs quality/ci/coverage-baseline-workflow.test.mjs quality/ci/native-preflight-contract.test.mjs quality/ci/browser-prerequisites-contract.test.mjs quality/ci/real-app-periodic-workflow.test.mjs quality/ci/chrome-scenario-inventory.test.mjs
       - name: Live read-only review metadata contract
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
@@ -581,12 +581,6 @@ jobs:
             node scripts/verify-image-optimizer.mjs
             node scripts/verify-image-dev.mjs
           fi
-      - name: Storefront security headers and configuration unit tests
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: apps/storefront
-        run: bun test next.config.headers.test.ts src/lib/auth/safe-workspace-return.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-security
-      # DogruAdres app suites that existed but were executed by no CI job;
-      # run them under Bun with coverage so app-layer code enters Codecov.
       - name: Admin DogruAdres unit coverage (first CI execution)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: apps/admin
@@ -616,21 +610,11 @@ jobs:
         run: |
           node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs
           bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-smtp
-      - name: Focused security and authorization unit tests
-        id: asvs_authz_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        run: bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/actor-email.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/scripts/__tests__/task-mfa-bootstrap.unit.spec.ts src/scripts/__tests__/reviewer-execution-grant.unit.spec.ts src/scripts/__tests__/native-fixture-runtime.unit.spec.ts src/scripts/__tests__/r1-readiness.unit.spec.ts src/scripts/__tests__/r1-readback.unit.spec.ts src/scripts/__tests__/r1-activation.unit.spec.ts src/scripts/__tests__/seed-security.unit.spec.ts src/scripts/__tests__/realapp-seed.guard.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-security
       - name: Production HTTP secret guard regressions
         id: asvs_secrets_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: bun test src/infrastructure/config/__tests__/production-secrets.unit.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-secrets
-      - name: Inactive session policy and DTO unit contracts
-        id: asvs_session_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        run: bun test src/modules/dogruadres-access/__tests__/session-policy.unit.spec.ts src/infrastructure/http/__tests__/session-policy-contract.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-session
       - name: API TypeScript check
         # Runtime/PostgreSQL/browser evidence is collected separately; this is unit-only.
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -665,47 +649,18 @@ jobs:
             apps/vendor/dist/
           if-no-files-found: error
           retention-days: 1
-      - name: Token privacy and native SMTP notification regressions
-        id: asvs_token_privacy_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/subscribers/__tests__/auth-verification-requested.unit.spec.ts src/modules/notification-smtp/__tests__/notification-smtp.unit.spec.ts src/modules/notification-smtp/__tests__/notification-transport.unit.spec.ts src/modules/notification-smtp/__tests__/verification-origin.unit.spec.ts src/workspaces/shared/__tests__/token-privacy.unit.spec.ts src/api/auth/__tests__/verify-email.unit.spec.ts src/api/organization/__tests__/organization-catalog-access-control.unit.spec.ts src/api/organization/__tests__/organization-return-requests.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-1 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
-      - name: Personal session, Organization selection and ingress unit contracts
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/identity-session.unit.spec.ts src/modules/dogruadres-access/__tests__/person-mobile.unit.spec.ts src/modules/dogruadres-access/__tests__/person-registration.unit.spec.ts src/modules/dogruadres-access/__tests__/legal-store-ownership.unit.spec.ts src/modules/dogruadres-access/__tests__/memberships-service.unit.spec.ts src/modules/dogruadres-access/__tests__/invitation-resend-service.unit.spec.ts src/modules/dogruadres-access/__tests__/actor-delegation.unit.spec.ts src/modules/dogruadres-access/__tests__/account-linking.unit.spec.ts src/infrastructure/config/__tests__/ingress-config.unit.spec.ts src/infrastructure/http/__tests__/ingress.unit.spec.ts src/api/personal/__tests__/profile.unit.spec.ts src/api/personal/__tests__/register.unit.spec.ts src/api/personal/__tests__/organization-applications.unit.spec.ts src/modules/dogruadres-access/organizations/__tests__/organization-slug.unit.spec.ts src/api/platform/__tests__/platform-organization-applications.unit.spec.ts src/api/organization/__tests__/organization-return-requests.unit.spec.ts src/modules/dogruadres-access/__tests__/tax-certificate-policy.unit.spec.ts src/modules/dogruadres-access/__tests__/tax-certificate-scanner.unit.spec.ts src/workspaces/organization/__tests__/organization-selection.unit.spec.ts src/api/organization/__tests__/organization-stores.unit.spec.ts src/api/organization/__tests__/store-owner-pause.unit.spec.ts src/api/organization/__tests__/store-owner-closing.unit.spec.ts src/api/platform/__tests__/store-approvals.unit.spec.ts src/api/organization/__tests__/store-product-permissions.unit.spec.ts src/api/organization/__tests__/store-member-connections.unit.spec.ts src/api/organization/__tests__/buyer-permissions.unit.spec.ts src/api/organization/__tests__/buyer-context.unit.spec.ts src/api/organization/__tests__/catalog.unit.spec.ts src/api/organization/__tests__/native-try-list-price.unit.spec.ts src/api/organization/__tests__/native-group-try-reference.unit.spec.ts src/api/organization/__tests__/store-price-groups.unit.spec.ts src/api/organization/__tests__/product-drafts.unit.spec.ts src/api/personal/__tests__/launcher.unit.spec.ts src/workspaces/features/launchers/__tests__/platform-launcher-ui.unit.spec.ts src/workspaces/shared/__tests__/workspace-lifetime.unit.spec.ts src/workspaces/features/notifications/__tests__/notifications.unit.spec.ts src/api/personal/__tests__/notification-preferences.unit.spec.ts src/workspaces/features/memberships/__tests__/memberships.unit.spec.ts src/modules/dogruadres-hr/__tests__/hr-service.unit.spec.ts src/modules/dogruadres-access/commerce/hr/__tests__/hr-permission.unit.spec.ts src/workspaces/features/hr/__tests__/hr.unit.spec.ts src/api/organization/__tests__/invitations.unit.spec.ts src/infrastructure/http/__tests__/audit-timeline.unit.spec.ts src/api/personal/__tests__/audit-timeline.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-policy.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-login-decision.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-persistence.unit.spec.ts src/modules/dogruadres-access/__tests__/audit-persistence.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/envelope.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/relay.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-settings-service.unit.spec.ts src/modules/dogruadres-access/__tests__/native-mfa-summary.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-enrollment-ticket.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-session-scope.unit.spec.ts src/api/personal/__tests__/mfa-settings.unit.spec.ts src/api/personal/__tests__/mfa-management.unit.spec.ts src/modules/dogruadres-access/__tests__/mfa-management.unit.spec.ts src/workspaces/shared/__tests__/mfa-shell.unit.spec.ts src/api/personal/__tests__/mfa-enrollment.unit.spec.ts src/api/personal/__tests__/mfa-login-runtime.unit.spec.ts src/api/personal/__tests__/mfa-challenge-recovery.unit.spec.ts src/modules/dogruadres-access/__tests__/provision-personal-organization.unit.spec.ts src/api/platform/__tests__/platform.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-client.unit.spec.ts src/workspaces/platform/__tests__/platform-smtp.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-settings.unit.spec.ts src/modules/dogruadres-access/__tests__/smtp-crypto.unit.spec.ts src/api/organization/__tests__/store-applications.unit.spec.ts src/api/organization/__tests__/store-rename-requests.unit.spec.ts src/api/platform/__tests__/platform-store-renames.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-2 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
-      - name: Vehicle module unit tests (#221, ADR-0006)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/api/dogruadres/__tests__/vehicle-routes.unit.spec.ts src/workspaces/features/vehicles/__tests__/company-vehicles-console.unit.spec.ts src/api/organization/__tests__/organization-vehicles-ingress.unit.spec.ts src/api/organization/__tests__/organization-vehicles-route.unit.spec.ts src/api/organization/__tests__/organization-vehicle-contacts.unit.spec.ts src/api/organization/__tests__/organization-vehicle-orders.unit.spec.ts src/api/organization/__tests__/organization-quotes.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/service.unit.spec.ts src/modules/dogruadres-vehicle/__tests__/validation.unit.spec.ts src/workflows/dogruadres-audit-relay/__tests__/vehicle-relay.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/authorization.unit.spec.ts src/workflows/dogruadres-vehicle/__tests__/vehicle-uow.unit.spec.ts src/jobs/__tests__/dogruadres-audit-relay.unit.spec.ts src/modules/dogruadres-audit-index/__tests__/service.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-3 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
-      - name: DA-CAT unit tests (Rehber, Canonical Merge & Inventory)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-rehber/__tests__/audit-envelope.unit.spec.ts src/modules/dogruadres-rehber/__tests__/service.unit.spec.ts src/modules/dogruadres-rehber/__tests__/validation.unit.spec.ts src/api/organization/__tests__/organization-contacts-access.unit.spec.ts src/modules/dogruadres-catalog-merge/__tests__/service.unit.spec.ts src/api/platform/__tests__/platform-catalog-merges.unit.spec.ts src/modules/dogruadres-inventory/__tests__/service.unit.spec.ts src/api/organization/__tests__/organization-inventory-access.unit.spec.ts src/modules/dogruadres-access/__tests__/platform-launcher.unit.spec.ts src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/api/organization/__tests__/organization-membership-access-control.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts src/modules/dogruadres-access/__tests__/permission-policy.unit.spec.ts --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-4 --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
-      # Coverage collect/upload lives after ALL coverage-producing steps
-      # (see "Collect DogruAdres coverage reports for Codecov" below).
       - name: Closed public front door unit contract
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         run: node --test integration-tests/session-vertical/frontdoor.unit.test.mjs
-      - name: KM permission groups and phone contract regressions (#780, KM-01..04/06/12/13)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: packages/api
-        env:
-          TEST_TYPE: unit
-        run: bun run jest --runInBand --runTestsByPath src/modules/dogruadres-access/__tests__/permission-policy.unit.spec.ts src/api/organization/__tests__/permission-groups.unit.spec.ts
-      # Full-glob run (TEST_TYPE=unit testMatch) executes every DogruAdres api
-      # unit suite, including suites the curated lists above do not name, so
-      # coverage numerator spans the whole packages/api/src denominator.
+      # This one TEST_TYPE=unit full-glob run executes every suite matched by
+      # packages/api/jest.config.js. Earlier named subsets duplicated suites
+      # and generated overlapping LCOV reports; they are intentionally removed.
+      # Keep separate Bun/Node, PG16 and Chrome contracts as independent layers.
+      # Authorization and session-policy .unit.spec.ts files also run in this
+      # full Jest glob; do not execute or upload parallel Bun subsets again.
       - name: Full API unit coverage - all DogruAdres suites
+        id: api_unit_all
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: packages/api
         env:
@@ -771,14 +726,13 @@ jobs:
           API_ABS='s|^SF:.*/packages/api/|SF:packages/api/|'
           API_SRC='s|^SF:src/|SF:packages/api/src/|'
           API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
-          for dir in unit-1 unit-2 unit-3 unit-4 unit-all; do
-            add_report "packages/api/coverage/$dir/lcov.info" required "$API_ABS" "$API_SRC"
-          done
-          for name in bun-api-smtp bun-api-security bun-api-secrets bun-api-session bun-api-helpers; do
+          # The complete Jest TEST_TYPE=unit glob is the sole API unit LCOV source.
+          add_report "packages/api/coverage/unit-all/lcov.info" required "$API_ABS" "$API_SRC"
+          for name in bun-api-smtp bun-api-secrets bun-api-helpers; do
             add_report "coverage/$name/lcov.info" required "$API_ABS" "$API_SRC" "$API_INTEG"
           done
           add_report "coverage/bun-storefront-price/lcov.info" optional 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
-          for name in bun-storefront-security bun-storefront-all; do
+          for name in bun-storefront-all; do
             add_report "coverage/$name/lcov.info" required 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
           done
           add_report "coverage/bun-admin/lcov.info" required 's|^SF:.*/apps/admin/|SF:apps/admin/|' 's|^SF:src/|SF:apps/admin/src/|'
@@ -842,20 +796,20 @@ jobs:
         if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' }}
         env:
           ASVS_SMTP_HTTP: ${{ steps.asvs_smtp_http.outcome }}
-          ASVS_AUTHZ_UNIT: ${{ steps.asvs_authz_unit.outcome }}
+          ASVS_AUTHZ_UNIT: ${{ steps.api_unit_all.outcome }}
           ASVS_SECRETS_UNIT: ${{ steps.asvs_secrets_unit.outcome }}
-          ASVS_SESSION_UNIT: ${{ steps.asvs_session_unit.outcome }}
-          ASVS_TOKEN_PRIVACY_UNIT: ${{ steps.asvs_token_privacy_unit.outcome }}
+          ASVS_SESSION_UNIT: ${{ steps.api_unit_all.outcome }}
+          ASVS_TOKEN_PRIVACY_UNIT: ${{ steps.api_unit_all.outcome }}
         run: |
           {
             echo '### OWASP ASVS 5.0 — existing test evidence (partial, not compliance)'
             echo '| Related ASVS area | Existing test step | Actual step outcome | Evidence limit |'
             echo '|---|---|---|---|'
-            echo "| V8.2 / V8.3 | Focused security and authorization unit tests | ${ASVS_AUTHZ_UNIT} | Unit authorization contracts; not full tenant HTTP proof |"
-            echo "| V7 | Inactive session policy and DTO unit contracts | ${ASVS_SESSION_UNIT} | Domain/DTO contracts; not full session termination E2E |"
+            echo "| V8.2 / V8.3 | Full API unit glob (includes authorization contracts) | ${ASVS_AUTHZ_UNIT} | Aggregate unit outcome; not full tenant HTTP proof |"
+            echo "| V7 | Full API unit glob (includes session policy/DTO contracts) | ${ASVS_SESSION_UNIT} | Aggregate unit outcome; not full session termination E2E |"
             echo "| V13 | Production HTTP secret guard regressions | ${ASVS_SECRETS_UNIT} | Rejects weak secrets; does not establish secrets vault controls |"
             echo "| V14 / V16 | Native SMTP HTTPS privacy negative regressions | ${ASVS_SMTP_HTTP} | Synthetic HTTP negative tests; not production egress verification |"
-            echo "| V14 | Token privacy and native SMTP notification regressions | ${ASVS_TOKEN_PRIVACY_UNIT} | Unit privacy contracts; not all sensitive-data flows |"
+            echo "| V14 | Full API unit glob (includes token privacy and SMTP suites) | ${ASVS_TOKEN_PRIVACY_UNIT} | Aggregate unit step; tests are not a standalone security verification |"
             echo ''
             echo 'Other pre-existing checks: CodeQL JS/TS (separate ready PR job), isolated PostgreSQL 16/Chrome (separate ready PR job), Governance Chromium (separate ready workflow). Inspect their actual runs; this summary does not infer their outcomes.'
             echo ''
@@ -1113,6 +1067,12 @@ jobs:
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts
+          # REM-06 HR receipt SQL acceptance is introduced with the feature
+          # test file. Run it on that exact PR ref; the source matrix requires
+          # both the file and this real run command for the SQL source.
+          if [ -f integration-tests/postgres/hr-notifications.pg16.test.ts ]; then
+            bun integration-tests/postgres/hr-notifications.pg16.test.ts
+          fi
           # HR module (#778 successor): employment periods, compensation,
           # leave ledger and org isolation on real PG16 with DB exclusion
           # constraints (see test header for the doubled CRUD seam boundary).

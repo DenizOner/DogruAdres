@@ -21,7 +21,7 @@ import { execFileSync } from "node:child_process"
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { parseNameStatusOutput } from "./coverage-completeness.mjs"
+import { parseNameStatusOutput, parseLcov } from "./coverage-completeness.mjs"
 
 const CHECKER = join(process.cwd(), "quality", "ci", "coverage-completeness.mjs")
 
@@ -104,6 +104,31 @@ function runChecker(dir, base, head, lcovPaths, extraArgs = []) {
 function cleanup(dir) {
   rmSync(dir, { recursive: true, force: true })
 }
+
+test("strict LCOV parser accepts standard function, branch, checksum and summary records", () => {
+  const dir = mkdtempSync(join(tmpdir(), "coverage-lcov-valid-"))
+  try {
+    const report = join(dir, "valid.lcov")
+    writeFileSync(report, [
+      "TN:unit",
+      "VER:1.0",
+      "SF:packages/api/src/modules/x/service.ts",
+      "FN:1,run",
+      "FNDA:1,run",
+      "FNF:1",
+      "FNH:1",
+      "BRDA:1,0,0,1",
+      "BRF:1",
+      "BRH:1",
+      "DA:1,1,abc123",
+      "LF:1",
+      "LH:1",
+      "end_of_record",
+    ].join(String.fromCharCode(10)) + String.fromCharCode(10))
+    const parsed = parseLcov(report)
+    assert.deepEqual([...parsed.get("packages/api/src/modules/x/service.ts")], [[1, 1]])
+  } finally { cleanup(dir) }
+})
 
 // Scenario 1: Executable code added, all covered → PASS
 test("S1: executable code added and covered → PASS", () => {
@@ -522,22 +547,66 @@ test("S24: SQL string and template literal contents do not require independent L
   } finally { cleanup(dir) }
 })
 
-test("S25: istanbul ignore next uses the declared alternative execution proof", () => {
+test("S25: coverage suppression directives fail closed", () => {
+  for (const directive of ["istanbul ignore next", "nyc ignore file", "c8 ignore next"]) {
+    const content = [
+      "export async function read(db: any) {",
+      "  /* " + directive + " */",
+      '  const rows = await db.execute("select id from jobs")',
+      "  return rows.length",
+      "}",
+    ].join(String.fromCharCode(10)) + String.fromCharCode(10)
+    const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/ignored-sql.ts": content } })
+    try {
+      const lcov = writeLcov(dir, [{
+        sf: "packages/api/src/modules/x/ignored-sql.ts",
+        lines: [[3, 1], [4, 1]],
+      }])
+      const result = runChecker(dir, base, head, [lcov])
+      assert.equal(result.exit, 1, "coverage suppression must not remove executable requirements")
+      assert.match(result.combined, /COVERAGE_IGNORE_DIRECTIVE_FORBIDDEN/)
+    } finally { cleanup(dir) }
+  }
+})
+
+test("S27: expression-bodied functions and arrows are executable coverage lines", () => {
   const content = [
-    "export async function read(db: any) {",
-    "  /* istanbul ignore next */",
-    '  const rows = await db.execute("select id from jobs")',
-    "  return rows.length",
+    "export const run = () =>",
+    "  executeTask()",
+    "export function getValue(value = createValue()) {",
+    "  return value",
     "}",
   ].join(String.fromCharCode(10)) + String.fromCharCode(10)
-  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/ignored-sql.ts": content } })
+  const { base, head, dir } = makeRepo({ base: {}, head: { "packages/api/src/modules/x/expression.ts": content } })
   try {
+    // The expression body and default initializer are intentionally absent
+    // from DA: the checker must not mistake them for structural signatures.
     const lcov = writeLcov(dir, [{
-      sf: "packages/api/src/modules/x/ignored-sql.ts",
+      sf: "packages/api/src/modules/x/expression.ts",
       lines: [[4, 1]],
     }])
     const result = runChecker(dir, base, head, [lcov])
-    assert.equal(result.exit, 0, "explicit Istanbul ignore-next line must not be re-required by AST: " + result.combined)
+    assert.equal(result.exit, 1, "concise arrow body and default initializer must be measured")
+    assert.ok(result.stdout.includes("UNCOVERED packages/api/src/modules/x/expression.ts:2"), result.stdout)
+    assert.ok(result.stdout.includes("UNCOVERED packages/api/src/modules/x/expression.ts:3"), result.stdout)
+  } finally { cleanup(dir) }
+})
+
+test("S28: malformed or unterminated LCOV records fail closed", () => {
+  const { base, head, dir } = makeRepo({
+    base: {},
+    head: { "packages/api/src/modules/x/service.ts": "export const value = 1\\n" },
+  })
+  try {
+    const malformed = join(dir, "malformed.lcov")
+    writeFileSync(malformed, [
+      "SF:packages/api/src/modules/x/service.ts",
+      "DA:1,not-a-count",
+    ].join(String.fromCharCode(10)) + String.fromCharCode(10))
+    const result = runChecker(dir, base, head, [malformed])
+    assert.equal(result.exit, 1, "invalid LCOV must fail closed")
+    assert.match(result.combined, /INVALID_LCOV_REPORT/)
+    assert.match(result.combined, /LCOV_MALFORMED_DA|LCOV_MISSING_END_OF_RECORD/)
   } finally { cleanup(dir) }
 })
 

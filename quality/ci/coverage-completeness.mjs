@@ -131,48 +131,101 @@ export function isCoverageEligibleSource(relPath, sourceRoots = DEFAULT_SOURCE_R
   return isProductionSource(relPath, sourceRoots)
 }
 
-// Parse LCOV into: Map<sfPath, Map<lineNo, count>>
-function parseLcov(reportPath) {
+// Parse LCOV strictly. A non-empty file is not enough: every report must
+// contain complete source records, valid DA rows, and explicit record ends.
+// Unknown/malformed directives fail closed instead of silently shrinking the
+// coverage numerator.
+export function parseLcov(reportPath) {
   const text = readFileSync(reportPath, "utf8")
-  const lines = text.split("\n")
+  if (!text.trim()) throw new Error("EMPTY_LCOV_REPORT")
   const byFile = new Map()
   let currentSf = null
-  for (const line of lines) {
-    if (line.startsWith("SF:")) {
-      currentSf = line.slice(3)
-      if (!byFile.has(currentSf)) byFile.set(currentSf, new Map())
-    } else if (line.startsWith("DA:") && currentSf) {
-      const m = line.slice(3).match(/^(\d+),(\d+)$/)
-      if (m) {
-        const lineMap = byFile.get(currentSf)
-        lineMap.set(Number(m[1]), Number(m[2]))
-      }
-    } else if (line === "end_of_record") {
-      currentSf = null
+  let recordCount = 0
+  let lineNumber = 0
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    lineNumber++
+    const line = rawLine.trim()
+    if (!line) continue
+
+    if (line.startsWith("TN:")) {
+      if (currentSf !== null) throw new Error("LCOV_TEST_NAME_INSIDE_RECORD:" + lineNumber)
+      continue
     }
+    if (line.startsWith("VER:")) {
+      if (currentSf !== null) throw new Error("LCOV_VERSION_INSIDE_RECORD:" + lineNumber)
+      continue
+    }
+    if (line.startsWith("SF:")) {
+      if (currentSf !== null) throw new Error("LCOV_NESTED_SOURCE_RECORD:" + lineNumber)
+      const sf = line.slice(3).trim()
+      if (!sf) throw new Error("LCOV_EMPTY_SOURCE_PATH:" + lineNumber)
+      currentSf = sf
+      if (!byFile.has(sf)) byFile.set(sf, new Map())
+      continue
+    }
+    if (line === "end_of_record") {
+      if (currentSf === null) throw new Error("LCOV_END_WITHOUT_SOURCE:" + lineNumber)
+      currentSf = null
+      recordCount++
+      continue
+    }
+    if (currentSf === null) throw new Error("LCOV_DATA_OUTSIDE_SOURCE_RECORD:" + lineNumber)
+
+    if (line.startsWith("DA:")) {
+      const match = line.slice(3).match(/^(\d+),(\d+)(?:,([^,]+))?$/)
+      if (!match) throw new Error("LCOV_MALFORMED_DA:" + lineNumber)
+      const sourceLine = Number(match[1])
+      const hits = Number(match[2])
+      if (!Number.isSafeInteger(sourceLine) || sourceLine < 1 ||
+          !Number.isSafeInteger(hits) || hits < 0) {
+        throw new Error("LCOV_INVALID_DA_VALUE:" + lineNumber)
+      }
+      const lineMap = byFile.get(currentSf)
+      if (lineMap.has(sourceLine)) throw new Error("LCOV_DUPLICATE_DA:" + currentSf + ":" + sourceLine)
+      lineMap.set(sourceLine, hits)
+      continue
+    }
+
+    // Accept the standard LCOV function, branch and summary records. These
+    // rows are validated structurally but do not count as executable DA lines.
+    if (
+      /^FN:\d+,.+$/.test(line) ||
+      /^FNDA:\d+,.+$/.test(line) ||
+      /^(?:FNF|FNH|BRF|BRH|LF|LH):\d+$/.test(line) ||
+      /^BRDA:\d+,\d+,\d+,(?:\d+|-)$/.test(line)
+    ) continue
+
+    throw new Error("LCOV_UNSUPPORTED_OR_MALFORMED_RECORD:" + lineNumber + ":" + line.slice(0, 80))
   }
+
+  if (currentSf !== null) throw new Error("LCOV_MISSING_END_OF_RECORD:" + currentSf)
+  if (recordCount === 0 || byFile.size === 0) throw new Error("LCOV_NO_COMPLETE_SOURCE_RECORDS")
   return byFile
 }
 
 function loadAllCoverage(reportPaths) {
   const combined = new Map()
-  for (const p of reportPaths) {
+  const errors = []
+  for (const reportPath of reportPaths) {
     try {
-      const byFile = parseLcov(p)
+      const byFile = parseLcov(reportPath)
       for (const [sf, lineMap] of byFile) {
         if (!combined.has(sf)) combined.set(sf, new Map())
         const existing = combined.get(sf)
         for (const [line, count] of lineMap) {
-          // Max-wins: a line covered in any report is covered.
-          const prev = existing.get(line) ?? 0
-          existing.set(line, Math.max(prev, count))
+          // Max-wins across independent reports: a line covered in any
+          // successful report remains covered.
+          const previous = existing.get(line) ?? 0
+          existing.set(line, Math.max(previous, count))
         }
       }
-    } catch {
-      // Missing/unreadable report is reported by the caller; skip here.
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      errors.push("INVALID_LCOV_REPORT:" + reportPath + ":" + reason)
     }
   }
-  return combined
+  return { coverage: combined, errors }
 }
 
 // Normalize an LCOV SF: path to repo-root-relative form used by the
@@ -315,10 +368,33 @@ function hasModifier(node, kind) {
   return Boolean(node.modifiers?.some((modifier) => modifier.kind === kind))
 }
 
+function findCoverageSuppression(content, file) {
+  const extension = file.slice(file.lastIndexOf(".")).toLowerCase()
+  const languageVariant = [".tsx", ".jsx"].includes(extension)
+    ? ts.LanguageVariant.JSX
+    : ts.LanguageVariant.Standard
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, languageVariant, content)
+  let token = scanner.scan()
+  while (token !== ts.SyntaxKind.EndOfFileToken) {
+    if (token === ts.SyntaxKind.SingleLineCommentTrivia || token === ts.SyntaxKind.MultiLineCommentTrivia) {
+      const comment = scanner.getTokenText()
+      if (/\b(?:istanbul|nyc|c8)\s+ignore\b/i.test(comment)) {
+        const line = content.slice(0, scanner.getTokenPos()).split("\n").length
+        return "COVERAGE_IGNORE_DIRECTIVE_FORBIDDEN:" + file + ":" + line
+      }
+    }
+    token = scanner.scan()
+  }
+  return null
+}
+
 function getAstExecutableLines(file, content) {
   const dot = file.lastIndexOf(".")
   const extension = dot >= 0 ? file.slice(dot).toLowerCase() : ""
   if (!JS_TS_EXTENSIONS.has(extension)) throw new Error("UNSUPPORTED_AST_SOURCE_EXTENSION:" + extension)
+  const suppression = findCoverageSuppression(content, file)
+  if (suppression) throw new Error(suppression)
+
   const scriptKind = extension === ".tsx" ? ts.ScriptKind.TSX : extension === ".jsx" ? ts.ScriptKind.JSX : [".js", ".jsx", ".mjs", ".cjs"].includes(extension) ? ts.ScriptKind.JS : ts.ScriptKind.TS
   const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true, scriptKind)
   if (source.parseDiagnostics.length) {
@@ -328,15 +404,7 @@ function getAstExecutableLines(file, content) {
   }
   const executable = new Set()
   const markStart = (node) => executable.add(source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1)
-  const hasIgnoreNext = (node) => {
-    const comments = ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? []
-    return comments.some((range) => /\b(?:istanbul|nyc|c8)\s+ignore\s+next\b/i.test(
-      source.text.slice(range.pos, range.end),
-    ))
-  }
-  const markUnlessIgnored = (node) => {
-    if (!hasIgnoreNext(node)) markStart(node)
-  }
+  const markUnlessIgnored = (node) => markStart(node)
   const visit = (node) => {
     if (ts.isTypeNode(node) || (node.flags & ts.NodeFlags.Ambient)) return
     if (ts.isImportDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) return
@@ -370,14 +438,25 @@ function getAstExecutableLines(file, content) {
       if (hasRuntimeExport) markUnlessIgnored(node)
       return
     }
-    // Function signatures are structural. Visit defaults, decorators and body.
+    // Function signatures are structural. Defaults and concise expression
+    // bodies are runtime code even when TypeScript does not model them as
+    // Statement nodes; mark their source lines explicitly before descending.
     if (ts.isFunctionLike(node)) {
       if (node.decorators) for (const decorator of node.decorators) markUnlessIgnored(decorator)
       for (const parameter of node.parameters ?? []) {
         if (parameter.decorators) for (const decorator of parameter.decorators) markUnlessIgnored(decorator)
-        if (parameter.initializer) visit(parameter.initializer)
+        if (parameter.initializer) {
+          markUnlessIgnored(parameter.initializer)
+          visit(parameter.initializer)
+        }
       }
-      if (node.body) visit(node.body)
+      if (node.body) {
+        if (ts.isBlock(node.body)) visit(node.body)
+        else {
+          markUnlessIgnored(node.body)
+          visit(node.body)
+        }
+      }
       return
     }
     // Class declarations/expressions are containers, not executable rows.
@@ -393,8 +472,8 @@ function getAstExecutableLines(file, content) {
         markUnlessIgnored(node)
         visit(node.initializer)
       } else if (!hasModifier(node, ts.SyntaxKind.AbstractKeyword) && !hasModifier(node, ts.SyntaxKind.DeclareKeyword)) {
-        const extension = file.slice(file.lastIndexOf(".")).toLowerCase()
-        const emitted = [".js", ".jsx", ".mjs", ".cjs"].includes(extension) ||
+        const sourceExtension = file.slice(file.lastIndexOf(".")).toLowerCase()
+        const emitted = [".js", ".jsx", ".mjs", ".cjs"].includes(sourceExtension) ||
           getClassFieldOptions(file).useDefineForClassFields
         if (emitted) markUnlessIgnored(node)
       }
@@ -419,10 +498,12 @@ function getAstExecutableLines(file, content) {
 
 function getExecutableAddedLines(baseSha, headSha, file, oldFile = null) {
   const added = getChangedNewLines(baseSha, headSha, file, oldFile)
-  if (added.size === 0) return { lines: new Set(), astError: null }
   let content
   try { content = readFileSync(file, "utf8") }
   catch { return { lines: added, astError: "HEAD_SOURCE_FILE_UNREADABLE:" + file } }
+  const suppression = findCoverageSuppression(content, file)
+  if (suppression) return { lines: added, astError: suppression }
+  if (added.size === 0) return { lines: new Set(), astError: null }
   try {
     const executable = getAstExecutableLines(file, content)
     return { lines: new Set([...added].filter((line) => executable.has(line))), astError: null }
@@ -463,7 +544,7 @@ function main() {
   }
   if (failures.length) process.exit(1)
 
-  const coverage = loadAllCoverage(args.lcovReports)
+  const { coverage, errors: reportErrors } = loadAllCoverage(args.lcovReports)
   const records = getChangedFilesWithStatus(args.baseSha, args.headSha)
 
   // Check for ambiguous statuses first (fail closed).
@@ -512,6 +593,13 @@ function main() {
     process.exit(0)
   }
 
+  // A report that exists but is malformed is still missing evidence. Keep
+  // diagnostics actionable while ignoring unrelated uploads for a non-patch.
+  if (reportErrors.length) {
+    console.error("coverage-completeness: invalid LCOV report(s):")
+    for (const error of reportErrors) console.error("  " + error)
+  }
+
   // Build lookup: normalized SF path → line map.
   const sfIndex = new Map()
   for (const [sf, lineMap] of coverage) sfIndex.set(normalizeSf(sf), lineMap)
@@ -556,9 +644,9 @@ function main() {
     for (const u of uncoveredLines) console.log(`  UNCOVERED ${u}`)
   }
 
-  if (policyErrors.length || unmeasured.length || uncoveredLines.length || unsupportedSources.length || astErrors.length || evidenceFailures.length) {
+  if (policyErrors.length || reportErrors.length || unmeasured.length || uncoveredLines.length || unsupportedSources.length || astErrors.length || evidenceFailures.length) {
     console.log(
-      `coverage-completeness: FAIL (${unmeasured.length} unmeasured files, ${uncoveredLines.length} uncovered lines, ${unsupportedSources.length} unsupported source types, ${astErrors.length} AST errors, ${evidenceFailures.length} evidence contract errors, ${policyErrors.length} shared policy errors)`,
+      `coverage-completeness: FAIL (${unmeasured.length} unmeasured files, ${uncoveredLines.length} uncovered lines, ${unsupportedSources.length} unsupported source types, ${astErrors.length} AST errors, ${evidenceFailures.length} evidence contract errors, ${policyErrors.length} shared policy errors, ${reportErrors.length} invalid LCOV reports)`,
     )
     process.exit(1)
   }

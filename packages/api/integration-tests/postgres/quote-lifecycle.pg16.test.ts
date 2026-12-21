@@ -916,8 +916,8 @@ async function run() {
   // Insert the backfill send row AFTER Migration20261211000001 creates the
   // da_quote_send table, BEFORE Migration20261212120000's backfill reads it.
   await db.unsafe(
-    `INSERT INTO "da_quote_send" (id, organization_id, quote_id, recipient_contact_id, recipient_name, sent_at, sent_by_person_id, deleted_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,null)`,
+    `INSERT INTO "da_quote_send" (id, organization_id, quote_id, version_number, recipient_contact_id, recipient_name, recipient_channel, sent_at, sent_by_person_id, deleted_at)
+     VALUES ($1,$2,$3,1,$4,$5,'manual',$6,$7,null)`,
     [`daqs_leg_o_${legSuffix}`, legOrg, `daqt_leg_o_${legSuffix}`, "dact_veli_leg", "Veli Legacy", t2, legCreator]
   )
   await applyMigration(new Migration20261212120000(null as any, null as any))
@@ -1064,7 +1064,7 @@ async function run() {
   const [legOv2] = await db.unsafe(`SELECT target_contact_id, target_name, recipient_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=2`, [`daqt_leg_o_${legSuffix}`])
   assert.equal(legOv2.target_contact_id, "dact_mehmet_leg", "O: v2 deliberate mismatch target preserved")
   assert.equal(legOv2.target_name, "Mehmet Legacy")
-  assert.equal(legOv2.recipient_contact_id, "dact_mehmet_leg", "O: v2 recipient mirror preserved")
+  assert.equal(legOv2.recipient_contact_id, "dact_veli_leg", "O: v2 recipient mirror differs from target")
   // Idempotency: second run changes nothing.
   await applyMigration(new Migration20261215000001(null as any, null as any))
   const [legOBagain] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_o_${legSuffix}`])
