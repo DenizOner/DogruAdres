@@ -452,6 +452,8 @@ jobs:
               echo "$snapshot" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --arg draft "$IS_DRAFT" '
                 .head == $head and .base == $base and
                 (.evidenceVersion | test("^[a-f0-9]{64}$")) and
+                (.reviewFingerprint | test("^[a-f0-9]{64}$")) and
+                (.reviewDiffFileCount | type == "number" and . > 0) and
                 (.ci.checks | type == "array") and (.ci.runs | length > 0) and
                 ($draft != "true" or ((.failures | index("PR-READY-04") != null) and (.failures | index("PR-GAP-01") != null)))'
               echo 'Live gh metadata read verified; this is not final review or learning acceptance.'

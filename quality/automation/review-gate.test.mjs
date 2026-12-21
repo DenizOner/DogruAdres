@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
@@ -239,6 +239,51 @@ test('review applicability: unrelated main delta reuses, relevant delta requires
   assert.equal(assessReviewApplicability(prior, cur(undefined)).reuse, false)
   assert.equal(assessReviewApplicability(prior, { ...cur([]), prFiles: [{ filename: 'packages/api/src/a.ts' }],
     mainDeltaFiles: [{ filename: 'packages/api/src/a.ts' }] }).reuse, false)
+})
+
+test('review fingerprint is canonical across REST file ordering and binds path, status, blob SHA and rename identity', () => {
+  const files = [
+    { filename: 'src/b.ts', status: 'modified', sha: 'b'.repeat(40) },
+    { filename: 'src/a.ts', status: 'renamed', sha: 'a'.repeat(40), previous_filename: 'src/old-a.ts' }
+  ]
+  const expected = 'c76e791b18b311a92388a0e17a990f7f6c74e0bc5ad0ff339dbf3d8255b9905b'
+  assert.equal(reviewDiffFingerprint({ prFiles: files }), expected)
+  assert.equal(reviewDiffFingerprint({ prFiles: [...files].reverse() }), expected)
+  assert.notEqual(reviewDiffFingerprint({ prFiles: files.map(f => f.filename === 'src/a.ts' ? { ...f, sha: 'c'.repeat(40) } : f) }), expected)
+  assert.notEqual(reviewDiffFingerprint({ prFiles: files.map(f => f.filename === 'src/a.ts' ? { ...f, previous_filename: 'src/other-a.ts' } : f) }), expected)
+  assert.notEqual(reviewDiffFingerprint({ prFiles: files.map(f => f.filename === 'src/a.ts' ? { ...f, status: 'modified' } : f) }), expected)
+})
+
+test('REST user.type is the trusted review-author contract; author.login-only CLI projection fails closed', () => {
+  const restComment = review()
+  assert.equal(parseReviewV2(restComment).verdict, 'PASS')
+  const authorOnlyProjection = { ...restComment, user: undefined, author: { login: 'maintainer' } }
+  assert.equal(parseReviewV2(authorOnlyProjection), null)
+  const botComment = { ...restComment, user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' } }
+  assert.equal(parseReviewV2(botComment), null)
+})
+
+test('PR-READY-03 explains fingerprint mismatch and accepts a later exact-version reconciliation', () => {
+  const s = good()
+  s.prFiles = [{ filename: 'src/example.ts', status: 'modified', sha: 'd'.repeat(40) }]
+  const expected = reviewDiffFingerprint(s)
+  const stale = review({ reviewFingerprint: '0'.repeat(64) }, 10, early)
+  s.comments[0] = stale
+
+  const blockedState = reviewStateDiagnostics(s)
+  assert.equal(blockedState.valid, false)
+  assert.ok(blockedState.reasonCodes.includes('REVIEW_FINGERPRINT_MISMATCH'))
+  assert.equal(blockedState.expectedFingerprint, expected)
+  assert.equal(blockedState.reports.find(r => r.commentId === 10).reportedFingerprint, '0'.repeat(64))
+  assert.equal(blockedState.reports.find(r => r.commentId === 10).fingerprintMatches, false)
+  blocked(s, 'PR-READY-03')
+
+  const corrected = review({ reviewFingerprint: expected, resolves: version(stale) }, 11, late)
+  s.comments.splice(1, 0, corrected)
+  const acceptedState = reviewStateDiagnostics(s)
+  assert.equal(acceptedState.valid, true)
+  assert.deepEqual(acceptedState.reasonCodes, [])
+  assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-READY-03'))
 })
 
 test('adverse GAP reports require later resolving GAP PASS; edits invalidate resolution', () => {

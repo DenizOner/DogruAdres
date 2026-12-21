@@ -14,6 +14,10 @@ const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PRO
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
+// Conversation comments are fetched in client.read() from GitHub REST
+// /issues/{pr}/comments. That canonical REST shape supplies user.type and
+// author_association. gh pr view is metadata-only here; its author.login-only
+// projection is not a trusted-author substitute.
 const trusted = c => c.user?.type === 'User' && ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association)
 const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' && c.user?.type === 'Bot'
 const marked = (c, marker) => typeof c.body === 'string' && c.body.startsWith(marker + '\n')
@@ -180,24 +184,95 @@ function classifyTagsLocal(filename) {
   if (filename.startsWith('quality/security/')) add('auth-sec')
   return tags
 }
-function reviewState(s) {
-  const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
-    .filter(c => trusted(c) && reportLike(c))
+function reviewStateResult(s) {
+  const source = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
+  const reportShaped = source.filter(reportLike)
+  const reports = reportShaped.filter(c => trusted(c))
   const target = REPO + ' PR #' + s.pr
-  const current = reports.map(c => ({ c, r: report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
-    .filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
+  const parsed = reports.map(c => ({ c, r: report2Like(c) ? parseReviewV2(c) : parseReview(c) }))
+  const current = parsed.filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
   const validPass = ({ r }) => r?.schema === 'REVIEW-PROVENANCE-v2' && r.target === target && r.verdict === 'PASS' &&
     r.required_proof === 'VERIFIED' && r.findings === 'none' &&
     r.reviewFingerprint === reviewDiffFingerprint(s) &&
     validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id).valid &&
     !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writer_session_ids + ' ' + r.reviewer_session_id)
   const passes = current.filter(validPass)
-  if (!passes.length) return null
-  // Invalid positive reports are adverse evidence too. Untrusted comments are not review authority.
-  if (current.filter(x => !validPass(x)).some(({ c }) => !passes.some(({ c: p, r }) =>
+  // Invalid positive reports are adverse evidence too. A later valid PASS must
+  // resolve their exact immutable version; editing/deleting them is not allowed.
+  const unresolved = current.filter(x => !validPass(x)).filter(({ c }) => !passes.some(({ c: p, r }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
-    r.resolves.split(',').includes(version(c))))) return null
-  return current.map(({ c }) => version(c)).sort()
+    r.resolves.split(',').includes(version(c))))
+  const valid = passes.length > 0 && unresolved.length === 0
+
+  const expectedFingerprint = reviewDiffFingerprint(s)
+  const exactTarget = parsed.filter(({ r }) => r?.target === target)
+  const exactSource = exactTarget.filter(({ r }) => r.HEAD_SHA === s.head && r.base_SHA === s.base)
+  const reasonCodes = new Set()
+  if (!valid) {
+    if (reportShaped.length === 0) reasonCodes.add('REVIEW_REPORT_MISSING')
+    else if (reports.length === 0) reasonCodes.add('REVIEW_REPORT_UNTRUSTED_AUTHOR')
+    if (reports.length > 0 && exactSource.length === 0) {
+      if (exactTarget.length > 0) reasonCodes.add('REVIEW_REPORT_STALE_HEAD_BASE')
+      else if (parsed.some(({ r }) => r === null)) reasonCodes.add('REVIEW_REPORT_SCHEMA_INVALID')
+      else reasonCodes.add('REVIEW_REPORT_WRONG_TARGET')
+    }
+    for (const { r } of exactSource) {
+      if (!r) {
+        reasonCodes.add('REVIEW_REPORT_SCHEMA_INVALID')
+        continue
+      }
+      if (r.schema !== 'REVIEW-PROVENANCE-v2') reasonCodes.add('REVIEW_REPORT_V2_REQUIRED')
+      if (r.reviewFingerprint !== expectedFingerprint) reasonCodes.add('REVIEW_FINGERPRINT_MISMATCH')
+      if (r.verdict !== 'PASS') reasonCodes.add('REVIEW_VERDICT_NOT_PASS')
+      if (r.required_proof !== 'VERIFIED') reasonCodes.add('REVIEW_PROOF_INCOMPLETE')
+      if (r.findings !== 'none') reasonCodes.add('REVIEW_FINDINGS_OPEN')
+      const independence = validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id)
+      if (!independence.valid || /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(
+        String(r.writer_session_ids) + ' ' + String(r.reviewer_session_id))) {
+        reasonCodes.add('REVIEW_SESSION_INDEPENDENCE_INVALID')
+      }
+    }
+    if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('REVIEW_PRIOR_REPORT_UNRESOLVED')
+    if (reasonCodes.size === 0) reasonCodes.add('REVIEW_REPORT_REJECTED')
+  }
+
+  const diagnosticReports = reportShaped.map(c => {
+    const isTrusted = trusted(c)
+    const r = isTrusted ? (report2Like(c) ? parseReviewV2(c) : parseReview(c)) : null
+    return {
+      commentId: Number.isSafeInteger(c.id) ? c.id : null,
+      trusted: isTrusted,
+      schema: report2Like(c) ? 'REVIEW-PROVENANCE-v2' : 'REVIEW-PROVENANCE-v1',
+      target: r?.target ?? null,
+      headSha: r?.HEAD_SHA ?? null,
+      baseSha: r?.base_SHA ?? null,
+      verdict: r?.verdict ?? null,
+      requiredProof: r?.required_proof ?? null,
+      reportedFingerprint: r?.reviewFingerprint ?? null,
+      fingerprintMatches: r?.reviewFingerprint === expectedFingerprint,
+      version: isTrusted && Number.isSafeInteger(c.id) ? version(c) : null
+    }
+  })
+  const diagnostics = {
+    valid,
+    reasonCodes: [...reasonCodes],
+    target,
+    head: s.head,
+    base: s.base,
+    expectedFingerprint,
+    reportCount: reportShaped.length,
+    trustedReportCount: reports.length,
+    reports: diagnosticReports
+  }
+  return { versions: valid ? current.map(({ c }) => version(c)).sort() : null, diagnostics }
+}
+
+export function reviewStateDiagnostics(s) {
+  return reviewStateResult(s).diagnostics
+}
+
+function reviewState(s) {
+  return reviewStateResult(s).versions
 }
 
 // Final per-PR GAP audit (TASK-GAP-AUDIT-v1). Codex is optional feedback and
@@ -905,6 +980,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
     const root = 'repos/' + REPO
     const main = api(root + '/branches/main').commit.sha
     const comparison = api(root + '/compare/' + p.baseRefOid + '...' + p.headRefOid)
+    // Use REST issue comments for the stable user.type + author_association
+    // trust contract; gh pr view above is intentionally limited to PR metadata.
     const comments = pages(root + '/issues/' + pr + '/comments?per_page=100')
     const timeline = pages(root + '/issues/' + pr + '/timeline?per_page=100')
     const inline = pages(root + '/pulls/' + pr + '/comments?per_page=100')
@@ -1027,6 +1104,7 @@ function main() {
   if (command === 'snapshot') {
     console.log(JSON.stringify({ ...analysisContext(s), gapFeedbackVersion: gapFeedbackVersion(s),
       ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci), reviewFingerprint: reviewDiffFingerprint(s),
+      reviewDiffFileCount: s.prFiles.length, reviewDiagnostics: reviewStateDiagnostics(s),
       ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures }))
     return
   }
@@ -1035,7 +1113,12 @@ function main() {
     return
   }
   const result = evaluateStage(s, command, JSON.parse(readFileSync(phase, 'utf8')))
-  if (result.failures.length) throw Error(result.failures.join(', '))
+  if (result.failures.length) {
+    const reviewDetail = result.failures.includes('PR-READY-03')
+      ? '; reviewDiagnostics=' + JSON.stringify(reviewStateDiagnostics(s))
+      : ''
+    throw Error(result.failures.join(', ') + reviewDetail)
+  }
   const { mode, pr: number, head, base, feedbackVersion } = result
   console.log(JSON.stringify({ stage: command, result: mode === 'reconcile' ? 'RECONCILIATION ONLY' : 'GREEN',
     mode, pr: number, head, base, feedbackVersion }))
