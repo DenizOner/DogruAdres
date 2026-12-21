@@ -285,6 +285,35 @@ describe("KM-20 model and public service execution", () => {
     expect(mockOps.personalSaveAppearance).toHaveBeenCalledWith(TOKEN, { theme_mode: "dark" }, expect.anything())
   })
 
+  it("executes the exact public save method descriptor with the caller transaction context", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = {
+      execute: jest.fn().mockResolvedValue([{
+        ui_locale: "tr",
+        display_currency: "TRY",
+        navigation_country: "TR",
+        theme_mode: "dark",
+        version: 2,
+      }]),
+    }
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    const descriptor = Object.getOwnPropertyDescriptor(
+      DogruAdresAccessModuleService.prototype,
+      "personalSaveAppearance",
+    )
+    expect(descriptor?.value).toEqual(expect.any(Function))
+
+    const result = await Reflect.apply(descriptor!.value, service, [
+      TOKEN,
+      { theme_mode: "dark" },
+      context(db),
+    ])
+
+    expect(result).toEqual({ ...DEFAULT_APPEARANCE, theme_mode: "dark" })
+    expect(db.execute).toHaveBeenCalledTimes(1)
+    expect(db.execute.mock.calls[0][0]).toContain("on conflict (person_id) do update")
+  })
+
   it("personalAppearance default ctx is used when omitted", async () => {
     const ops = new AppearancePreferencesOperations({} as any)
     await expect(ops.personalAppearance(TOKEN)).rejects.toBeInstanceOf(IdentityAccessDenied)
