@@ -1,3 +1,4 @@
+import { toMikroORMEntity } from "@medusajs/framework/utils"
 import { AppearancePreferencesOperations, DEFAULT_APPEARANCE } from "../platform/appearance-preferences"
 import { IdentityAccessDenied, IdentitySessions } from "../sessions/identity-session"
 import DogruAdresAccessModuleService from "../service"
@@ -142,6 +143,12 @@ describe("KM-20 model and public service execution", () => {
   it("loads the canonical PersonAppearance Medusa model definition", () => {
     expect(PersonAppearance).toBeTruthy()
     expect(PersonAppearance).toBeDefined()
+  })
+
+  it("materializes the lazy Person belongsTo relation through Medusa's DML entity builder", () => {
+    const entity = toMikroORMEntity(PersonAppearance)
+    expect(entity).toBeDefined()
+    expect(entity.name).toBe("PersonAppearance")
   })
 
   it("executes the concrete service factory and both session-scoped preference operations", async () => {
