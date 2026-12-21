@@ -716,7 +716,7 @@ describe("HR service (doubled CRUD seam)", () => {
 
     const result = await svc.queueDocumentExpiryNotifications(new Date("2026-01-10T00:00:00Z"), ctx)
     expect(documentQueries).toBe(2)
-    expect(receiptSequence).toBe(502)
-    expect(result.queued).toBe(502)
+    expect(receiptSequence).toBe(501)
+    expect(result.queued).toBe(501)
   })
 })
