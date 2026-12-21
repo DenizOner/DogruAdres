@@ -20,6 +20,10 @@ const nonempty = v => typeof v === 'string' && v.trim().length > 0
 // projection is not a trusted-author substitute.
 const trusted = c => c.user?.type === 'User' && ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.author_association)
 const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' && c.user?.type === 'Bot'
+// Codecov's mutable PR summary is a rendering of the required codecov/patch
+// check, not independent human feedback. Its check-run identity and publisher
+// remain bound by ciEvidenceFingerprint; the comment is only presentation.
+const codecovStatusComment = c => c?.user?.type === 'Bot' && c?.user?.login === 'codecov[bot]'
 const marked = (c, marker) => typeof c.body === 'string' && c.body.startsWith(marker + '\n')
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
@@ -687,6 +691,9 @@ export function feedbackInventory(s) {
   }
   for (const [kind, records] of [['conversation', s.comments], ['inline', s.inline], ['submitted', s.submitted]]) {
     for (const c of records) {
+      // Codecov status presentation is independently represented by its required
+      // check-run and must not churn the human/reviewer feedback inventory.
+      if (kind === 'conversation' && codecovStatusComment(c)) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')
@@ -1102,11 +1109,10 @@ export function client(run = gh, runBuffer = ghBuffer) {
   }
   function load(pr) {
     const first = read(pr), second = read(pr)
-    // CI progress alone is not feedback-evidence drift (same invariant as
-    // feedbackVersion): concurrent runs legitimately add/update check entries
-    // between the two reads. Compare everything except volatile CI metadata;
-    // a settled-vs-running transition is still caught downstream by ciSettled.
-    const stable = s => ({ ...s, ci: undefined })
+    // CI progress and its mutable Codecov summary are not reviewer feedback.
+    // Required check-run identities remain bound by ciEvidenceFingerprint.
+    const stable = s => ({ ...s, ci: undefined,
+      comments: s.comments.filter(c => !codecovStatusComment(c)) })
     if (digest(stable(first)) !== digest(stable(second))) throw Error('PR evidence changed during check; retry from a fresh read')
     return second
   }
@@ -1115,7 +1121,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
     if (s.author !== api('user').login) throw Error('Only the accountable PR author may update its learning slot')
     const value = makeRecord(s, input, phase), body = writeSlot(s.body, value)
     if (body === s.body) return 'unchanged'
-    if (digest(s) !== digest(load(pr))) throw Error('PR changed before write')
+    const stable = v => ({ ...v, ci: undefined, comments: v.comments.filter(c => !codecovStatusComment(c)) })
+    if (digest(stable(s)) !== digest(stable(load(pr)))) throw Error('PR changed before write')
     // One PR-body slot prevents duplicate creation. Single writer remains mandatory; PATCH is not CAS.
     run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }))
     const after = load(pr)
