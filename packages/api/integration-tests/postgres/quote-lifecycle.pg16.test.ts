@@ -1272,7 +1272,7 @@ async function run() {
     const [firstHistoryRow] = contactHistoryPage1.quotes
     const [secondHistoryRow] = contactHistoryPage2.quotes
     const exactCursor = JSON.parse(Buffer.from(contactHistoryPage1.next_cursor!, "base64url").toString("utf8"))
-    assert.match(firstHistoryRow._cursor_created_at, /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$/)
+    assert.match(firstHistoryRow._cursor_created_at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/)
     assert.equal(exactCursor.t, firstHistoryRow._cursor_created_at)
     const firstTime = String(firstHistoryRow._cursor_created_at)
     const secondTime = String(secondHistoryRow._cursor_created_at)
