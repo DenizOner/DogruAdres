@@ -615,6 +615,10 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
 
   it("contact-history keyset cursor preserves PostgreSQL microsecond precision", async () => {
     const svc = makeSvc()
+    // The production method is decorated with @InjectTransactionManager;
+    // provide the minimal repository transaction boundary that the
+    // decorator expects before exercising the injected SQL adapter.
+    svc.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
     const newer = "2026-12-17T10:00:00.123456Z"
     const older = "2026-12-17T10:00:00.123455Z"
     const pageRows = [
@@ -627,17 +631,31 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
         calls.push({ sql, params })
         return calls.length === 1 ? pageRows : [pageRows[1]]
       }
-      return makeSend()
+      const quoteId = String(params[2])
+      const validSend = { ...makeSend()[0], id: `daqs_${quoteId}`, quote_id: quoteId }
+      // Exercise both fail-closed filters: null rows and soft-deleted sends
+      // are ignored, while the live send for the current page is retained.
+      return [
+        null,
+        { ...validSend, id: `daqs_deleted_${quoteId}`, deleted_at: "2026-12-17T12:00:00.000Z" },
+        validSend,
+      ]
     }
 
     const first = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 1 })
     expect(first.quotes.map((q: any) => q.id)).toEqual(["daqt_micro_newer"])
+    expect(first.quotes[0].sends).toEqual([
+      expect.objectContaining({ quote_id: "daqt_micro_newer" }),
+    ])
     expect(first.has_more).toBe(true)
     expect(calls[0].sql).toContain('"_cursor_created_at"')
     const second = await svc.listContactQuoteHistory(ORG, CONTACT, { cursor: first.next_cursor, limit: 1 })
     expect(calls[1].params[4]).toBe(newer)
     expect(calls[1].params[5]).toBe(newer)
     expect(second.quotes.map((q: any) => q.id)).toEqual(["daqt_micro_older"])
+    expect(second.quotes[0].sends).toEqual([
+      expect.objectContaining({ quote_id: "daqt_micro_older" }),
+    ])
     expect(second.has_more).toBe(false)
   })
 
