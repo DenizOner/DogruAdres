@@ -81,7 +81,7 @@ export { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInpu
 // The source must have physically vacated BOTH native name and URL and the
 // assigned-right decision must have its intact canonical audit/outbox.
 
-export default class DogruAdresAccessModuleService extends MedusaService({
+export default class DogruAdresAccessModuleService extends MedusaService({ PersonAppearance: requireRegisteredModel("PersonAppearance", PersonAppearance),
   Person,
   ActorMapping,
   Organization,
@@ -93,7 +93,6 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   PersonDeletionRequest,
   PersonEmailChange,
   PersonRecoveryRequest,
-  PersonAppearance: requireRegisteredModel("PersonAppearance", PersonAppearance),
   Invitation,
   AuditEvent,
   AuditOutbox,
