@@ -13,3 +13,15 @@ export { PersonAppearance } from "./person-appearance"
 export { Invitation } from "./invitation"
 export { AuditEvent } from "./audit-event"
 export { AuditOutbox } from "./audit-outbox"
+
+/**
+ * Fail module registration immediately when a required Medusa model export is
+ * missing. Medusa model.define() returns a model-definition object rather
+ * than a JavaScript constructor, so only null/undefined are invalid.
+ */
+export function requireRegisteredModel<T>(name: string, model: T): T {
+  if (model === null || model === undefined) {
+    throw new Error(`DOGRUADRES_MODEL_REGISTRATION_INVALID:${name}`)
+  }
+  return model
+}
