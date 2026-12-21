@@ -1,0 +1,16 @@
+{
+  "pr": 861,
+  "head": "67e09f02fde91447cb9f91bc3244a4fa0625882c",
+  "base": "387f9fbf65fa195e061eaa2f95a8cfaa9260222f",
+  "feedbackVersion": "55466770dfa6329ed672af0bccb1ce1bbefdb62835faba82d202e5a541fc8189",
+  "mode": "reconcile",
+  "dispositions": [
+    {"key": "conversation:7761637227", "version": "156fb88cf5b06cc9613d7cc5de950726b94fec64fcca322e77e91f3dc41257f4", "status": "awaiting-independent-confirmation", "evidence": "Relationship factory form restored; reviewer must confirm."},
+    {"key": "conversation:7761637877", "version": "1cb8bb0a0d01febc2dac2d894a3acaa1f4f7ba15158ff7b09ee126e7a07bbc6e", "status": "informational", "evidence": "Non-adverse comment; no finding."},
+    {"key": "conversation:7761825751", "version": "2b3a0e77c1db0d2cc41f305dcf00075d5060f1c3d044a1de9fa39e806779a631", "status": "informational", "evidence": "Non-adverse comment; no finding."},
+    {"key": "conversation:7762537912", "version": "c01fd98451babab167955eca6e28a181b4d59d35c7a60af0f0e43b8f7f4814d2", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."},
+    {"key": "conversation:7773101804", "version": "317f1cc77f7d9806269845454e4641aec9ab405fd20ae0d5be800e2563625ea7", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."},
+    {"key": "conversation:7773288203", "version": "98d3d92c68eaf672dc8fd9b73f1097b9acf23e70298e7d62d870b7e9fcf5c5d8", "status": "informational", "evidence": "Non-adverse comment; no finding."},
+    {"key": "conversation:7773752180", "version": "07174cd9fa762a221d8dd17c82484524e9f759d7ae91ce809822ff2a2a176f55", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "pr": 859,
+  "head": "ea2357f86c881f20a83eae9056c50771d8f0c399",
+  "base": "387f9fbf65fa195e061eaa2f95a8cfaa9260222f",
+  "feedbackVersion": "79c4f54e17ee8aa7f8cf0bb34b3d1faa01d139bbb08fb8aaa56422ae2ae50df5",
+  "mode": "reconcile",
+  "dispositions": [
+    {"key": "conversation:7752642556", "version": "bd459aa107095c0b4d0ea9c3ffd38c4229487952e358ee30af936c877c5bd175", "status": "informational", "evidence": "Non-adverse comment; no finding."},
+    {"key": "conversation:7760895811", "version": "387bf1b77f5f961c8fff5bfda0fac95d45ca54d87e943bdd66b34ad6ba69fe9e", "status": "awaiting-independent-confirmation", "evidence": "TypeScript context default pattern restored; reviewer must confirm."},
+    {"key": "conversation:7761168716", "version": "b6c01b1e06972ecfaa5b60b8101da16ad09b0f80b4e590c198dcd3480b214098", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."},
+    {"key": "conversation:7761523551", "version": "ba3df4c6e6c156a646e67601d1e430ba1847706067ec314ee887ac76377acfb2", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."},
+    {"key": "conversation:7761795467", "version": "e7f48fe137ce441befdeb9f75024378e88153148b7a8729e92a3eaef86e5eb15", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."},
+    {"key": "conversation:7762144014", "version": "fe7b97c477dea3aa49c39a1f561778cf20c1b90be1cc91c5f088f0cbc9015dd9", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."},
+    {"key": "conversation:7762145001", "version": "052fec499ec87464d6533f53c11bd6b163a90995b9a2f5c4b7a62691011a2593", "status": "informational", "evidence": "Non-adverse comment; no finding."},
+    {"key": "conversation:7762691684", "version": "55f64b40443f69e236cb18262db7090676c0726ce4258508753f8b8fa7dfd02a", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."},
+    {"key": "conversation:7763444634", "version": "0b92491d9bafea2708a3c057e3588593b97c25ca0b259d1b262e0e0ad600fedd", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."}
+  ]
+}

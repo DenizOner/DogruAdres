@@ -95,6 +95,7 @@ async function main() {
     const token = opaqueToken()
     const token2 = opaqueToken()
     const otherToken = opaqueToken()
+    const otherToken2 = opaqueToken()
 
     await db.begin(async (tx: Query) => {
       await migrate(tx, Migration20261017135550)
@@ -115,6 +116,13 @@ async function main() {
         [digestOf(token2), PERSON, "auth_km22a_" + PERSON, "user_" + PERSON],
       )
       await seedSession(tx, OTHER, otherToken)
+      // A second independent browser session for OTHER models two devices
+      // issuing their first partial preference saves concurrently.
+      await tx.unsafe(
+        `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
+         values ($1,$2,$3,'user',$4,0,'km22a-other-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+        [digestOf(otherToken2), OTHER, "auth_km22a_" + OTHER, "user_" + OTHER],
+      )
       await migrate(tx, Migration20261219000000)
     })
 
@@ -129,17 +137,63 @@ async function main() {
       assert.deepEqual(prefs, { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" })
     })
 
-    await check("save persists, version bumps, second device session reads same values", async () => {
-      const saved = await inTx(async (ops, ctx) => ops.personalSaveAppearance(token, { ui_locale: "ar", display_currency: "EUR", navigation_country: "DE", theme_mode: "dark" }, ctx))
-      assert.deepEqual(saved, { ui_locale: "ar", display_currency: "EUR", navigation_country: "DE", theme_mode: "dark" })
+    await check("first partial save creates canonical defaults and is visible to a second device", async () => {
+      const saved = await inTx(async (ops, ctx) => ops.personalSaveAppearance(token, { theme_mode: "dark" }, ctx))
+      assert.deepEqual(saved, { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark" })
       const reread = await inTx(async (ops, ctx) => ops.personalAppearance(token2, ctx))
       assert.deepEqual(reread, saved, "server row must be authoritative across sessions")
       const row = (await db.unsafe("select version from da_person_appearance where person_id=$1", [PERSON]))[0]
       assert.equal(Number(row.version), 1)
-      const updated = await inTx(async (ops, ctx) => ops.personalSaveAppearance(token, { ui_locale: "en", display_currency: "USD", navigation_country: "US", theme_mode: "light" }, ctx))
-      assert.equal(updated!.ui_locale, "en")
-      const row2 = (await db.unsafe("select version from da_person_appearance where person_id=$1", [PERSON]))[0]
-      assert.equal(Number(row2.version), 2)
+    })
+
+    await check("concurrent partial updates to different fields are both preserved", async () => {
+      let ready = 0
+      let release!: () => void
+      const gate = new Promise<void>(resolve => { release = resolve })
+      const concurrent = <T,>(fn: (ops: any, ctx: any) => Promise<T>) => db.begin(async (tx: Query) => {
+        const { appearance, context } = identityCoreOperationsForTest(tx, sql)
+        ready += 1
+        if (ready === 2) release()
+        await gate
+        return fn(appearance, context)
+      })
+      const [themeWrite, currencyWrite] = await Promise.all([
+        concurrent((ops, ctx) => ops.personalSaveAppearance(token, { theme_mode: "light" }, ctx)),
+        concurrent((ops, ctx) => ops.personalSaveAppearance(token2, { display_currency: "EUR" }, ctx)),
+      ])
+      assert.equal(themeWrite!.theme_mode, "light")
+      assert.equal(currencyWrite!.display_currency, "EUR")
+      const final = await inTx(async (ops, ctx) => ops.personalAppearance(token, ctx))
+      assert.deepEqual(final, { ui_locale: "tr", display_currency: "EUR", navigation_country: "TR", theme_mode: "light" })
+      const row = (await db.unsafe("select version from da_person_appearance where person_id=$1", [PERSON]))[0]
+      assert.equal(Number(row.version), 3, "both distinct field updates must increment the canonical version")
+    })
+
+    await check("concurrent first saves create one row and preserve both supplied fields", async () => {
+      let ready = 0
+      let release!: () => void
+      const gate = new Promise<void>(resolve => { release = resolve })
+      const concurrent = <T,>(fn: (ops: any, ctx: any) => Promise<T>) => db.begin(async (tx: Query) => {
+        const { appearance, context } = identityCoreOperationsForTest(tx, sql)
+        ready += 1
+        if (ready === 2) release()
+        await gate
+        return fn(appearance, context)
+      })
+      await Promise.all([
+        concurrent((ops, ctx) => ops.personalSaveAppearance(otherToken, { theme_mode: "dark" }, ctx)),
+        concurrent((ops, ctx) => ops.personalSaveAppearance(otherToken2, { display_currency: "USD" }, ctx)),
+      ])
+      const rows = await db.unsafe("select ui_locale,display_currency,navigation_country,theme_mode,version from da_person_appearance where person_id=$1", [OTHER])
+      assert.equal(rows.length, 1)
+      assert.deepEqual(rows[0], { ui_locale: "tr", display_currency: "USD", navigation_country: "TR", theme_mode: "dark", version: 2 })
+    })
+
+    await check("unchanged and empty patches do not increment version", async () => {
+      await inTx(async (ops, ctx) => ops.personalSaveAppearance(token, { theme_mode: "light" }, ctx))
+      await inTx(async (ops, ctx) => ops.personalSaveAppearance(token, {}, ctx))
+      const row = (await db.unsafe("select version from da_person_appearance where person_id=$1", [PERSON]))[0]
+      assert.equal(Number(row.version), 3, "unchanged/empty patches are read-only no-ops")
     })
 
     await check("invalid inputs normalize to safe defaults (never stored raw)", async () => {
@@ -149,7 +203,14 @@ async function main() {
 
     await check("preferences are per-Person isolated", async () => {
       const other = await inTx(async (ops, ctx) => ops.personalAppearance(otherToken, ctx))
-      assert.deepEqual(other, { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" })
+      // OTHER was intentionally used above to prove concurrent first saves:
+      // both independently supplied fields must remain on that Person only.
+      assert.deepEqual(other, { ui_locale: "tr", display_currency: "USD", navigation_country: "TR", theme_mode: "dark" })
+      // The invalid-input acceptance above deliberately wrote an invalid
+      // full patch for PERSON; normalization must persist canonical defaults.
+      // OTHER remains unchanged from its independent concurrent first saves.
+      const primary = await inTx(async (ops, ctx) => ops.personalAppearance(token, ctx))
+      assert.deepEqual(primary, { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" })
       // Well-formed but unknown 43-char token: current() throws
       // IdentityAccessDenied (route maps it to 403; covered by unit spec).
       await assert.rejects(inTx(async (ops, ctx) => ops.personalAppearance("A".repeat(43), ctx)))

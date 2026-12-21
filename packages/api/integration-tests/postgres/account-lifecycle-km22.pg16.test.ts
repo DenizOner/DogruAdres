@@ -40,6 +40,7 @@ import { Migration20261028150000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261103200000 } from "../../src/modules/dogruadres-access/migrations/Migration20261103200000"
 import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
 import { Migration20261216000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261216000000"
+import { Migration20261219000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261219000000"
 import { Migration20261021231000 } from "../../src/modules/dogruadres-access/migrations/Migration20261021231000"
 import { Migration20261104090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261104090000"
 import { Migration20261020230300 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230300"
@@ -163,6 +164,13 @@ async function main() {
         ["dastaff_boot_suspend", STAFF],
       )
       await migrate(tx, Migration20261216000000)
+      // KM-20 appearance preferences are part of the Person data that
+      // permanent anonymization must retire in the same transaction.
+      // This test has its own freshly-created public schema, so it must
+      // execute the real appearance migration rather than assume another
+      // PG16 test has created the table.
+      await migrate(tx, Migration20261219000000)
+      await tx.unsafe("insert into da_person_appearance (person_id) values ($1)", [FRESH])
     })
 
     const inTx = async <T,>(fn: (ops: any, ctx: any, securityDb: any) => Promise<T>): Promise<T> =>
@@ -289,6 +297,8 @@ async function main() {
       assert.equal(row.display_name, "Silinmiş Kullanıcı")
       assert.equal(row.mobile_phone, null)
       assert.ok(row.disabled_at !== null)
+      const appearance = await db.unsafe("select count(*)::int as n from da_person_appearance where person_id=$1", [FRESH])
+      assert.equal(appearance[0].n, 0, "anonymization must remove the Person's canonical appearance preferences")
       const bindings = await db.unsafe("select count(*)::int as n from da_login_binding where person_id=$1 and revoked_at is null", [FRESH])
       assert.equal(bindings[0].n, 0)
       const mappings = await db.unsafe("select count(*)::int as n from da_actor_mapping where person_id=$1 and deleted_at is null", [FRESH])

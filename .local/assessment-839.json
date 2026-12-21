@@ -1,0 +1,17 @@
+{
+  "pr": 839,
+  "head": "8cc1b8aa0cf688770c775d6195ea1edebce24e0c",
+  "base": "387f9fbf65fa195e061eaa2f95a8cfaa9260222f",
+  "feedbackVersion": "dba71f0b498ce45ca5985cd9dc870bdbe9f16a1eb504f1d84366bc323a2846fc",
+  "mode": "reconcile",
+  "dispositions": [
+    {"key": "conversation:7729073753", "version": "38cd0f2bddf289680600a936728626c2a036991356e26b562065f6a3bd8a3a92", "status": "awaiting-independent-confirmation", "evidence": "Rule 4 quote-wide NOT EXISTS guard fixed; PG16 fixture O added; reviewer must confirm."},
+    {"key": "conversation:7729074460", "version": "4c171edd4585c2e5f8dfb8e6cdd5e16e868563045ae1add3ad06b731c4a1144e", "status": "informational", "evidence": "Non-adverse comment; no finding."},
+    {"key": "conversation:7729206228", "version": "32be093de75d905d8e3ab90cf3327d545c5c95e5ac20c7df66c01e1dd823cbdb", "status": "informational", "evidence": "Non-adverse comment; no finding."},
+    {"key": "conversation:7761714927", "version": "4df6c4e3686046e792b8acabd074af86e1303ff8b645e6b6eef0ef7db6f4e260", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."},
+    {"key": "conversation:7769140096", "version": "2955c73f2925a1302da76026bb7087cba1da174b5acf890be4f61a4082c96e50", "status": "informational", "evidence": "Non-adverse comment; no finding."},
+    {"key": "conversation:7770071472", "version": "acf6c7ce426ca548d5fe6ae0ca29a80d59aa7ba24e2a3d5e0ea52cc02e38f17f", "status": "informational", "evidence": "Non-adverse comment; no finding."},
+    {"key": "conversation:7770081622", "version": "1fcff58c73420ac51e1ebb688558e8cbd44179bf987b949a866055dda57a8d53", "status": "awaiting-independent-confirmation", "evidence": "Reviewer must inspect full diff for additional findings."},
+    {"key": "conversation:7834652566", "version": "725468897dcd6edaf49572d206e47e41934c20881aaafcf014217a54654cd74e", "status": "informational", "evidence": "Non-adverse comment; no finding."}
+  ]
+}
