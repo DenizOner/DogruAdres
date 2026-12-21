@@ -95,7 +95,7 @@ async function main() {
     assert.equal(selected.some(row=>row.id==="dahnt_foreign"),false,"foreign Organization receipt must not leak")
 
     const optout = await bind(tx,listSql,[OPTOUT_PERSON,ORG,ORG])
-    assert.deepEqual(optout,[],"company-notification opt-out must suppress HR receipts")
+    assert.equal(optout.length,0,"company-notification opt-out must suppress HR receipts")
 
     const personalExit = await bind(tx,listSql,[EXIT_PERSON,"",""])
     assert.deepEqual(personalExit.map(row=>row.id),["dahnt_exit"],"offboarding exit receipt remains personal after membership revocation")
