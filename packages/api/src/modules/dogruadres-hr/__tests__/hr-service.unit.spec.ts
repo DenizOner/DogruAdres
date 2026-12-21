@@ -213,15 +213,20 @@ describe("HR service (doubled CRUD seam)", () => {
     const type: any = await svc.createLeaveType(ORG, { name: "Yillik", minutes_per_day: 480 }, ownerAdapter, ctx)
     await svc.adjustLeaveBalance(ORG, emp.id,
       { leave_type_id: type.id, kind: "grant", amount_minutes: 1440, reason: "annual" }, ownerAdapter, ctx)
+    await svc.createLeaveRequest(ORG, emp.id, {
+      leave_type_id: type.id,
+      starts_at: "2027-01-04T09:00:00.000Z",
+      ends_at: "2027-01-05T17:00:00.000Z",
+    }, ownerAdapter, ctx)
+    await svc.openPeriod(ORG, emp.id, { start_date: "2026-01-01" }, ownerAdapter, ctx)
     const actor = { organizationId: ORG, personId: "daprs_owner", actorType: "user" as const, actorId: "user_owner", role: "owner" as const }
     const self: any = await svc.getSelfService(ORG, actor, ctx)
+    expect(self.leave.balances).toHaveLength(1)
     expect(self.leave.balances[0].retention_class).toBe("hr-leave-records")
-    if (self.leave.requests.length > 0) {
-      expect(self.leave.requests[0].retention_class).toBe("hr-leave-records")
-    }
-    if (self.employee.periods.length > 0) {
-      expect(self.employee.periods[0].retention_class).toBe("hr-employment-history")
-    }
+    expect(self.leave.requests).toHaveLength(1)
+    expect(self.leave.requests[0].retention_class).toBe("hr-leave-records")
+    expect(self.employee.periods).toHaveLength(1)
+    expect(self.employee.periods[0].retention_class).toBe("hr-employment-history")
   })
 
   it("requires the Rehber contact resolver (fail closed without it)", async () => {
