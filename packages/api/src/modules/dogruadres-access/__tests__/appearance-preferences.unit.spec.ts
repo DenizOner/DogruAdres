@@ -100,6 +100,30 @@ describe("KM-20 appearance preference operations", () => {
     expect(db.execute.mock.calls[0][0]).toContain("on conflict (person_id) do update")
   })
 
+  it("normalizes a supplied mixed-case country before the atomic upsert", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = { execute: jest.fn().mockResolvedValue([{
+      ui_locale: "tr",
+      display_currency: "TRY",
+      navigation_country: "DE",
+      theme_mode: "system",
+      version: 2,
+    }]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+
+    await expect(ops.personalSaveAppearance(TOKEN, { navigation_country: " de " }, context(db))).resolves.toEqual({
+      ui_locale: "tr",
+      display_currency: "TRY",
+      navigation_country: "DE",
+      theme_mode: "system",
+    })
+    expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("on conflict (person_id) do update"), [
+      "daprs_appearance", null, null, "DE", null,
+      false, false, true, false,
+      false, false, true, false,
+    ])
+  })
+
   it("normalizes invalid save input to safe defaults before persisting", async () => {
     jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
     const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "xx", display_currency: "GBP", navigation_country: "USA", theme_mode: "automatic" }]) }
