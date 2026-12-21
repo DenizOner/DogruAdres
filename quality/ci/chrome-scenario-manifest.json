@@ -47,7 +47,7 @@
     {
       "path": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
       "gitBlobSha": "c55fe1785acc4477a3e9aa7d7e0ea5feaa96c97b",
-      "markerCount": 8,
+      "markerCount": 11,
       "role": "core-audit-relay-helper"
     },
     {
@@ -153,6 +153,48 @@
       ],
       "producerRequired": true,
       "producerMarkerPrefix": "PASS B06 disposable native activation via existing R1 CAS/readback; TEST_FIXTURE NOT_AUTHORITY",
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-5f2759f031e21b18",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 audit native scheduler and crash restart: true Medusa cron, natural expired PG16 claim, persisted ACK, one Index record",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-7ce2528be2d50fcd",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 audit natural lease: DB clock 60s, new token, attempt=2, stale denial, noncommitted ACK recovery and one Index record",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
+      "currentOwnerJob": "b22-browser-core",
+      "independentlyRunnable": false,
+      "splitStatus": "NOT_EXTRACTED"
+    },
+    {
+      "id": "B22-05515dfb094a91f5",
+      "sourcePath": "packages/api/integration-tests/postgres/audit-worker.exec.ts",
+      "marker": "PASS B22 audit real ACK: committed receipt lost, PG16 delivered, exactly one Index record, stale ACK rejected",
+      "markerKind": "PASS",
+      "analysisTags": [
+        "reliability"
+      ],
+      "producerRequired": false,
+      "producerMarkerPrefix": null,
       "currentOwnerJob": "b22-browser-core",
       "independentlyRunnable": false,
       "splitStatus": "NOT_EXTRACTED"

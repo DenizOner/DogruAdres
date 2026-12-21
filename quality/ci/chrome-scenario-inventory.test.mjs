@@ -16,7 +16,7 @@ const allowedTags = new Set(manifest.candidateTags)
 test("Chrome source-marker extractor accepts static stdout and console string literals only", () => {
   const source = [
     'process.stdout.write("PASS B22 from double-quoted stdout\\n")',
-    "console.log('PASS B06 from single-quoted console')",
+    "console.log('PASS B06 disposable native activation via existing R1 CAS/readback; TEST_FIXTURE NOT_AUTHORITY')",
     "console.log('PASS B22 ' + dynamic)",
     "process.stdout.write(dynamicMarker)",
   ].join("\n")
@@ -91,7 +91,7 @@ test("source inventory preserves PASS, OBSERVED and NOT TESTED as distinct state
     kind,
     manifest.entries.filter(entry => entry.markerKind === kind).length,
   ]))
-  assert.deepEqual(counts, { PASS: 196, OBSERVED: 5, NOT_TESTED: 3, FAIL: 0 })
+  assert.deepEqual(counts, { PASS: 199, OBSERVED: 5, NOT_TESTED: 3, FAIL: 0 })
   assert.equal(manifest.sourceFiles.length, 17)
-  assert.equal(manifest.entries.length, 204)
+  assert.equal(manifest.entries.length, 207)
 })
