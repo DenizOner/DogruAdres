@@ -27,6 +27,11 @@ const codecovStatusComment = c => c?.user?.type === 'Bot' && c?.user?.login === 
 const marked = (c, marker) => typeof c.body === 'string' && c.body.startsWith(marker + '\n')
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
+// Stable comparison of two live reads: CI is independently settled later,
+// while Codecov's mutable status comment is duplicated by its required check.
+export function stableReadFingerprint(s) {
+  return digest({ ...s, ci: undefined, comments: s.comments.filter(c => !codecovStatusComment(c)) })
+}
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
 const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v[12]\b/.test(c.body)
@@ -1111,9 +1116,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
     const first = read(pr), second = read(pr)
     // CI progress and its mutable Codecov summary are not reviewer feedback.
     // Required check-run identities remain bound by ciEvidenceFingerprint.
-    const stable = s => ({ ...s, ci: undefined,
-      comments: s.comments.filter(c => !codecovStatusComment(c)) })
-    if (digest(stable(first)) !== digest(stable(second))) throw Error('PR evidence changed during check; retry from a fresh read')
+    if (stableReadFingerprint(first) !== stableReadFingerprint(second))
+      throw Error('PR evidence changed during check; retry from a fresh read')
     return second
   }
   function record(pr, input, phase) {
@@ -1121,8 +1125,7 @@ export function client(run = gh, runBuffer = ghBuffer) {
     if (s.author !== api('user').login) throw Error('Only the accountable PR author may update its learning slot')
     const value = makeRecord(s, input, phase), body = writeSlot(s.body, value)
     if (body === s.body) return 'unchanged'
-    const stable = v => ({ ...v, ci: undefined, comments: v.comments.filter(c => !codecovStatusComment(c)) })
-    if (digest(stable(s)) !== digest(stable(load(pr)))) throw Error('PR changed before write')
+    if (stableReadFingerprint(s) !== stableReadFingerprint(load(pr))) throw Error('PR changed before write')
     // One PR-body slot prevents duplicate creation. Single writer remains mandatory; PATCH is not CAS.
     run(['api', 'repos/' + REPO + '/pulls/' + pr, '--method', 'PATCH', '--input', '-'], JSON.stringify({ body }))
     const after = load(pr)
