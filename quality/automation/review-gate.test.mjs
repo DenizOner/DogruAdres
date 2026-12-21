@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks } from './review-gate.mjs'
@@ -749,6 +749,11 @@ test('Codecov status comments do not churn feedback; codecov/patch check evidenc
   updatedStatus.updated_at = late
   updatedStatus.body = '## Codecov Report\\n:white_check_mark: Updated patch coverage.'
   assert.equal(feedbackInventory(updated).feedbackVersion, before.feedbackVersion)
+  assert.equal(stableReadFingerprint(s), stableReadFingerprint(updated))
+
+  const humanFeedback = structuredClone(s)
+  humanFeedback.comments.push(comment('New human reviewer finding', 92, late))
+  assert.notEqual(stableReadFingerprint(humanFeedback), stableReadFingerprint(s))
 
   // The comment is presentation only; the independently required Codecov
   // check-run still participates in the settled CI evidence fingerprint.
