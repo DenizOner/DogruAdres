@@ -297,6 +297,8 @@ async function main() {
       assert.equal(row.display_name, "Silinmiş Kullanıcı")
       assert.equal(row.mobile_phone, null)
       assert.ok(row.disabled_at !== null)
+      const appearance = await db.unsafe("select count(*)::int as n from da_person_appearance where person_id=$1", [FRESH])
+      assert.equal(appearance[0].n, 0, "anonymization must remove the Person's canonical appearance preferences")
       const bindings = await db.unsafe("select count(*)::int as n from da_login_binding where person_id=$1 and revoked_at is null", [FRESH])
       assert.equal(bindings[0].n, 0)
       const mappings = await db.unsafe("select count(*)::int as n from da_actor_mapping where person_id=$1 and deleted_at is null", [FRESH])
