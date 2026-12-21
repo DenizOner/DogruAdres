@@ -21,6 +21,9 @@ import {
   validateAuditIndexEnvelope,
 } from "../../../modules/dogruadres-audit-index/envelope"
 import QuoteModuleService from "../../../modules/dogruadres-quote/service"
+import { DOGRUADRES_QUOTE_MODULE } from "../../../modules/dogruadres-quote/constants"
+import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle/constants"
+import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
 import { relayOneQuoteAudit } from "../../../workflows/dogruadres-audit-relay/relay"
 import { renderOrganizationConsole } from "../../../workspaces/shared/composition/console-view"
 import { POST as quotePost, PATCH as quotePatch, DELETE as quoteDelete } from "../quotes/route"
@@ -717,6 +720,205 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
         expect(resolved).toBe(false)
       }
     } finally {
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
+  test("POST /organization/quotes clone with vehicle_id source covers legacy target path", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    let cloneCalled = false
+    let listQuotesCalled = false
+
+    const baseReq: any = {
+      headers: {
+        cookie: "da_session=tok_valid",
+        "x-csrf-token": csrfToken,
+        origin: "https://example.com",
+      },
+      query: { organization: "daorg_01" },
+      body: { action: "clone", source_quote_id: "daqt_src" },
+      scope: {
+        resolve: (key: string) => {
+          if (key === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{ id: "daorg_01", role: "owner", membership_id: "mem_01", person_id: "p_01" }],
+              }),
+              personalSession: async () => ({ csrf_hash: csrfHash }),
+              personalEffectivePermission: async () => true,
+            }
+          }
+          if (key === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              listQuotes: async (_filter: any) => {
+                listQuotesCalled = true
+                return [{ id: "daqt_src", vehicle_id: "daveh_01", title: "Source", target_contact_id: null, deleted_at: null }]
+              },
+              cloneQuote: async (..._args: any[]) => {
+                cloneCalled = true
+                return { id: "daqt_clone", versions: [] }
+              },
+            }
+          }
+          if (key === DOGRUADRES_VEHICLE_MODULE) {
+            return {
+              listVehicles: async (_filter: any) => [{ id: "daveh_01", title: "Vehicle", deleted_at: null }],
+            }
+          }
+          if (key === "__pg_connection__") {
+            return { raw: async () => ({ rows: [] }) }
+          }
+          return {}
+        },
+      },
+    }
+
+    const res: any = {
+      statusCode: 0,
+      body: null,
+      setHeader: () => res,
+      status: (c: number) => { res.statusCode = c; return res },
+      json: (b: any) => { res.body = b; return res },
+    }
+
+    try {
+      await quotePost(baseReq, res)
+      expect(res.statusCode).toBe(201)
+      expect(listQuotesCalled).toBe(true)
+      expect(cloneCalled).toBe(true)
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
+  test("POST /organization/quotes clone with unknown legacy target returns 400", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+
+    const baseReq: any = {
+      headers: {
+        cookie: "da_session=tok_valid",
+        "x-csrf-token": csrfToken,
+        origin: "https://example.com",
+      },
+      query: { organization: "daorg_01" },
+      body: { action: "clone", source_quote_id: "daqt_src" },
+      scope: {
+        resolve: (key: string) => {
+          if (key === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{ id: "daorg_01", role: "owner", membership_id: "mem_01", person_id: "p_01" }],
+              }),
+              personalSession: async () => ({ csrf_hash: csrfHash }),
+              personalEffectivePermission: async () => true,
+            }
+          }
+          if (key === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              listQuotes: async (_filter: any) => [
+                { id: "daqt_src", vehicle_id: null, target_legacy_unknown: true, title: "Source", deleted_at: null },
+              ],
+            }
+          }
+          return {}
+        },
+      },
+    }
+
+    const res: any = {
+      statusCode: 0,
+      body: null,
+      setHeader: () => res,
+      status: (c: number) => { res.statusCode = c; return res },
+      json: (b: any) => { res.body = b; return res },
+    }
+
+    try {
+      await quotePost(baseReq, res)
+      expect(res.statusCode).toBe(400)
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
+  test("PATCH /organization/quotes without target_contact_id falls back to trusted target", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+
+    const baseReq: any = {
+      headers: {
+        cookie: "da_session=tok_valid",
+        "x-csrf-token": csrfToken,
+        origin: "https://example.com",
+      },
+      query: { organization: "daorg_01", quote_id: "daqt_01" },
+      body: {},
+      scope: {
+        resolve: (key: string) => {
+          if (key === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{ id: "daorg_01", role: "owner", membership_id: "mem_01", person_id: "p_01" }],
+              }),
+              personalSession: async () => ({ csrf_hash: csrfHash }),
+              personalEffectivePermission: async () => true,
+            }
+          }
+          if (key === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              listQuotes: async (_filter: any) => [
+                { id: "daqt_01", vehicle_id: null, target_contact_id: null, target_name: null, deleted_at: null },
+              ],
+              updateQuotes: async (d: any) => d,
+              updateQuoteVersion: async (..._args: any[]) => ({ id: "daqt_01", status: "draft", versions: [] }),
+            }
+          }
+          if (key === "__pg_connection__") {
+            return { raw: async () => ({ rows: [] }) }
+          }
+          return {}
+        },
+      },
+    }
+
+    const res: any = {
+      statusCode: 0,
+      body: null,
+      setHeader: () => res,
+      status: (c: number) => { res.statusCode = c; return res },
+      json: (b: any) => { res.body = b; return res },
+    }
+
+    try {
+      await quotePatch(baseReq, res)
+      expect(res.statusCode).toBe(200)
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
       if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
       else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
     }

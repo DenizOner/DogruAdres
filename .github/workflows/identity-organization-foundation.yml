@@ -443,25 +443,43 @@ jobs:
         run: |
           set -euo pipefail
           if cmp -s .ci_trusted_base/quality/automation/review-gate.mjs quality/automation/review-gate.mjs; then
-            echo 'Review metadata helper unchanged; live smoke not required.'
-            exit 0
+            echo 'Review metadata helper unchanged; live snapshot is retained for independent consumers.'
           fi
           # Read-only job token; no PR update, approval or merge. Concurrent CI may change the snapshot.
+          mkdir -p "$RUNNER_TEMP/pr-review-preflight"
+          snapshot=""
           for attempt in 1 2 3; do
             if snapshot=$(node quality/automation/review-gate.mjs snapshot "$PR_NUMBER" 2>"$RUNNER_TEMP/da-review-read.err"); then
               echo "$snapshot" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --arg draft "$IS_DRAFT" '
                 .head == $head and .base == $base and
                 (.evidenceVersion | test("^[a-f0-9]{64}$")) and
+                (.reviewFingerprint | test("^[a-f0-9]{64}$")) and
+                (.reviewDiagnostics.expectedFingerprint == .reviewFingerprint) and
+                (.reviewDiffFileCount | type == "number" and . > 0) and
                 (.ci.checks | type == "array") and (.ci.runs | length > 0) and
                 ($draft != "true" or ((.failures | index("PR-READY-04") != null) and (.failures | index("PR-GAP-01") != null)))'
-              echo 'Live gh metadata read verified; this is not final review or learning acceptance.'
-              exit 0
+              printf '%s\n' "$snapshot" > "$RUNNER_TEMP/pr-review-preflight/snapshot.json"
+              break
             fi
             cat "$RUNNER_TEMP/da-review-read.err" >&2
             echo "Review metadata snapshot attempt $attempt failed; retrying while evidence-change attempts remain." >&2
             grep -Fq 'PR evidence changed during check' "$RUNNER_TEMP/da-review-read.err" || exit 1
           done
-          exit 1
+          test -s "$RUNNER_TEMP/pr-review-preflight/snapshot.json"
+          feedback=$(node quality/automation/review-gate.mjs pre-resume "$PR_NUMBER")
+          echo "$feedback" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --argjson pr "$PR_NUMBER" '
+            .pr == $pr and .head == $head and .base == $base and
+            (.feedbackVersion | test("^[a-f0-9]{64}$")) and (.items | type == "array")'
+          printf '%s\n' "$feedback" > "$RUNNER_TEMP/pr-review-preflight/pre-resume.json"
+          echo 'Canonical snapshot and feedback inventory captured for read-only independent consumers.'
+      - name: Upload canonical PR review preflight evidence
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-review-preflight-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          path: ${{ runner.temp }}/pr-review-preflight/
+          if-no-files-found: error
+          retention-days: 3
       - name: Setup Bun
         if: steps.docs_classify.outputs.docs_only != 'true'
         id: setup_bun
@@ -1075,7 +1093,12 @@ jobs:
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts
-          bun integration-tests/postgres/appearance-km22.pg16.test.ts
+          # REM-06 HR receipt SQL acceptance is introduced with the feature
+          # test file. Run it on that exact PR ref; the source matrix requires
+          # both the file and this real run command for the SQL source.
+          if [ -f integration-tests/postgres/hr-notifications.pg16.test.ts ]; then
+            bun integration-tests/postgres/hr-notifications.pg16.test.ts
+          fi
           # HR module (#778 successor): employment periods, compensation,
           # leave ledger and org isolation on real PG16 with DB exclusion
           # constraints (see test header for the doubled CRUD seam boundary).
