@@ -145,6 +145,9 @@ describe("PersonalNotifications HR projection", () => {
 
   it("marks a late-owner email notice read through its dedicated fallback", async () => {
     const db = makeDb()
+    jest.spyOn(IdentitySessions.prototype, "organizations").mockResolvedValue({
+      organizations: [{ id: "daorg_test" }],
+    } as any)
     db.execute.mockImplementation(async (sql: string) => {
       if (sql.includes("from da_notification_receipt n")) return []
       if (sql.includes("from da_store_platform_closing_admin_notice n")) return []
