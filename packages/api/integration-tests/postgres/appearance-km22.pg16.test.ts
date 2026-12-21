@@ -95,6 +95,7 @@ async function main() {
     const token = opaqueToken()
     const token2 = opaqueToken()
     const otherToken = opaqueToken()
+    const otherToken2 = opaqueToken()
 
     await db.begin(async (tx: Query) => {
       await migrate(tx, Migration20261017135550)
@@ -115,6 +116,13 @@ async function main() {
         [digestOf(token2), PERSON, "auth_km22a_" + PERSON, "user_" + PERSON],
       )
       await seedSession(tx, OTHER, otherToken)
+      // A second independent browser session for OTHER models two devices
+      // issuing their first partial preference saves concurrently.
+      await tx.unsafe(
+        `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
+         values ($1,$2,$3,'user',$4,0,'km22a-other-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+        [digestOf(otherToken2), OTHER, "auth_km22a_" + OTHER, "user_" + OTHER],
+      )
       await migrate(tx, Migration20261219000000)
     })
 
@@ -174,7 +182,7 @@ async function main() {
       })
       await Promise.all([
         concurrent((ops, ctx) => ops.personalSaveAppearance(otherToken, { theme_mode: "dark" }, ctx)),
-        concurrent((ops, ctx) => ops.personalSaveAppearance(otherToken, { display_currency: "USD" }, ctx)),
+        concurrent((ops, ctx) => ops.personalSaveAppearance(otherToken2, { display_currency: "USD" }, ctx)),
       ])
       const rows = await db.unsafe("select ui_locale,display_currency,navigation_country,theme_mode,version from da_person_appearance where person_id=$1", [OTHER])
       assert.equal(rows.length, 1)
