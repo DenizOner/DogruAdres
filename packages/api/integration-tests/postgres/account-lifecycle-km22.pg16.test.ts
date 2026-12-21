@@ -72,6 +72,7 @@ const STAFF = "daprs_km22d_staff"
 const TARGET = "daprs_km22d_target"
 const MEMBER = "daprs_km22d_member"
 const FRESH = "daprs_km22d_fresh"
+const RACE = "daprs_km22d_race"
 const MEM_MEMBER = "daomem_km22d_member"
 
 const opaqueToken = () => randomBytes(32).toString("base64url")
@@ -127,6 +128,7 @@ async function main() {
     const staffToken = opaqueToken()
     const targetToken = opaqueToken()
     const freshToken = opaqueToken()
+    const raceToken = opaqueToken()
 
     await db.begin(async (tx: Query) => {
       await migrate(tx, Migration20261017135550)
@@ -148,8 +150,8 @@ async function main() {
       // Medusa migration suites. Absence must fail closed (FND-02).
       await tx.unsafe(`create table "order" (id text primary key, customer_id text)`)
       await tx.unsafe(
-        "insert into da_person(id,display_name,mobile_phone) values ($1,'Platform Görevlisi',null),($2,'Hedef Kişi','+905551112233'),($3,'Üye Kişi',null),($4,'Taze Kayıt','+905554443322')",
-        [STAFF, TARGET, MEMBER, FRESH],
+        "insert into da_person(id,display_name,mobile_phone) values ($1,'Platform Görevlisi',null),($2,'Hedef Kişi','+905551112233'),($3,'Üye Kişi',null),($4,'Taze Kayıt','+905554443322'),($5,'Kilit Sırası Yarışması',null)",
+        [STAFF, TARGET, MEMBER, FRESH, RACE],
       )
       await tx.unsafe("insert into da_organization(id,name) values ($1,'KM22D Org')", [ORG])
       await tx.unsafe(
@@ -159,6 +161,7 @@ async function main() {
       await seedSession(tx, STAFF, staffToken)
       await seedSession(tx, TARGET, targetToken)
       await seedSession(tx, FRESH, freshToken)
+      await seedSession(tx, RACE, raceToken)
       await tx.unsafe(
         "insert into da_platform_staff_grant(id,person_id,task,resource,granted_by_person_id,reason) values ($1,$2,'platform.account.suspend','platform',$2,'bootstrap')",
         ["dastaff_boot_suspend", STAFF],
@@ -170,7 +173,7 @@ async function main() {
       // execute the real appearance migration rather than assume another
       // PG16 test has created the table.
       await migrate(tx, Migration20261219000000)
-      await tx.unsafe("insert into da_person_appearance (person_id) values ($1)", [FRESH])
+      await tx.unsafe("insert into da_person_appearance (person_id) values ($1),($2)", [FRESH, RACE])
     })
 
     const inTx = async <T,>(fn: (ops: any, ctx: any, securityDb: any) => Promise<T>): Promise<T> =>
@@ -182,6 +185,11 @@ async function main() {
       db.begin(async (tx: Query) => {
         const { securityDb } = identityCoreOperationsForTest(tx, sql)
         return new IdentitySessions(securityDb as never).current(token, false)
+      })
+    const saveAppearance = async (token: string, themeMode: "light" | "dark") =>
+      db.begin(async (tx: Query) => {
+        const { appearance, context } = identityCoreOperationsForTest(tx, sql)
+        return appearance.personalSaveAppearance(token, { theme_mode: themeMode }, context)
       })
 
     await check("suspend kills live session immediately (disabled_at + epoch)", async () => {
@@ -323,6 +331,31 @@ async function main() {
       assert.equal(oldSessionAlive, false, "anonymized person's old session must fail closed")
       const audits = await db.unsafe("select count(*)::int as n from da_audit_event where action='person.deletion_anonymized'")
       assert.equal(audits[0].n, 1)
+    })
+
+    await check("concurrent appearance save and anonymization serialize on the Person row", async () => {
+      const request = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(raceToken, { reason: "kilit sırası PG16 kanıtı" }, ctx))
+      assert.ok(request?.id)
+
+      // Start both transactions together. The save must take the Person row
+      // before session/security locks; anonymization takes the same Person
+      // row before bumping the security epoch and deleting appearance data.
+      // Either order is valid, but after anonymization no preference may
+      // survive or be recreated by the racing write.
+      const [saved, processed] = await Promise.all([
+        saveAppearance(raceToken, "dark"),
+        inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: request!.id }, ctx)),
+      ])
+      assert.ok(saved === null || saved?.theme_mode === "dark")
+      assert.equal(processed!.state, "anonymized")
+
+      const person = (await db.unsafe("select disabled_at from da_person where id=$1", [RACE]))[0]
+      assert.ok(person.disabled_at !== null)
+      const appearance = await db.unsafe("select count(*)::int as n from da_person_appearance where person_id=$1", [RACE])
+      assert.equal(appearance[0].n, 0, "a racing appearance write must not recreate the anonymized Person's preferences")
+      let alive = false
+      try { alive = (await currentOf(raceToken)) !== null } catch { alive = false }
+      assert.equal(alive, false, "the anonymized Person's session must remain fail-closed")
     })
 
     await check("anonymized person cannot be reactivated (FND-05)", async () => {
