@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import { getCoveragePolicy, validateCodecovPolicy, getRequiredCoverageChecks } from "./coverage-policy.mjs"
+import { getCoveragePolicy, validateCodecovPolicy, getRequiredCoverageChecks, parseCodecovYaml } from "./coverage-policy.mjs"
 
 test("canonical policy keeps 100% blocking patch coverage and fails on missing HEAD report", () => {
   const policy = getCoveragePolicy()
@@ -36,4 +36,29 @@ test("canonical patch path filters preserve LCOV sources and exclude named alter
   assert.ok(paths.includes("apps/storefront/src/"))
   assert.ok(paths.includes("apps/storefront/next.config.ts"))
   for (const path of ["!packages/api/src/modules/dogruadres-quote/migrations/","!packages/api/src/modules/dogruadres-hr/migrations/","!packages/api/src/workspaces/features/**/script.ts","!packages/api/src/workspaces/shared/runtime/lifecycle.ts","!apps/storefront/src/**/*.css","!apps/admin/src/i18n/*.json","!apps/vendor/src/i18n/*.json"]) assert.ok(paths.includes(path), path)
+})
+
+
+test("Codecov policy reads active YAML keys instead of trusting comments", () => {
+  const yaml = readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8")
+  const weakened = yaml.replace("        target: 100%", "        target: 97%").replace("        if_not_found: failure", "        if_not_found: success") +
+    "\n# target: 100%\n# if_not_found: failure\n# informational: false\n"
+  const errors = validateCodecovPolicy(weakened)
+  assert.ok(errors.some((entry) => entry.includes("blocking patch target")))
+  assert.ok(errors.some((entry) => entry.includes("missing HEAD report behavior")))
+})
+
+test("Codecov policy rejects duplicate top-level configuration mappings", () => {
+  const yaml = readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8") +
+    "\ncoverage:\n  status:\n    patch:\n      default:\n        target: 100%\n"
+  const parsed = parseCodecovYaml(yaml)
+  assert.ok(parsed.errors.some((entry) => entry === "CODECOV_YAML_DUPLICATE_KEY:coverage"))
+  assert.ok(validateCodecovPolicy(yaml).some((entry) => entry === "CODECOV_YAML_DUPLICATE_KEY:coverage"))
+})
+
+test("Codecov policy rejects active ignore/exclusion keys but not explanatory comments", () => {
+  const yaml = readFileSync(new URL("../../codecov.yml", import.meta.url), "utf8")
+  assert.deepEqual(validateCodecovPolicy(yaml), [])
+  const excluded = yaml.replace("  status:", "  ignore:\n    - \"packages/api/src/private.ts\"\n  status:")
+  assert.ok(validateCodecovPolicy(excluded).includes("CODECOV_EXCLUSIONS_ARE_FORBIDDEN:coverage.ignore"))
 })

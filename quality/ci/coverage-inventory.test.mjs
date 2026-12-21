@@ -6,6 +6,7 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   jestGlobExecuted,
+  hasFullApiUnitCoverageStep,
   resolveToken,
   tokenCandidates,
   runTextOf,
@@ -135,18 +136,16 @@ describe("findOrphans fail-closed fixtures", () => {
     const root = fixture()
     try {
       const orphanPath = "packages/api/src/x/__tests__/orphan.unit.spec.ts"
-      // The api-src glob executes this file, so use a vendor orphan instead:
-      mkdirSync(join(root, "apps/vendor/src/routes/v/__tests__"), { recursive: true })
-      writeFileSync(join(root, "apps/vendor/src/routes/v/__tests__/v.unit.spec.ts"), "export {}\n")
+      // Without the verified full TEST_TYPE=unit coverage step, this API
+      // suite is also an orphan; its path alone does not earn glob credit.
       let result = findOrphans(root)
-      assert.ok(result.orphans.includes("apps/vendor/src/routes/v/__tests__/v.unit.spec.ts"))
-      assert.ok(!result.orphans.includes(orphanPath))
+      assert.ok(result.orphans.includes(orphanPath))
 
       writeFileSync(
         join(root, "quality/ci/coverage-inventory-allowlist.json"),
         JSON.stringify({
           entries: [
-            { path: "apps/vendor/src/routes/v/__tests__/v.unit.spec.ts", reason: "fixture reason" },
+            { path: orphanPath, reason: "fixture reason" },
             { path: "apps/vendor/src/routes/gone.unit.spec.ts", reason: "stale fixture" },
           ],
         }),
@@ -166,6 +165,8 @@ describe("repository inventory guard", () => {
     assert.ok(inventory.length >= 100, `inventory too small: ${inventory.length}`)
     assert.ok(inventory.includes("packages/api/src/api/organization/__tests__/organization-quotes.unit.spec.ts"))
     assert.ok(inventory.includes("apps/storefront/src/components/molecules/LoginForm/LoginForm.navigation.unit.test.mjs"))
+    assert.equal(hasFullApiUnitCoverageStep(repoRoot), true,
+      "API unit suites are only glob-credited while the Foundation LCOV full-run step exists")
   })
 
   it("every inventoried suite is executed by CI or allowlisted with a reason", () => {
@@ -177,5 +178,94 @@ describe("repository inventory guard", () => {
       [],
       `orphan suites executed by no CI step:\n${orphans.join("\n")}`,
     )
+  })
+})
+
+
+describe("full API Jest unit-glob execution contract", () => {
+  it("does not credit API suites when the Foundation full-glob coverage step is absent", () => {
+    const root = mkdtempSync(join(tmpdir(), "coverage-api-glob-"))
+    try {
+      const suite = "packages/api/src/modules/example/__tests__/example.unit.spec.ts"
+      const unrelatedSuite = "packages/api/src/modules/other/__tests__/other.unit.spec.ts"
+      const workflow = ".github/workflows/identity-organization-foundation.yml"
+      mkdirSync(join(root, "packages/api/src/modules/example/__tests__"), { recursive: true })
+      mkdirSync(join(root, "packages/api/src/modules/other/__tests__"), { recursive: true })
+      mkdirSync(join(root, ".github/workflows"), { recursive: true })
+      writeFileSync(join(root, "packages/api/jest.config.js"), [
+        'if (process.env.TEST_TYPE === "integration:http") {}',
+        'else if (process.env.TEST_TYPE === "unit") {',
+        '  module.exports.testMatch = ["**/src/**/__tests__/**/*.unit.spec.[jt]s"]',
+        '}',
+      ].join("\n"))
+      writeFileSync(join(root, suite), "test('example', () => {})\n")
+      writeFileSync(join(root, unrelatedSuite), "test('other', () => {})\n")
+      const fullRun = [
+        "jobs:",
+        "  static:",
+        "    steps:",
+        "      - name: Full API unit coverage - all DogruAdres suites",
+        "        working-directory: packages/api",
+        "        env:",
+        "          TEST_TYPE: unit",
+        "        run: bun run jest --runInBand --coverage",
+      ].join("\n")
+      writeFileSync(join(root, workflow), fullRun)
+      assert.equal(hasFullApiUnitCoverageStep(root), true)
+      assert.deepEqual(findOrphans(root).orphans, [])
+
+      writeFileSync(join(root, workflow), [
+        "jobs:",
+        "  static:",
+        "    steps:",
+        "      - name: Focused API unit coverage",
+        "        working-directory: packages/api",
+        "        env:",
+        "          TEST_TYPE: unit",
+        "        run: bun run jest --runInBand --runTestsByPath src/modules/example/__tests__/example.unit.spec.ts --coverage",
+      ].join("\n"))
+      assert.equal(hasFullApiUnitCoverageStep(root), false)
+      assert.ok(!findOrphans(root).orphans.includes(suite),
+        "a suite directly named by runTestsByPath is a configured explicit run")
+      assert.ok(findOrphans(root).orphans.includes(unrelatedSuite),
+        "an unreferenced suite must not inherit coverage credit from a named subset")
+
+      writeFileSync(join(root, workflow), fullRun)
+      writeFileSync(join(root, "packages/api/jest.config.js"), [
+        'if (process.env.TEST_TYPE === "integration:http") {}',
+        'else if (process.env.TEST_TYPE === "unit") {',
+        '  module.exports.testMatch = ["**/src/**/__tests__/**/*.unit.spec.tsx"]',
+        '}',
+      ].join("\n"))
+      assert.equal(hasFullApiUnitCoverageStep(root), false,
+        "a changed Jest testMatch cannot be silently treated as the known [jt]s glob")
+      assert.ok(findOrphans(root).orphans.includes(suite))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it("workflow comments and echo/printf output do not count as executed test commands", () => {
+    const root = mkdtempSync(join(tmpdir(), "coverage-run-command-"))
+    try {
+      const suite = "apps/vendor/src/routes/v/__tests__/v.unit.spec.ts"
+      const workflow = ".github/workflows/example.yml"
+      mkdirSync(join(root, "apps/vendor/src/routes/v/__tests__"), { recursive: true })
+      mkdirSync(join(root, ".github/workflows"), { recursive: true })
+      writeFileSync(join(root, suite), "test('v', () => {})\n")
+      writeFileSync(join(root, workflow), [
+        "jobs:",
+        "  test:",
+        "    steps:",
+        "      - name: Documentation only",
+        "        run: |",
+        "          echo 'node --test apps/vendor/src/routes/v/__tests__/v.unit.spec.ts'",
+        "          # node --test apps/vendor/src/routes/v/__tests__/v.unit.spec.ts",
+      ].join("\n"))
+      const result = findOrphans(root)
+      assert.ok(result.orphans.includes(suite))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

@@ -1,11 +1,41 @@
-import { nativeIngress, trustedOrigin } from "../security"
+import { applyApiResponseSecurityHeaders, nativeIngress, trustedOrigin } from "../security"
 import middlewareConfig from "../../../api/middlewares"
 import { GET as organizationsGet } from "../../../api/personal/organizations/route"
 const routeContracts = require("../../../../integration-tests/session-vertical/public-route-contract.js")
 describe("personal ingress (unit contract only)",()=>{
   beforeEach(()=>{process.env.DOGRUADRES_IDENTITY_ENABLED="true";process.env.DOGRUADRES_PUBLIC_ORIGIN="https://example.invalid"})
   afterEach(()=>{delete process.env.DOGRUADRES_IDENTITY_ENABLED;delete process.env.DOGRUADRES_PUBLIC_ORIGIN})
-  async function probe(path:string,method="GET",authorization?:string,bound=false,body?:unknown){const next=jest.fn();const res:any={status:jest.fn().mockReturnThis(),json:jest.fn()};await nativeIngress({originalUrl:path,method,headers:{authorization},...(authorization?.startsWith('Basic ')?{auth_context:{actor_type:'api-key',actor_id:'key'}}:{}),body,scope:{resolve:()=>({personalNativeCredential:async()=>bound?{}:null,personalMachineGrant:async()=>true})}} as any,res,next);return {next,res}}
+  async function probe(path:string,method="GET",authorization?:string,bound=false,body?:unknown){
+    const next=jest.fn(),app={disable:jest.fn(),set:jest.fn()},setHeader=jest.fn(),removeHeader=jest.fn()
+    const res:any={app,setHeader,removeHeader,status:jest.fn().mockReturnThis(),json:jest.fn()}
+    await nativeIngress({app,originalUrl:path,method,headers:{authorization},...(authorization?.startsWith('Basic ')?{auth_context:{actor_type:'api-key',actor_id:'key'}}:{}),body,scope:{resolve:()=>({personalNativeCredential:async()=>bound?{}:null,personalMachineGrant:async()=>true})}} as any,res,next)
+    return {next,res,app,setHeader,removeHeader}
+  }
+  it("does not assume Node response methods exist on minimal unit-test doubles", () => {
+    const app = { disable: jest.fn(), set: jest.fn() }
+    const res: any = { app, removeHeader: jest.fn() }
+    expect(() => applyApiResponseSecurityHeaders({ app }, res)).not.toThrow()
+    expect(app.disable).toHaveBeenCalledWith("x-powered-by")
+    expect(app.set).toHaveBeenCalledWith("x-powered-by", false)
+    expect(res.removeHeader).toHaveBeenCalledWith("X-Powered-By")
+  })
+  it("hardens allowed and denied API responses before route handling",async()=>{
+    for(const path of ["/personal/session","/organization/vehicles","/not-allowed"]){
+      const {app,res,next,setHeader,removeHeader}=await probe(path)
+      expect(app.disable).toHaveBeenCalledWith("x-powered-by")
+      expect(app.set).toHaveBeenCalledWith("x-powered-by",false)
+      expect(removeHeader).toHaveBeenCalledWith("X-Powered-By")
+      expect(setHeader).toHaveBeenCalledWith("X-Content-Type-Options","nosniff")
+      res.setHeader("X-Powered-By","Express")
+      expect(setHeader).not.toHaveBeenCalledWith("X-Powered-By","Express")
+      if(path==="/not-allowed"){
+        expect(next).not.toHaveBeenCalled()
+        expect(res.status).toHaveBeenCalledWith(401)
+      }else{
+        expect(next).toHaveBeenCalledTimes(1)
+      }
+    }
+  })
   it("matches scoped route exports at native ingress and denies unexported methods",async()=>{
     const routes = routeContracts.publicRouteContracts("native") as Array<{path:string,methods:string[]}>
     for(const route of routes){
@@ -386,9 +416,11 @@ describe("personal HTTP error handling (unit contract)", () => {
       status: jest.fn().mockReturnThis(),
       json: jest.fn().mockReturnThis(),
     }
-    const next = jest.fn()
-    handle({ type, message: "Private identity, organization and DB details" }, { path: "/personal/memberships" }, res, next)
-    expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
+    const next = jest.fn(), app = { disable: jest.fn() }, setHeader = res.setHeader
+    handle({ type, message: "Private identity, organization and DB details" }, { app, path: "/personal/memberships" }, res, next)
+    expect(app.disable).toHaveBeenCalledWith("x-powered-by")
+    expect(setHeader).toHaveBeenCalledWith("X-Content-Type-Options", "nosniff")
+    expect(setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
     expect(res.status).toHaveBeenCalledWith(status)
     expect(res.json).toHaveBeenCalledWith({ message })
     expect(JSON.stringify(res.json.mock.calls)).not.toContain("Private identity")
