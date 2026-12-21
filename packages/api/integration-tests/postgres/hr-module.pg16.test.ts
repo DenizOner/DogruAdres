@@ -294,6 +294,83 @@ async function main() {
       assert.equal(audits[0].n, 1)
     })
 
+    await check("document expiry keyset paging processes document 501 and counts only new receipts", async () => {
+      const expiryEmployee: any = await inTx(async ({ service, context }) =>
+        service.createEmployee(ORG, {
+          org_contact_id: "dacnt_hrpg_expiry_501",
+          employee_number: "EXP-501",
+        }, ownerAdapter, context, resolver))
+      const linkedPersonId = "daprs_hrpgowner000000001"
+      await inTx(async ({ service, context }) =>
+        service.linkEmployeePerson(ORG, expiryEmployee.id, linkedPersonId, ownerAdapter, context))
+
+      const prefix = "dahdc_pg16expiry_"
+      // Noon UTC avoids a day boundary when the 501 rows receive distinct
+      // second-level valid_to values. All remain inside the 30-day window.
+      const now = new Date()
+      const validToBase = new Date(Date.UTC(
+        now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 10, 12, 0, 0,
+      ))
+      const seeded = await db.unsafe(
+        `insert into da_hr_document (
+           id, organization_id, employee_id, category, title, status,
+           current_version_number, created_by_person_id, updated_by_person_id,
+           valid_from, valid_to
+         )
+         select $1 || lpad(g::text, 3, '0'), $2, $3, 'other',
+                'Expiry batch item ' || g::text, 'active', 0, $4, $4,
+                clock_timestamp(), $5::timestamptz + (g * interval '1 second')
+           from generate_series(1, 501) as g
+         returning id`,
+        [prefix, ORG, expiryEmployee.id, linkedPersonId, validToBase],
+      )
+      assert.equal(seeded.length, 501, "the fixture must cross the 500-row page boundary")
+
+      // Pre-seed one existing receipt in page one. It must remain a duplicate
+      // and must not inflate the count returned by notifyHr_ / the job.
+      const firstId = prefix + "001"
+      const firstValidToDay = new Date(validToBase.getTime() + 1000).toISOString().slice(0, 10)
+      const firstDedup = `expiry:${firstId}:${firstValidToDay}:${linkedPersonId}`
+      await db.unsafe(
+        `insert into da_hr_notification_receipt
+           (id, organization_id, person_id, hr_audit_event_id, event_action, dedup_key)
+         values ($1, $2, $3, null, 'document.expiring', $4)`,
+        ["dahnt_pg16expiry_seeded", ORG, linkedPersonId, firstDedup],
+      )
+
+      const queued = await inTx(async ({ service, context }) =>
+        service.queueDocumentExpiryNotifications(now, context))
+      assert.deepEqual(queued, { queued: 500 },
+        "500 new receipts are inserted; the pre-existing duplicate is not counted")
+
+      const receipts = await db.unsafe(
+        `select count(*)::int as n
+           from da_hr_notification_receipt
+          where organization_id = $1 and event_action = 'document.expiring'
+            and left(dedup_key, length($2)) = $2`,
+        [ORG, "expiry:" + prefix],
+      )
+      assert.equal(receipts[0].n, 501, "all 501 documents, including page two, have a receipt")
+
+      const lastReceipt = await db.unsafe(
+        "select id from da_hr_notification_receipt where organization_id=$1 and dedup_key like $2",
+        [ORG, `expiry:${prefix}501:%`],
+      )
+      assert.equal(lastReceipt.length, 1, "the 501st document must be processed on the second page")
+
+      const replay = await inTx(async ({ service, context }) =>
+        service.queueDocumentExpiryNotifications(now, context))
+      assert.deepEqual(replay, { queued: 0 }, "a repeated scheduled run is idempotent")
+      const afterReplay = await db.unsafe(
+        `select count(*)::int as n
+           from da_hr_notification_receipt
+          where organization_id = $1 and event_action = 'document.expiring'
+            and left(dedup_key, length($2)) = $2`,
+        [ORG, "expiry:" + prefix],
+      )
+      assert.equal(afterReplay[0].n, 501, "a repeated run must not create duplicate receipts")
+    })
+
     await check("foreign organization cannot read or mutate the employee", async () => {
       await assert.rejects(inTx(async ({ service, context }) =>
         service.getEmployeeDetail(FOREIGN, employeeId, ownerAdapter, context)))
