@@ -352,9 +352,11 @@ async function main() {
       )
       assert.equal(receipts[0].n, 501, "all 501 documents, including page two, have a receipt")
 
+      const lastValidToDay = new Date(validToBase.getTime() + 501_000).toISOString().slice(0, 10)
+      const lastDedup = `expiry:${prefix}501:${lastValidToDay}:${linkedPersonId}`
       const lastReceipt = await db.unsafe(
-        "select id from da_hr_notification_receipt where organization_id=$1 and dedup_key like $2",
-        [ORG, `expiry:${prefix}501:%`],
+        "select id from da_hr_notification_receipt where organization_id=$1 and dedup_key=$2",
+        [ORG, lastDedup],
       )
       assert.equal(lastReceipt.length, 1, "the 501st document must be processed on the second page")
 
