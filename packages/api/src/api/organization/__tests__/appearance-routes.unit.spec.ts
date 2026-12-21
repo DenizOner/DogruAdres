@@ -10,8 +10,6 @@ jest.mock("../../../infrastructure/http/security", () => ({
   sessionToken: jest.fn(() => "synthetic-token"),
 }))
 
-/** KM-20 (#780) route contract: GET returns canonical prefs; POST forwards
- * only the supplied partial fields to the atomic Person-scoped upsert. */
 describe("KM-20 appearance route contract (mock-only)", () => {
   const current = { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" }
   let service: any
@@ -49,6 +47,7 @@ describe("KM-20 appearance route contract (mock-only)", () => {
     expect(service.personalSaveAppearance).toHaveBeenCalledWith("synthetic-token", { ui_locale: "ar", theme_mode: "dark" })
     expect(service.personalAppearance).not.toHaveBeenCalled()
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ preferences: expect.objectContaining({ ui_locale: "ar", theme_mode: "dark", display_currency: "TRY" }) }))
+  })
 
   it("POST rejects unknown preference values at the edge", async () => {
     req.body = { ui_locale: "xx" }
@@ -63,7 +62,7 @@ describe("KM-20 appearance route contract (mock-only)", () => {
     await POST(req, res)
     expect(res.status).toHaveBeenCalledWith(403)
     expect(service.personalSaveAppearance).not.toHaveBeenCalled()
-    })
+  })
 
   it("GET is no-store and returns 503 when the appearance feature is disabled", async () => {
     ;(enabled as jest.Mock).mockReturnValue(false)
