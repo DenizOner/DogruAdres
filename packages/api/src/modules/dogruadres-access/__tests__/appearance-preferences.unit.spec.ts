@@ -49,12 +49,16 @@ describe("KM-20 appearance preference operations", () => {
     await expect(ops.personalAppearance(TOKEN, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
   })
 
-  it("normalizes partial save input, persists one Person row and returns canonical values", async () => {
+  it("persists a partial field patch with explicit presence flags and preserves omitted columns", async () => {
     jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
-    const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "en", display_currency: "USD", navigation_country: "US", theme_mode: "light" }]) }
+    const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark", version: 2 }]) }
     const ops = new AppearancePreferencesOperations({} as any)
-    await expect(ops.personalSaveAppearance(TOKEN, { ui_locale: "en", display_currency: "USD", navigation_country: "us", theme_mode: "light" }, context(db))).resolves.toEqual({ ui_locale: "en", display_currency: "USD", navigation_country: "US", theme_mode: "light" })
-    expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("on conflict (person_id) do update"), ["daprs_appearance", "en", "USD", "US", "light"])
+    await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, context(db))).resolves.toEqual({ ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark" })
+    expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("on conflict (person_id) do update"), [
+      "daprs_appearance", null, null, null, "dark",
+      false, false, false, true,
+      false, false, false, true,
+    ])
   })
 
   it("normalizes invalid save input to safe defaults before persisting", async () => {
@@ -66,6 +70,8 @@ describe("KM-20 appearance preference operations", () => {
     } as any, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
     expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("on conflict (person_id) do update"), [
       "daprs_appearance", "tr", "TRY", "TR", "system",
+      true, true, true, true,
+      true, true, true, true,
     ])
   })
 
@@ -74,11 +80,24 @@ describe("KM-20 appearance preference operations", () => {
     await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, {} as any)).rejects.toBeInstanceOf(IdentityAccessDenied)
   })
 
-  it("refuses a write whose database upsert returns no row", async () => {
+  it("treats an unchanged patch as a read-only no-op without incrementing version", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const current = { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark" }
+    const db = { execute: jest.fn().mockResolvedValue([current]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+    await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, context(db))).resolves.toEqual(current)
+    expect(db.execute).toHaveBeenCalledTimes(1)
+    expect(db.execute.mock.calls[0][0]).toContain("from da_person_appearance")
+    expect(db.execute.mock.calls[0][0]).not.toContain("insert into da_person_appearance")
+  })
+
+  it("treats an empty patch as a read-only no-op", async () => {
     jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
     const db = { execute: jest.fn().mockResolvedValue([]) }
     const ops = new AppearancePreferencesOperations({} as any)
-    await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, context(db))).rejects.toBeInstanceOf(IdentityAccessDenied)
+    await expect(ops.personalSaveAppearance(TOKEN, {}, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
+    expect(db.execute).toHaveBeenCalledTimes(1)
+    expect(db.execute.mock.calls[0][0]).toContain("from da_person_appearance")
   })
 
   it("rejects a missing transaction manager before running preference SQL", async () => {
