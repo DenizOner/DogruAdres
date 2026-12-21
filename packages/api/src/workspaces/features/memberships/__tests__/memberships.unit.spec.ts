@@ -399,7 +399,7 @@ describe("personal memberships route", () => {
       })
       await done
 
-      expect(h.el("memberships-status").textContent).toBe("")
+      expect(h.el("memberships-status").textContent).toBe("Gösterilecek üyelik bulunmuyor.")
       expect(hidden.textContent).toBe("Gizli alan yükleniyor…")
       expect(h.el("completed-status").textContent).toBe("Tamamlandı.")
     })
