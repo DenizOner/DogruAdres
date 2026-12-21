@@ -13,6 +13,7 @@ describe("KM-20 appearance preference operations", () => {
 
   it("fails closed on an absent session without querying the preference table", async () => {
     jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(null as any)
+    jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(null as any)
     const db = { execute: jest.fn() }
     const ops = new AppearancePreferencesOperations({} as any)
     await expect(ops.personalAppearance(TOKEN, context(db))).resolves.toBeNull()
@@ -51,7 +52,7 @@ describe("KM-20 appearance preference operations", () => {
   })
 
   it("persists a partial field patch with explicit presence flags and preserves omitted columns", async () => {
-    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
     const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark", version: 2 }]) }
     const ops = new AppearancePreferencesOperations({} as any)
     await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, context(db))).resolves.toEqual({ ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark" })
@@ -63,7 +64,7 @@ describe("KM-20 appearance preference operations", () => {
   })
 
   it("binds null for an omitted theme field in a currency-only patch", async () => {
-    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
     const db = { execute: jest.fn().mockResolvedValue([{
       ui_locale: "tr",
       display_currency: "EUR",
@@ -87,7 +88,7 @@ describe("KM-20 appearance preference operations", () => {
   })
 
   it("fails closed if the atomic appearance upsert returns multiple rows", async () => {
-    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
     const db = { execute: jest.fn().mockResolvedValue([
       { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark" },
       { ui_locale: "en", display_currency: "EUR", navigation_country: "DE", theme_mode: "light" },
@@ -98,10 +99,12 @@ describe("KM-20 appearance preference operations", () => {
       .rejects.toBeInstanceOf(IdentityAccessDenied)
     expect(db.execute).toHaveBeenCalledTimes(1)
     expect(db.execute.mock.calls[0][0]).toContain("on conflict (person_id) do update")
+    expect(lockSpy).toHaveBeenCalledWith(TOKEN, false, true)
+    expect(IdentitySessions.prototype.current).not.toHaveBeenCalled()
   })
 
   it("normalizes a supplied mixed-case country before the atomic upsert", async () => {
-    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
     const db = { execute: jest.fn().mockResolvedValue([{
       ui_locale: "tr",
       display_currency: "TRY",
@@ -125,7 +128,7 @@ describe("KM-20 appearance preference operations", () => {
   })
 
   it("normalizes invalid save input to safe defaults before persisting", async () => {
-    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
     const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "xx", display_currency: "GBP", navigation_country: "USA", theme_mode: "automatic" }]) }
     const ops = new AppearancePreferencesOperations({} as any)
     await expect(ops.personalSaveAppearance(TOKEN, {
@@ -138,6 +141,20 @@ describe("KM-20 appearance preference operations", () => {
     ])
   })
 
+  it("uses Person-first session locking before the appearance upsert", async () => {
+    const lockSpy = jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
+    const currentSpy = jest.spyOn(IdentitySessions.prototype, "current")
+    const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark", version: 2 }]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+
+    await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, context(db)))
+      .resolves.toEqual({ ...DEFAULT_APPEARANCE, theme_mode: "dark" })
+
+    expect(lockSpy).toHaveBeenCalledWith(TOKEN, false, true)
+    expect(currentSpy).not.toHaveBeenCalled()
+    expect(db.execute).toHaveBeenCalledTimes(1)
+  })
+
   it("rejects a missing transaction manager before save SQL", async () => {
     const ops = new AppearancePreferencesOperations({} as any)
     await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, {} as any)).rejects.toBeInstanceOf(IdentityAccessDenied)
@@ -145,7 +162,7 @@ describe("KM-20 appearance preference operations", () => {
   })
 
   it("treats an unchanged patch as a read-only no-op without incrementing version", async () => {
-    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
     const current = { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark" }
     const db = {
       execute: jest.fn()
@@ -165,7 +182,7 @@ describe("KM-20 appearance preference operations", () => {
   })
 
   it("treats an empty patch as a read-only no-op", async () => {
-    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
     const db = { execute: jest.fn().mockResolvedValue([]) }
     const ops = new AppearancePreferencesOperations({} as any)
     await expect(ops.personalSaveAppearance(TOKEN, {}, context(db))).resolves.toEqual(DEFAULT_APPEARANCE)
@@ -217,6 +234,7 @@ describe("KM-20 model and public service execution", () => {
 
   it("executes the concrete service factory and both session-scoped preference operations", async () => {
     jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
     const db = {
       execute: jest.fn()
         .mockResolvedValueOnce([{ ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" }])
@@ -245,7 +263,12 @@ describe("KM-20 model and public service execution", () => {
       }),
     }
     const service: any = Object.create(DogruAdresAccessModuleService.prototype)
-    const spy = jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValue(session as any)
+    const readSpy = jest.spyOn(IdentitySessions.prototype, "current")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(session as any)
+    const writeSpy = jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock")
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(session as any)
     await expect(service.personalAppearance(TOKEN, context(db))).resolves.toBeNull()
     await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).resolves.toBeNull()
 
@@ -271,7 +294,8 @@ describe("KM-20 model and public service execution", () => {
     await expect(service.personalSaveAppearance(TOKEN, {}, context(db))).resolves.toEqual({
       ui_locale: "ar", display_currency: "USD", navigation_country: "TR", theme_mode: "light",
     })
-    spy.mockRestore()
+    readSpy.mockRestore()
+    writeSpy.mockRestore()
   })
 
   it("Access.personalSaveAppearance delegates to appearance_().personalSaveAppearance()", async () => {
@@ -285,8 +309,8 @@ describe("KM-20 model and public service execution", () => {
     expect(mockOps.personalSaveAppearance).toHaveBeenCalledWith(TOKEN, { theme_mode: "dark" }, expect.anything())
   })
 
-  it("executes the exact public save method descriptor with the caller transaction context", async () => {
-    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+  it("executes the exact public save method descriptor with Person-first session locking", async () => {
+    const lockSpy = jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
     const db = {
       execute: jest.fn().mockResolvedValue([{
         ui_locale: "tr",
