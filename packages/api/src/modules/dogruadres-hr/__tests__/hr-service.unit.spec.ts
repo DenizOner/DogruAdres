@@ -663,20 +663,63 @@ describe("HR service (doubled CRUD seam)", () => {
     expect(rejected.length).toBeGreaterThanOrEqual(0)
   })
 
-  it("queueDocumentExpiryNotifications uses default now and sharedContext", async () => {
+  it("queueDocumentExpiryNotifications normalizes an omitted scheduling time with a required transaction context", async () => {
     const { svc, ctx, ownerAdapter } = makeService()
     svc.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
     const emp: any = await svc.createEmployee(ORG, { org_contact_id: "dacnt_known", employee_number: "E-1" }, ownerAdapter, ctx, resolver)
-    const doc: any = await svc.createDocument(ORG, emp.id, { title: "Old Cert", valid_from: "2026-01-01", valid_to: "2026-01-15" }, ownerAdapter, ctx)
-    const baseExecute = ctx.transactionManager.execute
-    ctx.transactionManager.execute = async (sql: string) => {
-      if (sql.includes("from da_hr_document")) return [{ id: doc.id, organization_id: ORG, employee_id: emp.id, valid_to: "2026-01-15T00:00:00.000Z" }]
-      return baseExecute(sql)
+    const doc: any = await svc.createDocument(ORG, emp.id, { title: "Expiry", valid_from: "2026-01-01", valid_to: "2026-01-15" }, ownerAdapter, ctx)
+    const calls: Array<{ sql: string; params: unknown[] }> = []
+    ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
+      calls.push({ sql, params })
+      if (sql.includes("from da_hr_document")) {
+        return [{ id: doc.id, organization_id: ORG, employee_id: emp.id, valid_to: "2026-01-15T00:00:00.000Z" }]
+      }
+      return []
     }
-    const resultNow = await svc.queueDocumentExpiryNotifications(undefined, ctx)
-    expect(resultNow.queued).toBeGreaterThanOrEqual(0)
-    const resultCtx = await svc.queueDocumentExpiryNotifications(new Date("2026-01-10T00:00:00Z"), undefined as any)
-    expect(resultCtx.queued).toBeGreaterThanOrEqual(0)
+
+    const before = Date.now()
+    const result = await svc.queueDocumentExpiryNotifications(undefined, ctx)
+    const after = Date.now()
+    expect(result.queued).toBeGreaterThanOrEqual(0)
+    const scan = calls.find(call => call.sql.includes("from da_hr_document"))
+    expect(scan).toBeDefined()
+    const from = new Date(String(scan!.params[0])).getTime()
+    const to = new Date(String(scan!.params[1])).getTime()
+    expect(from).toBeGreaterThanOrEqual(before - 1000)
+    expect(from).toBeLessThanOrEqual(after + 1000)
+    expect(to - from).toBe(30 * 86400000)
+  })
+
+  it("notifyHr_ uses the recipient dedup key as the digest audit reference for expiry receipts", async () => {
+    const { svc, ctx } = makeService()
+    const calls: Array<{ sql: string; params: unknown[] }> = []
+    ctx.transactionManager.execute = async (sql: string, params: unknown[] = []) => {
+      calls.push({ sql, params })
+      if (sql.includes("insert into da_hr_notification_receipt")) return [{ id: params[0] }]
+      if (sql.includes("to_regclass")) return [{ present: true }]
+      if (sql.includes("select preferences from da_person_notification_preference")) {
+        return [{ preferences: { organization_membership: { email: "daily_digest" } } }]
+      }
+      if (sql.includes("insert into da_notification_digest_queue")) return [{ id: params[0] }]
+      return []
+    }
+
+    await expect((svc as any).notifyHr_(
+      ctx, ORG, null, "document.expiring", ["daprs_owner"], "expiry:dahdc_1:2026-01-15",
+    )).resolves.toBe(1)
+
+    const receipt = calls.find(call => call.sql.includes("insert into da_hr_notification_receipt"))
+    const digest = calls.find(call => call.sql.includes("insert into da_notification_digest_queue"))
+    expect(receipt).toBeDefined()
+    expect(digest).toBeDefined()
+    expect(digest!.params).toEqual([
+      expect.any(String),
+      "daprs_owner",
+      ORG,
+      "document.expiring",
+      "expiry:dahdc_1:2026-01-15:daprs_owner",
+      "hr.document.expiring",
+    ])
   })
 
   it("queueDocumentExpiryNotifications filter path counts existing receipts", async () => {
