@@ -7,7 +7,9 @@
 //   - a native opaque provider session ID (preferred);
 //   - a unique task-issued opaque execution ID minted before the invocation;
 //   - for legacy runs only, an owner-attested retrospective token when the
-//     Product Owner explicitly confirms separate writer/reviewer executions.
+//     Product Owner explicitly confirms separate writer/reviewer executions;
+//     one set-level token may represent a legacy writer set that cannot be
+//     reliably enumerated, provided that attestation is disclosed.
 //
 // The report provenance must identify the source of every token. This helper
 // validates syntax and distinctness only; it cannot authenticate provider IDs,
