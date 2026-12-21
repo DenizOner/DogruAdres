@@ -3,22 +3,32 @@
 //
 // transport_account (the shared GitHub credential, e.g. denizoner) is transport
 // only and is NEVER the writer/reviewer distinction. Independence is
-// established by distinct real session IDs:
+// represented by distinct execution identity tokens. A token may be:
+//   - a native opaque provider session ID (preferred);
+//   - a unique task-issued opaque execution ID minted before the invocation;
+//   - for legacy runs only, an owner-attested retrospective token when the
+//     Product Owner explicitly confirms separate writer/reviewer executions;
+//     one set-level token may represent a legacy writer set that cannot be
+//     reliably enumerated, provided that attestation is disclosed.
 //
-//   - Same account + different real session => PASS
-//   - Same human / model / agent + different real session => PASS
-//   - Same session as writer and reviewer => BLOCKED
+// The report provenance must identify the source of every token. This helper
+// validates syntax and distinctness only; it cannot authenticate provider IDs,
+// task issuance, or owner attestations. The independent-review procedure and
+// report provenance remain responsible for that evidence.
+//
+//   - Same account + distinct execution identity tokens => PASS
+//   - Same human / model / agent + distinct execution tokens => PASS
+//   - Same execution token as writer and reviewer => BLOCKED
 //
 // A report field missing, empty, duplicated, malformed, or holding a blocked
 // token (UNVERIFIED / UNKNOWN / BLOCKED) is BLOCKED.
 //
-// A session ID is an opaque token: it carries identity only. Dates, URLs,
-// execution descriptions, GitHub logins, model/agent/role names and free text
-// must never be placed in a session-ID field; they belong in separate
-// provenance fields (e.g. reviewer_provenance / reviewerProvenance).
+// An execution identity token is a single opaque value. Dates, URLs, provider/
+// platform descriptions, GitHub logins, model/agent/role names and free text
+// belong in separate provenance fields (e.g. reviewer_provenance).
 
 const BLOCKED_TOKEN = /^(?:UNVERIFIED|UNKNOWN|BLOCKED)$/i
-// Opaque session ID: one non-empty token with no whitespace or list separators.
+// Opaque execution identity token: one non-empty value with no whitespace or list separators.
 const OPAQUE_ID = /^[^\s,;]+$/
 // A writer list: comma-separated opaque IDs, no leading/trailing/double commas,
 // no blank elements.
