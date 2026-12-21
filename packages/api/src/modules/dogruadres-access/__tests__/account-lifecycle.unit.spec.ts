@@ -50,7 +50,7 @@ describe("AccountLifecycleOperations appearance retirement", () => {
       { transactionManager: h.manager } as any,
     )
 
-    expect(result.state).toBe("anonymized")
+    expect(result).toMatchObject({ state: "anonymized" })
     const personUpdate = h.calls.findIndex(call => call.sql.startsWith("update da_person set display_name"))
     const appearanceDelete = h.calls.findIndex(call => call.sql.startsWith("delete from da_person_appearance"))
     const bindingRetirement = h.calls.findIndex(call => call.sql.startsWith("update da_login_binding"))
