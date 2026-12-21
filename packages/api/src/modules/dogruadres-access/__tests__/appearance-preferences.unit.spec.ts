@@ -116,6 +116,11 @@ describe("KM-20 appearance preference operations", () => {
 })
 
 describe("KM-20 access-service appearance wiring", () => {
+  it("constructs the dedicated operations object from the concrete service factory", () => {
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    expect(service.appearance_()).toBeInstanceOf(AppearancePreferencesOperations)
+  })
+
   it("delegates both session-scoped methods to the dedicated operations object", async () => {
     const service: any = Object.create(DogruAdresAccessModuleService.prototype)
     const operations = {
