@@ -113,6 +113,53 @@ describe("PersonalNotifications HR projection", () => {
     expect(result.notifications[0].description).toContain("Şirket üyeliğiniz etkinleştirildi")
   })
 
+  it("returns safe zero counts for an empty database projection", async () => {
+    const db = makeDb()
+    db.execute.mockResolvedValueOnce([{ unread_count: null, total: 0, items: [] }])
+    const result = await new PersonalNotifications(db as any).list(TOKEN)
+    expect(result).toEqual({ notifications: [], unread_count: 0, next_offset: null })
+  })
+
+  it("returns the next page offset when authorized notifications remain", async () => {
+    const db = makeDb()
+    db.execute.mockResolvedValueOnce([{ unread_count: 0, total: 101, items: [] }])
+    const result = await new PersonalNotifications(db as any).list(TOKEN, 0)
+    expect(result).toEqual({ notifications: [], unread_count: 0, next_offset: 50 })
+  })
+
+  it("marks a direct platform-admin notice read through its dedicated fallback", async () => {
+    const db = makeDb()
+    db.execute.mockImplementation(async (sql: string) => {
+      if (sql.includes("from da_notification_receipt n")) return []
+      if (sql.includes("from da_store_platform_closing_admin_notice n")) {
+        return [{ id: "daadmin_read", read_at: null }]
+      }
+      return []
+    })
+    await expect(new PersonalNotifications(db as any).read(TOKEN, "daadmin_read")).resolves.toEqual({ success: true })
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("update da_store_platform_closing_admin_notice"))).toBe(true)
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("update da_store_platform_closing_email"))).toBe(false)
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("notification.read"))).toBe(true)
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("insert into da_security_outbox"))).toBe(true)
+  })
+
+  it("marks a late-owner email notice read through its dedicated fallback", async () => {
+    const db = makeDb()
+    db.execute.mockImplementation(async (sql: string) => {
+      if (sql.includes("from da_notification_receipt n")) return []
+      if (sql.includes("from da_store_platform_closing_admin_notice n")) return []
+      if (sql.includes("from da_store_platform_closing_email d")) {
+        return [{ id: "dalate_read", read_at: null }]
+      }
+      return []
+    })
+    await expect(new PersonalNotifications(db as any).read(TOKEN, "dalate_read", "daorg_test")).resolves.toEqual({ success: true })
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("update da_store_platform_closing_email"))).toBe(true)
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("update da_store_platform_closing_admin_notice"))).toBe(false)
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("notification.read"))).toBe(true)
+    expect(db.execute.mock.calls.some(([sql]) => String(sql).includes("insert into da_security_outbox"))).toBe(true)
+  })
+
   it("still marks a Foundation-owned legacy receipt read when it is not an HR receipt", async () => {
     const db = makeDb()
     db.execute.mockImplementation(async (sql: string) => {
