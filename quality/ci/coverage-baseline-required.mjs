@@ -47,6 +47,23 @@ export function hasTrustedBaselineArtifact(artifacts, baseSha) {
   )
 }
 
+export function isPendingTrustedBaselineRun(run, baseSha) {
+  return Boolean(
+    run &&
+    run.head_sha === baseSha &&
+    run.head_branch === "main" &&
+    run.path === WORKFLOW_PATH &&
+    ["push", "workflow_dispatch"].includes(run.event) &&
+    ["queued", "requested", "waiting", "in_progress", "pending"].includes(run.status)
+  )
+}
+
+function sleepSync(milliseconds) {
+  if (milliseconds <= 0) return
+  const waiter = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT))
+  Atomics.wait(waiter, 0, 0, milliseconds)
+}
+
 function ghJson(endpoint) {
   const raw = execFileSync("gh", ["api", endpoint], {
     encoding: "utf8",
@@ -74,18 +91,49 @@ function main() {
 
   const endpoint = "repos/" + repository +
     "/actions/workflows/coverage-main-baseline.yml/runs?head_sha=" + baseSha + "&per_page=100"
-  const response = ghJson(endpoint)
-  const successfulRuns = (response.workflow_runs ?? [])
-    .filter((run) => isTrustedBaselineRun(run, baseSha))
-    .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+  const startedAt = Date.now()
+  const deadline = startedAt + 20 * 60 * 1000
+  const discoveryGraceMs = 30 * 1000
+  const pollIntervalMs = 10 * 1000
 
-  for (const run of successfulRuns) {
-    const artifactResponse = ghJson("repos/" + repository + "/actions/runs/" + run.id + "/artifacts?per_page=100")
-    if (hasTrustedBaselineArtifact(artifactResponse.artifacts, baseSha)) {
-      console.log("coverage-baseline: PASS exact main SHA=" + baseSha + " run=" + run.id +
-        " artifact=dogruadres-main-baseline-" + baseSha + " changed_sources=" + changed.length)
-      return
+  // A main push starts this baseline workflow and the PR workflow nearly at
+  // the same time. Do not turn that normal scheduling race into a false
+  // Foundation failure: wait for the exact-base run to appear and finish.
+  // The wait is bounded; absent or failed baselines still fail closed.
+  for (;;) {
+    const response = ghJson(endpoint)
+    const runs = response.workflow_runs ?? []
+    const successfulRuns = runs
+      .filter((run) => isTrustedBaselineRun(run, baseSha))
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+
+    for (const run of successfulRuns) {
+      const artifactResponse = ghJson("repos/" + repository + "/actions/runs/" + run.id + "/artifacts?per_page=100")
+      if (hasTrustedBaselineArtifact(artifactResponse.artifacts, baseSha)) {
+        console.log("coverage-baseline: PASS exact main SHA=" + baseSha + " run=" + run.id +
+          " artifact=dogruadres-main-baseline-" + baseSha + " changed_sources=" + changed.length)
+        return
+      }
     }
+
+    const pendingRuns = runs.filter((run) => isPendingTrustedBaselineRun(run, baseSha))
+    const exactBaseRuns = runs.filter((run) =>
+      run?.head_sha === baseSha &&
+      run?.head_branch === "main" &&
+      run?.path === WORKFLOW_PATH &&
+      ["push", "workflow_dispatch"].includes(run?.event)
+    )
+    const firstRunDiscoveryPending = exactBaseRuns.length === 0 &&
+      Date.now() - startedAt < discoveryGraceMs
+    const remainingMs = deadline - Date.now()
+
+    if (remainingMs <= 0 || (pendingRuns.length === 0 && !firstRunDiscoveryPending)) break
+
+    const reason = pendingRuns.length
+      ? pendingRuns.map((run) => run.status).join(",")
+      : "waiting-for-run-registration"
+    console.log("coverage-baseline: WAIT exact main SHA=" + baseSha + " status=" + reason)
+    sleepSync(Math.min(pollIntervalMs, remainingMs))
   }
 
   console.error("coverage-baseline: FAIL no successful trusted-main LCOV + Codecov upload for exact PR base SHA")
