@@ -206,8 +206,11 @@ async function main() {
       // OTHER was intentionally used above to prove concurrent first saves:
       // both independently supplied fields must remain on that Person only.
       assert.deepEqual(other, { ui_locale: "tr", display_currency: "USD", navigation_country: "TR", theme_mode: "dark" })
+      // The invalid-input acceptance above deliberately wrote an invalid
+      // full patch for PERSON; normalization must persist canonical defaults.
+      // OTHER remains unchanged from its independent concurrent first saves.
       const primary = await inTx(async (ops, ctx) => ops.personalAppearance(token, ctx))
-      assert.deepEqual(primary, { ui_locale: "tr", display_currency: "EUR", navigation_country: "TR", theme_mode: "light" })
+      assert.deepEqual(primary, { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" })
       // Well-formed but unknown 43-char token: current() throws
       // IdentityAccessDenied (route maps it to 403; covered by unit spec).
       await assert.rejects(inTx(async (ops, ctx) => ops.personalAppearance("A".repeat(43), ctx)))
