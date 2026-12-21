@@ -45,7 +45,21 @@ function harness() {
           return node
         })
     },
-    createElement:()=>({textContent:'',children:[],append(...items:any[]){this.children.push(...items)}}),
+    createElement:(tag:string)=>({
+      tag,
+      textContent:'',
+      children:[],
+      style:{},
+      className:'',
+      name:'',
+      value:'',
+      disabled:false,
+      hidden:false,
+      selected:false,
+      append(...items:any[]){this.children.push(...items)},
+      focus(){},
+      setAttribute(){},
+    }),
   }
   const context=createContext({el,clearNotifications:()=>{el('notification-list').replaceChildren();el('notification-bell').hidden=true},notifications:async()=>{},status:(s:string)=>{state.status=s},history:{replaceState:(_:unknown,__:unknown,url:string)=>{state.url=url}},document,crypto:{randomUUID:()=> '00000000-0000-4000-8000-000000000000'},FormData:class{constructor(private form:any){}get(key:string){return key==='email'?this.form.value:'member'}},api:(path:string)=>new Promise((resolve,reject)=>pending.push({path,resolve,reject}))})
   const privateStart=source.indexOf("  function clearPrivateClosingEmailLink(")
