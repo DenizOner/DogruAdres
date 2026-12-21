@@ -965,8 +965,37 @@ async function main() {
         const type: any = await hr.service.createLeaveType(ORG, { name: "REM06 Yillik", minutes_per_day: 480 }, ownerAdapter, hr.context)
         await hr.service.adjustLeaveBalance(ORG, emp.id,
           { leave_type_id: type.id, kind: "grant", amount_minutes: 9600, reason: "tanım" }, ownerAdapter, hr.context)
+        // Force an optional digest insert to fail at PostgreSQL level.
+        // A JS catch alone cannot recover an aborted transaction; production
+        // code must rollback to its savepoint and preserve the audited HR write.
+        await tx.unsafe(
+          "insert into da_person_notification_preference(id,person_id,preferences,version) values ('dapref_rem06',$1,$2::text::jsonb,1) on conflict (person_id) do update set preferences=excluded.preferences",
+          [employeePerson, JSON.stringify({ organization_membership: { platform: true, email: "daily_digest", mobile: false } })],
+        )
+        await tx.unsafe(`
+          create function pg_temp.reject_hr_digest() returns trigger language plpgsql as $
+          begin
+            if new.event_action = 'leave.requested' then
+              raise exception 'synthetic best-effort digest insert failure';
+            end if;
+            return new;
+          end
+          $`)
+        await tx.unsafe(`
+          create trigger reject_hr_digest before insert on da_notification_digest_queue
+          for each row execute function pg_temp.reject_hr_digest()`)
         const req: any = await hr.service.createLeaveRequest(ORG, emp.id,
           { leave_type_id: type.id, starts_at: "2026-03-02", ends_at: "2026-03-03", reason: "dinlenme" }, ownerAdapter, hr.context)
+        await tx.unsafe("drop trigger reject_hr_digest on da_notification_digest_queue")
+        await tx.unsafe("drop function pg_temp.reject_hr_digest()")
+        const failedDigest = await tx.unsafe(
+          "select count(*)::int as n from da_notification_digest_queue where person_id=$1 and event_action='leave.requested'",
+          [employeePerson],
+        )
+        assert.equal(failedDigest[0].n, 0, "failed optional digest is rolled back without aborting the HR transaction")
+        const committedMutation = await tx.unsafe(
+          "select count(*)::int as n from da_hr_leave_request where id=$1 and status='pending'", [req.id])
+        assert.equal(committedMutation[0].n, 1, "the HR leave request survives an optional digest failure")
         // Receipts: linked employee + protected owner, amounts stay out.
         const receipts = await tx.unsafe(
           "select person_id,event_action,dedup_key from da_hr_notification_receipt where organization_id=$1 order by created_at,id", [ORG])
@@ -982,11 +1011,8 @@ async function main() {
         await bell.read(memberToken, notice.id, ORG)
         const readRow = (await tx.unsafe("select read_at from da_hr_notification_receipt where id=$1", [notice.id]))[0]
         assert.ok(readRow.read_at, "HR receipt marked read in HR-owned table")
-        // Daily-digest preference queues a digest entry on decide (no amount).
-        await tx.unsafe(
-          "insert into da_person_notification_preference(id,person_id,preferences,version) values ('dapref_rem06',$1,$2::text::jsonb,1) on conflict (person_id) do update set preferences=excluded.preferences",
-          [employeePerson, JSON.stringify({ organization_membership: { platform: true, email: "daily_digest", mobile: false } })],
-        )
+        // Once the synthetic failure trigger is removed, the same daily_digest
+        // preference queues the later approval notification normally.
         await hr.service.decideLeave(ORG, req.id, "approve", null, ownerAdapter, hr.context)
         const digest = await tx.unsafe(
           "select category,event_action,summary_key from da_notification_digest_queue where person_id=$1 and event_action='leave.approved'", [employeePerson])
