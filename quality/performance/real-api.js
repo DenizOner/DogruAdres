@@ -61,6 +61,19 @@ function fail(message) {
 // Parse a JSON body only when the response actually is JSON; returns null
 // otherwise (callers fail closed). Prevents uncounted GoError exceptions
 // from res.json() on HTML error/console pages.
+function responseHeader(res, name) {
+  const entry = Object.entries(res.headers || {}).find(([key]) => key.toLowerCase() === name.toLowerCase())
+  return entry ? String(entry[1]) : undefined
+}
+
+function assertApiSecurityHeaders(res, route) {
+  const safe = check(res, {
+    [`${route}: X-Content-Type-Options is nosniff`]: (r) => responseHeader(r, "X-Content-Type-Options") === "nosniff",
+    [`${route}: X-Powered-By is absent`]: (r) => responseHeader(r, "X-Powered-By") === undefined,
+  })
+  if (!safe) fail(`${route}: API security response-header contract failed`)
+}
+
 function jsonBody(res) {
   const ct = (res.headers["Content-Type"] || "").toLowerCase()
   if (!ct.includes("application/json")) return null
@@ -73,6 +86,7 @@ function jsonBody(res) {
 
 export function setup() {
   const orgsRes = http.get(`${BASE}/personal/organizations`, authHeaders())
+  assertApiSecurityHeaders(orgsRes, "GET /personal/organizations")
   if (orgsRes.status !== 200) {
     throw new Error(`organization discovery failed: GET /personal/organizations status ${orgsRes.status}`)
   }
@@ -92,6 +106,7 @@ export default function (data) {
 
   // 1) Identity: session introspection over the real cookie.
   const identityRes = http.get(`${BASE}/personal/session`, authHeaders())
+  assertApiSecurityHeaders(identityRes, "GET /personal/session")
   check(identityRes, { "identity introspection 200": (r) => r.status === 200 })
   if (identityRes.status !== 200) fail(`identity introspection failed: status ${identityRes.status}`)
 
@@ -107,6 +122,7 @@ export default function (data) {
     JSON.stringify({ plate }),
     authHeaders()
   )
+  assertApiSecurityHeaders(vehicleRes, "POST /organization/vehicles")
   check(vehicleRes, { "vehicle create 2xx": (r) => r.status >= 200 && r.status < 300 })
   if (vehicleRes.status < 200 || vehicleRes.status >= 300) {
     fail(`vehicle create failed: status ${vehicleRes.status}`)
@@ -128,6 +144,7 @@ export default function (data) {
   //    actor owner — see PR #767 Denetci A2. The inventory list in step 5
   //    remains the catalog/stock read; nothing here is faked.)
   const vehicleListRes = http.get(`${BASE}/organization/vehicles?organization=${org}`, authHeaders())
+  assertApiSecurityHeaders(vehicleListRes, "GET /organization/vehicles")
   check(vehicleListRes, { "vehicle list 200": (r) => r.status === 200 })
   if (vehicleListRes.status !== 200) fail(`vehicle list failed: status ${vehicleListRes.status}`)
   const vehicleListBody = jsonBody(vehicleListRes)
@@ -149,6 +166,7 @@ export default function (data) {
     }),
     authHeaders()
   )
+  assertApiSecurityHeaders(quoteRes, "POST /organization/quotes")
   check(quoteRes, { "quote create 2xx": (r) => r.status >= 200 && r.status < 300 })
   if (quoteRes.status < 200 || quoteRes.status >= 300) {
     fail(`quote create failed: status ${quoteRes.status}`)
@@ -161,17 +179,20 @@ export default function (data) {
     JSON.stringify({ organization_id: orgId, sku, title: `k6 stock ${sku}`, quantity_on_hand: 5 }),
     authHeaders()
   )
+  assertApiSecurityHeaders(invRes, "POST /organization/inventory")
   check(invRes, { "inventory create 2xx": (r) => r.status >= 200 && r.status < 300 })
   if (invRes.status < 200 || invRes.status >= 300) {
     fail(`inventory create failed: status ${invRes.status}`)
   }
   const invListRes = http.get(`${BASE}/organization/inventory?organization=${org}`, authHeaders())
+  assertApiSecurityHeaders(invListRes, "GET /organization/inventory")
   check(invListRes, { "inventory list 200": (r) => r.status === 200 })
   if (invListRes.status !== 200) fail(`inventory list failed: status ${invListRes.status}`)
 
   // 6) Order assignments list (read; creation needs seeded order fixtures,
   //    tracked as a documented gap in #752 — assignment create is not faked).
   const ordersRes = http.get(`${BASE}/organization/vehicles/orders?organization=${org}`, authHeaders())
+  assertApiSecurityHeaders(ordersRes, "GET /organization/vehicles/orders")
   check(ordersRes, { "vehicle orders list 200": (r) => r.status === 200 })
   if (ordersRes.status !== 200) fail(`vehicle orders list failed: status ${ordersRes.status}`)
 

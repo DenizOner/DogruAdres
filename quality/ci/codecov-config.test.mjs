@@ -20,75 +20,17 @@ test("codecov.yml exists and is readable", () => {
   assert.ok(text.length > 0, "codecov.yml must not be empty")
 })
 
-test("strict_yaml_branch locks config to trusted main", () => {
+test("active Codecov YAML enforces the trusted branch, strict patch and project policies", () => {
   const text = readConfig()
-  assert.ok(
-    text.includes("strict_yaml_branch: main"),
-    "strict_yaml_branch must be main to prevent PR-level config weakening",
-  )
+  assert.deepEqual(validateCodecovPolicy(text), [])
 })
 
-test("patch target is exactly 100%", () => {
+test("comments cannot spoof weakened active Codecov settings", () => {
   const text = readConfig()
-  assert.ok(
-    text.includes("target: 100%"),
-    "patch target must be 100%",
-  )
+  const weakened = text.replace("        target: 100%", "        target: 97%") + "\n# target: 100%\n"
+  assert.ok(validateCodecovPolicy(weakened).some((entry) => entry.includes("blocking patch target")))
 })
 
-test("patch threshold is exactly 0%", () => {
-  const text = readConfig()
-  assert.ok(
-    text.includes("threshold: 0%"),
-    "patch threshold must be 0%",
-  )
-})
-
-test("patch status is non-informational (blocking)", () => {
-  const text = readConfig()
-  assert.ok(
-    text.includes("informational: false"),
-    "patch informational must be false (blocking)",
-  )
-})
-
-test("project status remains informational (not blocking)", () => {
-  const text = readConfig()
-  assert.ok(
-    text.includes("project:"),
-    "project block must be present",
-  )
-  assert.ok(
-    text.includes("informational: true"),
-    "project informational must be true",
-  )
-})
-
-test("no exclusion or ignore directives in codecov.yml", () => {
-  const text = readConfig().toLowerCase()
-  assert.ok(
-    !text.includes("ignore:"),
-    "codecov.yml must not contain ignore directives",
-  )
-  assert.ok(
-    !text.includes("exclusion:"),
-    "codecov.yml must not contain exclusion directives",
-  )
-})
-
-test("codecov.yml contains only project and patch status sections", () => {
-  const text = readConfig()
-  const projectCount = (text.match(/project:/g) || []).length
-  const patchCount = (text.match(/patch:/g) || []).length
-  assert.ok(projectCount >= 1, "project section must be present")
-  assert.ok(patchCount >= 1, "patch section must be present")
-})
-
-test("missing PR-head report fails without weakening the 100% patch target", () => {
-  const text = readConfig()
-  assert.ok(text.includes("if_not_found: failure"))
-  assert.ok(text.includes("target: 100%"))
-})
 test("codecov.yml agrees with the canonical Foundation/Codecov policy", () => {
   const policy = getCoveragePolicy()
   const text = readConfig()

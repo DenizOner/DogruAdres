@@ -1,7 +1,7 @@
 // Coverage inventory guard: every DogruAdres unit suite on disk must be
-// executed by some CI step (or carry a documented allowlist reason).
-// Orphan suites drift silently stale — this guard was added after the
-// coverage expansion found suites that no CI job had ever run.
+// referenced by a configured workflow run command or the verified full API
+// Jest unit glob (or carry a documented allowlist reason). These are static
+// configuration checks, not proof that a GitHub Actions run actually passed.
 import { readdirSync, readFileSync, existsSync } from "node:fs"
 import { join, dirname } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -114,6 +114,12 @@ function stepChunks(text) {
 export function runTextOf(text) {
   text = text.replace(/\r\n/g, "\n")
   const out = []
+  const appendCommandLine = (value) => {
+    const trimmed = String(value).trim()
+    if (!trimmed || trimmed.startsWith("#")) return
+    if (/^(?:echo|printf|cat)\s/.test(trimmed)) return
+    out.push(value)
+  }
   const lines = text.split("\n")
   let blockIndent = null
   for (let i = 0; i < lines.length; i++) {
@@ -121,7 +127,7 @@ export function runTextOf(text) {
     if (blockIndent !== null) {
       const indent = line.match(/^\s*/)[0].length
       if (line.trim() === "" || indent > blockIndent) {
-        out.push(line)
+        appendCommandLine(line)
         continue
       }
       blockIndent = null
@@ -137,12 +143,12 @@ export function runTextOf(text) {
       continue
     }
     if (!rest) continue
-    out.push(rest)
+    appendCommandLine(rest)
     // Plain-scalar multiline run values continue on deeper-indented lines.
     while (i + 1 < lines.length) {
       const next = lines[i + 1]
       if (next.trim() === "" || next.match(/^\s*/)[0].length <= runIndent) break
-      out.push(next)
+      appendCommandLine(next)
       i++
     }
   }
@@ -166,16 +172,39 @@ export function executedPathsFromWorkflow(text, { stepAware }) {
 }
 
 export function collectExecutedPaths(repoRoot) {
-  const executed = new Set()
+  // This is a static inventory of paths referenced by workflow run commands,
+  // not proof that a step ran. Exact runtime outcomes are only established
+  // from the corresponding GitHub Actions run/step evidence.
+  const commandReferences = new Set()
   const workflowsDir = join(repoRoot, ".github", "workflows")
-  if (!existsSync(workflowsDir)) return executed
+  if (!existsSync(workflowsDir)) return commandReferences
   for (const name of readdirSync(workflowsDir).sort()) {
     if (!/\.(ya?ml)$/.test(name)) continue
     const text = readFileSync(join(workflowsDir, name), "utf8")
     const stepAware = name === "identity-organization-foundation.yml"
-    for (const p of executedPathsFromWorkflow(text, { stepAware })) executed.add(p)
+    for (const p of executedPathsFromWorkflow(text, { stepAware })) commandReferences.add(p)
   }
-  return executed
+  return commandReferences
+}
+
+export function hasFullApiUnitCoverageStep(repoRoot) {
+  const workflow = join(repoRoot, ".github", "workflows", "identity-organization-foundation.yml")
+  const jestConfig = join(repoRoot, "packages", "api", "jest.config.js")
+  if (!existsSync(workflow) || !existsSync(jestConfig)) return false
+
+  const jestSource = readFileSync(jestConfig, "utf8")
+  const expectedUnitBranch = /else if\s*\(process\.env\.TEST_TYPE\s*===\s*["']unit["']\)\s*\{\s*module\.exports\.testMatch\s*=\s*\[\s*["']\*\*\/src\/\*\*\/__tests__\/\*\*\/\*\.unit\.spec\.\[jt\]s["']\s*\]\s*;?\s*\}/s
+  if (!expectedUnitBranch.test(jestSource)) return false
+
+  const text = readFileSync(workflow, "utf8")
+  return stepChunks(text).some((chunk) => {
+    const command = runTextOf(chunk)
+    return /working-directory:\s*packages\/api\s*$/m.test(chunk) &&
+      /^\s*TEST_TYPE:\s*unit\s*$/m.test(chunk) &&
+      /\bbun run jest\b/.test(command) &&
+      command.includes("--coverage") &&
+      !command.includes("--runTestsByPath")
+  })
 }
 
 export function loadAllowlist(repoRoot) {
@@ -188,6 +217,8 @@ export function loadAllowlist(repoRoot) {
 export function findOrphans(repoRoot) {
   const inventory = collectInventory(repoRoot)
   const executed = collectExecutedPaths(repoRoot)
+  const fullApiUnitGlob = hasFullApiUnitCoverageStep(repoRoot)
+  const coveredByApiGlob = (rel) => fullApiUnitGlob && jestGlobExecuted(rel)
   const allowlist = loadAllowlist(repoRoot)
   const allowlistedPaths = new Set()
   const invalidAllowlist = []
@@ -199,20 +230,18 @@ export function findOrphans(repoRoot) {
     allowlistedPaths.add(entry.path)
   }
   const staleAllowlist = [...allowlistedPaths].filter(
-    (p) => !inventory.includes(p) || executed.has(p) || jestGlobExecuted(p),
+    (p) => !inventory.includes(p) || executed.has(p) || coveredByApiGlob(p),
   )
   const orphans = inventory.filter(
-    (rel) => !executed.has(rel) && !jestGlobExecuted(rel) && !allowlistedPaths.has(rel),
+    (rel) => !executed.has(rel) && !coveredByApiGlob(rel) && !allowlistedPaths.has(rel),
   )
-  return { inventory, orphans, staleAllowlist, invalidAllowlist }
+  return { inventory, orphans, staleAllowlist, invalidAllowlist, fullApiUnitGlob }
 }
 
-// #887: Source-type coverage matrix. Classifies every DogruAdres source file
-// by source type so CI can apply the appropriate coverage requirement per type:
-// production TS/JS → LCOV + unit/integration tests; SQL migrations → PG16
-// migration ledger + schema/data assertions; browser/workspace → real browser
-// acceptance; .mjs/.cjs helpers → V8/Node coverage; comments/imports/type-only
-// → excluded from coverage.
+// This classifies the test-suite path inventory, not all production source
+// files. Production-source coverage is governed by coverage-source-matrix.json
+// and coverage-completeness.mjs; do not present this grouping as full source
+// coverage or as proof that any workflow run actually completed.
 export function classifySourceType(relPath){
   if(/\.unit\.(spec|test)\.[jt]sx?$|__tests__\/|^[^/]+\.test\.[jt]sx?$/.test(relPath))return "test"
   if(/Migration\d{14}\.ts$/.test(relPath))return "migration"
@@ -243,7 +272,7 @@ if (isMain) {
   const {inventory,orphans,staleAllowlist,invalidAllowlist}=findOrphans(repoRoot)
   console.log(`inventory: ${inventory.length} DogruAdres unit suites`)
   const matrix=coverageMatrix(repoRoot)
-  console.log("source-type coverage matrix:")
+  console.log("unit-test suite inventory by path type (not production coverage):")
   for(const [type,files]of matrix.entries())console.log(`  ${type}: ${files.length}`)
   if(invalidAllowlist.length){
     console.log(`INVALID allowlist entries (path+reason required): ${invalidAllowlist.join(", ")}`)
@@ -251,10 +280,13 @@ if (isMain) {
   if (staleAllowlist.length) {
     console.log(`STALE allowlist entries (missing file or now executed): ${staleAllowlist.join(", ")}`)
   }
+  if (!fullApiUnitGlob) {
+    console.log("MISSING full API TEST_TYPE=unit Jest glob with LCOV coverage; API unit suites cannot be credited to Jest glob")
+  }
   if (orphans.length) {
-    console.log("ORPHAN suites executed by no CI step:")
+    console.log("ORPHAN suites with no configured workflow run-command reference or full API Jest glob:")
     for (const rel of orphans) console.log(`  ${rel}`)
   }
-  if (orphans.length || staleAllowlist.length || invalidAllowlist.length) process.exit(1)
-  console.log("inventory guard: PASS (no orphan DogruAdres unit suites)")
+  if (!fullApiUnitGlob || orphans.length || staleAllowlist.length || invalidAllowlist.length) process.exit(1)
+  console.log("inventory guard: PASS (all inventoried suites have configured run-command references or the full API Jest glob; runtime outcomes are checked separately)")
 }

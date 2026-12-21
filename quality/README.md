@@ -10,8 +10,35 @@ This directory and its companion workflows under `.github/workflows/` implement 
   - `dependency-cruiser`, `ast-grep`, `jscpd` on source/config changes (`architecture-and-code-quality.yml`).
   - `OSV-Scanner` on `bun.lock` / `package.json` changes and `Semgrep CE` (OSS local rules only) on source changes (`security-deep-audit.yml`).
 - **Class C (Risk-based deep checks):** `StrykerJS` mutation testing on critical `dogruadres-access` and `dogruadres-vehicle` modules (`mutation-and-load-testing.yml`).
-- **Class D (Periodic weekly):** Full-history `Gitleaks`, full `actionlint`/`zizmor`, `Knip` unused inventory, `OSV-Scanner`, `Semgrep CE`, `OWASP ZAP` ephemeral baseline, `StrykerJS`, and `k6 OSS` ephemeral load smoke.
+- **Class D (Periodic weekly):** Full-history `Gitleaks`, full `actionlint`/`zizmor`, `Knip` unused inventory, `OSV-Scanner`, `Semgrep CE`, synthetic-target `OWASP ZAP`, `StrykerJS`, and synthetic `k6 OSS` smoke; additionally, separate real Medusa + disposable PG16 k6 and passive ZAP runs execute weekly on Wednesday.
 - **Class E (On-demand):** `workflow_dispatch` on all four workflows.
+
+
+## B22 source-marker inventory and extraction boundary
+
+- `quality/ci/chrome-scenario-manifest.json` inventories **207** direct line-start Chrome/PG16/activation producer markers across 17 source files: the monolithic runner, PG16 harness, R1 activation fixture and local acceptance helpers. The current declaration inventory has 199 `PASS`, 5 `OBSERVED`, and 3 `NOT TESTED` entries; these states are not interchangeable.
+- Scenario IDs are derived from the exact source path and marker text, not line numbers. A source-file Git blob SHA is pinned in the manifest; moving code without changing the marker preserves the ID, while changing marker/source content requires an explicit manifest refresh.
+- Candidate analysis tags (identity/access, Store lifecycle, Buyer/Seller commerce, documents/review, security/session and reliability) are planning metadata only. Every entry remains owned by `b22-browser-core`, uses the shared task-owned fixture boundary, and is marked `NOT_EXTRACTED` / not independently runnable.
+- The manifest extracts constant string literals written via `process.stdout.write` or `console.log`; it is a source declaration inventory, not runtime PASS evidence. Actual execution remains proven only by the exact run's producer artifact/log, required markers, artifact hashes and job conclusion. All nine producer-required core markers are cross-checked against this inventory.
+- Do not split a tagged area into a separate job until its fixture is independently created and torn down, no-cross-shard-state is demonstrated, producer provenance is exact-SHA/run-attempt bound, and the complete parallel acceptance workflow has three consecutive successful runs. The Redis Cart's natural 120-second lease and native audit/worker recovery semantics must remain unchanged.
+
+## Periodic real-application acceptance
+
+- `.github/workflows/real-api-load.yml` runs every Wednesday at **06:13 UTC** and remains available for relevant PR changes and manual dispatch. It starts a fresh real Medusa server with a disposable PostgreSQL 16.15 service, executes the measured k6 business scenarios, verifies every expected scenario check, and runs its named negative-threshold control.
+- `.github/workflows/real-application-dast.yml` runs every Wednesday at **08:13 UTC** and remains available for relevant PR changes and manual dispatch. It scans the fresh real Medusa loopback service anonymously and with a synthetic authenticated account using passive ZAP baseline checks only.
+- The scheduled jobs are separated by two hours; each has a 45-minute timeout and its own runner/database. Reports are retained for seven days. Their combined configured upper bound is 90 GitHub-hosted runner minutes per week (actual runtime is measured and usually lower). The jobs do not target production hosts, production databases, production accounts, or production documents.
+- All Medusa API success, denial and routed error responses apply `X-Content-Type-Options: nosniff`; the real Express application disables the `X-Powered-By` framework banner before response serialization. The real k6 journey asserts both headers across session, Organization, Vehicle, Quote and Inventory responses, while passive ZAP checks the actual HTTP surface.
+- The real-app jobs complement rather than replace the synthetic scheduled k6/ZAP checks. The k6 thresholds are measured CI regression guards, not production capacity claims; the ZAP workflow is passive baseline analysis, not an active penetration test.
+
+## Coverage and test-evidence contract
+
+- The blocking patch target remains **100%**, threshold **0%**, `informational: false`, and `if_not_found: failure`. Project coverage remains informational. No workflow optimisation may lower these settings, silently exclude production paths, or replace a failed required status.
+- `coverage-completeness.mjs` checks exact PR base/head revisions, changed executable AST lines, normalized LCOV records and source-matrix alternatives. An empty, malformed, truncated or unterminated LCOV report is an evidence failure; a coverage-ignore directive in changed production source is rejected rather than used to waive executable lines.
+- Alternative evidence is source-specific: for example, SQL and migration behavior must be exercised by the named disposable PostgreSQL 16 test and that test must appear in a workflow `run:` command. A step title, YAML comment, environment variable or echo-only line is not execution evidence.
+- `coverage-inventory.mjs` is a static inventory of test paths referenced by configured workflow commands. It does **not** prove that a job or step ran or passed; the actual GitHub Actions run ID, conclusion and step outcome must be inspected for that claim. API `TEST_TYPE=unit` suites are credited to the glob only while the Foundation workflow contains the complete Jest coverage step using the repository's actual `jest.config.js` test match.
+- The Foundation API unit coverage is produced by one complete Jest `TEST_TYPE=unit` glob. Repeated named subsets of the same Jest suites are not run again or uploaded as overlapping LCOV reports. Separate Bun/Node contracts, disposable PG16 tests, Chrome acceptance, security checks, and build jobs remain independent layers and are not removed by this consolidation.
+- B22 scenario sharding is not complete merely because the large runner is split into files. Preserve fixture isolation, shared native commerce ordering, Redis lock TTL and audit lease semantics. Treat the proposed parallelisation as incomplete until the full acceptance suite completes three consecutive successful runs with verified producer provenance and no cross-shard contamination.
+- Load and DAST evidence have different scopes: the scheduled k6 smoke and synthetic ZAP baseline target isolated synthetic services; real API load and real-application passive DAST have their own PR/manual triggers. Do not describe the synthetic jobs as production-environment performance or security proof.
 
 ## CI Impact Planner (`CI-IMPACT-PLAN-v1`)
 
@@ -34,16 +61,16 @@ always means `RUN`.
 
 | Tool | Verdict | Environment | Notes |
 |---|---|---|---|
-| `actionlint` | ENTEGRE EDİLECEK | GitHub runner | Workflow syntax/expression validation (`v1.7.12`, SHA256-verified) |
-| `zizmor` | ENTEGRE EDİLECEK | GitHub runner | Workflow security & SHA-pinning audit (`v1.33.1`, SHA256-verified) |
-| `Gitleaks` | ENTEGRE EDİLECEK | GitHub runner | OSS CLI only (`v8.30.1`, `--redact`, no paid Action) |
-| `dependency-cruiser` | ENTEGRE EDİLECEK | GitHub runner | ADR-0005/0006/0007 module/layer boundaries |
-| `ast-grep` | ENTEGRE EDİLECEK | GitHub runner | Fast structural rules (`0.51.3`, positive/negative tests) |
-| `jscpd` | ENTEGRE EDİLECEK | GitHub runner | Duplication threshold monitoring |
-| `Knip` | ENTEGRE EDİLECEK | GitHub runner | Periodic/dispatch unused inventory; never auto-deletes |
-| `Stryker` | ENTEGRE EDİLECEK | GitHub runner | Critical Jest unit-only mutation testing |
-| `OSV-Scanner` | ENTEGRE EDİLECEK | GitHub runner | `bun.lock` CVE audit (`v2.7.1`, SHA256-verified) |
-| `Semgrep CE` | KISMEN ENTEGRE EDİLECEK | GitHub runner | OSS-only local rules (`SEMGREP_SEND_METRICS=off`, no cloud) |
-| `OWASP ZAP` | ENTEGRE EDİLECEK | GitHub runner | Ephemeral isolated loopback target only (`schedule`/`dispatch`) |
-| `k6 OSS` | ENTEGRE EDİLECEK | GitHub runner | Ephemeral isolated loopback load test (`v2.4.0`, `schedule`/`dispatch`) |
+| `actionlint` | ENTEGRE | GitHub runner | Workflow syntax/expression validation (`v1.7.12`, SHA256-verified) |
+| `zizmor` | ENTEGRE | GitHub runner | Workflow security & SHA-pinning audit (`v1.33.1`, SHA256-verified) |
+| `Gitleaks` | ENTEGRE | GitHub runner | OSS CLI PR-diff and periodic history scans (`v8.30.1`, `--redact`, no paid Action) |
+| `dependency-cruiser` | ENTEGRE | GitHub runner | ADR-0005/0006/0007 module/layer boundaries |
+| `ast-grep` | ENTEGRE | GitHub runner | Fast structural rules (`0.51.3`, positive/negative tests) |
+| `jscpd` | ENTEGRE | GitHub runner | Duplication threshold monitoring |
+| `Knip` | ENTEGRE | GitHub runner | Periodic/dispatch unused inventory; advisory only and never auto-deletes |
+| `Stryker` | ENTEGRE | GitHub runner | Critical-path PR mutation tests plus broader periodic/dispatch execution |
+| `OSV-Scanner` | ENTEGRE | GitHub runner | `bun.lock` and dependency vulnerability audit (`v2.7.1`, SHA256-verified) |
+| `Semgrep CE` | KISMEN ENTEGRE | GitHub runner | OSS local rules (`SEMGREP_SEND_METRICS=off`); not a hosted ruleset or full commercial scan |
+| `OWASP ZAP` | KISMEN ENTEGRE | GitHub runner | Synthetic loopback baseline on schedule/dispatch; separate passive real-app DAST on relevant PRs/manual dispatch |
+| `k6 OSS` | KISMEN ENTEGRE | GitHub runner | Synthetic loopback smoke on schedule/dispatch; real Medusa + disposable PG16 load checks are PR/manual scoped, not periodic |
 | `Serena` | MEVCUT ARAÇLA KARŞILANIYOR | Not installed | Native IDE/agent + `tsc` symbol navigation sufficient without local RAM/CPU overhead |
