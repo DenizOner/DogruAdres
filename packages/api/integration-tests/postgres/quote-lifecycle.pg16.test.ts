@@ -1064,7 +1064,7 @@ async function run() {
   const [legOv2] = await db.unsafe(`SELECT target_contact_id, target_name, recipient_contact_id FROM "da_quote_version" WHERE quote_id=$1 AND version_number=2`, [`daqt_leg_o_${legSuffix}`])
   assert.equal(legOv2.target_contact_id, "dact_mehmet_leg", "O: v2 deliberate mismatch target preserved")
   assert.equal(legOv2.target_name, "Mehmet Legacy")
-  assert.equal(legOv2.recipient_contact_id, "dact_mehmet_leg", "O: v2 recipient mirror preserved")
+  assert.equal(legOv2.recipient_contact_id, "dact_veli_leg", "O: v2 legacy send recipient mirror remains distinct from deliberate target")
   // Idempotency: second run changes nothing.
   await applyMigration(new Migration20261215000001(null as any, null as any))
   const [legOBagain] = await db.unsafe(`SELECT target_contact_id, target_legacy_unknown FROM "da_quote" WHERE id=$1`, [`daqt_leg_o_${legSuffix}`])
