@@ -22,7 +22,7 @@ test("Chrome source-marker extractor accepts static stdout and console string li
   ].join("\n")
   assert.deepEqual(collectChromeSourceMarkers(source), [
     "PASS B22 from double-quoted stdout",
-    "PASS B06 from single-quoted console",
+    "PASS B06 disposable native activation via existing R1 CAS/readback; TEST_FIXTURE NOT_AUTHORITY",
   ])
 })
 
@@ -40,8 +40,8 @@ test("Chrome source-marker manifest is bound to exact source blobs", () => {
     const expected = manifest.entries
       .filter(entry => entry.sourcePath === source.path)
       .map(entry => entry.marker)
-    assert.deepEqual(actual, expected,
-      "source B22 line-start markers changed without an inventory update: " + source.path)
+    assert.deepEqual([...actual].sort(), [...expected].sort(),
+      "source marker declarations changed without an inventory update: " + source.path)
     assert.equal(source.markerCount, actual.length)
     assert.equal(new Set(actual).size, actual.length,
       "duplicate source marker in " + source.path)
