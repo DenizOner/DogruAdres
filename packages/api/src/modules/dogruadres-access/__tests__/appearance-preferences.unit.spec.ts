@@ -3,6 +3,7 @@ import { AppearancePreferencesOperations, DEFAULT_APPEARANCE } from "../platform
 import { IdentityAccessDenied, IdentitySessions } from "../sessions/identity-session"
 import DogruAdresAccessModuleService from "../service"
 import { PersonAppearance } from "../models/person-appearance"
+import { requireRegisteredModel } from "../models"
 
 const TOKEN = "a".repeat(43)
 const session = { id: "session_appearance", person_id: "daprs_appearance", auth_identity_id: "auth_appearance" }
@@ -10,6 +11,17 @@ const context = (db: any) => ({ transactionManager: db } as any)
 
 describe("KM-20 appearance preference operations", () => {
   afterEach(() => jest.restoreAllMocks())
+
+  it("fails fast only for missing Medusa model exports and accepts model definition objects", () => {
+    const definition = { modelName: "da_person_appearance" }
+    expect(requireRegisteredModel("PersonAppearance", definition)).toBe(definition)
+    expect(() => requireRegisteredModel("PersonAppearance", null)).toThrow(
+      "DOGRUADRES_MODEL_REGISTRATION_INVALID:PersonAppearance",
+    )
+    expect(() => requireRegisteredModel("PersonAppearance", undefined)).toThrow(
+      "DOGRUADRES_MODEL_REGISTRATION_INVALID:PersonAppearance",
+    )
+  })
 
   it("fails closed on an absent session without querying the preference table", async () => {
     jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(null as any)
