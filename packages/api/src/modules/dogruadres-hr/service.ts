@@ -1319,12 +1319,16 @@ export default class HrModuleService extends HrBaseService {
    * and no audit event is fabricated. System/job entry — no actor. */
   @InjectTransactionManager()
   async queueDocumentExpiryNotifications(
-    now: Date = new Date(),
-    @MedusaContext() sharedContext: SharedCtx = {},
+    now: Date | undefined,
+    @MedusaContext() sharedContext: SharedCtx,
   ): Promise<{ queued: number }> {
+    // The Medusa transaction decorator injects the required context. Keep
+    // optional scheduling time normalization in executable method code so
+    // the default path is testable without fabricating an undefined context.
+    const effectiveNow = now ?? new Date()
     const manager = this.manager_(sharedContext)
-    const fromIso = now.toISOString()
-    const toIso = new Date(now.getTime() + 30 * 86400000).toISOString()
+    const fromIso = effectiveNow.toISOString()
+    const toIso = new Date(effectiveNow.getTime() + 30 * 86400000).toISOString()
     // Keyset pagination on (valid_to, id) so documents beyond the first 500
     // are never starved by a capped scan. Each page processes up to 500
     // eligible documents; the loop continues until no more rows match.
