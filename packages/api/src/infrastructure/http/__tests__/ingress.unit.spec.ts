@@ -416,11 +416,11 @@ describe("personal HTTP error handling (unit contract)", () => {
       status: jest.fn().mockReturnThis(),
       json: jest.fn().mockReturnThis(),
     }
-    const next = jest.fn(), app = { disable: jest.fn() }
+    const next = jest.fn(), app = { disable: jest.fn() }, setHeader = res.setHeader
     handle({ type, message: "Private identity, organization and DB details" }, { app, path: "/personal/memberships" }, res, next)
     expect(app.disable).toHaveBeenCalledWith("x-powered-by")
-    expect(res.setHeader).toHaveBeenCalledWith("X-Content-Type-Options", "nosniff")
-    expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
+    expect(setHeader).toHaveBeenCalledWith("X-Content-Type-Options", "nosniff")
+    expect(setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
     expect(res.status).toHaveBeenCalledWith(status)
     expect(res.json).toHaveBeenCalledWith({ message })
     expect(JSON.stringify(res.json.mock.calls)).not.toContain("Private identity")
