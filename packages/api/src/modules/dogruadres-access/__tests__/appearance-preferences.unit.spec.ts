@@ -100,7 +100,7 @@ describe("KM-20 appearance preference operations", () => {
     expect(db.execute).toHaveBeenCalledTimes(1)
     expect(db.execute.mock.calls[0][0]).toContain("on conflict (person_id) do update")
     expect(lockSpy).toHaveBeenCalledWith(TOKEN, false, true)
-    expect(IdentitySessions.prototype.current).not.toHaveBeenCalled()
+    expect(currentSpy).not.toHaveBeenCalled()
   })
 
   it("normalizes a supplied mixed-case country before the atomic upsert", async () => {
@@ -311,6 +311,7 @@ describe("KM-20 model and public service execution", () => {
 
   it("executes the exact public save method descriptor with Person-first session locking", async () => {
     const lockSpy = jest.spyOn(IdentitySessions.prototype, "currentWithPersonLock").mockResolvedValue(session as any)
+    const currentSpy = jest.spyOn(IdentitySessions.prototype, "current")
     const db = {
       execute: jest.fn().mockResolvedValue([{
         ui_locale: "tr",
