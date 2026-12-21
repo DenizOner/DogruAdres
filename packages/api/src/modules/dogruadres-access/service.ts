@@ -495,9 +495,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   @InjectTransactionManager() async personalConsumeExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}, container?: any) { return this.exceptionalRecovery_().personalConsumeExceptionalRecovery(token, input, context, container) }
   @InjectTransactionManager() async personalCancelExceptionalRecovery(token:string,input:{request_id:string}, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalCancelExceptionalRecovery(token, input, context) }
   @InjectTransactionManager() async personalListExceptionalRecoveries(token:string, @MedusaContext() context:Context={}) { return this.exceptionalRecovery_().personalListExceptionalRecoveries(token, context) }
-  private appearance_() {
-    return new AppearancePreferencesOperations(this)
-  }
+  private appearance_() { return new AppearancePreferencesOperations(this) }
 
   @InjectTransactionManager()
   async personalAppearance(
