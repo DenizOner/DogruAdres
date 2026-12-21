@@ -723,13 +723,17 @@ describe("HR service (doubled CRUD seam)", () => {
       }
       // No protected Owners in this fixture. This is the real helper's
       // missing-table fail-safe branch, not an override of a private method.
-      if (sql.includes("to_regclass")) return [{ present: false }]
+      if (sql.includes("to_regclass")) return [{ present: true }]
+      if (sql.includes("from da_organization_membership")) return [{ person_id: "daprs_protected_owner" }]
       return []
     }
 
     const result = await svc.queueDocumentExpiryNotifications(new Date("2026-01-10T00:00:00Z"), ctx)
     expect(documentQueries).toBe(2)
-    expect(receiptSequence).toBe(501)
-    expect(result.queued).toBe(501)
+    // Every eligible document is sent to the linked employee and the one
+    // active protected Owner; the returned count is actual INSERT RETURNING
+    // evidence, not the number of documents inspected.
+    expect(receiptSequence).toBe(1002)
+    expect(result.queued).toBe(1002)
   })
 })
