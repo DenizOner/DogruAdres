@@ -68,6 +68,16 @@ import { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInpu
 
 export { DOGRUADRES_AUDIT_MODULE, type ActorReference, type ChangeMembershipInput, type FoundationAuditInput, type ProvisionOrganizationInput }
 
+// Model registrations are evaluated during module construction. Fail at boot
+// if an imported model is not a runtime constructor instead of silently
+// registering an invalid value.
+function requireRegisteredModel<T>(name: string, model: T): T {
+  if (typeof model !== "function") {
+    throw new Error(`DOGRUADRES_MODEL_REGISTRATION_INVALID:${name}`)
+  }
+  return model
+}
+
 // Historical invitation contact may distinguish Members only if SQL
 // accepts it as a conservative ASCII address. The database computes the
 // single normalized value for BOTH Owner-visible contact and the cross-page
@@ -93,7 +103,7 @@ export default class DogruAdresAccessModuleService extends MedusaService({
   PersonDeletionRequest,
   PersonEmailChange,
   PersonRecoveryRequest,
-  PersonAppearance,
+  PersonAppearance: requireRegisteredModel("PersonAppearance", PersonAppearance),
   Invitation,
   AuditEvent,
   AuditOutbox,
