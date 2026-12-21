@@ -613,6 +613,34 @@ describe("DA-QUOTE-REPAIR keyset-history executor adapters", () => {
     expect(result.next_cursor).toBeNull()
   })
 
+  it("contact-history keyset cursor preserves PostgreSQL microsecond precision", async () => {
+    const svc = makeSvc()
+    const newer = "2026-12-17T10:00:00.123456Z"
+    const older = "2026-12-17T10:00:00.123455Z"
+    const pageRows = [
+      { ...makePage()[0], id: "daqt_micro_newer", created_at: newer, _cursor_created_at: newer },
+      { ...makePage()[0], id: "daqt_micro_older", created_at: older, _cursor_created_at: older },
+    ]
+    const calls: Array<{ sql: string; params: unknown[] }> = []
+    svc.quoteHistoryPgExecute_ = async (sql: string, params: unknown[]) => {
+      if (sql.includes("FROM page")) {
+        calls.push({ sql, params })
+        return calls.length === 1 ? pageRows : [pageRows[1]]
+      }
+      return makeSend()
+    }
+
+    const first = await svc.listContactQuoteHistory(ORG, CONTACT, { limit: 1 })
+    expect(first.quotes.map((q: any) => q.id)).toEqual(["daqt_micro_newer"])
+    expect(first.has_more).toBe(true)
+    expect(calls[0].sql).toContain('"_cursor_created_at"')
+    const second = await svc.listContactQuoteHistory(ORG, CONTACT, { cursor: first.next_cursor, limit: 1 })
+    expect(calls[1].params[4]).toBe(newer)
+    expect(calls[1].params[5]).toBe(newer)
+    expect(second.quotes.map((q: any) => q.id)).toEqual(["daqt_micro_older"])
+    expect(second.has_more).toBe(false)
+  })
+
   it("__pg_connection__.raw is the second executor and unwraps .rows", async () => {
     const calls: string[] = []
     const executor = resolveQuoteHistoryExecutor_({}, { raw: async (sql: string) => { calls.push(sql); return { rows: await executeRows(sql) } } }, {})

@@ -1271,10 +1271,13 @@ async function run() {
     assert.equal(targetHistoryRow.sends.length, 0)
     const [firstHistoryRow] = contactHistoryPage1.quotes
     const [secondHistoryRow] = contactHistoryPage2.quotes
-    const firstTime = new Date(firstHistoryRow.created_at).getTime()
-    const secondTime = new Date(secondHistoryRow.created_at).getTime()
+    const exactCursor = JSON.parse(Buffer.from(contactHistoryPage1.next_cursor!, "base64url").toString("utf8"))
+    assert.match(firstHistoryRow._cursor_created_at, /^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$/)
+    assert.equal(exactCursor.t, firstHistoryRow._cursor_created_at)
+    const firstTime = String(firstHistoryRow._cursor_created_at)
+    const secondTime = String(secondHistoryRow._cursor_created_at)
     assert.ok(firstTime > secondTime || (firstTime === secondTime && firstHistoryRow.id > secondHistoryRow.id),
-      "contact-history pages preserve the exact (created_at DESC, id DESC) cursor order")
+      "contact-history pages preserve the exact microsecond (created_at DESC, id DESC) cursor order")
   })
 
   // 1b. #779 G03 PG16: draft tolerates incomplete company data, approve

@@ -155,6 +155,7 @@ export type QuoteCompanySnapshot = {
 const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
   WITH page AS (
     SELECT q."id", q."created_at",
+      to_char(q."created_at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "_cursor_created_at",
       EXISTS (
         SELECT 1 FROM "da_quote_send" s
         WHERE s."organization_id" = q."organization_id"
@@ -179,7 +180,7 @@ const QUOTE_CONTACT_HISTORY_PAGE_SQL = `
     ORDER BY q."created_at" DESC, q."id" DESC
     LIMIT ?
   )
-  SELECT q.*, COALESCE(p."is_recipient", false) AS "_is_recipient"
+  SELECT q.*, p."_cursor_created_at", COALESCE(p."is_recipient", false) AS "_is_recipient"
   FROM page p
   JOIN "da_quote" q ON q."id" = p."id" AND q."organization_id" = ?
   ORDER BY q."created_at" DESC, q."id" DESC;
@@ -601,10 +602,16 @@ export default class QuoteModuleService extends QuoteBaseService {
         })
       }
     }
+    const lastCursorTime = last && typeof last._cursor_created_at === "string" &&
+      Number.isFinite(Date.parse(last._cursor_created_at))
+      ? last._cursor_created_at
+      : last ? cursorTimeOf(last.created_at) : null
     return {
       quotes,
       has_more: hasMore,
-      next_cursor: hasMore && last ? encodeQuoteCursor({ t: cursorTimeOf(last.created_at), id: String(last.id) }) : null,
+      next_cursor: hasMore && last && lastCursorTime
+        ? encodeQuoteCursor({ t: lastCursorTime, id: String(last.id) })
+        : null,
     }
   }
   async getOrgSettings(organizationId: string) {
@@ -1663,7 +1670,10 @@ export function decodeQuoteCursor(raw: unknown): QuoteCursorKey | null {
     const keys = Object.keys(item).sort().join(",")
     if (keys !== "id,t" || typeof item.t !== "string" || typeof item.id !== "string") throw new Error("bad cursor")
     if (!/^[A-Za-z0-9_-]{1,128}$/.test(item.id) || !Number.isFinite(Date.parse(item.t))) throw new Error("bad cursor")
-    return { t: new Date(item.t).toISOString(), id: item.id }
+    // Preserve exact cursor text. Contact-history timestamps are emitted by
+    // PostgreSQL with microsecond precision; normalizing through Date would
+    // truncate them to milliseconds and can skip same-transaction rows.
+    return { t: item.t, id: item.id }
   } catch {
     throw new Error("QUOTE_CURSOR_INVALID")
   }
