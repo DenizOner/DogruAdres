@@ -57,12 +57,6 @@ jobs:
 
       - name: Validate owner-supplied assessment input
         id: input
-        env:
-          GITHUB_EVENT_PATH: ${{ github.event_path }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_ACTOR: ${{ github.actor }}
-          GITHUB_REF: ${{ github.ref }}
-          GITHUB_OUTPUT: ${{ github.output }}
         run: node quality/automation/review-gate-input.mjs "${{ runner.temp }}/pr-review-preflight/assessment.json"
 
       - name: Execute read-only gate against live GitHub state
