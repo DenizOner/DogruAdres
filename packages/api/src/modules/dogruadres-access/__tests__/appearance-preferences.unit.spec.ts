@@ -62,6 +62,44 @@ describe("KM-20 appearance preference operations", () => {
     ])
   })
 
+  it("binds null for an omitted theme field in a currency-only patch", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = { execute: jest.fn().mockResolvedValue([{
+      ui_locale: "tr",
+      display_currency: "EUR",
+      navigation_country: "TR",
+      theme_mode: "system",
+      version: 2,
+    }]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+
+    await expect(ops.personalSaveAppearance(TOKEN, { display_currency: "EUR" }, context(db))).resolves.toEqual({
+      ui_locale: "tr",
+      display_currency: "EUR",
+      navigation_country: "TR",
+      theme_mode: "system",
+    })
+    expect(db.execute).toHaveBeenCalledWith(expect.stringContaining("on conflict (person_id) do update"), [
+      "daprs_appearance", null, "EUR", null, null,
+      false, true, false, false,
+      false, true, false, false,
+    ])
+  })
+
+  it("fails closed if the atomic appearance upsert returns multiple rows", async () => {
+    jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
+    const db = { execute: jest.fn().mockResolvedValue([
+      { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "dark" },
+      { ui_locale: "en", display_currency: "EUR", navigation_country: "DE", theme_mode: "light" },
+    ]) }
+    const ops = new AppearancePreferencesOperations({} as any)
+
+    await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" }, context(db)))
+      .rejects.toBeInstanceOf(IdentityAccessDenied)
+    expect(db.execute).toHaveBeenCalledTimes(1)
+    expect(db.execute.mock.calls[0][0]).toContain("on conflict (person_id) do update")
+  })
+
   it("normalizes invalid save input to safe defaults before persisting", async () => {
     jest.spyOn(IdentitySessions.prototype, "current").mockResolvedValue(session as any)
     const db = { execute: jest.fn().mockResolvedValue([{ ui_locale: "xx", display_currency: "GBP", navigation_country: "USA", theme_mode: "automatic" }]) }
