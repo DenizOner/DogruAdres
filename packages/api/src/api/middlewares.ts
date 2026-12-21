@@ -1,6 +1,6 @@
 import { authenticate, defineMiddlewares } from "@medusajs/medusa"
 import { errorHandler, validateAndTransformBody } from "@medusajs/framework/http"
-import { nativeIngress } from "../infrastructure/http/security"
+import { applyApiResponseSecurityHeaders, nativeIngress } from "../infrastructure/http/security"
 import {
   acceptInvitationBody,
   changeMembershipBody,
@@ -12,6 +12,7 @@ import {
 
 export default defineMiddlewares({
   errorHandler: (error,req,res,next) => {
+    applyApiResponseSecurityHeaders(req,res)
     const p = req.path.toLowerCase()
     if(p==="/personal"||p.startsWith("/personal/")||p==="/organization"||p.startsWith("/organization/")||p==="/platform"||p.startsWith("/platform/")) {
       res.setHeader("Cache-Control","no-store")

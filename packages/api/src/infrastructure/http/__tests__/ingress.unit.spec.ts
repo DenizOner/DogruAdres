@@ -5,7 +5,25 @@ const routeContracts = require("../../../../integration-tests/session-vertical/p
 describe("personal ingress (unit contract only)",()=>{
   beforeEach(()=>{process.env.DOGRUADRES_IDENTITY_ENABLED="true";process.env.DOGRUADRES_PUBLIC_ORIGIN="https://example.invalid"})
   afterEach(()=>{delete process.env.DOGRUADRES_IDENTITY_ENABLED;delete process.env.DOGRUADRES_PUBLIC_ORIGIN})
-  async function probe(path:string,method="GET",authorization?:string,bound=false,body?:unknown){const next=jest.fn();const res:any={status:jest.fn().mockReturnThis(),json:jest.fn()};await nativeIngress({originalUrl:path,method,headers:{authorization},...(authorization?.startsWith('Basic ')?{auth_context:{actor_type:'api-key',actor_id:'key'}}:{}),body,scope:{resolve:()=>({personalNativeCredential:async()=>bound?{}:null,personalMachineGrant:async()=>true})}} as any,res,next);return {next,res}}
+  async function probe(path:string,method="GET",authorization?:string,bound=false,body?:unknown){
+    const next=jest.fn(),app={disable:jest.fn()},setHeader=jest.fn()
+    const res:any={setHeader,status:jest.fn().mockReturnThis(),json:jest.fn()}
+    await nativeIngress({app,originalUrl:path,method,headers:{authorization},...(authorization?.startsWith('Basic ')?{auth_context:{actor_type:'api-key',actor_id:'key'}}:{}),body,scope:{resolve:()=>({personalNativeCredential:async()=>bound?{}:null,personalMachineGrant:async()=>true})}} as any,res,next)
+    return {next,res,app}
+  }
+  it("hardens allowed and denied API responses before route handling",async()=>{
+    for(const path of ["/personal/session","/organization/vehicles","/not-allowed"]){
+      const {app,res,next}=await probe(path)
+      expect(app.disable).toHaveBeenCalledWith("x-powered-by")
+      expect(res.setHeader).toHaveBeenCalledWith("X-Content-Type-Options","nosniff")
+      if(path==="/not-allowed"){
+        expect(next).not.toHaveBeenCalled()
+        expect(res.status).toHaveBeenCalledWith(401)
+      }else{
+        expect(next).toHaveBeenCalledTimes(1)
+      }
+    }
+  })
   it("matches scoped route exports at native ingress and denies unexported methods",async()=>{
     const routes = routeContracts.publicRouteContracts("native") as Array<{path:string,methods:string[]}>
     for(const route of routes){
@@ -386,8 +404,10 @@ describe("personal HTTP error handling (unit contract)", () => {
       status: jest.fn().mockReturnThis(),
       json: jest.fn().mockReturnThis(),
     }
-    const next = jest.fn()
-    handle({ type, message: "Private identity, organization and DB details" }, { path: "/personal/memberships" }, res, next)
+    const next = jest.fn(), app = { disable: jest.fn() }
+    handle({ type, message: "Private identity, organization and DB details" }, { app, path: "/personal/memberships" }, res, next)
+    expect(app.disable).toHaveBeenCalledWith("x-powered-by")
+    expect(res.setHeader).toHaveBeenCalledWith("X-Content-Type-Options", "nosniff")
     expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", "no-store")
     expect(res.status).toHaveBeenCalledWith(status)
     expect(res.json).toHaveBeenCalledWith({ message })

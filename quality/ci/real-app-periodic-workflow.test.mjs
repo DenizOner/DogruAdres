@@ -4,6 +4,7 @@ import test from "node:test"
 
 const load = readFileSync(new URL("../../.github/workflows/real-api-load.yml", import.meta.url), "utf8")
 const dast = readFileSync(new URL("../../.github/workflows/real-application-dast.yml", import.meta.url), "utf8")
+const headerPreflight = readFileSync(new URL("../dast/real-api-security-headers.mjs", import.meta.url), "utf8")
 
 function scheduleCrons(source) {
   const on = source.match(/^on:\s*\n([\s\S]*?)^permissions:/m)?.[1] ?? ""
@@ -68,6 +69,17 @@ test("real API schedule preserves measured business scenarios and fail-closed ne
 })
 
 test("real-app DAST schedule remains passive and uses only disposable loopback runtime", () => {
+  const headerCheck = dast.indexOf("node quality/dast/real-api-security-headers.mjs")
+  const anonymousScan = dast.indexOf("zap-baseline.py")
+  assert.ok(headerCheck >= 0 && headerCheck < anonymousScan,
+    "real API response headers must be checked before the anonymous ZAP crawl")
+  for (const marker of [
+    "X-Powered-By",
+    "X-Content-Type-Options",
+    "nosniff",
+    "127.0.0.1",
+    "localhost",
+  ]) assert.ok(headerPreflight.includes(marker), "missing loopback API header contract: " + marker)
   assert.ok(dast.includes("zap-baseline.py"), "anonymous passive ZAP baseline is required")
   assert.ok(dast.includes("python3 quality/dast/zap-authenticated-scan.py"),
     "authenticated passive ZAP check is required")

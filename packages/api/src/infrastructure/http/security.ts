@@ -6,6 +6,19 @@ import { VISITOR_RATE_HEADER, verifyVisitorRateSource } from "./visitor-rate-sou
 import Access from "../../modules/dogruadres-access/service"
 
 export const enabled = () => process.env.DOGRUADRES_IDENTITY_ENABLED === "true"
+
+type ResponseSecurityRequest = {
+  app?: { disable?: (setting: string) => unknown }
+}
+type ResponseSecurityResponse = {
+  setHeader: (name: string, value: string) => unknown
+}
+
+/** Suppress framework fingerprinting and MIME sniffing on every API response. */
+export function applyApiResponseSecurityHeaders(req: ResponseSecurityRequest, res: ResponseSecurityResponse): void {
+  req.app?.disable?.("x-powered-by")
+  res.setHeader("X-Content-Type-Options", "nosniff")
+}
 export const secureCookies = () => process.env.NODE_ENV==='production'||process.env.DOGRUADRES_PUBLIC_ORIGIN?.startsWith('https://')===true
 export const access = (req: MedusaRequest): Access => req.scope.resolve("dogruadresAccess")
 
@@ -82,6 +95,9 @@ const LEGACY_GONE_PATHS = new Set([
 ])
 
 export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, next: MedusaNextFunction) {
+  // Apply before any path/authorization early return so both success and
+  // denial responses receive the same transport-level safety headers.
+  applyApiResponseSecurityHeaders(req, res)
   // Disabling the personal UI must NEVER reopen the legacy Bearer bypass.
   let path:string
   try { path=decodeURIComponent(req.originalUrl.split("?")[0]).replace(/\/{2,}/g,"/").replace(/\/$/,"").toLowerCase() }

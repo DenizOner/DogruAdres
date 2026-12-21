@@ -62,6 +62,12 @@ jobs:
           port: "9000"
           seed: "true"
 
+      - name: Verify real API security response headers before passive scans
+        shell: bash
+        env:
+          REALAPP_BASE_URL: ${{ steps.runtime.outputs.base-url }}
+        run: node quality/dast/real-api-security-headers.mjs
+
       - name: Anonymous passive baseline scan (OWASP ZAP)
         shell: bash
         env:
