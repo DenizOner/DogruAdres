@@ -1,0 +1,113 @@
+name: PR Feedback Preflight
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: Exact delivery gate to evaluate against live GitHub state
+        required: true
+        type: choice
+        options: [pre-review, pre-ready, pre-ci, check]
+      pr_number:
+        description: Pull request number
+        required: true
+        type: string
+      assessment_json:
+        description: Paste the complete sanitized feedback assessment JSON object
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+  checks: read
+  statuses: read
+  actions: read
+
+concurrency:
+  group: pr-feedback-preflight-${{ inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: ${{ github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' }}
+    name: PR feedback gate — ${{ inputs.stage }} — #${{ inputs.pr_number }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+      checks: read
+      statuses: read
+      actions: read
+    steps:
+      - name: Checkout trusted default-branch gate code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Validate owner-supplied assessment input
+        id: input
+        env:
+          GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+        run: node quality/automation/review-gate-input.mjs "${{ runner.temp }}/pr-review-preflight/assessment.json"
+
+      - name: Execute read-only gate against live GitHub state
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.input.outputs.pr }}
+          STAGE: ${{ steps.input.outputs.stage }}
+          ASSESSMENT_PATH: ${{ runner.temp }}/pr-review-preflight/assessment.json
+          OUTPUT_PATH: ${{ runner.temp }}/pr-review-preflight/gate-output.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +e
+          node quality/automation/review-gate.mjs "$STAGE" "$PR_NUMBER" "$ASSESSMENT_PATH" > "$OUTPUT_PATH" 2>&1
+          result=$?
+          set -e
+          cat "$OUTPUT_PATH"
+          echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+
+      - name: Upload exact gate output
+        if: ${{ always() && steps.gate.outputs.exit_code != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-review-gate-${{ inputs.pr_number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pr-review-preflight/gate-output.txt
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Publish run summary and enforce gate result
+        if: ${{ always() }}
+        env:
+          PR_NUMBER: ${{ inputs.pr_number }}
+          STAGE: ${{ inputs.stage }}
+          INPUT_OUTCOME: ${{ steps.input.outcome }}
+          GATE_EXIT_CODE: ${{ steps.gate.outputs.exit_code }}
+          OUTPUT_PATH: ${{ runner.temp }}/pr-review-preflight/gate-output.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "## PR feedback preflight"
+            echo "- PR: #$PR_NUMBER"
+            echo "- Stage: $STAGE"
+            echo "- Input validation: $INPUT_OUTCOME"
+            echo "- Gate exit code: ${GATE_EXIT_CODE:-not-run}"
+            echo
+            if [ -s "$OUTPUT_PATH" ]; then cat "$OUTPUT_PATH"; else echo "No gate output was produced."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$INPUT_OUTCOME" = "success"
+          test "$GATE_EXIT_CODE" = "0"
