@@ -10,8 +10,8 @@ jest.mock("../../../infrastructure/http/security", () => ({
   sessionToken: jest.fn(() => "synthetic-token"),
 }))
 
-/** KM-20 (#780) route contract: GET returns canonical prefs; POST merges
- * partial updates over current server values (never Org authority). */
+/** KM-20 (#780) route contract: GET returns canonical prefs; POST forwards
+ * only the supplied partial fields to the atomic Person-scoped upsert. */
 describe("KM-20 appearance route contract (mock-only)", () => {
   const current = { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" }
   let service: any
@@ -43,10 +43,11 @@ describe("KM-20 appearance route contract (mock-only)", () => {
     expect(res.status).toHaveBeenCalledWith(403)
   })
 
-  it("POST merges a partial update over current server values", async () => {
+  it("POST forwards only supplied fields and returns the canonical merged result", async () => {
     req.body = { ui_locale: "ar", theme_mode: "dark" }
     await POST(req, res)
-    expect(service.personalSaveAppearance).toHaveBeenCalledWith("synthetic-token", { ...current, ui_locale: "ar", theme_mode: "dark" })
+    expect(service.personalSaveAppearance).toHaveBeenCalledWith("synthetic-token", { ui_locale: "ar", theme_mode: "dark" })
+    expect(service.personalAppearance).not.toHaveBeenCalled()
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ preferences: expect.objectContaining({ ui_locale: "ar", theme_mode: "dark", display_currency: "TRY" }) }))
   })
 
@@ -99,20 +100,21 @@ describe("KM-20 appearance route contract (mock-only)", () => {
     expect(access).not.toHaveBeenCalled()
   })
 
-  it("POST rejects a missing session before attempting to save", async () => {
-    service.personalAppearance.mockResolvedValue(null)
+  it("POST denies when the save operation has no live session", async () => {
+    service.personalSaveAppearance.mockResolvedValue(null)
     req.body = { theme_mode: "dark" }
     await POST(req, res)
+    expect(service.personalSaveAppearance).toHaveBeenCalledWith("synthetic-token", { theme_mode: "dark" })
+    expect(service.personalAppearance).not.toHaveBeenCalled()
     expect(res.status).toHaveBeenCalledWith(403)
-    expect(service.personalSaveAppearance).not.toHaveBeenCalled()
   })
 
   it("POST maps persistence errors to safe unavailable response", async () => {
     service.personalSaveAppearance.mockRejectedValue(new Error("database unavailable"))
     req.body = { theme_mode: "dark" }
     await POST(req, res)
-    expect(service.personalAppearance).toHaveBeenCalledWith("synthetic-token")
-    expect(service.personalSaveAppearance).toHaveBeenCalledWith("synthetic-token", { ...current, theme_mode: "dark" })
+    expect(service.personalSaveAppearance).toHaveBeenCalledWith("synthetic-token", { theme_mode: "dark" })
+    expect(service.personalAppearance).not.toHaveBeenCalled()
     expect(res.status).toHaveBeenCalledWith(503)
     expect(res.json).toHaveBeenLastCalledWith({ message: "Unavailable" })
     expect(JSON.stringify(res.json.mock.calls)).not.toContain("database unavailable")
@@ -122,7 +124,7 @@ describe("KM-20 appearance route contract (mock-only)", () => {
     service.personalSaveAppearance.mockResolvedValue(null)
     req.body = { ui_locale: "en" }
     await POST(req, res)
-    expect(service.personalSaveAppearance).toHaveBeenCalledWith("synthetic-token", { ...current, ui_locale: "en" })
+    expect(service.personalSaveAppearance).toHaveBeenCalledWith("synthetic-token", { ui_locale: "en" })
     expect(res.status).toHaveBeenCalledWith(403)
     expect(res.json).toHaveBeenLastCalledWith({ message: "Access denied" })
   })
