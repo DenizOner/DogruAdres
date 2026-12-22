@@ -268,7 +268,7 @@ test('delivery worker processes later events while one earlier delivery is backi
 test('HTTP webhook endpoint rejects invalid signatures and durably enqueues before acknowledging', async t => {
   const delivered = []
   const deliveryStore = { enqueue: async input => { delivered.push(input); return { duplicate: false, queued: true } } }
-  const config = { webhookSecret: secret }
+  const config = { webhookSecret: secret, repository: REPOSITORY, installationId }
   let invalidated = false
   const service = { handle: async input => {
     assert.equal(delivered.length, 1, 'the event must be durable before processing')
@@ -286,6 +286,12 @@ test('HTTP webhook endpoint rejects invalid signatures and durably enqueues befo
     'x-github-delivery': delivery, 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) }, body: raw })
   assert.equal(bad.status, 401)
   assert.equal(delivered.length, 0)
+  const wrongInstallationPayload = Buffer.from(JSON.stringify({ repository: repoPayload, installation: { id: installationId + 1 }, action: 'created' }))
+  const wrongInstallationSignature = 'sha256=' + createHmac('sha256', secret).update(wrongInstallationPayload).digest('hex')
+  const wrongInstallation = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'issue_comment',
+    'x-github-delivery': '92345678-1234-4123-8123-123456789012', 'x-hub-signature-256': wrongInstallationSignature }, body: wrongInstallationPayload })
+  assert.equal(wrongInstallation.status, 403)
+  assert.equal(delivered.length, 0, 'wrong installation must be rejected before durable enqueue')
   const signature = 'sha256=' + createHmac('sha256', secret).update(raw).digest('hex')
   const good = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'issue_comment',
     'x-github-delivery': delivery, 'x-hub-signature-256': signature }, body: raw })
