@@ -59,8 +59,8 @@ export function createWebhookServer({ config, deliveryStore, service, logger = c
       return reply(response, error.statusCode ?? 503, { error: 'webhook_processing_failed', retry: (error.statusCode ?? 503) >= 500 })
     }
   })
-  server.headersTimeout = 10000
-  server.requestTimeout = 9500
+  server.headersTimeout = 7000
+  server.requestTimeout = 9000
   server.maxHeadersCount = 32
   return server
 }
