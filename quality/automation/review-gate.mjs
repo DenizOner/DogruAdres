@@ -84,7 +84,7 @@ function sessionIndependenceAnnotation(lines) {
   // Distinct opaque strings alone do not establish where execution IDs came from.
   // Without a source/provenance note, keep the relationship UNVERIFIED.
   const provenanceComplete = !!reviewerProvenance &&
-    !/\\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\\b/i.test(reviewerProvenance)
+    !/\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\b/i.test(reviewerProvenance)
   const declaredValid = ['', 'VERIFIED', 'UNVERIFIED', 'NOT_INDEPENDENT'].includes(declared)
   const independence = collision || declared === 'NOT_INDEPENDENT'
     ? 'NOT_INDEPENDENT'

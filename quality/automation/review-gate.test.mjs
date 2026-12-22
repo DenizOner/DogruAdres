@@ -1554,7 +1554,8 @@ test('review gate: confirmed same execution blocks; missing or invalid identity 
     { writer_session_ids: '', reviewer_session_id: 'reviewer-session' },
     { writer_session_ids: 'UNVERIFIED', reviewer_session_id: 'reviewer-session' },
     { writer_session_ids: 'writer-session', reviewer_session_id: '' },
-    { writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session,other-session' }
+    { writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session,other-session' },
+    { writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', reviewer_provenance: 'UNKNOWN' }
   ]) {
     const s = good()
     s.comments[0] = review(fields)
@@ -1593,11 +1594,14 @@ test('GAP gate: only a positively identified same execution blocks; UNVERIFIED i
   for (const fields of [
     { writer_session_ids: '', reviewer_session_id: '', independence: 'UNVERIFIED' },
     { writer_session_ids: 'UNVERIFIED', reviewer_session_id: 'reviewer-session', independence: 'UNVERIFIED' },
-    { writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session — execution URL', independence: 'UNVERIFIED' }
+    { writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session — execution URL', independence: 'UNVERIFIED' },
+    { writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session',
+      reviewer_provenance: 'UNKNOWN', independence: 'VERIFIED' }
   ]) {
     const unverified = good()
     unverified.comments[1] = gap({ ...fields, learning_checkpoint_version: learningCheckpointVersion(unverified.body) })
     assert.ok(!evaluate(unverified, { requireLearning: false }).failures.includes('PR-GAP-01'))
+    assert.equal(parseGapReportV3(unverified.comments[1]).independence, 'UNVERIFIED')
   }
   const omitted = good()
   omitted.comments[1] = gap({ learning_checkpoint_version: learningCheckpointVersion(omitted.body) })
