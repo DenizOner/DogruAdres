@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
 
-const workflow = readFileSync(new URL("../../.github/workflows/deploy-oracle.yml", import.meta.url), "utf8")
+const workflow = readFileSync(new URL("../../.github/workflows/deploy-oracle.yml", import.meta.url), "utf8").replace(/\r\n/g, "\n")
 const step = workflow.split("- name: Check main for changes, build, and restart services")[1]?.split("\n      - name:")[0] ?? ""
 
 function at(needle, label) {
