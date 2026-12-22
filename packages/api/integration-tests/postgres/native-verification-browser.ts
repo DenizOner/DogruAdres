@@ -328,9 +328,9 @@ export async function verifyNativeBrowser({
         "&&document.querySelector('#reg-password-confirm')?.value===" + JSON.stringify(registrationForm.password)
       ), 10000, "Chrome entered registration password")
       // The native route's exact-origin guard observes the browser Origin,
-      // not the API listener's port. Temporarily trust only this disposable
-      // loopback Storefront origin while its real form submits; restore the
-      // API-origin setting before the separate verification journey.
+      // not the API listener's port. Keep this disposable loopback Storefront
+      // origin for the entire registration/resend journey because both buttons
+      // submit to the same protected route; restore it after those requests.
       const previousRegistrationOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
       process.env.DOGRUADRES_PUBLIC_ORIGIN = `http://127.0.0.1:${storefrontPort}`
       try {
@@ -358,9 +358,6 @@ export async function verifyNativeBrowser({
           throw Error("Storefront registration did not reach the pending-verification state: " +
             JSON.stringify({ state, responseStatuses }))
         }
-      } finally {
-        if (previousRegistrationOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
-        else process.env.DOGRUADRES_PUBLIC_ORIGIN = previousRegistrationOrigin
       }
 
       const waitMail = async (count: number) => until(async () =>
@@ -435,6 +432,10 @@ export async function verifyNativeBrowser({
       process.stdout.write("PASS verification storefront registration: real Chrome form -> native Customer/AuthIdentity -> SMTP; no Person/bindings/audit before email proof\n")
       process.stdout.write("PASS verification storefront resend: actual button rotates one AuthVerification row and invalidates old token\n")
       await registrationForm.afterRegistration()
+      } finally {
+        if (previousRegistrationOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+        else process.env.DOGRUADRES_PUBLIC_ORIGIN = previousRegistrationOrigin
+      }
     }
 
     // Separate real user journey using the existing browser, Next and CDP setup.
