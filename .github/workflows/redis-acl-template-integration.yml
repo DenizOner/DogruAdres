@@ -27,36 +27,37 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Boot isolated Redis 7.4.12 with the checked-in ACL template
+      - name: Load hardened Redis config and verify ACL, AOF, RDB and loopback boundary
         shell: bash
         run: |
           set -euo pipefail
           ACL_FILE="$RUNNER_TEMP/dogruadres-redis-users.acl"
+          CONF_FILE="$RUNNER_TEMP/dogruadres-redis.conf"
           SESSION_PASS="$(openssl rand -hex 32)"
           EVENTS_PASS="$(openssl rand -hex 32)"
-          trap 'docker rm -f redis-acl-template-test >/dev/null 2>&1 || true; rm -f "$ACL_FILE"' EXIT
+          OBSERVER_PASS="$(openssl rand -hex 32)"
+          trap 'docker rm -f redis-acl-template-test >/dev/null 2>&1 || true; rm -f "$ACL_FILE" "$CONF_FILE"' EXIT
 
           sed \
             -e "s/REPLACE_WITH_STRONG_SESSION_PASSWORD/$SESSION_PASS/" \
             -e "s/REPLACE_WITH_STRONG_EVENTS_PASSWORD/$EVENTS_PASS/" \
             infra/redis/users.acl.template > "$ACL_FILE"
-          chmod 600 "$ACL_FILE"
+          # This privileged observer exists only in the disposable CI container.
+          # It is never written to the checked-in ACL template or used by apps.
+          printf '%s\n' "user ci_observer on >$OBSERVER_PASS resetkeys resetchannels +@all ~* &*" >> "$ACL_FILE"
+          cp infra/redis/redis.hardened.conf.template "$CONF_FILE"
+          chmod 600 "$ACL_FILE" "$CONF_FILE"
           REDIS_UID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -u redis')"
           REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
-          sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE"
+          sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE" "$CONF_FILE"
 
           docker run -d \
             --name redis-acl-template-test \
             --publish 127.0.0.1:16379:6379 \
             --volume "$ACL_FILE:/usr/local/etc/redis/users.acl:ro" \
+            --volume "$CONF_FILE:/usr/local/etc/redis/redis.conf:ro" \
             redis:7.4.12-alpine \
-            redis-server \
-              --bind 0.0.0.0 \
-              --port 6379 \
-              --protected-mode yes \
-              --aclfile /usr/local/etc/redis/users.acl \
-              --save "" \
-              --appendonly no >/dev/null
+            redis-server /usr/local/etc/redis/redis.conf >/dev/null
 
           for attempt in $(seq 1 30); do
             state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
@@ -65,27 +66,26 @@ jobs:
           done
           state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
           if [ "$state" != "running" ]; then
-            echo "FAIL: Redis ACL container did not remain running (state=${state:-unknown})"
+            echo "FAIL: hardened Redis config did not start (state=\${state:-unknown})"
             docker inspect --format 'container_error={{.State.Error}}' redis-acl-template-test 2>/dev/null || true
-            docker logs --tail=30 redis-acl-template-test 2>/dev/null || true
+            docker logs --tail=40 redis-acl-template-test 2>/dev/null || true
             exit 1
           fi
 
-          # The ACL file must parse and the container may publish only on host loopback.
           docker inspect redis-acl-template-test | node -e '
             let raw = "";
             process.stdin.on("data", d => raw += d);
             process.stdin.on("end", () => {
               const c = JSON.parse(raw)[0];
               const binding = c.NetworkSettings?.Ports?.["6379/tcp"]?.[0];
-              if (!binding || binding.HostIp !== "127.0.0.1" || binding.HostPort !== "16379") {
-                process.exit(1);
-              }
-              console.log("PASS: host Redis publish is restricted to 127.0.0.1");
+              const config = c.Mounts?.find(m => m.Destination === "/usr/local/etc/redis/redis.conf");
+              if (!binding || binding.HostIp !== "127.0.0.1" || binding.HostPort !== "16379" ||
+                  !config || config.RW !== false) process.exit(1);
+              console.log("PASS: hardened config mounted read-only; host publish is loopback-only");
             });
           '
 
-          # The disabled default user must reject unauthenticated requests.
+          # default is disabled; no unauthenticated commands.
           set +e
           unauth="$(docker exec redis-acl-template-test redis-cli --raw PING 2>&1)"
           unauth_rc=$?
@@ -95,8 +95,7 @@ jobs:
             exit 1
           fi
 
-          # Correct ACL credentials authenticate, but the template deliberately grants
-          # zero commands; NOPERM proves authentication succeeded without widening ACL.
+          # Named application users authenticate, but remain deny-all placeholders.
           for account in medusa_session medusa_events; do
             case "$account" in
               medusa_session) password="$SESSION_PASS" ;;
@@ -108,14 +107,13 @@ jobs:
             rc=$?
             set -e
             if ! printf '%s' "$result" | grep -qi 'NOPERM'; then
-              echo "FAIL: $account did not authenticate into the deny-all ACL policy (exit=$rc)"
+              echo "FAIL: $account did not authenticate into the intended deny-all ACL policy (exit=$rc)"
               exit 1
             fi
             unset password result
-            echo "PASS: $account authenticated and received the intended no-command permission"
           done
 
-          # Incorrect credentials must not be accepted.
+          # A bad password must be rejected.
           set +e
           wrong="$(docker exec -e REDISCLI_AUTH=definitely-wrong redis-acl-template-test \
             redis-cli --user medusa_events --raw PING 2>&1)"
@@ -126,4 +124,28 @@ jobs:
             exit 1
           fi
 
-          echo "PASS: Redis 7.4.12 parsed the ACL template; default access is disabled; named accounts authenticate; wildcard permissions remain absent."
+          # The ephemeral observer reads effective runtime config; its wildcard
+          # ACL is generated inside this disposable job only and never committed.
+          config_value() {
+            docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+              redis-cli --user ci_observer --raw CONFIG GET "$1" | tail -n 1
+          }
+          [ "$(config_value appendonly)" = "yes" ]
+          [ "$(config_value appendfsync)" = "everysec" ]
+          [ "$(config_value maxmemory-policy)" = "noeviction" ]
+          # An explicit maxmemory is deliberately blocked until production usage is measured.
+          [ "$(config_value maxmemory)" = "0" ]
+
+          docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+            redis-cli --user ci_observer BGSAVE >/dev/null
+          persistence=""
+          for attempt in $(seq 1 20); do
+            persistence="$(docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+              redis-cli --user ci_observer --raw INFO persistence)"
+            if printf '%s' "$persistence" | grep -q '^rdb_last_bgsave_status:ok'; then break; fi
+            sleep 1
+          done
+          printf '%s' "$persistence" | grep -q '^aof_enabled:1'
+          printf '%s' "$persistence" | grep -q '^aof_last_write_status:ok'
+          printf '%s' "$persistence" | grep -q '^rdb_last_bgsave_status:ok'
+          echo "PASS: Redis 7.4.12 loaded hardened config; AOF everysec, noeviction and RDB save verified; application ACLs remain deny-all; host publish remains loopback-only."
