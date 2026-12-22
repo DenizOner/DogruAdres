@@ -53,17 +53,32 @@ export function createWebhookServer({ config, deliveryStore, service, logger = c
       return reply(response, 403, { error: 'installation_mismatch' })
     }
     if (!RELEVANT_EVENTS.has(event)) return reply(response, 202, { accepted: true, ignored: true })
+    let queued
     try {
-      const result = await deliveryStore.enqueue({ deliveryId, event, payload })
-      let invalidated = false
-      if (!result.duplicate || result.queued) {
-        const outcome = await service.handle({ event, deliveryId, payload })
-        invalidated = Number(outcome?.invalidated ?? 0) > 0
-      }
-      return reply(response, 202, { accepted: true, duplicate: result.duplicate === true, queued: result.queued === true, invalidated })
+      queued = await deliveryStore.enqueue({ deliveryId, event, payload })
     } catch (error) {
-      logger.error?.('PR Gate App webhook processing failed', { event, deliveryId, statusCode: error.statusCode ?? 500, message: String(error.message ?? 'unknown').slice(0, 300) })
-      return reply(response, error.statusCode ?? 503, { error: 'webhook_processing_failed', retry: (error.statusCode ?? 503) >= 500 })
+      logger.error?.('PR Gate App could not persist webhook delivery', { event, deliveryId, message: String(error.message ?? 'unknown').slice(0, 300) })
+      return reply(response, 503, { error: 'webhook_persistence_failed' })
+    }
+
+    if (queued.duplicate && !queued.queued) {
+      return reply(response, 202, { accepted: true, duplicate: true, queued: false, invalidated: false })
+    }
+
+    try {
+      const outcome = await service.handle({ event, deliveryId, payload })
+      return reply(response, 202, {
+        accepted: true, duplicate: queued.duplicate === true, queued: queued.queued === true,
+        invalidated: Number(outcome?.invalidated ?? 0) > 0
+      })
+    } catch (error) {
+      // The event is already durable. GitHub does not automatically redeliver
+      // failed deliveries, so the local worker is the retry authority.
+      logger.error?.('PR Gate App persisted delivery for asynchronous retry', {
+        event, deliveryId, statusCode: error.statusCode ?? 500,
+        message: String(error.message ?? 'unknown').slice(0, 300)
+      })
+      return reply(response, 202, { accepted: true, duplicate: queued.duplicate === true, queued: true, deferred: true })
     }
   })
   server.headersTimeout = 7000
