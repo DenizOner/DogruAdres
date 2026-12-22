@@ -49,6 +49,8 @@ test("deployment success marker is committed only after every live HTTPS check p
   assert.match(deployStep, /echo "DEPLOYED_SHA=\$REMOTE_SHA"/)
   assert.doesNotMatch(deployStep, /printf [^\n]*\$REMOTE_SHA[^\n]*MARKER_FILE/)
   assert.match(deployStep, /deployed_sha=\$DEPLOYED_SHA/)
+  assert.match(deployStep, /PULLED_SHA=\$\(git rev-parse HEAD\)/)
+  assert.match(deployStep, /\$PULLED_SHA" != "\$REMOTE_SHA/)
 
   assert.match(verifyAndFinalize, /Verify live HTTPS endpoints[\s\S]*?Finalize successful deployment marker/)
   assert.match(finalizeStep, /success\(\) && steps\.deploy_server\.outputs\.skipped != 'true'/)
