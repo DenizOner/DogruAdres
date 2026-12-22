@@ -81,9 +81,14 @@ function sessionIndependenceAnnotation(lines) {
   const declared = optionalReportField(lines, 'independence')
   const check = validateSessionIndependence(writerSessionIds, reviewerSessionId)
   const collision = check.reasons.includes('REVIEWER_IS_WRITER')
+  // Distinct opaque strings alone do not establish where execution IDs came from.
+  // Without a source/provenance note, keep the relationship UNVERIFIED.
+  const provenanceComplete = !!reviewerProvenance &&
+    !/\\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\\b/i.test(reviewerProvenance)
+  const declaredValid = ['', 'VERIFIED', 'UNVERIFIED', 'NOT_INDEPENDENT'].includes(declared)
   const independence = collision || declared === 'NOT_INDEPENDENT'
     ? 'NOT_INDEPENDENT'
-    : declared === 'UNVERIFIED' || (declared === 'VERIFIED' && !check.valid) || !check.valid
+    : declared === 'UNVERIFIED' || !check.valid || !provenanceComplete || !declaredValid
       ? 'UNVERIFIED' : 'VERIFIED'
   const independenceNote = optionalReportField(lines, 'independence_note') ||
     (independence === 'UNVERIFIED'

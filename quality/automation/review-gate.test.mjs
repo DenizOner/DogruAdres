@@ -1569,6 +1569,15 @@ test('review gate: confirmed same execution blocks; missing or invalid identity 
   assert.ok(!evaluate(missing).failures.includes('PR-READY-03'))
   assert.equal(reviewStateDiagnostics(missing).reports[0].independence, 'UNVERIFIED')
 })
+test('review gate: distinct IDs without reviewer provenance remain UNVERIFIED', () => {
+  const s = good()
+  s.comments[0] = review({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  s.comments[0].body = s.comments[0].body.split('\\n')
+    .filter(line => !line.startsWith('reviewer_provenance:'))
+    .join('\\n')
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+  assert.equal(reviewStateDiagnostics(s).reports[0].independence, 'UNVERIFIED')
+})
 test('review gate: same denizoner account with distinct sessions still passes PR-READY-03', () => {
   const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
@@ -1598,6 +1607,16 @@ test('GAP gate: only a positively identified same execution blocks; UNVERIFIED i
   assert.ok(!evaluate(omitted, { requireLearning: false }).failures.includes('PR-GAP-01'))
   const parsedOmitted = parseGapReportV3(omitted.comments[1])
   assert.equal(parsedOmitted.independence, 'UNVERIFIED')
+})
+test('GAP gate: distinct IDs without reviewer provenance remain UNVERIFIED', () => {
+  const s = good()
+  s.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B',
+    learning_checkpoint_version: learningCheckpointVersion(s.body) })
+  s.comments[1].body = s.comments[1].body.split('\\n')
+    .filter(line => !line.startsWith('reviewer_provenance:'))
+    .join('\\n')
+  assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
+  assert.equal(parseGapReportV3(s.comments[1]).independence, 'UNVERIFIED')
 })
 
 test('review gate: malformed reviewer identity is UNVERIFIED and non-blocking', () => {
