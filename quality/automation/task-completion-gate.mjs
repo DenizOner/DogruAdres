@@ -722,12 +722,15 @@ export function checkTask(scope, report, closure, options = {}) {
     ws.every(w => typeof w === 'string' && /^[^\s,;]+$/.test(w) && !/^(?:UNVERIFIED|UNKNOWN|BLOCKED)$/i.test(w))
   const reviewerId = text(report.reviewerSessionId) ? report.reviewerSessionId.trim() : ''
   const sessionCheck = validateSessionIndependence(wsOk ? ws.join(',') : '', reviewerId)
+  // Treat only valid opaque execution tokens as positive identity evidence.
+  // Placeholders and malformed/free-text values remain UNVERIFIED, not collisions.
+  const isOpaqueExecutionId = value => typeof value === 'string' &&
+    /^[^\\s,;]+$/.test(value) && !/^(?:UNVERIFIED|UNKNOWN|BLOCKED)$/i.test(value)
   const knownWriterIds = [
     ...(Array.isArray(scope.writers) ? scope.writers : []),
-    ...(Array.isArray(ws) ? ws.filter(x => typeof x === 'string') : [])
-  ]
-  const confirmedSameExecution = !!reviewerId && knownWriterIds.some(id =>
-    typeof id === 'string' && id.trim() === reviewerId)
+    ...(Array.isArray(ws) ? ws : [])
+  ].filter(isOpaqueExecutionId)
+  const confirmedSameExecution = isOpaqueExecutionId(reviewerId) && knownWriterIds.includes(reviewerId)
   need(!confirmedSameExecution && report.independence !== 'NOT_INDEPENDENT',
     'Reviewer execution is known to match a writer execution')
   need(report.readOnly === true, 'Parent auditor must remain strictly read-only')

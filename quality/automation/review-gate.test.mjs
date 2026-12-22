@@ -959,13 +959,13 @@ test('feedback inventory fails closed for ambiguous or incomplete metadata', () 
 })
 
 // Parent-task completion remains separate from per-PR gates and uses the same CI test entry point.
-function taskFixture() {
+function taskFixture(writers=['author-1','worker-2']) {
   const bytes = new Map([['/private/request','Original assignment'],['/private/amendment','Owner approved amendment'],
     ['/private/issue','Canonical issue'],['/private/artifact','Actual analysis artifact']])
   const digestFile = file => createHash('sha256').update(bytes.get(file)).digest('hex')
   const src = (id,kind,file) => ({id,kind,file,reference:id,revision:'v1',sha256:digestFile(file)})
   const scope = {schema:'TASK-SCOPE-v1',task:'parent-1',outcome:'Integrated outcome',ref:'refs/heads/main',
-    writers:['author-1','worker-2'],
+    writers:[...writers],
     sources:[src('S1','assignment','/private/request'),src('S2','amendment','/private/amendment'),src('S3','issue','/private/issue')],
     requirements:[
       {id:'R1',description:'Whole journey',sources:['S1','S3'],disposition:'required',
@@ -1069,6 +1069,15 @@ test('task completion: known self-review and non-read-only audit block; unverifi
     assert.equal(result.independence,'UNVERIFIED')
     assert.match(result.independenceNote,/informational annotation only/)
   }
+
+  const placeholderScope=taskFixture(['UNVERIFIED'])
+  const placeholder=placeholderScope.make()
+  placeholder.report.reviewerSessionId='UNVERIFIED'
+  placeholder.report.independence='UNVERIFIED'
+  placeholder.closure.reportVersion=reportVersion(placeholder.report)
+  const placeholderResult=checkTask(placeholderScope.scope,placeholder.report,placeholder.closure,placeholderScope.options)
+  assert.equal(placeholderResult.result,'TASK COMPLETION METADATA VERIFIED')
+  assert.equal(placeholderResult.independence,'UNVERIFIED')
 })
 test('new amendments, changed captured bytes, dirty or moved integration and artifacts invalidate task acceptance',()=>{
   const f=taskFixture(), r=f.make()
