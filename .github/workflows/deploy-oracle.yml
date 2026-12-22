@@ -3,19 +3,11 @@ name: Deploy to Oracle
 on:
   workflow_dispatch:
     inputs:
-      skip_healthcheck:
-        description: "Skip post-deploy HTTPS healthcheck"
-        required: false
-        default: false
-        type: boolean
       force_deploy:
         description: "Rebuild and restart even if server is already on latest main"
         required: false
-        default: true
+        default: false
         type: boolean
-  schedule:
-    # 05:30 TRT (UTC+3) every day = 02:30 UTC
-    - cron: "30 2 * * *"
 
 permissions:
   contents: read
@@ -29,8 +21,8 @@ jobs:
     name: Deploy main to Oracle
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: ${{ github.event_name == 'schedule' && 'production-auto' || 'production' }}
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)
+    environment: production
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
 
     steps:
       - name: Validate secrets and branch
@@ -62,7 +54,6 @@ jobs:
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
-          EVENT_NAME: ${{ github.event_name }}
           FORCE_DEPLOY: ${{ inputs.force_deploy }}
         run: |
           set -euo pipefail
@@ -73,10 +64,9 @@ jobs:
             -o ConnectTimeout=15 \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$EVENT_NAME" "$FORCE_DEPLOY" <<'EOF' | tee "$STATUS_FILE"
+            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$FORCE_DEPLOY" <<'EOF' | tee "$STATUS_FILE"
           set -euo pipefail
-          EVENT_NAME="${1:-}"
-          FORCE_DEPLOY="${2:-}"
+          FORCE_DEPLOY="${1:-}"
           cd "$HOME/DogruAdres"
 
           # Reset temporary/generated files and verify tracked worktree is clean
@@ -89,18 +79,23 @@ jobs:
           git fetch origin main
           git checkout main
 
-          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha"
+          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha-v2"
           DEPLOYED_SHA=$(cat "$MARKER_FILE" 2>/dev/null || true)
           REMOTE_SHA=$(git rev-parse origin/main)
           echo "Last deployed SHA: ${DEPLOYED_SHA:-none} | origin/main: $REMOTE_SHA"
 
-          if [ "$DEPLOYED_SHA" = "$REMOTE_SHA" ] && { [ "$EVENT_NAME" = "schedule" ] || [ "$FORCE_DEPLOY" != "true" ]; }; then
+          if [ "$DEPLOYED_SHA" = "$REMOTE_SHA" ] && [ "$FORCE_DEPLOY" != "true" ]; then
             echo "No new commits on origin/main since last successful deploy. Skipping build and restart."
             echo "DEPLOY_SKIPPED=true"
             exit 0
           fi
 
           git pull --ff-only origin main
+          PULLED_SHA=$(git rev-parse HEAD)
+          if [ "$PULLED_SHA" != "$REMOTE_SHA" ]; then
+            echo "::error::origin/main advanced during deploy preparation; refusing to migrate or build an unpinned revision."
+            exit 1
+          fi
           bun install --frozen-lockfile
 
           # Production migration window (owner-authorized 2026-12-13):
@@ -200,19 +195,25 @@ jobs:
             fi
             sleep 2
           done
-          printf '%s\n' "$REMOTE_SHA" > "$MARKER_FILE"
           echo "DEPLOY_SKIPPED=false"
+          echo "DEPLOYED_SHA=$REMOTE_SHA"
           EOF
 
           if grep -q "DEPLOY_SKIPPED=true" "$STATUS_FILE"; then
             echo "skipped=true" >> "$GITHUB_OUTPUT"
           else
+            DEPLOYED_SHA="$(sed -n 's/^DEPLOYED_SHA=//p' "$STATUS_FILE" | tail -n 1)"
+            if [[ ! "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              rm -f "$STATUS_FILE"
+              echo "::error::Deploy did not return one valid 40-character commit SHA."
+              exit 1
+            fi
             echo "skipped=false" >> "$GITHUB_OUTPUT"
+            echo "deployed_sha=$DEPLOYED_SHA" >> "$GITHUB_OUTPUT"
           fi
           rm -f "$STATUS_FILE"
 
       - name: Verify live HTTPS endpoints
-        if: ${{ !inputs.skip_healthcheck && steps.deploy_server.outputs.skipped != 'true' }}
         run: |
           sleep 3
           HOME_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr)
@@ -231,6 +232,44 @@ jobs:
             echo "::error::Unexpected status for /personal (backend): $PERSONAL_CODE"
             exit 1
           fi
+
+      - name: Finalize successful deployment marker
+        if: ${{ success() && steps.deploy_server.outputs.skipped != 'true' }}
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          DEPLOYED_SHA: ${{ steps.deploy_server.outputs.deployed_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Missing or invalid deployed SHA; refusing to record deployment success."
+            exit 1
+          fi
+          ssh \
+            -i "$HOME/.ssh/deploy_key" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$DEPLOYED_SHA" <<'EOF'
+          set -euo pipefail
+          EXPECTED_SHA="$1"
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          cd "$HOME/DogruAdres"
+          CURRENT_SHA="$(git rev-parse HEAD)"
+          REMOTE_MAIN_SHA="$(git ls-remote origin refs/heads/main | awk 'NR == 1 {print $1}')"
+          if [[ "$CURRENT_SHA" != "$EXPECTED_SHA" || "$REMOTE_MAIN_SHA" != "$EXPECTED_SHA" ]]; then
+            echo "::error::Deployed SHA no longer matches the checked-out main and origin/main; refusing to mark success."
+            exit 1
+          fi
+          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha-v2"
+          TEMP_MARKER="${MARKER_FILE}.tmp.$$"
+          umask 077
+          printf '%s\n' "$EXPECTED_SHA" > "$TEMP_MARKER"
+          chmod 600 "$TEMP_MARKER"
+          mv -f "$TEMP_MARKER" "$MARKER_FILE"
+          echo "Successful deployment marker finalized after all HTTPS checks."
+          EOF
 
       - name: Clean up SSH credentials
         if: always()
