@@ -90,6 +90,28 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   })()
   if (!validation) return res.status(503).json({message:"Authentication temporarily unavailable"})
   if (!validation.authIdentity) return res.status(401).json({message:"Additional verification required"})
+
+  // A password proves control of the credential, not mailbox ownership.
+  // Refuse to create a Person session until the native email proof is committed.
+  const appMetadata=validation.authIdentity.app_metadata??{}
+  const actorContext=typeof appMetadata.customer_id==="string"
+    ? {actor_type:"customer" as const,actor_id:appMetadata.customer_id}
+    : typeof appMetadata.member_id==="string"
+      ? {actor_type:"member" as const,actor_id:appMetadata.member_id}
+      : typeof appMetadata.user_id==="string"
+        ? {actor_type:"user" as const,actor_id:appMetadata.user_id}
+        : null
+  if(!actorContext)return res.status(403).json({message:"Email verification required"})
+  let verifiedEmail:string|null
+  try{
+    verifiedEmail=await verifiedEmailForActorContext(req,{
+      actor_type:actorContext.actor_type,actor_id:actorContext.actor_id,
+      auth_identity_id:authIdentityId,auth_provider:"emailpass",
+      user_metadata:validation.authIdentity.user_metadata??{},
+    })
+  }catch{return res.status(503).json({message:"Email verification status unavailable"})}
+  if(!verifiedEmail)return res.status(403).json({message:"Email verification required"})
+
   const mfaChallenge = validation.mfaChallenge
   if (mfaChallenge) {
     const pending = await (async () => {
