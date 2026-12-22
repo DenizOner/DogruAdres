@@ -107,7 +107,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     verifiedEmail=await verifiedEmailForActorContext(req,{
       actor_type:actorContext.actor_type,actor_id:actorContext.actor_id,
       auth_identity_id:authIdentityId,auth_provider:"emailpass",
-      user_metadata:validation.authIdentity.user_metadata??{},
+      user_metadata:{},
     })
   }catch{return res.status(503).json({message:"Email verification status unavailable"})}
   if(!verifiedEmail)return res.status(403).json({message:"Email verification required"})
