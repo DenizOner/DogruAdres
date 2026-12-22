@@ -269,7 +269,14 @@ test('HTTP webhook endpoint rejects invalid signatures and durably enqueues befo
   const delivered = []
   const deliveryStore = { enqueue: async input => { delivered.push(input); return { duplicate: false, queued: true } } }
   const config = { webhookSecret: secret }
-  const server = createWebhookServer({ config, deliveryStore, logger: { warn() {}, error() {} } })
+  let invalidated = false
+  const service = { handle: async input => {
+    assert.equal(delivered.length, 1, 'the event must be durable before processing')
+    assert.equal(input.deliveryId, delivery)
+    invalidated = true
+    return { invalidated: 1 }
+  } }
+  const server = createWebhookServer({ config, deliveryStore, service, logger: { warn() {}, error() {} } })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const address = server.address()
@@ -286,4 +293,6 @@ test('HTTP webhook endpoint rejects invalid signatures and durably enqueues befo
   assert.equal(delivered.length, 1)
   assert.equal(delivered[0].deliveryId, delivery)
   assert.equal(delivered[0].event, 'issue_comment')
+  assert.equal(invalidated, true, 'the pending invalidation must finish before HTTP 202 is returned')
+  assert.equal((await good.json()).invalidated, true)
 })
