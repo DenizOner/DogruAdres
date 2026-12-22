@@ -1,0 +1,120 @@
+name: Medusa Redis Event Bus integration
+
+on:
+  pull_request:
+    paths:
+      - "packages/api/medusa-config.ts"
+      - "packages/api/src/infrastructure/config/event-bus-config.ts"
+      - "packages/api/src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts"
+      - "packages/api/package.json"
+      - "bun.lock"
+      - ".github/workflows/medusa-redis-event-bus-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: medusa-redis-event-bus-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  redis-event-bus:
+    name: Medusa 2.22.3 real Redis publish/subscribe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16.15
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci-only-not-a-secret
+          POSTGRES_DB: dogruadres_event_bus_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d dogruadres_event_bus_ci"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    steps:
+      - name: Checkout exact PR revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24.22.1'
+          package-manager-cache: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: '1.4.2'
+          no-cache: true
+
+      - name: Install locked workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Start isolated Redis 7.4.12 with a CI-only authenticated account
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACL_FILE="$RUNNER_TEMP/dogruadres-event-bus-users.acl"
+          REDIS_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$REDIS_PASSWORD"
+
+          printf 'user default off resetkeys resetchannels -@all\nuser medusa_events on >%s ~* &* +@all\n' "$REDIS_PASSWORD" > "$ACL_FILE"
+          chmod 600 "$ACL_FILE"
+          REDIS_UID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -u redis')"
+          REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
+          sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE"
+
+          docker run -d \
+            --name dogruadres-event-bus-redis \
+            --publish 127.0.0.1:16379:6379 \
+            --volume "$ACL_FILE:/usr/local/etc/redis/users.acl:ro" \
+            redis:7.4.12-alpine \
+            redis-server \
+              --bind 0.0.0.0 \
+              --port 6379 \
+              --protected-mode yes \
+              --aclfile /usr/local/etc/redis/users.acl \
+              --save "" \
+              --appendonly no >/dev/null
+
+          for attempt in $(seq 1 30); do
+            set +e
+            PONG="$(docker exec -e REDISCLI_AUTH="$REDIS_PASSWORD" dogruadres-event-bus-redis redis-cli --user medusa_events --raw PING 2>&1)"
+            RC=$?
+            set -e
+            if [ "$RC" -eq 0 ] && [ "$PONG" = "PONG" ]; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "Redis did not become ready for the authenticated integration account."
+              docker logs --tail=40 dogruadres-event-bus-redis
+              exit 1
+            fi
+            sleep 1
+          done
+
+          echo "EVENTS_REDIS_URL=redis://medusa_events:$REDIS_PASSWORD@127.0.0.1:16379" >> "$GITHUB_ENV"
+          echo "Redis 7.4.12 is ready with a CI-only medusa_events ACL account."
+
+      - name: Verify authenticated Redis Event Bus publish/subscribe with real Medusa module
+        working-directory: packages/api
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgres://ci:ci-only-not-a-secret@127.0.0.1:5432/dogruadres_event_bus_ci
+          EVENTS_REDIS_URL: ${{ env.EVENTS_REDIS_URL }}
+        run: bun run test:integration:modules --runTestsByPath src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts
+
+      - name: Remove isolated Redis and temporary ACL
+        if: always()
+        shell: bash
+        run: |
+          docker rm -f dogruadres-event-bus-redis >/dev/null 2>&1 || true
+          rm -f "$RUNNER_TEMP/dogruadres-event-bus-users.acl"
