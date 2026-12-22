@@ -12,7 +12,7 @@ export interface EventBusModuleEntry {
   }
 }
 
-export const parseEventsRedisUrl = (rawUrl: string): URL => {
+export function parseEventsRedisUrl(rawUrl: string): URL {
   try {
     return new URL(rawUrl)
   } catch {
