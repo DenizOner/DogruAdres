@@ -947,6 +947,7 @@ export async function verifyPersonalRegistrationHttp(
       "Unverified native Customer must not receive a Personal session cookie")
     assert.equal(await count("da_browser_session"), before.sessions,
       "Rejected pre-verification login must not persist a browser session")
+    process.stdout.write("PASS verification registration resend: same-credential retry rotates one native AuthVerification token, invalidates the previous link and sends one replacement; no Person, bindings, audit, security outbox or session before mailbox proof\\n")
     process.stdout.write("PASS verification registration: real HTTP -> native Customer/AuthIdentity -> SMTP pending AuthVerification; no Person/bindings/audit/session before mailbox proof\\n")
     return { identityId, message, previousMessage }
   } finally {
