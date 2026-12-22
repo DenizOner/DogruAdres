@@ -26,10 +26,13 @@ describe("verify-email route unit tests", () => {
         callback(transactionManager),
       ),
     }
-    const resolve = jest.fn((key: string) =>
-      key === ContainerRegistrationKeys.MANAGER ? manager : authService,
-    )
-    return { scope: { resolve }, query, knex, manager, transactionManager }
+    const diagnosticLogger = { error: jest.fn() }
+    const resolve = jest.fn((key: string) => {
+      if (key === ContainerRegistrationKeys.MANAGER) return manager
+      if (key === ContainerRegistrationKeys.LOGGER) return diagnosticLogger
+      return authService
+    })
+    return { scope: { resolve }, query, knex, manager, transactionManager, diagnosticLogger }
   }
 
   describe("GET /auth/verify-email (Safe Landing)", () => {
@@ -394,6 +397,11 @@ describe("verify-email route unit tests", () => {
       expect(res.status).toHaveBeenCalledWith(400)
       expect(res.json).toHaveBeenCalledWith({ message: "Verification could not be completed" })
       expect(JSON.stringify(res.json.mock.calls)).not.toContain("private provider failure")
+      expect(confirmation.diagnosticLogger.error).toHaveBeenCalledWith(
+        "[DogruAdres] native verification confirmation failed",
+        expect.objectContaining({ stage: "native_auth_confirmation", name: "Error" }),
+      )
+      expect(JSON.stringify(confirmation.diagnosticLogger.error.mock.calls)).not.toContain("private provider failure")
     })
 
     it("maps a consumed native token to HTTP 409", async () => {
