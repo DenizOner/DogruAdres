@@ -221,6 +221,11 @@ export async function verifyNativeHttp(
     let beforeIdentityCount: number | undefined
     let beforeCustomerCount: number | undefined
     let beforePersonCount: number | undefined
+    let beforeMappingCount: number | undefined
+    let beforeLoginBindingCount: number | undefined
+    let beforeVerifiedBindingCount: number | undefined
+    let beforeAuditCount: number | undefined
+    let beforeOutboxCount: number | undefined
     const captureBeforeFirstConfirmation = async () => {
       protectedBefore = await verificationBoundarySnapshot(pg)
       authBefore = JSON.stringify(await pg("auth_identity").orderBy("id"))
@@ -230,6 +235,11 @@ export async function verifyNativeHttp(
       beforeIdentityCount = Number((await pg("auth_identity").count("*").first())!.count)
       beforeCustomerCount = Number((await pg("customer").count("*").first())!.count)
       beforePersonCount = Number((await pg("da_person").count("*").first())!.count)
+      beforeMappingCount = Number((await pg("da_actor_mapping").count("*").first())!.count)
+      beforeLoginBindingCount = Number((await pg("da_login_binding").count("*").first())!.count)
+      beforeVerifiedBindingCount = Number((await pg("da_verified_actor_binding").count("*").first())!.count)
+      beforeAuditCount = Number((await pg("da_audit_event").count("*").first())!.count)
+      beforeOutboxCount = Number((await pg("da_security_outbox").count("*").first())!.count)
     }
 
     // Real Medusa CORS preflight verification: loopback Storefront origin gets 204 with credentials; unauthorized origin denied.
@@ -389,8 +399,54 @@ export async function verifyNativeHttp(
         ), notificationsBeforeRetry)
         assert.equal(Number((await pg("auth_identity").count("*").first())!.count), beforeIdentityCount)
         assert.equal(Number((await pg("customer").count("*").first())!.count), beforeCustomerCount)
-        assert.equal(Number((await pg("da_person").count("*").first())!.count), beforePersonCount)
+        assert.equal(Number((await pg("da_person").count("*").first())!.count), beforePersonCount! + 1,
+          "Only the verified retry may create the canonical Person")
+        assert.equal(Number((await pg("da_actor_mapping").count("*").first())!.count), beforeMappingCount! + 1)
+        assert.equal(Number((await pg("da_login_binding").count("*").first())!.count), beforeLoginBindingCount! + 1)
+        assert.equal(Number((await pg("da_verified_actor_binding").count("*").first())!.count), beforeVerifiedBindingCount! + 1)
+        assert.equal(Number((await pg("da_audit_event").count("*").first())!.count), beforeAuditCount! + 1)
+        assert.equal(Number((await pg("da_security_outbox").count("*").first())!.count), beforeOutboxCount! + 1)
         assert.equal(Number((await pg("auth_verification").count("*").first())!.count), verificationCount)
+
+        const customer = await pg("customer").where({ email: recipient }).whereNull("deleted_at").first()
+        assert.ok(customer?.id, "Verified retry must resolve the same native Customer")
+        const loginBinding = await pg("da_login_binding").where({
+          auth_identity_id: identityId, actor_type: "customer", actor_id: customer.id,
+        }).whereNull("revoked_at").first()
+        assert.ok(loginBinding?.person_id && loginBinding.verified_at,
+          "Canonical login binding must be created only after mailbox proof")
+        const verifiedBinding = await pg("da_verified_actor_binding").where({
+          person_id: loginBinding.person_id, auth_identity_id: identityId,
+          actor_type: "customer", actor_id: customer.id,
+        }).whereNull("revoked_at").first()
+        assert.equal(verifiedBinding?.proof_reference, "native-email-verification")
+        assert.ok(verifiedBinding?.verified_at)
+        const personAudit = await pg("da_audit_event").where({
+          action: "person.registered", target_id: loginBinding.person_id,
+        }).first()
+        assert.equal(personAudit?.new_values?.email_verification_claimed, true,
+          "Person registration audit must record the confirmed native email proof")
+        assert.ok(await pg("da_security_outbox").where({ source_audit_event_id: personAudit.id }).first())
+
+        const secondVerifiedRetry = await fetch(origin + "/personal/register", {
+          method: "POST",
+          headers: { Origin: origin, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            first_name: "SMTP", last_name: "Acceptance", email: recipient,
+            password: registration.password, mobile_phone: "+905551234567",
+          }),
+          redirect: "error", signal: AbortSignal.timeout(20000),
+        })
+        assert.equal(secondVerifiedRetry.status, 200)
+        assert.deepEqual(await secondVerifiedRetry.json(), { registered: true, next_step: "personal_login" })
+        assert.equal(Number((await pg("da_person").count("*").first())!.count), beforePersonCount! + 1,
+          "Repeated verified retry must not create another Person")
+        assert.equal(Number((await pg("da_login_binding").count("*").first())!.count), beforeLoginBindingCount! + 1)
+        assert.equal(Number((await pg("da_verified_actor_binding").count("*").first())!.count), beforeVerifiedBindingCount! + 1)
+        assert.equal(Number((await pg("da_audit_event").count("*").first())!.count), beforeAuditCount! + 1)
+        assert.equal(Number((await pg("da_security_outbox").count("*").first())!.count), beforeOutboxCount! + 1)
+        assert.equal(registration.messages.length, messagesBeforeRetry,
+          "Repeated verified retry must not send another verification email")
 
         const login = await fetch(origin + "/personal/session", {
           method: "POST",
