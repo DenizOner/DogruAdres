@@ -28,7 +28,7 @@ test("real PostgreSQL 16 migration acceptance is the executable evidence for DB 
   const cases = [
     ["packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", "quote-migrations", "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts", "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"],
     ["packages/api/src/modules/dogruadres-hr/migrations/Migration20261215150000.ts", "hr-migrations", "packages/api/integration-tests/postgres/hr-module.pg16.test.ts", "bun integration-tests/postgres/hr-module.pg16.test.ts"],
-    ["packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts", "appearance-migration", "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts", "bun integration-tests/postgres/appearance-km22.pg16.test.ts"],
+    ["packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts", "appearance-migration", "packages/api/integration-tests/postgres/appearance-preferences.pg16.test.ts", "bun integration-tests/postgres/appearance-preferences.pg16.test.ts"],
   ]
   for (const [path, id, testFile, command] of cases) {
     const rule = classifyCoverageSource(path)
@@ -37,6 +37,12 @@ test("real PostgreSQL 16 migration acceptance is the executable evidence for DB 
     assert.ok(rule.requiredFiles.includes(testFile), path)
     assert.ok(rule.requiredWorkflowText.includes(command), path)
   }
+  // Appearance migrations use exact disposable-PG16 alternative evidence rather than LCOV AST coverage.
+  const appearance = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
+  assert.equal(appearance.id, "appearance-migration")
+  assert.equal(appearance.requiredCheck, "MFA migration and transaction — isolated PostgreSQL 16")
+  assert.deepEqual(appearance.requiredFiles, ["packages/api/integration-tests/postgres/appearance-preferences.pg16.test.ts"])
+  assert.deepEqual(appearance.requiredWorkflowText, ["bun integration-tests/postgres/appearance-preferences.pg16.test.ts"])
   assert.equal(classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261017135550.ts").mode, "lcov-ast")
 })
 
@@ -94,7 +100,7 @@ test("quote, HR and appearance migrations require exact PostgreSQL 16 execution 
   const cases = [
     ["packages/api/src/modules/dogruadres-quote/migrations/Migration20261215000001.ts", "quote-migrations", "packages/api/integration-tests/postgres/quote-lifecycle.pg16.test.ts", "bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"],
     ["packages/api/src/modules/dogruadres-hr/migrations/Migration20261215150000.ts", "hr-migrations", "packages/api/integration-tests/postgres/hr-module.pg16.test.ts", "bun integration-tests/postgres/hr-module.pg16.test.ts"],
-    ["packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts", "appearance-migration", "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts", "bun integration-tests/postgres/appearance-km22.pg16.test.ts"],
+    ["packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts", "appearance-migration", "packages/api/integration-tests/postgres/appearance-preferences.pg16.test.ts", "bun integration-tests/postgres/appearance-preferences.pg16.test.ts"],
   ]
   for (const [path, id, testFile, workflowText] of cases) {
     const rule = classifyCoverageSource(path)
@@ -103,7 +109,13 @@ test("quote, HR and appearance migrations require exact PostgreSQL 16 execution 
     assert.ok(rule.requiredFiles.includes(testFile), path)
     assert.ok(rule.requiredWorkflowText.includes(workflowText), path)
   }
-  assert.equal(classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261017135550.ts").mode, "lcov-ast")
+  // Appearance migrations use exact disposable-PG16 alternative evidence rather than LCOV AST coverage.
+  const appearance = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
+  assert.equal(appearance.id, "appearance-migration")
+  assert.equal(appearance.mode, "alternative")
+  assert.equal(appearance.requiredCheck, "MFA migration and transaction — isolated PostgreSQL 16")
+  assert.deepEqual(appearance.requiredFiles, ["packages/api/integration-tests/postgres/appearance-preferences.pg16.test.ts"])
+  assert.deepEqual(appearance.requiredWorkflowText, ["bun integration-tests/postgres/appearance-preferences.pg16.test.ts"])
 })
 
 test("access migrations keep AST LCOV and also require the real migration-ledger PG16 contract", () => {
@@ -118,8 +130,8 @@ test("appearance and HR receipt SQL files require exact PG16 test and workflow e
     {
       path: "packages/api/src/modules/dogruadres-access/platform/appearance-preferences-sql.ts",
       id: "appearance-preferences-sql",
-      testFile: "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts",
-      command: "bun integration-tests/postgres/appearance-km22.pg16.test.ts",
+      testFile: "packages/api/integration-tests/postgres/appearance-preferences.pg16.test.ts",
+      command: "bun integration-tests/postgres/appearance-preferences.pg16.test.ts",
       fixture: "Migration20261219000000 personalAppearance personalSaveAppearance",
     },
     {
@@ -234,12 +246,11 @@ test("quote SQL requires a dedicated executable PostgreSQL 16 contract", () => {
   assert.ok(rule.requiredWorkflowText.includes("bun integration-tests/postgres/quote-lifecycle.pg16.test.ts"))
 })
 
-test("appearance migration is bound to its KM-20 PG16 acceptance check", () => {
+test("appearance migration is bound to its real PG16 acceptance check", () => {
   const rule = classifyCoverageSource("packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000.ts")
   assert.equal(rule.id, "appearance-migration")
   assert.equal(rule.requiredCheck, "MFA migration and transaction — isolated PostgreSQL 16")
-  assert.ok(rule.requiredFiles.includes("packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts"))
-  assert.ok(rule.requiredWorkflowText.includes("bun integration-tests/postgres/appearance-km22.pg16.test.ts"))
+  assert.deepEqual(rule.requiredFiles, ["packages/api/integration-tests/postgres/appearance-preferences.pg16.test.ts"])
 })
 
 test("non-LCOV production scripts and native sources have explicit evidence", () => {

@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks } from './review-gate.mjs'
@@ -47,7 +47,8 @@ const gap = (overrides = {}, id = 2, stamp = done) => {
   const fields = { target: 'DenizOner/DogruAdres PR #1', HEAD_SHA: head, base_SHA: base,
     feedbackVersion: gapFeedbackVersion(baseSnap), ciEvidenceFingerprint: ciEvidenceFingerprint(baseSnap.ci),
     writer_session_ids: 'writer-session', reviewer_session_id: 'gap-session', reviewer_provenance: 'Separate actual execution', transport: 'relay', inspected: 'complete diff',
-    coverage: 'requirements traced end to end', evidence: 'executed tests and CI', findings: 'none',
+    coverage: 'requirements traced end to end', evidence: 'executed tests and CI',
+    learning_checkpoint: 'VERIFIED', learning_checkpoint_version: '0'.repeat(64), findings: 'none',
     required_proof: 'VERIFIED', independence: 'VERIFIED', read_only: 'true', resolves: 'none',
     verdict: 'GAP PASS', ...overrides }
   return comment(['TASK-GAP-AUDIT-v3', ...Object.entries(fields).map(([k, v]) => k + ': ' + v)].join('\n'), id, stamp)
@@ -79,17 +80,84 @@ function ciFixture() {
       context, integration_id: context === 'codecov/patch' ? 254 : null
     })), checks, runs, statuses: [], plan: planFixture(), proofVerifications: {} }
 }
-const input = { dedupChecked: true, disposition: 'no-proposal', summary: 'No enduring change supported.', search: 'Existing rules and PR search checked.' }
+const input = {
+  schema: 'da-learning-checkpoint-v2', outcome: 'no-material-learning', dedupChecked: true,
+  disposition: 'no-proposal', summary: 'No material reusable engineering or delivery-process lesson emerged from this PR.',
+  rationale: 'The change stayed within an already-covered behavior; source, tests, feedback and CI exposed no repeatable defect or process gap.',
+  search: 'Searched current AGENTS.md, relevant skills and existing Issue/PR proposals by changed mechanism; no matching gap or duplicate proposal was found.'
+}
 const ci = ciFixture
 const snapshot = () => ({ pr: 1, head, base, main: base, baseRef: 'main', behind: 0, state: 'OPEN',
   draft: false, mergeable: 'MERGEABLE', reviews: [], threads: [], inline: [], submitted: [], reactions: [],
   comments: [review(), gap()], timeline: [], ci:ci(), createdAt: early, author: user.login, body: 'Scope' })
 const analyzed = s => ({ ...input, ...analysisContext(s) })
-const restampGap = s => { s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci) }); return s }
-const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final')); return s }
+const restampGap = s => {
+  const prior = readSlot(s.body).value
+  let refreshed = false
+  if (prior && typeof prior === 'object') {
+    try { s.body = writeSlot(s.body, makeRecord(s, { ...prior, ...analysisContext(s) }, 'final')); refreshed = true }
+    catch { /* unsettled or blocked evidence cannot receive a verified learning attestation */ }
+  }
+  const checkpointVersion = refreshed ? learningCheckpointVersion(s.body) : null
+  const previous = s.comments[1] ?? comment('', 2, done)
+  s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    learning_checkpoint: checkpointVersion ? 'VERIFIED' : 'INCOMPLETE',
+    learning_checkpoint_version: checkpointVersion ?? 'NONE' }, previous.id, previous.updated_at)
+  return s
+}
+const good = () => { const s = snapshot(); s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final')); return restampGap(s) }
 function blocked(s, id) { assert.ok(evaluate(s).failures.includes(id), id) }
 
-test('all gates pass; no proposal is legitimate', () => assert.deepEqual(evaluate(good()).failures, []))
+test('all gates pass; no material learning and no proposal is legitimate', () => assert.deepEqual(evaluate(good()).failures, []))
+
+test('material learning requires an observation-to-prevention chain', () => {
+  const s = snapshot()
+  const material = { ...analyzed(s), outcome: 'new-lesson', disposition: 'existing-proposal',
+    summary: 'Migration fixtures must reproduce the historical production migration order.',
+    observation: 'The fixture inserted target rows only after the backfill migration had already run.',
+    causeStatus: 'verified',
+    cause: 'The test setup skipped earlier schema and data states that production migrations encounter.',
+    controlGap: 'The migration test did not exercise ordered legacy transformations before applying the repair.',
+    action: 'Rebuilt the PG16 fixture to execute legacy schema, writes, migrations and repair in sequence.',
+    prevention: 'Keep historical-order PG16 regression cases in the required migration acceptance suite.',
+    verificationStatus: 'verified',
+    verification: 'All historical-order PG16 cases passed in the exact PR CI run.',
+    search: 'Searched migration testing rules and prior migration PRs; linked the existing historical-order proposal.',
+    mechanism: 'historical-migration-order', proposal: 'Use the existing migration historical-order test requirement.' }
+  const record = makeRecord(s, material, 'interim')
+  assert.equal(record.outcome, 'new-lesson')
+  assert.equal(record.causeStatus, 'verified')
+  assert.equal(record.verificationStatus, 'verified')
+  for (const field of ['observation', 'cause', 'controlGap', 'action', 'prevention', 'verification'])
+    assert.throws(() => makeRecord(s, { ...material, [field]: 'N/A' }, 'interim'), /Invalid learning input/)
+  assert.throws(() => makeRecord(s, { ...material, causeStatus: 'unverified' }, 'interim'), /Invalid learning input/)
+  assert.throws(() => makeRecord(s, { ...material, verificationStatus: 'unknown' }, 'interim'), /Invalid learning input/)
+  assert.throws(() => makeRecord(s, { ...material, outcome: 'prevention-verified', verificationStatus: 'partially-verified' }, 'interim'), /Invalid learning input/)
+})
+
+test('no-material-learning requires a reason and no proposal disposition', () => {
+  const s = snapshot(), payload = analyzed(s)
+  assert.throws(() => makeRecord(s, { ...payload, rationale: 'No reason.' }, 'interim'), /Invalid learning input/)
+  assert.throws(() => makeRecord(s, { ...payload, disposition: 'existing-proposal', mechanism: 'existing-mechanism', proposal: 'Existing proposal reference.' }, 'interim'), /Invalid learning input/)
+  assert.throws(() => makeRecord(s, { ...payload, schema: 'da-learning-checkpoint-v1' }, 'interim'), /Invalid learning input/)
+})
+
+test('final learning precedes GAP and GAP binds the exact checkpoint digest', () => {
+  const s = snapshot()
+  s.body = writeSlot(s.body, makeRecord(s, analyzed(s), 'final'))
+  const boundEvidence = analysisContext(s).evidenceVersion
+  const checkpointVersion = learningCheckpointVersion(s.body)
+  assert.ok(checkpointVersion)
+  restampGap(s)
+  assert.equal(analysisContext(s).evidenceVersion, boundEvidence)
+  const report = parseGapReportV3(s.comments[1])
+  assert.equal(report.learning_checkpoint, 'VERIFIED')
+  assert.equal(report.learning_checkpoint_version, checkpointVersion)
+  assert.deepEqual(evaluate(s).failures, [])
+  const changed = readSlot(s.body).value
+  s.body = writeSlot(s.body, { ...changed, summary: changed.summary + ' Updated after audit.' })
+  blocked(s, 'PR-GAP-01')
+})
 test('absence of Codex never blocks; unresolved Codex findings stay adverse inventory feedback', () => {
   const s = good() // snapshot carries review()+gap() and no Codex comment at all
   assert.deepEqual(evaluate(s).failures, [])
@@ -106,6 +174,11 @@ test('absence of Codex never blocks; unresolved Codex findings stay adverse inve
 
 test('final GAP: valid GAP PASS is required on exact HEAD/base', () => {
   assert.notEqual(parseGapReportV3(gap()), null)
+  const legacyGap = gap()
+  legacyGap.body = legacyGap.body.split('\n').filter(line => !line.startsWith('learning_checkpoint:') && !line.startsWith('learning_checkpoint_version:')).join('\n')
+  const legacyParsed = parseGapReportV3(legacyGap)
+  assert.equal(legacyParsed.learning_checkpoint, 'INCOMPLETE')
+  assert.equal(legacyParsed.learning_checkpoint_version, 'NONE')
   assert.equal(parseGapReport(gap()), null)
   assert.equal(parseGapReportV2({ ...gap(), author_association: 'NONE' }), null)
   assert.deepEqual(evaluate(good()).failures, [])
@@ -305,7 +378,7 @@ test('adverse GAP reports require later resolving GAP PASS; edits invalidate res
   const adverse = gap({ verdict: 'GAP FINDINGS', findings: 'Missing journey' }, 4, early)
   const s = good(); s.comments.push(adverse)
   blocked(s, 'PR-GAP-01')
-  s.comments[3] = gap({ resolves: version(adverse) }, 5, late)
+  s.comments[3] = gap({ resolves: version(adverse), learning_checkpoint_version: learningCheckpointVersion(s.body) }, 5, late)
   assert.ok(!evaluate(s).failures.includes('PR-GAP-01'))
   adverse.body += '\n  New evidence'
   blocked(s, 'PR-GAP-01')
@@ -340,14 +413,17 @@ test('all readiness constraints remain fail closed', () => {
     [{ mergeable:'UNKNOWN' },'PR-READY-05'], [{ main:head },'PR-READY-06'],
     [{ behind:1 },'PR-READY-06'], [{ state:'MERGED' },'PR-READY-06']]) blocked({ ...good(), ...patch }, id)
 })
-test('learning follows all material evidence, not just HEAD and Codex', () => {
+test('learning follows review feedback; GAP separately binds the checkpoint digest', () => {
   for (const change of [s => s.comments.push(review({}, 3, late)), s => s.comments[0].updated_at = late,
     s => s.inline.push({id:5, body:'New material finding'}), s => s.threads.push({id:'x', isResolved:true}),
-    s => s.submitted.push({id:6, body:'New review'}), s => s.comments[1].updated_at = late]) {
+    s => s.submitted.push({id:6, body:'New review'})]) {
     const s = good(); change(s); blocked(s, 'PR-READY-08')
   }
+  const changedGap = good()
+  changedGap.comments[1].body = changedGap.comments[1].body.replace('learning_checkpoint: VERIFIED', 'learning_checkpoint: FINDINGS')
+  blocked(changedGap, 'PR-GAP-01')
   const s = snapshot(); blocked(s, 'PR-READY-08')
-  assert.deepEqual(evaluate(s, { requireLearning:false }).failures, [])
+  assert.deepEqual(evaluate(s, { requireLearning:false }).failures, ['PR-GAP-01'])
   assert.throws(() => makeRecord(s, { ...analyzed(s), search:'' }, 'final'))
 })
 test('one slot is idempotent and lifecycle independent of merge gate', () => {
@@ -428,7 +504,10 @@ function fixture(options = {}) {
   }
   return { c:client(run, binaryRun), writes:() => writes, calls, restamp: () => {
     const loaded = client(run, binaryRun).load(1)
-    s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(loaded), ciEvidenceFingerprint: ciEvidenceFingerprint(loaded.ci) })
+    const body = writeSlot(loaded.body, makeRecord(loaded, analyzed(loaded), 'final'))
+    const checkpointVersion = learningCheckpointVersion(body)
+    s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(loaded), ciEvidenceFingerprint: ciEvidenceFingerprint(loaded.ci),
+      learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion })
   } }
 }
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
@@ -454,7 +533,7 @@ test('Codex activity alone never blocks the gate; only evidence gaps do', () => 
   s.reactions.push({ user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' }, content: 'eyes', created_at: late })
   s.comments.push(comment('@codex review', 12, late))
   // New feedback requires a fresh GAP bound to it; Codex itself adds no gate failure.
-  s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(s) })
+  restampGap(s)
   assert.deepEqual(evaluate(s, { requireLearning: false }).failures, [])
   assert.ok(!evaluate(s).failures.includes('PR-READY-07'))
 })
@@ -496,7 +575,7 @@ test('invalid PASS can be reconciled; unauthorized report-shaped comments have n
 })
 test('submitted GAP PASS counts only when trusted and current', () => {
   const s = good(); s.comments = [review()]
-  s.submitted.push({ ...gap({}, 9, late), submitted_at: late })
+  s.submitted.push({ ...gap({ learning_checkpoint_version: learningCheckpointVersion(s.body) }, 9, late), submitted_at: late })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
   s.submitted[0] = { ...gap({ HEAD_SHA: base }, 9, late), submitted_at: late }
   blocked(s, 'PR-GAP-01')
@@ -563,8 +642,8 @@ test('separate pending CI work blocks final learning despite a newer successful 
     assert.throws(() => makeRecord(s,analyzed(s),'final'),/settled CI/)
     assert.deepEqual(evaluate(s,{requireLearning:false}).failures,['PR-GAP-01'])
     s.ci[kind][0] = {...s.ci[kind][0],status:'completed',conclusion:'failure'}
-    restampGap(s)
     s.body = writeSlot(s.body,makeRecord(s,analyzed(s),'final'))
+    restampGap(s)
     assert.deepEqual(evaluate(s).failures,[])
   }
 })
@@ -572,8 +651,10 @@ test('separate pending CI work blocks final learning despite a newer successful 
 test('material PR body changes invalidate learning without hashing the slot itself', () => {
   const s = good(), old = analyzed(s)
   const { prefix, value } = readSlot(s.body)
-  s.body = writeSlot(s.body, {...value, summary:'Revised disposition'})
+  s.body = writeSlot(s.body, {...value, summary:'Revised disposition with verified evidence and no new defect.'})
   assert.equal(analysisContext(s).evidenceVersion, old.evidenceVersion)
+  blocked(s,'PR-GAP-01')
+  restampGap(s)
   assert.deepEqual(evaluate(s).failures,[])
   s.body = writeSlot(prefix + '\n\nChanged acceptance evidence', value)
   blocked(s,'PR-READY-08')
@@ -581,6 +662,7 @@ test('material PR body changes invalidate learning without hashing the slot itse
   restampGap(s)
   const fresh = analyzed(s)
   s.body = writeSlot(s.body,makeRecord(s,fresh,'final'))
+  restampGap(s)
   assert.deepEqual(evaluate(s).failures,[])
   assert.equal(writeSlot(s.body,makeRecord(s,fresh,'final')),s.body)
 })
@@ -1338,7 +1420,7 @@ test('review gate: same denizoner account with distinct sessions still passes PR
 })
 test('gap gate: same session writer/reviewer does not authorize GAP PASS (PR-GAP-01)', () => {
   const s = good(); s.comments[1] = gap({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' }); blocked(s, 'PR-GAP-01')
-  const distinct = good(); distinct.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  const distinct = good(); distinct.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B', learning_checkpoint_version: learningCheckpointVersion(distinct.body) })
   assert.ok(!evaluate(distinct, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 
@@ -1359,7 +1441,7 @@ test('gap gate: reviewer field with same session ID + execution URL is BLOCKED (
   const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session https://ci.example.com/exec/123' }); blocked(s, 'PR-GAP-01')
 })
 test('gap gate: distinct opaque sessions pass PR-GAP-01', () => {
-  const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B', learning_checkpoint_version: learningCheckpointVersion(s.body) })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 

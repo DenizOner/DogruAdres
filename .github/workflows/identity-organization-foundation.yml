@@ -628,6 +628,13 @@ jobs:
         run: |
           node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs
           bun test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-smtp
+      # This focused Bun run emits a separate security/authz LCOV report.
+      # The full Jest unit suite still runs later; both executions are intentional.
+      - name: Focused security and authorization unit tests
+        id: asvs_authz_unit
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: packages/api
+        run: bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/modules/dogruadres-access/__tests__/appearance-preferences.unit.spec.ts src/modules/dogruadres-access/__tests__/account-lifecycle.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/actor-email.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/scripts/__tests__/task-mfa-bootstrap.unit.spec.ts src/scripts/__tests__/reviewer-execution-grant.unit.spec.ts src/scripts/__tests__/native-fixture-runtime.unit.spec.ts src/scripts/__tests__/r1-readiness.unit.spec.ts src/scripts/__tests__/r1-readback.unit.spec.ts src/scripts/__tests__/r1-activation.unit.spec.ts src/scripts/__tests__/seed-security.unit.spec.ts src/scripts/__tests__/realapp-seed.guard.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-security
       - name: Production HTTP secret guard regressions
         id: asvs_secrets_unit
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -746,7 +753,10 @@ jobs:
           API_INTEG='s|^SF:integration-tests/|SF:packages/api/integration-tests/|'
           # The complete Jest TEST_TYPE=unit glob is the sole API unit LCOV source.
           add_report "packages/api/coverage/unit-all/lcov.info" required "$API_ABS" "$API_SRC"
-          for name in bun-api-smtp bun-api-secrets bun-api-helpers; do
+          # Focused ASVS/authz unit contracts produce their own LCOV; include it
+          # in the single combined upload so changed service wiring reached by those
+          # tests is not falsely reported as uncovered.
+          for name in bun-api-smtp bun-api-secrets bun-api-helpers bun-api-security; do
             add_report "coverage/$name/lcov.info" required "$API_ABS" "$API_SRC" "$API_INTEG"
           done
           add_report "coverage/bun-storefront-price/lcov.info" optional 's|^SF:.*/apps/storefront/|SF:apps/storefront/|' 's|^SF:src/|SF:apps/storefront/src/|' 's|^SF:next.config|SF:apps/storefront/next.config|'
@@ -1075,13 +1085,16 @@ jobs:
           bun integration-tests/postgres/owner-removals.pg16.test.ts
           # DR-04 (#780): account suspension/reactivation + deletion
           # assessment/anonymization on real PG16.
-          bun integration-tests/postgres/account-lifecycle-km22.pg16.test.ts
+          bun integration-tests/postgres/account-lifecycle.pg16.test.ts
           # DR-05 (#780): two-step email change on real PG16 (hash-only
           # pending token, collision fail-closed, apply consumes).
           bun integration-tests/postgres/email-change-km22.pg16.test.ts
           # DR-03 (#780): exceptional recovery two-proof flow on real PG16
           # (session proof + verified secondary binding + staff review).
           bun integration-tests/postgres/exceptional-recovery-km22.pg16.test.ts
+          # Personal appearance preferences (#780): canonical appearance preferences on real PG16
+          # (server-authoritative; cookie is pre-login helper only).
+          bun integration-tests/postgres/appearance-preferences.pg16.test.ts
           # HR-E2E (#778 Slice 6): employees keyset list (106), company alias
           # persistence/search, revoked opt-in, exit retirement on real PG16.
           bun integration-tests/postgres/hr-employees.pg16.test.ts

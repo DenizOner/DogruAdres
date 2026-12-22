@@ -105,7 +105,7 @@ const wait = async (predicate: () => Promise<boolean>, ms: number) => {
 }
 
 async function seed(container: ExecArgs["container"], db: Client) {
-  process.stdout.write("EMRE370_STAGE SEED_STARTED\n")
+  process.stdout.write("MFA_ACCEPTANCE_STAGE SEED_STARTED\n")
   const auth: IAuthModuleService = container.resolve("auth")
   const users: IUserModuleService = container.resolve("user")
   const access: Foundation = container.resolve("dogruadresAccess")
@@ -113,14 +113,14 @@ async function seed(container: ExecArgs["container"], db: Client) {
     "da_organization","auth_mfa_factor","da_browser_session"]) {
     assert.equal(await pgCount(db, table), 0, "must begin empty")
   }
-  process.stdout.write("EMRE370_STAGE EMPTY_NATIVE_TABLES_OK\n")
+  process.stdout.write("MFA_ACCEPTANCE_STAGE EMPTY_NATIVE_TABLES_OK\n")
   const run = randomBytes(8).toString("hex")
   const persons: string[] = []
   const emails: string[] = []
   const passwords: string[] = []
   const authIdentityIds: string[] = []
   for (const role of ["A","B"]) {
-    process.stdout.write("EMRE370_STAGE ACTOR_"+role+"_START\n")
+    process.stdout.write("MFA_ACCEPTANCE_STAGE ACTOR_"+role+"_START\n")
     const email = "emre370-" + role.toLowerCase() + "-" + run + "@example.invalid"
     const password = randomBytes(36).toString("base64url")
     const user = await users.createUsers({ email })
@@ -143,17 +143,17 @@ async function seed(container: ExecArgs["container"], db: Client) {
     emails.push(email)
     passwords.push(password)
     authIdentityIds.push(registered.authIdentity.id)
-    process.stdout.write("EMRE370_STAGE ACTOR_"+role+"_OK\n")
+    process.stdout.write("MFA_ACCEPTANCE_STAGE ACTOR_"+role+"_OK\n")
   }
   assert.notEqual(persons[0], persons[1])
-  process.stdout.write("EMRE370_STAGE ORGANIZATIONS_START\n")
+  process.stdout.write("MFA_ACCEPTANCE_STAGE ORGANIZATIONS_START\n")
   const orgs = await access.createOrganizations([
     {name:"Emre370 Alpha Synthetic",status:"active"},
     {name:"Emre370 Beta Synthetic",status:"active"},
   ])
   assert.equal(orgs.length, 2)
   assert.notEqual(orgs[0].id, orgs[1].id)
-  process.stdout.write("EMRE370_STAGE MEMBERSHIPS_START\n")
+  process.stdout.write("MFA_ACCEPTANCE_STAGE MEMBERSHIPS_START\n")
   await access.createMemberships([
     {organization_id:orgs[0].id,person_id:persons[0],role:"owner",status:"active",protected_owner:true},
     {organization_id:orgs[1].id,person_id:persons[1],role:"owner",status:"active",protected_owner:true},
@@ -250,6 +250,127 @@ class TaskChrome {
       }),
       new Promise((_,reject)=>setTimeout(()=>reject(Error("bounded Chrome CDP timeout")),12000)),
     ])
+  }
+  private async inspect(expression:string){
+    const result=await this.send("Runtime.evaluate",{
+      expression,returnByValue:true,awaitPromise:true,
+    })
+    assert.ok(!result.exceptionDetails,"Chrome appearance probe evaluation")
+    return result.result?.value
+  }
+  private async callFunctionOnWindow(functionDeclaration:string,args:unknown[]=[]){
+    const target=await this.send("Runtime.evaluate",{expression:"window",returnByValue:false})
+    const objectId=target.result?.objectId
+    assert.ok(typeof objectId==="string","Chrome window object must be addressable")
+    const result=await this.send("Runtime.callFunctionOn",{
+      objectId,
+      functionDeclaration,
+      arguments:args.map(value=>({value})),
+      returnByValue:true,
+      awaitPromise:true,
+    })
+    assert.ok(!result.exceptionDetails,"Chrome appearance function probe evaluation")
+    return result.result?.value
+  }
+  async appearancePreferencesAcceptance(sessionCookie:string){
+    const installed=await this.send("Network.setCookie",{
+      name:"da_session",value:sessionCookie,url:this.origin+"/personal",
+      httpOnly:true,secure:true,sameSite:"Lax",
+    })
+    assert.equal(installed.success,true,"real Chrome session cookie must be installed")
+    await this.send("Page.reload")
+    await wait(async()=>Boolean(await this.inspect(`(()=>{const w=document.getElementById("workspace");const f=document.getElementById("personal-appearance-panel");return document.readyState==="complete"&&!!w&&!w.hidden&&!!f&&f.elements.ui_locale&&document.documentElement.getAttribute("data-theme-mode")==="system"})()`)),20000)
+
+    const readClient=async()=>this.inspect(`(()=>{const f=document.getElementById("personal-appearance-panel");const raw=document.cookie.split(";").map(v=>v.trim()).find(v=>v.startsWith("da_appearance="));return {theme:document.documentElement.getAttribute("data-theme"),mode:document.documentElement.getAttribute("data-theme-mode"),lang:document.documentElement.lang,dir:document.documentElement.dir,background:getComputedStyle(document.body).backgroundColor,prefersDark:window.matchMedia("(prefers-color-scheme: dark)").matches,uiLocale:f.elements.ui_locale.value,currency:f.elements.display_currency.value,country:f.elements.navigation_country.value,themeSelect:f.elements.theme_mode.value,cookieRaw:raw||null,cookie:raw?JSON.parse(decodeURIComponent(raw.slice(14))):null,status:document.getElementById("personal-appearance-status")?.textContent||""}})()`)
+    const readServer=async()=>this.inspect(`(async()=>{const r=await fetch("/personal/appearance",{credentials:"same-origin"});const d=await r.json();return {status:r.status,preferences:d.preferences}})()`)
+    const setValues=async(values:{ui_locale:string;display_currency:string;navigation_country:string;theme_mode:string})=>{
+      const ok=await this.callFunctionOnWindow("function(values){const f=document.getElementById('personal-appearance-panel');if(!f)return false;for(const [name,value] of Object.entries(values)){const field=f.elements.namedItem(name);if(!field)return false;field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));}return true}",[values])
+      assert.equal(ok,true,"Chrome appearance controls must be available")
+    }
+    const clickSave=async()=>{
+      const point=await this.inspect(`(()=>{const e=document.querySelector("#personal-appearance-panel button[type=submit]");if(!e)return null;e.scrollIntoView({block:"center",behavior:"instant"});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
+      assert.ok(point&&Number.isFinite(point.x)&&Number.isFinite(point.y),"visible appearance submit button required")
+      await this.send("Input.dispatchMouseEvent",{type:"mousePressed",x:point.x,y:point.y,button:"left",clickCount:1})
+      await this.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:point.x,y:point.y,button:"left",clickCount:1})
+    }
+    const save=async(values:{ui_locale:string;display_currency:string;navigation_country:string;theme_mode:string})=>{
+      await setValues(values)
+      await clickSave()
+      await wait(async()=>Boolean(await this.callFunctionOnWindow("async function(expected){const r=await fetch('/personal/appearance',{credentials:'same-origin'});const d=await r.json();const f=document.getElementById('personal-appearance-panel');const raw=document.cookie.split(';').map(v=>v.trim()).find(v=>v.startsWith('da_appearance='));const cookie=raw?JSON.parse(decodeURIComponent(raw.slice(14))):null;const p=d.preferences||{};const status=document.getElementById('personal-appearance-status')?.textContent||'';const keys=['ui_locale','display_currency','navigation_country','theme_mode'];return r.ok&&keys.every(k=>p[k]===expected[k]&&cookie?.[k]===expected[k]&&f.elements[k].value===expected[k])&&status.includes('tercihleri kaydedildi')}",[values])),15000)
+      return readClient()
+    }
+
+    const initial=await readClient()
+    const defaults=await readServer()
+    assert.equal(defaults.status,200,"authenticated Chrome must read personal appearance defaults")
+    assert.deepEqual(defaults.preferences,{ui_locale:"tr",display_currency:"TRY",navigation_country:"TR",theme_mode:"system"})
+    assert.equal(initial.mode,"system")
+    assert.equal(initial.theme,initial.prefersDark?"dark":"light")
+    assert.equal(initial.lang,"tr-TR")
+    assert.equal(initial.dir,"ltr")
+    assert.deepEqual(initial.cookie,defaults.preferences)
+
+    const dark=await save({ui_locale:"ar",display_currency:"USD",navigation_country:"TR",theme_mode:"dark"})
+    assert.equal(dark.mode,"dark")
+    assert.equal(dark.theme,"dark")
+    assert.equal(dark.background,"rgb(15, 23, 35)","dark theme must change the real Chrome body background")
+    assert.equal(dark.lang,"tr-TR","untranslated console copy must keep truthful language metadata")
+    assert.equal(dark.dir,"rtl","Arabic preference retains right-to-left layout direction")
+    assert.equal(dark.uiLocale,"ar")
+    assert.equal(dark.currency,"USD")
+    assert.equal(dark.country,"TR")
+
+    await this.send("Page.reload")
+    await wait(async()=>Boolean(await this.inspect(`(()=>{const w=document.getElementById("workspace");const f=document.getElementById("personal-appearance-panel");return document.readyState==="complete"&&!!w&&!w.hidden&&!!f&&document.documentElement.getAttribute("data-theme")==="dark"&&f.elements.ui_locale.value==="ar"})()`)),20000)
+    const reloaded=await readClient()
+    assert.equal(reloaded.mode,"dark")
+    assert.equal(reloaded.theme,"dark")
+    assert.equal(reloaded.background,"rgb(15, 23, 35)")
+    assert.equal(reloaded.currency,"USD")
+
+    const light=await save({ui_locale:"en",display_currency:"EUR",navigation_country:"TR",theme_mode:"light"})
+    assert.equal(light.mode,"light")
+    assert.equal(light.theme,"light")
+    assert.notEqual(light.background,"rgb(15, 23, 35)","light theme must leave the dark palette")
+    assert.equal(light.uiLocale,"en")
+    assert.equal(light.currency,"EUR")
+    assert.equal(light.dir,"ltr")
+
+    const system=await save({ui_locale:"tr",display_currency:"TRY",navigation_country:"TR",theme_mode:"system"})
+    assert.equal(system.mode,"system")
+    assert.equal(system.theme,system.prefersDark?"dark":"light","system theme must follow the actual Chrome OS preference")
+    assert.equal(system.lang,"tr-TR")
+    assert.equal(system.dir,"ltr")
+    assert.equal(system.uiLocale,"tr")
+    assert.equal(system.currency,"TRY")
+
+    const acceptedCookie=system.cookieRaw
+    await setValues({ui_locale:"ar",display_currency:"USD",navigation_country:"TR",theme_mode:"dark"})
+    await this.inspect(`(()=>{window.__appearanceAcceptanceFetch=window.fetch;window.fetch=async function(input,init){const url=typeof input==="string"?input:input.url;const method=String(init?.method||"GET").toUpperCase();if(new URL(url,location.href).pathname==="/personal/appearance"&&method==="POST")throw new TypeError("synthetic appearance transport failure");return window.__appearanceAcceptanceFetch.apply(this,arguments)};return true})()`)
+    try{
+      await clickSave()
+      await wait(async()=>Boolean(await this.inspect(`document.getElementById("personal-appearance-status")?.textContent.includes("kaydedilemedi")===true`)),12000)
+      const rolledBack=await readClient()
+      assert.equal(rolledBack.mode,"system")
+      assert.equal(rolledBack.theme,system.theme)
+      assert.equal(rolledBack.uiLocale,"tr")
+      assert.equal(rolledBack.currency,"TRY")
+      assert.equal(rolledBack.country,"TR")
+      assert.equal(rolledBack.cookieRaw,acceptedCookie,"failed save must not replace the last accepted appearance cookie")
+      const serverAfterFailure=await readServer()
+      assert.deepEqual(serverAfterFailure.preferences,{ui_locale:"tr",display_currency:"TRY",navigation_country:"TR",theme_mode:"system"})
+    }finally{
+      await this.inspect(`(()=>{if(window.__appearanceAcceptanceFetch){window.fetch=window.__appearanceAcceptanceFetch;delete window.__appearanceAcceptanceFetch}return true})()`).catch(()=>{})
+    }
+    return {
+      initialSystemTheme:true,
+      darkThemeRendered:true,
+      preferencesSurviveReload:true,
+      lightThemeRendered:true,
+      systemThemeTracksChromePreference:true,
+      failedSaveRestoresUiAndCookie:true,
+      untranslatedLocaleMetadataRemainsTurkish:true,
+    }
   }
   async anonymousMfaGet(){
     const result=await this.send("Runtime.evaluate",{
@@ -581,7 +702,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
     const personBCsrf = personBBody?.csrf_token as string
     assert.ok(personBCsrf, "Person B csrf_token required")
     const personBCookies = { da_session: personBSession }
-    process.stdout.write("EMRE370_STAGE PERSON_B_SESSION_OK\n")
+    process.stdout.write("MFA_ACCEPTANCE_STAGE PERSON_B_SESSION_OK\n")
   // Before/after snapshot of Person B rows (sessions, factors, MFA prefs).
   // Used to prove case execution never mutates the reference Person.
   const snapshotPersonB = async () => ({
@@ -611,7 +732,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
   // Run all 12 cases
   const results: unknown[] = []
     for (const entry of MFA370_CASES) {
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_START\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_START\n`)
       await resetState()
       await setPlatformMode(entry.platformMode)
       await setPersonPreference(entry.userEnabled)
@@ -630,7 +751,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       // POST /personal/session
       const loginRes = await httpsCall("/personal/session", "POST",
         {email: creds.emails[0], password: creds.passwords[0]}, {})
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_LOGIN_${loginRes.status}\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_LOGIN_${loginRes.status}\n`)
       const noStore = (res: {headers:Record<string,string[]>}) =>
         (res.headers["cache-control"] || []).some(v => v === "no-store")
       const loginBody = loginRes.body as any
@@ -667,7 +788,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       const mfaCookies: Record<string,string> = {}
       if (sessionCookie) mfaCookies["da_session"] = sessionCookie
       const mfaGetRes = await httpsCall("/personal/mfa", "GET", null, mfaCookies)
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_MFA_GET_${mfaGetRes.status}\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_MFA_GET_${mfaGetRes.status}\n`)
       const mfaBody = mfaGetRes.body as any
       // #761/GAP-FND-687: observations are MEASURED from the live GET body
       // and DB rows. Expected case values never feed serverState/effective.
@@ -676,7 +797,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       // production resolveMfaPolicy — still measured, never the expected row.
       const dbPolicyRow = await db.query(
         "select platform_mode from da_mfa_policy where id='current'")
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_POLICY_OK\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_POLICY_OK\n`)
       const dbPrefRow = await db.query(
         "select user_enabled from da_person_mfa_preference where person_id=$1",
         [creds.persons[0]])
@@ -714,7 +835,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         "and b.revoked_at is null and b.verified_at is not null",
         [creds.authIdentityIds[0], creds.persons[0]])).rows[0]
       const bindingMatches = Number(bindingRow.n) >= 1
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_BINDING_OK\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_BINDING_OK\n`)
       // Atomicity measured via DB audit/outbox pairing. F2 fix: independent
       // of da_session presence; the rejected-write probe runs whenever a
       // session exists, pairing alone suffices when it does not.
@@ -734,7 +855,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       const auditOutboxAtomicityMeasured = auditOutboxPairingMeasured &&
         (!sessionCookie || await auditOutboxUnchangedOnRejectedWrite(
           {da_session: sessionCookie}, sessionCsrf ?? ""))
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_ATOMICITY_OK\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_ATOMICITY_OK\n`)
       // Strong session scope measured: enrollment-only sessions must be
       // denied Organization reads; full sessions must pass them.
       let strongSessionScopeMeasured = false
@@ -755,7 +876,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
           {da_challenge: challengeCookie})
         strongSessionScopeMeasured = orgRes.status >= 400
       }
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_SCOPE_OK\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_SCOPE_OK\n`)
       // Atomicity measured: pairing above covers all cases; the rejected-
       // write zero-delta probe additionally runs for full sessions.
       // (auditOutboxAtomicityMeasured computed with the binding block.)
@@ -822,9 +943,9 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         personBCookies, personBCsrf, await countTables(),
         challengeCookie, challengeCsrf, sessionCookie, sessionCsrf
       )
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_NEGATIVES_OK\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_NEGATIVES_OK\n`)
       // Build DB state proof
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_DBSTATE_START\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_DBSTATE_START\n`)
       const policyRow = await db.query(
         "select platform_mode from da_mfa_policy where id='current'"
       )
@@ -849,7 +970,7 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
         strongSessionScopeVerified: strongSessionScopeMeasured,
         auditOutboxAtomicityVerified: auditOutboxAtomicityMeasured,
       }
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_DBSTATE_OK\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_DBSTATE_OK\n`)
       const observed = {
         provenance: { ...provenanceBase },
         // #761/GAP-FND-687-01: serverState/effective MEASURED from the live
@@ -886,14 +1007,19 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       // Safe observation summary (#761 diagnostic): enums/booleans only,
       // never identities, bodies, cookies or tokens. Written to BOTH
       // streams: parent classification reads stderr too.
-      const obsLine = `EMRE370_STAGE CASE_${entry.id}_OBS mode=${String(livePlatformMode)} pref=${String(liveUserEnabled)} native=${liveNativeFactorEnabled} next=${String(liveTarget.next_step)} login=${loginRes.status}/${loginResult} get=${mfaGetRes.status} bind=${bindingMatches} strong=${strongSessionScopeMeasured} atomic=${auditOutboxAtomicityMeasured} xperson=${dbState.crossPersonRowsUnchanged} negReplay=${negatives.replayedOtp.httpStatus} negOwner=${negatives.ownerPlatformWrite.httpStatus}`
+      const obsLine = `MFA_ACCEPTANCE_STAGE CASE_${entry.id}_OBS mode=${String(livePlatformMode)} pref=${String(liveUserEnabled)} native=${liveNativeFactorEnabled} next=${String(liveTarget.next_step)} login=${loginRes.status}/${loginResult} get=${mfaGetRes.status} bind=${bindingMatches} strong=${strongSessionScopeMeasured} atomic=${auditOutboxAtomicityMeasured} xperson=${dbState.crossPersonRowsUnchanged} negReplay=${negatives.replayedOtp.httpStatus} negOwner=${negatives.ownerPlatformWrite.httpStatus}`
       process.stdout.write(obsLine + "\n")
       process.stderr.write(obsLine + "\n")
       const result = assertMfa370Observation(entry, observed)
       results.push(result)
-      process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_ASSERTED_OK\n`)
+      process.stdout.write(`MFA_ACCEPTANCE_STAGE CASE_${entry.id}_ASSERTED_OK\n`)
     }
     assert.equal(results.length, 12)
+    process.stdout.write("MFA_ACCEPTANCE_STAGE APPEARANCE_UI_START\n")
+    assert.ok(chrome,"real Chrome session remains available for appearance acceptance")
+    const appearanceProof=await chrome.appearancePreferencesAcceptance(personBSession)
+    assert.ok(Object.values(appearanceProof).every(Boolean),"real Chrome appearance preferences acceptance")
+    process.stdout.write("MFA_ACCEPTANCE_STAGE APPEARANCE_UI_OK\n")
     process.stdout.write("EMRE370_12_CASES_ASSERTED_OK\n")
   } finally {
     await chrome?.close().catch(()=>{})
@@ -905,10 +1031,10 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
 
 export default async function({container}:ExecArgs) {
   const target=childEnv()
-  process.stdout.write("EMRE370_STAGE CHILD_ENV_ACCEPTED\n")
+  process.stdout.write("MFA_ACCEPTANCE_STAGE CHILD_ENV_ACCEPTED\n")
   const db=new Client({connectionString:target.toString()})
   await db.connect()
-  process.stdout.write("EMRE370_STAGE CHILD_PG_CONNECTED\n")
+  process.stdout.write("MFA_ACCEPTANCE_STAGE CHILD_PG_CONNECTED\n")
   try {
     if(process.env.EMRE370_CHILD==="seed") await seed(container,db)
     else if(process.env.EMRE370_CHILD==="probe") await realProbe(container,db)
@@ -1006,7 +1132,7 @@ async function parent(){
           cli:/command not found|unknown command|invalid argument/i.test(captured),
         }
         const markers=(String(child.stdout??"")+"\n"+String(child.stderr??"")).split("\n").filter(
-          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+|POLICY_OK|BINDING_OK|ATOMICITY_OK|SCOPE_OK|NEGATIVES_OK|DBSTATE_START|DBSTATE_OK)|CASE_(?:0[1-9]|1[0-2])_OBS .*)$/.test(line))
+          line=>/^MFA_ACCEPTANCE_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+|POLICY_OK|BINDING_OK|ATOMICITY_OK|SCOPE_OK|NEGATIVES_OK|DBSTATE_START|DBSTATE_OK)|APPEARANCE_UI_(?:START|OK)|CASE_(?:0[1-9]|1[0-2])_OBS .*)$/.test(line))
         // Safe micro-diagnostic (#761): first PG error code / node error name
         // only — never raw messages, URLs or credentials.
         const pgCode=(captured.match(/\bcode:\s*'?([0-9A-Z]{5})'?/)||captured.match(/\(([0-9A-Z]{5})\)/))?.[1]??"none"

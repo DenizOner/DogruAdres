@@ -70,7 +70,7 @@ export const htmlProfileSecurity: string = `  <section id="workspace" hidden>
     </section>
     <form id="personal-appearance-panel" tabindex="-1" style="grid-column:1/-1;margin-top:.75rem;padding:1rem 1.25rem;border:1px solid var(--da-line-light);border-radius:.875rem;background:var(--da-surface)">
       <h3 style="margin:0 0 .375rem;font-size:.9375rem;font-weight:700;color:var(--da-ink)">Kişisel Görünüm, Dil ve Gösterim Tercihleri</h3>
-      <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Arayüz dili, gösterim para birimi, gezinme ülkesi ve üç modlu tema tercihleri yalnızca kişisel hesabınıza aittir; mağaza fiyatlarını veya şirket yetkilerini değiştirmez.</p>
+      <p style="margin:0 0 .75rem;font-size:.8125rem;color:var(--da-ink-muted);line-height:1.6">Tema tercihi çalışma alanının renklerini değiştirir. Dil, gösterim para birimi ve gezinme ülkesi şimdilik yalnızca kişisel tercih olarak saklanır; konsol metinleri Türkçe kalır ve fiyat/ülke gezinimi davranışını değiştirmez. Bu tercihler mağaza fiyatlarını veya şirket yetkilerini değiştirmez.</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr));gap:.75rem">
         <label>Arayüz Dili<select name="ui_locale"><option value="tr">Türkçe (TR)</option><option value="en">English (EN)</option><option value="ar">العربية (AR - RTL)</option></select></label>
         <label>Gösterim Para Birimi<select name="display_currency"><option value="TRY">TRY (₺)</option><option value="USD">USD (\$)</option><option value="EUR">EUR (€)</option></select></label>
