@@ -358,7 +358,6 @@ export async function verifyNativeBrowser({
           throw Error("Storefront registration did not reach the pending-verification state: " +
             JSON.stringify({ state, responseStatuses }))
         }
-      }
 
       const waitMail = async (count: number) => until(async () =>
         registrationForm.messages.length === start + count &&
