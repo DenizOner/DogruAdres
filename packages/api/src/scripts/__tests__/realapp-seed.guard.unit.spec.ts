@@ -1,4 +1,6 @@
 import { assertRealappSeedEnvironment } from "../realapp-seed-guard"
+import { Client } from "@medusajs/framework/pg"
+jest.mock("@medusajs/framework/pg",()=>({Client:jest.fn()}))
 import prepareRealappSeedEmailProof, { ensureRealappSeedEmailProof } from "../realapp-seed-native-proof"
 
 describe("realapp seed environment guard", () => {
@@ -181,5 +183,22 @@ describe("realapp seed native-proof preflight", () => {
       .rejects.toThrow("REALAPP_SEED_PASSWORD is required")
     expect(f.users.listUsers).not.toHaveBeenCalled()
   })
+  it("uses the installed PostgreSQL client when no override is supplied",async()=>{
+    const f=setup({
+      existingUser:true,
+      proofExisting:[{id:"authver_existing",verified_at:new Date()}],
+    })
+    const defaultClient=Client as unknown as jest.Mock
+    defaultClient.mockImplementation(()=>f.pg)
+    try{
+      await prepareRealappSeedEmailProof({container:f.container} as any)
+      expect(defaultClient).toHaveBeenCalledWith({connectionString:process.env.DATABASE_URL})
+      expect(f.pg.connect).toHaveBeenCalledTimes(1)
+      expect(f.pg.end).toHaveBeenCalledTimes(1)
+    }finally{
+      defaultClient.mockReset()
+    }
+  })
+
 })
 
