@@ -27,6 +27,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   try {
     const authService: IAuthModuleService = req.scope.resolve(Modules.AUTH)
     const manager = req.scope.resolve(ContainerRegistrationKeys.MANAGER)
+    const diagnosticLogger = req.scope.resolve(ContainerRegistrationKeys.LOGGER)
     const authContext = (req as any).auth_context
     const result = await confirmNativeVerificationOnce(manager, authService, {
       ...(typeof authContext?.auth_identity_id === "string"
@@ -34,7 +35,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         : {}),
       code: parsed.data.code,
       code_provider: parsed.data.code_provider ?? "token",
-    })
+    }, diagnosticLogger)
     return res.status(200).json({
       entity_id: result.entity_id,
       entity_type: result.entity_type,
