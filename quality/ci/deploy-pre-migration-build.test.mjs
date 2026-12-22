@@ -12,8 +12,8 @@ function at(needle, label) {
 }
 
 test("both production builds complete before backup and any database migration", () => {
-  const apiBuild = at('cd "$HOME/DogruAdres/packages/api"\\n          bun run build', "API build")
-  const storefrontBuild = at('cd "$HOME/DogruAdres/apps/storefront"\\n          bun run build', "Storefront build")
+  const apiBuild = at('cd "$HOME/DogruAdres/packages/api"\n          bun run build', "API build")
+  const storefrontBuild = at('cd "$HOME/DogruAdres/apps/storefront"\n          bun run build', "Storefront build")
   const backup = at('BACKUP_FILE="$BACKUP_DIR/pre-migrate-', "pre-migration backup")
   const migrate = at("bun x medusa db:migrate", "Medusa migration")
   const restart = at("pm2 restart all --update-env", "PM2 restart")
@@ -26,8 +26,8 @@ test("both production builds complete before backup and any database migration",
 
 test("failed builds cannot reach database migration or PM2 restart under strict shell mode", () => {
   assert.match(step, /set -euo pipefail/)
-  const apiBuild = at('cd "$HOME/DogruAdres/packages/api"\\n          bun run build', "API build")
-  const storefrontBuild = at('cd "$HOME/DogruAdres/apps/storefront"\\n          bun run build', "Storefront build")
+  const apiBuild = at('cd "$HOME/DogruAdres/packages/api"\n          bun run build', "API build")
+  const storefrontBuild = at('cd "$HOME/DogruAdres/apps/storefront"\n          bun run build', "Storefront build")
   const migrate = at("bun x medusa db:migrate", "Medusa migration")
   const restart = at("pm2 restart all --update-env", "PM2 restart")
   assert.ok(apiBuild < migrate)
