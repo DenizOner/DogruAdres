@@ -91,6 +91,11 @@ jobs:
           fi
 
           git pull --ff-only origin main
+          PULLED_SHA=$(git rev-parse HEAD)
+          if [ "$PULLED_SHA" != "$REMOTE_SHA" ]; then
+            echo "::error::origin/main advanced during deploy preparation; refusing to migrate or build an unpinned revision."
+            exit 1
+          fi
           bun install --frozen-lockfile
 
           # Production migration window (owner-authorized 2026-12-13):
