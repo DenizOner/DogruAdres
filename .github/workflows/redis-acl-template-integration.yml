@@ -145,21 +145,41 @@ jobs:
             exit 1
           fi
 
+          # Session identity must not be a healthcheck or queue account.
+          set +e
+          session_ping="$(docker exec -e REDISCLI_AUTH="$SESSION_PASS" redis-acl-template-test \
+            redis-cli --user medusa_session --raw PING 2>&1)"
+          session_ping_rc=$?
+          set -e
+          if ! printf '%s' "$session_ping" | grep -qi 'NOPERM'; then
+            echo "FAIL: medusa_session unexpectedly received PING permission (exit=$session_ping_rc)"
+            exit 1
+          fi
+
+          # Event Bus identity may PING and operate only on its BullMQ/staging
+          # namespaces; it must not enumerate or read unrelated Redis keys.
+          event_ping="$(docker exec -e REDISCLI_AUTH="$EVENTS_PASS" redis-acl-template-test \
+            redis-cli --user medusa_events --raw PING)"
+          test "$event_ping" = "PONG"
+
           for account in medusa_session medusa_events; do
             case "$account" in
               medusa_session) password="$SESSION_PASS" ;;
               medusa_events) password="$EVENTS_PASS" ;;
             esac
             set +e
-            result="$(docker exec -e REDISCLI_AUTH="$password" redis-acl-template-test \
-              redis-cli --user "$account" --raw PING 2>&1)"
-            rc=$?
+            outside="$(docker exec -e REDISCLI_AUTH="$password" redis-acl-template-test \
+              redis-cli --user "$account" --raw GET "outside-application:key" 2>&1)"
+            outside_rc=$?
+            scan="$(docker exec -e REDISCLI_AUTH="$password" redis-acl-template-test \
+              redis-cli --user "$account" --raw SCAN 0 2>&1)"
+            scan_rc=$?
             set -e
-            if ! printf '%s' "$result" | grep -qi 'NOPERM'; then
-              echo "FAIL: $account did not authenticate into the intended deny-all ACL policy (exit=$rc)"
+            if ! printf '%s' "$outside" | grep -qi 'NOPERM' || ! printf '%s' "$scan" | grep -qi 'NOPERM'; then
+              echo "FAIL: $account accessed an out-of-prefix key or enumerated Redis keys (GET exit=$outside_rc; SCAN exit=$scan_rc)"
               exit 1
             fi
-            unset password result
+            unset password outside scan
           done
 
           set +e
