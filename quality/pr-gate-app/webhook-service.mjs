@@ -76,8 +76,14 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
     }
     const identity = parsePreflightDisplayTitle(run.display_title)
     if (!identity || identity.stage !== 'check') return { ignored: true, reason: 'preflight_run_not_final_check_stage' }
-    if (run.status !== (action === 'in_progress' ? 'in_progress' : 'completed'))
+    if (!['in_progress', 'completed'].includes(run.status) ||
+        (action === 'completed' && run.status !== 'completed')) {
       throw Error('Trusted preflight workflow event action/status mismatch')
+    }
+    // Webhook deliveries can arrive out of order. If an in_progress delivery
+    // is delayed until the run has completed, process it as completion rather
+    // than rejecting it and leaving the PR freshness state unresolved.
+    const effectiveAction = run.status === 'completed' ? 'completed' : action
     if (run.head_branch !== config.defaultBranch) throw Error('Trusted preflight workflow did not run on main')
 
     return serial(String(identity.prNumber), async () => {
@@ -89,17 +95,44 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
       }
 
       const runAttempt = Number(run.run_attempt) || 1
-      if (action === 'in_progress') {
+      if (effectiveAction === 'in_progress') {
+        const generation = await deliveryStore.bumpPrGeneration({
+          prNumber: identity.prNumber, headSha: identity.headSha,
+          deliveryId: 'preflight:' + runId + ':' + runAttempt
+        })
+        const pending = await github.createPendingStatus(installationId, {
+          prNumber: identity.prNumber, headSha: identity.headSha,
+          deliveryId: 'preflight:' + runId + ':' + runAttempt,
+          reason: 'trusted_final_preflight_started'
+        })
         const record = await deliveryStore.beginGateRun({
           runId, runAttempt, prNumber: identity.prNumber, headSha: identity.headSha,
           baseSha: identity.baseSha, feedbackVersion: identity.feedbackVersion,
           startedAt: run.run_started_at ?? run.created_at
         })
-        return { preflight: 'started', prNumber: identity.prNumber, generation: record.generation }
+        return { preflight: 'started', prNumber: identity.prNumber, generation: record.generation, statusId: pending.id }
       }
 
-      const record = await deliveryStore.getGateRun(runId, runAttempt)
-      if (!record) throw Error('Final preflight completion has no persisted in-progress generation record')
+      let record = await deliveryStore.getGateRun(runId, runAttempt)
+      if (!record) {
+        // A completed webhook may be delivered before its in_progress partner.
+        // Reconstruct the run binding only after re-reading the trusted run and
+        // PR above, and publish pending before considering final success.
+        await deliveryStore.bumpPrGeneration({
+          prNumber: identity.prNumber, headSha: identity.headSha,
+          deliveryId: 'preflight:' + runId + ':' + runAttempt
+        })
+        await github.createPendingStatus(installationId, {
+          prNumber: identity.prNumber, headSha: identity.headSha,
+          deliveryId: 'preflight:' + runId + ':' + runAttempt,
+          reason: 'trusted_final_preflight_completion_reconciliation'
+        })
+        record = await deliveryStore.beginGateRun({
+          runId, runAttempt, prNumber: identity.prNumber, headSha: identity.headSha,
+          baseSha: identity.baseSha, feedbackVersion: identity.feedbackVersion,
+          startedAt: run.run_started_at ?? run.created_at
+        })
+      }
       const currentGeneration = await deliveryStore.currentPrGeneration(identity.prNumber)
       if (currentGeneration !== record.generation) {
         await deliveryStore.markGateRunCompleted(runId, runAttempt)
