@@ -50,7 +50,8 @@ export class DeliveryStore {
         throw Error('Webhook delivery queue contains a malformed job; refusing to discard it')
       }
       this.ids = new Set(parsed.ids.slice(-this.maxEntries))
-      this.queue = parsed.queue.slice(-MAX_PENDING_DELIVERIES)
+      if (parsed.queue.length > MAX_PENDING_DELIVERIES) throw Error('Webhook delivery queue exceeds its safety limit; refusing to discard pending deliveries')
+      this.queue = parsed.queue
       if (this.queue.some(job => this.ids.has(job.deliveryId))) {
         throw Error('Webhook delivery store has an ID present in both processed and pending sets')
       }
@@ -95,11 +96,13 @@ export class DeliveryStore {
     })
   }
 
-  async pending(limit = 100) {
+  async pending(limit = 100, excludeDeliveryIds = []) {
     await this.load()
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) throw Error('Webhook queue batch size is invalid')
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000 || !Array.isArray(excludeDeliveryIds) ||
+        excludeDeliveryIds.some(id => typeof id !== 'string')) throw Error('Webhook queue batch query is invalid')
     await this.writeQueue
-    return this.queue.slice(0, limit).map(job => structuredClone(job))
+    const excluded = new Set(excludeDeliveryIds)
+    return this.queue.filter(job => !excluded.has(job.deliveryId)).slice(0, limit).map(job => structuredClone(job))
   }
 
   async markProcessed(id) {
