@@ -154,6 +154,11 @@ test('App client caches installation tokens and creates only in-progress freshne
       const body = JSON.parse(options.body)
       return new Response(JSON.stringify({ id: 123, name: body.name, head_sha: body.head_sha, status: body.status, app: { id: appId } }), { status: 201 })
     }
+    if (url.includes('/commits/' + shaA + '/check-runs?filter=all&per_page=100')) {
+      return new Response(JSON.stringify({ total_count: 1, check_runs: [
+        { id: 123, name: FRESHNESS_CONTEXT, head_sha: shaA, status: 'in_progress', started_at: new Date().toISOString(), app: { id: appId } }
+      ] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
     if (url.endsWith('/app')) return new Response(JSON.stringify({ id: appId }), { status: 200 })
     throw Error('Unexpected mocked URL: ' + url)
   }
@@ -165,6 +170,9 @@ test('App client caches installation tokens and creates only in-progress freshne
   assert.equal(check.status, 'in_progress')
   assert.equal(check.name, FRESHNESS_CONTEXT)
   assert.equal(check.app.id, appId)
+  const runs = await client.listCheckRuns(installationId, shaA)
+  assert.equal(runs.length, 1, 'GitHub check-runs API object envelope is paginated by check_runs')
+  assert.equal(runs[0].id, 123)
   assert.equal(calls.filter(call => call.url.endsWith('/app/installations/' + installationId + '/access_tokens')).length, 1)
 })
 
@@ -263,6 +271,24 @@ test('delivery worker processes later events while one earlier delivery is backi
     worker.stop()
     await worker.done
   }
+})
+
+test('HTTP webhook endpoint acknowledges durable work and leaves transient App API errors for the worker', async t => {
+  const deliveries = []
+  const deliveryStore = { enqueue: async input => { deliveries.push(input); return { duplicate: false, queued: true } } }
+  const service = { handle: async () => { throw Error('temporary GitHub API outage') } }
+  const config = { webhookSecret: secret, repository: REPOSITORY, installationId }
+  const server = createWebhookServer({ config, deliveryStore, service, logger: { warn() {}, error() {} } })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const url = 'http://127.0.0.1:' + server.address().port + '/webhooks/github'
+  const raw = Buffer.from(JSON.stringify({ repository: repoPayload, installation, action: 'created' }))
+  const signature = 'sha256=' + createHmac('sha256', secret).update(raw).digest('hex')
+  const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'issue_comment',
+    'x-github-delivery': 'a2345678-1234-4123-8123-123456789012', 'x-hub-signature-256': signature }, body: raw })
+  assert.equal(deliveries.length, 1, 'payload is persisted before invoking the worker path')
+  assert.equal(response.status, 202, 'a durable delivery is not reported as failed for automatic GitHub redelivery')
+  assert.equal((await response.json()).deferred, true)
 })
 
 test('HTTP webhook endpoint rejects invalid signatures and durably enqueues before acknowledging', async t => {
