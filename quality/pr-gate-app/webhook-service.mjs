@@ -24,9 +24,10 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
   const serial = keyedSerialExecutor()
   const deliverySerial = keyedSerialExecutor()
 
-  async function invalidatePullRequest(installationId, prNumber, deliveryId, reason) {
+  async function invalidatePullRequest(installationId, prNumber, deliveryId, reason, maxAttempts = 3) {
+    if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 3) throw Error('Invalid PR invalidation retry count')
     return serial(String(prNumber), async () => {
-      for (let attempt = 1; attempt <= 3; attempt++) {
+      for (let attempt = 1; attempt <= maxAttempts; attempt++) {
         const pr = await github.getPullRequest(installationId, prNumber)
         if (!shouldInvalidatePullRequest(pr, config.defaultBranch))
           return { prNumber, invalidated: false, reason: 'pull_request_not_open_on_default_branch' }
@@ -40,7 +41,7 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         if (latestPr.head?.sha === headSha) return { prNumber, invalidated: true, headSha, checkRunId: check.id }
         logger.warn?.('PR Gate App observed a moving PR head; retrying invalidation', { prNumber, attempt })
       }
-      throw Error('PR HEAD kept changing while invalidating; GitHub will retry this webhook delivery')
+      throw Error('PR HEAD kept changing while invalidating; the durable local worker must retry this delivery')
     })
   }
 
@@ -68,11 +69,13 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         numbers = [...new Set(associated.map(pr => pr.number).filter(Number.isSafeInteger))].sort((a, b) => a - b)
       }
       if (numbers.length > MAX_PR_FANOUT) throw Error('Webhook PR fan-out exceeds the configured safety limit')
-      const syncLimit = input.allowLargeFanout === true ? MAX_PR_FANOUT : 1
-      if (numbers.length > syncLimit) throw Object.assign(Error('Webhook affects multiple PRs; retained in durable queue for background processing and GitHub retry'), { statusCode: 503 })
+      const background = input.allowLargeFanout === true
+      const syncLimit = background ? MAX_PR_FANOUT : 1
+      if (numbers.length > syncLimit) throw Object.assign(Error('Webhook affects multiple PRs; retained in durable queue for background processing'), { statusCode: 503 })
+      const maxAttempts = background ? 3 : 1
       const outcomes = []
       for (const prNumber of numbers) {
-        outcomes.push(await invalidatePullRequest(installationId, prNumber, deliveryId, routed.reason))
+        outcomes.push(await invalidatePullRequest(installationId, prNumber, deliveryId, routed.reason, maxAttempts))
       }
       await deliveryStore.markProcessed(deliveryId)
       const invalidated = outcomes.filter(item => item.invalidated).length
