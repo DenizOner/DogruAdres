@@ -398,9 +398,9 @@ describe("verify-email route unit tests", () => {
       expect(res.json).toHaveBeenCalledWith({ message: "Verification could not be completed" })
       expect(JSON.stringify(res.json.mock.calls)).not.toContain("private provider failure")
       expect(confirmation.diagnosticLogger.error).toHaveBeenCalledWith(
-        "[DogruAdres] native verification confirmation failed",
-        expect.objectContaining({ stage: "native_auth_confirmation", name: "Error" }),
+        expect.stringContaining('"stage":"native_auth_confirmation"'),
       )
+      expect(confirmation.diagnosticLogger.error.mock.calls[0][0]).toContain('"name":"Error"')
       expect(JSON.stringify(confirmation.diagnosticLogger.error.mock.calls)).not.toContain("private provider failure")
     })
 
