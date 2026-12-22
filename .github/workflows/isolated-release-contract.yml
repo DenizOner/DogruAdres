@@ -77,8 +77,8 @@ jobs:
             mkdir -p .next/standalone/public
             cp -a public/. .next/standalone/public/
           fi
+          mkdir -p .next/standalone/.next/static
           if [ -d .next/static ]; then
-            mkdir -p .next/standalone/.next/static
             cp -a .next/static/. .next/standalone/.next/static/
           fi
           test -d .next/standalone/.next/static
@@ -102,16 +102,14 @@ jobs:
               tail -n 60 "$LOG" || true
               exit 1
             fi
-            code="$(curl --silent --show-error --output "$RUNNER_TEMP/storefront-body.html" --max-time 3 --write-out '%{http_code}' http://127.0.0.1:18080/tr || true)"
-            case "$code" in
-              200|301|302|307|308) ready=true; break ;;
-            esac
+            code="$(curl --silent --show-error --output "$RUNNER_TEMP/storefront-body.html" --max-time 3 --write-out '%{http_code}' http://127.0.0.1:18080/robots.txt || true)"
+            if [ "$code" = "200" ]; then ready=true; break; fi
             sleep 1
           done
           if [ "$ready" != "true" ]; then
-            echo "FAIL: standalone Storefront did not serve /tr on the configured host loopback port"
+            echo "FAIL: standalone Storefront did not serve its static /robots.txt route on the configured host loopback port"
             tail -n 80 "$LOG" || true
             exit 1
           fi
           test -s "$RUNNER_TEMP/storefront-body.html"
-          echo "PASS: built Next standalone server serves /tr on 127.0.0.1:18080, matching the production Caddy loopback contract."
+          echo "PASS: built Next standalone server serves /robots.txt with HTTP 200 on 127.0.0.1:18080, matching the production Caddy loopback contract."
