@@ -425,7 +425,7 @@ test('HTTP webhook endpoint rejects invalid signatures and durably enqueues befo
   t.after(() => new Promise(resolve => server.close(resolve)))
   const address = server.address()
   const url = 'http://127.0.0.1:' + address.port + '/webhooks/github'
-  const raw = Buffer.from(JSON.stringify({ repository: repoPayload, installation, action: 'created' }))
+  const raw = Buffer.from(JSON.stringify({ repository: repoPayload, installation, action: 'created', issue: { number: 17, pull_request: {} } }))
   const bad = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'issue_comment',
     'x-github-delivery': delivery, 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) }, body: raw })
   assert.equal(bad.status, 401)
