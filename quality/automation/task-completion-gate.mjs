@@ -725,7 +725,7 @@ export function checkTask(scope, report, closure, options = {}) {
   // Treat only valid opaque execution tokens as positive identity evidence.
   // Placeholders and malformed/free-text values remain UNVERIFIED, not collisions.
   const isOpaqueExecutionId = value => typeof value === 'string' &&
-    /^[^\\s,;]+$/.test(value) && !/^(?:UNVERIFIED|UNKNOWN|BLOCKED)$/i.test(value)
+    /^[^\s,;]+$/.test(value) && !/^(?:UNVERIFIED|UNKNOWN|BLOCKED)$/i.test(value)
   const knownWriterIds = [
     ...(Array.isArray(scope.writers) ? scope.writers : []),
     ...(Array.isArray(ws) ? ws : [])

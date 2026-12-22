@@ -1070,6 +1070,12 @@ test('task completion: known self-review and non-read-only audit block; unverifi
     assert.match(result.independenceNote,/informational annotation only/)
   }
 
+  const sameSessionScope=taskFixture(['session-A'])
+  const sameSession=sameSessionScope.make()
+  sameSession.report.reviewerSessionId='session-A'
+  sameSession.closure.reportVersion=reportVersion(sameSession.report)
+  taskBlock(sameSessionScope,sameSession,/known to match a writer execution/)
+
   const placeholderScope=taskFixture(['UNVERIFIED'])
   const placeholder=placeholderScope.make()
   placeholder.report.reviewerSessionId='UNVERIFIED'
