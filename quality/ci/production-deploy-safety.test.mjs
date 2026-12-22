@@ -51,7 +51,7 @@ test("deployment success marker is committed only after every live HTTPS check p
   assert.match(deployStep, /deployed_sha=\$DEPLOYED_SHA/)
 
   assert.match(verifyAndFinalize, /Verify live HTTPS endpoints[\s\S]*?Finalize successful deployment marker/)
-  assert.match(finalizeStep, /success\\(\\) && steps\\.deploy_server\\.outputs\\.skipped != 'true'/)
+  assert.match(finalizeStep, /success\(\) && steps\.deploy_server\.outputs\.skipped != 'true'/)
   assert.match(finalizeStep, /git rev-parse HEAD/)
   assert.match(finalizeStep, /git ls-remote origin refs\/heads\/main/)
   assert.match(finalizeStep, /\.deploy-oracle-last-success-sha-v2/)
