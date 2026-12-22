@@ -9,6 +9,7 @@ import { createWebhookService } from './webhook-service.mjs'
 import { minimizeWebhookPayload, validateWebhookInstallation } from './webhook-routing.mjs'
 import { startDeliveryWorker } from './worker.mjs'
 import { startWebhookRecoveryWorker } from './webhook-recovery-worker.mjs'
+import { reconcileOpenPullRequests } from './reconcile.mjs'
 
 function reply(response, status, body) {
   const text = JSON.stringify(body)
@@ -100,20 +101,15 @@ async function main() {
   const deliveryStore = new DeliveryStore(config.stateFile)
   await deliveryStore.load()
   const service = createWebhookService({ config, github, deliveryStore })
+  const server = createWebhookServer({ config, deliveryStore, service })
+  const bootstrap = await reconcileOpenPullRequests({ config, github })
+  console.info('DogruAdres PR Gate startup reconciliation completed', { openPullRequests: bootstrap.length })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(config.port, config.host, resolve)
+  })
   const worker = startDeliveryWorker({ store: deliveryStore, service })
   const recoveryWorker = startWebhookRecoveryWorker({ github, config, store: deliveryStore })
-  const server = createWebhookServer({ config, deliveryStore, service })
-  try {
-    await new Promise((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(config.port, config.host, resolve)
-    })
-  } catch (error) {
-    worker.stop()
-    recoveryWorker.stop()
-    await Promise.all([worker.done, recoveryWorker.done])
-    throw error
-  }
   console.info('DogruAdres PR Gate webhook service is listening', { host: config.host, port: config.port, appId: config.appId })
   let shuttingDown = false
   const shutdown = async () => {
