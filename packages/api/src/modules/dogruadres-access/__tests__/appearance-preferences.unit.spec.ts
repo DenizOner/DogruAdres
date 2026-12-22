@@ -362,7 +362,7 @@ describe("Appearance model and public service execution", () => {
     await expect(ops.personalSaveAppearance(TOKEN, { theme_mode: "dark" })).rejects.toBeInstanceOf(IdentityAccessDenied)
   })
 
-  it("service personalAppearance default context is injected by decorator", async () => {
+  it("service personalAppearance receives MedusaContext when the argument is omitted", async () => {
     const service: any = Object.create(DogruAdresAccessModuleService.prototype)
     service.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
     service.appearance_ = () => ({ personalAppearance: jest.fn().mockResolvedValue(DEFAULT_APPEARANCE) })
@@ -370,7 +370,7 @@ describe("Appearance model and public service execution", () => {
     expect(result).toEqual(DEFAULT_APPEARANCE)
   })
 
-  it("service personalSaveAppearance default context is injected by decorator", async () => {
+  it("service personalSaveAppearance receives MedusaContext when the argument is omitted", async () => {
     const service: any = Object.create(DogruAdresAccessModuleService.prototype)
     service.baseRepository_ = { transaction: async (fn: any) => fn({ execute: async () => [] }) }
     service.appearance_ = () => ({ personalSaveAppearance: jest.fn().mockResolvedValue(DEFAULT_APPEARANCE) })
