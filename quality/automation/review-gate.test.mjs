@@ -232,7 +232,7 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 
-function fixture() {
+function publisherFixture() {
   const workflowRef = 'DenizOner/DogruAdres/.github/workflows/pr-feedback-preflight.yml@refs/heads/main'
   return {
     manifest: {
@@ -251,7 +251,7 @@ function fixture() {
 }
 
 test('accepts only complete final owner dispatch from protected main', () => {
-  const result = validateDispatchEnvelope(fixture())
+  const result = validateDispatchEnvelope(publisherFixture())
   assert.equal(result.pr, 861)
   assert.equal(result.head, head)
   assert.equal(result.base, base)
@@ -270,14 +270,14 @@ test('rejects untrusted actor, source ref, workflow, run identity and malformed 
     x => { x.assessment.mode = 'reconcile' }
   ]
   for (const mutate of mutations) {
-    const input = fixture()
+    const input = publisherFixture()
     mutate(input)
     assert.throws(() => validateDispatchEnvelope(input))
   }
 })
 
 test('does not publish intermediate stages', () => {
-  const input = fixture()
+  const input = publisherFixture()
   input.manifest.stage = 'pre-review'
   assert.throws(() => validateDispatchEnvelope(input))
 })
