@@ -8,7 +8,7 @@ import { test } from 'node:test'
 import { DeliveryStore } from './delivery-store.mjs'
 import { createAppJwt, createGitHubAppClient } from './github-app-client.mjs'
 import { FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, REPOSITORY } from './constants.mjs'
-import { routeWebhook, validateWebhookInstallation, shouldInvalidatePullRequest } from './webhook-routing.mjs'
+import { routeWebhook, validateWebhookInstallation, shouldInvalidatePullRequest, minimizeWebhookPayload } from './webhook-routing.mjs'
 import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookServer } from './server.mjs'
 import { createWebhookService } from './webhook-service.mjs'
@@ -85,6 +85,27 @@ test('status and workflow events resolve PRs by the exact commit SHA', () => {
     workflow: { name: 'Foundation', path: '.github/workflows/identity-organization-foundation.yml' },
     workflow_run: { head_sha: shaB, pull_requests: [] } }, appId })
   assert.equal(workflow.commitSha, shaB)
+})
+
+test('webhook queue projection preserves gate identity but strips comment bodies and user metadata', () => {
+  const raw = {
+    repository: { full_name: REPOSITORY, private: false },
+    installation,
+    action: 'created',
+    sender: { login: 'someone', email: 'private@example.invalid' },
+    issue: { number: 17, pull_request: { url: 'https://api.github.com/repos/DenizOner/DogruAdres/pulls/17' } },
+    comment: { body: 'private comment content', user: { login: 'someone' } }
+  }
+  const minimal = minimizeWebhookPayload('issue_comment', raw)
+  assert.deepEqual(minimal, {
+    repository: { full_name: REPOSITORY },
+    installation,
+    action: 'created',
+    issue: { number: 17, pull_request: {} }
+  })
+  assert.equal(JSON.stringify(minimal).includes('private comment content'), false)
+  assert.throws(() => minimizeWebhookPayload('issue_comment', { ...raw, repository: { full_name: 'elsewhere/repo' } }),
+    /cannot be minimized/)
 })
 
 test('installation binding and PR eligibility fail closed', () => {
@@ -282,7 +303,7 @@ test('HTTP webhook endpoint acknowledges durable work and leaves transient App A
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const url = 'http://127.0.0.1:' + server.address().port + '/webhooks/github'
-  const raw = Buffer.from(JSON.stringify({ repository: repoPayload, installation, action: 'created' }))
+  const raw = Buffer.from(JSON.stringify({ repository: repoPayload, installation, action: 'created', issue: { number: 17, pull_request: {} }, comment: { body: 'do not persist this body' } }))
   const signature = 'sha256=' + createHmac('sha256', secret).update(raw).digest('hex')
   const response = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'issue_comment',
     'x-github-delivery': 'a2345678-1234-4123-8123-123456789012', 'x-hub-signature-256': signature }, body: raw })
@@ -325,6 +346,8 @@ test('HTTP webhook endpoint rejects invalid signatures and durably enqueues befo
   assert.equal(delivered.length, 1)
   assert.equal(delivered[0].deliveryId, delivery)
   assert.equal(delivered[0].event, 'issue_comment')
+  assert.equal('comment' in delivered[0].payload, false, 'raw comment body is not retained in the durable queue')
+  assert.deepEqual(delivered[0].payload.issue, { number: 17, pull_request: {} })
   assert.equal(invalidated, true, 'the pending invalidation must finish before HTTP 202 is returned')
   assert.equal((await good.json()).invalidated, true)
 })
