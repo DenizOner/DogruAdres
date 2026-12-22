@@ -51,7 +51,7 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     workflowRun=jest.fn().mockImplementation(async()=>{hasCustomer=true;return {result:{id:"cus_own"}}})
     ;(createCustomerAccountWorkflow as unknown as jest.Mock).mockReturnValue({run:workflowRun})
     verificationRun=jest.fn().mockResolvedValue(undefined)
-    ;(requestVerificationWorkflow as jest.Mock).mockReturnValue({run:verificationRun})
+    ;(requestVerificationWorkflow as unknown as jest.Mock).mockReturnValue({run:verificationRun})
     ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(null)
     req={
       body:{...valid},query:{},headers:{},socket:{remoteAddress:"127.0.0.1"},
