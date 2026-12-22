@@ -13,17 +13,23 @@ describe("verify-email route unit tests", () => {
   }
 
   const createConfirmationScope = (authService: any) => {
-    const execute = jest.fn().mockResolvedValue([])
-    const transactionManager = { getConnection: () => ({ execute }) }
+    const query = {
+      whereRaw: jest.fn().mockReturnThis(),
+      whereNull: jest.fn().mockReturnThis(),
+      forUpdate: jest.fn().mockReturnThis(),
+      select: jest.fn().mockResolvedValue([{ id: "authver_locked" }]),
+    }
+    const knex = jest.fn(() => query)
+    const transactionManager = { getTransactionContext: jest.fn(() => knex) }
     const manager = {
-      transactional: jest.fn(async (callback: (manager: any) => Promise<unknown>) =>
+      transaction: jest.fn(async (callback: (manager: any) => Promise<unknown>) =>
         callback(transactionManager),
       ),
     }
     const resolve = jest.fn((key: string) =>
       key === ContainerRegistrationKeys.MANAGER ? manager : authService,
     )
-    return { scope: { resolve }, execute, manager, transactionManager }
+    return { scope: { resolve }, query, knex, manager, transactionManager }
   }
 
   describe("GET /auth/verify-email (Safe Landing)", () => {
@@ -243,15 +249,17 @@ describe("verify-email route unit tests", () => {
 
       await POST(req, res)
 
-      expect(confirmation.execute.mock.calls[0][0]).toMatch(/for update/i)
-      expect(confirmation.execute.mock.calls[0][1]).toEqual([
-        createHash("sha256").update("token-to-confirm-123").digest("hex"),
-        "token",
-      ])
+      expect(confirmation.knex).toHaveBeenCalledWith("auth_verification")
+      expect(confirmation.query.whereRaw).toHaveBeenCalledWith(
+        "provider_metadata->>'token_hash' = ?",
+        [createHash("sha256").update("token-to-confirm-123").digest("hex")],
+      )
+      expect(confirmation.query.whereNull).toHaveBeenCalledWith("deleted_at")
+      expect(confirmation.query.forUpdate).toHaveBeenCalledTimes(1)
       expect(mockAuthService.confirmAuthVerification).toHaveBeenCalledWith({
         code: "token-to-confirm-123",
         code_provider: "token",
-      }, { manager: confirmation.transactionManager })
+      }, { transactionManager: confirmation.transactionManager })
       expect(res.status).toHaveBeenCalledWith(200)
       expect(JSON.stringify(res.json.mock.calls)).not.toContain("user@example.com")
       expect(res.json).toHaveBeenCalledWith(
@@ -327,12 +335,17 @@ describe("verify-email route unit tests", () => {
       }
       const res = createMockResponse()
       await NativeConfirmPOST(req, res)
-      expect(confirmation.execute.mock.calls[0][0]).toMatch(/for update/i)
+      expect(confirmation.knex).toHaveBeenCalledWith("auth_verification")
+      expect(confirmation.query.whereRaw).toHaveBeenCalledWith(
+        "provider_metadata->>'token_hash' = ?",
+        [createHash("sha256").update("native-confirm-token").digest("hex")],
+      )
+      expect(confirmation.query.forUpdate).toHaveBeenCalledTimes(1)
       expect(mockAuthService.confirmAuthVerification).toHaveBeenCalledWith({
         auth_identity_id: "authid_native",
         code: "native-confirm-token",
         code_provider: "token",
-      }, { manager: confirmation.transactionManager })
+      }, { transactionManager: confirmation.transactionManager })
       expect(res.status).toHaveBeenCalledWith(200)
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
         entity_id: "native@example.invalid",
