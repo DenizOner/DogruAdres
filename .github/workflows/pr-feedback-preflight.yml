@@ -26,6 +26,7 @@ permissions:
   checks: read
   statuses: read
   actions: read
+  administration: read
 
 concurrency:
   group: pr-feedback-preflight-${{ inputs.pr_number }}
@@ -44,6 +45,7 @@ jobs:
       checks: read
       statuses: read
       actions: read
+      administration: read
     steps:
       - name: Checkout trusted default-branch gate code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,6 +65,19 @@ jobs:
           GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: node quality/automation/review-gate-input.mjs "${{ runner.temp }}/pr-review-preflight/assessment.json"
 
+      - name: Wait for this run's exact App freshness status when required
+        id: app_freshness
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ steps.input.outputs.pr }}
+          ASSESSMENT_PATH: ${{ runner.temp }}/pr-review-preflight/assessment.json
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          PR_GATE_APP_ID: ${{ secrets.PR_GATE_APP_ID }}
+          PR_GATE_APP_SLUG: ${{ secrets.PR_GATE_APP_SLUG }}
+        run: node quality/pr-gate-app/wait-for-freshness-status.mjs
+
       - name: Execute read-only gate against live GitHub state
         id: gate
         env:
@@ -72,6 +87,8 @@ jobs:
           STAGE: ${{ steps.input.outputs.stage }}
           ASSESSMENT_PATH: ${{ runner.temp }}/pr-review-preflight/assessment.json
           OUTPUT_PATH: ${{ runner.temp }}/pr-review-preflight/gate-output.txt
+          PR_GATE_APP_ID: ${{ secrets.PR_GATE_APP_ID }}
+          PR_GATE_APP_SLUG: ${{ secrets.PR_GATE_APP_SLUG }}
         shell: bash
         run: |
           set -euo pipefail
