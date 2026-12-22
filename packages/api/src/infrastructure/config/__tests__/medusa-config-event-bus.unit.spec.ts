@@ -143,5 +143,12 @@ describe("Medusa Redis Event Bus configuration", () => {
         EVENTS_REDIS_URL: "redis://other:secret@127.0.0.1:6379",
       })
     ).toThrow(/authenticated medusa_events ACL account/)
+
+    expect(() =>
+      resolveEventBusModules({
+        NODE_ENV: "production",
+        EVENTS_REDIS_URL: "redis://medusa_events@127.0.0.1:6379",
+      })
+    ).toThrow(/authenticated medusa_events ACL account/)
   })
 })
