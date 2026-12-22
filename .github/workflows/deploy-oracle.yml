@@ -79,7 +79,7 @@ jobs:
           git fetch origin main
           git checkout main
 
-          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha"
+          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha-v2"
           DEPLOYED_SHA=$(cat "$MARKER_FILE" 2>/dev/null || true)
           REMOTE_SHA=$(git rev-parse origin/main)
           echo "Last deployed SHA: ${DEPLOYED_SHA:-none} | origin/main: $REMOTE_SHA"
@@ -190,14 +190,21 @@ jobs:
             fi
             sleep 2
           done
-          printf '%s\n' "$REMOTE_SHA" > "$MARKER_FILE"
           echo "DEPLOY_SKIPPED=false"
+          echo "DEPLOYED_SHA=$REMOTE_SHA"
           EOF
 
           if grep -q "DEPLOY_SKIPPED=true" "$STATUS_FILE"; then
             echo "skipped=true" >> "$GITHUB_OUTPUT"
           else
+            DEPLOYED_SHA="$(sed -n 's/^DEPLOYED_SHA=//p' "$STATUS_FILE" | tail -n 1)"
+            if [[ ! "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              rm -f "$STATUS_FILE"
+              echo "::error::Deploy did not return one valid 40-character commit SHA."
+              exit 1
+            fi
             echo "skipped=false" >> "$GITHUB_OUTPUT"
+            echo "deployed_sha=$DEPLOYED_SHA" >> "$GITHUB_OUTPUT"
           fi
           rm -f "$STATUS_FILE"
 
@@ -220,6 +227,44 @@ jobs:
             echo "::error::Unexpected status for /personal (backend): $PERSONAL_CODE"
             exit 1
           fi
+
+      - name: Finalize successful deployment marker
+        if: ${{ success() && steps.deploy_server.outputs.skipped != 'true' }}
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          DEPLOYED_SHA: ${{ steps.deploy_server.outputs.deployed_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Missing or invalid deployed SHA; refusing to record deployment success."
+            exit 1
+          fi
+          ssh \
+            -i "$HOME/.ssh/deploy_key" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$DEPLOYED_SHA" <<'EOF'
+          set -euo pipefail
+          EXPECTED_SHA="$1"
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          cd "$HOME/DogruAdres"
+          CURRENT_SHA="$(git rev-parse HEAD)"
+          REMOTE_MAIN_SHA="$(git ls-remote origin refs/heads/main | awk 'NR == 1 {print $1}')"
+          if [[ "$CURRENT_SHA" != "$EXPECTED_SHA" || "$REMOTE_MAIN_SHA" != "$EXPECTED_SHA" ]]; then
+            echo "::error::Deployed SHA no longer matches the checked-out main and origin/main; refusing to mark success."
+            exit 1
+          fi
+          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha-v2"
+          TEMP_MARKER="${MARKER_FILE}.tmp.$"
+          umask 077
+          printf '%s\n' "$EXPECTED_SHA" > "$TEMP_MARKER"
+          chmod 600 "$TEMP_MARKER"
+          mv -f "$TEMP_MARKER" "$MARKER_FILE"
+          echo "Successful deployment marker finalized after all HTTPS checks."
+          EOF
 
       - name: Clean up SSH credentials
         if: always()
