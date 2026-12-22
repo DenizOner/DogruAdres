@@ -4,7 +4,7 @@
   "rules": [
     {
       "id": "native-personal-registration-verification-pg16",
-      "match": "^packages/api/integration-tests/postgres/native-(?:smtp-notification\\.exec|verification-http)\\.ts$",
+      "match": "^packages/api/integration-tests/postgres/native-(?:smtp-notification\\.exec|verification-http|verification-browser)\\.ts$",
       "mode": "alternative",
       "proof": "The exact real /personal/register -> native AuthVerification -> TLS SMTP -> loopback HTTP -> real Chrome confirmation -> committed PostgreSQL readback journey is executed by the Foundation disposable PostgreSQL 16 producer; integration harness source is intentionally outside LCOV patch scope.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
@@ -37,14 +37,20 @@
           "mustContain": [
             "export async function verifyPersonalRegistrationHttp",
             "await verifyNativeBrowser({",
-            "A second Personal session must read the committed native AuthVerification"
+            "A second Personal session must read the committed native AuthVerification",
+            "registrationForm:",
+            "afterRegistration: captureBeforeFirstConfirmation"
           ]
         },
         {
           "path": "packages/api/integration-tests/postgres/native-verification-browser.ts",
           "mustContain": [
             "Page.navigate",
-            "Runtime.evaluate"
+            "Runtime.evaluate",
+            "registrationForm?: {",
+            "register-resend-verification-btn",
+            "PASS verification storefront registration:",
+            "PASS verification storefront resend:"
           ]
         },
         {

@@ -3,6 +3,7 @@ import { access,enabled,sessionToken,trustedOrigin,secureCookies,csrf,csrfEnroll
 import { bindServerActor } from "../../../infrastructure/http/server-actor"
 import { readNativeMfaSummary } from "../../../modules/dogruadres-access/mfa/native-mfa-summary"
 import { verifiedEmailForActorContext } from "../../../modules/dogruadres-access/authorization/actor-email"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn(),trustedOrigin:jest.fn(),visitorRateAddress:jest.fn(()=>"private-direct:synthetic"),
@@ -115,6 +116,15 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     expect(service.openPersonalSession).not.toHaveBeenCalled()
     expect(r.cookie).not.toHaveBeenCalled()
     expect(JSON.stringify(r.json.mock.calls)).not.toContain("private challenge store failure")
+  })
+  it("returns controlled HTTP 503 when the MFA policy store is unavailable",async()=>{
+    service.personalLoginMfaDecision.mockRejectedValue(Error("synthetic PostgreSQL outage"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.json).toHaveBeenCalledWith({message:"Authentication temporarily unavailable"})
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("synthetic PostgreSQL outage")
   })
   it("returns controlled HTTP 503 when the policy-bound session cannot be opened",async()=>{
     service.personalLoginMfaDecision.mockResolvedValue({
@@ -276,7 +286,7 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
   })
   it("does not mint any session if pending native factor meets disabled platform policy",async()=>{
     ;(readNativeMfaSummary as jest.Mock).mockResolvedValue({enabled:false,state:"pending"})
-    service.personalLoginMfaDecision.mockRejectedValue(Error("Access denied"))
+    service.personalLoginMfaDecision.mockRejectedValue(new IdentityAccessDenied())
     const res=await call()
     expect(service.personalLoginMfaDecision).toHaveBeenCalledWith("auth_self","pending")
     expect(res.status).toHaveBeenCalledWith(403)

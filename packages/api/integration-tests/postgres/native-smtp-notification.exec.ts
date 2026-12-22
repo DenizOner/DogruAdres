@@ -145,12 +145,16 @@ export default async function({ container }: ExecArgs) {
     await verifyNativeHttp(container, registration.message, recipient, registration.identityId, {
       password: originalPassword,
       messages,
+      smtpRecipients: smtpRcptTo,
+      previousMessage: registration.previousMessage,
     })
 
+    const beforeSettingsSend = messages.length
     await pg("da_platform_smtp_settings").where({ id: "current" }).update({ from_email: "second@example.invalid", version: 2 })
     await dispatch()
-    assert.ok(Number(messages.length) === 2 && messages[1].includes("second@example.invalid"), "Next send must use changed settings without restart")
-    assert.ok(messages[1].includes(encodeURIComponent(code)), "Synthetic verification code must be URL encoded")
+    assert.equal(messages.length, beforeSettingsSend + 1, "Settings update must send exactly one next notification")
+    assert.ok(messages[beforeSettingsSend].includes("second@example.invalid"), "Next send must use changed settings without restart")
+    assert.ok(messages[beforeSettingsSend].includes(encodeURIComponent(code)), "Synthetic verification code must be URL encoded")
     process.stdout.write("PASS SMTP native runtime: persisted settings change affects next send without restart\n")
 
     for (const failure of ["auth", "network", "disabled", "provider"]) {

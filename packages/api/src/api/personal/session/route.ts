@@ -1,7 +1,7 @@
 import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { access, csrf, csrfEnrollment, enabled, sessionToken, trustedOrigin, secureCookies, visitorRateAddress } from "../../../infrastructure/http/security"
-import { csrfToken, digest, mfaRuntimeEnforced } from "../../../modules/dogruadres-access/sessions/identity-session"
+import { csrfToken, digest, mfaRuntimeEnforced, IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 import { readNativeMfaSummary } from "../../../modules/dogruadres-access/mfa/native-mfa-summary"
 import { z } from "@medusajs/framework/zod"
 import { bindServerActor } from "../../../infrastructure/http/server-actor"
@@ -114,7 +114,11 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       const decision=await access(req).personalLoginMfaDecision(authIdentityId,native.state)
       purpose=decision.purpose
       expectedRevision=decision.expectedRevision
-    }catch{return res.status(403).json({message:"Access denied"})}
+    }catch(error){
+      return error instanceof IdentityAccessDenied
+        ? res.status(403).json({message:"Access denied"})
+        : res.status(503).json({message:"Authentication temporarily unavailable"})
+    }
   }
   const session = await (async () => {
     try { return await access(req).openPersonalSession(authIdentityId,purpose,expectedRevision) }

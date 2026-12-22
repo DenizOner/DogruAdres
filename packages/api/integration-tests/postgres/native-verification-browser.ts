@@ -4,6 +4,7 @@
  * No external SaaS, tunnels, paid services, or persistent storage.
  */
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { spawn, spawnSync, type ChildProcess } from "node:child_process"
 import { mkdtempSync, rmSync, existsSync, readFileSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -39,6 +40,16 @@ export interface NativeBrowserParams {
   pg: any
   logs: string[]
   passwordReset?: { token: string; newPassword: string }
+  registrationForm?: {
+    firstName: string
+    lastName: string
+    email: string
+    password: string
+    mobilePhone: string
+    messages: string[]
+    smtpRecipients: string[]
+    afterRegistration: () => Promise<void>
+  }
 }
 
 export async function verifyNativeBrowser({
@@ -51,6 +62,7 @@ export async function verifyNativeBrowser({
   pg,
   logs,
   passwordReset,
+  registrationForm,
 }: NativeBrowserParams): Promise<void> {
   const chromePath = findChromeBinary()
   const storefrontPort = providedPort ?? (await getFreePort())
@@ -263,6 +275,102 @@ export async function verifyNativeBrowser({
     await cdpSend("Page.enable")
     await cdpSend("Network.enable")
     await cdpSend("Runtime.enable")
+
+    if (registrationForm) {
+      const start = registrationForm.messages.length
+      const envelopeStart = registrationForm.smtpRecipients.length
+      const beforeIdentity = Number((await pg("auth_identity").count("*").first())!.count)
+      const beforeCustomer = Number((await pg("customer").count("*").first())!.count)
+      const beforePerson = Number((await pg("da_person").count("*").first())!.count)
+      const beforeOrgs = Number((await pg("da_organization").count("*").first())!.count)
+      const beforeMemberships = Number((await pg("da_organization_membership").count("*").first())!.count)
+      const beforeStaff = Number((await pg("da_platform_staff_grant").count("*").first())!.count)
+
+      await cdpSend("Page.navigate", { url: "http://127.0.0.1:" + storefrontPort + "/tr/register" })
+      await until(async () => evaluate<boolean>(
+        "(()=>{const e=document.querySelector('#reg-first-name');return !!e&&Object.keys(e).some(k=>k.includes('reactProps'))})()"
+      ), 40000, "hydrated Storefront registration form")
+      const type = async (selector: string, value: string) => {
+        await evaluate("document.querySelector(" + JSON.stringify(selector) + ")?.focus()")
+        await cdpSend("Input.insertText", { text: value })
+      }
+      await type("#reg-first-name", registrationForm.firstName)
+      await type("#reg-last-name", registrationForm.lastName)
+      await type("#reg-email", registrationForm.email)
+      await type("#reg-mobile", registrationForm.mobilePhone)
+      await type("#reg-password", registrationForm.password)
+      await type("#reg-password-confirm", registrationForm.password)
+      await until(async () => evaluate<boolean>(
+        "document.querySelector('#reg-password')?.value===" + JSON.stringify(registrationForm.password) +
+        "&&document.querySelector('#reg-password-confirm')?.value===" + JSON.stringify(registrationForm.password)
+      ), 10000, "Chrome entered registration password")
+      await evaluate("document.getElementById('register-submit-btn')?.click()")
+      await until(async () => evaluate<boolean>(
+        "document.querySelector('[data-testid=\"register-success-panel\"]')?.innerText.includes('E-posta Doğrulaması Bekleniyor')===true"
+      ), 30000, "pending email verification success UI")
+
+      const waitMail = async (count: number) => until(async () =>
+        registrationForm.messages.length === start + count &&
+        Number((await pg("notification").where({ to: registrationForm.email, status: "success" }).count("*").first())!.count) === count,
+      15000, "registration SMTP delivery count " + count)
+      await waitMail(1)
+      const firstMessage = registrationForm.messages[start]
+      const firstLink = firstMessage.match(/https:\/\/shop\.example\.invalid\/auth\/verify-email\?token=([^\s"<>]+)/)
+      assert.ok(firstLink && firstMessage.includes(registrationForm.email))
+      const firstToken = decodeURIComponent(firstLink[1])
+      const firstHash = createHash("sha256").update(firstToken).digest("hex")
+      const customer = await pg("customer").where({ email: registrationForm.email }).whereNull("deleted_at").first()
+      assert.ok(customer?.id)
+      const identities = await pg("auth_identity as a").join("provider_identity as p","p.auth_identity_id","a.id")
+        .where({ "p.provider":"emailpass", "p.entity_id":registrationForm.email }).whereNull("a.deleted_at").select("a.id")
+      assert.equal(identities.length,1)
+      const identityId = String(identities[0].id)
+      const rows = await pg("auth_verification").where({
+        auth_identity_id:identityId, entity_type:"email", entity_id:registrationForm.email,
+      }).whereNull("deleted_at")
+      assert.equal(rows.length,1)
+      const originalRow = rows[0]
+      assert.ok(!originalRow.verified_at && originalRow.provider_metadata?.token_hash === firstHash)
+      assert.ok(!JSON.stringify(originalRow).includes(firstToken))
+      const pageText = await evaluate<string>("document.body.innerText")
+      assert.ok(!pageText.includes(registrationForm.password) && !pageText.includes(firstToken))
+      assert.ok(!await evaluate<boolean>("!!document.querySelector('#reg-password')"))
+      assert.equal(Number((await pg("auth_identity").count("*").first())!.count),beforeIdentity+1)
+      assert.equal(Number((await pg("customer").count("*").first())!.count),beforeCustomer+1)
+      assert.equal(Number((await pg("da_person").count("*").first())!.count),beforePerson+1)
+      assert.equal(Number((await pg("da_organization").count("*").first())!.count),beforeOrgs)
+      assert.equal(Number((await pg("da_organization_membership").count("*").first())!.count),beforeMemberships)
+      assert.equal(Number((await pg("da_platform_staff_grant").count("*").first())!.count),beforeStaff)
+      assert.equal(registrationForm.smtpRecipients[envelopeStart],"<"+registrationForm.email+">")
+
+      await evaluate("document.querySelector('[data-testid=\"register-resend-verification-btn\"]')?.click()")
+      await waitMail(2)
+      const secondMessage = registrationForm.messages[start+1]
+      const secondLink = secondMessage.match(/https:\/\/shop\.example\.invalid\/auth\/verify-email\?token=([^\s"<>]+)/)
+      assert.ok(secondLink)
+      const secondToken = decodeURIComponent(secondLink[1])
+      const secondHash = createHash("sha256").update(secondToken).digest("hex")
+      assert.notEqual(secondHash,firstHash)
+      const currentRows = await pg("auth_verification").where({
+        auth_identity_id:identityId, entity_type:"email", entity_id:registrationForm.email,
+      }).whereNull("deleted_at")
+      assert.equal(currentRows.length,1)
+      assert.equal(currentRows[0].id,originalRow.id)
+      assert.ok(!currentRows[0].verified_at && currentRows[0].provider_metadata?.token_hash === secondHash)
+      assert.equal(Number((await pg("auth_verification")
+        .whereRaw("provider_metadata->>'token_hash' = ?",[firstHash]).count("*").first())!.count),0)
+      assert.equal(registrationForm.smtpRecipients.length,envelopeStart+2)
+      const oldLink = await fetch(apiOrigin+"/auth/verify-email?token="+encodeURIComponent(firstToken))
+      assert.equal(oldLink.status,404)
+      const newLink = await fetch(apiOrigin+"/auth/verify-email?token="+encodeURIComponent(secondToken))
+      assert.equal(newLink.status,200)
+      assert.equal((await newLink.json() as {status?:string}).status,"pending")
+      assert.ok([registrationForm.email,registrationForm.password,firstToken,secondToken,firstHash,secondHash]
+        .every(secret=>logs.every(line=>!line.includes(secret))))
+      process.stdout.write("PASS verification storefront registration: real Chrome form -> API -> SMTP -> Person only, no Organization/staff grant\n")
+      process.stdout.write("PASS verification storefront resend: actual button rotates one AuthVerification row and invalidates old token\n")
+      await registrationForm.afterRegistration()
+    }
 
     // Separate real user journey using the existing browser, Next and CDP setup.
     // This mode returns through the normal finally block, which destroys task-owned processes.

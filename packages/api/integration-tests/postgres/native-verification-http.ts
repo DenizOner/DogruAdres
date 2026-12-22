@@ -1,6 +1,6 @@
 /** #241/6414213572: only the SMTP harness's one native identity, in its guarded CI DB. */
 import assert from "node:assert/strict"
-import { createHash } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { createServer } from "node:http"
 import { dirname, join } from "node:path"
 import { ApiLoader, expressLoader } from "@medusajs/framework/http"
@@ -30,6 +30,8 @@ export async function verifyNativeHttp(
   registration?: Readonly<{
     password: string
     messages: string[]
+    smtpRecipients: string[]
+    previousMessage: string
   }>,
 ) {
   const target = new URL(process.env.DATABASE_URL || "postgres://invalid/invalid")
@@ -43,18 +45,16 @@ export async function verifyNativeHttp(
   assert.ok(url, "Native SMTP message must contain its verification link")
   const token = decodeURIComponent(url[1])
   const tokenHash = createHash("sha256").update(token).digest("hex")
+  const registrationContext = registration
+  assert.ok(registrationContext, "Native verification acceptance requires a registration context")
+  const oldLink = registrationContext.previousMessage.match(/https:\/\/shop\.example\.invalid\/auth\/verify-email\?token=([^\s"<>]+)/)
+  assert.ok(oldLink, "Original registration email must contain its verification link")
+  const staleToken = decodeURIComponent(oldLink[1])
+  const staleTokenHash = createHash("sha256").update(staleToken).digest("hex")
   const owned = () => pg("auth_verification").where({ auth_identity_id: identityId, entity_id: recipient }).whereRaw("provider_metadata->>'token_hash' = ?", [tokenHash])
   const initial = await owned().first()
   assert.ok(initial && !initial.verified_at && initial.provider_metadata.token_hash === tokenHash &&
     !JSON.stringify(initial).includes(token), "Native PostgreSQL record must store a hash, not the delivered bearer token")
-  const protectedBefore = await verificationBoundarySnapshot(pg)
-  const authBefore = JSON.stringify(await pg("auth_identity").orderBy("id"))
-  const providersBefore = JSON.stringify(await pg("provider_identity").orderBy("id"))
-  const notificationsBefore = JSON.stringify(await pg("notification").orderBy("id"))
-  const verificationCount = Number((await pg("auth_verification").count("*").first())!.count)
-  const beforeIdentityCount = Number((await pg("auth_identity").count("*").first())!.count)
-  const beforeCustomerCount = Number((await pg("customer").count("*").first())!.count)
-  const beforePersonCount = Number((await pg("da_person").count("*").first())!.count)
   const logger = container.resolve("logger")
   const originals = new Map<string, (...args: unknown[]) => void>()
   const logs: string[] = []
@@ -91,6 +91,147 @@ export async function verifyNativeHttp(
     assert.ok(address && typeof address !== "string" && address.address === "127.0.0.1", "Native HTTP listener must be isolated loopback")
     const origin = `http://127.0.0.1:${address.port}`
 
+    // Create a second, independent Person via the same public registration route.
+    const crossEmail = "smtp-cross-" + randomBytes(8).toString("hex") + "@example.invalid"
+    const crossPassword = "Cross9!" + randomBytes(24).toString("base64url")
+    const crossMobile = "+90555" + String(1_000_000 + (randomBytes(4).readUInt32BE(0) % 8_999_999))
+    const crossRegistration = await verifyPersonalRegistrationHttp(container, {
+      email: crossEmail,
+      password: crossPassword,
+      mobilePhone: crossMobile,
+      messages: registrationContext.messages,
+      smtpRecipients: registrationContext.smtpRecipients,
+    })
+    const crossLink = crossRegistration.message.match(/https:\/\/shop\.example\.invalid\/auth\/verify-email\?token=([^\s"<>]+)/)
+    assert.ok(crossLink, "Second Person's SMTP message must contain its own verification link")
+    const crossToken = decodeURIComponent(crossLink[1])
+    const crossTokenHash = createHash("sha256").update(crossToken).digest("hex")
+    const crossOwned = () => pg("auth_verification")
+      .where({ auth_identity_id: crossRegistration.identityId, entity_type: "email", entity_id: crossEmail })
+      .whereRaw("provider_metadata->>'token_hash' = ?", [crossTokenHash])
+      .whereNull("deleted_at")
+    const crossPending = await crossOwned().first()
+    assert.ok(crossPending && !crossPending.verified_at,
+      "Second Person must have a separate pending native proof")
+
+    const domainBeforeCross = await verificationBoundarySnapshot(pg)
+    const authBeforeCross = JSON.stringify(await pg("auth_identity").orderBy("id"))
+    const providersBeforeCross = JSON.stringify(await pg("provider_identity").orderBy("id"))
+    const notificationsBeforeCross = JSON.stringify(await pg("notification").orderBy("id"))
+    const verificationCountBeforeCross =
+      Number((await pg("auth_verification").count("*").first())!.count)
+    const confirmCross = () => fetch(origin + "/auth/verify-email", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: crossToken }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+    })
+    const concurrent = await Promise.all([confirmCross(), confirmCross()])
+    const concurrentBodies = await Promise.all(concurrent.map(async response => ({
+      status: response.status,
+      body: await response.json() as Record<string, unknown>,
+      cache: response.headers.get("cache-control") ?? "",
+      referrer: response.headers.get("referrer-policy"),
+      hasCookie: response.headers.has("set-cookie"),
+    })))
+    assert.equal(concurrentBodies.filter(result =>
+      result.status === 200 && result.body.ok === true && result.body.status === "confirmed").length, 1,
+    "Concurrent confirmations for one token must have exactly one winner")
+    assert.equal(concurrentBodies.filter(result =>
+      result.status === 409 && result.body.ok === false && result.body.status === "consumed").length, 1,
+    "Concurrent losing confirmation must observe consumed state")
+    for (const result of concurrentBodies) {
+      assert.ok(/no-store/.test(result.cache) && result.referrer === "no-referrer" && !result.hasCookie)
+      assert.ok(!JSON.stringify(result.body).includes(crossToken) &&
+        !JSON.stringify(result.body).includes(crossTokenHash) &&
+        !JSON.stringify(result.body).includes(crossEmail) &&
+        !JSON.stringify(result.body).includes(crossRegistration.identityId))
+    }
+    const crossConfirmed = await pg("auth_verification").where({ id: crossPending.id }).first()
+    assert.ok(crossConfirmed?.verified_at, "Second Person's proof must commit for its exact identity")
+    assert.equal(Number((await crossOwned().count("*").first())!.count), 1)
+    const firstStillPending = await owned().first()
+    assert.ok(firstStillPending && !firstStillPending.verified_at &&
+      firstStillPending.provider_metadata?.token_hash === tokenHash,
+    "Another Person's token must not verify the original registrant")
+    assert.equal(Number((await pg("auth_verification").count("*").first())!.count),
+      verificationCountBeforeCross, "Concurrent confirmation must update existing rows only")
+    assert.equal(JSON.stringify(await verificationBoundarySnapshot(pg)), JSON.stringify(domainBeforeCross),
+      "Email confirmation cannot alter Person/Organization/membership/staff authority")
+    assert.equal(JSON.stringify(await pg("auth_identity").orderBy("id")), authBeforeCross)
+    assert.equal(JSON.stringify(await pg("provider_identity").orderBy("id")), providersBeforeCross)
+    assert.equal(JSON.stringify(await pg("notification").orderBy("id")), notificationsBeforeCross)
+
+    const firstLogin = await fetch(origin + "/personal/session", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: recipient, password: registrationContext.password }),
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    })
+    assert.equal(firstLogin.status, 200)
+    const firstLoginBody = await firstLogin.json() as { csrf_token?: string }
+    const firstCookie = firstLogin.headers.getSetCookie().find(value => value.startsWith("da_session="))
+    assert.ok(firstCookie && firstLoginBody.csrf_token)
+    const firstSession = await fetch(origin + "/personal/session", {
+      headers: { Cookie: firstCookie.split(";")[0] }, redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    })
+    assert.equal(firstSession.status, 200)
+    assert.equal((await firstSession.json() as { email_verification?: string }).email_verification, "not_verified")
+    const firstLogout = await fetch(origin + "/personal/session", {
+      method: "DELETE",
+      headers: { Origin: origin, Cookie: firstCookie.split(";")[0],
+        "x-csrf-token": firstLoginBody.csrf_token },
+      redirect: "error", signal: AbortSignal.timeout(10000),
+    })
+    assert.equal(firstLogout.status, 200)
+
+    const crossLogin = await fetch(origin + "/personal/session", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: crossEmail, password: crossPassword }),
+      redirect: "error", signal: AbortSignal.timeout(20000),
+    })
+    assert.equal(crossLogin.status, 200)
+    const crossLoginBody = await crossLogin.json() as { csrf_token?: string }
+    const crossCookie = crossLogin.headers.getSetCookie().find(value => value.startsWith("da_session="))
+    assert.ok(crossCookie && crossLoginBody.csrf_token)
+    const crossSession = await fetch(origin + "/personal/session", {
+      headers: { Cookie: crossCookie.split(";")[0] }, redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    })
+    assert.equal(crossSession.status, 200)
+    assert.equal((await crossSession.json() as { email_verification?: string }).email_verification, "verified")
+    const crossLogout = await fetch(origin + "/personal/session", {
+      method: "DELETE",
+      headers: { Origin: origin, Cookie: crossCookie.split(";")[0],
+        "x-csrf-token": crossLoginBody.csrf_token },
+      redirect: "error", signal: AbortSignal.timeout(10000),
+    })
+    assert.equal(crossLogout.status, 200)
+    process.stdout.write("PASS verification cross-identity race: one concurrent confirmation success, one replay denial; another Person's token leaves the first identity unverified\n")
+
+    let protectedBefore: Awaited<ReturnType<typeof verificationBoundarySnapshot>> | undefined
+    let authBefore: string | undefined
+    let providersBefore: string | undefined
+    let notificationsBefore: string | undefined
+    let verificationCount: number | undefined
+    let beforeIdentityCount: number | undefined
+    let beforeCustomerCount: number | undefined
+    let beforePersonCount: number | undefined
+    const captureBeforeFirstConfirmation = async () => {
+      protectedBefore = await verificationBoundarySnapshot(pg)
+      authBefore = JSON.stringify(await pg("auth_identity").orderBy("id"))
+      providersBefore = JSON.stringify(await pg("provider_identity").orderBy("id"))
+      notificationsBefore = JSON.stringify(await pg("notification").orderBy("id"))
+      verificationCount = Number((await pg("auth_verification").count("*").first())!.count)
+      beforeIdentityCount = Number((await pg("auth_identity").count("*").first())!.count)
+      beforeCustomerCount = Number((await pg("customer").count("*").first())!.count)
+      beforePersonCount = Number((await pg("da_person").count("*").first())!.count)
+    }
+
     // Real Medusa CORS preflight verification: loopback Storefront origin gets 204 with credentials; unauthorized origin denied.
     const preflight = await fetch(origin + "/auth/verify-email", {
       method: "OPTIONS",
@@ -125,11 +266,16 @@ export async function verifyNativeHttp(
       const body = await response.text()
       assert.ok(response.status === expectedCode && JSON.parse(body).status === expectedStatus, "Native HTTP verification status mismatch")
       assert.ok(response.headers.get("referrer-policy") === "no-referrer" && /no-store/.test(response.headers.get("cache-control") || ""), "Real HTTP privacy/cache headers missing")
-      assert.ok(!response.headers.has("location") && [token, tokenHash, recipient, identityId, initial.id].every(secret => !body.includes(secret)), "Private verification data leaked into HTTP response")
+      assert.ok(!response.headers.has("location") &&
+        [token, tokenHash, staleToken, staleTokenHash, recipient, identityId, initial.id]
+          .every(secret => !body.includes(secret)),
+      "Private verification data leaked into HTTP response")
       assert.ok(!response.headers.has("set-cookie"), "Anonymous verification must not create a login session")
       requests++
     }
     const unchanged = async (before: any) => assert.ok(JSON.stringify(await owned().first()) === JSON.stringify(before), "Read/denied HTTP request unexpectedly mutated verification")
+    await request("GET", staleToken, 404, "invalid")
+    await request("POST", staleToken, 409, "consumed")
     await request("GET", token, 200, "pending")
     await request("GET", token, 200, "pending")
     await unchanged(initial)
@@ -153,6 +299,10 @@ export async function verifyNativeHttp(
 
     // Real Chrome -> Next.js Storefront -> native Medusa verification -> PostgreSQL acceptance.
     // Token is still pending; real Chrome performs the explicit single-use confirmation click.
+    const browserRegistrationEmail = "chrome-register-" + randomBytes(8).toString("hex") + "@example.invalid"
+    const browserRegistrationPassword = "Br0wser9!Chrome" + randomBytes(6).toString("hex")
+    const browserRegistrationMobile = "+90555" +
+      String(1_000_000 + (randomBytes(4).readUInt32BE(0) % 8_999_999))
     await verifyNativeBrowser({
       apiOrigin: origin,
       storefrontPort,
@@ -162,7 +312,23 @@ export async function verifyNativeHttp(
       initialRow: initial,
       pg,
       logs,
+      registrationForm: {
+        firstName: "Chrome",
+        lastName: "Registration",
+        email: browserRegistrationEmail,
+        password: browserRegistrationPassword,
+        mobilePhone: browserRegistrationMobile,
+        messages: registrationContext.messages,
+        smtpRecipients: registrationContext.smtpRecipients,
+        afterRegistration: captureBeforeFirstConfirmation,
+      },
     })
+    assert.ok(
+      protectedBefore !== undefined && authBefore !== undefined && providersBefore !== undefined &&
+      notificationsBefore !== undefined && verificationCount !== undefined &&
+      beforeIdentityCount !== undefined && beforeCustomerCount !== undefined && beforePersonCount !== undefined,
+      "Chrome registration must complete and establish the PostgreSQL pre-confirmation boundary",
+    )
 
     // Chrome click consumed the token; verify committed state in PostgreSQL.
     const confirmed = await owned().first()
@@ -175,7 +341,7 @@ export async function verifyNativeHttp(
     await request("GET", token, 200, "consumed")
     await request("POST", token, 409, "consumed")
     await unchanged(confirmed)
-    assert.ok(requests === 9, "Expected native HTTP acceptance request count")
+    assert.ok(requests === 11, "Expected native HTTP acceptance request count including two stale-link negatives")
     assert.ok(Number((await pg("auth_verification").count("*").first())!.count) === verificationCount, "HTTP inspection/confirmation must not create extra verification records")
     assert.ok(JSON.stringify(await pg("auth_identity").orderBy("id")) === authBefore && JSON.stringify(await pg("provider_identity").orderBy("id")) === providersBefore, "HTTP verification changed identities/provider mappings")
     assert.ok(JSON.stringify(await pg("notification").orderBy("id")) === notificationsBefore, "HTTP inspection/confirmation sent another notification")
@@ -267,7 +433,11 @@ export async function verifyNativeHttp(
         }
       }
     }
-    assert.ok([token, tokenHash, recipient, identityId, initial.id, ...(registration ? [registration.password] : [])].every(secret => logs.every(line => !line.includes(secret))), "Private verification data entered native test logs")
+    assert.ok([token, tokenHash, staleToken, staleTokenHash, recipient, identityId, initial.id,
+      crossEmail, crossPassword, crossToken, crossTokenHash, crossRegistration.identityId,
+      browserRegistrationEmail, browserRegistrationPassword,
+      registrationContext.password].every(secret => logs.every(line => !line.includes(secret))),
+    "Private verification data entered native test logs")
     process.stdout.write("PASS verification HTTP POST: explicit confirmation, committed PostgreSQL verified_at readback, consumed GET and replay rejection, stable identity/domain/notification snapshots\n")
     process.stdout.write("PASS verification HTTP privacy: nine real requests, no bearer/recipient/internal IDs in response or test logs; NODE_ENV=test HTTP logger disabled by framework\n")
   } finally {
@@ -287,7 +457,7 @@ export async function verifyPersonalRegistrationHttp(
     messages: string[]
     smtpRecipients: string[]
   }>,
-): Promise<{ identityId: string; message: string }> {
+): Promise<{ identityId: string; message: string; previousMessage: string }> {
   const target = new URL(process.env.DATABASE_URL || "postgres://invalid/invalid")
   assert.ok(process.env.CI === "true" && process.env.NODE_ENV === "test" &&
     process.env.PG_MFA_TEST_SENTINEL === "mfa-pg16-disposable-ci-v1" &&
@@ -410,10 +580,15 @@ export async function verifyPersonalRegistrationHttp(
       input.messages.length === messageStart + 1 &&
       (await pg("notification").where({ to: input.email, status: "success" })).length === 1,
     "The real registration workflow did not dispatch exactly one verification notification")
-    const message = input.messages[messageStart]
-    assert.ok(message.includes(input.email) && message.includes("/auth/verify-email?token=") &&
-      message.includes("tek kullanımlıktır"),
-    "Registration SMTP message must contain the native single-use verification link")
+    const previousMessage = input.messages[messageStart]
+    assert.ok(previousMessage.includes(input.email) &&
+      previousMessage.includes("/auth/verify-email?token=") &&
+      previousMessage.includes("tek kullanımlıktır"),
+    "Initial registration SMTP message must contain its native single-use verification link")
+    const firstLink = previousMessage.match(/https:\/\/shop\.example\.invalid\/auth\/verify-email\?token=([^\s"<>]+)/)
+    assert.ok(firstLink, "Initial registration e-mail must contain a parseable verification link")
+    const firstToken = decodeURIComponent(firstLink[1])
+    const firstTokenHash = createHash("sha256").update(firstToken).digest("hex")
     assert.equal(input.smtpRecipients.length, recipientStart + 1)
     assert.equal(input.smtpRecipients[recipientStart], "<" + input.email + ">")
 
@@ -433,13 +608,54 @@ export async function verifyPersonalRegistrationHttp(
       .where({ auth_identity_id: identityId, entity_type: "email", entity_id: input.email })
       .whereNull("deleted_at")
     assert.equal(verificationRows.length, 1, "Exactly one pending native AuthVerification must exist")
-    const initial = verificationRows[0]
-    assert.ok(!initial.verified_at &&
-      /^[a-f0-9]{64}$/i.test(initial.provider_metadata?.token_hash ?? ""),
-    "Native provider must store only a pending token hash")
-    assert.ok(!JSON.stringify(initial).includes(message.match(/token=([^\\s"<>]+)/)?.[1] ?? "NEVER_MATCH"),
-      "Native AuthVerification row must not persist the delivery bearer")
+    const firstPending = verificationRows[0]
+    assert.ok(!firstPending.verified_at &&
+      firstPending.provider_metadata?.token_hash === firstTokenHash &&
+      /^[a-f0-9]{64}$/i.test(firstPending.provider_metadata?.token_hash ?? ""),
+    "Native provider must store only the first pending token hash")
+    assert.ok(!JSON.stringify(firstPending).includes(firstToken),
+      "Native AuthVerification row must not persist the first delivery bearer")
 
+    const resend = await fetch(origin + "/personal/register", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        first_name: "SMTP", last_name: "Acceptance", email: input.email,
+        password: input.password, mobile_phone: input.mobilePhone,
+      }),
+      redirect: "error", signal: AbortSignal.timeout(20000),
+    })
+    assert.equal(resend.status, 200, "Same-credential retry must request a replacement verification email")
+    assert.deepEqual(await resend.json(), { registered: true, next_step: "email_verification" })
+    assert.ok(!resend.headers.has("set-cookie"), "Resend must not mint a Personal session")
+    await waitFor(async () =>
+      input.messages.length === messageStart + 2 &&
+      (await pg("notification").where({ to: input.email, status: "success" })).length === 2,
+    "Pending registration retry did not deliver a replacement verification email")
+    const message = input.messages[messageStart + 1]
+    const newLink = message.match(/https:\/\/shop\.example\.invalid\/auth\/verify-email\?token=([^\s"<>]+)/)
+    assert.ok(newLink && message.includes(input.email),
+      "Replacement verification email must target the same recipient")
+    const newToken = decodeURIComponent(newLink[1])
+    const newTokenHash = createHash("sha256").update(newToken).digest("hex")
+    assert.notEqual(newTokenHash, firstTokenHash,
+      "Resend must rotate the verification token, not reissue the old bearer")
+    const refreshedRows = await pg("auth_verification")
+      .where({ auth_identity_id: identityId, entity_type: "email", entity_id: input.email })
+      .whereNull("deleted_at")
+    assert.equal(refreshedRows.length, 1, "Resend must update one native AuthVerification row, not create another")
+    const initial = refreshedRows[0]
+    assert.equal(initial.id, firstPending.id, "Resend must preserve the same verification row")
+    assert.ok(!initial.verified_at && initial.provider_metadata?.token_hash === newTokenHash,
+      "Only the replacement token hash may remain pending")
+    assert.ok(!JSON.stringify(initial).includes(newToken) && !JSON.stringify(initial).includes(firstToken),
+      "Native verification storage must persist hashes only")
+    assert.equal(Number((await pg("auth_verification")
+      .whereRaw("provider_metadata->>'token_hash' = ?", [firstTokenHash]).count("*").first())!.count), 0,
+    "Original e-mail link must no longer resolve to an AuthVerification")
+    assert.equal(input.smtpRecipients.length, recipientStart + 2)
+    assert.deepEqual(input.smtpRecipients.slice(recipientStart),
+      ["<" + input.email + ">", "<" + input.email + ">"])
     assert.equal(await count("auth_identity"), before.identities + 1)
     assert.equal(await count("customer"), before.customers + 1)
     assert.equal(await count("da_person"), before.people + 1)
@@ -447,16 +663,16 @@ export async function verifyPersonalRegistrationHttp(
     assert.equal(await count("da_login_binding"), before.loginBindings + 1)
     assert.equal(await count("da_verified_actor_binding"), before.verifiedBindings + 1)
     assert.equal(await count("auth_verification"), before.verifications + 1)
+    assert.equal(await count("da_audit_event"), before.audits + 1)
+    assert.equal(await count("da_security_outbox"), before.outbox + 1)
+    process.stdout.write("PASS verification registration resend: one native row rotates to a new hash; the original email link is invalidated\n")
+
     assert.equal(await count("da_organization"), before.organizations,
       "Personal registration must not create an Organization")
     assert.equal(await count("da_organization_membership"), before.memberships,
       "Personal registration must not create Organization membership")
     assert.equal(await count("da_platform_staff_grant"), before.staffGrants,
       "Personal registration must not create platform authority")
-    assert.equal(await count("da_audit_event"), before.audits + 1,
-      "Person registration must create one source audit event")
-    assert.equal(await count("da_security_outbox"), before.outbox + 1,
-      "Person registration audit must have one transactional outbox pointer")
 
     const audit = await pg("da_audit_event").where({ action: "person.registered" })
       .orderBy("occurred_at", "desc").first()
@@ -504,7 +720,7 @@ export async function verifyPersonalRegistrationHttp(
     })
     assert.equal(logout.status, 200, "Unverified Personal session must remain safely revocable")
     process.stdout.write("PASS verification registration: real HTTP -> native Customer/Person -> TLS SMTP -> pending AuthVerification; no Organization/staff grant; unverified login remains Personal-only\n")
-    return { identityId, message }
+    return { identityId, message, previousMessage }
   } finally {
     if (previousPublicOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
     else process.env.DOGRUADRES_PUBLIC_ORIGIN = previousPublicOrigin

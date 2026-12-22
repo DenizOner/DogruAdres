@@ -3,6 +3,72 @@
 import React, { useMemo, useState } from "react"
 import Link from "next/link"
 import { evaluatePasswordStrength } from "./password-strength"
+import { createRegistrationSubmitter } from "./registration-flow"
+
+export interface RegistrationSuccessPanelProps {
+  visible: boolean
+  emailVerificationPending: boolean
+  submitting: boolean
+  errorMessage: string
+  onResend: () => Promise<void>
+}
+
+export function RegistrationSuccessPanel({
+  visible,
+  emailVerificationPending,
+  submitting,
+  errorMessage,
+  onResend,
+}: RegistrationSuccessPanelProps) {
+  if (!visible) return null
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="register-success-panel"
+      className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 space-y-4"
+    >
+      {emailVerificationPending ? (
+        <>
+          <h3 className="text-lg font-bold text-emerald-900">E-posta Doğrulaması Bekleniyor</h3>
+          <p className="text-sm text-emerald-800 leading-relaxed">
+            Hesabınız oluşturuldu ve doğrulama isteği alındı. E-postanızın gelen
+            kutusunu ve spam klasörünü kontrol edin. Bağlantı gelmediyse aynı
+            bilgilerle yeni bir bağlantı isteyebilirsiniz; yenisi oluşturulduğunda
+            önceki bağlantı geçersiz olur.
+          </p>
+          {errorMessage && (
+            <p role="alert" className="text-sm font-medium text-rose-700">{errorMessage}</p>
+          )}
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onResend}
+            data-testid="register-resend-verification-btn"
+            className="inline-flex w-full h-12 items-center justify-center rounded-lg border border-[#0e66c2] text-[#0e66c2] hover:bg-blue-50 disabled:opacity-60 font-semibold text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
+          >
+            {submitting ? "Yeni bağlantı isteniyor…" : "Doğrulama e-postasını yeniden gönder"}
+          </button>
+        </>
+      ) : (
+        <>
+          <h3 className="text-lg font-bold text-emerald-900">Kişisel Hesabınız Oluşturuldu</h3>
+          <p className="text-sm text-emerald-800 leading-relaxed">
+            E-posta adresiniz daha önce doğrulandığı için yeni bağlantı gerekmedi.
+            Şimdi giriş sayfasından Kişisel Çalışma Alanına (/personal) geçebilirsiniz.
+          </p>
+        </>
+      )}
+      <Link
+        href="/login"
+        data-testid="register-success-login-link"
+        className="inline-flex w-full h-12 items-center justify-center rounded-lg bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
+      >
+        Giriş Yap Sayfasına Git (/login)
+      </Link>
+    </div>
+  )
+}
 
 export function RegisterClient() {
   const [firstName, setFirstName] = useState("")
@@ -15,88 +81,31 @@ export function RegisterClient() {
   const [submitting, setSubmitting] = useState(false)
   const [errorMessage, setErrorMessage] = useState("")
   const [registered, setRegistered] = useState(false)
+  const [emailVerificationPending, setEmailVerificationPending] = useState(false)
 
   const strength = useMemo(() => evaluatePasswordStrength(password), [password])
   const passwordMismatch = confirmPassword.length > 0 && password !== confirmPassword
 
-  const handleRegisterSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (submitting) return
-    if (!strength.valid) {
-      const missing: string[] = []
-      if (!strength.minLength) missing.push("8–128 karakter arası uzunluk")
-      if (!strength.hasUpper) missing.push("en az bir büyük harf")
-      if (!strength.hasLower) missing.push("en az bir küçük harf")
-      if (!strength.hasDigit) missing.push("en az bir rakam")
-      if (!strength.hasSpecial) missing.push("en az bir özel karakter (boşluk sayılmaz)")
-      if (!strength.notCommon) missing.push("yaygın/zayıf bir parola olmama koşulu")
-      setErrorMessage(
-        `Parolanız şu koşulu karşılamıyor: ${missing.join(", ")}. Lütfen düzeltip yeniden deneyin.`
-      )
-      return
-    }
-    if (password !== confirmPassword) {
-      setErrorMessage("Girdiğiniz parolalar eşleşmiyor. Lütfen her iki alana da aynı parolayı girin.")
-      return
-    }
-    setSubmitting(true)
-    setErrorMessage("")
-
-    try {
-      const response = await fetch("/personal/register", {
-        method: "POST",
-        credentials: "omit",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          first_name: firstName.trim(),
-          last_name: lastName.trim(),
-          email: email.trim(),
-          mobile_phone: mobilePhone.trim().replace(/\s+/g, ""),
-          password,
-        }),
-      })
-
-      let result: Record<string, unknown> | null = null
-      try {
-        result = (await response.json()) as Record<string, unknown>
-      } catch {
-        result = null
-      }
-
-      if (response.ok && result?.registered === true) {
-        setRegistered(true)
-        setFirstName("")
-        setLastName("")
-        setEmail("")
-        setMobilePhone("")
-        setPassword("")
-        setConfirmPassword("")
-        return
-      }
-
-      if (response.status === 429) {
-        setErrorMessage("Çok fazla deneme yapıldı. Lütfen bir süre sonra yeniden deneyin.")
-      } else if (response.status === 400) {
-        setErrorMessage(
-          "Kayıt bilgileri geçersiz. Cep telefonu (+905XXXXXXXXX gibi 6-20 hane) ve parola kurallarını (8–128 karakter; büyük harf, küçük harf, rakam ve özel karakter) kontrol edin."
-        )
-      } else if (response.status === 403 || response.status === 409) {
-        setErrorMessage(
-          "Kayıt bu bilgilerle tamamlanamadı. Mevcut hesabınız varsa giriş yapmayı deneyin."
-        )
-      } else {
-        setErrorMessage(
-          "Kayıt sonucu doğrulanamadı. Aynı işlemi tekrar göndermeden önce giriş sayfasından hesabınızı kontrol edin."
-        )
-      }
-    } catch {
-      setErrorMessage(
-        "Bağlantı koptu. Kayıt sonucu belirsiz; lütfen önce giriş sayfasından hesabınızı kontrol edin."
-      )
-    } finally {
-      setSubmitting(false)
-    }
-  }
+  const submitter = createRegistrationSubmitter({
+    firstName,
+    lastName,
+    email,
+    mobilePhone,
+    password,
+    confirmPassword,
+    strength,
+    submitting,
+    setSubmitting,
+    setErrorMessage,
+    setRegistered,
+    setEmailVerificationPending,
+    setFirstName,
+    setLastName,
+    setEmail,
+    setMobilePhone,
+    setPassword,
+    setConfirmPassword,
+  })
 
   return (
     <main
@@ -196,30 +205,15 @@ export function RegisterClient() {
             </p>
           </div>
 
-          {registered ? (
-            <div
-              role="status"
-              aria-live="polite"
-              data-testid="register-success-panel"
-              className="rounded-xl border border-emerald-200 bg-emerald-50 p-6 space-y-4"
-            >
-              <h3 className="text-lg font-bold text-emerald-900">
-                Kişisel Hesabınız Oluşturuldu
-              </h3>
-              <p className="text-sm text-emerald-800 leading-relaxed">
-                Kaydınız başarıyla tamamlandı. Şimdi giriş sayfasından oturum açarak
-                tek giriş kapınız olan Kişisel Çalışma Alanına (/personal) geçebilirsiniz.
-              </p>
-              <Link
-                href="/login"
-                data-testid="register-success-login-link"
-                className="inline-flex w-full h-12 items-center justify-center rounded-lg bg-[#0e66c2] hover:bg-[#0b57a4] text-white font-semibold text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
-              >
-                Giriş Yap Sayfasına Git (/login)
-              </Link>
-            </div>
-          ) : (
-            <form onSubmit={handleRegisterSubmit} className="space-y-5" data-testid="register-form">
+          <RegistrationSuccessPanel
+            visible={registered}
+            emailVerificationPending={emailVerificationPending}
+            submitting={submitting}
+            errorMessage={errorMessage}
+            onResend={submitter.submit}
+          />
+          {!registered && (
+            <form onSubmit={submitter.handleSubmit} className="space-y-5" data-testid="register-form">
               {errorMessage && (
                 <div
                   role="alert"

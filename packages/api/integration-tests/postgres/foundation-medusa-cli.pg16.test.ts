@@ -1088,7 +1088,7 @@ async function run(){
             sanitized(String(smtp.error ?? "") + String(smtp.stderr ?? "") + String(smtp.stdout ?? "")))
           const smtpOutput = String(smtp.stdout ?? "")
           for (const marker of ["PASS SMTP native boot:", "PASS SMTP native registration:", "PASS verification registration:",
-            "PASS verification registration completion:", "PASS SMTP native runtime:",
+            "PASS verification registration resend:", "PASS verification cross-identity race:", "PASS verification storefront registration:", "PASS verification storefront resend:", "PASS verification registration completion:", "PASS SMTP native runtime:",
             "PASS SMTP native failures:", "PASS SMTP native TLS:", "PASS SMTP native local-event failure:", "PASS SMTP native logs:", "PASS SMTP verification origin:",
             "PASS verification CORS:",
             "PASS verification HTTP GET:", "PASS verification HTTP negatives:",
