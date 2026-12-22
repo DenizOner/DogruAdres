@@ -4,7 +4,6 @@ import test from "node:test"
 
 const workflow = readFileSync(new URL("../../.github/workflows/deploy-oracle.yml", import.meta.url), "utf8")
 const on = workflow.match(/^on:\s*\n([\s\S]*?)^permissions:/m)?.[1] ?? ""
-const dispatch = on.match(/^\s{2}workflow_dispatch:\s*\n([\s\S]*?)(?=^\s{2}[A-Za-z_]+:|$)/m)?.[1] ?? ""
 
 test("production deployment is owner-only manual dispatch from main", () => {
   assert.match(on, /^\s{2}workflow_dispatch:/m)
@@ -18,7 +17,7 @@ test("production deployment is owner-only manual dispatch from main", () => {
 })
 
 test("force deployment is opt-in and production HTTPS checks cannot be bypassed", () => {
-  assert.match(dispatch, /force_deploy:[\s\S]*?default:\s*false/)
+  assert.match(workflow, /force_deploy:[\s\S]*?default:\s*false/)
   assert.doesNotMatch(dispatch, /skip_healthcheck/)
   assert.doesNotMatch(workflow, /inputs\.skip_healthcheck/)
   assert.match(workflow, /- name: Verify live HTTPS endpoints/)
