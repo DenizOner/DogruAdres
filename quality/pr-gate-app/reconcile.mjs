@@ -4,7 +4,7 @@ import { loadConfig } from './config.mjs'
 import { createGitHubAppClient } from './github-app-client.mjs'
 import { shouldInvalidatePullRequest } from './webhook-routing.mjs'
 
-export async function reconcileOpenPullRequests({ config, github, logger = console }) {
+export async function reconcileOpenPullRequests({ config, github, store = null, logger = console }) {
   const prs = await github.listOpenPullRequests(config.installationId, config.defaultBranch)
   const outcomes = []
   for (const pr of prs) {
@@ -15,13 +15,14 @@ export async function reconcileOpenPullRequests({ config, github, logger = conso
       const current = await github.getPullRequest(config.installationId, number)
       if (!shouldInvalidatePullRequest(current, config.defaultBranch)) break
       const sha = current.head.sha
-      const check = await github.createPendingCheck(config.installationId, {
+      const status = await github.createPendingStatus(config.installationId, {
         prNumber: number, headSha: sha, deliveryId: 'bootstrap-' + randomUUID() + '-attempt-' + attempt,
         reason: 'initial_app_installation_reconciliation'
       })
       const after = await github.getPullRequest(config.installationId, number)
       if (after.state === 'open' && after.base?.ref === config.defaultBranch && after.head?.sha === sha) {
-        outcomes.push({ pr: number, head: sha, checkRunId: check.id, state: 'pending' })
+        if (store) await store.bumpPrGeneration({ prNumber: number, headSha: sha, deliveryId: 'bootstrap:' + number })
+        outcomes.push({ pr: number, head: sha, statusId: status.id, state: 'pending' })
         completed = true
         break
       }
