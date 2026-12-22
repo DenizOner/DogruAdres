@@ -1,5 +1,5 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const SHA40 = /^[a-f0-9]{40}$/
@@ -55,6 +55,22 @@ function main() {
   })
   mkdirSync(dirname(outputPath), { recursive: true })
   writeFileSync(outputPath, JSON.stringify(request.assessment, null, 2) + '\n', { flag: 'wx' })
+  const manifest = {
+    schema: 'PR-FEEDBACK-PREFLIGHT-v1',
+    pr: request.pr,
+    stage: request.stage,
+    repository: process.env.GITHUB_REPOSITORY,
+    actor: process.env.GITHUB_ACTOR,
+    triggeringActor: process.env.GITHUB_TRIGGERING_ACTOR,
+    eventName: process.env.GITHUB_EVENT_NAME,
+    ref: process.env.GITHUB_REF,
+    workflow: process.env.GITHUB_WORKFLOW,
+    workflowRef: process.env.GITHUB_WORKFLOW_REF,
+    workflowSha: process.env.GITHUB_WORKFLOW_SHA,
+    runId: Number(process.env.GITHUB_RUN_ID),
+    runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT)
+  }
+  writeFileSync(join(dirname(outputPath), 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' })
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
     'stage=' + request.stage + '\npr=' + request.pr + '\n')
   console.log('Validated owner-only workflow_dispatch input for PR #' + request.pr + ' / ' + request.stage)

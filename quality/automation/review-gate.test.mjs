@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent } from './review-gate-input.mjs'
-import { normalizeRequiredStatusChecks } from './review-gate.mjs'
+import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
@@ -229,6 +229,34 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   s.ci.plan.jobs.api_build.decision = 'NOT_APPLICABLE'
   restampGap(s)
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
+})
+
+test('aggregate PR feedback gate is publisher-pinned but excluded from its own CI fingerprint', () => {
+  const baseCi = structuredClone(snapshot().ci)
+  const baseFingerprint = ciEvidenceFingerprint(baseCi)
+  const ci = structuredClone(baseCi)
+  ci.requiredContexts.push(PR_FEEDBACK_GATE_CONTEXT)
+  ci.requiredCheckPublishers.push({ context: PR_FEEDBACK_GATE_CONTEXT, integration_id: PR_FEEDBACK_GATE_APP_ID })
+  const fingerprint = ciEvidenceFingerprint(ci)
+  assert.notEqual(fingerprint, baseFingerprint, 'adding the ruleset requirement changes the CI contract')
+  assert.equal(ciSettled(ci), true, 'the derived check is not required as an input to itself')
+
+  const failedSelfCheck = structuredClone(ci)
+  failedSelfCheck.checks.push({
+    id: 9999, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
+    name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'failure',
+    started: late, completed: late, headSha: head, externalId: 'derived-gate-failure',
+    checkSuiteId: 9999, detailsUrl: 'https://github.com/DenizOner/DogruAdres/actions/runs/999/job/999'
+  })
+  assert.equal(ciEvidenceFingerprint(failedSelfCheck), fingerprint, 'derived result must not invalidate its own evidence binding')
+  assert.equal(ciSettled(failedSelfCheck), true, 'a failed prior derived result must be replaceable by a newly evaluated gate')
+
+  const wrongPublisher = structuredClone(ci)
+  wrongPublisher.requiredCheckPublishers.find(x => x.context === PR_FEEDBACK_GATE_CONTEXT).integration_id = 254
+  assert.equal(ciSettled(wrongPublisher), false, 'a different publisher cannot own the aggregate required context')
+  const unknownPublisher = structuredClone(ci)
+  unknownPublisher.requiredCheckPublishers.find(x => x.context === PR_FEEDBACK_GATE_CONTEXT).integration_id = null
+  assert.equal(ciSettled(unknownPublisher), false, 'the aggregate gate requires a pinned Actions publisher')
 })
 
 test('planner artifact zip reader handles stored and deflate entries, fails closed on garbage', () => {

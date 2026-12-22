@@ -9,6 +9,8 @@ import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDA
 import { validateSessionIndependence } from './session-contract.mjs'
 
 export const REPO = 'DenizOner/DogruAdres'
+export const PR_FEEDBACK_GATE_CONTEXT = 'PR Feedback Preflight — exact HEAD review, GAP & learning'
+export const PR_FEEDBACK_GATE_APP_ID = 15368
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
 const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', REPORT2 = 'REVIEW-PROVENANCE-v2', GAP = 'TASK-GAP-AUDIT-v1', GAP2 = 'TASK-GAP-AUDIT-v2', GAP3 = 'TASK-GAP-AUDIT-v3'
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
@@ -441,7 +443,7 @@ function proofVerificationsFingerprint(ci) {
 }
 export function ciEvidenceFingerprint(ci) {
   if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return null
-  const checks = latestBy(ci.checks, x => x.app + ':' + x.name, x => x.started)
+  const checks = latestBy(ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT), x => x.app + ':' + x.name, x => x.started)
     .map(x => ({ id: x.id ?? null, app: x.app ?? null, appSlug: x.appSlug ?? null, name: x.name,
       externalId: x.externalId ?? null, checkSuiteId: x.checkSuiteId ?? null,
       headSha: x.headSha ?? null, status: x.status, conclusion: x.conclusion ?? null,
@@ -528,6 +530,7 @@ function latestBy(items, key, when) {
 }
 export function ciSettled(ci) {
   if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return false
+  const evidenceChecks = ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT)
   if (ci.checks.some(x => !Number.isSafeInteger(x.app) || !nonempty(x.name) || !time(x.started)) ||
       ci.runs.some(x => !Number.isSafeInteger(x.workflow) || !Number.isSafeInteger(x.attempt) || !time(x.updated)) ||
       ci.statuses.some(x => !nonempty(x.context) || !time(x.updated))) return false
@@ -556,8 +559,8 @@ export function ciSettled(ci) {
   }
   if (duplicateIds(ci.checks) || duplicateIds(ci.runs) || duplicateIds(ci.statuses)) return false
   // A newer successful run cannot prove that a separate active run is superseded.
-  if ([...ci.checks, ...ci.runs].some(x => x.status !== 'completed')) return false
-  const checks = latestBy(ci.checks, x => x.app + ':' + x.name, x => x.started)
+  if ([...evidenceChecks, ...ci.runs].some(x => x.status !== 'completed')) return false
+  const checks = latestBy(evidenceChecks, x => x.app + ':' + x.name, x => x.started)
   const runs = latestBy(ci.runs, x => x.workflow, x => x.updated)
   const statuses = latestBy(ci.statuses, x => x.context, x => x.updated)
   if (!statuses.every(x => x.state === 'success')) return false
@@ -574,6 +577,12 @@ export function ciSettled(ci) {
   // run/job API; any other skipped required check blocks GAP.
   for (const requirement of ci.requiredCheckPublishers) {
     const context = requirement.context
+    // This derived enforcement result cannot be an input to its own GAP fingerprint.
+    // The live ruleset's required publisher is nevertheless pinned to GitHub Actions.
+    if (context === PR_FEEDBACK_GATE_CONTEXT) {
+      if (requirement.integration_id !== PR_FEEDBACK_GATE_APP_ID) return false
+      continue
+    }
     const key = CONTEXT_TO_KEY.get(context)
     if (!key) return false
     const job = ci.plan.jobs[key]
