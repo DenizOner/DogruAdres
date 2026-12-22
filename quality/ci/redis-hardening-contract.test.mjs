@@ -21,13 +21,7 @@ test("ACL defaults to deny-all and grants no wildcard commands, keys, or channel
     acl.split(/\r?\n/).find((line) => line.startsWith("user medusa_session ")),
     "user medusa_session on >REPLACE_WITH_STRONG_SESSION_PASSWORD resetkeys resetchannels -@all +get +set +expire +del +client|setinfo ~sess:*"
   )
-  const eventUser = acl
-    .split(/\r?\n/)
-    .filter((line) => !line.trimEnd().endsWith("\\"))
-    .join(" ")
-    .replace(/\\\s+/g, " ")
-    .split(/\r?\n/)
-    .find((line) => line.startsWith("user medusa_events "))
+  const eventUser = acl.split(/\r?\n/).find((line) => line.startsWith("user medusa_events "))
   assert.ok(eventUser, "medusa_events ACL directive must exist")
   for (const permission of [
     "+client|setname", "+client|setinfo", "+script|load", "+evalsha", "+eval",
