@@ -1,5 +1,5 @@
 import { createHash, createSign } from 'node:crypto'
-import { DEFAULT_BRANCH, FRESHNESS_CONTEXT, REPOSITORY, SHA40 } from './constants.mjs'
+import { DEFAULT_BRANCH, FINAL_GATE_APP_ID, FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, REPOSITORY, SHA40 } from './constants.mjs'
 
 const API_VERSION = '2026-03-10'
 const API_BASE = 'https://api.github.com'
@@ -251,13 +251,19 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
         status.creator?.login === appSlug + '[bot]')
     ).map(status => ({ id: status.id, context: status.context, state: status.state }))
     const ciSource = {
-      checks: checkRuns.map(check => ({
-        id: check.id ?? null, app: check.app?.id ?? null, appSlug: check.app?.slug ?? null,
-        name: check.name, status: check.status, conclusion: check.conclusion ?? null,
-        started: check.started_at ?? null, completed: check.completed_at ?? null,
-        headSha: check.head_sha ?? null, externalId: check.external_id ?? null,
-        checkSuiteId: check.check_suite?.id ?? null, detailsUrl: check.details_url ?? null
-      })).sort((a, b) => a.id - b.id),
+      // The trusted final owner gate publishes its own completed Check Run
+      // before workflow_run:completed is delivered. Exclude only that exact
+      // context from the Actions App ID, or every successful preflight would
+      // invalidate the source snapshot it is meant to finalize.
+      checks: checkRuns
+        .filter(check => !(check.name === FINAL_GATE_CONTEXT && check.app?.id === FINAL_GATE_APP_ID))
+        .map(check => ({
+          id: check.id ?? null, app: check.app?.id ?? null, appSlug: check.app?.slug ?? null,
+          name: check.name, status: check.status, conclusion: check.conclusion ?? null,
+          started: check.started_at ?? null, completed: check.completed_at ?? null,
+          headSha: check.head_sha ?? null, externalId: check.external_id ?? null,
+          checkSuiteId: check.check_suite?.id ?? null, detailsUrl: check.details_url ?? null
+        })).sort((a, b) => a.id - b.id),
       runs: workflowRuns.map(run => ({
         id: run.id ?? null, workflow: run.workflow_id ?? null, workflowPath: run.path ?? null,
         workflowName: run.name ?? null, event: run.event ?? null, headSha: run.head_sha ?? null,
