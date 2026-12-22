@@ -103,7 +103,7 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     expect(res.status).toHaveBeenLastCalledWith(400)
     expect(auth.register).not.toHaveBeenCalled()
   })
-  it("uses official native Customer workflow and creates ONE Person with NO native token in response",async()=>{
+  it("creates only the native Customer before mailbox proof and defers canonical Person binding",async()=>{
     await POST(req,res)
     expect(auth.register).toHaveBeenCalledWith("emailpass",expect.objectContaining({
       body:{email:valid.email,password:valid.password},
@@ -118,8 +118,8 @@ describe("M0 first-party Person signup with required private mobile",()=>{
       actor_type:"customer",actor_id:"cus_own",auth_identity_id:"authid_own",
       auth_provider:"emailpass",user_metadata:{},
     })
-    expect(service.personalRegisterCustomer).not.toHaveBeenCalled(),
-      // A verified-email proof must precede creation of the canonical Person.
+    // A verified-email proof must precede creation of the canonical Person.
+    expect(service.personalRegisterCustomer).not.toHaveBeenCalled()
     expect(requestVerificationWorkflow).toHaveBeenCalledTimes(1)
     expect(verificationRun).toHaveBeenCalledWith({input:{
       auth_identity_id:"authid_own",entity_id:valid.email,
