@@ -1,0 +1,215 @@
+import assert from 'node:assert/strict'
+import { createHmac, generateKeyPairSync, verify as verifySignature } from 'node:crypto'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+import { DeliveryStore } from './delivery-store.mjs'
+import { createAppJwt, createGitHubAppClient } from './github-app-client.mjs'
+import { FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, REPOSITORY } from './constants.mjs'
+import { routeWebhook, validateWebhookInstallation, shouldInvalidatePullRequest } from './webhook-routing.mjs'
+import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
+import { createWebhookServer } from './server.mjs'
+import { createWebhookService } from './webhook-service.mjs'
+
+const shaA = 'a'.repeat(40)
+const shaB = 'b'.repeat(40)
+const delivery = '12345678-1234-4123-8123-123456789012'
+const secret = 'a-webhook-secret-with-at-least-32-bytes'
+const installationId = 987654
+const appId = 7654321
+const repoPayload = { full_name: REPOSITORY }
+const installation = { id: installationId }
+const pullRequest = (number = 17, head = shaA, state = 'open') => ({
+  number, state, head: { sha: head }, base: { ref: 'main' }
+})
+
+test('webhook signature validation uses the raw body and rejects tampering', () => {
+  const raw = Buffer.from('{"action":"created","text":"ıslak imza"}', 'utf8')
+  const signature = 'sha256=' + createHmac('sha256', secret).update(raw).digest('hex')
+  assert.equal(verifyWebhookSignature(raw, signature, secret), true)
+  assert.equal(verifyWebhookSignature(Buffer.from(raw.toString() + 'x'), signature, secret), false)
+  assert.equal(verifyWebhookSignature(raw, 'sha1=bad', secret), false)
+  assert.equal(verifyWebhookSignature(raw, signature, 'short'), false)
+})
+
+test('raw body reader enforces a strict byte limit', async () => {
+  async function* chunks() { yield Buffer.from('abc'); yield Buffer.from('def') }
+  assert.equal((await readRawBody(chunks(), 6)).toString(), 'abcdef')
+  await assert.rejects(() => readRawBody(chunks(), 5), error => error.statusCode === 413)
+})
+
+test('App JWT is RS256-signed and expires well within GitHub limits', () => {
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const jwt = createAppJwt({ appId, privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }), now: 1_800_000_000_000 })
+  const [header, payload, signature] = jwt.split('.')
+  const signingInput = Buffer.from(header + '.' + payload)
+  assert.equal(verifySignature('RSA-SHA256', signingInput, publicKey, Buffer.from(signature, 'base64url')), true)
+  const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'))
+  assert.equal(decoded.iss, appId)
+  assert.ok(decoded.exp - decoded.iat <= 9 * 60)
+})
+
+test('webhook routing invalidates comments, reviews, threads and PR state changes', () => {
+  const base = { repository: repoPayload, installation }
+  const events = [
+    ['issue_comment', { ...base, action: 'created', issue: { number: 17, pull_request: { url: 'https://api.github.com/...' } } }],
+    ['pull_request_review', { ...base, action: 'dismissed', pull_request: { number: 17 } }],
+    ['pull_request_review_comment', { ...base, action: 'edited', pull_request: { number: 17 } }],
+    ['pull_request_review_thread', { ...base, action: 'resolved', pull_request: { number: 17 } }],
+    ['pull_request', { ...base, action: 'synchronize', pull_request: { number: 17 } }]
+  ]
+  for (const [event, payload] of events) {
+    const result = routeWebhook({ event, payload, appId })
+    assert.deepEqual(result.prNumbers, [17], event)
+    assert.equal(result.ignored, false, event)
+  }
+})
+
+test('webhook routing ignores non-PR comments and self-generated gate checks', () => {
+  const base = { repository: repoPayload, installation }
+  assert.equal(routeWebhook({ event: 'issue_comment', payload: { ...base, action: 'created', issue: { number: 4 } }, appId }).ignored, true)
+  assert.equal(routeWebhook({ event: 'check_run', payload: { ...base, action: 'completed', check_run: { name: FRESHNESS_CONTEXT, head_sha: shaA } }, appId }).ignored, true)
+  assert.equal(routeWebhook({ event: 'check_run', payload: { ...base, action: 'completed', check_run: { name: FINAL_GATE_CONTEXT, head_sha: shaA } }, appId }).ignored, true)
+  assert.equal(routeWebhook({ event: 'workflow_run', payload: { ...base, action: 'completed', workflow: { name: 'PR Feedback Preflight', path: '.github/workflows/pr-feedback-preflight.yml' }, workflow_run: { head_sha: shaA } }, appId }).ignored, true)
+})
+
+test('status and workflow events resolve PRs by the exact commit SHA', () => {
+  const base = { repository: repoPayload, installation }
+  const status = routeWebhook({ event: 'status', payload: { ...base, sha: shaA, context: 'codecov/patch' }, appId })
+  assert.equal(status.commitSha, shaA)
+  assert.deepEqual(status.prNumbers, [])
+  const workflow = routeWebhook({ event: 'workflow_run', payload: { ...base, action: 'completed',
+    workflow: { name: 'Foundation', path: '.github/workflows/identity-organization-foundation.yml' },
+    workflow_run: { head_sha: shaB, pull_requests: [] } }, appId })
+  assert.equal(workflow.commitSha, shaB)
+})
+
+test('installation binding and PR eligibility fail closed', () => {
+  assert.equal(validateWebhookInstallation({ repository: repoPayload, installation }, installationId), true)
+  assert.equal(validateWebhookInstallation({ repository: repoPayload, installation }, installationId + 1), false)
+  assert.equal(validateWebhookInstallation({ repository: { full_name: 'other/repo' }, installation }, installationId), false)
+  assert.equal(shouldInvalidatePullRequest(pullRequest()), true)
+  assert.equal(shouldInvalidatePullRequest(pullRequest(17, shaA, 'closed')), false)
+  assert.equal(shouldInvalidatePullRequest({ ...pullRequest(), base: { ref: 'release' } }), false)
+})
+
+test('delivery store persists bounded idempotency across restarts', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-'))
+  const path = join(dir, 'deliveries.json')
+  try {
+    const first = new DeliveryStore(path, 100)
+    assert.equal(await first.has(delivery), false)
+    await first.markProcessed(delivery)
+    assert.equal(await first.has(delivery), true)
+    const second = new DeliveryStore(path, 100)
+    assert.equal(await second.has(delivery), true)
+    const data = JSON.parse(await readFile(path, 'utf8'))
+    assert.equal(data.schema, 'PR-GATE-DELIVERIES-v1')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('corrupt delivery store fails closed instead of forgetting processed webhooks', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-corrupt-'))
+  const path = join(dir, 'deliveries.json')
+  try {
+    const { writeFile } = await import('node:fs/promises')
+    await writeFile(path, '{broken json')
+    const store = new DeliveryStore(path)
+    await assert.rejects(() => store.load(), /corrupt/)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('App client caches installation tokens and creates only in-progress freshness checks', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' })
+  const calls = []
+  const fetchImpl = async (url, options) => {
+    calls.push({ url, method: options.method, body: options.body })
+    if (url.endsWith('/app/installations/' + installationId + '/access_tokens'))
+      return new Response(JSON.stringify({ token: 'installation-token', expires_at: new Date(Date.now() + 3600000).toISOString() }), { status: 201 })
+    if (url.endsWith('/repos/' + REPOSITORY + '/check-runs')) {
+      const body = JSON.parse(options.body)
+      return new Response(JSON.stringify({ id: 123, name: body.name, head_sha: body.head_sha, status: body.status, app: { id: appId } }), { status: 201 })
+    }
+    if (url.endsWith('/app')) return new Response(JSON.stringify({ id: appId }), { status: 200 })
+    throw Error('Unexpected mocked URL: ' + url)
+  }
+  const client = createGitHubAppClient({ appId, privateKey: pem, fetchImpl })
+  assert.equal((await client.verifyAppIdentity()).id, appId)
+  await client.getInstallationToken(installationId)
+  await client.getInstallationToken(installationId)
+  const check = await client.createPendingCheck(installationId, { prNumber: 17, headSha: shaA, deliveryId: delivery, reason: 'issue_comment_created' })
+  assert.equal(check.status, 'in_progress')
+  assert.equal(check.name, FRESHNESS_CONTEXT)
+  assert.equal(check.app.id, appId)
+  assert.equal(calls.filter(call => call.url.endsWith('/app/installations/' + installationId + '/access_tokens')).length, 1)
+})
+
+test('webhook service reads the current PR head instead of trusting an event snapshot', async () => {
+  const pending = []
+  const processed = new Set()
+  const github = {
+    getPullRequest: async () => pullRequest(17, shaB),
+    createPendingCheck: async (_installation, input) => { pending.push(input); return { id: 200 + pending.length, head_sha: input.headSha, name: FRESHNESS_CONTEXT, status: 'in_progress', app: { id: appId } } },
+    listPullRequestsForSha: async () => []
+  }
+  const store = { has: async id => processed.has(id), markProcessed: async id => processed.add(id) }
+  const service = createWebhookService({ config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' }, github, deliveryStore: store, logger: { info() {}, warn() {} } })
+  const payload = { repository: repoPayload, installation, action: 'created', issue: { number: 17, pull_request: { head: { sha: shaA } } } }
+  const result = await service.handle({ event: 'issue_comment', deliveryId: delivery, payload })
+  assert.equal(result.invalidated, 1)
+  assert.equal(pending[0].headSha, shaB)
+  assert.equal(processed.has(delivery), true)
+  const duplicate = await service.handle({ event: 'issue_comment', deliveryId: delivery, payload })
+  assert.equal(duplicate.duplicate, true)
+  assert.equal(pending.length, 1)
+})
+
+test('webhook service retries when PR head moves during invalidation', async () => {
+  const heads = [shaA, shaB, shaB, shaB]
+  const pending = []
+  const github = {
+    getPullRequest: async () => pullRequest(17, heads.shift() ?? shaB),
+    createPendingCheck: async (_installation, input) => { pending.push(input); return { id: 400 + pending.length, head_sha: input.headSha, name: FRESHNESS_CONTEXT, status: 'in_progress', app: { id: appId } } },
+    listPullRequestsForSha: async () => []
+  }
+  const store = { has: async () => false, markProcessed: async () => {} }
+  const service = createWebhookService({ config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' }, github, deliveryStore: store, logger: { info() {}, warn() {} } })
+  const payload = { repository: repoPayload, installation, action: 'submitted', pull_request: { number: 17 } }
+  const result = await service.handle({ event: 'pull_request_review', deliveryId: '22345678-1234-4123-8123-123456789012', payload })
+  assert.equal(result.outcomes[0].headSha, shaB)
+  assert.deepEqual(pending.map(item => item.headSha), [shaA, shaB])
+})
+
+test('wrong installation cannot invalidate PRs', async () => {
+  const service = createWebhookService({
+    config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' },
+    github: {}, deliveryStore: { has: async () => false, markProcessed: async () => {} }, logger: { info() {}, warn() {} }
+  })
+  const payload = { repository: repoPayload, installation: { id: installationId + 1 }, action: 'created',
+    issue: { number: 17, pull_request: {} } }
+  await assert.rejects(() => service.handle({ event: 'issue_comment', deliveryId: '32345678-1234-4123-8123-123456789012', payload }), error => error.statusCode === 403)
+})
+
+test('HTTP webhook endpoint rejects invalid signatures and acknowledges processed deliveries', async t => {
+  const delivered = []
+  const service = { handle: async input => { delivered.push(input); return { invalidated: 1 } } }
+  const config = { webhookSecret: secret }
+  const server = createWebhookServer({ config, service, logger: { warn() {}, error() {} } })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const address = server.address()
+  const url = 'http://127.0.0.1:' + address.port + '/webhooks/github'
+  const raw = Buffer.from(JSON.stringify({ repository: repoPayload, installation, action: 'created' }))
+  const bad = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'issue_comment',
+    'x-github-delivery': delivery, 'x-hub-signature-256': 'sha256=' + '0'.repeat(64) }, body: raw })
+  assert.equal(bad.status, 401)
+  assert.equal(delivered.length, 0)
+  const signature = 'sha256=' + createHmac('sha256', secret).update(raw).digest('hex')
+  const good = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-github-event': 'issue_comment',
+    'x-github-delivery': delivery, 'x-hub-signature-256': signature }, body: raw })
+  assert.equal(good.status, 202)
+  assert.equal(delivered.length, 1)
+})
