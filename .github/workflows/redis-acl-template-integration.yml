@@ -40,6 +40,9 @@ jobs:
             -e "s/REPLACE_WITH_STRONG_SESSION_PASSWORD/$SESSION_PASS/" \
             -e "s/REPLACE_WITH_STRONG_EVENTS_PASSWORD/$EVENTS_PASS/" \
             infra/redis/users.acl.template > "$ACL_FILE"
+          REDIS_UID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -u redis')"
+          REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
+          sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE"
           chmod 600 "$ACL_FILE"
 
           docker run -d \
@@ -60,7 +63,13 @@ jobs:
             [ "$state" = "running" ] && break
             sleep 1
           done
-          test "$(docker inspect --format '{{.State.Status}}' redis-acl-template-test)" = "running"
+          state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
+          if [ "$state" != "running" ]; then
+            echo "FAIL: Redis ACL container did not remain running (state=${state:-unknown})"
+            docker inspect --format 'container_error={{.State.Error}}' redis-acl-template-test 2>/dev/null || true
+            docker logs --tail=30 redis-acl-template-test 2>/dev/null || true
+            exit 1
+          fi
 
           # The ACL file must parse and the container may publish only on host loopback.
           docker inspect redis-acl-template-test | node -e '
