@@ -1,0 +1,43 @@
+# Isolated Release Deployment Architecture (Draft Design)
+
+This document defines the immutable release and atomic activation model for `dogruadres-demo` (`/home/ubuntu/DogruAdres`) to eliminate the verified build-in-live-tree risk where PM2 (`dogruadres-api`, `dogruadres-storefront`) runs directly inside the directories modified by `bun run build`.
+
+> **Status:** Design & contract tests only. No production directories, PM2 processes, or `.env` files have been modified.
+
+## Directory Layout
+
+```text
+/home/ubuntu/DogruAdres/
+  releases/
+    <release-sha-timestamp>/
+      packages/api/.medusa/server
+      apps/storefront/.next
+  shared/
+    env/                 # 0600 env files (never stored in git)
+    uploads/             # persistent local file uploads
+  current -> releases/<active-release>
+```
+
+## Activation Sequence
+
+1. Create a unique directory under `releases/<release-id>`.
+2. Check out the pinned `origin/main` SHA into the new release directory.
+3. Install dependencies (`bun install --frozen-lockfile`).
+4. Build `packages/api` (`bun run build`) and verify `.medusa/server`.
+5. Build `apps/storefront` (`bun run build`) and verify `.next`.
+6. Link `shared/env` and `shared/uploads` into the release directory.
+7. Run a verified, non-empty `pg_dump` backup before any migration.
+8. Confirm backward-compatible (expand/contract) DB schema before switching traffic.
+9. Atomically swap `current` (`ln -sfn` to temp link + `mv -Tf`).
+10. Switch PM2 processes to the new `current` CWD/script paths.
+11. Run mandatory HTTPS health checks.
+12. Atomically update `.deploy-oracle-last-success-sha-v2` only after all HTTPS checks pass.
+13. Retain the previous release directory for rollback; never delete it before health verification succeeds.
+
+## Rollback
+
+If migration, PM2 startup, or HTTPS health checks fail:
+1. Atomically repoint `current` to the previous verified release directory.
+2. Restart PM2 processes pointing at the previous release.
+3. Re-run HTTPS health checks.
+4. Preserve failed release artifacts and backup files for diagnosis.
