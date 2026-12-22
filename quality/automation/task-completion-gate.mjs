@@ -454,7 +454,11 @@ function readHistory(scope, history, read) {
       need(cur && ['kind','reference','revision','sha256'].every(k => cur[k] === src[k]),
         'Historical source omitted or overwritten: ' + src.id)
     }
-    // Execution identity metadata is optional; unavailable historical writer IDs do not block.
+    // Preserve previously recorded writer identities whenever the current scope
+    // has an identity inventory. Missing current metadata is informational, but
+    // it must not permit dropping identities that are still represented in scope.
+    if (Array.isArray(scope.writers) && scope.writers.length > 0)
+      need(evidence(old.writers) && old.writers.every(w => scope.writers.includes(w)), 'Historical writer omitted')
     for (const d of index(old.deliveries,'historical delivery').values())
       need(currentDeliveries.get(d.id)?.description === d.description, 'Historical delivery omitted or redefined: ' + d.id)
     // Ledger/scenario continuity: ids declared in any anchored revision must

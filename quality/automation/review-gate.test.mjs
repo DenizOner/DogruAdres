@@ -493,11 +493,15 @@ test('GAP is required only at final check stage, not pre-ci/pre-ready', () => {
 test('independent proof must be current and explicit', () => {
   for (const r of [review({ verdict:'BLOCKED' }), review({ verdict:'CHANGES REQUIRED' }),
     review({ HEAD_SHA:head.slice(0,7) }), review({ HEAD_SHA:base }), review({ base_SHA:head }),
-    review({ required_proof:'INCOMPLETE' }), review({ writer_session_ids:'UNVERIFIED' }), review({ findings:'Open defect' }),
+    review({ required_proof:'INCOMPLETE' }), review({ findings:'Open defect' }),
     comment(review().body.replace('coverage: tested scenarios\n', '')),
     { ...review(), author_association:'NONE' }]) {
     const s = good(); s.comments[0] = r; blocked(s, 'PR-READY-03')
   }
+  const unverifiedIdentity = good()
+  unverifiedIdentity.comments[0] = review({ writer_session_ids:'UNVERIFIED' })
+  assert.ok(!evaluate(unverifiedIdentity).failures.includes('PR-READY-03'))
+  assert.equal(reviewStateDiagnostics(unverifiedIdentity).reports[0].independence, 'UNVERIFIED')
 })
 test('adverse reports require explicit exact-version reconciliation; edits invalidate it', () => {
   const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4)
@@ -1038,14 +1042,32 @@ test('task completion validates the complete independent matrix and separate lea
     const r=f.make();change(r);r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r)
   }
 })
-test('task completion requires actual writer inventory, separate reviewer and verified read-only provenance',()=>{
+test('task completion: known self-review and non-read-only audit block; unverifiable identity is informational',()=>{
   const f=taskFixture()
+  const same=f.make()
+  same.report.reviewerSessionId='author-1'
+  same.closure.reportVersion=reportVersion(same.report)
+  taskBlock(f,same,/known to match a writer execution/)
+
+  const writable=f.make()
+  writable.report.readOnly=false
+  writable.closure.reportVersion=reportVersion(writable.report)
+  taskBlock(f,writable,/Parent auditor must remain strictly read-only/)
+
   for(const change of [
-    r=>r.report.reviewerSessionId='author-1',r=>r.report.writerSessionIds=['worker-2'],r=>r.report.writerSessionIds.push('worker-2'),
-    r=>r.report.independence='UNVERIFIED',r=>r.report.readOnly=false,r=>r.report.reviewerProvenance='UNKNOWN',
+    r=>r.report.writerSessionIds=['worker-2'],
+    r=>r.report.writerSessionIds.push('worker-2'),
+    r=>r.report.independence='UNVERIFIED',
+    r=>r.report.reviewerProvenance='UNKNOWN',
     r=>r.report.reviewerSessionId='UNVERIFIED'
   ]){
-    const r=f.make();change(r);r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r,/reviewer provenance/)
+    const r=f.make()
+    change(r)
+    r.closure.reportVersion=reportVersion(r.report)
+    const result=checkTask(r.scope,r.report,r.closure,r.options)
+    assert.equal(result.result,'TASK COMPLETION METADATA VERIFIED')
+    assert.equal(result.independence,'UNVERIFIED')
+    assert.match(result.independenceNote,/informational annotation only/)
   }
 })
 test('new amendments, changed captured bytes, dirty or moved integration and artifacts invalidate task acceptance',()=>{
@@ -1554,11 +1576,13 @@ test('GAP gate: only a positively identified same execution blocks; UNVERIFIED i
     assert.ok(!evaluate(unverified, { requireLearning: false }).failures.includes('PR-GAP-01'))
   }
   const omitted = good()
-  omitted.comments[1] = gap()
+  omitted.comments[1] = gap({ learning_checkpoint_version: learningCheckpointVersion(omitted.body) })
   omitted.comments[1].body = omitted.comments[1].body.split('\n')
     .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:'].some(prefix => line.startsWith(prefix)))
     .join('\n')
   assert.ok(!evaluate(omitted, { requireLearning: false }).failures.includes('PR-GAP-01'))
+  const parsedOmitted = parseGapReportV3(omitted.comments[1])
+  assert.equal(parsedOmitted.independence, 'UNVERIFIED')
 })
 
 test('review gate: malformed reviewer identity is UNVERIFIED and non-blocking', () => {
