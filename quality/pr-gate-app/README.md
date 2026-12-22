@@ -108,6 +108,8 @@ A production host and public TLS reverse-proxy route must be selected and approv
 
 Use a dedicated unprivileged OS account, a private state directory, a root-owned environment file, outbound-only GitHub API access, and an HTTPS reverse proxy. The Node listener should remain bound to loopback. Do not run the service as the application deploy user, do not share Oracle deployment SSH credentials, and do not expose the private key to GitHub Actions.
 
+For file access, keep `/etc/dogruadres-pr-gate.env` owned by `root:root` with mode `0600` (systemd reads `EnvironmentFile` before dropping privileges). The separate App private-key file must be readable by the service account but by no other untrusted user: for the example unit, use `/etc/dogruadres-pr-gate` owned by `root:dogruadres-pr-gate` mode `0750`, and `app-private-key.pem` owned by `root:dogruadres-pr-gate` mode `0640`. Do not make the key world/group-readable outside this dedicated service group, and do not set the key to `root:root 0600` unless you switch to systemd `LoadCredential=` and point `GITHUB_APP_PRIVATE_KEY_PATH` at the credential file.
+
 ## Actions integration
 
 The trusted owner-only `PR Feedback Preflight` workflow is integrated with the App's asynchronous freshness transition:
