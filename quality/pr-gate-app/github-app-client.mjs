@@ -188,7 +188,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
         typeof pr.base?.ref !== 'string' || typeof pr.draft !== 'boolean')
       throw Error('Live PR identity is incomplete for feedback snapshot')
 
-    const [comments, timeline, inline, submitted, issueReactions, threads, latestReviews, main] = await Promise.all([
+    const [comments, timeline, inline, submitted, issueReactions, threads, latestReviews, main, comparison] = await Promise.all([
       paginated(token, root + '/issues/' + prNumber + '/comments?per_page=100'),
       paginated(token, root + '/issues/' + prNumber + '/timeline?per_page=100'),
       paginated(token, root + '/pulls/' + prNumber + '/comments?per_page=100'),
@@ -196,7 +196,8 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
       paginated(token, root + '/issues/' + prNumber + '/reactions?per_page=100'),
       graphqlConnection(token, prNumber, 'reviewThreads', 'id isResolved'),
       graphqlConnection(token, prNumber, 'latestOpinionatedReviews', 'id state submittedAt'),
-      request(root + '/branches/' + DEFAULT_BRANCH, { token })
+      request(root + '/branches/' + DEFAULT_BRANCH, { token }),
+      request(root + '/compare/' + pr.base.sha + '...' + pr.head.sha, { token })
     ])
     const trigger = record => typeof record?.body === 'string' &&
       /@codex\s+(?:review|security review)\b/i.test(record.body)
@@ -214,6 +215,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
         headSha: pr.head.sha, headRef: pr.head.ref,
         baseSha: pr.base.sha, baseRef: pr.base.ref,
         mainSha: main.data?.commit?.sha ?? null,
+        behindBy: comparison.data?.behind_by,
         bodyPrefix: feedbackBodyPrefix(pr.body ?? ''),
         title: pr.title ?? null, mergeable: pr.mergeable ?? null
       },
@@ -225,7 +227,8 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
       timeline: stableRecords(relevantTimeline, item => String(item.id ?? item.event + ':' + item.created_at)),
       reactions: stableRecords([...issueReactions, ...triggerReactions.flat()])
     }
-    if (!SHA40.test(snapshot.pr.mainSha ?? '')) throw Error('Default branch SHA is missing from feedback snapshot')
+    if (!SHA40.test(snapshot.pr.mainSha ?? '') || !Number.isSafeInteger(snapshot.pr.behindBy) || snapshot.pr.behindBy < 0)
+      throw Error('Default branch SHA or comparison state is missing from feedback snapshot')
     const sourceFingerprint = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')
     return {
       prNumber, headSha: pr.head.sha, baseSha: pr.base.sha,
