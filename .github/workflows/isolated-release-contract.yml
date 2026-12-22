@@ -10,6 +10,10 @@ on:
       - "quality/ci/production-deploy-safety.test.mjs"
       - "quality/ci/deploy-oracle-release-contract.test.mjs"
       - "scripts/operations/deploy-oracle-release.sh"
+      - "apps/storefront/package.json"
+      - "apps/storefront/next.config.ts"
+      - "apps/storefront/.env.template"
+      - "bun.lock"
       - "docs/operations/isolated-release-deployment.md"
   workflow_dispatch:
 
@@ -24,7 +28,7 @@ jobs:
   isolated-release:
     name: Real filesystem activation and rollback contract
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 25
     steps:
       - name: Checkout exact PR revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,3 +46,72 @@ jobs:
 
       - name: Run release state-machine and real POSIX symlink tests
         run: node --test quality/ci/isolated-release-layout.test.mjs quality/ci/deploy-oracle-release-contract.test.mjs
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.2"
+          no-cache: true
+
+      - name: Install locked workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build Storefront and smoke the exact standalone runtime used by PM2
+        working-directory: apps/storefront
+        env:
+          NODE_ENV: production
+          MEDUSA_BACKEND_URL: http://127.0.0.1:9000
+          NEXT_PUBLIC_MEDUSA_BACKEND_URL: https://api.example.invalid
+          NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: pk_test_ci_standalone_smoke
+          NEXT_PUBLIC_BASE_URL: https://store.example.invalid
+          NEXT_PUBLIC_DEFAULT_REGION: tr
+          NEXT_PUBLIC_STRIPE_KEY: pk_test_standalone_smoke
+          REVALIDATE_SECRET: ci-only-standalone-revalidation-secret
+          NEXT_PUBLIC_VENDOR_URL: https://vendor.example.invalid
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run build
+          test -f .next/standalone/server.js
+          if [ -d public ]; then
+            mkdir -p .next/standalone/public
+            cp -a public/. .next/standalone/public/
+          fi
+          if [ -d .next/static ]; then
+            mkdir -p .next/standalone/.next/static
+            cp -a .next/static/. .next/standalone/.next/static/
+          fi
+          test -d .next/standalone/.next/static
+
+          LOG="$RUNNER_TEMP/storefront-standalone-smoke.log"
+          (
+            cd .next/standalone
+            NODE_ENV=production PORT=18080 HOSTNAME=127.0.0.1 node server.js
+          ) >"$LOG" 2>&1 &
+          SERVER_PID=$!
+          cleanup() {
+            kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=false
+          for attempt in $(seq 1 60); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "FAIL: standalone Storefront process exited during startup"
+              tail -n 60 "$LOG" || true
+              exit 1
+            fi
+            code="$(curl --silent --show-error --output "$RUNNER_TEMP/storefront-body.html" --max-time 3 --write-out '%{http_code}' http://127.0.0.1:18080/tr || true)"
+            case "$code" in
+              200|301|302|307|308) ready=true; break ;;
+            esac
+            sleep 1
+          done
+          if [ "$ready" != "true" ]; then
+            echo "FAIL: standalone Storefront did not serve /tr on the configured host loopback port"
+            tail -n 80 "$LOG" || true
+            exit 1
+          fi
+          test -s "$RUNNER_TEMP/storefront-body.html"
+          echo "PASS: built Next standalone server serves /tr on 127.0.0.1:18080, matching the production Caddy loopback contract."
