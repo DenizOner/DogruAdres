@@ -27,7 +27,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
   if (!Number.isSafeInteger(numericAppId) || numericAppId < 1) throw Error('Invalid GitHub App ID')
   if (typeof privateKey !== 'string' || !privateKey.includes('PRIVATE KEY')) throw Error('Invalid GitHub App private key')
 
-  async function request(path, { token, jwt, method = 'GET', body, expected = [200], timeoutMs = 5000 } = {}) {
+  async function request(path, { token, jwt, method = 'GET', body, expected = [200], timeoutMs = 2000 } = {}) {
     const headers = {
       Accept: 'application/vnd.github+json',
       'X-GitHub-Api-Version': API_VERSION
