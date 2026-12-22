@@ -286,8 +286,8 @@ export async function verifyNativeHttp(
       const crossResumeBody = await crossResume.json() as Record<string, unknown>
       assert.equal(
         crossResume.status,
-        200,
-        `Confirmed native mailbox proof must resume the same Customer/Person registration; received HTTP ${crossResume.status}: ${JSON.stringify(crossResumeBody)}`,
+        201,
+        `Confirmed native mailbox proof must create the canonical Person and resume login; received HTTP ${crossResume.status}: ${JSON.stringify(crossResumeBody)}`,
       )
       assert.deepEqual(crossResumeBody, {
         registered: true, next_step: "personal_login",
