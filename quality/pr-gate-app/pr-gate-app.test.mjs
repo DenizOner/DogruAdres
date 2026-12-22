@@ -346,16 +346,11 @@ test('App client feedback source fingerprint is stable across learning-slot edit
       return new Response(JSON.stringify({ workflow_runs: workflowRuns }), { status: 200 })
     if (url.endsWith('/repos/' + REPOSITORY + '/commits/' + shaA + '/statuses?per_page=100'))
       return new Response(JSON.stringify(statuses), { status: 200 })
-    if (url.endsWith('/repos/' + REPOSITORY + '/rulesets?per_page=100'))
-      return new Response(JSON.stringify([{ id: 42, target: 'branch' }]), { status: 200 })
-    if (url.endsWith('/repos/' + REPOSITORY + '/rulesets/42'))
-      return new Response(JSON.stringify({
-        id: 42, target: 'branch', enforcement: 'active',
-        conditions: { ref_name: { include: ['refs/heads/main'], exclude: [] } },
-        rules: [{ type: 'required_status_checks', parameters: {
-          required_status_checks: [{ context: 'Foundation static checks', integration_id: requiredPublisher }]
-        } }]
-      }), { status: 200 })
+    if (url.endsWith('/repos/' + REPOSITORY + '/rules/branches/main'))
+      return new Response(JSON.stringify([{
+        type: 'required_status_checks',
+        parameters: { required_status_checks: [{ context: 'Foundation static checks', integration_id: requiredPublisher }] }
+      }]), { status: 200 })
     if (url.endsWith('/graphql')) {
       const query = JSON.parse(options.body).query
       const name = query.includes('reviewThreads') ? 'reviewThreads' : 'latestOpinionatedReviews'
