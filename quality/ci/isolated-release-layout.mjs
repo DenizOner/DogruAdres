@@ -9,7 +9,7 @@ import {
   unlinkSync,
 } from "node:fs"
 import { randomUUID } from "node:crypto"
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
 
 /**
  * Deterministic state-machine evaluator for immutable release activation.

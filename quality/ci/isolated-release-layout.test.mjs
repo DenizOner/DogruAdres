@@ -104,7 +104,7 @@ test("real filesystem activation rejects traversal and non-symlink current witho
     return
   }
 
-  const { mkdtempSync, mkdirSync, symlinkSync, realpathSync, rmSync } = await import("node:fs")
+  const { mkdtempSync, mkdirSync, symlinkSync, realpathSync, rmSync, lstatSync, writeFileSync, readFileSync } = await import("node:fs")
   const { tmpdir } = await import("node:os")
   const { join, relative } = await import("node:path")
   const { activateReleaseSymlink } = await import("./isolated-release-layout.mjs")
@@ -125,11 +125,13 @@ test("real filesystem activation rejects traversal and non-symlink current witho
 
     rmSync(join(root, "current"))
     mkdirSync(join(root, "current"))
+    writeFileSync(join(root, "current", "sentinel.txt"), "keep")
     assert.throws(
       () => activateReleaseSymlink({ deploymentRoot: root, releaseId: "release-safe" }),
       /not a symlink/
     )
-    assert.equal(realpathSync(join(root, "current")), realpathSync(join(root, "current")))
+    assert.equal(lstatSync(join(root, "current")).isDirectory(), true)
+    assert.equal(readFileSync(join(root, "current", "sentinel.txt"), "utf8"), "keep")
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
