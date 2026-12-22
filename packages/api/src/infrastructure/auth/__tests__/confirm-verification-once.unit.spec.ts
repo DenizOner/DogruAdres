@@ -2,12 +2,18 @@ import { createHash } from "node:crypto"
 import { confirmNativeVerificationOnce } from "../confirm-verification-once"
 
 describe("confirmNativeVerificationOnce", () => {
-  const buildTransaction = (selectRows: unknown[] = [{ id: "authver_one" }]) => {
+  const diagnosticLog = jest.spyOn(console, "error").mockImplementation(() => undefined)
+  afterAll(() => diagnosticLog.mockRestore())
+
+  const buildTransaction = (
+    selectRows: unknown[] = [{ id: "authver_one" }],
+    lockError?: Error,
+  ) => {
     const query = {
       whereRaw: jest.fn().mockReturnThis(),
       whereNull: jest.fn().mockReturnThis(),
       forUpdate: jest.fn().mockReturnThis(),
-      select: jest.fn().mockResolvedValue(selectRows),
+      select: lockError ? jest.fn().mockRejectedValue(lockError) : jest.fn().mockResolvedValue(selectRows),
     }
     const knex = jest.fn(() => query)
     const transactionManager = { getTransactionContext: jest.fn(() => knex) }
@@ -48,6 +54,27 @@ describe("confirmNativeVerificationOnce", () => {
     const transaction = jest.fn(async (callback: (manager: any) => Promise<unknown>) => callback({ getTransactionContext: () => undefined }))
     await expect(confirmNativeVerificationOnce({ transaction }, authService, { code: "token", code_provider: "token" } as any))
       .rejects.toThrow("active transaction context")
+    expect(authService.confirmAuthVerification).not.toHaveBeenCalled()
+  })
+
+  it("logs only a sanitized stage when the token-row lock fails", async () => {
+    const authService = { confirmAuthVerification: jest.fn() } as any
+    const lockError = new Error("private SQL detail must not be logged")
+    const tx = buildTransaction([], lockError)
+    const transaction = jest.fn(async (callback: (manager: any) => Promise<unknown>) => callback(tx.transactionManager))
+    await expect(confirmNativeVerificationOnce(
+      { transaction },
+      authService,
+      { code: "sensitive-token-value", code_provider: "token" } as any,
+    )).rejects.toThrow("private SQL detail")
+
+    expect(diagnosticLog).toHaveBeenCalledWith(
+      "[DogruAdres] native verification confirmation failed",
+      { stage: "token_row_lock", name: "Error", code: undefined },
+    )
+    const logged = JSON.stringify(diagnosticLog.mock.calls.at(-1))
+    expect(logged).not.toContain("private SQL detail")
+    expect(logged).not.toContain("sensitive-token-value")
     expect(authService.confirmAuthVerification).not.toHaveBeenCalled()
   })
 

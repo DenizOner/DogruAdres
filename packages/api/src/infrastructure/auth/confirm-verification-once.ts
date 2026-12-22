@@ -29,22 +29,38 @@ export async function confirmNativeVerificationOnce(
 
   const tokenHash = createHash("sha256").update(data.code).digest("hex")
   const rootManager = manager as ManagerLike
-  const transactionMethod = rootManager?.transaction ?? rootManager?.transactional
-  if (typeof transactionMethod !== "function") {
-    throw new Error("Native verification confirmation requires a transaction-capable manager")
-  }
-
-  return transactionMethod.call(rootManager, async (transactionManager: TransactionManagerLike) => {
-    const knex = transactionManager?.getTransactionContext?.()
-    if (!knex) {
-      throw new Error("Native verification confirmation requires an active transaction context")
+  let stage = "root_manager"
+  try {
+    const transactionMethod = rootManager?.transaction ?? rootManager?.transactional
+    if (typeof transactionMethod !== "function") {
+      throw new Error("Native verification confirmation requires a transaction-capable manager")
     }
-    await knex("auth_verification")
-      .whereRaw("provider_metadata->>'token_hash' = ?", [tokenHash])
-      .whereNull("deleted_at")
-      .forUpdate()
-      .select("id")
 
-    return authService.confirmAuthVerification(input, { transactionManager } as any)
-  })
+    stage = "transaction"
+    return await transactionMethod.call(rootManager, async (transactionManager: TransactionManagerLike) => {
+      stage = "transaction_context"
+      const knex = transactionManager?.getTransactionContext?.()
+      if (!knex) {
+        throw new Error("Native verification confirmation requires an active transaction context")
+      }
+
+      stage = "token_row_lock"
+      await knex("auth_verification")
+        .whereRaw("provider_metadata->>'token_hash' = ?", [tokenHash])
+        .whereNull("deleted_at")
+        .forUpdate()
+        .select("id")
+
+      stage = "native_auth_confirmation"
+      return authService.confirmAuthVerification(input, { transactionManager } as any)
+    })
+  } catch (error) {
+    const failure = error as { name?: unknown; code?: unknown }
+    console.error("[DogruAdres] native verification confirmation failed", {
+      stage,
+      name: typeof failure?.name === "string" ? failure.name : "Error",
+      code: typeof failure?.code === "string" && failure.code.length <= 64 ? failure.code : undefined,
+    })
+    throw error
+  }
 }
