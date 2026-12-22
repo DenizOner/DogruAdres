@@ -333,7 +333,7 @@ describe("verify-email route unit tests", () => {
       }
       const confirmation = createConfirmationScope(mockAuthService)
       const req: any = {
-        body: { code: "native-confirm-token", code_provider: "token" },
+        body: { code: "native-confirm-token" },
         auth_context: { auth_identity_id: "authid_native" },
         scope: confirmation.scope,
       }
@@ -368,6 +368,30 @@ describe("verify-email route unit tests", () => {
       expect(res.json).toHaveBeenCalledWith({ message: "A valid verification code is required" })
     })
 
+
+    it("fails closed with a generic HTTP 400 when the provider throws a non-Error value", async () => {
+      const authService = {
+        confirmAuthVerification: jest.fn().mockRejectedValue({
+          name: "provider@example.invalid",
+          code: "private-provider-code",
+        }),
+      }
+      const confirmation = createConfirmationScope(authService)
+      const req: any = {
+        body: { code: "non-error-provider-value", code_provider: "token" },
+        scope: confirmation.scope,
+      }
+      const res = createMockResponse()
+
+      await NativeConfirmPOST(req, res)
+
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(res.json).toHaveBeenCalledWith({ message: "Verification could not be completed" })
+      const diagnostic = String(confirmation.diagnosticLogger.error.mock.calls[0]?.[0] ?? "")
+      expect(diagnostic).toContain('"name":"Error"')
+      expect(diagnostic).not.toContain("provider@example.invalid")
+      expect(diagnostic).not.toContain("private-provider-code")
+    })
 
     it("maps an expired native token to HTTP 410", async () => {
       const authService = {

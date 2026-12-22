@@ -42,6 +42,24 @@ describe("confirmNativeVerificationOnce", () => {
     )
   })
 
+  it("defaults an omitted provider to the native token provider", async () => {
+    const code = "provider-omitted-native-token"
+    const tx = buildTransaction()
+    const transaction = jest.fn(async (callback: (manager: any) => Promise<unknown>) => callback(tx.transactionManager))
+    const authService = { confirmAuthVerification: jest.fn().mockResolvedValue({ id: "authver_default" }) } as any
+
+    await confirmNativeVerificationOnce({ transaction }, authService, { code } as any)
+
+    expect(tx.knex).toHaveBeenCalledWith("auth_verification")
+    expect(tx.query.whereRaw).toHaveBeenCalledWith("provider_metadata->>'token_hash' = ?", [
+      createHash("sha256").update(code).digest("hex"),
+    ])
+    expect(authService.confirmAuthVerification).toHaveBeenCalledWith(
+      { code, code_provider: "token" },
+      { transactionManager: tx.transactionManager },
+    )
+  })
+
   it("fails closed when the root manager cannot open a transaction", async () => {
     const authService = { confirmAuthVerification: jest.fn() } as any
     await expect(confirmNativeVerificationOnce({}, authService, { code: "token", code_provider: "token" } as any))
@@ -81,6 +99,29 @@ describe("confirmNativeVerificationOnce", () => {
     expect(logged).not.toContain("private SQL detail")
     expect(logged).not.toContain("sensitive-token-value")
     expect(authService.confirmAuthVerification).not.toHaveBeenCalled()
+  })
+
+  it("keeps allowlisted transport diagnostics while redacting provider details and unknown error names", async () => {
+    class ProviderTransportError extends Error {
+      code = "ETIMEDOUT"
+    }
+    const failure = new ProviderTransportError("private provider transport detail")
+    const tx = buildTransaction()
+    const transaction = jest.fn(async (callback: (manager: any) => Promise<unknown>) => callback(tx.transactionManager))
+    const authService = { confirmAuthVerification: jest.fn().mockRejectedValue(failure) } as any
+
+    await expect(confirmNativeVerificationOnce(
+      { transaction },
+      authService,
+      { code: "safe-diagnostic-test-token", code_provider: "token" } as any,
+    )).rejects.toBe(failure)
+
+    const logged = String(diagnosticLog.mock.calls.at(-1)?.[0] ?? "")
+    expect(logged).toContain('"name":"Error"')
+    expect(logged).toContain('"code":"ETIMEDOUT"')
+    expect(logged).not.toContain("ProviderTransportError")
+    expect(logged).not.toContain("private provider transport detail")
+    expect(logged).not.toContain("safe-diagnostic-test-token")
   })
 
   it("preserves non-token provider behavior without imposing the token-row lock", async () => {

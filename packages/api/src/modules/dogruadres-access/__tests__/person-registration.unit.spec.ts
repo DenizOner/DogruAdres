@@ -18,8 +18,9 @@ describe("M0 canonical Person first registration — Foundation transaction",()=
         expect(args).toEqual(["daprs_new"]);return verifiedRows
       }
       if(sql.includes("insert into da_verified_actor_binding")){
+        expect(sql).toContain("values (?,?,?,'customer',?,clock_timestamp(),?)")
         expect(args[0]).toMatch(/^dabind_/)
-        expect(args.slice(1)).toEqual(["daprs_new",identity,customer])
+        expect(args.slice(1)).toEqual(["daprs_new",identity,customer,"native-email-verification"])
         expect(flush).toHaveBeenCalledTimes(1)
         return []
       }
