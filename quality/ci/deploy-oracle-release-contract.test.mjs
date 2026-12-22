@@ -125,6 +125,7 @@ test("a failed automatic rollback leaves a run-owned lock that only the same run
     const otherRun = [
       "set -e",
       "RUN_ID=run-456",
+      'die() { echo "ERROR: $1" >&2; exit 1; }',
       \`LOCK_DIR=\${JSON.stringify(lock)}\`,
       acquire,
       'acquire_lock',

@@ -36,7 +36,7 @@ safe_id() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || die "Invalid deployment ID.
 
 acquire_lock() {
   if mkdir "$LOCK_DIR" 2>/dev/null; then
-    printf '%s\\n' "$RUN_ID" > "$LOCK_DIR/run-id" || die "Could not persist deployment lock owner."
+    printf '%s\n' "$RUN_ID" > "$LOCK_DIR/run-id" || { rmdir "$LOCK_DIR" 2>/dev/null || true; die "Could not persist deployment lock owner."; }
     chmod 600 "$LOCK_DIR/run-id"
     return 0
   fi
@@ -64,9 +64,9 @@ rollback_exit_cleanup() {
   local exit_code=$?
   trap - EXIT
   if [[ "$ROLLBACK_COMPLETED" == "true" ]]; then
-    release_lock || printf 'WARNING: rollback succeeded but its owned lock could not be released.\\n' >&2
+    release_lock || printf 'WARNING: rollback succeeded but its owned lock could not be released.\n' >&2
   else
-    printf 'ERROR: explicit rollback failed; state and run-owned activation lock retained for retry.\\n' >&2
+    printf 'ERROR: explicit rollback failed; state and run-owned activation lock retained for retry.\n' >&2
   fi
   exit "$exit_code"
 }
