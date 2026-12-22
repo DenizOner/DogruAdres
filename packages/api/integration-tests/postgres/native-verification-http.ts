@@ -6,6 +6,7 @@ import { dirname, join } from "node:path"
 import { ApiLoader, expressLoader } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, getResolvedPlugins } from "@medusajs/framework/utils"
 import type { MedusaContainer } from "@medusajs/framework/types"
+import { createApiKeysWorkflow, createRegionsWorkflow, createSalesChannelsWorkflow, linkSalesChannelsToApiKeyWorkflow } from "@medusajs/medusa/core-flows"
 import { verifyNativeBrowser, getFreePort } from "./native-verification-browser"
 
 // Reuse Medusa's installed Express dependency; do not add a project dependency.
@@ -432,8 +433,49 @@ export async function verifyNativeHttp(
     const browserRegistrationPassword = "Br0wser9!Chrome" + randomBytes(6).toString("hex")
     const browserRegistrationMobile = "+90555" +
       String(randomInt(1_000_000, 9_999_999))
+    // The real Storefront middleware resolves /store/regions on a first visit.
+    // Create a scoped disposable publishable key in this PostgreSQL-backed Medusa
+    // container and associate it with a real sales channel before opening Chrome.
+    let salesChannel = await pg("sales_channel").whereNull("deleted_at").first("id")
+    if (!salesChannel) {
+      const { result: [createdChannel] } = await createSalesChannelsWorkflow(container).run({
+        input: { salesChannelsData: [{ name: "Native verification browser acceptance" }] },
+      })
+      salesChannel = { id: createdChannel.id }
+    }
+    const existingRegion = await pg("region").whereNull("deleted_at").first("id")
+    if (!existingRegion) {
+      await createRegionsWorkflow(container).run({
+        input: { regions: [{
+          name: "Native verification browser acceptance",
+          currency_code: "try",
+          countries: ["tr"],
+          payment_providers: ["pp_system_default"],
+        }] },
+      })
+    }
+    const { result: [browserPublishableKey] } = await createApiKeysWorkflow(container).run({
+      input: { api_keys: [{
+        title: "Native verification browser acceptance",
+        type: "publishable",
+        created_by: "",
+      }] },
+    })
+    await linkSalesChannelsToApiKeyWorkflow(container).run({
+      input: { id: browserPublishableKey.id, add: [salesChannel.id] },
+    })
+    const regionProbe = await fetch(origin + "/store/regions", {
+      headers: { "x-publishable-api-key": browserPublishableKey.token },
+      signal: AbortSignal.timeout(15000),
+    })
+    assert.equal(regionProbe.status, 200,
+      "Disposable Storefront publishable key must resolve the real Medusa region endpoint")
+    assert.ok((await regionProbe.json() as { regions?: unknown[] }).regions?.length,
+      "Disposable Medusa region must be available to Storefront middleware")
+
     await verifyNativeBrowser({
       apiOrigin: origin,
+      publishableKey: browserPublishableKey.token,
       storefrontPort,
       token,
       recipient,
