@@ -133,7 +133,7 @@ jobs:
             < scripts/operations/deploy-oracle-release.sh
 
       - name: Roll back release if deployment or HTTPS verification failed
-        if: ${{ failure() && steps.deploy_release.outputs.skipped != 'true' }}
+        if: ${{ failure() && steps.configure_ssh.outcome == 'success' && steps.deploy_release.outputs.skipped != 'true' }}
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
