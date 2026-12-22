@@ -13,6 +13,7 @@ import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookServer } from './server.mjs'
 import { createWebhookService } from './webhook-service.mjs'
 import { startDeliveryWorker } from './worker.mjs'
+import { isDeliveryForInstallation, isTransientWebhookDeliveryFailure, recoverFailedWebhookDeliveries } from './webhook-recovery.mjs'
 
 const shaA = 'a'.repeat(40)
 const shaB = 'b'.repeat(40)
@@ -135,8 +136,11 @@ test('delivery store durably queues webhooks, survives restart and deduplicates 
     const third = new DeliveryStore(path, 100)
     assert.equal(await third.has(delivery), true)
     const data = JSON.parse(await readFile(path, 'utf8'))
-    assert.equal(data.schema, 'PR-GATE-DELIVERIES-v2')
+    assert.equal(data.schema, 'PR-GATE-DELIVERIES-v3')
     assert.deepEqual(data.queue, [])
+    await second.markWebhookDeliveryHandled(12345)
+    const fourth = new DeliveryStore(path, 100)
+    assert.equal(await fourth.wasWebhookDeliveryHandled(12345), true)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
@@ -175,6 +179,11 @@ test('App client caches installation tokens and creates only in-progress freshne
       const body = JSON.parse(options.body)
       return new Response(JSON.stringify({ id: 123, name: body.name, head_sha: body.head_sha, status: body.status, app: { id: appId } }), { status: 201 })
     }
+    if (url.endsWith('/app/hook/deliveries?per_page=100&status=failure')) {
+      return new Response(JSON.stringify([{ id: 98765, status: 'Timed Out', status_code: 0, event: 'issue_comment', installation_id: installationId, repository_id: 1098293240, delivered_at: new Date().toISOString() }]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.endsWith('/app/hook/deliveries/98765/attempts')) return new Response(JSON.stringify({ id: 98765, status: 'OK' }), { status: 202 })
+    if (url.endsWith('/repos/' + REPOSITORY)) return new Response(JSON.stringify({ id: 1098293240, full_name: REPOSITORY }), { status: 200 })
     if (url.includes('/commits/' + shaA + '/check-runs?filter=all&per_page=100')) {
       return new Response(JSON.stringify({ total_count: 1, check_runs: [
         { id: 123, name: FRESHNESS_CONTEXT, head_sha: shaA, status: 'in_progress', started_at: new Date().toISOString(), app: { id: appId } }
@@ -194,7 +203,50 @@ test('App client caches installation tokens and creates only in-progress freshne
   const runs = await client.listCheckRuns(installationId, shaA)
   assert.equal(runs.length, 1, 'GitHub check-runs API object envelope is paginated by check_runs')
   assert.equal(runs[0].id, 123)
+  assert.equal((await client.getRepository(installationId)).id, 1098293240)
+  const failed = await client.listFailedWebhookDeliveries()
+  assert.equal(failed.deliveries[0].id, 98765)
+  await client.redeliverWebhookDelivery(98765)
   assert.equal(calls.filter(call => call.url.endsWith('/app/installations/' + installationId + '/access_tokens')).length, 1)
+})
+
+test('failed webhook recovery retries only transient failures for the exact App installation and repository', async () => {
+  const now = Date.now()
+  const recent = new Date(now - 60_000).toISOString()
+  assert.equal(isTransientWebhookDeliveryFailure({ status_code: 503, status: 'Service Unavailable' }), true)
+  assert.equal(isTransientWebhookDeliveryFailure({ status_code: 429, status: 'Rate limited' }), true)
+  assert.equal(isTransientWebhookDeliveryFailure({ status_code: 401, status: 'Unauthorized' }), false)
+  assert.equal(isTransientWebhookDeliveryFailure({ status_code: 404, status: 'Not Found' }), false)
+  assert.equal(isTransientWebhookDeliveryFailure({ status: 'Timed Out' }), true)
+
+  const deliveries = [
+    { id: 1, status_code: 503, status: 'Service Unavailable', installation_id: installationId, repository_id: 1098293240, delivered_at: recent, event: 'issue_comment' },
+    { id: 2, status_code: 401, status: 'Unauthorized', installation_id: installationId, repository_id: 1098293240, delivered_at: recent, event: 'issue_comment' },
+    { id: 3, status_code: 503, status: 'Service Unavailable', installation_id: installationId + 1, repository_id: 1098293240, delivered_at: recent, event: 'issue_comment' },
+    { id: 4, status_code: 503, status: 'Service Unavailable', installation_id: installationId, repository_id: 1098293241, delivered_at: recent, event: 'issue_comment' },
+    { id: 5, status_code: 503, status: 'Service Unavailable', installation_id: installationId, repository_id: 1098293240, delivered_at: new Date(now - 4 * 24 * 60 * 60 * 1000).toISOString(), event: 'issue_comment' }
+  ]
+  assert.equal(isDeliveryForInstallation(deliveries[0], { repositoryId: 1098293240, installationId, now }), true)
+  assert.equal(isDeliveryForInstallation(deliveries[4], { repositoryId: 1098293240, installationId, now }), false)
+
+  const redelivered = []
+  const handled = new Set()
+  const github = {
+    listFailedWebhookDeliveries: async () => ({ deliveries, nextCursor: null }),
+    redeliverWebhookDelivery: async id => { redelivered.push(id); return { id, status: 'Accepted' } }
+  }
+  const store = {
+    wasWebhookDeliveryHandled: async id => handled.has(id),
+    markWebhookDeliveryHandled: async id => handled.add(id)
+  }
+  const stats = await recoverFailedWebhookDeliveries({
+    github, config: { repositoryId: 1098293240, installationId }, store, logger: { warn() {} }, now: () => now
+  })
+  assert.deepEqual(redelivered, [1])
+  assert.equal(await store.wasWebhookDeliveryHandled(1), true)
+  assert.equal(await store.wasWebhookDeliveryHandled(2), true, 'permanent 4xx disposition is persisted to prevent retry loops')
+  assert.equal(stats.redelivered, 1)
+  assert.equal(stats.permanentFailures, 1)
 })
 
 test('webhook service reads the current PR head instead of trusting an event snapshot', async () => {
