@@ -30,16 +30,19 @@ jobs:
       - name: Run Redis hardening contract tests
         run: node --test quality/ci/redis-hardening-contract.test.mjs
 
-      - name: Load hardened Redis config and verify ACL, AOF, RDB and loopback boundary
+      - name: Load hardened Redis config and verify ACL, persistence and loopback boundary
         shell: bash
         run: |
           set -euo pipefail
           ACL_FILE="$RUNNER_TEMP/dogruadres-redis-users.acl"
           CONF_FILE="$RUNNER_TEMP/dogruadres-redis.conf"
+          DATA_VOLUME="dogruadres-redis-acl-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           SESSION_PASS="$(openssl rand -hex 32)"
           EVENTS_PASS="$(openssl rand -hex 32)"
           OBSERVER_PASS="$(openssl rand -hex 32)"
-          trap 'docker rm -f redis-acl-template-test >/dev/null 2>&1 || true; rm -f "$ACL_FILE" "$CONF_FILE"' EXIT
+          PERSISTENCE_KEY="ci:redis-hardening:persistence-probe"
+          PERSISTENCE_VALUE="$(openssl rand -hex 24)"
+          trap 'docker rm -f redis-acl-template-test >/dev/null 2>&1 || true; docker volume rm "$DATA_VOLUME" >/dev/null 2>&1 || true; rm -f "$ACL_FILE" "$CONF_FILE"' EXIT
 
           sed \
             -e "s/REPLACE_WITH_STRONG_SESSION_PASSWORD/$SESSION_PASS/" \
@@ -53,27 +56,41 @@ jobs:
           REDIS_UID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -u redis')"
           REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
           sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE" "$CONF_FILE"
+          docker volume create "$DATA_VOLUME" >/dev/null
 
-          docker run -d \
-            --name redis-acl-template-test \
-            --publish 127.0.0.1:16379:6379 \
-            --volume "$ACL_FILE:/usr/local/etc/redis/users.acl:ro" \
-            --volume "$CONF_FILE:/usr/local/etc/redis/redis.conf:ro" \
-            redis:7.4.12-alpine \
-            redis-server /usr/local/etc/redis/redis.conf >/dev/null
+          start_redis() {
+            docker run -d \
+              --name redis-acl-template-test \
+              --publish 127.0.0.1:16379:6379 \
+              --volume "$DATA_VOLUME:/data" \
+              --volume "$ACL_FILE:/usr/local/etc/redis/users.acl:ro" \
+              --volume "$CONF_FILE:/usr/local/etc/redis/redis.conf:ro" \
+              redis:7.4.12-alpine \
+              redis-server /usr/local/etc/redis/redis.conf >/dev/null
+          }
 
-          for attempt in $(seq 1 30); do
+          wait_redis() {
+            for attempt in $(seq 1 30); do
+              state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
+              [ "$state" = "running" ] && break
+              sleep 1
+            done
             state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
-            [ "$state" = "running" ] && break
-            sleep 1
-          done
-          state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
-          if [ "$state" != "running" ]; then
-            echo "FAIL: hardened Redis config did not start (state=\${state:-unknown})"
-            docker inspect --format 'container_error={{.State.Error}}' redis-acl-template-test 2>/dev/null || true
-            docker logs --tail=40 redis-acl-template-test 2>/dev/null || true
-            exit 1
-          fi
+            if [ "$state" != "running" ]; then
+              echo "FAIL: hardened Redis config did not start (state=$state)"
+              docker inspect --format 'container_error={{.State.Error}}' redis-acl-template-test 2>/dev/null || true
+              docker logs --tail=40 redis-acl-template-test 2>/dev/null || true
+              return 1
+            fi
+          }
+
+          config_value() {
+            docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+              redis-cli --user ci_observer --raw CONFIG GET "$1" | tail -n 1
+          }
+
+          start_redis
+          wait_redis
 
           docker inspect redis-acl-template-test | node -e '
             let raw = "";
@@ -82,13 +99,13 @@ jobs:
               const c = JSON.parse(raw)[0];
               const binding = c.NetworkSettings?.Ports?.["6379/tcp"]?.[0];
               const config = c.Mounts?.find(m => m.Destination === "/usr/local/etc/redis/redis.conf");
+              const data = c.Mounts?.find(m => m.Destination === "/data");
               if (!binding || binding.HostIp !== "127.0.0.1" || binding.HostPort !== "16379" ||
-                  !config || config.RW !== false) process.exit(1);
-              console.log("PASS: hardened config mounted read-only; host publish is loopback-only");
+                  !config || config.RW !== false || !data || data.Type !== "volume") process.exit(1);
+              console.log("PASS: config mounted read-only, persistent named volume attached, host publish loopback-only");
             });
           '
 
-          # default is disabled; no unauthenticated commands.
           set +e
           unauth="$(docker exec redis-acl-template-test redis-cli --raw PING 2>&1)"
           unauth_rc=$?
@@ -98,7 +115,6 @@ jobs:
             exit 1
           fi
 
-          # Named application users authenticate, but remain deny-all placeholders.
           for account in medusa_session medusa_events; do
             case "$account" in
               medusa_session) password="$SESSION_PASS" ;;
@@ -116,7 +132,6 @@ jobs:
             unset password result
           done
 
-          # A bad password must be rejected.
           set +e
           wrong="$(docker exec -e REDISCLI_AUTH=definitely-wrong redis-acl-template-test \
             redis-cli --user medusa_events --raw PING 2>&1)"
@@ -127,28 +142,34 @@ jobs:
             exit 1
           fi
 
-          # The ephemeral observer reads effective runtime config; its wildcard
-          # ACL is generated inside this disposable job only and never committed.
-          config_value() {
-            docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
-              redis-cli --user ci_observer --raw CONFIG GET "$1" | tail -n 1
-          }
           [ "$(config_value appendonly)" = "yes" ]
           [ "$(config_value appendfsync)" = "everysec" ]
           [ "$(config_value maxmemory-policy)" = "noeviction" ]
-          # An explicit maxmemory is deliberately blocked until production usage is measured.
+          # The production memory cap remains intentionally unset pending measurement.
           [ "$(config_value maxmemory)" = "0" ]
 
           docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+            redis-cli --user ci_observer SET "$PERSISTENCE_KEY" "$PERSISTENCE_VALUE" >/dev/null
+          docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
             redis-cli --user ci_observer BGSAVE >/dev/null
+
           persistence=""
           for attempt in $(seq 1 20); do
             persistence="$(docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
               redis-cli --user ci_observer --raw INFO persistence)"
-            if printf '%s' "$persistence" | grep -q '^rdb_last_bgsave_status:ok'; then break; fi
+            if printf '%s' "$persistence" | grep -q '^rdb_last_bgsave_status:ok' &&
+               printf '%s' "$persistence" | grep -q '^aof_last_write_status:ok'; then break; fi
             sleep 1
           done
           printf '%s' "$persistence" | grep -q '^aof_enabled:1'
           printf '%s' "$persistence" | grep -q '^aof_last_write_status:ok'
           printf '%s' "$persistence" | grep -q '^rdb_last_bgsave_status:ok'
-          echo "PASS: Redis 7.4.12 loaded hardened config; AOF everysec, noeviction and RDB save verified; application ACLs remain deny-all; host publish remains loopback-only."
+
+          # Recreate the container with the same named volume and verify data reload.
+          docker rm -f redis-acl-template-test >/dev/null
+          start_redis
+          wait_redis
+          reloaded="$(docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+            redis-cli --user ci_observer --raw GET "$PERSISTENCE_KEY")"
+          test "$reloaded" = "$PERSISTENCE_VALUE"
+          echo "PASS: Redis 7.4.12 reloaded the persisted probe from the same named volume after container recreation."
