@@ -227,4 +227,41 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     expect(res.status).toHaveBeenLastCalledWith(503)
     expect(JSON.stringify(res.json.mock.calls)).not.toMatch(/secret phone|private details/)
   })
+  it.each([
+    ["a failed native re-authentication", { success:false, authIdentity:{ id:"authid_own", app_metadata:{} } }],
+    ["a missing native AuthIdentity", { success:true, authIdentity:null }],
+    ["a different native AuthIdentity", { success:true, authIdentity:{ id:"authid_other", app_metadata:{} } }],
+  ])("refuses registration resume after %s",async(_label,rechecked)=>{
+    auth.authenticate
+      .mockResolvedValueOnce({success:true,authIdentity:{id:"authid_own",app_metadata:{}}})
+      .mockResolvedValueOnce(rechecked)
+    await POST(req,res)
+    expect(auth.authenticate).toHaveBeenCalledTimes(2)
+    expect(res.status).toHaveBeenLastCalledWith(403)
+    expect(service.personalRegisterCustomer).not.toHaveBeenCalled()
+    expect(requestVerificationWorkflow).not.toHaveBeenCalled()
+  })
+  it.each([
+    ["User",{user_id:"usr_other"}],
+    ["Member",{member_id:"mem_other"}],
+  ])("does not finalize a Customer registration if the rechecked identity becomes a %s",async(_label,app_metadata)=>{
+    auth.authenticate
+      .mockResolvedValueOnce({success:true,authIdentity:{id:"authid_own",app_metadata:{}}})
+      .mockResolvedValueOnce({success:true,authIdentity:{id:"authid_own",app_metadata}})
+    await POST(req,res)
+    expect(auth.authenticate).toHaveBeenCalledTimes(2)
+    expect(res.status).toHaveBeenLastCalledWith(409)
+    expect(service.personalRegisterCustomer).not.toHaveBeenCalled()
+    expect(requestVerificationWorkflow).not.toHaveBeenCalled()
+  })
+  it("returns 201 only when a newly created verified identity receives its canonical Person",async()=>{
+    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(valid.email)
+    service.personalRegisterCustomer.mockResolvedValue({created:true})
+    await POST(req,res)
+    expect(service.personalRegisterCustomer).toHaveBeenCalledWith(
+      "authid_own","cus_own",valid.mobile_phone,"Test Kişi")
+    expect(res.status).toHaveBeenLastCalledWith(201)
+    expect(res.json).toHaveBeenLastCalledWith({registered:true,next_step:"personal_login"})
+  })
+
 })
