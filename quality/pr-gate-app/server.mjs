@@ -1,0 +1,83 @@
+import { createServer } from 'node:http'
+import { pathToFileURL } from 'node:url'
+import { DeliveryStore } from './delivery-store.mjs'
+import { createGitHubAppClient } from './github-app-client.mjs'
+import { loadConfig } from './config.mjs'
+import { MAX_WEBHOOK_BYTES, RELEVANT_EVENTS } from './constants.mjs'
+import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
+import { createWebhookService } from './webhook-service.mjs'
+
+function reply(response, status, body) {
+  const text = JSON.stringify(body)
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Length': Buffer.byteLength(text),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff'
+  })
+  response.end(text)
+}
+
+export function createWebhookServer({ config, service, logger = console }) {
+  if (!config || !service) throw Error('PR Gate server requires validated config and service')
+  const server = createServer(async (request, response) => {
+    if (request.method === 'GET' && request.url === '/healthz') {
+      return reply(response, 200, { ok: true, service: 'dogruadres-pr-gate' })
+    }
+    if (request.method !== 'POST' || request.url !== '/webhooks/github') {
+      return reply(response, 404, { error: 'not_found' })
+    }
+    let rawBody
+    try { rawBody = await readRawBody(request, MAX_WEBHOOK_BYTES) }
+    catch (error) { return reply(response, error.statusCode ?? 400, { error: 'invalid_payload_size' }) }
+
+    const signature = request.headers['x-hub-signature-256']
+    if (!verifyWebhookSignature(rawBody, signature, config.webhookSecret)) {
+      logger.warn?.('PR Gate App rejected an invalid webhook signature')
+      return reply(response, 401, { error: 'invalid_signature' })
+    }
+    const deliveryId = request.headers['x-github-delivery']
+    const event = request.headers['x-github-event']
+    if (typeof deliveryId !== 'string' || typeof event !== 'string')
+      return reply(response, 400, { error: 'missing_delivery_headers' })
+    let payload
+    try { payload = JSON.parse(rawBody.toString('utf8')) }
+    catch { return reply(response, 400, { error: 'invalid_json' }) }
+    if (!RELEVANT_EVENTS.has(event)) return reply(response, 202, { accepted: true, ignored: true })
+    try {
+      const result = await service.handle({ event, deliveryId, payload })
+      return reply(response, 202, { accepted: true, duplicate: result.duplicate === true, ignored: result.ignored === true })
+    } catch (error) {
+      logger.error?.('PR Gate App webhook processing failed', { event, deliveryId, statusCode: error.statusCode ?? 500, message: String(error.message ?? 'unknown').slice(0, 300) })
+      return reply(response, error.statusCode ?? 503, { error: 'webhook_processing_failed', retry: (error.statusCode ?? 503) >= 500 })
+    }
+  })
+  return server
+}
+
+async function main() {
+  const config = await loadConfig()
+  const github = createGitHubAppClient({ appId: config.appId, privateKey: config.privateKey, apiBase: config.apiBase })
+  const app = await github.verifyAppIdentity()
+  if (app.id !== config.appId) throw Error('GitHub App identity verification failed')
+  await github.getInstallationToken(config.installationId, config.repository)
+  const deliveryStore = new DeliveryStore(config.stateFile)
+  await deliveryStore.load()
+  const service = createWebhookService({ config, github, deliveryStore })
+  const server = createWebhookServer({ config, service })
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(config.port, config.host, resolve)
+  })
+  console.info('DogruAdres PR Gate webhook service is listening', { host: config.host, port: config.port, appId: config.appId })
+  const shutdown = () => server.close(() => process.exit(0))
+  process.once('SIGTERM', shutdown)
+  process.once('SIGINT', shutdown)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(error => {
+    console.error('PR Gate App startup failed:', String(error.message ?? 'unknown').slice(0, 500))
+    process.exitCode = 1
+  })
+}
