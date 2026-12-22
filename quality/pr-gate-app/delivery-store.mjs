@@ -2,9 +2,9 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 
-const STORE_SCHEMA = 'PR-GATE-DELIVERIES-v4'
+const STORE_SCHEMA = 'PR-GATE-DELIVERIES-v5'
 const LEGACY_SCHEMAS = new Set([
-  'PR-GATE-DELIVERIES-v1', 'PR-GATE-DELIVERIES-v2', 'PR-GATE-DELIVERIES-v3'
+  'PR-GATE-DELIVERIES-v1', 'PR-GATE-DELIVERIES-v2', 'PR-GATE-DELIVERIES-v3', 'PR-GATE-DELIVERIES-v4'
 ])
 const MAX_PENDING_DELIVERIES = 20000
 const MAX_QUEUE_BYTES = 128 * 1024 * 1024
@@ -19,12 +19,15 @@ function validateRecoveryRecord(record) {
     Number.isInteger(record.lastStatusCode) && ['redelivery_submitting', 'redelivery_requested', 'manual_required'].includes(record.state)
 }
 
-function validateGateRun(record) {
+function validateGateRun(record, requireSourceFingerprint = false) {
   return record && Number.isSafeInteger(record.runId) && record.runId > 0 &&
     Number.isSafeInteger(record.runAttempt) && record.runAttempt > 0 &&
     Number.isSafeInteger(record.prNumber) && record.prNumber > 0 &&
     SHA40.test(record.headSha ?? '') && SHA40.test(record.baseSha ?? '') &&
-    SHA64.test(record.feedbackVersion ?? '') && Number.isSafeInteger(record.generation) && record.generation >= 0 &&
+    SHA64.test(record.feedbackVersion ?? '') &&
+    (requireSourceFingerprint ? SHA64.test(record.sourceFingerprint ?? '') :
+      (record.sourceFingerprint === undefined || SHA64.test(record.sourceFingerprint))) &&
+    Number.isSafeInteger(record.generation) && record.generation >= 0 &&
     validTime(record.startedAt) &&
     (record.stage === undefined || ['pre-review', 'pre-ready', 'pre-ci', 'check'].includes(record.stage))
 }
@@ -81,14 +84,14 @@ export class DeliveryStore {
       if (this.queue.some(job => this.ids.has(job.deliveryId)))
         throw Error('Webhook delivery store has an ID present in both processed and pending sets')
 
-      if (parsed.schema === 'PR-GATE-DELIVERIES-v3' || parsed.schema === STORE_SCHEMA) {
+      if (['PR-GATE-DELIVERIES-v3', 'PR-GATE-DELIVERIES-v4', STORE_SCHEMA].includes(parsed.schema)) {
         if (!Array.isArray(parsed.handledWebhookDeliveryIds) ||
             parsed.handledWebhookDeliveryIds.some(id => !Number.isSafeInteger(id) || id < 1))
           throw Error('Webhook recovery ledger is malformed; refusing to repeat or forget recovery decisions')
         this.handledWebhookDeliveryIds = new Set(parsed.handledWebhookDeliveryIds.slice(-this.maxEntries))
       }
 
-      if (parsed.schema === STORE_SCHEMA) {
+      if (parsed.schema === 'PR-GATE-DELIVERIES-v4' || parsed.schema === STORE_SCHEMA) {
         if (!Array.isArray(parsed.webhookRecoveries) || parsed.webhookRecoveries.some(record => !validateRecoveryRecord(record)))
           throw Error('Webhook redelivery state is malformed; refusing to forget an accepted redelivery')
         if (!Array.isArray(parsed.prGenerations) || parsed.prGenerations.some(item =>
@@ -97,7 +100,8 @@ export class DeliveryStore {
           !SHA40.test(item.headSha ?? '') || (item.lastDeliveryId !== null && typeof item.lastDeliveryId !== 'string'))) {
           throw Error('PR invalidation generation ledger is malformed')
         }
-        if (!Array.isArray(parsed.gateRuns) || parsed.gateRuns.some(record => !validateGateRun(record)))
+        if (!Array.isArray(parsed.gateRuns) || parsed.gateRuns.some(record =>
+            !validateGateRun(record, parsed.schema === STORE_SCHEMA)))
           throw Error('Preflight run ledger is malformed; refusing to lose generation bindings')
         if (parsed.initialReconciliation !== null && parsed.initialReconciliation !== undefined &&
             (!Number.isSafeInteger(parsed.initialReconciliation.repositoryId) || parsed.initialReconciliation.repositoryId < 1 ||
@@ -107,7 +111,7 @@ export class DeliveryStore {
         }
         this.webhookRecoveries = new Map(parsed.webhookRecoveries.map(record => [record.id, structuredClone(record)]))
         this.prGenerations = new Map(parsed.prGenerations.map(item => [item.prNumber, structuredClone(item)]))
-        this.gateRuns = new Map(parsed.gateRuns.map(record => [record.runId + ':' + record.runAttempt, structuredClone(record)]))
+        this.gateRuns = new Map(parsed.gateRuns.filter(record => record.sourceFingerprint).map(record => [record.runId + ':' + record.runAttempt, structuredClone(record)]))
         this.initialReconciliation = parsed.initialReconciliation ?? null
       }
     } else {
@@ -302,17 +306,17 @@ export class DeliveryStore {
     })
   }
 
-  async beginGateRun({ runId, runAttempt, prNumber, headSha, baseSha, feedbackVersion, stage = 'check', startedAt }) {
+  async beginGateRun({ runId, runAttempt, prNumber, headSha, baseSha, feedbackVersion, sourceFingerprint, stage = 'check', startedAt }) {
     if (!Number.isSafeInteger(runId) || runId < 1 || !Number.isSafeInteger(runAttempt) || runAttempt < 1 ||
         !Number.isSafeInteger(prNumber) || prNumber < 1 || !SHA40.test(headSha ?? '') ||
-        !SHA40.test(baseSha ?? '') || !SHA64.test(feedbackVersion ?? '') ||
+        !SHA40.test(baseSha ?? '') || !SHA64.test(feedbackVersion ?? '') || !SHA64.test(sourceFingerprint ?? '') ||
         !['pre-review', 'pre-ready', 'pre-ci', 'check'].includes(stage) || !validTime(startedAt))
       throw Error('Invalid final preflight run identity')
     await this.load()
     return this.serialize(async () => {
       const key = runId + ':' + runAttempt
       const record = {
-        runId, runAttempt, prNumber, headSha, baseSha, feedbackVersion, stage,
+        runId, runAttempt, prNumber, headSha, baseSha, feedbackVersion, sourceFingerprint, stage,
         generation: this.prGenerations.get(prNumber)?.generation ?? 0,
         startedAt
       }
