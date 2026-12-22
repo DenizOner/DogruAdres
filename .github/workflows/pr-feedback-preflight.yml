@@ -21,7 +21,7 @@ permissions:
   contents: read
   pull-requests: read
   issues: read
-  checks: read
+  checks: write
   statuses: read
   actions: read
 
@@ -39,7 +39,7 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
-      checks: read
+      checks: write
       statuses: read
       actions: read
     steps:
@@ -93,6 +93,27 @@ jobs:
             ${{ runner.temp }}/pr-review-preflight/gate-result.json
           if-no-files-found: error
           retention-days: 3
+
+      - name: Publish exact-HEAD final delivery check
+        if: ${{ inputs.stage == 'check' && steps.input.outcome == 'success' && steps.gate.outputs.exit_code != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_WORKFLOW: ${{ github.workflow }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          PR_FEEDBACK_ASSESSMENT_PATH: ${{ runner.temp }}/pr-review-preflight/assessment.json
+          PR_FEEDBACK_MANIFEST_PATH: ${{ runner.temp }}/pr-review-preflight/manifest.json
+          PR_FEEDBACK_RESULT_PATH: ${{ runner.temp }}/pr-review-preflight/gate-result.json
+          PR_FEEDBACK_OUTPUT_PATH: ${{ runner.temp }}/pr-review-preflight/gate-output.txt
+        run: node quality/automation/publish-pr-feedback-check.mjs
 
       - name: Publish run summary and enforce gate result
         if: ${{ always() }}
