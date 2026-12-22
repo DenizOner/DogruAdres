@@ -251,6 +251,110 @@ class TaskChrome {
       new Promise((_,reject)=>setTimeout(()=>reject(Error("bounded Chrome CDP timeout")),12000)),
     ])
   }
+  private async inspect(expression:string){
+    const result=await this.send("Runtime.evaluate",{
+      expression,returnByValue:true,awaitPromise:true,
+    })
+    assert.ok(!result.exceptionDetails,"Chrome appearance probe evaluation")
+    return result.result?.value
+  }
+  async appearancePreferencesAcceptance(sessionCookie:string){
+    const installed=await this.send("Network.setCookie",{
+      name:"da_session",value:sessionCookie,url:this.origin+"/personal",
+      httpOnly:true,secure:true,sameSite:"Lax",
+    })
+    assert.equal(installed.success,true,"real Chrome session cookie must be installed")
+    await this.send("Page.reload")
+    await wait(async()=>Boolean(await this.inspect(`(()=>{const w=document.getElementById("workspace");const f=document.getElementById("personal-appearance-panel");return document.readyState==="complete"&&!!w&&!w.hidden&&!!f&&f.elements.ui_locale&&document.documentElement.getAttribute("data-theme-mode")==="system"})()`)),20000)
+
+    const readClient=async()=>this.inspect(`(()=>{const f=document.getElementById("personal-appearance-panel");const raw=document.cookie.split(";").map(v=>v.trim()).find(v=>v.startsWith("da_appearance="));return {theme:document.documentElement.getAttribute("data-theme"),mode:document.documentElement.getAttribute("data-theme-mode"),lang:document.documentElement.lang,dir:document.documentElement.dir,background:getComputedStyle(document.body).backgroundColor,prefersDark:window.matchMedia("(prefers-color-scheme: dark)").matches,uiLocale:f.elements.ui_locale.value,currency:f.elements.display_currency.value,country:f.elements.navigation_country.value,themeSelect:f.elements.theme_mode.value,cookieRaw:raw||null,cookie:raw?JSON.parse(decodeURIComponent(raw.slice(14))):null,status:document.getElementById("personal-appearance-status")?.textContent||""}})()`)
+    const readServer=async()=>this.inspect(`(async()=>{const r=await fetch("/personal/appearance",{credentials:"same-origin"});const d=await r.json();return {status:r.status,preferences:d.preferences}})()`)
+    const setValues=async(values:{ui_locale:string;display_currency:string;navigation_country:string;theme_mode:string})=>{
+      const ok=await this.inspect(`(()=>{const f=document.getElementById("personal-appearance-panel");if(!f)return false;const values=${JSON.stringify(values)};for(const [name,value] of Object.entries(values)){const field=f.elements.namedItem(name);if(!field)return false;field.value=value;field.dispatchEvent(new Event("change",{bubbles:true}));}return true})()`)
+      assert.equal(ok,true,"Chrome appearance controls must be available")
+    }
+    const clickSave=async()=>{
+      const point=await this.inspect(`(()=>{const e=document.querySelector("#personal-appearance-panel button[type=submit]");if(!e)return null;e.scrollIntoView({block:"center",behavior:"instant"});const r=e.getBoundingClientRect();return r.width&&r.height?{x:r.x+r.width/2,y:r.y+r.height/2}:null})()`)
+      assert.ok(point&&Number.isFinite(point.x)&&Number.isFinite(point.y),"visible appearance submit button required")
+      await this.send("Input.dispatchMouseEvent",{type:"mousePressed",x:point.x,y:point.y,button:"left",clickCount:1})
+      await this.send("Input.dispatchMouseEvent",{type:"mouseReleased",x:point.x,y:point.y,button:"left",clickCount:1})
+    }
+    const save=async(values:{ui_locale:string;display_currency:string;navigation_country:string;theme_mode:string})=>{
+      await setValues(values)
+      await clickSave()
+      await wait(async()=>Boolean(await this.inspect(`(async()=>{const r=await fetch("/personal/appearance",{credentials:"same-origin"});const d=await r.json();const f=document.getElementById("personal-appearance-panel");const raw=document.cookie.split(";").map(v=>v.trim()).find(v=>v.startsWith("da_appearance="));const cookie=raw?JSON.parse(decodeURIComponent(raw.slice(14))):null;const p=d.preferences||{};const status=document.getElementById("personal-appearance-status")?.textContent||"";return r.ok&&${JSON.stringify(["ui_locale","display_currency","navigation_country","theme_mode"])}.every(k=>p[k]===${JSON.stringify(values)}[k]&&cookie?.[k]===${JSON.stringify(values)}[k]&&f.elements[k].value===${JSON.stringify(values)}[k])&&status.includes("tercihleri kaydedildi")})()`)),15000)
+      return readClient()
+    }
+
+    const initial=await readClient()
+    const defaults=await readServer()
+    assert.equal(defaults.status,200,"authenticated Chrome must read personal appearance defaults")
+    assert.deepEqual(defaults.preferences,{ui_locale:"tr",display_currency:"TRY",navigation_country:"TR",theme_mode:"system"})
+    assert.equal(initial.mode,"system")
+    assert.equal(initial.theme,initial.prefersDark?"dark":"light")
+    assert.equal(initial.lang,"tr-TR")
+    assert.equal(initial.dir,"ltr")
+    assert.deepEqual(initial.cookie,defaults.preferences)
+
+    const dark=await save({ui_locale:"ar",display_currency:"USD",navigation_country:"TR",theme_mode:"dark"})
+    assert.equal(dark.mode,"dark")
+    assert.equal(dark.theme,"dark")
+    assert.equal(dark.background,"rgb(15, 23, 35)","dark theme must change the real Chrome body background")
+    assert.equal(dark.lang,"tr-TR","untranslated console copy must keep truthful language metadata")
+    assert.equal(dark.uiLocale,"ar")
+    assert.equal(dark.currency,"USD")
+    assert.equal(dark.country,"TR")
+
+    await this.send("Page.reload")
+    await wait(async()=>Boolean(await this.inspect(`(()=>{const w=document.getElementById("workspace");const f=document.getElementById("personal-appearance-panel");return document.readyState==="complete"&&!!w&&!w.hidden&&!!f&&document.documentElement.getAttribute("data-theme")==="dark"&&f.elements.ui_locale.value==="ar"})()`)),20000)
+    const reloaded=await readClient()
+    assert.equal(reloaded.mode,"dark")
+    assert.equal(reloaded.theme,"dark")
+    assert.equal(reloaded.background,"rgb(15, 23, 35)")
+    assert.equal(reloaded.currency,"USD")
+
+    const light=await save({ui_locale:"en",display_currency:"EUR",navigation_country:"TR",theme_mode:"light"})
+    assert.equal(light.mode,"light")
+    assert.equal(light.theme,"light")
+    assert.notEqual(light.background,"rgb(15, 23, 35)","light theme must leave the dark palette")
+    assert.equal(light.uiLocale,"en")
+    assert.equal(light.currency,"EUR")
+
+    const system=await save({ui_locale:"tr",display_currency:"TRY",navigation_country:"TR",theme_mode:"system"})
+    assert.equal(system.mode,"system")
+    assert.equal(system.theme,system.prefersDark?"dark":"light","system theme must follow the actual Chrome OS preference")
+    assert.equal(system.lang,"tr-TR")
+    assert.equal(system.uiLocale,"tr")
+    assert.equal(system.currency,"TRY")
+
+    const acceptedCookie=system.cookieRaw
+    await setValues({ui_locale:"ar",display_currency:"USD",navigation_country:"TR",theme_mode:"dark"})
+    await this.inspect(`(()=>{window.__appearanceAcceptanceFetch=window.fetch;window.fetch=async function(input,init){const url=typeof input==="string"?input:input.url;const method=String(init?.method||"GET").toUpperCase();if(new URL(url,location.href).pathname==="/personal/appearance"&&method==="POST")throw new TypeError("synthetic appearance transport failure");return window.__appearanceAcceptanceFetch.apply(this,arguments)};return true})()`)
+    try{
+      await clickSave()
+      await wait(async()=>Boolean(await this.inspect(`document.getElementById("personal-appearance-status")?.textContent.includes("kaydedilemedi")===true`)),12000)
+      const rolledBack=await readClient()
+      assert.equal(rolledBack.mode,"system")
+      assert.equal(rolledBack.theme,system.theme)
+      assert.equal(rolledBack.uiLocale,"tr")
+      assert.equal(rolledBack.currency,"TRY")
+      assert.equal(rolledBack.country,"TR")
+      assert.equal(rolledBack.cookieRaw,acceptedCookie,"failed save must not replace the last accepted appearance cookie")
+      const serverAfterFailure=await readServer()
+      assert.deepEqual(serverAfterFailure.preferences,{ui_locale:"tr",display_currency:"TRY",navigation_country:"TR",theme_mode:"system"})
+    }finally{
+      await this.inspect(`(()=>{if(window.__appearanceAcceptanceFetch){window.fetch=window.__appearanceAcceptanceFetch;delete window.__appearanceAcceptanceFetch}return true})()`).catch(()=>{})
+    }
+    return {
+      initialSystemTheme:true,
+      darkThemeRendered:true,
+      preferencesSurviveReload:true,
+      lightThemeRendered:true,
+      systemThemeTracksChromePreference:true,
+      failedSaveRestoresUiAndCookie:true,
+      untranslatedLocaleMetadataRemainsTurkish:true,
+    }
+  }
   async anonymousMfaGet(){
     const result=await this.send("Runtime.evaluate",{
       expression:"(async()=>{const r=await fetch('/personal/mfa',{credentials:'omit'});return {status:r.status,noStore:r.headers.get('cache-control')==='no-store'}})()",
@@ -894,6 +998,11 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       process.stdout.write(`EMRE370_STAGE CASE_${entry.id}_ASSERTED_OK\n`)
     }
     assert.equal(results.length, 12)
+    process.stdout.write("EMRE370_STAGE APPEARANCE_UI_START\n")
+    assert.ok(chrome,"real Chrome session remains available for appearance acceptance")
+    const appearanceProof=await chrome.appearancePreferencesAcceptance(personBSession)
+    assert.ok(Object.values(appearanceProof).every(Boolean),"real Chrome appearance preferences acceptance")
+    process.stdout.write("EMRE370_STAGE APPEARANCE_UI_OK\n")
     process.stdout.write("EMRE370_12_CASES_ASSERTED_OK\n")
   } finally {
     await chrome?.close().catch(()=>{})
@@ -1006,7 +1115,7 @@ async function parent(){
           cli:/command not found|unknown command|invalid argument/i.test(captured),
         }
         const markers=(String(child.stdout??"")+"\n"+String(child.stderr??"")).split("\n").filter(
-          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+|POLICY_OK|BINDING_OK|ATOMICITY_OK|SCOPE_OK|NEGATIVES_OK|DBSTATE_START|DBSTATE_OK)|CASE_(?:0[1-9]|1[0-2])_OBS .*)$/.test(line))
+          line=>/^EMRE370_STAGE (?:CHILD_ENV_ACCEPTED|CHILD_PG_CONNECTED|SEED_STARTED|EMPTY_NATIVE_TABLES_OK|ACTOR_[AB]_(?:START|OK)|ORGANIZATIONS_START|MEMBERSHIPS_START|PERSON_B_SESSION_OK|CASE_(?:0[1-9]|1[0-2])_(?:START|ASSERTED_OK|LOGIN_\d+|MFA_GET_\d+|POLICY_OK|BINDING_OK|ATOMICITY_OK|SCOPE_OK|NEGATIVES_OK|DBSTATE_START|DBSTATE_OK)|APPEARANCE_UI_(?:START|OK)|CASE_(?:0[1-9]|1[0-2])_OBS .*)$/.test(line))
         // Safe micro-diagnostic (#761): first PG error code / node error name
         // only — never raw messages, URLs or credentials.
         const pgCode=(captured.match(/\bcode:\s*'?([0-9A-Z]{5})'?/)||captured.match(/\(([0-9A-Z]{5})\)/))?.[1]??"none"
