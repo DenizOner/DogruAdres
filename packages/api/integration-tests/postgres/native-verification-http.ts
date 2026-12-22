@@ -266,9 +266,13 @@ export async function verifyNativeHttp(
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     })
-    assert.equal(crossResume.status, 200,
-      "Confirmed native mailbox proof must resume the same Customer/Person registration")
-    assert.deepEqual(await crossResume.json(), {
+    const crossResumeBody = await crossResume.json() as Record<string, unknown>
+    assert.equal(
+      crossResume.status,
+      200,
+      `Confirmed native mailbox proof must resume the same Customer/Person registration; received HTTP ${crossResume.status}: ${JSON.stringify(crossResumeBody)}`,
+    )
+    assert.deepEqual(crossResumeBody, {
       registered: true, next_step: "personal_login",
     }, "Only the confirmed same-credential retry may finish canonical Person binding")
     assert.equal(registrationContext.messages.length, crossMessagesBeforeResume,
