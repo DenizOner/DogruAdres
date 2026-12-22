@@ -736,11 +736,16 @@ test('preflight freshness wait times out when the latest status belongs to anoth
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
-test('final preflight workflow waits for App freshness before running the read-only review gate', async () => {
+test('final preflight workflow pins trusted source and waits for App freshness before the read-only gate', async () => {
   const workflow = await readFile('.github/workflows/pr-feedback-preflight.yml', 'utf8')
+  const checkoutAt = workflow.indexOf('Checkout trusted default-branch gate code')
+  const verifyAt = workflow.indexOf('Verify trusted gate checkout matches workflow source')
   const waitAt = workflow.indexOf('Wait for this run\\'s exact App freshness status when required')
   const gateAt = workflow.indexOf('Execute read-only gate against live GitHub state')
-  assert.ok(waitAt >= 0 && gateAt > waitAt)
+  assert.ok(checkoutAt >= 0 && verifyAt > checkoutAt && waitAt > verifyAt && gateAt > waitAt)
+  assert.match(workflow.slice(checkoutAt, verifyAt), /ref: \\$\\{\\{ github\\.workflow_sha \\}\\}/)
+  assert.match(workflow.slice(verifyAt, waitAt), /git rev-parse HEAD/)
+  assert.match(workflow.slice(verifyAt, waitAt), /EXPECTED_WORKFLOW_SHA/)
   assert.match(workflow.slice(waitAt, gateAt), /PR_GATE_APP_ID/)
   assert.match(workflow.slice(waitAt, gateAt), /PR_GATE_APP_SLUG/)
   assert.match(workflow.slice(waitAt, gateAt), /GITHUB_RUN_ID/)
