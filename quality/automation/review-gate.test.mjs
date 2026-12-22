@@ -378,7 +378,7 @@ test('adverse GAP reports require later resolving GAP PASS; edits invalidate res
   const adverse = gap({ verdict: 'GAP FINDINGS', findings: 'Missing journey' }, 4, early)
   const s = good(); s.comments.push(adverse)
   blocked(s, 'PR-GAP-01')
-  s.comments[3] = gap({ resolves: version(adverse) }, 5, late)
+  s.comments[3] = gap({ resolves: version(adverse), learning_checkpoint_version: learningCheckpointVersion(s.body) }, 5, late)
   assert.ok(!evaluate(s).failures.includes('PR-GAP-01'))
   adverse.body += '\n  New evidence'
   blocked(s, 'PR-GAP-01')
@@ -423,7 +423,7 @@ test('learning follows review feedback; GAP separately binds the checkpoint dige
   changedGap.comments[1].body = changedGap.comments[1].body.replace('learning_checkpoint: VERIFIED', 'learning_checkpoint: FINDINGS')
   blocked(changedGap, 'PR-GAP-01')
   const s = snapshot(); blocked(s, 'PR-READY-08')
-  assert.deepEqual(evaluate(s, { requireLearning:false }).failures, [])
+  assert.deepEqual(evaluate(s, { requireLearning:false }).failures, ['PR-GAP-01'])
   assert.throws(() => makeRecord(s, { ...analyzed(s), search:'' }, 'final'))
 })
 test('one slot is idempotent and lifecycle independent of merge gate', () => {
@@ -504,7 +504,10 @@ function fixture(options = {}) {
   }
   return { c:client(run, binaryRun), writes:() => writes, calls, restamp: () => {
     const loaded = client(run, binaryRun).load(1)
-    s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(loaded), ciEvidenceFingerprint: ciEvidenceFingerprint(loaded.ci) })
+    const body = writeSlot(loaded.body, makeRecord(loaded, analyzed(loaded), 'final'))
+    const checkpointVersion = learningCheckpointVersion(body)
+    s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(loaded), ciEvidenceFingerprint: ciEvidenceFingerprint(loaded.ci),
+      learning_checkpoint: 'VERIFIED', learning_checkpoint_version: checkpointVersion })
   } }
 }
 test('CLI adapter paginates, writes one slot, rereads, and retries without mutation', () => {
@@ -530,7 +533,7 @@ test('Codex activity alone never blocks the gate; only evidence gaps do', () => 
   s.reactions.push({ user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' }, content: 'eyes', created_at: late })
   s.comments.push(comment('@codex review', 12, late))
   // New feedback requires a fresh GAP bound to it; Codex itself adds no gate failure.
-  s.comments[1] = gap({ feedbackVersion: gapFeedbackVersion(s) })
+  restampGap(s)
   assert.deepEqual(evaluate(s, { requireLearning: false }).failures, [])
   assert.ok(!evaluate(s).failures.includes('PR-READY-07'))
 })
@@ -572,7 +575,7 @@ test('invalid PASS can be reconciled; unauthorized report-shaped comments have n
 })
 test('submitted GAP PASS counts only when trusted and current', () => {
   const s = good(); s.comments = [review()]
-  s.submitted.push({ ...gap({}, 9, late), submitted_at: late })
+  s.submitted.push({ ...gap({ learning_checkpoint_version: learningCheckpointVersion(s.body) }, 9, late), submitted_at: late })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
   s.submitted[0] = { ...gap({ HEAD_SHA: base }, 9, late), submitted_at: late }
   blocked(s, 'PR-GAP-01')
@@ -639,8 +642,8 @@ test('separate pending CI work blocks final learning despite a newer successful 
     assert.throws(() => makeRecord(s,analyzed(s),'final'),/settled CI/)
     assert.deepEqual(evaluate(s,{requireLearning:false}).failures,['PR-GAP-01'])
     s.ci[kind][0] = {...s.ci[kind][0],status:'completed',conclusion:'failure'}
-    restampGap(s)
     s.body = writeSlot(s.body,makeRecord(s,analyzed(s),'final'))
+    restampGap(s)
     assert.deepEqual(evaluate(s).failures,[])
   }
 })
@@ -648,7 +651,7 @@ test('separate pending CI work blocks final learning despite a newer successful 
 test('material PR body changes invalidate learning without hashing the slot itself', () => {
   const s = good(), old = analyzed(s)
   const { prefix, value } = readSlot(s.body)
-  s.body = writeSlot(s.body, {...value, summary:'Revised disposition'})
+  s.body = writeSlot(s.body, {...value, summary:'Revised disposition with verified evidence and no new defect.'})
   assert.equal(analysisContext(s).evidenceVersion, old.evidenceVersion)
   blocked(s,'PR-GAP-01')
   restampGap(s)
@@ -659,6 +662,7 @@ test('material PR body changes invalidate learning without hashing the slot itse
   restampGap(s)
   const fresh = analyzed(s)
   s.body = writeSlot(s.body,makeRecord(s,fresh,'final'))
+  restampGap(s)
   assert.deepEqual(evaluate(s).failures,[])
   assert.equal(writeSlot(s.body,makeRecord(s,fresh,'final')),s.body)
 })
@@ -1416,7 +1420,7 @@ test('review gate: same denizoner account with distinct sessions still passes PR
 })
 test('gap gate: same session writer/reviewer does not authorize GAP PASS (PR-GAP-01)', () => {
   const s = good(); s.comments[1] = gap({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' }); blocked(s, 'PR-GAP-01')
-  const distinct = good(); distinct.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  const distinct = good(); distinct.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B', learning_checkpoint_version: learningCheckpointVersion(distinct.body) })
   assert.ok(!evaluate(distinct, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 
@@ -1437,7 +1441,7 @@ test('gap gate: reviewer field with same session ID + execution URL is BLOCKED (
   const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session https://ci.example.com/exec/123' }); blocked(s, 'PR-GAP-01')
 })
 test('gap gate: distinct opaque sessions pass PR-GAP-01', () => {
-  const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B', learning_checkpoint_version: learningCheckpointVersion(s.body) })
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 
