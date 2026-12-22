@@ -606,6 +606,101 @@ test('trusted final preflight publishes success only for the current exact HEAD 
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
+test('live feedback changes without a delivered webhook prevent final App freshness success', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-live-feedback-stale-'))
+  const store = new DeliveryStore(join(dir, 'deliveries.json'))
+  const baseSha = 'c'.repeat(40)
+  const feedbackVersion = 'd'.repeat(64)
+  const appSlug = 'dogruadres-pr-gate'
+  const runId = 7010
+  const runAttempt = 1
+  const workflowPath = '.github/workflows/pr-feedback-preflight.yml'
+  const displayTitle = 'PR Feedback Preflight #17 stage=check head=' + shaA + ' base=' + baseSha + ' feedback=' + feedbackVersion
+  const runState = { status: 'in_progress', conclusion: null }
+  const statuses = [{
+    id: 1300, sha: shaA, context: FRESHNESS_CONTEXT, state: 'pending',
+    creator: { type: 'Bot', login: appSlug + '[bot]' }, created_at: new Date().toISOString()
+  }]
+  const sources = [
+    { prNumber: 17, headSha: shaA, baseSha, feedbackSourceFingerprint: 'f'.repeat(64) },
+    { prNumber: 17, headSha: shaA, baseSha, feedbackSourceFingerprint: 'e'.repeat(64) }
+  ]
+  const successes = []
+  const pending = []
+  const pr = { ...pullRequest(17, shaA), base: { ref: 'main', sha: baseSha } }
+  const github = {
+    getWorkflowRun: async (_installation, id) => ({
+      id, path: workflowPath + '@refs/heads/main', event: 'workflow_dispatch',
+      head_branch: 'main', actor: { login: 'DenizOner' }, triggering_actor: { login: 'DenizOner' },
+      display_title: displayTitle, status: runState.status, conclusion: runState.conclusion,
+      run_attempt: runAttempt, run_started_at: new Date().toISOString(), created_at: new Date().toISOString()
+    }),
+    getPullRequest: async () => pr,
+    getPullRequestFeedbackFingerprint: async () => {
+      const value = sources.shift()
+      assert.ok(value, 'feedback snapshot should be read at preflight start and finalization')
+      return value
+    },
+    createPendingStatus: async (_installation, input) => {
+      pending.push(input)
+      const status = {
+        id: 1300 + pending.length, sha: input.headSha, context: FRESHNESS_CONTEXT,
+        state: 'pending', creator: { type: 'Bot', login: appSlug + '[bot]' },
+        description: input.reason, created_at: new Date().toISOString()
+      }
+      statuses.push(status)
+      return status
+    },
+    listCommitStatuses: async () => [...statuses],
+    createCommitStatus: async (_installation, input) => {
+      if (input.state === 'success') successes.push(input)
+      const status = {
+        id: 1400 + statuses.length, sha: input.headSha, context: FRESHNESS_CONTEXT,
+        state: input.state, creator: { type: 'Bot', login: appSlug + '[bot]' },
+        description: input.description, created_at: new Date().toISOString()
+      }
+      statuses.push(status)
+      return status
+    }
+  }
+  try {
+    await store.bumpPrGeneration({ prNumber: 17, headSha: shaA, deliveryId: 'initial' })
+    const service = createWebhookService({
+      config: { appId, appSlug, installationId, repository: REPOSITORY, defaultBranch: 'main' },
+      github, deliveryStore: store, logger: { info() {}, warn() {} }
+    })
+    await service.handle({
+      event: 'workflow_run', deliveryId: '78345678-1234-4123-8123-123456789013',
+      payload: {
+        repository: repoPayload, installation, action: 'in_progress',
+        workflow: { name: 'PR Feedback Preflight', path: workflowPath },
+        workflow_run: { id: runId, run_attempt: runAttempt, head_sha: shaA }
+      }
+    })
+    assert.equal((await store.getGateRun(runId, runAttempt)).sourceFingerprint, 'f'.repeat(64))
+    assert.equal(sources.length, 1)
+
+    // A new comment/review exists at GitHub, but its webhook is deliberately
+    // delayed: generation and durable webhook queue remain unchanged.
+    runState.status = 'completed'
+    runState.conclusion = 'success'
+    const result = await service.handle({
+      event: 'workflow_run', deliveryId: '78345678-1234-4123-8123-123456789014',
+      payload: {
+        repository: repoPayload, installation, action: 'completed',
+        workflow: { name: 'PR Feedback Preflight', path: workflowPath },
+        workflow_run: { id: runId, run_attempt: runAttempt, head_sha: shaA }
+      }
+    })
+    assert.equal(result.ignored, true)
+    assert.equal(result.reason, 'live_feedback_snapshot_changed_during_preflight')
+    assert.deepEqual(successes, [])
+    assert.equal(await store.currentPrGeneration(17), 3)
+    assert.equal(statuses.at(-1).state, 'pending')
+    assert.equal(await store.getGateRun(runId, runAttempt), null)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
 test('successful preparatory preflight stages leave the freshness status pending for the final check', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-preflight-preparation-'))
   const store = new DeliveryStore(join(dir, 'deliveries.json'))
