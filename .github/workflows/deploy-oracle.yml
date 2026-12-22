@@ -3,19 +3,11 @@ name: Deploy to Oracle
 on:
   workflow_dispatch:
     inputs:
-      skip_healthcheck:
-        description: "Skip post-deploy HTTPS healthcheck"
-        required: false
-        default: false
-        type: boolean
       force_deploy:
         description: "Rebuild and restart even if server is already on latest main"
         required: false
-        default: true
+        default: false
         type: boolean
-  schedule:
-    # 05:30 TRT (UTC+3) every day = 02:30 UTC
-    - cron: "30 2 * * *"
 
 permissions:
   contents: read
@@ -29,8 +21,8 @@ jobs:
     name: Deploy main to Oracle
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    environment: ${{ github.event_name == 'schedule' && 'production-auto' || 'production' }}
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)
+    environment: production
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
 
     steps:
       - name: Validate secrets and branch
@@ -62,7 +54,6 @@ jobs:
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
-          EVENT_NAME: ${{ github.event_name }}
           FORCE_DEPLOY: ${{ inputs.force_deploy }}
         run: |
           set -euo pipefail
@@ -73,10 +64,9 @@ jobs:
             -o ConnectTimeout=15 \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$EVENT_NAME" "$FORCE_DEPLOY" <<'EOF' | tee "$STATUS_FILE"
+            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$FORCE_DEPLOY" <<'EOF' | tee "$STATUS_FILE"
           set -euo pipefail
-          EVENT_NAME="${1:-}"
-          FORCE_DEPLOY="${2:-}"
+          FORCE_DEPLOY="${1:-}"
           cd "$HOME/DogruAdres"
 
           # Reset temporary/generated files and verify tracked worktree is clean
@@ -94,7 +84,7 @@ jobs:
           REMOTE_SHA=$(git rev-parse origin/main)
           echo "Last deployed SHA: ${DEPLOYED_SHA:-none} | origin/main: $REMOTE_SHA"
 
-          if [ "$DEPLOYED_SHA" = "$REMOTE_SHA" ] && { [ "$EVENT_NAME" = "schedule" ] || [ "$FORCE_DEPLOY" != "true" ]; }; then
+          if [ "$DEPLOYED_SHA" = "$REMOTE_SHA" ] && [ "$FORCE_DEPLOY" != "true" ]; then
             echo "No new commits on origin/main since last successful deploy. Skipping build and restart."
             echo "DEPLOY_SKIPPED=true"
             exit 0
@@ -212,7 +202,6 @@ jobs:
           rm -f "$STATUS_FILE"
 
       - name: Verify live HTTPS endpoints
-        if: ${{ !inputs.skip_healthcheck && steps.deploy_server.outputs.skipped != 'true' }}
         run: |
           sleep 3
           HOME_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr)
