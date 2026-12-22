@@ -299,6 +299,22 @@ test('App client feedback source fingerprint is stable across learning-slot edit
   ]
   let body = bodyPrefix + '\n\n<!-- da-learning-checkpoint:v1 -->\n{"phase":"final"}\n<!-- /da-learning-checkpoint:v1 -->'
   let extraComment = false
+  const checkRuns = [{
+    id: 101, app: { id: 254, slug: 'github-actions' }, name: 'Foundation static checks',
+    status: 'completed', conclusion: 'success', head_sha: shaA, external_id: 'run-1',
+    check_suite: { id: 201 }, details_url: 'https://github.com/' + REPOSITORY + '/actions/runs/1/job/2'
+  }]
+  const workflowRuns = [{
+    id: 301, workflow_id: 401, path: '.github/workflows/identity-organization-foundation.yml@refs/pull/17/merge',
+    name: 'Identity Organization Foundation', event: 'pull_request', head_sha: shaA,
+    run_attempt: 1, status: 'completed', conclusion: 'success', updated_at: '2026-12-22T10:02:00Z'
+  }]
+  const freshnessContext = 'PR Feedback Gate — Live Freshness'
+  let statuses = [{
+    id: 501, context: freshnessContext, state: 'pending',
+    creator: { type: 'Bot', login: 'dogruadres-pr-gate[bot]' }
+  }]
+  let requiredPublisher = 254
   const makeFetch = () => async (url, options = {}) => {
     if (url.endsWith('/app/installations/' + installationId + '/access_tokens'))
       return new Response(JSON.stringify({ token: 'snapshot-token', expires_at: new Date(Date.now() + 3600000).toISOString() }), { status: 201 })
@@ -317,12 +333,29 @@ test('App client feedback source fingerprint is stable across learning-slot edit
     if (url.endsWith('/repos/' + REPOSITORY + '/issues/17/timeline?per_page=100') ||
         url.endsWith('/repos/' + REPOSITORY + '/pulls/17/comments?per_page=100') ||
         url.endsWith('/repos/' + REPOSITORY + '/pulls/17/reviews?per_page=100') ||
-        url.endsWith('/repos/' + REPOSITORY + '/issues/17/reactions?per_page=100'))
+        url.endsWith('/repos/' + REPOSITORY + '/issues/17/reactions?per_page=100') ||
+        url.endsWith('/repos/' + REPOSITORY + '/issues/comments/9/reactions?per_page=100'))
       return new Response(JSON.stringify([]), { status: 200 })
     if (url.endsWith('/repos/' + REPOSITORY + '/branches/main'))
       return new Response(JSON.stringify({ commit: { sha: 'e'.repeat(40) } }), { status: 200 })
     if (url.endsWith('/repos/' + REPOSITORY + '/compare/' + shaB + '...' + shaA))
       return new Response(JSON.stringify({ behind_by: 0 }), { status: 200 })
+    if (url.endsWith('/repos/' + REPOSITORY + '/commits/' + shaA + '/check-runs?filter=all&per_page=100'))
+      return new Response(JSON.stringify({ check_runs: checkRuns }), { status: 200 })
+    if (url.endsWith('/repos/' + REPOSITORY + '/actions/runs?head_sha=' + shaA + '&event=pull_request&per_page=100'))
+      return new Response(JSON.stringify({ workflow_runs: workflowRuns }), { status: 200 })
+    if (url.endsWith('/repos/' + REPOSITORY + '/commits/' + shaA + '/statuses?per_page=100'))
+      return new Response(JSON.stringify(statuses), { status: 200 })
+    if (url.endsWith('/repos/' + REPOSITORY + '/rulesets?per_page=100'))
+      return new Response(JSON.stringify([{ id: 42, target: 'branch' }]), { status: 200 })
+    if (url.endsWith('/repos/' + REPOSITORY + '/rulesets/42'))
+      return new Response(JSON.stringify({
+        id: 42, target: 'branch', enforcement: 'active',
+        conditions: { ref_name: { include: ['refs/heads/main'], exclude: [] } },
+        rules: [{ type: 'required_status_checks', parameters: {
+          required_status_checks: [{ context: 'Foundation static checks', integration_id: requiredPublisher }]
+        } }]
+      }), { status: 200 })
     if (url.endsWith('/graphql')) {
       const query = JSON.parse(options.body).query
       const name = query.includes('reviewThreads') ? 'reviewThreads' : 'latestOpinionatedReviews'
@@ -343,6 +376,40 @@ test('App client feedback source fingerprint is stable across learning-slot edit
   const withComment = await client.getPullRequestFeedbackFingerprint(installationId, 17)
   assert.notEqual(withComment.feedbackSourceFingerprint, first.feedbackSourceFingerprint,
     'a new conversation comment must change the live feedback source fingerprint')
+
+  statuses = [{ ...statuses[0], id: 502, state: 'success' }]
+  const ownStatusCompletion = await client.getPullRequestFeedbackFingerprint(installationId, 17)
+  assert.equal(ownStatusCompletion.feedbackSourceFingerprint, withComment.feedbackSourceFingerprint,
+    'the App own pending-to-success status must not self-invalidate its source snapshot')
+
+  checkRuns.push({
+    id: 102, app: { id: 254, slug: 'github-actions' }, name: 'New security check',
+    status: 'in_progress', conclusion: null, head_sha: shaA, external_id: 'run-2',
+    check_suite: { id: 202 }, details_url: 'https://github.com/' + REPOSITORY + '/actions/runs/2/job/3'
+  })
+  const withNewCheckRun = await client.getPullRequestFeedbackFingerprint(installationId, 17)
+  assert.notEqual(withNewCheckRun.feedbackSourceFingerprint, ownStatusCompletion.feedbackSourceFingerprint,
+    'a new check run must invalidate a snapshot even before its webhook arrives')
+
+  workflowRuns[0] = { ...workflowRuns[0], run_attempt: 2, status: 'in_progress', conclusion: null,
+    updated_at: '2026-12-22T10:03:00Z' }
+  const withNewWorkflowAttempt = await client.getPullRequestFeedbackFingerprint(installationId, 17)
+  assert.notEqual(withNewWorkflowAttempt.feedbackSourceFingerprint, withNewCheckRun.feedbackSourceFingerprint,
+    'a new workflow attempt must invalidate the snapshot')
+
+  statuses = [...statuses, {
+    id: 503, context: freshnessContext, state: 'pending',
+    creator: { type: 'Bot', login: 'another-pr-gate[bot]' }
+  }]
+  const withForeignPublisher = await client.getPullRequestFeedbackFingerprint(installationId, 17)
+  assert.notEqual(withForeignPublisher.feedbackSourceFingerprint, withNewWorkflowAttempt.feedbackSourceFingerprint,
+    'another publisher using the same freshness context must remain in the source snapshot')
+
+  requiredPublisher = 999
+  const withRulesetChange = await client.getPullRequestFeedbackFingerprint(installationId, 17)
+  assert.notEqual(withRulesetChange.feedbackSourceFingerprint, withForeignPublisher.feedbackSourceFingerprint,
+    'a changed required-check publisher must invalidate the snapshot')
+
   assert.equal(first.headSha, shaA)
   assert.equal(first.baseSha, shaB)
 })
