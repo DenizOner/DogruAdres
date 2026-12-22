@@ -886,10 +886,7 @@ export class IdentityCoreOperations {
       throw new Error("Canonical registration audit identity unavailable")
     }
     await manager.flush()
-    await sql.execute(
-      `insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,clock_timestamp())`,
-      [`security_${persistedRegistrationAudit.id}`, persistedRegistrationAudit.id],
-    )
+    await sql.execute("insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,clock_timestamp())", ["security_" + persistedRegistrationAudit.id, persistedRegistrationAudit.id])
     return { created: true as const }
   }
 
