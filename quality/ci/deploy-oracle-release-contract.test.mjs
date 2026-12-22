@@ -114,8 +114,8 @@ test("successful activate() EXIT trap retains state after function-local scope e
     mkdirSync(lock)
     const harness = [
       "set -e",
-      \`STATE_FILE=\${JSON.stringify(state)}\`,
-      \`LOCK_DIR=\${JSON.stringify(lock)}\`,
+      "STATE_FILE=" + JSON.stringify(state),
+      "LOCK_DIR=" + JSON.stringify(lock),
       'API_PROBE=""',
       'STORE_PROBE=""',
       'ROLLBACK_REQUIRED=false',
@@ -151,8 +151,8 @@ test("EXIT cleanup retains state and activation lock when rollback fails", async
     mkdirSync(lock)
     const harness = [
       "set -e",
-      \`STATE_FILE=\${JSON.stringify(state)}\`,
-      \`LOCK_DIR=\${JSON.stringify(lock)}\`,
+      "STATE_FILE=" + JSON.stringify(state),
+      "LOCK_DIR=" + JSON.stringify(lock),
       'API_PROBE=""',
       'STORE_PROBE=""',
       'ROLLBACK_REQUIRED=true',
