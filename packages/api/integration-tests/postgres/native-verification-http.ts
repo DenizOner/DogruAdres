@@ -537,6 +537,15 @@ export async function verifyNativeHttp(
         const notificationsBeforeRetry = Number(
           (await pg("notification").where({ to: recipient, status: "success" }).count("*").first())!.count
         )
+        const verificationRowsBeforeRetry = await pg("auth_verification")
+          .select("id", "auth_identity_id", "entity_type", "verified_at", "deleted_at")
+        const registrationProofBeforeRetry = verificationRowsBeforeRetry.filter((row: any) =>
+          row.auth_identity_id === identityId && row.entity_type === "email" && !row.deleted_at)
+        assert.equal(registrationProofBeforeRetry.length, 1,
+          "Confirmed registrant must retain exactly one active native email proof before finalization")
+        assert.equal(registrationProofBeforeRetry[0].id, initial.id)
+        assert.ok(registrationProofBeforeRetry[0].verified_at,
+          "Only a committed native verification proof may finalize this registration")
         const retry = await fetch(origin + "/personal/register", {
           method: "POST",
           headers: { Origin: origin, "Content-Type": "application/json" },
@@ -567,7 +576,29 @@ export async function verifyNativeHttp(
         assert.equal(Number((await pg("da_verified_actor_binding").count("*").first())!.count), beforeVerifiedBindingCount! + 1)
         assert.equal(Number((await pg("da_audit_event").count("*").first())!.count), beforeAuditCount! + 1)
         assert.equal(Number((await pg("da_security_outbox").count("*").first())!.count), beforeOutboxCount! + 1)
-        assert.equal(Number((await pg("auth_verification").count("*").first())!.count), verificationCount)
+        const verificationRowsAfterRetry = await pg("auth_verification")
+          .select("id", "auth_identity_id", "entity_type", "verified_at", "deleted_at")
+        const beforeVerificationIds = new Set(verificationRowsBeforeRetry.map((row: any) => row.id))
+        const afterVerificationIds = new Set(verificationRowsAfterRetry.map((row: any) => row.id))
+        const removedVerificationRows = verificationRowsBeforeRetry.filter((row: any) => !afterVerificationIds.has(row.id))
+        const addedVerificationRows = verificationRowsAfterRetry.filter((row: any) => !beforeVerificationIds.has(row.id))
+        const registrationProofAfterRetry = verificationRowsAfterRetry.filter((row: any) =>
+          row.auth_identity_id === identityId && row.entity_type === "email" && !row.deleted_at)
+        assert.deepEqual({
+          addedRows: addedVerificationRows.length,
+          removedRows: removedVerificationRows.length,
+          removedTargetRows: removedVerificationRows.filter((row: any) => row.auth_identity_id === identityId).length,
+          removedOtherRows: removedVerificationRows.filter((row: any) => row.auth_identity_id !== identityId).length,
+          activeTargetProofs: registrationProofAfterRetry.length,
+          sameVerifiedProof: registrationProofAfterRetry.length === 1 &&
+            registrationProofAfterRetry[0].id === initial.id &&
+            Boolean(registrationProofAfterRetry[0].verified_at) &&
+            new Date(registrationProofAfterRetry[0].verified_at).getTime() ===
+              new Date(registrationProofBeforeRetry[0].verified_at).getTime(),
+        }, {
+          addedRows: 0, removedRows: 0, removedTargetRows: 0, removedOtherRows: 0,
+          activeTargetProofs: 1, sameVerifiedProof: true,
+        }, "Verified registration finalization must preserve the exact native AuthVerification row and must not add/remove unrelated verification proofs")
 
         const customer = await pg("customer").where({ email: recipient }).whereNull("deleted_at").first()
         assert.ok(customer?.id, "Verified retry must resolve the same native Customer")
