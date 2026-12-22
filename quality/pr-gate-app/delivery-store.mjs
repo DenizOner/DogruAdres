@@ -42,25 +42,27 @@ export class DeliveryStore {
         parsed.ids.some(id => typeof id !== 'string' || !id)) {
       throw Error('Webhook delivery store has an unsupported or invalid schema')
     }
-    if (LEGACY_SCHEMAS.has(parsed.schema)) {
-      this.ids = new Set(parsed.ids.slice(-this.maxEntries))
-      this.queue = parsed.schema === 'PR-GATE-DELIVERIES-v2' && Array.isArray(parsed.queue) ? parsed.queue : []
-      this.handledWebhookDeliveryIds = new Set()
-    } else if (parsed.schema === STORE_SCHEMA && Array.isArray(parsed.queue)) {
-      if (parsed.queue.some(job => !job || typeof job.deliveryId !== 'string' ||
+    if (LEGACY_SCHEMAS.has(parsed.schema) || parsed.schema === STORE_SCHEMA) {
+      const queue = parsed.schema === 'PR-GATE-DELIVERIES-v1' ? [] : parsed.queue
+      if (!Array.isArray(queue) || queue.some(job => !job || typeof job.deliveryId !== 'string' ||
           typeof job.event !== 'string' || !job.payload || typeof job.payload !== 'object' || Array.isArray(job.payload))) {
         throw Error('Webhook delivery queue contains a malformed job; refusing to discard it')
       }
+      if (queue.length > MAX_PENDING_DELIVERIES)
+        throw Error('Webhook delivery queue exceeds its safety limit; refusing to discard pending deliveries')
       this.ids = new Set(parsed.ids.slice(-this.maxEntries))
-      if (parsed.queue.length > MAX_PENDING_DELIVERIES) throw Error('Webhook delivery queue exceeds its safety limit; refusing to discard pending deliveries')
-      this.queue = parsed.queue
-      if (parsed.queue.some(job => this.ids.has(job.deliveryId))) {
+      this.queue = queue
+      if (this.queue.some(job => this.ids.has(job.deliveryId))) {
         throw Error('Webhook delivery store has an ID present in both processed and pending sets')
       }
-      if (!Array.isArray(parsed.handledWebhookDeliveryIds) ||
-          parsed.handledWebhookDeliveryIds.some(id => !Number.isSafeInteger(id) || id < 1))
-        throw Error('Webhook recovery ledger is malformed; refusing to repeat or forget recovery decisions')
-      this.handledWebhookDeliveryIds = new Set(parsed.handledWebhookDeliveryIds.slice(-this.maxEntries))
+      if (parsed.schema === STORE_SCHEMA) {
+        if (!Array.isArray(parsed.handledWebhookDeliveryIds) ||
+            parsed.handledWebhookDeliveryIds.some(id => !Number.isSafeInteger(id) || id < 1))
+          throw Error('Webhook recovery ledger is malformed; refusing to repeat or forget recovery decisions')
+        this.handledWebhookDeliveryIds = new Set(parsed.handledWebhookDeliveryIds.slice(-this.maxEntries))
+      } else {
+        this.handledWebhookDeliveryIds = new Set()
+      }
     } else {
       throw Error('Webhook delivery store has an unsupported or invalid schema')
     }
