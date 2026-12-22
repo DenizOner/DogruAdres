@@ -222,5 +222,5 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
   }
 
   return { appId: numericAppId, verifyAppIdentity, getInstallationToken, getRepository, listFailedWebhookDeliveries, redeliverWebhookDelivery, getPullRequest, listPullRequestsForSha,
-    listOpenPullRequests, listCommitStatuses, createCommitStatus, createPendingStatus, getWorkflowRun }
+    listOpenPullRequests, listCommitStatuses, createCommitStatus, createPendingStatus, getWebhookDelivery, getWorkflowRun }
 }
