@@ -113,10 +113,10 @@ Use a dedicated unprivileged OS account, a private state directory, a root-owned
 The trusted owner-only `PR Feedback Preflight` workflow is integrated with the App's asynchronous freshness transition:
 
 1. It remains an owner-only `workflow_dispatch` running trusted gate code from protected `main`; no PR code is checked out or executed.
-2. On `workflow_run in_progress`, the App validates the workflow path, owner actor and triggering actor, parses the exact PR/HEAD/base/feedback identity from the run title, increments the PR generation, and publishes a pending Commit Status whose description includes that workflow run ID and attempt.
+2. On `workflow_run in_progress` for any preparatory or final stage (`pre-review`, `pre-ready`, `pre-ci`, `check`), the App validates the workflow path, owner actor and triggering actor, parses the exact PR/HEAD/base/feedback identity from the run title, increments the PR generation, and publishes a pending Commit Status whose description includes that workflow run ID and attempt.
 3. Before `review-gate.mjs check` executes, `wait-for-freshness-status.mjs` reads the live main rulesets. If the freshness context is not yet required, it safely no-ops. If required, it verifies the exact App integration ID, configured App slug, current PR HEAD/base/state, and waits for the exact current workflow run's App-issued pending status.
 4. The read-only gate receives `PR_GATE_APP_ID` and `PR_GATE_APP_SLUG`. It excludes the derived freshness status from `ciEvidenceFingerprint` to avoid self-reference, but independently requires the live ruleset's expected App publisher and a pending status from `<app-slug>[bot]` on the exact HEAD.
-5. On `workflow_run completed`, the App re-reads the workflow, PR, generation and latest App status. It publishes `success` only if the exact preflight succeeded, the PR is still open on `main` with the same HEAD/base, no newer event advanced the generation, and the latest status is this App's pending status. A failed preflight becomes `error`; a newer webhook generation remains pending.
+5. On `workflow_run completed`, the App re-reads the workflow, PR, generation and latest App status. Successful preparatory stages complete their run record but deliberately leave freshness `pending`; only the final `check` stage may publish `success`, and only if that exact preflight succeeded, the PR is still open on `main` with the same HEAD/base, no newer event advanced the generation, and the latest status is this App's pending status. A failed stage becomes `error`; a newer webhook generation remains pending.
 6. Out-of-order workflow events are reconciled against the live workflow-run API; a delayed `in_progress` delivery cannot overwrite a completed finalization or leave the check permanently unresolved.
 7. Actions App ID 15368 identifies only the existing trusted final-preflight Check Run event; it never publishes or impersonates the new App's status.
 
@@ -150,7 +150,8 @@ Do not add the context while the service is unavailable, uninstalled, or unteste
 7. Invalid signature, wrong installation, wrong repository, oversized body -> rejected.
 8. State-store write failure -> 503 before acknowledgement; App API outage after durable enqueue -> 202 plus worker retry; failed GitHub App webhook deliveries -> bounded JWT-based recovery within GitHub's retained delivery window.
 9. HEAD moves during event processing -> re-read/retry; never write pending to an old HEAD only.
-10. New event during final preflight -> App generation advances and newer pending Commit Status remains latest; earlier preflight cannot publish success.
+10. New event during any preflight stage -> App generation advances and newer pending Commit Status remains latest; an earlier run cannot publish success.
+10a. Successful `pre-review`, `pre-ready` or `pre-ci` stage -> freshness remains pending; only final `check` can publish success.
 11. Final preflight succeeds without a newer event -> latest freshness Commit Status becomes success.
 12. Freshness status missing/wrong App bot/wrong SHA/failure -> gate and merge blocked.
 13. Restart after processing -> delivery dedupe and failed-delivery recovery ledger survive.
