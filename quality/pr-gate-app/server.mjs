@@ -56,8 +56,9 @@ export function createWebhookServer({ config, deliveryStore, service, logger = c
     }
     if (!RELEVANT_EVENTS.has(event)) return reply(response, 202, { accepted: true, ignored: true })
     let queued
+    let minimalPayload
     try {
-      const minimalPayload = minimizeWebhookPayload(event, payload)
+      minimalPayload = minimizeWebhookPayload(event, payload)
       queued = await deliveryStore.enqueue({ deliveryId, event, payload: minimalPayload })
     } catch (error) {
       logger.error?.('PR Gate App could not persist webhook delivery', { event, deliveryId, message: String(error.message ?? 'unknown').slice(0, 300) })
