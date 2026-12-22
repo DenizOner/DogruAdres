@@ -25,8 +25,19 @@ test("a no-change dispatch still runs public HTTPS checks but never rewrites the
   assert.ok(healthStart >= 0)
   const healthStep = workflow.slice(healthStart, healthEnd < 0 ? undefined : healthEnd)
   assert.ok(!healthStep.includes("\n        if:"))
-  assert.ok(healthStep.includes("https://www.dogruadres.net/tr"))
-  assert.ok(healthStep.includes("https://www.dogruadres.net/personal"))
+  const endpointTokens = healthStep.match(/https:\/\/[^\s"')]+/g) ?? []
+  const endpointPaths = endpointTokens.map((token) => {
+    const parsed = new URL(token)
+    assert.equal(parsed.protocol, "https:")
+    assert.equal(parsed.hostname, "www.dogruadres.net")
+    assert.equal(parsed.port, "")
+    assert.equal(parsed.username, "")
+    assert.equal(parsed.password, "")
+    assert.equal(parsed.search, "")
+    assert.equal(parsed.hash, "")
+    return parsed.pathname
+  })
+  assert.deepEqual(endpointPaths, ["/tr", "/tr/login", "/personal"])
 })
 
 test("success marker finalization is ordered after every external HTTPS check", () => {

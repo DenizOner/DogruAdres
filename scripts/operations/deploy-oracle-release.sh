@@ -201,6 +201,31 @@ check_caddy() {
   [[ -r "$CADDY_FILE" ]] || die "Caddyfile is unavailable."
   grep -Eq 'reverse_proxy[[:space:]]+127\.0\.0\.1:9000' "$CADDY_FILE" || die "Caddy API proxy target changed."
   grep -Eq 'reverse_proxy[[:space:]]+127\.0\.0\.1:8000' "$CADDY_FILE" || die "Caddy Storefront proxy target changed."
+  local matcher host
+  for matcher in '/personal*' '/organization*' '/platform*' '/auth*' '/admin*' '/dashboard*' '/seller*' '/store*'; do
+    grep -Fq -- "$matcher" "$CADDY_FILE" || die "Caddy API route matcher changed: $matcher"
+  done
+  for host in dogruadres.net www.dogruadres.net 130-61-233-72.sslip.io; do
+    grep -Fq -- "$host" "$CADDY_FILE" || die "Caddy public host mapping changed: $host"
+  done
+}
+
+check_pm2_boot_persistence() {
+  command -v systemctl >/dev/null 2>&1 || die "systemd is unavailable; PM2 reboot recovery cannot be verified."
+  local candidates candidate unit_user unit_exec unit_env
+  candidates="$(systemctl list-unit-files --type=service --no-legend --no-pager 'pm2*.service' 2>/dev/null | awk '$2 == "enabled" { print $1 }')"
+  while IFS= read -r candidate; do
+    [[ -n "$candidate" ]] || continue
+    systemctl is-active --quiet "$candidate" || continue
+    unit_user="$(systemctl show "$candidate" -p User --value 2>/dev/null || true)"
+    [[ "$unit_user" == "ubuntu" ]] || continue
+    unit_exec="$(systemctl show "$candidate" -p ExecStart --value 2>/dev/null || true)"
+    [[ "$unit_exec" == *pm2* && "$unit_exec" == *resurrect* ]] || continue
+    unit_env="$(systemctl show "$candidate" -p Environment --value 2>/dev/null || true)"
+    [[ "$unit_env" == *"PM2_HOME=$HOME/.pm2"* ]] || continue
+    return 0
+  done <<< "$candidates"
+  die "No active, enabled PM2 systemd resurrect service for ubuntu/.pm2; pm2 save alone does not guarantee reboot recovery."
 }
 
 build_release() {
@@ -246,6 +271,7 @@ activate() {
     printf 'DEPLOY_SKIPPED=true\n'
     return 0
   fi
+  check_pm2_boot_persistence
   [[ -z "$previous_marker" || "$previous_marker" =~ ^[0-9a-f]{40}$ ]] || die "Previous success marker is malformed."
   local baseline
   if [[ -n "$previous_marker" ]]; then baseline="$previous_marker"; else baseline="$(git -C "$ROOT" rev-parse HEAD)"; fi

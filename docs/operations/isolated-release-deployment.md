@@ -13,7 +13,7 @@ The read-only PM2 inventory confirmed:
 
 The Storefront has `output: "standalone"` in `next.config.ts`. The release builder copies `public/` and `.next/static/` into the standalone artifact and runs its generated `server.js`; it does not call `next start` for new releases.
 
-Caddy remains unchanged: API paths are proxied to `127.0.0.1:9000`, all other paths to `127.0.0.1:8000`. The deployment script verifies these proxy targets before activation.
+Caddy remains unchanged: API paths are proxied to `127.0.0.1:9000`, all other paths to `127.0.0.1:8000`. The deployment script verifies both proxy targets, all eight API path matchers (`/personal*`, `/organization*`, `/platform*`, `/auth*`, `/admin*`, `/dashboard*`, `/seller*`, `/store*`) and the three public host mappings before activation.
 
 ## Release layout
 
@@ -46,17 +46,18 @@ The repository root is never checked out or built in-place by the new release sc
 
 1. Verify exact requested SHA equals the fetched `origin/main`.
 2. Skip only when the success marker already equals that SHA and `force_deploy=false`.
-3. Reject the deployment if the changed commit range contains database migration files. This script does not run Medusa migrations.
-4. Acquire a same-filesystem deployment lock.
-5. Preserve the current env files and local uploads outside releases.
-6. Create and build the pinned release with frozen Bun dependencies.
-7. Verify that the Next standalone `server.js` and static assets exist.
-8. Snapshot the two current PM2 process CWD/launch modes and the previous marker.
-9. Start both new processes on temporary loopback ports and run local health checks.
-10. Replace the two PM2 processes with the new release processes on ports 9000 and 8000.
-11. Verify local API and Storefront health, atomically update the `current` symlink, and run `pm2 save`.
-12. Run public HTTPS checks for `/tr`, `/tr/login` and `/personal`.
-13. Only after those HTTPS checks pass, finalize the success marker with an atomic rename and an exact `origin/main` SHA fence.
+3. For a changed deployment, require an active and enabled PM2 systemd unit for user `ubuntu` that runs `pm2 resurrect` with `PM2_HOME=/home/ubuntu/.pm2`; `pm2 save` alone is not reboot recovery.
+4. Reject the deployment if the changed commit range contains database migration files. This script does not run Medusa migrations.
+5. Acquire a same-filesystem deployment lock.
+6. Preserve the current env files and local uploads outside releases.
+7. Create and build the pinned release with frozen Bun dependencies.
+8. Verify that the Next standalone `server.js` and static assets exist.
+9. Snapshot the two current PM2 process CWD/launch modes and the previous marker.
+10. Start both new processes on temporary loopback ports and run local health checks.
+11. Replace the two PM2 processes with the new release processes on ports 9000 and 8000.
+12. Verify local API and Storefront health, atomically update the `current` symlink, and run `pm2 save`.
+13. Run public HTTPS checks for `/tr`, `/tr/login` and `/personal`.
+14. Only after those HTTPS checks pass, finalize the success marker with an atomic rename and an exact `origin/main` SHA fence.
 
 If the remote script fails after PM2 cutover, its exit trap attempts to restore the old process CWD/launch modes, `current` symlink and previous marker. If the public HTTPS or finalization step fails, the GitHub workflow invokes the explicit rollback action using the GitHub run ID/attempt state file.
 
@@ -93,6 +94,6 @@ No production deployment, PM2 restart, shared env copy, current symlink change, 
 ## Known blockers before the first production run
 
 - Database migration changes are rejected. There is no production DB backup/restore or migration runner in this workflow.
-- The Oracle inventory reported no active PM2 systemd service. The server reboot/resurrection mechanism must be verified separately before claiming full reboot recovery.
+- The Oracle inventory reported no active PM2 systemd service. The deploy script refuses changed releases until an active, enabled `ubuntu` PM2 `resurrect` unit with `/home/ubuntu/.pm2` is installed and verified. Installing/enabling that service is a separate production operation and is not done by this PR.
 - If PR #908 has been merged, production currently lacks `EVENTS_REDIS_URL`; the fail-closed Medusa build will stop until that variable and the authenticated Redis account are provisioned through separately approved work.
 - The first activation and rollback have not been run in production and require a separate owner-approved change window after a genuine independent read-only review and final GAP audit.
