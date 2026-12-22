@@ -246,66 +246,91 @@ export async function verifyNativeHttp(
       "Unverified mailbox login must not persist a browser session")
     process.stdout.write("PASS verification login boundary: password-only identity remains unable to create a Personal session before mailbox proof\\n")
 
-    // Native mailbox proof is only the first half of signup. The same
-    // credentials must resume registration before a canonical Person/login
-    // binding exists; verification alone must not create a Personal session.
-    const crossMessagesBeforeResume = registrationContext.messages.length
-    const crossNotificationsBeforeResume = Number(
-      (await pg("notification").where({ to: crossEmail, status: "success" }).count("*").first())!.count
-    )
-    const crossResume = await fetch(origin + "/personal/register", {
-      method: "POST",
-      headers: { Origin: origin, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        first_name: "SMTP",
-        last_name: "Acceptance",
-        email: crossEmail,
-        password: crossPassword,
-        mobile_phone: crossMobile,
-      }),
-      redirect: "error",
-      signal: AbortSignal.timeout(20000),
-    })
-    const crossResumeBody = await crossResume.json() as Record<string, unknown>
-    assert.equal(
-      crossResume.status,
-      200,
-      `Confirmed native mailbox proof must resume the same Customer/Person registration; received HTTP ${crossResume.status}: ${JSON.stringify(crossResumeBody)}`,
-    )
-    assert.deepEqual(crossResumeBody, {
-      registered: true, next_step: "personal_login",
-    }, "Only the confirmed same-credential retry may finish canonical Person binding")
-    assert.equal(registrationContext.messages.length, crossMessagesBeforeResume,
-      "Confirmed registration resume must not send another verification message")
-    assert.equal(Number(
-      (await pg("notification").where({ to: crossEmail, status: "success" }).count("*").first())!.count
-    ), crossNotificationsBeforeResume,
-    "Confirmed registration resume must not create another SMTP notification")
+    const previousCrossPublicOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const crossMfaFlagNames = [
+      "DOGRUADRES_MFA_SETTINGS_ENABLED",
+      "DOGRUADRES_MFA_ENROLLMENT_ENABLED",
+      "DOGRUADRES_MFA_RUNTIME_ENABLED",
+    ] as const
+    const previousCrossMfaFlags = new Map(crossMfaFlagNames.map(name => [name, process.env[name]]))
+    try {
+      // The nested registration harness restores its caller's environment.
+      // Re-establish this server's exact trusted Origin for the resume/login
+      // journey, and keep MFA flags disabled only while testing mailbox proof.
+      process.env.DOGRUADRES_PUBLIC_ORIGIN = origin
+      const crossPolicy = await pg("da_session_policy").where({ id: "current" }).first()
+      assert.ok(!crossPolicy || String(crossPolicy.mfa_activated) !== "true",
+        "Cross-account registration acceptance requires the disposable MFA activation latch to remain off")
+      for (const name of crossMfaFlagNames) delete process.env[name]
 
-    const crossLogin = await fetch(origin + "/personal/session", {
-      method: "POST",
-      headers: { Origin: origin, "Content-Type": "application/json" },
-      body: JSON.stringify({ email: crossEmail, password: crossPassword }),
-      redirect: "error", signal: AbortSignal.timeout(20000),
-    })
-    assert.equal(crossLogin.status, 200)
-    const crossLoginBody = await crossLogin.json() as { csrf_token?: string }
-    const crossCookie = crossLogin.headers.getSetCookie().find(value => value.startsWith("da_session="))
-    assert.ok(crossCookie && crossLoginBody.csrf_token)
-    const crossSession = await fetch(origin + "/personal/session", {
-      headers: { Cookie: crossCookie.split(";")[0] }, redirect: "error",
-      signal: AbortSignal.timeout(10000),
-    })
-    assert.equal(crossSession.status, 200)
-    assert.equal((await crossSession.json() as { email_verification?: string }).email_verification, "verified")
-    const crossLogout = await fetch(origin + "/personal/session", {
-      method: "DELETE",
-      headers: { Origin: origin, Cookie: crossCookie.split(";")[0],
-        "x-csrf-token": crossLoginBody.csrf_token },
-      redirect: "error", signal: AbortSignal.timeout(10000),
-    })
-    assert.equal(crossLogout.status, 200)
-    process.stdout.write("PASS verification cross-identity race: one concurrent confirmation success, one replay denial; another Person's token leaves the first identity unverified\n")
+      // Native mailbox proof is only the first half of signup. The same
+      // credentials must resume registration before a canonical Person/login
+      // binding exists; verification alone must not create a Personal session.
+      const crossMessagesBeforeResume = registrationContext.messages.length
+      const crossNotificationsBeforeResume = Number(
+        (await pg("notification").where({ to: crossEmail, status: "success" }).count("*").first())!.count
+      )
+      const crossResume = await fetch(origin + "/personal/register", {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          first_name: "SMTP",
+          last_name: "Acceptance",
+          email: crossEmail,
+          password: crossPassword,
+          mobile_phone: crossMobile,
+        }),
+        redirect: "error",
+        signal: AbortSignal.timeout(20000),
+      })
+      const crossResumeBody = await crossResume.json() as Record<string, unknown>
+      assert.equal(
+        crossResume.status,
+        200,
+        `Confirmed native mailbox proof must resume the same Customer/Person registration; received HTTP ${crossResume.status}: ${JSON.stringify(crossResumeBody)}`,
+      )
+      assert.deepEqual(crossResumeBody, {
+        registered: true, next_step: "personal_login",
+      }, "Only the confirmed same-credential retry may finish canonical Person binding")
+      assert.equal(registrationContext.messages.length, crossMessagesBeforeResume,
+        "Confirmed registration resume must not send another verification message")
+      assert.equal(Number(
+        (await pg("notification").where({ to: crossEmail, status: "success" }).count("*").first())!.count
+      ), crossNotificationsBeforeResume,
+      "Confirmed registration resume must not create another SMTP notification")
+  
+      const crossLogin = await fetch(origin + "/personal/session", {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: JSON.stringify({ email: crossEmail, password: crossPassword }),
+        redirect: "error", signal: AbortSignal.timeout(20000),
+      })
+      assert.equal(crossLogin.status, 200)
+      const crossLoginBody = await crossLogin.json() as { csrf_token?: string }
+      const crossCookie = crossLogin.headers.getSetCookie().find(value => value.startsWith("da_session="))
+      assert.ok(crossCookie && crossLoginBody.csrf_token)
+      const crossSession = await fetch(origin + "/personal/session", {
+        headers: { Cookie: crossCookie.split(";")[0] }, redirect: "error",
+        signal: AbortSignal.timeout(10000),
+      })
+      assert.equal(crossSession.status, 200)
+      assert.equal((await crossSession.json() as { email_verification?: string }).email_verification, "verified")
+      const crossLogout = await fetch(origin + "/personal/session", {
+        method: "DELETE",
+        headers: { Origin: origin, Cookie: crossCookie.split(";")[0],
+          "x-csrf-token": crossLoginBody.csrf_token },
+        redirect: "error", signal: AbortSignal.timeout(10000),
+      })
+      assert.equal(crossLogout.status, 200)
+      process.stdout.write("PASS verification cross-identity race: one concurrent confirmation success, one replay denial; another Person's token leaves the first identity unverified\n")
+    } finally {
+      if (previousCrossPublicOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = previousCrossPublicOrigin
+      for (const [name, value] of previousCrossMfaFlags) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+    }
 
     let protectedBefore: Awaited<ReturnType<typeof verificationBoundarySnapshot>> | undefined
     let authBefore: string | undefined
