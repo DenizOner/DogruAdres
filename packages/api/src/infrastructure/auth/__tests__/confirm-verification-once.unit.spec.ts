@@ -2,60 +2,61 @@ import { createHash } from "node:crypto"
 import { confirmNativeVerificationOnce } from "../confirm-verification-once"
 
 describe("confirmNativeVerificationOnce", () => {
-  it("locks the exact native token row and calls Medusa Auth in the same transaction", async () => {
+  const buildTransaction = (selectRows: unknown[] = [{ id: "authver_one" }]) => {
+    const query = {
+      whereRaw: jest.fn().mockReturnThis(),
+      whereNull: jest.fn().mockReturnThis(),
+      forUpdate: jest.fn().mockReturnThis(),
+      select: jest.fn().mockResolvedValue(selectRows),
+    }
+    const knex = jest.fn(() => query)
+    const transactionManager = { getTransactionContext: jest.fn(() => knex) }
+    return { query, knex, transactionManager }
+  }
+
+  it("locks the exact native token row and invokes Auth with the same transaction manager", async () => {
     const code = "native-confirmation-token"
-    const execute = jest.fn().mockResolvedValue([{ id: "authver_one" }])
-    const transactionManager = { getConnection: () => ({ execute }) }
-    const transactional = jest.fn(async (callback: (manager: any) => Promise<unknown>) =>
-      callback(transactionManager),
-    )
-    const authService = {
-      confirmAuthVerification: jest.fn().mockResolvedValue({ id: "authver_one" }),
-    } as any
+    const tx = buildTransaction()
+    const transaction = jest.fn(async (callback: (manager: any) => Promise<unknown>) => callback(tx.transactionManager))
+    const authService = { confirmAuthVerification: jest.fn().mockResolvedValue({ id: "authver_one" }) } as any
 
-    await confirmNativeVerificationOnce(
-      { transactional },
-      authService,
-      { code, code_provider: "token" } as any,
-    )
+    await confirmNativeVerificationOnce({ transaction }, authService, { code, code_provider: "token" } as any)
 
-    expect(transactional).toHaveBeenCalledTimes(1)
-    expect(execute).toHaveBeenCalledTimes(1)
-    expect(execute.mock.calls[0][0]).toMatch(/for update/i)
-    expect(execute.mock.calls[0][1]).toEqual([
+    expect(transaction).toHaveBeenCalledTimes(1)
+    expect(tx.knex).toHaveBeenCalledWith("auth_verification")
+    expect(tx.query.whereRaw).toHaveBeenCalledWith("provider_metadata->>'token_hash' = ?", [
       createHash("sha256").update(code).digest("hex"),
-      "token",
     ])
+    expect(tx.query.whereNull).toHaveBeenCalledWith("deleted_at")
+    expect(tx.query.forUpdate).toHaveBeenCalledTimes(1)
+    expect(tx.query.select).toHaveBeenCalledWith("id")
     expect(authService.confirmAuthVerification).toHaveBeenCalledWith(
       { code, code_provider: "token" },
-      { manager: transactionManager },
+      { transactionManager: tx.transactionManager },
     )
   })
 
-  it("does not call native Auth when the row lock cannot be acquired", async () => {
+  it("fails closed when the root manager cannot open a transaction", async () => {
     const authService = { confirmAuthVerification: jest.fn() } as any
-    const manager = {
-      transactional: async (callback: (manager: any) => Promise<unknown>) => callback({
-        getConnection: () => ({
-          execute: jest.fn().mockRejectedValue(new Error("database unavailable")),
-        }),
-      }),
-    }
-    await expect(confirmNativeVerificationOnce(
-      manager,
-      authService,
-      { code: "token", code_provider: "token" } as any,
-    )).rejects.toThrow("database unavailable")
+    await expect(confirmNativeVerificationOnce({}, authService, { code: "token", code_provider: "token" } as any))
+      .rejects.toThrow("transaction-capable manager")
+    expect(authService.confirmAuthVerification).not.toHaveBeenCalled()
+  })
+
+  it("fails closed when the transaction manager has no active Knex transaction context", async () => {
+    const authService = { confirmAuthVerification: jest.fn() } as any
+    const transaction = jest.fn(async (callback: (manager: any) => Promise<unknown>) => callback({ getTransactionContext: () => undefined }))
+    await expect(confirmNativeVerificationOnce({ transaction }, authService, { code: "token", code_provider: "token" } as any))
+      .rejects.toThrow("active transaction context")
     expect(authService.confirmAuthVerification).not.toHaveBeenCalled()
   })
 
   it("preserves non-token provider behavior without imposing the token-row lock", async () => {
-    const authService = {
-      confirmAuthVerification: jest.fn().mockResolvedValue({ id: "authver_other" }),
-    } as any
-    const manager = { transactional: jest.fn() }
+    const authService = { confirmAuthVerification: jest.fn().mockResolvedValue({ id: "authver_other" }) } as any
+    const manager = { transaction: jest.fn(), transactional: jest.fn() }
     const data = { code: "opaque-code", code_provider: "custom-provider" }
     await confirmNativeVerificationOnce(manager, authService, data as any)
+    expect(manager.transaction).not.toHaveBeenCalled()
     expect(manager.transactional).not.toHaveBeenCalled()
     expect(authService.confirmAuthVerification).toHaveBeenCalledWith(data)
   })

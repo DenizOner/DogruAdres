@@ -2,14 +2,17 @@ import type { IAuthModuleService } from "@medusajs/framework/types"
 import { createHash } from "node:crypto"
 
 type ConfirmationData = Parameters<IAuthModuleService["confirmAuthVerification"]>[0]
+type TransactionManagerLike = { getTransactionContext: () => any }
 type ManagerLike = {
-  transactional(callback: (transactionManager: any) => Promise<any>): Promise<any>
+  transaction?: (callback: (transactionManager: TransactionManagerLike) => Promise<any>) => Promise<any>
+  transactional?: (callback: (transactionManager: TransactionManagerLike) => Promise<any>) => Promise<any>
 }
 
 /**
- * Medusa 2.22.3's token provider reads and updates a token without locking it.
- * Lock the exact hash row in the same transaction manager passed into Auth,
- * preserving the installed provider as the authority for expiry and use.
+ * Medusa's native token provider reads then updates a verification row. Run
+ * that provider inside a transaction and lock its exact token-hash row using
+ * the transaction Knex context. Pass the same transactionManager back into
+ * Auth so provider read/update remain inside the locked transaction.
  */
 export async function confirmNativeVerificationOnce(
   manager: unknown,
@@ -19,25 +22,29 @@ export async function confirmNativeVerificationOnce(
   const provider = data.code_provider ?? "token"
   const input = { ...data, code_provider: provider }
 
-  // Only the installed token provider stores SHA-256(token) in this column.
+  // Only the installed token provider has the SHA-256 token_hash row used here.
   if (provider !== "token") {
     return authService.confirmAuthVerification(input)
   }
 
   const tokenHash = createHash("sha256").update(data.code).digest("hex")
-  const transactionalManager = manager as ManagerLike
-  return transactionalManager.transactional(async (transactionManager) => {
-    await transactionManager.getConnection().execute(
-      "select id from auth_verification " +
-        "where provider_metadata->>'token_hash' = ? " +
-        "and code_provider = ? and deleted_at is null for update",
-      [tokenHash, provider],
-    )
+  const rootManager = manager as ManagerLike
+  const transactionMethod = rootManager?.transaction ?? rootManager?.transactional
+  if (typeof transactionMethod !== "function") {
+    throw new Error("Native verification confirmation requires a transaction-capable manager")
+  }
 
-    // InjectManager honours the supplied manager, so provider list/update use
-    // the same transaction that owns the row lock.
-    return authService.confirmAuthVerification(input, {
-      manager: transactionManager,
-    } as any)
+  return transactionMethod.call(rootManager, async (transactionManager: TransactionManagerLike) => {
+    const knex = transactionManager?.getTransactionContext?.()
+    if (!knex) {
+      throw new Error("Native verification confirmation requires an active transaction context")
+    }
+    await knex("auth_verification")
+      .whereRaw("provider_metadata->>'token_hash' = ?", [tokenHash])
+      .whereNull("deleted_at")
+      .forUpdate()
+      .select("id")
+
+    return authService.confirmAuthVerification(input, { transactionManager } as any)
   })
 }

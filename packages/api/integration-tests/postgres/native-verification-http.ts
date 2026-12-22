@@ -137,7 +137,7 @@ export async function verifyNativeHttp(
     })))
     assert.equal(concurrentBodies.filter(result =>
       result.status === 200 && result.body.ok === true && result.body.status === "confirmed").length, 1,
-    "Concurrent confirmations for one token must have exactly one winner")
+    "Concurrent confirmations for one token must have exactly one winner; responses=" + JSON.stringify(concurrentBodies.map(result => ({ status: result.status, statusField: result.body.status, message: result.body.message }))))
     assert.equal(concurrentBodies.filter(result =>
       result.status === 409 && result.body.ok === false && result.body.status === "consumed").length, 1,
     "Concurrent losing confirmation must observe consumed state")
