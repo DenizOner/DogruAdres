@@ -267,7 +267,9 @@ describe("personal registration flow", () => {
       onResend: noop,
     }))
     expect(pending).toContain("E-posta Doğrulaması Bekleniyor")
-    expect(pending).toContain("gelen")
+    expect(pending).toContain("önce")
+    expect(pending).toContain("Kişisel Hesabınız")
+    expect(pending).toContain("yeni bağlantı gönderilir")
     expect(pending).toContain('data-testid="register-resend-verification-btn"')
     expect(pending).toContain("Yeni bağlantı gönderilemedi")
 
@@ -278,7 +280,7 @@ describe("personal registration flow", () => {
       errorMessage: "",
       onResend: noop,
     }))
-    expect(busy).toContain("Yeni bağlantı isteniyor")
+    expect(busy).toContain("Doğrulama kontrol ediliyor")
     expect(busy).toContain("disabled")
 
     const verified = renderToString(React.createElement(RegistrationSuccessPanel, {
