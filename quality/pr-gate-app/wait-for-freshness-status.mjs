@@ -13,25 +13,6 @@ function safeRepository(value) {
   return value
 }
 
-function matchesPattern(pattern, branch) {
-  if (pattern === '~ALL') return true
-  if (pattern === '~DEFAULT_BRANCH') return branch === DEFAULT_BRANCH
-  const expression = '^' + String(pattern).split('*').map(part =>
-    part.replace(/[|\\{}()[\]^$+?.]/g, '\\$&')
-  ).join('.*') + '$'
-  return new RegExp(expression).test('refs/heads/' + branch)
-}
-
-function appliesToDefaultBranch(ruleSet) {
-  const condition = ruleSet?.conditions?.ref_name
-  if (!condition) return true
-  const includes = Array.isArray(condition.include) ? condition.include : []
-  const excludes = Array.isArray(condition.exclude) ? condition.exclude : []
-  if (includes.length && !includes.some(pattern => matchesPattern(pattern, DEFAULT_BRANCH))) return false
-  if (excludes.some(pattern => matchesPattern(pattern, DEFAULT_BRANCH))) return false
-  return true
-}
-
 async function api(url, token, fetchImpl) {
   const response = await fetchImpl(url, {
     headers: {
@@ -72,23 +53,24 @@ async function pages(path, token, fetchImpl) {
 export async function requiredFreshnessPublisher({ token, repository = REPOSITORY, fetchImpl = fetch }) {
   safeRepository(repository)
   const root = 'https://api.github.com/repos/' + repository
-  const summaries = await pages(root + '/rulesets?per_page=100', token, fetchImpl)
-  const applicable = summaries.filter(ruleSet =>
-    ruleSet?.target === 'branch' && ruleSet?.enforcement === 'active' && appliesToDefaultBranch(ruleSet)
+  // This endpoint returns the effective rules for the branch, including
+  // organization-level rulesets inherited by the repository. Listing only
+  // repository rulesets can silently miss an org-enforced freshness context.
+  const { data: rules } = await api(
+    root + '/rules/branches/' + encodeURIComponent(DEFAULT_BRANCH), token, fetchImpl
   )
+  if (!Array.isArray(rules)) throw Error('GitHub returned an invalid effective branch-rule list')
   const requirements = []
-  for (const summary of applicable) {
-    const detail = (await api(root + '/rulesets/' + summary.id, token, fetchImpl)).data
-    if (detail?.target !== 'branch' || detail?.enforcement !== 'active' || !appliesToDefaultBranch(detail)) continue
-    for (const rule of detail?.rules ?? []) {
-      if (rule.type !== 'required_status_checks') continue
-      for (const check of rule.parameters?.required_status_checks ?? []) {
-        if (check.context === FRESHNESS_CONTEXT) {
-          requirements.push({
-            ruleSetId: detail.id,
-            integrationId: check.integration_id ?? null
-          })
-        }
+  for (const rule of rules) {
+    if (rule?.type !== 'required_status_checks') continue
+    for (const check of rule.parameters?.required_status_checks ?? []) {
+      if (check.context === FRESHNESS_CONTEXT) {
+        requirements.push({
+          sourceType: rule.ruleset_source_type ?? null,
+          source: rule.ruleset_source ?? null,
+          ruleSetId: rule.ruleset_id ?? null,
+          integrationId: check.integration_id ?? null
+        })
       }
     }
   }
@@ -96,7 +78,7 @@ export async function requiredFreshnessPublisher({ token, repository = REPOSITOR
   const ids = new Set(requirements.map(item => item.integrationId))
   if (ids.size !== 1 || !Number.isSafeInteger(requirements[0].integrationId) || requirements[0].integrationId < 1)
     throw Error('Required freshness context has missing or conflicting expected publisher IDs')
-  return { required: true, integrationId: requirements[0].integrationId }
+  return { required: true, integrationId: requirements[0].integrationId, requirements }
 }
 
 export async function waitForFreshnessStatus({
