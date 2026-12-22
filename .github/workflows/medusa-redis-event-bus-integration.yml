@@ -71,7 +71,20 @@ jobs:
           echo "::add-mask::$SESSION_PASSWORD"
           echo "::add-mask::$REDIS_PASSWORD"
 
-          printf 'user default off resetkeys resetchannels -@all\nuser medusa_session on >%s ~* &* +@all\nuser medusa_events on >%s ~* &* +@all\n' "$SESSION_PASSWORD" "$REDIS_PASSWORD" > "$ACL_FILE"
+          cat > "$ACL_FILE" <<EOF
+          user default off resetkeys resetchannels -@all
+          user medusa_session on >$SESSION_PASSWORD resetkeys resetchannels -@all
+          user medusa_events on >$REDIS_PASSWORD resetkeys resetchannels -@all \
+            +client|setname +client|setinfo +info +ping +script|load +evalsha +eval \
+            +exists +incr +hget +hset +hmget +hmset +hgetall +hincrby +hdel \
+            +xadd +xtrim \
+            +lpush +rpush +rpoplpush +brpoplpush +blpop +lrem +llen +lrange \
+            +sadd +srem +smembers +scard \
+            +zadd +zrem +zcard +zpopmin +zrange +zrangebyscore +zrevrange +zrevrangebyscore \
+            +zremrangebyrank +zremrangebyscore +zscore \
+            +set +get +del +expire +pexpire +pttl +ttl +time +select +quit \
+            ~RedisEventBusService:events-queue:* ~staging:*
+          EOF
           chmod 600 "$ACL_FILE"
           REDIS_UID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -u redis')"
           REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
