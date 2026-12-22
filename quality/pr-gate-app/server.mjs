@@ -6,7 +6,7 @@ import { loadConfig } from './config.mjs'
 import { MAX_WEBHOOK_BYTES, RELEVANT_EVENTS } from './constants.mjs'
 import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookService } from './webhook-service.mjs'
-import { validateWebhookInstallation } from './webhook-routing.mjs'
+import { minimizeWebhookPayload, validateWebhookInstallation } from './webhook-routing.mjs'
 import { startDeliveryWorker } from './worker.mjs'
 
 function reply(response, status, body) {
@@ -55,7 +55,8 @@ export function createWebhookServer({ config, deliveryStore, service, logger = c
     if (!RELEVANT_EVENTS.has(event)) return reply(response, 202, { accepted: true, ignored: true })
     let queued
     try {
-      queued = await deliveryStore.enqueue({ deliveryId, event, payload })
+      const minimalPayload = minimizeWebhookPayload(event, payload)
+      queued = await deliveryStore.enqueue({ deliveryId, event, payload: minimalPayload })
     } catch (error) {
       logger.error?.('PR Gate App could not persist webhook delivery', { event, deliveryId, message: String(error.message ?? 'unknown').slice(0, 300) })
       return reply(response, 503, { error: 'webhook_persistence_failed' })
@@ -66,7 +67,7 @@ export function createWebhookServer({ config, deliveryStore, service, logger = c
     }
 
     try {
-      const outcome = await service.handle({ event, deliveryId, payload })
+      const outcome = await service.handle({ event, deliveryId, payload: minimalPayload })
       return reply(response, 202, {
         accepted: true, duplicate: queued.duplicate === true, queued: queued.queued === true,
         invalidated: Number(outcome?.invalidated ?? 0) > 0
