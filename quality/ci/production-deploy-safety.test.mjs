@@ -36,7 +36,7 @@ test("no-change skip remains a successful deployment path with post-deploy healt
 })
 
 test("deployment success marker is committed only after every live HTTPS check passes", () => {
-  const deployStart = workflow.indexOf("- name: Check main for changes, build, and restart services")
+  const deployStart = workflow.indexOf("- name: Check main and refuse deployment until isolated release activation is implemented")
   const verifyStart = workflow.indexOf("- name: Verify live HTTPS endpoints")
   const finalizeStart = workflow.indexOf("- name: Finalize successful deployment marker")
   const cleanupStart = workflow.indexOf("- name: Clean up SSH credentials")
@@ -61,15 +61,14 @@ test("deployment success marker is committed only after every live HTTPS check p
   assert.match(workflow, /\.deploy-oracle-last-success-sha-v2/)
 })
 
-test("changed production deployments fail closed before checkout, migration, build, PM2 restart, or success marking", () => {
-  const deployStart = workflow.indexOf("- name: Check main for changes, build, and restart services")
+test("changed production deployments fail closed and legacy live-tree mutation commands are absent", () => {
+  const deployStart = workflow.indexOf("- name: Check main and refuse deployment until isolated release activation is implemented")
   const verifyStart = workflow.indexOf("- name: Verify live HTTPS endpoints")
   assert.ok(deployStart >= 0 && verifyStart > deployStart)
   const deployStep = workflow.slice(deployStart, verifyStart)
-  const gate = deployStep.indexOf("FAIL-CLOSED: the isolated-release design in this PR is not yet wired")
-  assert.ok(gate >= 0, "deployment must have the explicit release-readiness barrier")
-  assert.match(deployStep.slice(gate), /Production deployment refused: isolated-release activation is not implemented yet/)
-  assert.match(deployStep.slice(gate), /No production files, database schema, PM2 process, or success marker were changed/)
+  assert.match(deployStep, /FAIL-CLOSED: release-aware PM2 launch definitions, activation, and/)
+  assert.match(deployStep, /Production deployment refused: isolated-release activation is not implemented yet/)
+  assert.match(deployStep, /No production files, database schema, PM2 process, or success marker were changed/)
   for (const operation of [
     "git pull --ff-only origin main",
     "bun install --frozen-lockfile",
@@ -77,9 +76,9 @@ test("changed production deployments fail closed before checkout, migration, bui
     "bun run build",
     "pm2 restart all",
     "echo \"DEPLOYED_SHA=$REMOTE_SHA\"",
+    "mkdir -p \"$HOME/backups\"",
   ]) {
-    const index = deployStep.indexOf(operation)
-    assert.ok(index > gate, operation + " must remain unreachable behind the fail-closed barrier")
+    assert.equal(deployStep.includes(operation), false, operation + " must not exist in the guarded workflow")
   }
   assert.match(deployStep, /DEPLOY_SKIPPED=true/)
 })

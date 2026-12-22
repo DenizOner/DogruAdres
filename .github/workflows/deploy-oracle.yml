@@ -49,7 +49,7 @@ jobs:
           printf '%s\n' "$ORACLE_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 644 "$HOME/.ssh/known_hosts"
 
-      - name: Check main for changes, build, and restart services
+      - name: Check main and refuse deployment until isolated release activation is implemented
         id: deploy_server
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
@@ -83,123 +83,14 @@ jobs:
             exit 0
           fi
 
-          # FAIL-CLOSED: the isolated-release design in this PR is not yet wired
-          # to the real PM2 launch definitions. The verified production PM2
-          # processes still run from the same live directories that the old
-          # workflow builds in. Never checkout, install, migrate, build, restart,
-          # or update the success marker until the release-aware PM2 switch and
-          # rollback implementation has been independently tested.
+          # FAIL-CLOSED: release-aware PM2 launch definitions, activation, and
+          # rollback have not been implemented and independently tested.
+          # Keep all mutating deployment commands out of this workflow until
+          # the release implementation is reviewed and wired in.
           echo "::error::Production deployment refused: isolated-release activation is not implemented yet."
           echo "::error::No production files, database schema, PM2 process, or success marker were changed."
           exit 1
 
-          git pull --ff-only origin main
-          PULLED_SHA=$(git rev-parse HEAD)
-          if [ "$PULLED_SHA" != "$REMOTE_SHA" ]; then
-            echo "::error::origin/main advanced during deploy preparation; refusing to migrate or build an unpinned revision."
-            exit 1
-          fi
-          bun install --frozen-lockfile
-
-          # Production migration window (owner-authorized 2026-12-13):
-          # full pg_dump backup FIRST, then the real Medusa migrator.
-          # Any failure aborts the deploy BEFORE build/restart, so the
-          # currently running code keeps serving the current schema.
-          # The backup/connection values are read only on the server and
-          # never printed. Migrations are ledger-tracked and idempotent:
-          # already-applied migrations are skipped on later runs.
-          # INVARIANT: migrations must stay backward-compatible
-          # (expand-contract: additive first, destructive changes only in
-          # a follow-up after code catches up) because an aborted
-          # mid-run deploy leaves the old code serving the new schema.
-          # Rollback: redeploy the previous SHA (sound for additive
-          # migrations), or restore the dump on the server (first
-          # re-extract the URL exactly like the block below does):
-          #   DB_URL=$(grep -hE '^DATABASE_URL=' ~/DogruAdres/packages/api/.env ~/DogruAdres/.env | head -n1 | cut -d= -f2- | tr -d '"\r')
-          #   psql "$DB_URL" < "$BACKUP_DIR/pre-migrate-<ts>.sql"  (printed by the run; $HOME/backups or $HOME/.pre-migrate-backups)
-          cd "$HOME/DogruAdres/packages/api"
-          MIGRATE_DB_URL=$(grep -hE '^DATABASE_URL=' .env ../../.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"\r' || true)
-          if [ -z "$MIGRATE_DB_URL" ]; then
-            echo "::error::DATABASE_URL not found in server .env; refusing to migrate without a verified backup target."
-            exit 1
-          fi
-          PG_DUMP_BIN=$(command -v pg_dump || ls /usr/lib/postgresql/*/bin/pg_dump /usr/pgsql-*/bin/pg_dump /usr/local/pgsql/bin/pg_dump 2>/dev/null | sort -V | tail -n 1 || true)
-          # Docker fallback (prod DB observed to carry no host pg_dump in
-          # PATH or versioned dirs across three fail-closed dispatches):
-          # dump via the postgres container itself. User/db are parsed
-          # from the URL into shell variables only — never printed.
-          PG_CONTAINER=""
-          PG_DUMP_USER=""; PG_DUMP_DB=""
-          if [ -z "$PG_DUMP_BIN" ] && command -v docker >/dev/null 2>&1; then
-            PG_CONTAINER=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E '^dogruadres-postgres$' | head -n 1 || true)
-            if [ -z "$PG_CONTAINER" ]; then
-              PG_CONTAINER=$(docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null | grep -i postgres | head -n 1 | awk '{print $1}' || true)
-            fi
-            if [ -n "$PG_CONTAINER" ]; then
-              PG_DUMP_USER=$(printf '%s' "$MIGRATE_DB_URL" | sed -E 's#^postgres(ql)?://([^:/@]+).*#\2#')
-              PG_DUMP_DB=$(printf '%s' "$MIGRATE_DB_URL" | sed -E 's#^.*/([^/?]+).*#\1#')
-              # Cross-check the container really hosts the target DB
-              # (compose sets POSTGRES_DB from the same server .env the
-              # URL was parsed from); mismatch aborts fail-closed so a
-              # foreign postgres container can never be dumped instead.
-              CONTAINER_DB=$(docker exec "$PG_CONTAINER" printenv POSTGRES_DB 2>/dev/null || true)
-              if [ -n "$CONTAINER_DB" ] && [ "$CONTAINER_DB" != "$PG_DUMP_DB" ]; then
-                echo "::error::postgres container database mismatch; refusing to dump a foreign database."
-                exit 1
-              fi
-            fi
-          fi
-          if [ -z "$PG_DUMP_BIN" ] && [ -z "$PG_CONTAINER" ]; then
-            echo "::error::pg_dump is not installed on the server; refusing to migrate without a backup."
-            exit 1
-          fi
-          mkdir -p "$HOME/backups"
-          BACKUP_DIR="$HOME/backups"
-          if ! touch "$BACKUP_DIR/.writetest" 2>/dev/null; then
-            # Observed live (dispatch 49234996639): $HOME/backups exists
-            # but is not writable by the deploy user. Fall back to a
-            # user-owned hidden dir instead of aborting the window.
-            BACKUP_DIR="$HOME/.pre-migrate-backups"
-            mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
-            touch "$BACKUP_DIR/.writetest"
-          fi
-          rm -f "$BACKUP_DIR/.writetest"
-          BACKUP_FILE="$BACKUP_DIR/pre-migrate-$(date +%Y%m%d%H%M%S).sql"
-          touch "$BACKUP_FILE" && chmod 600 "$BACKUP_FILE"
-          if [ -n "$PG_DUMP_BIN" ]; then
-            "$PG_DUMP_BIN" "$MIGRATE_DB_URL" > "$BACKUP_FILE"
-          else
-            docker exec "$PG_CONTAINER" pg_dump -U "$PG_DUMP_USER" "$PG_DUMP_DB" > "$BACKUP_FILE"
-          fi
-          test -s "$BACKUP_FILE"
-          chmod 600 "$BACKUP_FILE"
-          echo "Pre-migration backup written: $BACKUP_FILE"
-          # Retain the newest 7 pre-migration backups on the server.
-          ls -t "$BACKUP_DIR"/pre-migrate-*.sql 2>/dev/null | tail -n +8 | xargs -r rm -f || true
-          bun x medusa db:migrate
-          echo "Medusa migrations applied (ledger-verified by the migrator)."
-
-          bun run build
-
-          cd "$HOME/DogruAdres/apps/storefront"
-          bun run build
-
-          pm2 restart all --update-env
-          pm2 status
-
-          for i in $(seq 1 15); do
-            if curl -fsS http://127.0.0.1:9000/health >/dev/null 2>&1; then
-              echo "Backend API healthcheck passed."
-              break
-            fi
-            if [ "$i" -eq 15 ]; then
-              echo "::error::Backend API did not become healthy on 127.0.0.1:9000/health"
-              exit 1
-            fi
-            sleep 2
-          done
-          echo "DEPLOY_SKIPPED=false"
-          echo "DEPLOYED_SHA=$REMOTE_SHA"
           EOF
 
           if grep -q "DEPLOY_SKIPPED=true" "$STATUS_FILE"; then
