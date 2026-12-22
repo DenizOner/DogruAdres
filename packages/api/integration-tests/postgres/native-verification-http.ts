@@ -618,7 +618,8 @@ export async function verifyNativeHttp(
         }).first()
         assert.equal(personAudit?.new_values?.email_verification_claimed, true,
           "Person registration audit must record the confirmed native email proof")
-        assert.ok(await pg("da_security_outbox").where({ source_audit_event_id: personAudit.id }).first())
+        assert.ok(await pg("da_security_outbox").where({ audit_event_id: personAudit.id }).first(),
+          "Verified Person registration must persist the matching security outbox record")
 
         const secondVerifiedRetry = await fetch(origin + "/personal/register", {
           method: "POST",
