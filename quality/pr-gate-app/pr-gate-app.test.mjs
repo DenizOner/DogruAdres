@@ -107,10 +107,13 @@ test('webhook routing ignores non-PR comments and only exact publisher self-gene
   assert.equal(sameNamedForeignStatus.ignored, false, 'status contexts are never self-filtered by name alone')
   assert.equal(sameNamedForeignStatus.commitSha, shaA)
 
-  assert.equal(routeWebhook({ event: 'workflow_run', payload: {
+  const preflight = routeWebhook({ event: 'workflow_run', payload: {
     ...base, action: 'completed', workflow: { name: 'PR Feedback Preflight', path: '.github/workflows/pr-feedback-preflight.yml' },
-    workflow_run: { head_sha: shaA }
-  }, appId }).ignored, true)
+    workflow_run: { id: 4321, head_sha: shaA }
+  }, appId })
+  assert.equal(preflight.ignored, false)
+  assert.equal(preflight.reason, 'trusted_preflight_workflow_run_completed')
+  assert.equal(preflight.workflowRunId, 4321)
 })
 
 test('status and workflow events resolve PRs by the exact commit SHA', () => {
@@ -172,7 +175,7 @@ test('delivery store durably queues webhooks, survives restart and deduplicates 
     const third = new DeliveryStore(path, 100)
     assert.equal(await third.has(delivery), true)
     const data = JSON.parse(await readFile(path, 'utf8'))
-    assert.equal(data.schema, 'PR-GATE-DELIVERIES-v3')
+    assert.equal(data.schema, 'PR-GATE-DELIVERIES-v4')
     assert.deepEqual(data.queue, [])
     await second.markWebhookDeliveryHandled(12345)
     const fourth = new DeliveryStore(path, 100)
@@ -203,50 +206,64 @@ test('corrupt delivery store fails closed instead of forgetting processed webhoo
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
-test('App client caches installation tokens and creates only in-progress freshness checks', async () => {
+test('App client verifies its slug, caches installation tokens and publishes exact freshness Commit Status', async () => {
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' })
   const calls = []
+  const appSlug = 'dogruadres-pr-gate'
   const fetchImpl = async (url, options) => {
     calls.push({ url, method: options.method, body: options.body })
     if (url.endsWith('/app/installations/' + installationId + '/access_tokens'))
       return new Response(JSON.stringify({ token: 'installation-token', expires_at: new Date(Date.now() + 3600000).toISOString() }), { status: 201 })
-    if (url.endsWith('/repos/' + REPOSITORY + '/check-runs')) {
+    if (url.endsWith('/repos/' + REPOSITORY + '/statuses/' + shaA)) {
       const body = JSON.parse(options.body)
-      return new Response(JSON.stringify({ id: 123, name: body.name, head_sha: body.head_sha, status: body.status, app: { id: appId } }), { status: 201 })
+      return new Response(JSON.stringify({
+        id: 123, sha: shaA, context: body.context, state: body.state,
+        creator: { type: 'Bot', login: appSlug + '[bot]' }
+      }), { status: 201 })
     }
     if (url.endsWith('/app/hook/deliveries?per_page=100&status=failure')) {
       return new Response(JSON.stringify([{ id: 98765, status: 'Timed Out', status_code: 0, event: 'issue_comment', installation_id: installationId, repository_id: 1098293240, delivered_at: new Date().toISOString() }]), { status: 200, headers: { 'content-type': 'application/json' } })
     }
-    if (url.endsWith('/app/hook/deliveries/98765/attempts')) return new Response(JSON.stringify({ id: 98765, status: 'OK' }), { status: 202 })
+    if (url.endsWith('/app/hook/deliveries/98765/attempts'))
+      return new Response(JSON.stringify({ id: 98765, status: 'Accepted' }), { status: 202 })
+    if (url.endsWith('/app/hook/deliveries/98765'))
+      return new Response(JSON.stringify({ id: 98765, status: 'Timed Out', status_code: 0, delivered_at: new Date().toISOString() }), { status: 200 })
     if (url.endsWith('/repos/' + REPOSITORY)) return new Response(JSON.stringify({ id: 1098293240, full_name: REPOSITORY }), { status: 200 })
-    if (url.includes('/commits/' + shaA + '/check-runs?filter=all&per_page=100')) {
-      return new Response(JSON.stringify({ total_count: 1, check_runs: [
-        { id: 123, name: FRESHNESS_CONTEXT, head_sha: shaA, status: 'in_progress', started_at: new Date().toISOString(), app: { id: appId } }
-      ] }), { status: 200, headers: { 'content-type': 'application/json' } })
+    if (url.includes('/commits/' + shaA + '/statuses?per_page=100')) {
+      return new Response(JSON.stringify([{
+        id: 123, sha: shaA, context: FRESHNESS_CONTEXT, state: 'pending',
+        creator: { type: 'Bot', login: appSlug + '[bot]' }
+      }]), { status: 200, headers: { 'content-type': 'application/json' } })
     }
-    if (url.endsWith('/app')) return new Response(JSON.stringify({ id: appId }), { status: 200 })
+    if (url.endsWith('/app')) return new Response(JSON.stringify({ id: appId, slug: appSlug }), { status: 200 })
     throw Error('Unexpected mocked URL: ' + url)
   }
   const client = createGitHubAppClient({ appId, privateKey: pem, fetchImpl })
-  assert.equal((await client.verifyAppIdentity()).id, appId)
+  assert.deepEqual(await client.verifyAppIdentity(), { id: appId, slug: appSlug })
   await client.getInstallationToken(installationId)
   await client.getInstallationToken(installationId)
-  const check = await client.createPendingCheck(installationId, { prNumber: 17, headSha: shaA, deliveryId: delivery, reason: 'issue_comment_created' })
-  assert.equal(check.status, 'in_progress')
-  assert.equal(check.name, FRESHNESS_CONTEXT)
-  assert.equal(check.app.id, appId)
-  const runs = await client.listCheckRuns(installationId, shaA)
-  assert.equal(runs.length, 1, 'GitHub check-runs API object envelope is paginated by check_runs')
-  assert.equal(runs[0].id, 123)
+
+  const status = await client.createPendingStatus(installationId, {
+    prNumber: 17, headSha: shaA, deliveryId: delivery, reason: 'issue_comment_created'
+  })
+  assert.equal(status.state, 'pending')
+  assert.equal(status.context, FRESHNESS_CONTEXT)
+  assert.equal(status.creator.login, appSlug + '[bot]')
+
+  const statuses = await client.listCommitStatuses(installationId, shaA)
+  assert.equal(statuses.length, 1)
+  assert.equal(statuses[0].id, 123)
   assert.equal((await client.getRepository(installationId)).id, 1098293240)
   const failed = await client.listFailedWebhookDeliveries()
   assert.equal(failed.deliveries[0].id, 98765)
   await client.redeliverWebhookDelivery(98765)
+  const detail = await client.getWebhookDelivery(98765)
+  assert.equal(detail.id, 98765)
+  assert.equal(detail.status_code, 0)
   assert.equal(calls.filter(call => call.url.endsWith('/app/installations/' + installationId + '/access_tokens')).length, 1)
 })
-
-test('failed webhook recovery retries only transient failures for the exact App installation and repository', async () => {
+test('failed webhook recovery verifies redelivery attempts before marking deliveries handled', async () => {
   const now = Date.now()
   const recent = new Date(now - 60_000).toISOString()
   assert.equal(isTransientWebhookDeliveryFailure({ status_code: 503, status: 'Service Unavailable' }), true)
@@ -265,39 +282,63 @@ test('failed webhook recovery retries only transient failures for the exact App 
   assert.equal(isDeliveryForInstallation(deliveries[0], { repositoryId: 1098293240, installationId, now }), true)
   assert.equal(isDeliveryForInstallation(deliveries[4], { repositoryId: 1098293240, installationId, now }), false)
 
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-recovery-'))
+  const store = new DeliveryStore(join(dir, 'deliveries.json'))
   const redelivered = []
-  const handled = new Set()
+  const details = [
+    { id: 1, status: 'Service Unavailable', status_code: 503, redelivery: true,
+      delivered_at: new Date(now + 60_001).toISOString(), installation_id: installationId,
+      repository_id: 1098293240, event: 'issue_comment' },
+    { id: 1, status: 'OK', status_code: 200, redelivery: true,
+      delivered_at: new Date(now + 180_001).toISOString(), installation_id: installationId,
+      repository_id: 1098293240, event: 'issue_comment' }
+  ]
   const github = {
     listFailedWebhookDeliveries: async () => ({ deliveries, nextCursor: null }),
-    redeliverWebhookDelivery: async id => { redelivered.push(id); return { id, status: 'Accepted' } }
+    redeliverWebhookDelivery: async id => { redelivered.push(id); return { id, status: 'Accepted' } },
+    getWebhookDelivery: async id => {
+      assert.equal(id, 1)
+      return details.shift()
+    }
   }
-  const store = {
-    wasWebhookDeliveryHandled: async id => handled.has(id),
-    markWebhookDeliveryHandled: async id => handled.add(id)
-  }
-  const stats = await recoverFailedWebhookDeliveries({
-    github, config: { repositoryId: 1098293240, installationId }, store, logger: { warn() {} }, now: () => now
-  })
-  assert.deepEqual(redelivered, [1])
-  assert.equal(await store.wasWebhookDeliveryHandled(1), true)
-  assert.equal(await store.wasWebhookDeliveryHandled(2), true, 'permanent 4xx disposition is persisted to prevent retry loops')
-  assert.equal(stats.redelivered, 1)
-  assert.equal(stats.permanentFailures, 1)
-})
+  try {
+    const first = await recoverFailedWebhookDeliveries({
+      github, config: { repositoryId: 1098293240, installationId }, store, logger: { warn() {}, error() {} }, now: () => now
+    })
+    assert.deepEqual(redelivered, [1])
+    assert.equal(first.redelivered, 1)
+    assert.equal(await store.wasWebhookDeliveryHandled(1), false, 'HTTP 202 acceptance is not terminal delivery success')
+    assert.equal((await store.getWebhookRecovery(1)).state, 'redelivery_requested')
+    assert.equal((await store.getWebhookRecovery(2)).state, 'manual_required')
 
+    const second = await recoverFailedWebhookDeliveries({
+      github, config: { repositoryId: 1098293240, installationId }, store, logger: { warn() {}, error() {} }, now: () => now + 120_000
+    })
+    assert.equal(second.redelivered, 1, 'a confirmed failed redelivery attempt is retried')
+    assert.deepEqual(redelivered, [1, 1])
+    assert.equal(await store.wasWebhookDeliveryHandled(1), false)
+
+    const third = await recoverFailedWebhookDeliveries({
+      github, config: { repositoryId: 1098293240, installationId }, store, logger: { warn() {}, error() {} }, now: () => now + 300_000
+    })
+    assert.equal(third.recovered, 1, 'only a confirmed successful redelivery becomes handled')
+    assert.equal(await store.wasWebhookDeliveryHandled(1), true)
+    assert.equal(await store.getWebhookRecovery(1), null)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
 test('startup reconciliation places every open main PR into exact-HEAD pending state', async () => {
   const prs = [pullRequest(17, shaA), pullRequest(18, shaB, 'closed'), { ...pullRequest(19, shaA), base: { ref: 'release' } }]
   const pending = []
   const github = {
     listOpenPullRequests: async () => prs,
     getPullRequest: async (_installation, number) => prs.find(pr => pr.number === number),
-    createPendingCheck: async (_installation, input) => {
+    createPendingStatus: async (_installation, input) => {
       pending.push(input)
-      return { id: 900 + pending.length, head_sha: input.headSha, name: FRESHNESS_CONTEXT, status: 'in_progress', app: { id: appId } }
+      return { id: 900 + pending.length, sha: input.headSha, context: FRESHNESS_CONTEXT, state: 'pending' }
     }
   }
   const result = await reconcileOpenPullRequests({
-    config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' },
+    config: { appId, appSlug: 'dogruadres-pr-gate', installationId, repository: REPOSITORY, defaultBranch: 'main' },
     github, logger: { info() {} }
   })
   assert.deepEqual(result.map(item => item.pr), [17])
@@ -312,13 +353,13 @@ test('startup reconciliation retries when the PR head changes while pending is c
   const github = {
     listOpenPullRequests: async () => [current],
     getPullRequest: async () => ({ ...current, head: { sha: heads.shift() ?? shaB } }),
-    createPendingCheck: async (_installation, input) => {
+    createPendingStatus: async (_installation, input) => {
       pending.push(input.headSha)
-      return { id: 990 + pending.length, head_sha: input.headSha, name: FRESHNESS_CONTEXT, status: 'in_progress', app: { id: appId } }
+      return { id: 990 + pending.length, sha: input.headSha, context: FRESHNESS_CONTEXT, state: 'pending' }
     }
   }
   const result = await reconcileOpenPullRequests({
-    config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' },
+    config: { appId, appSlug: 'dogruadres-pr-gate', installationId, repository: REPOSITORY, defaultBranch: 'main' },
     github, logger: { info() {}, warn() {} }
   })
   assert.deepEqual(pending, [shaA, shaB])
@@ -330,11 +371,11 @@ test('webhook service reads the current PR head instead of trusting an event sna
   const processed = new Set()
   const github = {
     getPullRequest: async () => pullRequest(17, shaB),
-    createPendingCheck: async (_installation, input) => { pending.push(input); return { id: 200 + pending.length, head_sha: input.headSha, name: FRESHNESS_CONTEXT, status: 'in_progress', app: { id: appId } } },
+    createPendingStatus: async (_installation, input) => { pending.push(input); return { id: 200 + pending.length, head_sha: input.headSha, name: FRESHNESS_CONTEXT, status: 'in_progress', app: { id: appId } } },
     listPullRequestsForSha: async () => []
   }
-  const store = { has: async id => processed.has(id), markProcessed: async id => processed.add(id) }
-  const service = createWebhookService({ config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' }, github, deliveryStore: store, logger: { info() {}, warn() {} } })
+  const store = { has: async id => processed.has(id), markProcessed: async id => processed.add(id), bumpPrGeneration: async () => 1 }
+  const service = createWebhookService({ config: { appId, appSlug: 'dogruadres-pr-gate', installationId, repository: REPOSITORY, defaultBranch: 'main' }, github, deliveryStore: store, logger: { info() {}, warn() {} } })
   const payload = { repository: repoPayload, installation, action: 'created', issue: { number: 17, pull_request: { head: { sha: shaA } } } }
   const result = await service.handle({ event: 'issue_comment', deliveryId: delivery, payload })
   assert.equal(result.invalidated, 1)
@@ -350,11 +391,11 @@ test('webhook service retries when PR head moves during invalidation', async () 
   const pending = []
   const github = {
     getPullRequest: async () => pullRequest(17, heads.shift() ?? shaB),
-    createPendingCheck: async (_installation, input) => { pending.push(input); return { id: 400 + pending.length, head_sha: input.headSha, name: FRESHNESS_CONTEXT, status: 'in_progress', app: { id: appId } } },
+    createPendingStatus: async (_installation, input) => { pending.push(input); return { id: 400 + pending.length, head_sha: input.headSha, name: FRESHNESS_CONTEXT, status: 'in_progress', app: { id: appId } } },
     listPullRequestsForSha: async () => []
   }
-  const store = { has: async () => false, markProcessed: async () => {} }
-  const service = createWebhookService({ config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' }, github, deliveryStore: store, logger: { info() {}, warn() {} } })
+  const store = { has: async () => false, markProcessed: async () => {}, bumpPrGeneration: async () => 1 }
+  const service = createWebhookService({ config: { appId, appSlug: 'dogruadres-pr-gate', installationId, repository: REPOSITORY, defaultBranch: 'main' }, github, deliveryStore: store, logger: { info() {}, warn() {} } })
   const payload = { repository: repoPayload, installation, action: 'submitted', pull_request: { number: 17 } }
   const result = await service.handle({ event: 'pull_request_review', deliveryId: '22345678-1234-4123-8123-123456789012', payload, allowLargeFanout: true })
   assert.equal(result.outcomes[0].headSha, shaB)
@@ -363,7 +404,7 @@ test('webhook service retries when PR head moves during invalidation', async () 
 
 test('wrong installation cannot invalidate PRs', async () => {
   const service = createWebhookService({
-    config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' },
+    config: { appId, appSlug: 'dogruadres-pr-gate', installationId, repository: REPOSITORY, defaultBranch: 'main' },
     github: {}, deliveryStore: { has: async () => false, markProcessed: async () => {} }, logger: { info() {}, warn() {} }
   })
   const payload = { repository: repoPayload, installation: { id: installationId + 1 }, action: 'created',
