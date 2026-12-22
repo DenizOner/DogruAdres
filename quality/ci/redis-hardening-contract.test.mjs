@@ -77,3 +77,12 @@ test("isolated Redis integration uses a dedicated network and does not use the s
   assert.match(workflow, /networks\[0\] !== expectedNetwork/)
   assert.doesNotMatch(workflow, /--network bridge/)
 })
+
+test("Redis integration verifies backup archive restore into a different named volume", () => {
+  assert.match(workflow, /RESTORE_VOLUME="dogruadres-redis-restore-/)
+  assert.match(workflow, /docker stop --time 20 redis-acl-template-test/)
+  assert.match(workflow, /tar -czf/)
+  assert.match(workflow, /tar -xzf/)
+  assert.match(workflow, /ACTIVE_VOLUME="$RESTORE_VOLUME"/)
+  assert.match(workflow, /recovered the synthetic data after backup archive restore into a different named volume/)
+})
