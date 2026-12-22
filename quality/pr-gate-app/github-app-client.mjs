@@ -24,6 +24,7 @@ export function createAppJwt({ appId, privateKey, now = Date.now() }) {
 export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, apiBase = API_BASE, now = Date.now }) {
   const numericAppId = Number(appId)
   const tokenCache = new Map()
+  let appSlug = null
   if (!Number.isSafeInteger(numericAppId) || numericAppId < 1) throw Error('Invalid GitHub App ID')
   if (typeof privateKey !== 'string' || !privateKey.includes('PRIVATE KEY')) throw Error('Invalid GitHub App private key')
 
@@ -61,7 +62,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     const { data } = await request('/app/installations/' + installationId + '/access_tokens', {
       jwt, method: 'POST', expected: [201],
       body: { repositories: [repoName], permissions: {
-        actions: 'read', checks: 'write', issues: 'read', pull_requests: 'read', statuses: 'read'
+        actions: 'read', checks: 'read', issues: 'read', pull_requests: 'read', statuses: 'write'
       } }
     })
     if (typeof data?.token !== 'string' || !data.token || !Number.isFinite(Date.parse(data.expires_at)))
@@ -73,7 +74,8 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
   async function verifyAppIdentity() {
     const jwt = createAppJwt({ appId: numericAppId, privateKey, now: now() })
     const { data } = await request('/app', { jwt })
-    if (data?.id !== numericAppId) throw Error('GitHub App identity does not match configured App ID')
+    if (data?.id !== numericAppId || typeof data?.slug !== 'string' || !data.slug) throw Error('GitHub App identity does not match configured App ID')
+    appSlug = data.slug
     return data
   }
 
@@ -111,6 +113,15 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     return data
   }
 
+  async function getWebhookDelivery(deliveryId) {
+    if (!Number.isSafeInteger(deliveryId) || deliveryId < 1) throw Error('Invalid GitHub App webhook delivery ID')
+    const jwt = createAppJwt({ appId: numericAppId, privateKey, now: now() })
+    const { data } = await request('/app/hook/deliveries/' + deliveryId, { jwt })
+    if (data?.id !== deliveryId || !Number.isInteger(Number(data.status_code)))
+      throw Error('GitHub returned an invalid App webhook delivery detail')
+    return data
+  }
+
   async function getPullRequest(installationId, prNumber) {
     const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY + '/pulls/' + prNumber)
     return data
@@ -145,22 +156,45 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
       { maxPages: 10, maxItems: 1000 })
   }
 
-  async function createPendingCheck(installationId, { prNumber, headSha, deliveryId, reason }) {
-    if (!Number.isSafeInteger(prNumber) || prNumber < 1 || !SHA40.test(headSha ?? '') || typeof deliveryId !== 'string' || !deliveryId)
-      throw Error('Invalid freshness check identity')
-    const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY + '/check-runs', {
+  async function listCommitStatuses(installationId, headSha) {
+    if (!SHA40.test(headSha ?? '')) throw Error('Invalid commit SHA for status lookup')
+    const token = await getInstallationToken(installationId)
+    return paginated(token, '/repos/' + REPOSITORY + '/commits/' + headSha + '/statuses?per_page=100',
+      { maxPages: 20, maxItems: 2000 })
+  }
+
+  async function createCommitStatus(installationId, { headSha, state, description, targetUrl }) {
+    if (!SHA40.test(headSha ?? '') || !['pending', 'success', 'error'].includes(state) ||
+        typeof description !== 'string' || description.length < 1 || description.length > 140)
+      throw Error('Invalid PR freshness commit status')
+    if (!appSlug) throw Error('GitHub App identity must be verified before publishing commit statuses')
+    const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY + '/statuses/' + headSha, {
       method: 'POST', expected: [201],
       body: {
-        name: FRESHNESS_CONTEXT, head_sha: headSha, status: 'in_progress', external_id: deliveryId,
-        details_url: 'https://github.com/' + REPOSITORY + '/pull/' + prNumber,
-        output: {
-          title: 'PR feedback changed — reassessment required',
-          summary: 'A new GitHub event (' + String(reason).slice(0, 160) + ') was received. The previous final assessment is no longer current.'
-        }
+        state, context: FRESHNESS_CONTEXT, description,
+        target_url: typeof targetUrl === 'string' ? targetUrl.slice(0, 255) : 'https://github.com/' + REPOSITORY
       }
     })
-    if (data?.name !== FRESHNESS_CONTEXT || data?.head_sha !== headSha || data?.status !== 'in_progress' || data?.app?.id !== numericAppId)
-      throw Error('GitHub did not confirm the expected pending freshness check')
+    if (data?.sha !== headSha || data?.context !== FRESHNESS_CONTEXT || data?.state !== state ||
+        data?.creator?.type !== 'Bot' || data?.creator?.login !== appSlug + '[bot]')
+      throw Error('GitHub did not confirm freshness status from the configured App identity')
+    return data
+  }
+
+  async function createPendingStatus(installationId, { prNumber, headSha, deliveryId, reason }) {
+    if (!Number.isSafeInteger(prNumber) || prNumber < 1 || typeof deliveryId !== 'string' || !deliveryId)
+      throw Error('Invalid freshness status identity')
+    return createCommitStatus(installationId, {
+      headSha, state: 'pending',
+      description: ('Reassessment required: ' + String(reason).replace(/[^a-zA-Z0-9 _-]/g, ' ').slice(0, 65) + ' #' + prNumber).slice(0, 140),
+      targetUrl: 'https://github.com/' + REPOSITORY + '/pull/' + prNumber
+    })
+  }
+
+  async function getWorkflowRun(installationId, runId) {
+    if (!Number.isSafeInteger(runId) || runId < 1) throw Error('Invalid workflow run ID')
+    const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY + '/actions/runs/' + runId)
+    if (data?.id !== runId) throw Error('GitHub workflow run identity mismatch')
     return data
   }
 
@@ -188,5 +222,5 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
   }
 
   return { appId: numericAppId, verifyAppIdentity, getInstallationToken, getRepository, listFailedWebhookDeliveries, redeliverWebhookDelivery, getPullRequest, listPullRequestsForSha,
-    listOpenPullRequests, createPendingCheck, listCheckRuns, completeCheckRun }
+    listOpenPullRequests, listCommitStatuses, createCommitStatus, createPendingStatus, getWorkflowRun }
 }
