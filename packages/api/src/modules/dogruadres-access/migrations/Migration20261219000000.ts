@@ -1,7 +1,7 @@
 import { Migration } from "@medusajs/framework/mikro-orm/migrations"
 
 /**
- * KM-20 (#780, #588): canonical appearance preferences live on
+ * Canonical appearance preferences live on
  * da_person_appearance (one row per Person, server-authoritative).
  * Values mirror the existing client contract exactly:
  * ui_locale tr|en|ar, display_currency TRY|USD|EUR,
@@ -12,7 +12,7 @@ export class Migration20261219000000 extends Migration {
   override async up(): Promise<void> {
     this.addSql(`create table if not exists da_person_appearance (
       id text primary key default ('dapap_' || gen_random_uuid()::text),
-      person_id text not null unique references da_person(id),
+      person_id text not null references da_person(id) on update cascade,
       ui_locale text not null default 'tr' check (ui_locale in ('tr','en','ar')),
       display_currency text not null default 'TRY' check (display_currency in ('TRY','USD','EUR')),
       navigation_country text not null default 'TR' check (navigation_country ~ '^[A-Z]{2}$'),
@@ -22,6 +22,8 @@ export class Migration20261219000000 extends Migration {
       updated_at timestamptz not null default clock_timestamp(),
       deleted_at timestamptz null
     );`)
+    this.addSql(`create unique index if not exists "IDX_da_person_appearance_person_id" on "da_person_appearance" ("person_id");`)
+    this.addSql(`create index if not exists "IDX_da_person_appearance_deleted_at" on "da_person_appearance" ("deleted_at") where deleted_at is null;`)
   }
 
   override async down(): Promise<void> {

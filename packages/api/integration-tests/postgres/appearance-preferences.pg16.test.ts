@@ -1,5 +1,5 @@
 /**
- * KM-20 (#780): canonical appearance preferences on REAL disposable
+ * Canonical appearance preferences on REAL disposable
  * PostgreSQL 16.15 — real migration DDL (Migration20261219000000),
  * real AppearancePreferencesOperations SQL, real browser sessions.
  * Server row is authoritative; defaults apply before first save;
@@ -39,8 +39,8 @@ if (typeof SQL !== "function") throw Error("Bun PostgreSQL driver unavailable")
 const db = new SQL(url.toString())
 type Query = { unsafe(sql: string, params?: readonly unknown[]): Promise<any[]> }
 
-const PERSON = "daprs_km22a_person"
-const OTHER = "daprs_km22a_other"
+const PERSON = "daprs_appearance_person"
+const OTHER = "daprs_appearance_other"
 
 const opaqueToken = () => randomBytes(32).toString("base64url")
 const digestOf = (value: string) => createHash("sha256").update(value).digest("hex")
@@ -60,10 +60,10 @@ async function migrate(tx: Query, Ctor: new (...args: any[]) => any) {
 
 async function seedSession(tx: Query, person: string, token: string) {
   const actorId = "user_" + person
-  const authId = "auth_km22a_" + person
+  const authId = "auth_appearance_" + person
   await tx.unsafe(
     "insert into da_actor_mapping(id,actor_type,actor_id,person_id,created_by_actor_type,created_by_actor_id) values ($1,'user',$2,$3,'user',$2)",
-    ["daact_km22a_" + person, actorId, person],
+    ["daact_appearance_" + person, actorId, person],
   )
   await tx.unsafe(
     "insert into da_login_binding(auth_identity_id,person_id,actor_type,actor_id,verified_at) values ($1,$2,'user',$3,now())",
@@ -72,7 +72,7 @@ async function seedSession(tx: Query, person: string, token: string) {
   await tx.unsafe("insert into da_person_security(person_id,epoch) values ($1,0)", [person])
   await tx.unsafe(
     `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
-     values ($1,$2,$3,'user',$4,0,'km22a-csrf-fixture','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+     values ($1,$2,$3,'user',$4,0,'appearance-csrf-fixture','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
     [digestOf(token), person, authId, actorId],
   )
 }
@@ -82,7 +82,7 @@ async function main() {
   const check = async (name: string, fn: () => Promise<void>) => {
     await fn()
     count++
-    process.stdout.write("PASS real PG16 KM-20 appearance: " + name + "\n")
+    process.stdout.write("PASS real PG16 appearance preferences: " + name + "\n")
   }
   try {
     const identity = (await db.unsafe("select current_database() as name,current_setting('server_version_num') as ver"))[0]
@@ -112,18 +112,33 @@ async function main() {
       // only (bindings/mappings are seeded once by seedSession above).
       await tx.unsafe(
         `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
-         values ($1,$2,$3,'user',$4,0,'km22a-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-        [digestOf(token2), PERSON, "auth_km22a_" + PERSON, "user_" + PERSON],
+         values ($1,$2,$3,'user',$4,0,'appearance-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+        [digestOf(token2), PERSON, "auth_appearance_" + PERSON, "user_" + PERSON],
       )
       await seedSession(tx, OTHER, otherToken)
       // A second independent browser session for OTHER models two devices
       // issuing their first partial preference saves concurrently.
       await tx.unsafe(
         `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
-         values ($1,$2,$3,'user',$4,0,'km22a-other-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-        [digestOf(otherToken2), OTHER, "auth_km22a_" + OTHER, "user_" + OTHER],
+         values ($1,$2,$3,'user',$4,0,'appearance-other-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+        [digestOf(otherToken2), OTHER, "auth_appearance_" + OTHER, "user_" + OTHER],
       )
       await migrate(tx, Migration20261219000000)
+    })
+
+    await check("migration matches snapshot indexes and Person foreign-key update action", async () => {
+      const indexes = await db.unsafe("select indexname,indexdef from pg_indexes where schemaname='public' and tablename='da_person_appearance' order by indexname")
+      assert.deepEqual(indexes.map((row: any) => row.indexname).sort(), [
+        "IDX_da_person_appearance_deleted_at",
+        "IDX_da_person_appearance_person_id",
+        "da_person_appearance_pkey",
+      ].sort())
+      assert.ok(String(indexes.find((row: any) => row.indexname === "IDX_da_person_appearance_deleted_at").indexdef).toLowerCase().includes("deleted_at is null"))
+      assert.ok(String(indexes.find((row: any) => row.indexname === "IDX_da_person_appearance_person_id").indexdef).toLowerCase().includes("create unique index"))
+      const foreignKeys = await db.unsafe("select conname,confupdtype,pg_get_constraintdef(oid) as definition from pg_constraint where conrelid='da_person_appearance'::regclass and contype='f'")
+      assert.equal(foreignKeys.length, 1)
+      assert.equal(foreignKeys[0].confupdtype, "c")
+      assert.ok(String(foreignKeys[0].definition).toLowerCase().includes("on update cascade"))
     })
 
     const inTx = async <T,>(fn: (ops: any, ctx: any) => Promise<T>): Promise<T> =>
@@ -216,7 +231,7 @@ async function main() {
       await assert.rejects(inTx(async (ops, ctx) => ops.personalAppearance("A".repeat(43), ctx)))
     })
 
-    process.stdout.write(`PASS KM-20 appearance PG16 acceptance executed ${count} checks\n`)
+    process.stdout.write(`PASS appearance preferences appearance PG16 acceptance executed ${count} checks\n`)
   } finally {
     await db.close()
   }

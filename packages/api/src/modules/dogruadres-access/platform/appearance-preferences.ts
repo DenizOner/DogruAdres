@@ -7,7 +7,7 @@ import {
   type SecuritySql,
 } from "../sessions/identity-session"
 
-/** KM-20 (#780, #588): canonical appearance preferences.
+/** Canonical appearance preferences.
  * Server row (da_person_appearance) is authoritative after login;
  * the da_appearance cookie remains only a pre-login helper. Values
  * never create Organization authority or pricing rights. */

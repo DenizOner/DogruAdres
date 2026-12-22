@@ -10,7 +10,7 @@ jest.mock("../../../infrastructure/http/security", () => ({
   sessionToken: jest.fn(() => "synthetic-token"),
 }))
 
-describe("KM-20 appearance route contract (mock-only)", () => {
+describe("Personal appearance route contract (mock-only)", () => {
   const current = { ui_locale: "tr", display_currency: "TRY", navigation_country: "TR", theme_mode: "system" }
   let service: any
   let req: any

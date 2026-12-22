@@ -4,8 +4,8 @@ import { z } from "@medusajs/framework/zod"
 import { access, csrf, enabled, sessionToken } from "../../../infrastructure/http/security"
 import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 
-// KM-20 (#780): canonical appearance preferences (server-authoritative
-// after login; cookie remains a pre-login helper only).
+// Canonical appearance preferences are server-authoritative after login;
+// the cookie remains a pre-login helper only.
 
 export const AUTHENTICATE = false
 

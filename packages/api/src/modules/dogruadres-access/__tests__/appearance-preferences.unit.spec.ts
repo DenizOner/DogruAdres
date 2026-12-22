@@ -9,7 +9,7 @@ const TOKEN = "a".repeat(43)
 const session = { id: "session_appearance", person_id: "daprs_appearance", auth_identity_id: "auth_appearance" }
 const context = (db: any) => ({ transactionManager: db } as any)
 
-describe("KM-20 appearance preference operations", () => {
+describe("Appearance preference operations", () => {
   afterEach(() => jest.restoreAllMocks())
 
   it("fails fast only for missing Medusa model exports and accepts model definition objects", () => {
@@ -210,7 +210,7 @@ describe("KM-20 appearance preference operations", () => {
   })
 })
 
-describe("KM-20 access-service appearance wiring", () => {
+describe("Appearance access-service appearance wiring", () => {
   it("constructs the dedicated operations object from the concrete service factory", () => {
     const service: any = Object.create(DogruAdresAccessModuleService.prototype)
     expect(service.appearance_()).toBeInstanceOf(AppearancePreferencesOperations)
@@ -231,7 +231,7 @@ describe("KM-20 access-service appearance wiring", () => {
   })
 })
 
-describe("KM-20 model and public service execution", () => {
+describe("Appearance model and public service execution", () => {
   afterEach(() => jest.restoreAllMocks())
 
   it("loads the canonical PersonAppearance Medusa model definition", () => {

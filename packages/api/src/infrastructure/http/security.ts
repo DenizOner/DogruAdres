@@ -152,7 +152,7 @@ export async function nativeIngress(req: MedusaRequest, res: MedusaResponse, nex
   if (req.method === "POST" && /^\/hooks\/payment\/[^/]+$/.test(path)) {
     return res.status(403).json({message:"Payment callback is not enabled"})
   }
-  // Keep the KM-20 appearance route as a separately testable exact-path gate.
+  // Keep the personal appearance route as a separately testable exact-path gate.
   if (path==="/personal/appearance" && ["GET","POST"].includes(req.method)) return next()
   if ((path==="/personal" && req.method==="GET") ||
       (path==="/personal/session" && ["GET","POST","DELETE"].includes(req.method)) ||

@@ -20,24 +20,53 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       document.addEventListener(ev,resetIdleTimer,{passive:true});
     }
   }
+  const DEFAULT_PERSONAL_APPEARANCE={ui_locale:'tr',display_currency:'TRY',navigation_country:'TR',theme_mode:'system'};
+  let lastAcceptedPersonalAppearance={...DEFAULT_PERSONAL_APPEARANCE};
+  function normalizePersonalAppearance(prefs){
+    if(!prefs||typeof prefs!=='object')return null;
+    const country=typeof prefs.navigation_country==='string'?prefs.navigation_country.trim().toUpperCase():'';
+    return {
+      ui_locale:['tr','en','ar'].includes(prefs.ui_locale)?prefs.ui_locale:'tr',
+      display_currency:['TRY','USD','EUR'].includes(prefs.display_currency)?prefs.display_currency:'TRY',
+      navigation_country:/^[A-Z]{2}$/.test(country)?country:'TR',
+      theme_mode:['system','light','dark'].includes(prefs.theme_mode)?prefs.theme_mode:'system'
+    };
+  }
+  function isCompletePersonalAppearance(prefs){
+    return !!prefs&&typeof prefs==='object'&&
+      ['tr','en','ar'].includes(prefs.ui_locale)&&
+      ['TRY','USD','EUR'].includes(prefs.display_currency)&&
+      typeof prefs.navigation_country==='string'&&/^[A-Z]{2}$/.test(prefs.navigation_country)&&
+      ['system','light','dark'].includes(prefs.theme_mode);
+  }
+  function writeAppearanceCookie(prefs){
+    if(typeof document!=='undefined'){
+      try{document.cookie='da_appearance='+encodeURIComponent(JSON.stringify(prefs))+'; Path=/; Max-Age=31536000; SameSite=Lax';}catch{}
+    }
+  }
   function applyPersonalAppearance(prefs){
-    if(!prefs||typeof prefs!=='object')return;
-    const loc=['tr','en','ar'].includes(prefs.ui_locale)?prefs.ui_locale:'tr';
-    const theme=['system','light','dark'].includes(prefs.theme_mode)?prefs.theme_mode:'system';
+    const canonical=normalizePersonalAppearance(prefs);
+    if(!canonical)return null;
+    const loc=canonical.ui_locale;
+    const theme=canonical.theme_mode;
     const prefersDark=typeof window!=='undefined'&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-color-scheme: dark)').matches;
     const resolvedTheme=theme==='system'?(prefersDark?'dark':'light'):theme;
     if(typeof document!=='undefined'&&document.documentElement){
-      document.documentElement.lang=loc==='tr'?'tr-TR':loc;
-      document.documentElement.dir=loc==='ar'?'rtl':'ltr';
+      // Console copy remains Turkish until a complete locale resource is active.
+      // Keep assistive-technology metadata aligned with the rendered content.
+      document.documentElement.lang='tr-TR';
+      document.documentElement.dir='ltr';
       document.documentElement.setAttribute('data-theme',resolvedTheme);
       document.documentElement.setAttribute('data-theme-mode',theme);
     }
     const form=el('personal-appearance-panel');
     if(form&&form.elements){
       if(form.elements.ui_locale)form.elements.ui_locale.value=loc;
-      if(form.elements.display_currency&&['TRY','USD','EUR'].includes(prefs.display_currency))form.elements.display_currency.value=prefs.display_currency;
+      if(form.elements.display_currency)form.elements.display_currency.value=canonical.display_currency;
+      if(form.elements.navigation_country&&Array.from(form.elements.navigation_country.options||[]).some(o=>o.value===canonical.navigation_country))form.elements.navigation_country.value=canonical.navigation_country;
       if(form.elements.theme_mode)form.elements.theme_mode.value=theme;
     }
+    return canonical;
   }
   function readAppearanceCookie(){
     if(typeof document==='undefined'||typeof document.cookie!=='string')return null;
@@ -45,17 +74,18 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     if(!hit)return null;
     try{return JSON.parse(decodeURIComponent(hit.slice(14)));}catch{return null;}
   }
-  {const saved=readAppearanceCookie();if(saved)applyPersonalAppearance(saved);}
-  // KM-20 (#780): server-authoritative preferences win after login.
-  // Cookie above is only the pre-login helper; once a session exists we
-  // fetch canonical preferences and re-apply (same Person, any device).
+  {const saved=readAppearanceCookie();const applied=saved?applyPersonalAppearance(saved):null;if(applied)lastAcceptedPersonalAppearance=applied;}
+  // The cookie is a pre-login helper; a complete server record is canonical after login.
   async function refreshPersonalAppearance(){
     if(typeof fetch!=='function')return;
     try{
       const r=await fetch('/personal/appearance',{credentials:'same-origin'});
       if(!r.ok)return;
       const d=await r.json().catch(()=>null);
-      if(d&&d.preferences)applyPersonalAppearance(d.preferences);
+      if(d&&isCompletePersonalAppearance(d.preferences)){
+        const applied=applyPersonalAppearance(d.preferences);
+        if(applied){lastAcceptedPersonalAppearance=applied;writeAppearanceCookie(applied);}
+      }
     }catch{}
   }
   void refreshPersonalAppearance();
@@ -63,25 +93,26 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
     el('personal-appearance-panel').onsubmit=async e=>{
       e.preventDefault();
       const f=e.target;
-      const prefs={
+      const prefs=normalizePersonalAppearance({
         ui_locale:f.elements.ui_locale?f.elements.ui_locale.value:'tr',
         display_currency:f.elements.display_currency?f.elements.display_currency.value:'TRY',
         navigation_country:f.elements.navigation_country?f.elements.navigation_country.value:'TR',
         theme_mode:f.elements.theme_mode?f.elements.theme_mode.value:'system'
-      };
-      if(typeof document!=='undefined'){
-        document.cookie='da_appearance='+encodeURIComponent(JSON.stringify(prefs))+'; Path=/; Max-Age=31536000; SameSite=Lax';
-      }
-      applyPersonalAppearance(prefs);
+      });
       const statusEl=el('personal-appearance-status');
       try{
         const r=await fetch('/personal/appearance',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','x-csrf-token':csrf},body:JSON.stringify(prefs)});
         if(!r.ok)throw new Error('save-failed');
-        const d=await r.json().catch(()=>({}));
-        if(d&&d.preferences)applyPersonalAppearance(d.preferences);
+        const d=await r.json().catch(()=>null);
+        if(!d||!isCompletePersonalAppearance(d.preferences))throw new Error('invalid-save-response');
+        const applied=applyPersonalAppearance(d.preferences);
+        if(!applied)throw new Error('invalid-save-response');
+        lastAcceptedPersonalAppearance=applied;
+        writeAppearanceCookie(applied);
         statusEl.textContent='Kişisel görünüm tercihleri kaydedildi.';
       }catch{
-        statusEl.textContent='Tercihler sunucuya kaydedilemedi. Oturumunuzun güncel olduğundan emin olup yeniden deneyin.';
+        applyPersonalAppearance(lastAcceptedPersonalAppearance);
+        statusEl.textContent='Tercihler sunucuya kaydedilemedi veya doğrulanamadı. Oturumunuzun güncel olduğundan emin olup yeniden deneyin.';
       }
     };
   }
