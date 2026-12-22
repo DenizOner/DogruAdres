@@ -107,6 +107,15 @@ jobs:
           start_redis
           wait_redis
 
+          # Exercise the exact Medusa 2.22.3 transitive session-store packages
+          # without installing dependencies into the repository checkout.
+          SESSION_NPM_PREFIX="$RUNNER_TEMP/redis-session-acl"
+          npm install --prefix "$SESSION_NPM_PREFIX" --ignore-scripts --no-audit --no-fund --no-save --package-lock=false \
+            ioredis@5.11.1 connect-redis@5.2.0 express-session@1.19.0
+          NODE_PATH="$SESSION_NPM_PREFIX/node_modules" \
+            REDIS_SESSION_TEST_URL="redis://medusa_session:$SESSION_PASS@127.0.0.1:16379" \
+            node quality/ci/redis-session-acl.integration.cjs
+
           docker inspect redis-acl-template-test | REDIS_NETWORK="$REDIS_NETWORK" node -e '
             let raw = "";
             process.stdin.on("data", d => raw += d);

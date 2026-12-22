@@ -34,6 +34,13 @@ test("ACL defaults to deny-all and grants no wildcard commands, keys, or channel
 })
 
 
+test("Medusa session user has only the exact tested connect-redis runtime permissions", () => {
+  assert.match(acl, /^user medusa_session on >REPLACE_WITH_STRONG_SESSION_PASSWORD resetkeys resetchannels -@all \\+get \\+set \\+expire \\+del \\+client\\|setinfo ~sess:\\*$/m)
+  assert.match(workflow, /ioredis@5\\.11\\.1 connect-redis@5\\.2\\.0 express-session@1\\.19\\.0/)
+  assert.match(workflow, /redis-session-acl\\.integration\\.cjs/)
+  assert.match(readFileSync(new URL("./redis-session-acl.integration.cjs", import.meta.url), "utf8"), /store, "set"/)
+})
+
 test("Redis healthcheck identity is restricted to PING", () => {
   assert.match(acl, /^user redis_health on >REPLACE_WITH_STRONG_HEALTH_PASSWORD resetkeys resetchannels -@all \+ping$/m)
   assert.match(workflow, /--health-cmd/)

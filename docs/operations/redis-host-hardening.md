@@ -18,7 +18,7 @@ This runbook hardens the existing standalone `redis7` Docker container on `dogru
 
 ## Hardening Plan (Requires Separate Production Approval)
 
-1. **ACL & Authentication:** The checked-in ACL template disables `default` and gives both service users no command, key, or channel permissions. The ACL file contains only Redis `user` directives; keep explanatory comments in this runbook because Redis 7.4 rejects comment lines in an ACL file. This is deliberately non-operational. Inventory the actual Medusa session, BullMQ/Event Bus, and other Redis commands plus key/channel prefixes; prove the smallest allowlist in isolated integration tests before granting any command or key/channel access. Update every consumer (`REDIS_URL` and `EVENTS_REDIS_URL`) with authenticated URLs before disabling the default user. Store the real `users.acl` outside Git with mode `0600` and the container UID as owner.
+1. **ACL & Authentication:** The checked-in ACL template disables `default`; `medusa_session` has only the verified runtime session-store commands on `sess:*`, `redis_health` has `PING` only, and `medusa_events` remains deny-all until BullMQ's exact command/key/channel contract is tested. The ACL file contains only Redis `user` directives; keep explanatory comments in this runbook because Redis 7.4 rejects comment lines in an ACL file. This is deliberately non-operational. Inventory the actual Medusa session, BullMQ/Event Bus, and other Redis commands plus key/channel prefixes; prove the smallest allowlist in isolated integration tests before granting any command or key/channel access. Update every consumer (`REDIS_URL` and `EVENTS_REDIS_URL`) with authenticated URLs before disabling the default user. Store the real `users.acl` outside Git with mode `0600` and the container UID as owner.
 2. **Docker boundary:** Keep the Docker host publish bound to `127.0.0.1:6379:6379`. Inside the container, use `bind 0.0.0.0` so Redis accepts Docker-forwarded connections. Move Redis to a dedicated user-defined bridge network containing only Redis; leave `postgres16` on its existing network. The API is host-based and requires only the loopback-published port, so Redis and PostgreSQL do not need container-to-container connectivity. The isolated CI integration creates a dedicated per-run Docker network and asserts Redis has exactly that one network attachment, with loopback-only host publication.
 3. **Memory Budget:** Keep `maxmemory-policy noeviction` (appropriate for BullMQ). The template intentionally leaves `maxmemory` unset; do not activate it until peak session/queue use and host contention are measured, then set a real cap and validate OOM behavior. `noeviction` alone does not bound memory.
 4. **Persistence & Recovery:** Preserve the existing `redis_data` volume; do not remove it during container recreation. Back up `/data/appendonlydir` and `dump.rdb` before maintenance.
@@ -44,3 +44,19 @@ This migration must be performed only after the ACL allowlist, authenticated hea
 ### Healthcheck secret handling
 
 The hardened ACL template adds `redis_health` with permission for `PING` only. On container recreation, provision a separate random password outside the repository, mount it read-only at `/run/secrets/redis-health-password`, and set file ownership so the Redis container user can read it. Docker's healthcheck reads that file into `REDISCLI_AUTH` for `redis-cli --user redis_health PING`; the password must never appear in command-line arguments, Docker labels, or logs. The CI test uses a disposable password file and proves this identity cannot read application keys.
+
+
+## Verified Medusa session-store ACL
+
+The pinned Medusa 2.22.3 workspace uses `connect-redis@5.2.0` with `ioredis@5.11.1` for Express sessions when `projectConfig.redisUrl` is set. The exact `connect-redis@5.2.0` runtime methods used by the request lifecycle are:
+
+- `GET sess:<session-id>`
+- `SET sess:<session-id> <serialized-session> EX <ttl>`
+- `EXPIRE sess:<session-id> <ttl>`
+- `DEL sess:<session-id>`
+
+The session ACL allows only `GET`, `SET`, `EXPIRE`, `DEL`, and the ioredis connection handshake subcommand `CLIENT SETINFO`, with key access limited to `sess:*`. It does not allow `PING`, `SCAN`, `KEYS`, database-wide commands, or reads outside the session prefix. The isolated Redis integration installs the exact pinned package versions into a temporary runner directory and executes the real RedisStore get/set/touch/destroy flow, then proves denied commands and out-of-prefix keys return `NOPERM`.
+
+Maintenance methods in connect-redis (such as listing or clearing all sessions) are intentionally not granted to the runtime identity. If operational session maintenance is required later, it needs a separate audited administrative path.
+
+The `medusa_events` account remains deny-all. The official Medusa 2.22.3 Event Bus uses BullMQ 5.13.0 and ioredis 5.11.1, with queue prefix `RedisEventBusService`, queue name default `events-queue`, plus grouped-event staging keys. Its exact command, key, and channel allowlist still needs a dedicated restricted-user integration test before any production activation.
