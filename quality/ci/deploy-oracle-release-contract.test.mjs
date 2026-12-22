@@ -79,6 +79,83 @@ test("activation is serialized, probes before cutover and retains rollback state
   ]) assert.ok(script.includes(required), required)
 })
 
+
+test("a failed automatic rollback leaves a run-owned lock that only the same run can resume", async () => {
+  const acquire = script.match(/acquire_lock\(\) \{[\s\S]*?\n\}/)?.[0]
+  const release = script.match(/release_lock\(\) \{[\s\S]*?\n\}/)?.[0]
+  const cleanup = script.match(/activation_exit_cleanup\(\) \{[\s\S]*?\n\}/)?.[0]
+  const rollbackCleanup = script.match(/rollback_exit_cleanup\(\) \{[\s\S]*?\n\}/)?.[0]
+  assert.ok(acquire && release && cleanup && rollbackCleanup, "run-owned lock and cleanup functions must exist")
+  assert.match(script, /acquire_lock\n    ROLLBACK_COMPLETED=false\n    trap rollback_exit_cleanup EXIT/)
+  assert.match(script, /Another deployment run owns the activation lock/)
+  assert.match(script, /The same run may reacquire its lock after an automatic rollback failure/)
+
+  const { mkdtempSync, mkdirSync, writeFileSync, existsSync, readFileSync, rmSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const { tmpdir } = await import("node:os")
+  const root = mkdtempSync(join(tmpdir(), "da-owned-lock-recovery-"))
+  try {
+    const lock = join(root, ".lock")
+    const state = join(root, "state.json")
+    writeFileSync(state, "{}")
+    const phaseOne = [
+      "set -e",
+      "RUN_ID=run-123",
+      \`LOCK_DIR=\${JSON.stringify(lock)}\`,
+      \`STATE_FILE=\${JSON.stringify(state)}\`,
+      'API_PROBE=""',
+      'STORE_PROBE=""',
+      'ROLLBACK_REQUIRED=true',
+      'PRESERVE_STATE=false',
+      'delete_pm2() { :; }',
+      'rollback_state() { return 1; }',
+      acquire,
+      release,
+      cleanup,
+      'acquire_lock',
+      'trap activation_exit_cleanup EXIT',
+      'exit 7',
+    ].join("\n")
+    const failed = spawnSync("bash", ["-c", phaseOne], { encoding: "utf8" })
+    assert.equal(failed.status, 7, failed.stderr || failed.stdout)
+    assert.equal(existsSync(state), true, "failed automatic rollback must preserve state")
+    assert.equal(existsSync(lock), true, "failed automatic rollback must retain the lock")
+    assert.equal(readFileSync(join(lock, "run-id"), "utf8").trim(), "run-123")
+
+    const otherRun = [
+      "set -e",
+      "RUN_ID=run-456",
+      \`LOCK_DIR=\${JSON.stringify(lock)}\`,
+      acquire,
+      'acquire_lock',
+    ].join("\n")
+    const denied = spawnSync("bash", ["-c", otherRun], { encoding: "utf8" })
+    assert.notEqual(denied.status, 0, "a different run must not take over the failed rollback lock")
+    assert.equal(readFileSync(join(lock, "run-id"), "utf8").trim(), "run-123")
+
+    const retry = [
+      "set -e",
+      "RUN_ID=run-123",
+      \`LOCK_DIR=\${JSON.stringify(lock)}\`,
+      \`STATE_FILE=\${JSON.stringify(state)}\`,
+      "ROLLBACK_COMPLETED=false",
+      acquire,
+      release,
+      rollbackCleanup,
+      'trap rollback_exit_cleanup EXIT',
+      'acquire_lock',
+      'rm -f "$STATE_FILE"',
+      "ROLLBACK_COMPLETED=true",
+    ].join("\n")
+    const recovered = spawnSync("bash", ["-c", retry], { encoding: "utf8" })
+    assert.equal(recovered.status, 0, recovered.stderr || recovered.stdout)
+    assert.equal(existsSync(state), false, "successful explicit recovery clears rollback state")
+    assert.equal(existsSync(lock), false, "successful explicit recovery releases the owned lock")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test("database migration deltas fail closed and are never run by this script", () => {
   assert.ok(script.includes("migration_files="))
   assert.ok(script.includes("Database migration delta detected; refusing deployment"))

@@ -22,6 +22,7 @@ API_PROBE=""
 STORE_PROBE=""
 ROLLBACK_REQUIRED=false
 PRESERVE_STATE=false
+ROLLBACK_COMPLETED=false
 API_NAME="dogruadres-api"
 STORE_NAME="dogruadres-storefront"
 BASH_BIN="$(command -v bash)"
@@ -32,6 +33,43 @@ PM2_BIN="$(command -v pm2)"
 die() { printf 'ERROR: %s\n' "$1" >&2; exit 1; }
 safe_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]] || die "Invalid deployment SHA."; }
 safe_id() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || die "Invalid deployment ID."; }
+
+acquire_lock() {
+  if mkdir "$LOCK_DIR" 2>/dev/null; then
+    printf '%s\\n' "$RUN_ID" > "$LOCK_DIR/run-id" || die "Could not persist deployment lock owner."
+    chmod 600 "$LOCK_DIR/run-id"
+    return 0
+  fi
+
+  local owner=""
+  if [[ -f "$LOCK_DIR/run-id" ]]; then
+    IFS= read -r owner < "$LOCK_DIR/run-id" || true
+  fi
+  [[ "$owner" == "$RUN_ID" ]] || die "Another deployment run owns the activation lock."
+  # The same run may reacquire its lock after an automatic rollback failure.
+  return 0
+}
+
+release_lock() {
+  [[ -d "$LOCK_DIR" ]] || return 0
+  local owner=""
+  [[ -f "$LOCK_DIR/run-id" ]] || return 1
+  IFS= read -r owner < "$LOCK_DIR/run-id" || true
+  [[ "$owner" == "$RUN_ID" ]] || return 1
+  rm -f "$LOCK_DIR/run-id"
+  rmdir "$LOCK_DIR"
+}
+
+rollback_exit_cleanup() {
+  local exit_code=$?
+  trap - EXIT
+  if [[ "$ROLLBACK_COMPLETED" == "true" ]]; then
+    release_lock || printf 'WARNING: rollback succeeded but its owned lock could not be released.\\n' >&2
+  else
+    printf 'ERROR: explicit rollback failed; state and run-owned activation lock retained for retry.\\n' >&2
+  fi
+  exit "$exit_code"
+}
 
 atomic_link() {
   local target="$1" dest="$2" tmp
@@ -254,7 +292,7 @@ activation_exit_cleanup() {
   if [[ "$cleanup_ok" == "true" ]]; then
     [[ -n "$API_PROBE" ]] && delete_pm2 "$API_PROBE" || true
     [[ -n "$STORE_PROBE" ]] && delete_pm2 "$STORE_PROBE" || true
-    rmdir "$LOCK_DIR" 2>/dev/null || true
+    release_lock || true
   fi
   exit "$exit_code"
 }
@@ -317,7 +355,7 @@ activate() {
   fi
   mkdir -p "$STATE_DIR"
   chmod 700 "$STATE_DIR"
-  mkdir "$LOCK_DIR" 2>/dev/null || die "Another deployment activation is already in progress."
+  acquire_lock
 
   API_PROBE="dogruadres-api-probe-$RUN_ID"
   STORE_PROBE="dogruadres-storefront-probe-$RUN_ID"
@@ -366,7 +404,7 @@ finalize() {
   safe_sha "$SHA"
   safe_id "$RUN_ID"
   [[ -f "$STATE_FILE" ]] || die "Deployment state is missing."
-  mkdir "$LOCK_DIR" 2>/dev/null || die "Another deployment operation is in progress."
+  acquire_lock
   local remote_sha expected_release current_release pm2_json
   remote_sha="$(git -C "$ROOT" ls-remote origin refs/heads/main | awk 'NR==1 {print $1}')"
   [[ "$remote_sha" == "$SHA" ]] || die "origin/main advanced before finalization."
@@ -374,7 +412,7 @@ finalize() {
   current_release="$(readlink -f "$ROOT/current" 2>/dev/null || true)"
   [[ "$current_release" == "$expected_release" ]] || die "current symlink does not point at the expected release."
   pm2_json="$STATE_DIR/.pm2-finalize-$RUN_ID.json"
-  trap 'rm -f "$pm2_json"; rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
+  trap 'rm -f "$pm2_json"; release_lock || true' EXIT
   "$PM2_BIN" jlist > "$pm2_json"
   chmod 600 "$pm2_json"
   "$NODE_BIN" - "$pm2_json" "$expected_release" <<'NODE'
@@ -408,9 +446,11 @@ case "$ACTION" in
   finalize) finalize ;;
   rollback)
     safe_id "$RUN_ID"
-    mkdir "$LOCK_DIR" 2>/dev/null || die "Another deployment operation is in progress."
-    trap 'rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
+    acquire_lock
+    ROLLBACK_COMPLETED=false
+    trap rollback_exit_cleanup EXIT
     rollback_state "$STATE_FILE"
+    ROLLBACK_COMPLETED=true
     ;;
   *) die "Unknown action." ;;
 esac
