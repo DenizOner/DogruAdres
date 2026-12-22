@@ -140,38 +140,6 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
       }
       if (identity.stage !== 'check') {
         if (run.conclusion !== 'success') {
-          const statuses = await github.listCommitStatuses(installationId, identity.headSha)
-          const latest = statuses.filter(item => item.context === FRESHNESS_CONTEXT)
-            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
-          if (latest?.state === 'pending' && latest.creator?.type === 'Bot' && latest.creator?.login === appBotLogin) {
-            await github.createCommitStatus(installationId, {
-              headSha: identity.headSha, state: 'error',
-              description: 'PR feedback preflight stage failed; rerun the stage before final check.',
-              targetUrl: 'https://github.com/' + REPOSITORY + '/actions/runs/' + runId
-            })
-          }
-          await deliveryStore.markGateRunCompleted(runId, runAttempt)
-          return { preflight: 'failed', stage: identity.stage, prNumber: identity.prNumber, conclusion: run.conclusion }
-        }
-        // A successful preparatory stage never clears the merge barrier.
-        // Only the final check stage may publish success for the current generation.
-        await deliveryStore.markGateRunCompleted(runId, runAttempt)
-        return { preflight: 'stage_completed_pending', stage: identity.stage, prNumber: identity.prNumber }
-      }
-
-      if (run.conclusion !== 'success') {
-        const statuses = await github.listCommitStatuses(installationId, identity.headSha)
-        const latest = statuses.filter(item => item.context === FRESHNESS_CONTEXT)
-          .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
-        if (latest?.state === 'pending' && latest.creator?.type === 'Bot' && latest.creator?.login === appBotLogin) {
-          await github.createCommitStatus(installationId, {
-            headSha: identity.headSha, state: 'error',
-            description: 'Final PR feedback preflight did not pass.',
-            targetUrl: 'https://github.com/' + REPOSITORY + '/actions/runs/' + runId
-          })
-        }
-        await deliveryStore.markGateRunCompleted(runId, runAttempt)
-      if (run.conclusion !== 'success') {
         const statuses = await github.listCommitStatuses(installationId, identity.headSha)
         const latest = statuses.filter(item => item.context === FRESHNESS_CONTEXT)
           .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
@@ -185,7 +153,6 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         await deliveryStore.markGateRunCompleted(runId, runAttempt)
         return { preflight: 'failed', prNumber: identity.prNumber, conclusion: run.conclusion }
       }
-
       // Re-read after the final gate has settled. The status is completed only
       // when this exact App's latest status is still pending and no later
       // webhook generation has been processed for the PR.
