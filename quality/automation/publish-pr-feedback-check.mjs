@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -59,7 +59,6 @@ export function buildCheckRunPayload({ repo, pr, head, conclusion, runId, runAtt
 }
 
 function findFiles(root) {
-  const { readdirSync, statSync } = require('node:fs')
   const found = {}
   const walk = (dir) => {
     for (const name of readdirSync(dir)) {
@@ -117,7 +116,8 @@ function main() {
   const gateResult = JSON.parse(readFileSync(artifactFiles['gate-result.json'], 'utf8'))
   const gateOutput = artifactFiles['gate-output.txt']
     ? readFileSync(artifactFiles['gate-output.txt'], 'utf8') : ''
-  const gateFailed = workflowRun.conclusion !== 'success' || gateResult.exit_code !== 0
+  const gateFailed = workflowRun.conclusion !== 'success' || gateResult.exit_code !== 0 ||
+    !Number.isInteger(gateResult.exit_code)
   let conclusion = 'failure'
   let summary = gateFailed
     ? 'The owner-dispatched final preflight did not pass. Review the exact source workflow artifact and rerun the normal check after remediation.'
