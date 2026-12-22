@@ -98,17 +98,10 @@ jobs:
           fi
           bun install --frozen-lockfile
 
-          # Build both production artifacts before taking the migration backup or
-          # changing the live database. A compile failure must never advance schema.
-          cd "$HOME/DogruAdres/packages/api"
-          bun run build
-          cd "$HOME/DogruAdres/apps/storefront"
-          bun run build
-
           # Production migration window (owner-authorized 2026-12-13):
           # full pg_dump backup FIRST, then the real Medusa migrator.
-          # Any failure aborts before service restart; only successful builds
-          # are allowed to reach the production backup/migration window.
+          # Any failure aborts the deploy BEFORE build/restart, so the
+          # currently running code keeps serving the current schema.
           # The backup/connection values are read only on the server and
           # never printed. Migrations are ledger-tracked and idempotent:
           # already-applied migrations are skipped on later runs.
@@ -182,6 +175,11 @@ jobs:
           ls -t "$BACKUP_DIR"/pre-migrate-*.sql 2>/dev/null | tail -n +8 | xargs -r rm -f || true
           bun x medusa db:migrate
           echo "Medusa migrations applied (ledger-verified by the migrator)."
+
+          bun run build
+
+          cd "$HOME/DogruAdres/apps/storefront"
+          bun run build
 
           pm2 restart all --update-env
           pm2 status

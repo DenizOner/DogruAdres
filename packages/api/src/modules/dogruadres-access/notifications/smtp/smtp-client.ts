@@ -323,7 +323,7 @@ export class SmtpConnection {
         resolve()
       })
 
-      tlsSocket.once("error", (err: Error) => {
+      tlsSocket.once("error", (err) => {
         reject(new Error(`STARTTLS handshake failed: ${err.message}`))
       })
     })

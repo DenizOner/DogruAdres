@@ -2,6 +2,7 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import { ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { createHash } from "node:crypto"
+import { confirmNativeVerificationOnce } from "../../../infrastructure/auth/confirm-verification-once"
 import { z } from "@medusajs/framework/zod"
 
 export const AUTHENTICATE = false
@@ -166,11 +167,13 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
 
   try {
     const authService: IAuthModuleService = req.scope.resolve(Modules.AUTH)
+    const manager = (authService as any).baseRepository_
+    const diagnosticLogger = req.scope.resolve(ContainerRegistrationKeys.LOGGER)
 
-    await authService.confirmAuthVerification({
+    await confirmNativeVerificationOnce(manager, authService, {
       code: rawToken,
       code_provider: "token",
-    })
+    }, diagnosticLogger)
 
     return res.status(200).json({
       ok: true,
