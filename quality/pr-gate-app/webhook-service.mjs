@@ -75,7 +75,7 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
       return { ignored: true, reason: 'workflow_run_not_trusted_owner_preflight' }
     }
     const identity = parsePreflightDisplayTitle(run.display_title)
-    if (!identity || identity.stage !== 'check') return { ignored: true, reason: 'preflight_run_not_final_check_stage' }
+    if (!identity) return { ignored: true, reason: 'preflight_run_identity_missing_or_invalid' }
     if (!['in_progress', 'completed'].includes(run.status) ||
         (action === 'completed' && run.status !== 'completed')) {
       throw Error('Trusted preflight workflow event action/status mismatch')
@@ -103,11 +103,11 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         const pending = await github.createPendingStatus(installationId, {
           prNumber: identity.prNumber, headSha: identity.headSha,
           deliveryId: 'preflight:' + runId + ':' + runAttempt,
-          reason: 'trusted_final_preflight_started_run_' + runId + '_attempt_' + runAttempt
+          reason: 'trusted_preflight_started_stage_' + identity.stage + '_run_' + runId + '_attempt_' + runAttempt
         })
         const record = await deliveryStore.beginGateRun({
           runId, runAttempt, prNumber: identity.prNumber, headSha: identity.headSha,
-          baseSha: identity.baseSha, feedbackVersion: identity.feedbackVersion,
+          baseSha: identity.baseSha, feedbackVersion: identity.feedbackVersion, stage: identity.stage,
           startedAt: run.run_started_at ?? run.created_at
         })
         return { preflight: 'started', prNumber: identity.prNumber, generation: record.generation, statusId: pending.id }
@@ -125,11 +125,11 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         await github.createPendingStatus(installationId, {
           prNumber: identity.prNumber, headSha: identity.headSha,
           deliveryId: 'preflight:' + runId + ':' + runAttempt,
-          reason: 'trusted_final_preflight_completion_reconciliation_run_' + runId + '_attempt_' + runAttempt
+          reason: 'trusted_preflight_completion_reconciliation_stage_' + identity.stage + '_run_' + runId + '_attempt_' + runAttempt
         })
         record = await deliveryStore.beginGateRun({
           runId, runAttempt, prNumber: identity.prNumber, headSha: identity.headSha,
-          baseSha: identity.baseSha, feedbackVersion: identity.feedbackVersion,
+          baseSha: identity.baseSha, feedbackVersion: identity.feedbackVersion, stage: identity.stage,
           startedAt: run.run_started_at ?? run.created_at
         })
       }
@@ -138,6 +138,39 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         await deliveryStore.markGateRunCompleted(runId, runAttempt)
         return { ignored: true, reason: 'newer_feedback_generation_superseded_preflight' }
       }
+      if (identity.stage !== 'check') {
+        if (run.conclusion !== 'success') {
+          const statuses = await github.listCommitStatuses(installationId, identity.headSha)
+          const latest = statuses.filter(item => item.context === FRESHNESS_CONTEXT)
+            .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
+          if (latest?.state === 'pending' && latest.creator?.type === 'Bot' && latest.creator?.login === appBotLogin) {
+            await github.createCommitStatus(installationId, {
+              headSha: identity.headSha, state: 'error',
+              description: 'PR feedback preflight stage failed; rerun the stage before final check.',
+              targetUrl: 'https://github.com/' + REPOSITORY + '/actions/runs/' + runId
+            })
+          }
+          await deliveryStore.markGateRunCompleted(runId, runAttempt)
+          return { preflight: 'failed', stage: identity.stage, prNumber: identity.prNumber, conclusion: run.conclusion }
+        }
+        // A successful preparatory stage never clears the merge barrier.
+        // Only the final check stage may publish success for the current generation.
+        await deliveryStore.markGateRunCompleted(runId, runAttempt)
+        return { preflight: 'stage_completed_pending', stage: identity.stage, prNumber: identity.prNumber }
+      }
+
+      if (run.conclusion !== 'success') {
+        const statuses = await github.listCommitStatuses(installationId, identity.headSha)
+        const latest = statuses.filter(item => item.context === FRESHNESS_CONTEXT)
+          .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
+        if (latest?.state === 'pending' && latest.creator?.type === 'Bot' && latest.creator?.login === appBotLogin) {
+          await github.createCommitStatus(installationId, {
+            headSha: identity.headSha, state: 'error',
+            description: 'Final PR feedback preflight did not pass.',
+            targetUrl: 'https://github.com/' + REPOSITORY + '/actions/runs/' + runId
+          })
+        }
+        await deliveryStore.markGateRunCompleted(runId, runAttempt)
       if (run.conclusion !== 'success') {
         const statuses = await github.listCommitStatuses(installationId, identity.headSha)
         const latest = statuses.filter(item => item.context === FRESHNESS_CONTEXT)
