@@ -32,6 +32,7 @@ describe("verify-email route unit tests", () => {
       if (key === ContainerRegistrationKeys.LOGGER) return diagnosticLogger
       return authService
     })
+    authService.baseRepository_ = manager
     return { scope: { resolve }, query, knex, manager, transactionManager, diagnosticLogger }
   }
 

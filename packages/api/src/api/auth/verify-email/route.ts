@@ -167,7 +167,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
 
   try {
     const authService: IAuthModuleService = req.scope.resolve(Modules.AUTH)
-    const manager = req.scope.resolve(ContainerRegistrationKeys.MANAGER)
+    const manager = (authService as any).baseRepository_
     const diagnosticLogger = req.scope.resolve(ContainerRegistrationKeys.LOGGER)
 
     await confirmNativeVerificationOnce(manager, authService, {

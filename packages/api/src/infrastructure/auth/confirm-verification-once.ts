@@ -2,44 +2,44 @@ import type { IAuthModuleService } from "@medusajs/framework/types"
 import { createHash } from "node:crypto"
 
 type ConfirmationData = Parameters<IAuthModuleService["confirmAuthVerification"]>[0]
-type TransactionManagerLike = { getTransactionContext: () => any }
-type DiagnosticLogger = { error?: (messageOrError: string | Error, error?: Error) => void }
-type ManagerLike = {
-  transaction?: (callback: (transactionManager: TransactionManagerLike) => Promise<any>) => Promise<any>
-  transactional?: (callback: (transactionManager: TransactionManagerLike) => Promise<any>) => Promise<any>
+type TransactionManagerLike = { getTransactionContext?: () => any }
+type RepositoryLike = {
+  transaction: (callback: (transactionManager: TransactionManagerLike) => Promise<any>) => Promise<any>
+}
+type DiagnosticLoggerLike = {
+  error?: (message: string, metadata: Record<string, unknown>) => void
 }
 
 /**
- * Medusa's native token provider reads then updates a verification row. Run
- * that provider inside a transaction and lock its exact token-hash row using
- * the transaction Knex context. Pass the same transactionManager back into
- * Auth so provider read/update remain inside the locked transaction.
+ * Medusa 2.22.3's native token provider reads then updates a verification row.
+ * Use AuthModuleService.baseRepository_'s real MikroORM transaction, lock the
+ * exact SHA-256 token row, then invoke native Auth with that same manager.
+ * This serializes requests across API instances without replacing Medusa's
+ * token validity, expiry, or persistence behavior.
  */
 export async function confirmNativeVerificationOnce(
-  manager: unknown,
+  repository: unknown,
   authService: IAuthModuleService,
   data: ConfirmationData,
-  diagnosticLogger?: DiagnosticLogger,
+  diagnosticLogger?: DiagnosticLoggerLike,
 ): Promise<Awaited<ReturnType<IAuthModuleService["confirmAuthVerification"]>>> {
   const provider = data.code_provider ?? "token"
   const input = { ...data, code_provider: provider }
 
-  // Only the installed token provider has the SHA-256 token_hash row used here.
   if (provider !== "token") {
     return authService.confirmAuthVerification(input)
   }
 
+  const transactionalRepository = repository as RepositoryLike
   const tokenHash = createHash("sha256").update(data.code).digest("hex")
-  const rootManager = manager as ManagerLike
-  let stage = "root_manager"
+  let stage = "repository_transaction"
+
   try {
-    const transactionMethod = rootManager?.transaction ?? rootManager?.transactional
-    if (typeof transactionMethod !== "function") {
-      throw new Error("Native verification confirmation requires a transaction-capable manager")
+    if (!transactionalRepository || typeof transactionalRepository.transaction !== "function") {
+      throw new Error("Native verification confirmation requires an Auth repository transaction")
     }
 
-    stage = "transaction"
-    return await transactionMethod.call(rootManager, async (transactionManager: TransactionManagerLike) => {
+    return await transactionalRepository.transaction(async (transactionManager) => {
       stage = "transaction_context"
       const knex = transactionManager?.getTransactionContext?.()
       if (!knex) {
@@ -58,18 +58,15 @@ export async function confirmNativeVerificationOnce(
     })
   } catch (error) {
     const failure = error as { name?: unknown; code?: unknown }
-    const safeName = typeof failure?.name === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(failure.name)
-      ? failure.name
-      : "Error"
-    const safeCode = typeof failure?.code === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(failure.code)
-      ? failure.code
-      : undefined
-    const details = { stage, name: safeName, code: safeCode }
-    const diagnosticMessage = "[DogruAdres] native verification confirmation failed " + JSON.stringify(details)
+    const metadata = {
+      stage,
+      name: typeof failure?.name === "string" ? failure.name : "Error",
+      code: typeof failure?.code === "string" && failure.code.length <= 64 ? failure.code : undefined,
+    }
     if (typeof diagnosticLogger?.error === "function") {
-      diagnosticLogger.error(diagnosticMessage)
+      diagnosticLogger.error("[DogruAdres] native verification confirmation failed", metadata)
     } else {
-      console.error(diagnosticMessage)
+      console.error("[DogruAdres] native verification confirmation failed", metadata)
     }
     throw error
   }
