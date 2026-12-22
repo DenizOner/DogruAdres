@@ -1000,7 +1000,7 @@ jobs:
   mfa-postgres16:
     # Preserve isolated workflow_dispatch even though static intentionally skips on dispatch.
     needs: static
-    if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.decision_mfa_postgres == 'RUN' || needs.static.outputs.decision_mfa_postgres == 'FULL_FALLBACK'))) }}
+    if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && (needs.static.result != 'success' || needs.static.outputs.decision_mfa_postgres == 'RUN' || needs.static.outputs.decision_mfa_postgres == 'FULL_FALLBACK'))) }}
     name: MFA migration and transaction — isolated PostgreSQL 16
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -1111,8 +1111,9 @@ jobs:
           # #779 G03: Organization official company profile (Owner gate,
           # audit+outbox atomicity, missing-field reporting) on real PG16.
           bun integration-tests/postgres/organization-profile.pg16.test.ts
+      # KM-09 is a critical identity boundary: classifier-selected native PG16 proof is required on Draft as well as ready PRs.
       - name: KM-09 native personal registration and email ownership — HTTP/SMTP/Chrome/PG16
-        if: github.event_name == 'pull_request' && github.event.pull_request.draft == false
+        if: github.event_name == 'pull_request'
         working-directory: packages/api
         env:
           CI: 'true'
