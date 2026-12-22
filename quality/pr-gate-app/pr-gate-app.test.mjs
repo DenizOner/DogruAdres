@@ -298,7 +298,7 @@ test('App client verifies its slug, caches installation tokens and publishes exa
   assert.equal(detail.status_code, 0)
   assert.equal(calls.filter(call => call.url.endsWith('/app/installations/' + installationId + '/access_tokens')).length, 1)
 })
-test('App client feedback source fingerprint is stable across learning-slot edits and changes for new feedback', async () => {
+test('App client feedback source fingerprint changes for learning checkpoint edits and new feedback', async () => {
   const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
   const pem = privateKey.export({ type: 'pkcs8', format: 'pem' })
   const bodyPrefix = 'Product task context\n\nAcceptance criteria'
@@ -374,8 +374,8 @@ test('App client feedback source fingerprint is stable across learning-slot edit
   const first = await client.getPullRequestFeedbackFingerprint(installationId, 17)
   body = bodyPrefix + '\n\n<!-- da-learning-checkpoint:v1 -->\n{"phase":"final","version":2}\n<!-- /da-learning-checkpoint:v1 -->'
   const learningOnly = await client.getPullRequestFeedbackFingerprint(installationId, 17)
-  assert.equal(learningOnly.feedbackSourceFingerprint, first.feedbackSourceFingerprint,
-    'learning slot changes must not self-invalidate the feedback source snapshot')
+  assert.notEqual(learningOnly.feedbackSourceFingerprint, first.feedbackSourceFingerprint,
+    'a learning checkpoint edit during a preflight must change the source fingerprint and prevent stale finalization')
   extraComment = true
   const withComment = await client.getPullRequestFeedbackFingerprint(installationId, 17)
   assert.notEqual(withComment.feedbackSourceFingerprint, first.feedbackSourceFingerprint,
