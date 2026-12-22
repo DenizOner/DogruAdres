@@ -16,7 +16,7 @@ jest.mock("../../../modules/dogruadres-access/mfa/native-mfa-summary",()=>({
 }))
 
 describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
-  const identity={id:"auth_self"}
+  const identity={id:"auth_self",app_metadata:{user_id:"user_self"},user_metadata:{}}
   const service={
     personalLoginAttempt:jest.fn(),pendingPersonalChallenge:jest.fn(),
     personalMfaRuntimeActivation:jest.fn(),
@@ -36,7 +36,7 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     ;(access as jest.Mock).mockReturnValue(service)
     ;(sessionToken as jest.Mock).mockReturnValue("")
     ;(bindServerActor as jest.Mock).mockResolvedValue(true)
-    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(null)
+    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue("self@example.invalid")
     service.personalSession.mockResolvedValue(null)
     service.personalLoginAttempt.mockResolvedValue(true)
     service.personalMfaRuntimeActivation.mockResolvedValue(true)
@@ -75,6 +75,20 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     expect(r.status).toHaveBeenCalledWith(503)
     expect(r.cookie).not.toHaveBeenCalled()
     expect(JSON.stringify(r.json.mock.calls)).not.toContain("private container failure")
+  })
+  it("refuses to create any Personal session before native mailbox ownership is verified",async()=>{
+    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(null)
+    const result=await call()
+    expect(result.status).toHaveBeenCalledWith(403)
+    expect(result.json).toHaveBeenCalledWith({message:"Email verification required"})
+    expect(service.pendingPersonalChallenge).not.toHaveBeenCalled()
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(result.cookie).not.toHaveBeenCalled()
+    expect(bindServerActor).not.toHaveBeenCalled()
+    expect(verifiedEmailForActorContext).toHaveBeenCalledWith(expect.anything(),{
+      actor_type:"user",actor_id:"user_self",auth_identity_id:"auth_self",
+      auth_provider:"emailpass",user_metadata:{},
+    })
   })
   it("returns controlled HTTP 503 when native emailpass authentication is unavailable",async()=>{
     auth.authenticate.mockRejectedValue(Error("private native provider failure"))
