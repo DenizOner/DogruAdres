@@ -60,3 +60,26 @@ test("deployment success marker is committed only after every live HTTPS check p
   assert.match(finalizeStep, /mv -f "\$TEMP_MARKER" "\$MARKER_FILE"/)
   assert.match(workflow, /\.deploy-oracle-last-success-sha-v2/)
 })
+
+test("changed production deployments fail closed before checkout, migration, build, PM2 restart, or success marking", () => {
+  const deployStart = workflow.indexOf("- name: Check main for changes, build, and restart services")
+  const verifyStart = workflow.indexOf("- name: Verify live HTTPS endpoints")
+  assert.ok(deployStart >= 0 && verifyStart > deployStart)
+  const deployStep = workflow.slice(deployStart, verifyStart)
+  const gate = deployStep.indexOf("FAIL-CLOSED: the isolated-release design in this PR is not yet wired")
+  assert.ok(gate >= 0, "deployment must have the explicit release-readiness barrier")
+  assert.match(deployStep.slice(gate), /Production deployment refused: isolated-release activation is not implemented yet/)
+  assert.match(deployStep.slice(gate), /No production files, database schema, PM2 process, or success marker were changed/)
+  for (const operation of [
+    "git pull --ff-only origin main",
+    "bun install --frozen-lockfile",
+    "bun x medusa db:migrate",
+    "bun run build",
+    "pm2 restart all",
+    "echo \"DEPLOYED_SHA=$REMOTE_SHA\"",
+  ]) {
+    const index = deployStep.indexOf(operation)
+    assert.ok(index > gate, operation + " must remain unreachable behind the fail-closed barrier")
+  }
+  assert.match(deployStep, /DEPLOY_SKIPPED=true/)
+})

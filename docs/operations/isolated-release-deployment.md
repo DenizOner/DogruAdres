@@ -2,7 +2,7 @@
 
 This document defines the immutable release and atomic activation model for `dogruadres-demo` (`/home/ubuntu/DogruAdres`) to eliminate the verified build-in-live-tree risk where PM2 (`dogruadres-api`, `dogruadres-storefront`) runs directly inside the directories modified by `bun run build`.
 
-> **Status:** Design & contract tests only. No production directories, PM2 processes, or `.env` files have been modified.
+> **Status:** Draft design plus a fail-closed deploy barrier. This PR does **not** yet implement release creation, PM2 activation, or rollback. For a changed/forced deployment, `deploy-oracle.yml` now stops before checkout, dependency installation, migration, build, PM2 restart, and success-marker update. A no-change dispatch may still run the existing HTTPS checks. No production directories, PM2 processes, database schema, or `.env` files have been modified.
 
 ## Directory Layout
 

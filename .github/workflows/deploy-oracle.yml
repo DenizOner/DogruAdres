@@ -69,15 +69,8 @@ jobs:
           FORCE_DEPLOY="${1:-}"
           cd "$HOME/DogruAdres"
 
-          # Reset temporary/generated files and verify tracked worktree is clean
-          git checkout -- \
-            apps/storefront/next.config.ts \
-            apps/storefront/src/components/organisms/ShippingAddress/ShippingAddress.tsx \
-            packages/api/.mercur/routes.d.ts
-          git diff --quiet
-
+          # Fetch the target without changing files that a running PM2 process may load.
           git fetch origin main
-          git checkout main
 
           MARKER_FILE="$HOME/.deploy-oracle-last-success-sha-v2"
           DEPLOYED_SHA=$(cat "$MARKER_FILE" 2>/dev/null || true)
@@ -89,6 +82,16 @@ jobs:
             echo "DEPLOY_SKIPPED=true"
             exit 0
           fi
+
+          # FAIL-CLOSED: the isolated-release design in this PR is not yet wired
+          # to the real PM2 launch definitions. The verified production PM2
+          # processes still run from the same live directories that the old
+          # workflow builds in. Never checkout, install, migrate, build, restart,
+          # or update the success marker until the release-aware PM2 switch and
+          # rollback implementation has been independently tested.
+          echo "::error::Production deployment refused: isolated-release activation is not implemented yet."
+          echo "::error::No production files, database schema, PM2 process, or success marker were changed."
+          exit 1
 
           git pull --ff-only origin main
           PULLED_SHA=$(git rev-parse HEAD)
