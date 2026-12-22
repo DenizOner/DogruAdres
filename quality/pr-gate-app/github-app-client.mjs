@@ -159,7 +159,10 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
   }
 
   function stableRecords(records, key = item => String(item.id ?? '')) {
-    return [...records].sort((a, b) => key(a).localeCompare(key(b)))
+    return [...records].sort((a, b) => {
+      const left = key(a), right = key(b)
+      return left < right ? -1 : left > right ? 1 : 0
+    })
   }
 
   function feedbackBodyPrefix(body) {
