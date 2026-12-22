@@ -1029,14 +1029,11 @@ test('preflight freshness wait is a no-op until the App context is required by a
   const calls = []
   const fetchImpl = async url => {
     calls.push(url)
-    if (url.endsWith('/rulesets?per_page=100'))
-      return new Response(JSON.stringify([{ id: 1, target: 'branch', enforcement: 'active' }]), { status: 200 })
-    if (url.endsWith('/rulesets/1'))
-      return new Response(JSON.stringify({ id: 1, target: 'branch', enforcement: 'active', conditions: {
-        ref_name: { include: ['refs/heads/release'], exclude: [] }
-      }, rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [
-        { context: FRESHNESS_CONTEXT, integration_id: appId }
-      ] } }] }), { status: 200 })
+    if (url.endsWith('/rules/branches/main'))
+      return new Response(JSON.stringify([
+        { type: 'required_status_checks', ruleset_source_type: 'Organization',
+          parameters: { required_status_checks: [{ context: 'Other required check', integration_id: 15368 }] } }
+      ]), { status: 200 })
     throw Error('Unexpected API request before freshness activation: ' + url)
   }
   try {
@@ -1064,16 +1061,12 @@ test('preflight freshness wait requires the exact App publisher and this workflo
   const calls = []
   const fetchImpl = async url => {
     calls.push(url)
-    if (url.endsWith('/rulesets?per_page=100'))
-      return new Response(JSON.stringify([{ id: 2, target: 'branch', enforcement: 'active', conditions: {
-        ref_name: { include: ['refs/heads/main'], exclude: []
-      } } }]), { status: 200 })
-    if (url.endsWith('/rulesets/2'))
-      return new Response(JSON.stringify({ id: 2, target: 'branch', enforcement: 'active', conditions: {
-        ref_name: { include: ['refs/heads/main'], exclude: [] }
-      }, rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [
-        { context: FRESHNESS_CONTEXT, integration_id: appId }
-      ] } }] }), { status: 200 })
+    if (url.endsWith('/rules/branches/main'))
+      return new Response(JSON.stringify([
+        { type: 'required_status_checks', ruleset_source_type: 'Organization',
+          ruleset_source: 'DenizOner', ruleset_id: 2,
+          parameters: { required_status_checks: [{ context: FRESHNESS_CONTEXT, integration_id: appId }] } }
+      ]), { status: 200 })
     if (url.endsWith('/pulls/17'))
       return new Response(JSON.stringify({ number: 17, state: 'open', head: { sha: shaA }, base: { ref: 'main', sha: baseSha } }), { status: 200 })
     if (url.endsWith('/commits/' + shaA + '/statuses?per_page=100')) {
@@ -1112,14 +1105,12 @@ test('preflight freshness wait rejects an active ruleset with a different App pu
   const assessmentPath = join(dir, 'assessment.json')
   await writeFile(assessmentPath, JSON.stringify({ pr: 17, head: shaA, base: shaB }))
   const fetchImpl = async url => {
-    if (url.endsWith('/rulesets?per_page=100'))
-      return new Response(JSON.stringify([{ id: 3, target: 'branch', enforcement: 'active' }]), { status: 200 })
-    if (url.endsWith('/rulesets/3'))
-      return new Response(JSON.stringify({ id: 3, target: 'branch', enforcement: 'active', rules: [
-        { type: 'required_status_checks', parameters: { required_status_checks: [
-          { context: FRESHNESS_CONTEXT, integration_id: appId + 1 }
-        ] } }
-      ] }), { status: 200 })
+    if (url.endsWith('/rules/branches/main'))
+      return new Response(JSON.stringify([
+        { type: 'required_status_checks', ruleset_source_type: 'Repository',
+          ruleset_id: 3,
+          parameters: { required_status_checks: [{ context: FRESHNESS_CONTEXT, integration_id: appId + 1 }] } }
+      ]), { status: 200 })
     throw Error('No PR read is allowed after a publisher mismatch')
   }
   try {
@@ -1140,14 +1131,12 @@ test('preflight freshness wait times out when the latest status belongs to anoth
   const baseSha = 'b'.repeat(40)
   await writeFile(assessmentPath, JSON.stringify({ pr: 17, head: shaA, base: baseSha }))
   const fetchImpl = async url => {
-    if (url.endsWith('/rulesets?per_page=100'))
-      return new Response(JSON.stringify([{ id: 4, target: 'branch', enforcement: 'active' }]), { status: 200 })
-    if (url.endsWith('/rulesets/4'))
-      return new Response(JSON.stringify({ id: 4, target: 'branch', enforcement: 'active', rules: [
-        { type: 'required_status_checks', parameters: { required_status_checks: [
-          { context: FRESHNESS_CONTEXT, integration_id: appId }
-        ] } }
-      ] }), { status: 200 })
+    if (url.endsWith('/rules/branches/main'))
+      return new Response(JSON.stringify([
+        { type: 'required_status_checks', ruleset_source_type: 'Repository',
+          ruleset_id: 4,
+          parameters: { required_status_checks: [{ context: FRESHNESS_CONTEXT, integration_id: appId }] } }
+      ]), { status: 200 })
     if (url.endsWith('/pulls/17'))
       return new Response(JSON.stringify({ number: 17, state: 'open', head: { sha: shaA }, base: { ref: 'main', sha: baseSha } }), { status: 200 })
     if (url.endsWith('/commits/' + shaA + '/statuses?per_page=100'))
