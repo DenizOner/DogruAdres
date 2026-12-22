@@ -2,10 +2,31 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 
-const STORE_SCHEMA = 'PR-GATE-DELIVERIES-v3'
-const LEGACY_SCHEMAS = new Set(['PR-GATE-DELIVERIES-v1', 'PR-GATE-DELIVERIES-v2'])
+const STORE_SCHEMA = 'PR-GATE-DELIVERIES-v4'
+const LEGACY_SCHEMAS = new Set([
+  'PR-GATE-DELIVERIES-v1', 'PR-GATE-DELIVERIES-v2', 'PR-GATE-DELIVERIES-v3'
+])
 const MAX_PENDING_DELIVERIES = 20000
 const MAX_QUEUE_BYTES = 128 * 1024 * 1024
+const SHA40 = /^[a-f0-9]{40}$/
+const SHA64 = /^[a-f0-9]{64}$/
+const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value))
+
+function validateRecoveryRecord(record) {
+  return record && Number.isSafeInteger(record.id) && record.id > 0 &&
+    Number.isSafeInteger(record.attempts) && record.attempts >= 1 && record.attempts <= 3 &&
+    validTime(record.requestedAt) && validTime(record.nextAttemptAt) &&
+    Number.isInteger(record.lastStatusCode) && ['redelivery_requested', 'manual_required'].includes(record.state)
+}
+
+function validateGateRun(record) {
+  return record && Number.isSafeInteger(record.runId) && record.runId > 0 &&
+    Number.isSafeInteger(record.runAttempt) && record.runAttempt > 0 &&
+    Number.isSafeInteger(record.prNumber) && record.prNumber > 0 &&
+    SHA40.test(record.headSha ?? '') && SHA40.test(record.baseSha ?? '') &&
+    SHA64.test(record.feedbackVersion ?? '') && Number.isSafeInteger(record.generation) && record.generation >= 0 &&
+    validTime(record.startedAt)
+}
 
 export class DeliveryStore {
   constructor(filePath, maxEntries = 20000) {
@@ -16,6 +37,10 @@ export class DeliveryStore {
     this.ids = new Set()
     this.queue = []
     this.handledWebhookDeliveryIds = new Set()
+    this.webhookRecoveries = new Map()
+    this.prGenerations = new Map()
+    this.gateRuns = new Map()
+    this.initialReconciliation = null
     this.loaded = false
     this.writeQueue = Promise.resolve()
   }
@@ -52,16 +77,37 @@ export class DeliveryStore {
         throw Error('Webhook delivery queue exceeds its safety limit; refusing to discard pending deliveries')
       this.ids = new Set(parsed.ids.slice(-this.maxEntries))
       this.queue = queue
-      if (this.queue.some(job => this.ids.has(job.deliveryId))) {
+      if (this.queue.some(job => this.ids.has(job.deliveryId)))
         throw Error('Webhook delivery store has an ID present in both processed and pending sets')
-      }
-      if (parsed.schema === STORE_SCHEMA) {
+
+      if (parsed.schema === 'PR-GATE-DELIVERIES-v3' || parsed.schema === STORE_SCHEMA) {
         if (!Array.isArray(parsed.handledWebhookDeliveryIds) ||
             parsed.handledWebhookDeliveryIds.some(id => !Number.isSafeInteger(id) || id < 1))
           throw Error('Webhook recovery ledger is malformed; refusing to repeat or forget recovery decisions')
         this.handledWebhookDeliveryIds = new Set(parsed.handledWebhookDeliveryIds.slice(-this.maxEntries))
-      } else {
-        this.handledWebhookDeliveryIds = new Set()
+      }
+
+      if (parsed.schema === STORE_SCHEMA) {
+        if (!Array.isArray(parsed.webhookRecoveries) || parsed.webhookRecoveries.some(record => !validateRecoveryRecord(record)))
+          throw Error('Webhook redelivery state is malformed; refusing to forget an accepted redelivery')
+        if (!Array.isArray(parsed.prGenerations) || parsed.prGenerations.some(item =>
+          !item || !Number.isSafeInteger(item.prNumber) || item.prNumber < 1 ||
+          !Number.isSafeInteger(item.generation) || item.generation < 0 ||
+          !SHA40.test(item.headSha ?? '') || (item.lastDeliveryId !== null && typeof item.lastDeliveryId !== 'string'))) {
+          throw Error('PR invalidation generation ledger is malformed')
+        }
+        if (!Array.isArray(parsed.gateRuns) || parsed.gateRuns.some(record => !validateGateRun(record)))
+          throw Error('Preflight run ledger is malformed; refusing to lose generation bindings')
+        if (parsed.initialReconciliation !== null && parsed.initialReconciliation !== undefined &&
+            (!Number.isSafeInteger(parsed.initialReconciliation.repositoryId) || parsed.initialReconciliation.repositoryId < 1 ||
+             !Number.isSafeInteger(parsed.initialReconciliation.installationId) || parsed.initialReconciliation.installationId < 1 ||
+             !validTime(parsed.initialReconciliation.completedAt))) {
+          throw Error('Initial reconciliation marker is malformed')
+        }
+        this.webhookRecoveries = new Map(parsed.webhookRecoveries.map(record => [record.id, structuredClone(record)]))
+        this.prGenerations = new Map(parsed.prGenerations.map(item => [item.prNumber, structuredClone(item)]))
+        this.gateRuns = new Map(parsed.gateRuns.map(record => [record.runId + ':' + record.runAttempt, structuredClone(record)]))
+        this.initialReconciliation = parsed.initialReconciliation ?? null
       }
     } else {
       throw Error('Webhook delivery store has an unsupported or invalid schema')
@@ -69,8 +115,21 @@ export class DeliveryStore {
     this.loaded = true
   }
 
-  async persist(ids, queue, handledWebhookDeliveryIds = this.handledWebhookDeliveryIds) {
-    const body = JSON.stringify({ schema: STORE_SCHEMA, ids: [...ids], queue, handledWebhookDeliveryIds: [...handledWebhookDeliveryIds] })
+  async persist({
+    ids = this.ids, queue = this.queue, handledWebhookDeliveryIds = this.handledWebhookDeliveryIds,
+    webhookRecoveries = this.webhookRecoveries, prGenerations = this.prGenerations,
+    gateRuns = this.gateRuns, initialReconciliation = this.initialReconciliation
+  } = {}) {
+    const body = JSON.stringify({
+      schema: STORE_SCHEMA,
+      ids: [...ids],
+      queue,
+      handledWebhookDeliveryIds: [...handledWebhookDeliveryIds],
+      webhookRecoveries: [...webhookRecoveries.values()],
+      prGenerations: [...prGenerations.values()],
+      gateRuns: [...gateRuns.values()],
+      initialReconciliation
+    })
     if (Buffer.byteLength(body, 'utf8') > MAX_QUEUE_BYTES) throw Error('Webhook delivery queue capacity exceeded')
     const temp = this.filePath + '.tmp-' + process.pid + '-' + randomUUID()
     try {
@@ -98,7 +157,7 @@ export class DeliveryStore {
       }
       if (this.queue.length >= MAX_PENDING_DELIVERIES) throw Error('Webhook delivery queue is full')
       const next = [...this.queue, { deliveryId, event, payload, queuedAt: new Date().toISOString() }]
-      await this.persist(this.ids, next, this.handledWebhookDeliveryIds)
+      await this.persist({ queue: next })
       this.queue = next
       return { duplicate: false, queued: true }
     })
@@ -118,15 +177,151 @@ export class DeliveryStore {
     return this.handledWebhookDeliveryIds.has(id)
   }
 
+  async getWebhookRecovery(id) {
+    await this.load()
+    const item = this.webhookRecoveries.get(id)
+    return item ? structuredClone(item) : null
+  }
+
+  async listWebhookRecoveries() {
+    await this.load()
+    await this.writeQueue
+    return [...this.webhookRecoveries.values()].map(item => structuredClone(item))
+  }
+
+  async recordWebhookRedeliveryRequested(id, { statusCode, requestedAt, nextAttemptAt }) {
+    if (!Number.isSafeInteger(id) || id < 1 || !Number.isInteger(statusCode) ||
+        !validTime(requestedAt) || !validTime(nextAttemptAt)) throw Error('Webhook redelivery request record is invalid')
+    await this.load()
+    return this.serialize(async () => {
+      const previous = this.webhookRecoveries.get(id)
+      const record = {
+        id, attempts: (previous?.attempts ?? 0) + 1, requestedAt, nextAttemptAt,
+        lastStatusCode: statusCode, state: 'redelivery_requested'
+      }
+      if (!validateRecoveryRecord(record)) throw Error('Webhook redelivery attempt limit or record shape is invalid')
+      const next = new Map(this.webhookRecoveries)
+      next.set(id, record)
+      await this.persist({ webhookRecoveries: next })
+      this.webhookRecoveries = next
+      return structuredClone(record)
+    })
+  }
+
+  async recordWebhookRecoveryManual(id, { statusCode, at }) {
+    if (!Number.isSafeInteger(id) || id < 1 || !Number.isInteger(statusCode) || !validTime(at))
+      throw Error('Webhook manual recovery record is invalid')
+    await this.load()
+    return this.serialize(async () => {
+      const previous = this.webhookRecoveries.get(id)
+      const record = {
+        id, attempts: previous?.attempts ?? 0, requestedAt: previous?.requestedAt ?? at,
+        nextAttemptAt: at, lastStatusCode: statusCode, state: 'manual_required'
+      }
+      if (!Number.isSafeInteger(record.attempts) || record.attempts < 0 || record.attempts > 3)
+        throw Error('Webhook manual recovery attempt count is invalid')
+      const next = new Map(this.webhookRecoveries)
+      next.set(id, record)
+      await this.persist({ webhookRecoveries: next })
+      this.webhookRecoveries = next
+    })
+  }
+
   async markWebhookDeliveryHandled(id) {
     if (!Number.isSafeInteger(id) || id < 1) throw Error('GitHub App webhook delivery ID must be a positive integer')
     await this.load()
     return this.serialize(async () => {
       if (this.handledWebhookDeliveryIds.has(id)) return
-      const next = new Set([...this.handledWebhookDeliveryIds, id])
-      while (next.size > this.maxEntries) next.delete(next.values().next().value)
-      await this.persist(this.ids, this.queue, next)
-      this.handledWebhookDeliveryIds = next
+      const nextHandled = new Set([...this.handledWebhookDeliveryIds, id])
+      while (nextHandled.size > this.maxEntries) nextHandled.delete(nextHandled.values().next().value)
+      const nextRecovery = new Map(this.webhookRecoveries)
+      nextRecovery.delete(id)
+      await this.persist({ handledWebhookDeliveryIds: nextHandled, webhookRecoveries: nextRecovery })
+      this.handledWebhookDeliveryIds = nextHandled
+      this.webhookRecoveries = nextRecovery
+    })
+  }
+
+  async currentPrGeneration(prNumber) {
+    if (!Number.isSafeInteger(prNumber) || prNumber < 1) throw Error('Invalid PR generation lookup')
+    await this.load()
+    return this.prGenerations.get(prNumber)?.generation ?? 0
+  }
+
+  async bumpPrGeneration({ prNumber, headSha, deliveryId }) {
+    if (!Number.isSafeInteger(prNumber) || prNumber < 1 || !SHA40.test(headSha ?? '') ||
+        (deliveryId !== null && typeof deliveryId !== 'string')) throw Error('Invalid PR generation update')
+    await this.load()
+    return this.serialize(async () => {
+      const previous = this.prGenerations.get(prNumber)
+      const record = {
+        prNumber, headSha, generation: (previous?.generation ?? 0) + 1,
+        lastDeliveryId: deliveryId ?? null, updatedAt: new Date().toISOString()
+      }
+      const next = new Map(this.prGenerations)
+      next.set(prNumber, record)
+      while (next.size > this.maxEntries) next.delete(next.keys().next().value)
+      await this.persist({ prGenerations: next })
+      this.prGenerations = next
+      return record.generation
+    })
+  }
+
+  async beginGateRun({ runId, runAttempt, prNumber, headSha, baseSha, feedbackVersion, startedAt }) {
+    if (!Number.isSafeInteger(runId) || runId < 1 || !Number.isSafeInteger(runAttempt) || runAttempt < 1 ||
+        !Number.isSafeInteger(prNumber) || prNumber < 1 || !SHA40.test(headSha ?? '') ||
+        !SHA40.test(baseSha ?? '') || !SHA64.test(feedbackVersion ?? '') || !validTime(startedAt))
+      throw Error('Invalid final preflight run identity')
+    await this.load()
+    return this.serialize(async () => {
+      const key = runId + ':' + runAttempt
+      const record = {
+        runId, runAttempt, prNumber, headSha, baseSha, feedbackVersion,
+        generation: this.prGenerations.get(prNumber)?.generation ?? 0,
+        startedAt
+      }
+      const next = new Map(this.gateRuns)
+      next.set(key, record)
+      while (next.size > this.maxEntries) next.delete(next.keys().next().value)
+      await this.persist({ gateRuns: next })
+      this.gateRuns = next
+      return structuredClone(record)
+    })
+  }
+
+  async getGateRun(runId, runAttempt) {
+    await this.load()
+    const item = this.gateRuns.get(runId + ':' + runAttempt)
+    return item ? structuredClone(item) : null
+  }
+
+  async markGateRunCompleted(runId, runAttempt) {
+    await this.load()
+    return this.serialize(async () => {
+      const next = new Map(this.gateRuns)
+      const removed = next.delete(runId + ':' + runAttempt)
+      if (!removed) return false
+      await this.persist({ gateRuns: next })
+      this.gateRuns = next
+      return true
+    })
+  }
+
+  async getInitialReconciliation() {
+    await this.load()
+    return this.initialReconciliation ? structuredClone(this.initialReconciliation) : null
+  }
+
+  async markInitialReconciliationCompleted({ repositoryId, installationId, completedAt }) {
+    if (!Number.isSafeInteger(repositoryId) || repositoryId < 1 ||
+        !Number.isSafeInteger(installationId) || installationId < 1 || !validTime(completedAt))
+      throw Error('Initial reconciliation marker is invalid')
+    await this.load()
+    return this.serialize(async () => {
+      const marker = { repositoryId, installationId, completedAt }
+      await this.persist({ initialReconciliation: marker })
+      this.initialReconciliation = marker
+      return structuredClone(marker)
     })
   }
 
@@ -138,7 +333,7 @@ export class DeliveryStore {
       if (this.ids.has(id) && nextQueue.length === this.queue.length) return
       const nextIds = new Set([...this.ids, id])
       while (nextIds.size > this.maxEntries) nextIds.delete(nextIds.values().next().value)
-      await this.persist(nextIds, nextQueue, this.handledWebhookDeliveryIds)
+      await this.persist({ ids: nextIds, queue: nextQueue })
       this.ids = nextIds
       this.queue = nextQueue
     })
