@@ -58,11 +58,13 @@ export async function confirmNativeVerificationOnce(
     })
   } catch (error) {
     const failure = error as { name?: unknown; code?: unknown }
-    const details = {
-      stage,
-      name: typeof failure?.name === "string" ? failure.name : "Error",
-      code: typeof failure?.code === "string" && failure.code.length <= 64 ? failure.code : undefined,
-    }
+    const safeName = typeof failure?.name === "string" && /^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(failure.name)
+      ? failure.name
+      : "Error"
+    const safeCode = typeof failure?.code === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(failure.code)
+      ? failure.code
+      : undefined
+    const details = { stage, name: safeName, code: safeCode }
     const diagnosticMessage = "[DogruAdres] native verification confirmation failed " + JSON.stringify(details)
     if (typeof diagnosticLogger?.error === "function") {
       diagnosticLogger.error(diagnosticMessage)
