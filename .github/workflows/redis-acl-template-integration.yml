@@ -27,6 +27,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Run Redis hardening contract tests
+        run: node --test quality/ci/redis-hardening-contract.test.mjs
+
       - name: Load hardened Redis config and verify ACL, AOF, RDB and loopback boundary
         shell: bash
         run: |
