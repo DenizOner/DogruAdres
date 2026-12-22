@@ -59,9 +59,9 @@ test("success marker remains guarded behind a successful deployment and all live
   assert.match(finalizeStep, /success\\(\\) && steps\\.deploy_server\\.outputs\\.skipped != 'true'/)
   assert.match(finalizeStep, /Missing or invalid deployed SHA/)
   assert.match(finalizeStep, /git rev-parse HEAD/)
-  assert.match(finalizeStep, /git ls-remote origin refs\\/heads\\/main/)
+  assert.ok(finalizeStep.includes("git ls-remote origin refs/heads/main"))
   assert.match(finalizeStep, /\\.deploy-oracle-last-success-sha-v2/)
-  assert.match(finalizeStep, /mv -f "\\$TEMP_MARKER" "\\$MARKER_FILE"/)
+  assert.ok(finalizeStep.includes('mv -f "$TEMP_MARKER" "$MARKER_FILE"'))
 })
 
 test("changed production deployments fail closed and legacy live-tree mutation commands are absent", () => {
