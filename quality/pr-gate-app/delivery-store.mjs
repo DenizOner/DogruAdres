@@ -25,7 +25,8 @@ function validateGateRun(record) {
     Number.isSafeInteger(record.prNumber) && record.prNumber > 0 &&
     SHA40.test(record.headSha ?? '') && SHA40.test(record.baseSha ?? '') &&
     SHA64.test(record.feedbackVersion ?? '') && Number.isSafeInteger(record.generation) && record.generation >= 0 &&
-    validTime(record.startedAt)
+    validTime(record.startedAt) &&
+    (record.stage === undefined || ['pre-review', 'pre-ready', 'pre-ci', 'check'].includes(record.stage))
 }
 
 export class DeliveryStore {
@@ -301,16 +302,17 @@ export class DeliveryStore {
     })
   }
 
-  async beginGateRun({ runId, runAttempt, prNumber, headSha, baseSha, feedbackVersion, startedAt }) {
+  async beginGateRun({ runId, runAttempt, prNumber, headSha, baseSha, feedbackVersion, stage = 'check', startedAt }) {
     if (!Number.isSafeInteger(runId) || runId < 1 || !Number.isSafeInteger(runAttempt) || runAttempt < 1 ||
         !Number.isSafeInteger(prNumber) || prNumber < 1 || !SHA40.test(headSha ?? '') ||
-        !SHA40.test(baseSha ?? '') || !SHA64.test(feedbackVersion ?? '') || !validTime(startedAt))
+        !SHA40.test(baseSha ?? '') || !SHA64.test(feedbackVersion ?? '') ||
+        !['pre-review', 'pre-ready', 'pre-ci', 'check'].includes(stage) || !validTime(startedAt))
       throw Error('Invalid final preflight run identity')
     await this.load()
     return this.serialize(async () => {
       const key = runId + ':' + runAttempt
       const record = {
-        runId, runAttempt, prNumber, headSha, baseSha, feedbackVersion,
+        runId, runAttempt, prNumber, headSha, baseSha, feedbackVersion, stage,
         generation: this.prGenerations.get(prNumber)?.generation ?? 0,
         startedAt
       }
