@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHmac, generateKeyPairSync, verify as verifySignature } from 'node:crypto'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +13,7 @@ import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookServer } from './server.mjs'
 import { createWebhookService } from './webhook-service.mjs'
 import { reconcileOpenPullRequests } from './reconcile.mjs'
+import { waitForFreshnessStatus } from './wait-for-freshness-status.mjs'
 import { startDeliveryWorker } from './worker.mjs'
 import { isDeliveryForInstallation, isTransientWebhookDeliveryFailure, recoverFailedWebhookDeliveries } from './webhook-recovery.mjs'
 
@@ -581,6 +582,171 @@ test('a newer webhook generation during final preflight keeps freshness pending 
     assert.equal(statuses.at(-1).state, 'pending')
     assert.equal(await store.getGateRun(runId, runAttempt), null)
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('preflight freshness wait is a no-op until the App context is required by an active main ruleset', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-wait-noop-'))
+  const assessmentPath = join(dir, 'assessment.json')
+  await writeFile(assessmentPath, JSON.stringify({ pr: 17, head: shaA, base: shaB }))
+  const calls = []
+  const fetchImpl = async url => {
+    calls.push(url)
+    if (url.endsWith('/rulesets?per_page=100'))
+      return new Response(JSON.stringify([{ id: 1, target: 'branch', enforcement: 'active', conditions: {
+        ref_name: { include: ['refs/heads/release'], exclude: [] }
+      } }]), { status: 200 })
+    if (url.endsWith('/rulesets/1'))
+      return new Response(JSON.stringify({ id: 1, target: 'branch', enforcement: 'active', conditions: {
+        ref_name: { include: ['refs/heads/release'], exclude: [] }
+      }, rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [
+        { context: FRESHNESS_CONTEXT, integration_id: appId }
+      ] } }] }), { status: 200 })
+    throw Error('Unexpected API request before freshness activation: ' + url)
+  }
+  try {
+    const result = await waitForFreshnessStatus({
+      env: {
+        GH_TOKEN: 'test-token', GH_REPO: REPOSITORY, PR_NUMBER: '17',
+        GITHUB_RUN_ID: '7001', GITHUB_RUN_ATTEMPT: '1', ASSESSMENT_PATH: assessmentPath
+      },
+      fetchImpl, logger: { info() {} }
+    })
+    assert.equal(result.required, false)
+    assert.equal(result.ready, true)
+    assert.equal(calls.length, 2)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('preflight freshness wait requires the exact App publisher and this workflow run pending status', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-wait-pending-'))
+  const assessmentPath = join(dir, 'assessment.json')
+  const baseSha = 'b'.repeat(40)
+  const runId = 7002
+  const attempt = 2
+  const appSlug = 'dogruadres-pr-gate'
+  await writeFile(assessmentPath, JSON.stringify({ pr: 17, head: shaA, base: baseSha }))
+  const calls = []
+  const fetchImpl = async url => {
+    calls.push(url)
+    if (url.endsWith('/rulesets?per_page=100'))
+      return new Response(JSON.stringify([{ id: 2, target: 'branch', enforcement: 'active', conditions: {
+        ref_name: { include: ['refs/heads/main'], exclude: []
+      } } }]), { status: 200 })
+    if (url.endsWith('/rulesets/2'))
+      return new Response(JSON.stringify({ id: 2, target: 'branch', enforcement: 'active', conditions: {
+        ref_name: { include: ['refs/heads/main'], exclude: [] }
+      }, rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [
+        { context: FRESHNESS_CONTEXT, integration_id: appId }
+      ] } }] }), { status: 200 })
+    if (url.endsWith('/pulls/17'))
+      return new Response(JSON.stringify({ number: 17, state: 'open', head: { sha: shaA }, base: { ref: 'main', sha: baseSha } }), { status: 200 })
+    if (url.endsWith('/commits/' + shaA + '/statuses?per_page=100')) {
+      const count = calls.filter(value => value.endsWith('/commits/' + shaA + '/statuses?per_page=100')).length
+      const statuses = count === 1 ? [] : [{
+        id: 800, sha: shaA, context: FRESHNESS_CONTEXT, state: 'pending',
+        description: 'Reassessment required: trusted_final_preflight_started_run_' + runId + '_attempt_' + attempt + ' #17',
+        creator: { type: 'Bot', login: appSlug + '[bot]' }, updated_at: new Date().toISOString()
+      }]
+      return new Response(JSON.stringify(statuses), { status: 200 })
+    }
+    throw Error('Unexpected API request: ' + url)
+  }
+  let sleeps = 0
+  try {
+    const result = await waitForFreshnessStatus({
+      env: {
+        GH_TOKEN: 'test-token', GH_REPO: REPOSITORY, PR_NUMBER: '17',
+        GITHUB_RUN_ID: String(runId), GITHUB_RUN_ATTEMPT: String(attempt),
+        ASSESSMENT_PATH: assessmentPath, PR_GATE_APP_ID: String(appId), PR_GATE_APP_SLUG: appSlug
+      },
+      fetchImpl, pollMs: 1, timeoutMs: 100,
+      sleepImpl: async () => { sleeps++ }, logger: { info() {} }
+    })
+    assert.equal(result.required, true)
+    assert.equal(result.ready, true)
+    assert.equal(result.statusId, 800)
+    assert.equal(result.integrationId, appId)
+    assert.equal(sleeps, 1)
+    assert.equal(calls.filter(value => value.endsWith('/pulls/17')).length, 2, 'PR identity is re-read after the pending status is observed')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('preflight freshness wait rejects an active ruleset with a different App publisher', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-wait-wrong-publisher-'))
+  const assessmentPath = join(dir, 'assessment.json')
+  await writeFile(assessmentPath, JSON.stringify({ pr: 17, head: shaA, base: shaB }))
+  const fetchImpl = async url => {
+    if (url.endsWith('/rulesets?per_page=100'))
+      return new Response(JSON.stringify([{ id: 3, target: 'branch', enforcement: 'active' }]), { status: 200 })
+    if (url.endsWith('/rulesets/3'))
+      return new Response(JSON.stringify({ id: 3, target: 'branch', enforcement: 'active', rules: [
+        { type: 'required_status_checks', parameters: { required_status_checks: [
+          { context: FRESHNESS_CONTEXT, integration_id: appId + 1 }
+        ] } }
+      ] }), { status: 200 })
+    throw Error('No PR read is allowed after a publisher mismatch')
+  }
+  try {
+    await assert.rejects(() => waitForFreshnessStatus({
+      env: {
+        GH_TOKEN: 'test-token', GH_REPO: REPOSITORY, PR_NUMBER: '17',
+        GITHUB_RUN_ID: '7003', GITHUB_RUN_ATTEMPT: '1', ASSESSMENT_PATH: assessmentPath,
+        PR_GATE_APP_ID: String(appId), PR_GATE_APP_SLUG: 'dogruadres-pr-gate'
+      },
+      fetchImpl, logger: { info() {} }
+    }), /does not match the active ruleset expected publisher/)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('preflight freshness wait times out when the latest status belongs to another run or bot', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-wait-timeout-'))
+  const assessmentPath = join(dir, 'assessment.json')
+  const baseSha = 'b'.repeat(40)
+  await writeFile(assessmentPath, JSON.stringify({ pr: 17, head: shaA, base: baseSha }))
+  const fetchImpl = async url => {
+    if (url.endsWith('/rulesets?per_page=100'))
+      return new Response(JSON.stringify([{ id: 4, target: 'branch', enforcement: 'active' }]), { status: 200 })
+    if (url.endsWith('/rulesets/4'))
+      return new Response(JSON.stringify({ id: 4, target: 'branch', enforcement: 'active', rules: [
+        { type: 'required_status_checks', parameters: { required_status_checks: [
+          { context: FRESHNESS_CONTEXT, integration_id: appId }
+        ] } }
+      ] }), { status: 200 })
+    if (url.endsWith('/pulls/17'))
+      return new Response(JSON.stringify({ number: 17, state: 'open', head: { sha: shaA }, base: { ref: 'main', sha: baseSha } }), { status: 200 })
+    if (url.endsWith('/commits/' + shaA + '/statuses?per_page=100'))
+      return new Response(JSON.stringify([{
+        id: 801, sha: shaA, context: FRESHNESS_CONTEXT, state: 'pending',
+        description: 'Reassessment required: trusted_final_preflight_started_run_OLD_attempt_1 #17',
+        creator: { type: 'Bot', login: 'another-app[bot]' }, updated_at: new Date().toISOString()
+      }]), { status: 200 })
+    throw Error('Unexpected API request: ' + url)
+  }
+  let clock = 1000
+  try {
+    await assert.rejects(() => waitForFreshnessStatus({
+      env: {
+        GH_TOKEN: 'test-token', GH_REPO: REPOSITORY, PR_NUMBER: '17',
+        GITHUB_RUN_ID: '7004', GITHUB_RUN_ATTEMPT: '1', ASSESSMENT_PATH: assessmentPath,
+        PR_GATE_APP_ID: String(appId), PR_GATE_APP_SLUG: 'dogruadres-pr-gate'
+      },
+      fetchImpl, now: () => clock, pollMs: 5, timeoutMs: 10,
+      sleepImpl: async ms => { clock += ms }, logger: { info() {} }
+    }), /Timed out waiting for the exact App-issued pending freshness status/)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('final preflight workflow waits for App freshness before running the read-only review gate', async () => {
+  const workflow = await readFile('.github/workflows/pr-feedback-preflight.yml', 'utf8')
+  const waitAt = workflow.indexOf('Wait for this run\\'s exact App freshness status when required')
+  const gateAt = workflow.indexOf('Execute read-only gate against live GitHub state')
+  assert.ok(waitAt >= 0 && gateAt > waitAt)
+  assert.match(workflow.slice(waitAt, gateAt), /PR_GATE_APP_ID/)
+  assert.match(workflow.slice(waitAt, gateAt), /PR_GATE_APP_SLUG/)
+  assert.match(workflow.slice(waitAt, gateAt), /GITHUB_RUN_ID/)
+  assert.match(workflow.slice(waitAt, gateAt), /GITHUB_RUN_ATTEMPT/)
+  assert.match(workflow.slice(gateAt), /PR_GATE_APP_ID/)
+  assert.match(workflow.slice(gateAt), /PR_GATE_APP_SLUG/)
 })
 
 test('delivery worker retries failures without dropping the durable queue item', async () => {
