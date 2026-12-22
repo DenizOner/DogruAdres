@@ -440,6 +440,14 @@ test('trusted final preflight publishes success only for the current exact HEAD 
       }
     },
     getPullRequest: async () => pr,
+    createPendingStatus: async (_installation, input) => {
+      const status = {
+        id: 700 + statuses.length, sha: input.headSha, context: FRESHNESS_CONTEXT, state: 'pending',
+        creator: { type: 'Bot', login: appSlug + '[bot]' }, created_at: new Date().toISOString()
+      }
+      statuses.push(status)
+      return status
+    },
     listCommitStatuses: async () => [...statuses],
     createCommitStatus: async (_installation, input) => {
       const status = {
@@ -467,7 +475,7 @@ test('trusted final preflight publishes success only for the current exact HEAD 
       }
     })
     assert.equal(started.preflight, 'started')
-    assert.equal((await store.getGateRun(runId, runAttempt)).generation, 1)
+    assert.equal((await store.getGateRun(runId, runAttempt)).generation, 2)
 
     runState.status = 'completed'
     runState.conclusion = 'success'
@@ -514,7 +522,7 @@ test('a newer webhook generation during final preflight keeps freshness pending 
     getPullRequest: async () => pr,
     createPendingStatus: async (_installation, input) => {
       const status = {
-        id: 901, sha: input.headSha, context: FRESHNESS_CONTEXT, state: 'pending',
+        id: 900 + statuses.length, sha: input.headSha, context: FRESHNESS_CONTEXT, state: 'pending',
         creator: { type: 'Bot', login: appSlug + '[bot]' }, created_at: new Date().toISOString()
       }
       statuses.push(status)
@@ -555,7 +563,7 @@ test('a newer webhook generation during final preflight keeps freshness pending 
       }
     })
     assert.equal(invalidation.invalidated, 1)
-    assert.equal(await store.currentPrGeneration(17), 2)
+    assert.equal(await store.currentPrGeneration(17), 3)
 
     runState.status = 'completed'
     runState.conclusion = 'success'
