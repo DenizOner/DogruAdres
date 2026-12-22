@@ -345,7 +345,7 @@ test('failed webhook recovery verifies redelivery attempts before marking delive
       config: { repositoryId: 1098293240, installationId }, store,
       logger: { warn() {}, error() {} }, now: () => now + 403_000
     })
-    assert.equal(redirectResult.manualRequired, 1, 'HTTP 3xx is not a successful webhook delivery')
+    assert.equal(redirectResult.manualRequired, 2, 'the existing permanent 4xx and the HTTP 3xx require owner action')
     assert.equal(await store.wasWebhookDeliveryHandled(6), false)
     assert.equal((await store.getWebhookRecovery(6)).state, 'manual_required')
   } finally { await rm(dir, { recursive: true, force: true }) }
