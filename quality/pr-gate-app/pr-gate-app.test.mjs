@@ -67,6 +67,11 @@ test('webhook routing invalidates comments, reviews, threads and PR state change
     assert.deepEqual(result.prNumbers, [17], event)
     assert.equal(result.ignored, false, event)
   }
+  const futureAction = routeWebhook({ event: 'issue_comment', payload: {
+    ...base, action: 'a_future_github_action', issue: { number: 17, pull_request: {} }
+  }, appId })
+  assert.equal(futureAction.ignored, false, 'unknown actions on subscribed events must invalidate conservatively')
+  assert.deepEqual(futureAction.prNumbers, [17])
 })
 
 test('webhook routing ignores non-PR comments and self-generated gate checks', () => {
