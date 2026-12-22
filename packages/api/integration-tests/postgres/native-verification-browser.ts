@@ -334,7 +334,10 @@ export async function verifyNativeBrowser({
       const previousRegistrationOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
       process.env.DOGRUADRES_PUBLIC_ORIGIN = `http://127.0.0.1:${storefrontPort}`
       try {
-        await evaluate("document.getElementById('register-submit-btn')?.click()")
+        await until(async () => evaluate<boolean>(
+          "(()=>{const b=document.querySelector('[data-testid=\"register-submit-btn\"]');return !!b&&b instanceof HTMLButtonElement&&!b.disabled})()"
+        ), 10000, "hydrated Storefront registration submit button")
+        await evaluate("document.querySelector('[data-testid=\"register-submit-btn\"]')?.click()")
         try {
           await until(async () => evaluate<boolean>(
             "document.querySelector('[data-testid=\"register-success-panel\"]')?.innerText.includes('E-posta Doğrulaması Bekleniyor')===true"
