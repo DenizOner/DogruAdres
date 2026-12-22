@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url'
 
 const REPO = 'DenizOner/DogruAdres'
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
-const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', GAP = 'TASK-GAP-AUDIT-v1', GAP2 = 'TASK-GAP-AUDIT-v2'
+const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', REPORT2 = 'REVIEW-PROVENANCE-v2', GAP = 'TASK-GAP-AUDIT-v1', GAP2 = 'TASK-GAP-AUDIT-v2'
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
@@ -18,7 +18,7 @@ const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
-const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v1\b/.test(c.body)
+const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v[12]\b/.test(c.body)
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
@@ -41,7 +41,7 @@ export function parseChallengeFrom(value) {
 export const CHALLENGE_FROM_MS = parseChallengeFrom(CHALLENGE_REQUIRED_FROM)
 
 export function parseReview(c) {
-  if (!trusted(c) || !marked(c, REPORT) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trusted(c) || (!marked(c, REPORT) && !marked(c, REPORT2)) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = {}
   for (const name of fields) {
     const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))

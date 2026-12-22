@@ -18,7 +18,7 @@ const review = (overrides = {}, id = 1, stamp = early) => {
     writers: 'writer session', reviewer: 'separate session', transport: 'relay', inspected: 'source',
     coverage: 'tested scenarios', evidence: 'checks', findings: 'none', required_proof: 'VERIFIED', resolves: 'none',
     verdict: 'PASS', reviewFingerprint: reviewFp, ...overrides }
-  return comment(['REVIEW-PROVENANCE-v1', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
+  return comment(['REVIEW-PROVENANCE-v2', ...Object.entries(fields).map(([k,v]) => k + ': ' + v)].join('\n'), id, stamp)
 }
 const codex = (overrides = {}) => ({
   ...comment('<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 ' +
@@ -258,7 +258,7 @@ test('Codex activity alone never blocks the gate; only evidence gaps do', () => 
 })
 test('legacy or native adverse reports must be reconciled instead of ignored', () => {
   const s = good()
-  const legacy = comment('# REVIEW-PROVENANCE-v1\nverdict: BLOCKED',7,early)
+  const legacy = comment('# REVIEW-PROVENANCE-v2\nverdict: BLOCKED',7,early)
   s.comments.push(legacy)
   blocked(s,'PR-READY-03')
   s.comments.push(review({resolves:version(legacy)},8,late))
