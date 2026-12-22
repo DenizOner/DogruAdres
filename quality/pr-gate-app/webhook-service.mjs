@@ -68,6 +68,8 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         numbers = [...new Set(associated.map(pr => pr.number).filter(Number.isSafeInteger))].sort((a, b) => a - b)
       }
       if (numbers.length > MAX_PR_FANOUT) throw Error('Webhook PR fan-out exceeds the configured safety limit')
+      const syncLimit = input.allowLargeFanout === true ? MAX_PR_FANOUT : 1
+      if (numbers.length > syncLimit) throw Object.assign(Error('Webhook affects multiple PRs; retained in durable queue for background processing and GitHub retry'), { statusCode: 503 })
       const outcomes = []
       for (const prNumber of numbers) {
         outcomes.push(await invalidatePullRequest(installationId, prNumber, deliveryId, routed.reason))
