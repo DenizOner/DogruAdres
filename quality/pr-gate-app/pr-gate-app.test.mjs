@@ -1064,6 +1064,10 @@ test('a durably queued feedback webhook blocks final success before its worker p
       run_attempt: runAttempt, run_started_at: new Date().toISOString(), created_at: new Date().toISOString()
     }),
     getPullRequest: async () => pr,
+    getPullRequestFeedbackFingerprint: async () => ({
+      prNumber: 17, headSha: shaA, baseSha,
+      feedbackSourceFingerprint: 'f'.repeat(64)
+    }),
     createPendingStatus: async (_installation, input) => {
       const status = {
         id: 1100 + statuses.length, sha: input.headSha, context: FRESHNESS_CONTEXT,
