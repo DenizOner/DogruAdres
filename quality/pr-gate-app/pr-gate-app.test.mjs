@@ -523,6 +523,7 @@ test('trusted final preflight publishes success only for the current exact HEAD 
       }
     },
     getPullRequest: async () => pr,
+    getPullRequestFeedbackFingerprint: async () => ({ prNumber: 17, headSha: shaA, baseSha: baseSha, feedbackSourceFingerprint: 'f'.repeat(64) }),
     createPendingStatus: async (_installation, input) => {
       const status = {
         id: 700 + statuses.length, sha: input.headSha, context: FRESHNESS_CONTEXT, state: 'pending',
@@ -560,6 +561,7 @@ test('trusted final preflight publishes success only for the current exact HEAD 
     assert.equal(started.preflight, 'started')
     assert.equal((await store.getGateRun(runId, runAttempt)).generation, 2)
     assert.equal((await store.getGateRun(runId, runAttempt)).stage, 'check')
+    assert.equal((await store.getGateRun(runId, runAttempt)).sourceFingerprint, 'f'.repeat(64))
 
     runState.status = 'completed'
     runState.conclusion = 'success'
@@ -604,6 +606,7 @@ test('successful preparatory preflight stages leave the freshness status pending
       run_attempt: runAttempt, run_started_at: new Date().toISOString(), created_at: new Date().toISOString()
     }),
     getPullRequest: async () => pr,
+    getPullRequestFeedbackFingerprint: async () => ({ prNumber: 17, headSha: shaA, baseSha: baseSha, feedbackSourceFingerprint: 'f'.repeat(64) }),
     createPendingStatus: async (_installation, input) => {
       pendingInputs.push(input)
       const status = {
@@ -685,6 +688,7 @@ test('a newer webhook generation during final preflight keeps freshness pending 
       run_attempt: runAttempt, run_started_at: new Date().toISOString(), created_at: new Date().toISOString()
     }),
     getPullRequest: async () => pr,
+    getPullRequestFeedbackFingerprint: async () => ({ prNumber: 17, headSha: shaA, baseSha, feedbackSourceFingerprint: 'f'.repeat(64) }),
     createPendingStatus: async (_installation, input) => {
       const status = {
         id: 900 + statuses.length, sha: input.headSha, context: FRESHNESS_CONTEXT, state: 'pending',
