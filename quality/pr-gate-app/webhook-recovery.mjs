@@ -33,7 +33,7 @@ function isNewerRedeliveryAttempt(detail, requestedAt) {
 
 function isSuccessfulRedelivery(detail, requestedAt) {
   return isNewerRedeliveryAttempt(detail, requestedAt) &&
-    Number(detail?.status_code) >= 200 && Number(detail?.status_code) <= 399
+    Number(detail?.status_code) >= 200 && Number(detail?.status_code) <= 299
 }
 
 export async function recoverFailedWebhookDeliveries({ github, config, store, logger = console, now = Date.now }) {
