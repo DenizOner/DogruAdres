@@ -175,7 +175,8 @@ test("success SHA is written only after exact main SHA, symlink and PM2 checks",
 
 test("successful activate() EXIT trap retains state after function-local scope ends", async () => {
   const match = script.match(/activation_exit_cleanup\(\) \{[\s\S]*?\n\}/)
-  assert.ok(match, "global EXIT cleanup function must exist")
+  const release = script.match(/release_lock\(\) \{[\s\S]*?\n\}/)
+  assert.ok(match && release, "global EXIT cleanup and run-owned lock release functions must exist")
   assert.match(script, /API_PROBE=""[\s\S]*STORE_PROBE=""[\s\S]*ROLLBACK_REQUIRED=false[\s\S]*PRESERVE_STATE=false/)
   assert.match(script, /trap activation_exit_cleanup EXIT/)
   assert.doesNotMatch(script.slice(script.indexOf("activate()"), script.indexOf("finalize()")),
@@ -190,8 +191,10 @@ test("successful activate() EXIT trap retains state after function-local scope e
     const lock = join(root, ".lock")
     writeFileSync(state, "{}")
     mkdirSync(lock)
+    writeFileSync(join(lock, "run-id"), "run-123\\n", { mode: 0o600 })
     const harness = [
       "set -e",
+      "RUN_ID=run-123",
       "STATE_FILE=" + JSON.stringify(state),
       "LOCK_DIR=" + JSON.stringify(lock),
       'API_PROBE=""',
@@ -200,6 +203,7 @@ test("successful activate() EXIT trap retains state after function-local scope e
       'PRESERVE_STATE=true',
       'delete_pm2() { :; }',
       'rollback_state() { rm -f "$1"; }',
+      release[0],
       match[0],
       'trap activation_exit_cleanup EXIT',
       'activate_scope() { local preserve_state=true rollback_required=false; }',
@@ -227,8 +231,10 @@ test("EXIT cleanup retains state and activation lock when rollback fails", async
     const lock = join(root, ".lock")
     writeFileSync(state, "{}")
     mkdirSync(lock)
+    writeFileSync(join(lock, "run-id"), "run-123\\n", { mode: 0o600 })
     const harness = [
       "set -e",
+      "RUN_ID=run-123",
       "STATE_FILE=" + JSON.stringify(state),
       "LOCK_DIR=" + JSON.stringify(lock),
       'API_PROBE=""',
@@ -237,6 +243,7 @@ test("EXIT cleanup retains state and activation lock when rollback fails", async
       'PRESERVE_STATE=false',
       'delete_pm2() { :; }',
       'rollback_state() { return 1; }',
+      release[0],
       match[0],
       'trap activation_exit_cleanup EXIT',
       'activate_scope() { local preserve_state=false rollback_required=true; }',
