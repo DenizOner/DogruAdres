@@ -18,6 +18,10 @@ STATE_DIR="$HOME/.deploy-oracle-state"
 MARKER="$HOME/.deploy-oracle-last-success-sha-v2"
 STATE_FILE="$STATE_DIR/$RUN_ID.json"
 LOCK_DIR="$ROOT/.deploy-activation.lock"
+API_PROBE=""
+STORE_PROBE=""
+ROLLBACK_REQUIRED=false
+PRESERVE_STATE=false
 API_NAME="dogruadres-api"
 STORE_NAME="dogruadres-storefront"
 BASH_BIN="$(command -v bash)"
@@ -228,6 +232,33 @@ check_pm2_boot_persistence() {
   die "No active, enabled PM2 systemd resurrect service for ubuntu/.pm2; pm2 save alone does not guarantee reboot recovery."
 }
 
+# EXIT traps run after activate() returns, so their state must be global.
+activation_exit_cleanup() {
+  local exit_code=$?
+  trap - EXIT
+  local cleanup_ok=true
+
+  if [[ "$ROLLBACK_REQUIRED" == "true" ]]; then
+    if ! rollback_state "$STATE_FILE"; then
+      printf 'ERROR: rollback failed; state and activation lock retained.\\n' >&2
+      cleanup_ok=false
+    fi
+  fi
+
+  # The state file is intentionally retained after successful activation until
+  # HTTPS verification/finalization has either committed the marker or rolled back.
+  if [[ "$PRESERVE_STATE" != "true" && "$cleanup_ok" == "true" ]]; then
+    rm -f "$STATE_FILE"
+  fi
+
+  if [[ "$cleanup_ok" == "true" ]]; then
+    [[ -n "$API_PROBE" ]] && delete_pm2 "$API_PROBE" || true
+    [[ -n "$STORE_PROBE" ]] && delete_pm2 "$STORE_PROBE" || true
+    rmdir "$LOCK_DIR" 2>/dev/null || true
+  fi
+  exit "$exit_code"
+}
+
 build_release() {
   local sha="$1" id="$2" release="$RELEASES/$2"
   [[ ! -e "$release" ]] || die "Release directory already exists."
@@ -288,11 +319,11 @@ activate() {
   chmod 700 "$STATE_DIR"
   mkdir "$LOCK_DIR" 2>/dev/null || die "Another deployment activation is already in progress."
 
-  local api_probe="dogruadres-api-probe-$RUN_ID"
-  local store_probe="dogruadres-storefront-probe-$RUN_ID"
-  local rollback_required=false
-  local preserve_state=false
-  trap 'rc=$?; if [[ "$rollback_required" == "true" ]]; then rollback_state "$STATE_FILE" || printf "ERROR: rollback failed; state retained.\n" >&2; fi; if [[ "$preserve_state" != "true" ]]; then rm -f "$STATE_FILE"; fi; delete_pm2 "'"$api_probe"'"; delete_pm2 "'"$store_probe"'"; rmdir "$LOCK_DIR" 2>/dev/null || true; exit "$rc"' EXIT
+  API_PROBE="dogruadres-api-probe-$RUN_ID"
+  STORE_PROBE="dogruadres-storefront-probe-$RUN_ID"
+  ROLLBACK_REQUIRED=false
+  PRESERVE_STATE=false
+  trap activation_exit_cleanup EXIT
 
   local id="$SHA-$RUN_ID"
   local release
@@ -308,13 +339,13 @@ activate() {
   capture_state "$pm2_json" "$previous_link" "$previous_marker"
   rm -f "$pm2_json"
 
-  start_api "$api_probe" "$release/packages/api" 19090
-  start_store_standalone "$store_probe" "$release/apps/storefront/.next/standalone" 18080
+  start_api "$API_PROBE" "$release/packages/api" 19090
+  start_store_standalone "$STORE_PROBE" "$release/apps/storefront/.next/standalone" 18080
   health 19090 18080 || die "Release smoke check failed."
-  delete_pm2 "$api_probe"
-  delete_pm2 "$store_probe"
+  delete_pm2 "$API_PROBE"
+  delete_pm2 "$STORE_PROBE"
 
-  rollback_required=true
+  ROLLBACK_REQUIRED=true
   delete_pm2 "$API_NAME"
   delete_pm2 "$STORE_NAME"
   start_api "$API_NAME" "$release/packages/api" 9000
@@ -323,8 +354,8 @@ activate() {
 
   atomic_link "releases/$id" "$ROOT/current"
   "$PM2_BIN" save >/dev/null
-  rollback_required=false
-  preserve_state=true
+  ROLLBACK_REQUIRED=false
+  PRESERVE_STATE=true
 
   printf 'STATE_ID=%s\n' "$RUN_ID"
   printf 'DEPLOYED_SHA=%s\n' "$SHA"

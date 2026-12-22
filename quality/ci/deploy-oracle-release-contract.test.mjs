@@ -94,3 +94,82 @@ test("success SHA is written only after exact main SHA, symlink and PM2 checks",
   assert.ok(finalize.includes('mv -f "$tmp" "$MARKER"'))
   assert.doesNotMatch(script.slice(script.indexOf("activate()"), script.indexOf("finalize()")), /mv -f "\$tmp" "\$MARKER"/)
 })
+
+test("successful activate() EXIT trap retains state after function-local scope ends", async () => {
+  const match = script.match(/activation_exit_cleanup\\(\\) \\{[\\s\\S]*?\\n\\}/)
+  assert.ok(match, "global EXIT cleanup function must exist")
+  assert.match(script, /API_PROBE=""[\\s\\S]*STORE_PROBE=""[\\s\\S]*ROLLBACK_REQUIRED=false[\\s\\S]*PRESERVE_STATE=false/)
+  assert.match(script, /trap activation_exit_cleanup EXIT/)
+  assert.doesNotMatch(script.slice(script.indexOf("activate()"), script.indexOf("finalize()")),
+    /local (?:api_probe|store_probe|rollback_required|preserve_state)\\b/)
+
+  const { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const { tmpdir } = await import("node:os")
+  const root = mkdtempSync(join(tmpdir(), "da-activate-exit-"))
+  try {
+    const state = join(root, "state.json")
+    const lock = join(root, ".lock")
+    writeFileSync(state, "{}")
+    mkdirSync(lock)
+    const harness = [
+      "set -e",
+      `STATE_FILE=${JSON.stringify(state)}`,
+      `LOCK_DIR=${JSON.stringify(lock)}`,
+      'API_PROBE=""',
+      'STORE_PROBE=""',
+      'ROLLBACK_REQUIRED=false',
+      'PRESERVE_STATE=true',
+      'delete_pm2() { :; }',
+      'rollback_state() { rm -f "$1"; }',
+      match[0],
+      'trap activation_exit_cleanup EXIT',
+      'activate_scope() { local preserve_state=true rollback_required=false; }',
+      'activate_scope',
+      'exit 0',
+    ].join("\\n")
+    const result = spawnSync("bash", ["-c", harness], { encoding: "utf8" })
+    assert.equal(result.status, 0, result.stderr || result.stdout)
+    assert.equal(existsSync(state), true, "successful activation must retain state for HTTPS finalize/rollback")
+    assert.equal(existsSync(lock), false, "successful activation must release its lock")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("EXIT cleanup retains state and activation lock when rollback fails", async () => {
+  const match = script.match(/activation_exit_cleanup\\(\\) \\{[\\s\\S]*?\\n\\}/)
+  assert.ok(match, "global EXIT cleanup function must exist")
+  const { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const { tmpdir } = await import("node:os")
+  const root = mkdtempSync(join(tmpdir(), "da-activate-rollback-fail-"))
+  try {
+    const state = join(root, "state.json")
+    const lock = join(root, ".lock")
+    writeFileSync(state, "{}")
+    mkdirSync(lock)
+    const harness = [
+      "set -e",
+      `STATE_FILE=${JSON.stringify(state)}`,
+      `LOCK_DIR=${JSON.stringify(lock)}`,
+      'API_PROBE=""',
+      'STORE_PROBE=""',
+      'ROLLBACK_REQUIRED=true',
+      'PRESERVE_STATE=false',
+      'delete_pm2() { :; }',
+      'rollback_state() { return 1; }',
+      match[0],
+      'trap activation_exit_cleanup EXIT',
+      'activate_scope() { local preserve_state=false rollback_required=true; }',
+      'activate_scope',
+      'exit 7',
+    ].join("\\n")
+    const result = spawnSync("bash", ["-c", harness], { encoding: "utf8" })
+    assert.equal(result.status, 7, result.stderr || result.stdout)
+    assert.equal(existsSync(state), true, "failed rollback must retain state for operator reconciliation")
+    assert.equal(existsSync(lock), true, "failed rollback must retain lock to prevent another activation")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
