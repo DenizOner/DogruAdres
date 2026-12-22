@@ -163,6 +163,7 @@ jobs:
             exit "$session_status"
           fi
 
+          docker inspect redis-acl-template-test | REDIS_NETWORK="$REDIS_NETWORK" node -e '
             let raw = "";
             process.stdin.on("data", d => raw += d);
             process.stdin.on("end", () => {
