@@ -100,7 +100,7 @@ Initial installation reconciliation (run once after deployment and before requir
 node quality/pr-gate-app/reconcile.mjs
 ```
 
-This creates a pending freshness check for every currently open PR targeting main. Review and finish the owner-only preflight for each PR to complete its freshness check. Do not mark existing PRs successful merely because the App was installed.
+The service automatically runs this reconciliation on every startup before opening its webhook listener. It creates a pending freshness check for every currently open PR targeting main, so a long outage or expired webhook-delivery history does not leave old successes silently trusted. A service restart can therefore require final preflight to be rerun for all open PRs. The command remains available for an explicit owner-run reconciliation. Do not mark existing PRs successful merely because the App was installed.
 
 ## Host deployment
 
