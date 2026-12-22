@@ -1022,7 +1022,7 @@ test('a newer webhook generation during final preflight keeps freshness pending 
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
-test('preflight freshness wait is a no-op until the App context is required by an active main ruleset', async () => {
+test('preflight freshness wait is a no-op until the App context is required by effective main branch rules', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-wait-noop-'))
   const assessmentPath = join(dir, 'assessment.json')
   await writeFile(assessmentPath, JSON.stringify({ pr: 17, head: shaA, base: shaB }))
@@ -1046,7 +1046,7 @@ test('preflight freshness wait is a no-op until the App context is required by a
     })
     assert.equal(result.required, false)
     assert.equal(result.ready, true)
-    assert.equal(calls.length, 2)
+    assert.equal(calls.length, 1)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
