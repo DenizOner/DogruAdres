@@ -249,7 +249,7 @@ describe("personal registration flow", () => {
         throw Error("Invalid password reached the registration API")
       }) as typeof fetch).submit()
       expect(changes.errorMessage?.slice(-1)[0]).toContain(expected)
-      expect(changes.submitting).toBeUndefined()
+      expect(changes.submitting?.slice(-1)[0]).toBe(false)
     }
   })
 
