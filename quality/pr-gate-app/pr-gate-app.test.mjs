@@ -299,7 +299,6 @@ test('App client feedback source fingerprint is stable across learning-slot edit
   ]
   let body = bodyPrefix + '\n\n<!-- da-learning-checkpoint:v1 -->\n{"phase":"final"}\n<!-- /da-learning-checkpoint:v1 -->'
   let extraComment = false
-  let appCalls = 0
   const makeFetch = () => async (url, options = {}) => {
     if (url.endsWith('/app/installations/' + installationId + '/access_tokens'))
       return new Response(JSON.stringify({ token: 'snapshot-token', expires_at: new Date(Date.now() + 3600000).toISOString() }), { status: 201 })
