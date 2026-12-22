@@ -996,7 +996,18 @@ async function main() {
         const requested = receipts.filter((r: any) => r.event_action === "leave.requested")
         assert.ok(requested.some((r: any) => r.person_id === employeePerson), "employee notified of own request")
         assert.ok(requested.some((r: any) => r.person_id === OWNER), "protected owner notified of request")
-        assert.ok(!JSON.stringify(requested).includes("960"), "receipts carry no quantity/amount payload")
+        // Verify the receipt schema, not serialized IDs: random person/dedup keys
+        // can contain arbitrary digits and must not trigger a payload assertion.
+        // HR receipts are intentionally limited to routing/read metadata; the
+        // canonical audit payload remains in the HR audit table.
+        const receiptColumns = await tx.unsafe(
+          "select column_name from information_schema.columns where table_schema=current_schema() and table_name='da_hr_notification_receipt' order by ordinal_position",
+        )
+        assert.deepEqual(
+          receiptColumns.map((column: any) => column.column_name),
+          ["id", "organization_id", "person_id", "hr_audit_event_id", "event_action", "dedup_key", "read_at", "created_at", "updated_at", "deleted_at"],
+          "HR notification receipts contain routing/read metadata only, never copied audit payload or amount/quantity fields",
+        )
         // Personal bell: employee sees the HR notice in org workspace and can mark it read.
         const bell = new PersonalNotifications(securitySql(acc.context.transactionManager))
         const listed: any = await bell.list(memberToken, 0, ORG)
