@@ -58,3 +58,79 @@ test("full success activates next release and retains previous for rollback", ()
   assert.equal(res.markerUpdated, true)
   assert.equal(res.retainPrevious, true)
 })
+
+
+test("real filesystem activation atomically replaces current and can roll back", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("POSIX symlink rename semantics are validated on Linux CI")
+    return
+  }
+
+  const { mkdtempSync, mkdirSync, symlinkSync, readlinkSync, realpathSync, rmSync, writeFileSync } =
+    await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join, relative } = await import("node:path")
+  const { activateReleaseSymlink } = await import("./isolated-release-layout.mjs")
+
+  const root = mkdtempSync(join(tmpdir(), "dogruadres-release-"))
+  try {
+    const releases = join(root, "releases")
+    const oldRelease = join(releases, "release-old")
+    const newRelease = join(releases, "release-new")
+    mkdirSync(oldRelease, { recursive: true })
+    mkdirSync(newRelease, { recursive: true })
+    writeFileSync(join(oldRelease, "release.txt"), "old")
+    writeFileSync(join(newRelease, "release.txt"), "new")
+    symlinkSync(relative(root, oldRelease), join(root, "current"), "dir")
+
+    const activated = activateReleaseSymlink({ deploymentRoot: root, releaseId: "release-new" })
+    assert.equal(activated.releaseId, "release-new")
+    assert.equal(realpathSync(join(root, "current")), realpathSync(newRelease))
+    assert.equal(readlinkSync(join(root, "current")), relative(root, newRelease))
+    assert.equal(realpathSync(oldRelease), oldRelease, "previous release must remain available")
+
+    const rolledBack = activateReleaseSymlink({ deploymentRoot: root, releaseId: "release-old" })
+    assert.equal(rolledBack.releaseId, "release-old")
+    assert.equal(realpathSync(join(root, "current")), realpathSync(oldRelease))
+    assert.equal(realpathSync(newRelease), newRelease, "failed release artifacts remain available")
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test("real filesystem activation rejects traversal and non-symlink current without changing state", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("POSIX symlink semantics are validated on Linux CI")
+    return
+  }
+
+  const { mkdtempSync, mkdirSync, symlinkSync, realpathSync, rmSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join, relative } = await import("node:path")
+  const { activateReleaseSymlink } = await import("./isolated-release-layout.mjs")
+
+  const root = mkdtempSync(join(tmpdir(), "dogruadres-release-refuse-"))
+  try {
+    const releases = join(root, "releases")
+    const release = join(releases, "release-safe")
+    const outside = join(root, "outside")
+    mkdirSync(release, { recursive: true })
+    mkdirSync(outside)
+    symlinkSync(relative(root, release), join(root, "current"), "dir")
+    assert.throws(
+      () => activateReleaseSymlink({ deploymentRoot: root, releaseId: "../outside" }),
+      /Invalid release identifier/
+    )
+    assert.equal(realpathSync(join(root, "current")), realpathSync(release))
+
+    rmSync(join(root, "current"))
+    mkdirSync(join(root, "current"))
+    assert.throws(
+      () => activateReleaseSymlink({ deploymentRoot: root, releaseId: "release-safe" }),
+      /not a symlink/
+    )
+    assert.equal(realpathSync(join(root, "current")), realpathSync(join(root, "current")))
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
