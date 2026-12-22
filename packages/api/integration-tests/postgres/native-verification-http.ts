@@ -257,7 +257,7 @@ export async function verifyNativeHttp(
           signal: AbortSignal.timeout(10000),
         })
         assert.equal(logout.status, 200, "Verified Personal session must remain revocable")
-        process.stdout.write("PASS registration completion: confirmed retry reuses one identity/Customer/Person, sends no duplicate email, and a second session reads native email_verification=verified\n")
+        process.stdout.write("PASS verification registration completion: confirmed retry reuses one identity/Customer/Person, sends no duplicate email, and a second session reads native email_verification=verified\n")
       } finally {
         if (previousPublicOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
         else process.env.DOGRUADRES_PUBLIC_ORIGIN = previousPublicOrigin
@@ -503,7 +503,7 @@ export async function verifyPersonalRegistrationHttp(
       signal: AbortSignal.timeout(10000),
     })
     assert.equal(logout.status, 200, "Unverified Personal session must remain safely revocable")
-    process.stdout.write("PASS real registration: HTTP -> native Customer/Person -> TLS SMTP -> pending AuthVerification; no Organization/staff grant; unverified login remains Personal-only\n")
+    process.stdout.write("PASS verification registration: real HTTP -> native Customer/Person -> TLS SMTP -> pending AuthVerification; no Organization/staff grant; unverified login remains Personal-only\n")
     return { identityId, message }
   } finally {
     if (previousPublicOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN

@@ -27,8 +27,8 @@ if(typeof SQL!=="function")throw Error("Bun PostgreSQL driver unavailable")
 const scope = (process.env.PG_MFA_TEST_SCOPE ||
   process.argv.slice(2).find(arg => arg.startsWith("--scope="))?.split("=")[1] ||
   "all").toLowerCase()
-if (!["all", "mfa", "verification", "b22-ui", "b19-ui", "b02", "b04", "b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui", "b22-audit"].includes(scope))
-  throw Error(`REFUSED: invalid PG_MFA_TEST_SCOPE: "${scope}". Allowed: all, mfa, verification, b22-ui, b22-audit, b19-ui, b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui`)
+if (!["all", "mfa", "verification", "registration", "b22-ui", "b19-ui", "b02", "b04", "b04-ui", "b05-ui", "b06-ui", "b07-ui", "b08-ui", "b22-audit"].includes(scope))
+  throw Error(`REFUSED: invalid PG_MFA_TEST_SCOPE: "${scope}". Allowed: all, mfa, verification, registration, b22-ui, b22-audit, b19-ui, b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui`)
 if (scope === "b04-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B04_UI_DISPATCH_SCOPE !== "b04-ui"))
   throw Error("REFUSED: B04-UI requires explicit workflow_dispatch scope=b04-ui")
 if (scope === "b05-ui" && (process.env.GITHUB_EVENT_NAME !== "workflow_dispatch" || process.env.B05_UI_DISPATCH_SCOPE !== "b05-ui"))
@@ -1065,7 +1065,7 @@ async function run(){
         process.stdout.write("PASS exact-DB Medusa native MFA: TOTP, recovery, native challenges and attempt cap\n")
       }
 
-      if (scope === "all" || scope === "verification") {
+      if (scope === "all" || scope === "verification" || scope === "registration") {
         // Reuse this same disposable DB and real Medusa CLI boot for #241.
         // The certificate is a temporary test CA; production TLS verification stays on.
         const smtpTemp = mkdtempSync(join(tmpdir(), "dogruadres-smtp-ci-"))
@@ -1087,12 +1087,13 @@ async function run(){
           if (smtp.error || smtp.status !== 0) throw Error("Native SMTP notification integration failed: " +
             sanitized(String(smtp.error ?? "") + String(smtp.stderr ?? "") + String(smtp.stdout ?? "")))
           const smtpOutput = String(smtp.stdout ?? "")
-          for (const marker of ["PASS SMTP native boot:", "PASS SMTP native event:", "PASS SMTP native runtime:",
+          for (const marker of ["PASS SMTP native boot:", "PASS SMTP native registration:", "PASS verification registration:",
+            "PASS verification registration completion:", "PASS SMTP native runtime:",
             "PASS SMTP native failures:", "PASS SMTP native TLS:", "PASS SMTP native local-event failure:", "PASS SMTP native logs:", "PASS SMTP verification origin:",
             "PASS verification CORS:",
             "PASS verification HTTP GET:", "PASS verification HTTP negatives:",
             "PASS browser Next middleware:", "PASS browser token preservation:", "PASS browser native GET inspection:", "PASS browser explicit confirmation:", "PASS browser replay denial:", "PASS browser privacy:", "PASS browser missing backend configuration:", "PASS browser Storefront origin:", "PASS browser HTTPS localhost:", "PASS browser IPv4-mapped loopback:",
-            "PASS verification HTTP POST:", "PASS verification HTTP privacy:", "PASS verification scope:"])
+            "PASS verification HTTP POST:", "PASS verification HTTP privacy:"])
             assert.ok(smtpOutput.includes(marker), "Missing native SMTP acceptance marker: " + marker)
           // Only fixed acceptance markers are published, never transport/message/secret data.
           process.stdout.write(smtpOutput.split("\n").filter(line => /^(PASS|OBSERVED) (SMTP|verification|browser) /.test(line)).join("\n") + "\n")

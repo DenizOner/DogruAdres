@@ -46,6 +46,20 @@
             "Page.navigate",
             "Runtime.evaluate"
           ]
+        },
+        {
+          "path": ".github/workflows/identity-organization-foundation.yml",
+          "mustContain": [
+            "PG_MFA_TEST_SCOPE: registration",
+            "bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts | tee \"$RUNNER_TEMP/km09-registration.log\""
+          ]
+        },
+        {
+          "path": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
+          "mustContain": [
+            "\"verification\", \"registration\"",
+            "scope === \"all\" || scope === \"verification\" || scope === \"registration\""
+          ]
         }
       ]
     },
