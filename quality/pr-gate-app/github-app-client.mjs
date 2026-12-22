@@ -192,7 +192,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
       throw Error('Live PR identity is incomplete for feedback snapshot')
 
     const [comments, timeline, inline, submitted, issueReactions, threads, latestReviews, main, comparison,
-      checkRuns, workflowRuns, statuses, ruleSetSummaries] = await Promise.all([
+      checkRuns, workflowRuns, statuses, activeRulesResponse] = await Promise.all([
       paginated(token, root + '/issues/' + prNumber + '/comments?per_page=100'),
       paginated(token, root + '/issues/' + prNumber + '/timeline?per_page=100'),
       paginated(token, root + '/pulls/' + prNumber + '/comments?per_page=100'),
@@ -209,7 +209,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
         arrayKey: 'workflow_runs', maxPages: 20, maxItems: 2000
       }),
       paginated(token, root + '/commits/' + pr.head.sha + '/statuses?per_page=100'),
-      paginated(token, root + '/rulesets?per_page=100')
+      request(root + '/rules/branches/' + encodeURIComponent(DEFAULT_BRANCH), { token })
     ])
     const trigger = record =>
       !(record?.user?.type === 'Bot' && record?.user?.login === 'chatgpt-codex-connector[bot]') &&
@@ -222,21 +222,15 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     const relevantTimeline = timeline.filter(event =>
       ['ready_for_review', 'reopened', 'base_ref_changed'].includes(event.event)
     )
-    const branchRulesets = await Promise.all(
-      ruleSetSummaries.filter(ruleSet => ruleSet?.target === 'branch' && Number.isSafeInteger(ruleSet.id))
-        .map(ruleSet => request(root + '/rulesets/' + ruleSet.id, { token }))
+    if (!Array.isArray(activeRulesResponse.data))
+      throw Error('Effective active branch rules are incomplete during feedback snapshot')
+    const activeBranchRules = stableRecords(
+      activeRulesResponse.data.map(rule => {
+        if (typeof rule?.type !== 'string' || !rule.type) throw Error('Active branch rule has no type')
+        return { type: rule.type, parameters: rule.parameters ?? null }
+      }),
+      rule => rule.type + ':' + JSON.stringify(rule.parameters)
     )
-    const rulesetSnapshot = branchRulesets.map(response => {
-      const ruleSet = response.data
-      if (!Number.isSafeInteger(ruleSet?.id) || !Array.isArray(ruleSet.rules))
-        throw Error('Live branch ruleset detail is incomplete during feedback snapshot')
-      return {
-        id: ruleSet.id, target: ruleSet.target, enforcement: ruleSet.enforcement,
-        conditions: ruleSet.conditions ?? null,
-        requiredStatusChecks: ruleSet.rules.filter(rule => rule.type === 'required_status_checks')
-          .map(rule => rule.parameters?.required_status_checks ?? null)
-      }
-    }).sort((a, b) => a.id - b.id)
     const ciStatuses = statuses.filter(status =>
       !(status.context === FRESHNESS_CONTEXT && status.creator?.type === 'Bot' &&
         status.creator?.login === appSlug + '[bot]')
@@ -256,7 +250,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
         conclusion: run.conclusion ?? null, updated: run.updated_at ?? null
       })).sort((a, b) => a.id - b.id),
       statuses: stableRecords(ciStatuses),
-      rulesets: rulesetSnapshot
+      activeBranchRules
     }
     const snapshot = {
       pr: {
