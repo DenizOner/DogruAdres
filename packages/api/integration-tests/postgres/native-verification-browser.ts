@@ -327,10 +327,38 @@ export async function verifyNativeBrowser({
         "document.querySelector('#reg-password')?.value===" + JSON.stringify(registrationForm.password) +
         "&&document.querySelector('#reg-password-confirm')?.value===" + JSON.stringify(registrationForm.password)
       ), 10000, "Chrome entered registration password")
-      await evaluate("document.getElementById('register-submit-btn')?.click()")
-      await until(async () => evaluate<boolean>(
-        "document.querySelector('[data-testid=\"register-success-panel\"]')?.innerText.includes('E-posta Doğrulaması Bekleniyor')===true"
-      ), 30000, "pending email verification success UI")
+      // The native route's exact-origin guard observes the browser Origin,
+      // not the API listener's port. Temporarily trust only this disposable
+      // loopback Storefront origin while its real form submits; restore the
+      // API-origin setting before the separate verification journey.
+      const previousRegistrationOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+      process.env.DOGRUADRES_PUBLIC_ORIGIN = `http://127.0.0.1:${storefrontPort}`
+      try {
+        await evaluate("document.getElementById('register-submit-btn')?.click()")
+        try {
+          await until(async () => evaluate<boolean>(
+            "document.querySelector('[data-testid=\"register-success-panel\"]')?.innerText.includes('E-posta Doğrulaması Bekleniyor')===true"
+          ), 30000, "pending email verification success UI")
+        } catch {
+          // Keep diagnostics to status codes and generic UI text; never print
+          // entered credentials, email addresses, verification tokens or DOM.
+          const state = await evaluate<any>(
+            "({formPresent:!!document.querySelector('form[data-testid=\"register-form\"]'),successPanel:document.querySelector('[data-testid=\"register-success-panel\"]')?.innerText||'',alerts:Array.from(document.querySelectorAll('[role=alert]')).map(el=>el.textContent||''),pageReady:document.readyState})"
+          )
+          const responseStatuses = networkResponses
+            .filter(item => {
+              try { return new URL(item.response.url).pathname === "/personal/register" }
+              catch { return false }
+            })
+            .map(item => Number(item.response.status))
+            .filter(status => status >= 100 && status <= 599)
+          throw Error("Storefront registration did not reach the pending-verification state: " +
+            JSON.stringify({ state, responseStatuses }))
+        }
+      } finally {
+        if (previousRegistrationOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+        else process.env.DOGRUADRES_PUBLIC_ORIGIN = previousRegistrationOrigin
+      }
 
       const waitMail = async (count: number) => until(async () =>
         registrationForm.messages.length === start + count &&
