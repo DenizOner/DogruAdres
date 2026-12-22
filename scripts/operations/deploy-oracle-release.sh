@@ -309,8 +309,8 @@ resolve_standalone_dir() {
   fi
   local -a matches=()
   mapfile -t matches < <(find "$root" -type d -name node_modules -prune -o -type f -name server.js -print)
-  [[ \${#matches[@]} -eq 1 ]] || die "Expected one standalone server.js entrypoint beneath .next/standalone; found \${#matches[@]}."
-  dirname "\${matches[0]}"
+  [[ ${#matches[@]} -eq 1 ]] || die "Expected one standalone server.js entrypoint beneath .next/standalone; found ${#matches[@]}."
+  dirname "${matches[0]}"
 }
 
 build_release() {
