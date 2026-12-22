@@ -17,6 +17,7 @@ It is deliberately separate from GitHub Actions. It accepts signed GitHub webhoo
 - No PR source or artifact is executed by the service.
 - Unknown repositories, installations, malformed IDs, invalid signatures, oversized payloads, corrupt delivery state, API failures, and unstable PR HEADs fail closed.
 - The persistent delivery store is the durable work queue and dedupe ledger. Use a durable disk volume with backups and restrictive permissions. If the state file is lost, stop the service, restore it or re-run initial reconciliation for open PRs, and inspect pending deliveries before relying on it again.
+- A separate App-JWT recovery worker polls GitHub App webhook failures every five minutes. It redelivers only transient 408/429/5xx/timeout failures from the exact repository + installation, and records permanent 4xx dispositions to avoid retry loops. GitHub retains failed deliveries for a limited recovery window (currently three days); the App's recovery ledger persists processed delivery IDs.
 
 ## GitHub App registration
 
@@ -143,12 +144,13 @@ Do not add the context while the service is unavailable, uninstalled, or unteste
 5. App's own Check Run and preflight workflow events -> ignored (no loops).
 6. Duplicate delivery ID -> idempotent, no extra check.
 7. Invalid signature, wrong installation, wrong repository, oversized body -> rejected.
-8. App API outage or state-store failure -> 5xx; delivery not acknowledged or marked processed.
+8. State-store write failure -> 503 before acknowledgement; App API outage after durable enqueue -> 202 plus worker retry; failed GitHub App webhook deliveries -> bounded JWT-based recovery within GitHub's retained delivery window.
 9. HEAD moves during event processing -> re-read/retry; never write pending to an old HEAD only.
 10. New event during final preflight -> newer pending run remains latest and prevents success.
 11. Final preflight succeeds without a newer event -> latest freshness check completes success.
 12. Freshness check missing/wrong App ID/wrong SHA/failure -> gate and merge blocked.
-13. Restart after processing -> delivery dedupe survives.
+13. Restart after processing -> delivery dedupe and failed-delivery recovery ledger survive.
+15. Failed-delivery recovery ignores another repository/installation, does not redeliver permanent 4xx, and redelivers only transient timeout/408/429/5xx failures.
 14. Initial reconciliation -> each open PR on main has a pending check before the context is made required.
 
 Also run actionlint/zizmor and the repository's independent read-only review + GAP process. GitHub webhook delivery is asynchronous; combine this App with a controlled merge policy/merge queue if a stronger final race barrier is required. Do not claim atomic event-to-merge exclusion until the merge path is independently enforced and tested.
