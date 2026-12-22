@@ -7,8 +7,17 @@ type RepositoryLike = {
   transaction: (callback: (transactionManager: TransactionManagerLike) => Promise<any>) => Promise<any>
 }
 type DiagnosticLoggerLike = {
-  error?: (message: string, metadata: Record<string, unknown>) => void
+  error?: (messageOrError: string | Error, error?: Error) => void
 }
+
+const SAFE_ERROR_NAMES = new Set([
+  "Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError",
+  "AggregateError", "TimeoutError", "AbortError",
+])
+const SAFE_ERROR_CODES = new Set([
+  "ECONNRESET", "ENOTFOUND", "ETIMEDOUT", "ECONNREFUSED", "EAI_AGAIN", "EPIPE",
+  "23505", "40001", "40P01", "57014", "42501",
+])
 
 /**
  * Medusa 2.22.3's native token provider reads then updates a verification row.
@@ -36,7 +45,7 @@ export async function confirmNativeVerificationOnce(
 
   try {
     if (!transactionalRepository || typeof transactionalRepository.transaction !== "function") {
-      throw new Error("Native verification confirmation requires an Auth repository transaction")
+      throw new Error("Native verification confirmation requires a transaction-capable manager")
     }
 
     return await transactionalRepository.transaction(async (transactionManager) => {
@@ -57,16 +66,19 @@ export async function confirmNativeVerificationOnce(
       return authService.confirmAuthVerification(input, { transactionManager } as any)
     })
   } catch (error) {
-    const failure = error as { name?: unknown; code?: unknown }
+    const failure = error as { code?: unknown }
+    const constructorName = error instanceof Error ? error.constructor.name : "Error"
+    const rawCode = typeof failure?.code === "string" ? failure.code : undefined
     const metadata = {
       stage,
-      name: typeof failure?.name === "string" ? failure.name : "Error",
-      code: typeof failure?.code === "string" && failure.code.length <= 64 ? failure.code : undefined,
+      name: SAFE_ERROR_NAMES.has(constructorName) ? constructorName : "Error",
+      ...(rawCode && SAFE_ERROR_CODES.has(rawCode) ? { code: rawCode } : {}),
     }
+    const diagnosticMessage = `[DogruAdres] native verification confirmation failed ${JSON.stringify(metadata)}`
     if (typeof diagnosticLogger?.error === "function") {
-      diagnosticLogger.error("[DogruAdres] native verification confirmation failed", metadata)
+      diagnosticLogger.error(diagnosticMessage)
     } else {
-      console.error("[DogruAdres] native verification confirmation failed", metadata)
+      console.error(diagnosticMessage)
     }
     throw error
   }

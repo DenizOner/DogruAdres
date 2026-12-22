@@ -229,6 +229,7 @@ export async function verifyNativeHttp(
     assert.ok(nativeConfirmed?.verified_at, "Native Medusa route must durably consume its token")
     process.stdout.write("PASS native verification route race: one native confirmation winner and one consumed replay across concurrent requests\\n")
 
+    const sessionsBeforeUnverifiedLogin = Number((await pg("da_browser_session").count("*").first())!.count)
     const firstLogin = await fetch(origin + "/personal/session", {
       method: "POST",
       headers: { Origin: origin, "Content-Type": "application/json" },
@@ -236,23 +237,14 @@ export async function verifyNativeHttp(
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     })
-    assert.equal(firstLogin.status, 200)
-    const firstLoginBody = await firstLogin.json() as { csrf_token?: string }
-    const firstCookie = firstLogin.headers.getSetCookie().find(value => value.startsWith("da_session="))
-    assert.ok(firstCookie && firstLoginBody.csrf_token)
-    const firstSession = await fetch(origin + "/personal/session", {
-      headers: { Cookie: firstCookie.split(";")[0] }, redirect: "error",
-      signal: AbortSignal.timeout(10000),
-    })
-    assert.equal(firstSession.status, 200)
-    assert.equal((await firstSession.json() as { email_verification?: string }).email_verification, "not_verified")
-    const firstLogout = await fetch(origin + "/personal/session", {
-      method: "DELETE",
-      headers: { Origin: origin, Cookie: firstCookie.split(";")[0],
-        "x-csrf-token": firstLoginBody.csrf_token },
-      redirect: "error", signal: AbortSignal.timeout(10000),
-    })
-    assert.equal(firstLogout.status, 200)
+    assert.equal(firstLogin.status, 403,
+      "Password authentication alone must not create a Personal session before native mailbox proof")
+    assert.ok(!firstLogin.headers.has("set-cookie"),
+      "Unverified mailbox login must not return a browser session cookie")
+    assert.equal(Number((await pg("da_browser_session").count("*").first())!.count),
+      sessionsBeforeUnverifiedLogin,
+      "Unverified mailbox login must not persist a browser session")
+    process.stdout.write("PASS verification login boundary: password-only identity remains unable to create a Personal session before mailbox proof\\n")
 
     const crossLogin = await fetch(origin + "/personal/session", {
       method: "POST",
