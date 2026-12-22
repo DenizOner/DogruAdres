@@ -11,7 +11,7 @@ export function startDeliveryWorker({ store, service, logger = console, pollMs =
     while (!stopping) {
       let jobs
       try {
-        jobs = await store.pending(100)
+        jobs = await store.pending(100, [...retryAt.keys()])
       } catch (error) {
         logger.error?.('PR Gate worker could not read its durable queue', { message: String(error.message ?? 'unknown').slice(0, 300) })
         await delay(pollMs)
