@@ -1,7 +1,5 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
-import { fileURLToPath } from "node:url"
-import { spawnSync } from "node:child_process"
 import test from "node:test"
 
 const scriptUrl = new URL("../../scripts/operations/deploy-oracle-release.sh", import.meta.url)

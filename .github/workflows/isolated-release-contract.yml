@@ -37,5 +37,8 @@ jobs:
           node-version: "24.22.1"
           package-manager-cache: false
 
+      - name: Validate remote deployment script shell syntax
+        run: bash -n scripts/operations/deploy-oracle-release.sh
+
       - name: Run release state-machine and real POSIX symlink tests
         run: node --test quality/ci/isolated-release-layout.test.mjs quality/ci/deploy-oracle-release-contract.test.mjs
