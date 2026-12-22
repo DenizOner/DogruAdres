@@ -325,6 +325,29 @@ test('failed webhook recovery verifies redelivery attempts before marking delive
     assert.equal(third.recovered, 1, 'only a confirmed successful redelivery becomes handled')
     assert.equal(await store.wasWebhookDeliveryHandled(1), true)
     assert.equal(await store.getWebhookRecovery(1), null)
+
+    const requestedAt = new Date(now + 400_000).toISOString()
+    const nextAttemptAt = new Date(now + 401_000).toISOString()
+    await store.recordWebhookRedeliveryRequested(6, {
+      statusCode: 503, requestedAt, nextAttemptAt
+    })
+    await store.markWebhookRedeliveryAccepted(6, { nextAttemptAt })
+    const redirectResult = await recoverFailedWebhookDeliveries({
+      github: {
+        listFailedWebhookDeliveries: async () => ({ deliveries: [], nextCursor: null }),
+        redeliverWebhookDelivery: async () => ({ id: 6, status: 'Accepted' }),
+        getWebhookDelivery: async id => ({
+          id, status: 'Found', status_code: 302, redelivery: true,
+          delivered_at: new Date(now + 402_000).toISOString(),
+          installation_id: installationId, repository_id: 1098293240
+        })
+      },
+      config: { repositoryId: 1098293240, installationId }, store,
+      logger: { warn() {}, error() {} }, now: () => now + 403_000
+    })
+    assert.equal(redirectResult.manualRequired, 1, 'HTTP 3xx is not a successful webhook delivery')
+    assert.equal(await store.wasWebhookDeliveryHandled(6), false)
+    assert.equal((await store.getWebhookRecovery(6)).state, 'manual_required')
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 test('startup reconciliation places every open main PR into exact-HEAD pending state', async () => {
