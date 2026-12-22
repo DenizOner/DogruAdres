@@ -23,7 +23,16 @@ async function main() {
   })
   // Suppress client error events; failures are surfaced through awaited calls
   // and the assertion messages below, without printing a credential-bearing URL.
-  client.on("error", () => {})
+  let lastClientError = null
+  client.on("error", (error) => {
+    // Keep only sanitized error metadata; never serialize options or the URL.
+    lastClientError = {
+      name: error?.name ?? null,
+      code: error?.code ?? null,
+      command: error?.command?.name ?? null,
+      message: error?.message ?? "Redis client error",
+    }
+  })
 
   try {
     await client.connect()

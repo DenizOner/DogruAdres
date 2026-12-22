@@ -125,11 +125,43 @@ jobs:
           SESSION_NPM_PREFIX="$RUNNER_TEMP/redis-session-acl"
           npm install --prefix "$SESSION_NPM_PREFIX" --ignore-scripts --no-audit --no-fund --no-save --package-lock=false \
             ioredis@5.11.1 connect-redis@5.2.0 express-session@1.19.0
+          node -e '
+            const net = require("node:net");
+            const socket = net.connect(16379, "127.0.0.1");
+            socket.setTimeout(3000);
+            socket.once("connect", () => { socket.destroy(); process.stdout.write("PASS: runner can reach the loopback-published Redis port.\\n"); });
+            socket.once("error", (error) => { process.stderr.write("FAIL: runner cannot reach Redis loopback publish: " + error.code + "\\n"); process.exit(1); });
+            socket.once("timeout", () => { process.stderr.write("FAIL: Redis loopback publish connect timed out.\\n"); socket.destroy(); process.exit(1); });
+          '
           NODE_PATH="$SESSION_NPM_PREFIX/node_modules" \
             REDIS_SESSION_TEST_URL="redis://medusa_session:$SESSION_PASS@127.0.0.1:16379" \
             node quality/ci/redis-session-acl.integration.cjs
 
-          docker inspect redis-acl-template-test | REDIS_NETWORK="$REDIS_NETWORK" node -e '
+          session_status=$?
+          if [ "$session_status" -ne 0 ]; then
+            echo "Session ACL integration failed; sanitized Redis ACL LOG follows."
+            docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+              redis-cli --json --user ci_observer ACL LOG 20 |
+              node -e '
+                let raw = "";
+                process.stdin.on("data", d => raw += d);
+                process.stdin.on("end", () => {
+                  try {
+                    const rows = JSON.parse(raw);
+                    process.stdout.write(JSON.stringify(rows.map(row => ({
+                      reason: row.reason ?? null,
+                      username: row.username ?? null,
+                      object: row.object ?? null,
+                      context: row.context ?? null
+                    })), null, 2) + "\\n");
+                  } catch {
+                    process.stdout.write("ACL LOG could not be parsed; raw output suppressed.\\n");
+                  }
+                });
+              '
+            exit "$session_status"
+          fi
+
             let raw = "";
             process.stdin.on("data", d => raw += d);
             process.stdin.on("end", () => {
