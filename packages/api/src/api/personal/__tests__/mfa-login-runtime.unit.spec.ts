@@ -90,6 +90,17 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
       auth_provider:"emailpass",user_metadata:{},
     })
   })
+  it("returns controlled HTTP 503 when native mailbox proof cannot be read",async()=>{
+    ;(verifiedEmailForActorContext as jest.Mock).mockRejectedValue(Error("private native email proof failure"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.json).toHaveBeenCalledWith({message:"Email verification status unavailable"})
+    expect(service.pendingPersonalChallenge).not.toHaveBeenCalled()
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(bindServerActor).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private native email proof failure")
+  })
   it("returns controlled HTTP 503 when native emailpass authentication is unavailable",async()=>{
     auth.authenticate.mockRejectedValue(Error("private native provider failure"))
     const r=await call()

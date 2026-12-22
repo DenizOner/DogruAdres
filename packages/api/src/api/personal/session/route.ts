@@ -102,7 +102,7 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
         ? {actor_type:"user" as const,actor_id:appMetadata.user_id}
         : null
   if(!actorContext)return res.status(403).json({message:"Email verification required"})
-  let verifiedEmail:string|null
+  let verifiedEmail:string|null = null
   try{
     verifiedEmail=await verifiedEmailForActorContext(req,{
       actor_type:actorContext.actor_type,actor_id:actorContext.actor_id,

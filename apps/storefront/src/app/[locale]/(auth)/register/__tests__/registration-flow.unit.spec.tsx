@@ -269,7 +269,7 @@ describe("personal registration flow", () => {
     expect(pending).toContain("E-posta Doğrulaması Bekleniyor")
     expect(pending).toContain("önce")
     expect(pending).toContain("Kişisel Hesabınız")
-    expect(pending).toContain("yeni bağlantı gönderilir")
+    expect(pending).toContain("yeni bir bağlantı gönderilir")
     expect(pending).toContain('data-testid="register-resend-verification-btn"')
     expect(pending).toContain("Yeni bağlantı gönderilemedi")
 
