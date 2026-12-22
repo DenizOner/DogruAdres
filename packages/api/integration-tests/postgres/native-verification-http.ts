@@ -246,6 +246,38 @@ export async function verifyNativeHttp(
       "Unverified mailbox login must not persist a browser session")
     process.stdout.write("PASS verification login boundary: password-only identity remains unable to create a Personal session before mailbox proof\\n")
 
+    // Native mailbox proof is only the first half of signup. The same
+    // credentials must resume registration before a canonical Person/login
+    // binding exists; verification alone must not create a Personal session.
+    const crossMessagesBeforeResume = registrationContext.messages.length
+    const crossNotificationsBeforeResume = Number(
+      (await pg("notification").where({ to: crossEmail, status: "success" }).count("*").first())!.count
+    )
+    const crossResume = await fetch(origin + "/personal/register", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        first_name: "SMTP",
+        last_name: "Acceptance",
+        email: crossEmail,
+        password: crossPassword,
+        mobile_phone: crossMobile,
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    })
+    assert.equal(crossResume.status, 200,
+      "Confirmed native mailbox proof must resume the same Customer/Person registration")
+    assert.deepEqual(await crossResume.json(), {
+      registered: true, next_step: "personal_login",
+    }, "Only the confirmed same-credential retry may finish canonical Person binding")
+    assert.equal(registrationContext.messages.length, crossMessagesBeforeResume,
+      "Confirmed registration resume must not send another verification message")
+    assert.equal(Number(
+      (await pg("notification").where({ to: crossEmail, status: "success" }).count("*").first())!.count
+    ), crossNotificationsBeforeResume,
+    "Confirmed registration resume must not create another SMTP notification")
+
     const crossLogin = await fetch(origin + "/personal/session", {
       method: "POST",
       headers: { Origin: origin, "Content-Type": "application/json" },
