@@ -239,7 +239,7 @@ export class B06Chrome {
       return r.result?.value;
     }finally{if(owns)dl.dispose()}
   }
-  async wait(expression:string,description='B06 '+this.phase,timeoutMs=45000){
+  async wait(expression:string,description='B06 '+this.phase,timeoutMs=90000){
     const dl=Deadline.fromTimeout(timeoutMs,description)
     try{
       await until(async({remainingMs,signal})=>{

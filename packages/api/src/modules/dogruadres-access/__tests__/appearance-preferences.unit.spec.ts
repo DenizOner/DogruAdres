@@ -229,6 +229,19 @@ describe("KM-20 access-service appearance wiring", () => {
     expect(operations.personalAppearance).toHaveBeenCalledWith(TOKEN, ctx)
     expect(operations.personalSaveAppearance).toHaveBeenCalledWith(TOKEN, { ...DEFAULT_APPEARANCE, theme_mode: "dark" }, ctx)
   })
+
+  it("defaults missing context argument to an empty object on both service wrappers", async () => {
+    const service: any = Object.create(DogruAdresAccessModuleService.prototype)
+    const operations = {
+      personalAppearance: jest.fn().mockResolvedValue(null),
+      personalSaveAppearance: jest.fn().mockResolvedValue(null),
+    }
+    service.appearance_ = () => operations
+    await expect(service.personalAppearance(TOKEN)).resolves.toBeNull()
+    await expect(service.personalSaveAppearance(TOKEN, {})).resolves.toBeNull()
+    expect(operations.personalAppearance).toHaveBeenCalledWith(TOKEN, {})
+    expect(operations.personalSaveAppearance).toHaveBeenCalledWith(TOKEN, {}, {})
+  })
 })
 
 describe("KM-20 model and public service execution", () => {
