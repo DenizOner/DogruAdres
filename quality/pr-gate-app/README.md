@@ -13,6 +13,7 @@ It is deliberately separate from GitHub Actions. It accepts signed GitHub webhoo
 - The service re-reads the live PR before publishing a pending check and again afterwards. It does not trust a webhook's possibly stale head SHA.
 - Each relevant event creates a new `in_progress` Check Run named `PR Feedback Gate — Live Freshness` on the exact current HEAD. A newer pending run supersedes an earlier success under the required-check context.
 - Events for this App's own freshness check, the existing final preflight check, and the preflight workflow are ignored to prevent self-trigger loops.
+- Before persistence, webhook payloads are projected to gate-relevant metadata only (repository, installation, event/action, PR number, commit SHA, check/workflow identity). Comment bodies, diff text, sender profiles, emails and unrelated repository/user fields are not retained.
 - No PR source or artifact is executed by the service.
 - Unknown repositories, installations, malformed IDs, invalid signatures, oversized payloads, corrupt delivery state, API failures, and unstable PR HEADs fail closed.
 - The persistent delivery store is the durable work queue and dedupe ledger. Use a durable disk volume with backups and restrictive permissions. If the state file is lost, stop the service, restore it or re-run initial reconciliation for open PRs, and inspect pending deliveries before relying on it again.
