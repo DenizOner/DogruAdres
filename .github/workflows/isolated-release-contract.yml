@@ -8,6 +8,8 @@ on:
       - "quality/ci/isolated-release-layout.mjs"
       - "quality/ci/isolated-release-layout.test.mjs"
       - "quality/ci/production-deploy-safety.test.mjs"
+      - "quality/ci/deploy-oracle-release-contract.test.mjs"
+      - "scripts/operations/deploy-oracle-release.sh"
       - "docs/operations/isolated-release-deployment.md"
   workflow_dispatch:
 
@@ -36,4 +38,4 @@ jobs:
           package-manager-cache: false
 
       - name: Run release state-machine and real POSIX symlink tests
-        run: node --test quality/ci/isolated-release-layout.test.mjs
+        run: node --test quality/ci/isolated-release-layout.test.mjs quality/ci/deploy-oracle-release-contract.test.mjs
