@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { DeliveryStore } from './delivery-store.mjs'
 import { createAppJwt, createGitHubAppClient } from './github-app-client.mjs'
-import { FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, REPOSITORY } from './constants.mjs'
+import { FINAL_GATE_APP_ID, FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, REPOSITORY } from './constants.mjs'
 import { routeWebhook, validateWebhookInstallation, shouldInvalidatePullRequest, minimizeWebhookPayload } from './webhook-routing.mjs'
 import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookServer } from './server.mjs'
@@ -74,12 +74,42 @@ test('webhook routing invalidates comments, reviews, threads and PR state change
   assert.deepEqual(futureAction.prNumbers, [17])
 })
 
-test('webhook routing ignores non-PR comments and self-generated gate checks', () => {
+test('webhook routing ignores non-PR comments and only exact publisher self-generated gate checks', () => {
   const base = { repository: repoPayload, installation }
   assert.equal(routeWebhook({ event: 'issue_comment', payload: { ...base, action: 'created', issue: { number: 4 } }, appId }).ignored, true)
-  assert.equal(routeWebhook({ event: 'check_run', payload: { ...base, action: 'completed', check_run: { name: FRESHNESS_CONTEXT, head_sha: shaA } }, appId }).ignored, true)
-  assert.equal(routeWebhook({ event: 'check_run', payload: { ...base, action: 'completed', check_run: { name: FINAL_GATE_CONTEXT, head_sha: shaA } }, appId }).ignored, true)
-  assert.equal(routeWebhook({ event: 'workflow_run', payload: { ...base, action: 'completed', workflow: { name: 'PR Feedback Preflight', path: '.github/workflows/pr-feedback-preflight.yml' }, workflow_run: { head_sha: shaA } }, appId }).ignored, true)
+
+  const ownFreshness = routeWebhook({ event: 'check_run', payload: {
+    ...base, action: 'created', check_run: { name: FRESHNESS_CONTEXT, app: { id: appId }, head_sha: shaA }
+  }, appId })
+  assert.equal(ownFreshness.ignored, true)
+
+  const ownFinalGate = routeWebhook({ event: 'check_run', payload: {
+    ...base, action: 'completed', check_run: { name: FINAL_GATE_CONTEXT, app: { id: FINAL_GATE_APP_ID }, head_sha: shaA }
+  }, appId })
+  assert.equal(ownFinalGate.ignored, true)
+
+  const spoofedFreshness = routeWebhook({ event: 'check_run', payload: {
+    ...base, action: 'created', check_run: { name: FRESHNESS_CONTEXT, app: { id: appId + 1 }, head_sha: shaA, pull_requests: [{ number: 17 }] }
+  }, appId })
+  assert.equal(spoofedFreshness.ignored, false, 'a different App cannot spoof the freshness self-event by reusing its name')
+  assert.deepEqual(spoofedFreshness.prNumbers, [17])
+
+  const spoofedFinalGate = routeWebhook({ event: 'check_run', payload: {
+    ...base, action: 'completed', check_run: { name: FINAL_GATE_CONTEXT, app: { id: appId }, head_sha: shaA, pull_requests: [{ number: 17 }] }
+  }, appId })
+  assert.equal(spoofedFinalGate.ignored, false, 'a different App cannot spoof the trusted final-gate publisher')
+  assert.deepEqual(spoofedFinalGate.prNumbers, [17])
+
+  const sameNamedForeignStatus = routeWebhook({ event: 'status', payload: {
+    ...base, sha: shaA, context: FRESHNESS_CONTEXT
+  }, appId })
+  assert.equal(sameNamedForeignStatus.ignored, false, 'status contexts are never self-filtered by name alone')
+  assert.equal(sameNamedForeignStatus.commitSha, shaA)
+
+  assert.equal(routeWebhook({ event: 'workflow_run', payload: {
+    ...base, action: 'completed', workflow: { name: 'PR Feedback Preflight', path: '.github/workflows/pr-feedback-preflight.yml' },
+    workflow_run: { head_sha: shaA }
+  }, appId }).ignored, true)
 })
 
 test('status and workflow events resolve PRs by the exact commit SHA', () => {
