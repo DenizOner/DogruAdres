@@ -2,6 +2,7 @@ export const REPOSITORY = 'DenizOner/DogruAdres'
 export const DEFAULT_BRANCH = 'main'
 export const FRESHNESS_CONTEXT = 'PR Feedback Gate — Live Freshness'
 export const FINAL_GATE_CONTEXT = 'PR Feedback Preflight — exact HEAD review, GAP & learning'
+export const FINAL_GATE_APP_ID = 15368
 export const PREFLIGHT_WORKFLOW_PATH = '.github/workflows/pr-feedback-preflight.yml'
 export const MAX_WEBHOOK_BYTES = 1024 * 1024
 export const MAX_DELIVERY_IDS = 20000
