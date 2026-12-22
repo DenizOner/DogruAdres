@@ -7,7 +7,8 @@ import { pathToFileURL } from 'node:url'
 
 const REPO = 'DenizOner/DogruAdres'
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
-const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', REPORT2 = 'REVIEW-PROVENANCE-v2', GAP = 'TASK-GAP-AUDIT-v1', GAP2 = 'TASK-GAP-AUDIT-v2', GAP3 = 'TASK-GAP-AUDIT-v3'
+const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', GAP = 'TASK-GAP-AUDIT-v1'
+const markedVersioned = (c, prefix) => typeof c.body === 'string' && new RegExp(`^${prefix}-v\\d+\\r?\\n`).test(c.body)
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
@@ -18,7 +19,7 @@ const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
-const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v[12]\b/.test(c.body)
+const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v\d+\b/.test(c.body)
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
@@ -41,7 +42,7 @@ export function parseChallengeFrom(value) {
 export const CHALLENGE_FROM_MS = parseChallengeFrom(CHALLENGE_REQUIRED_FROM)
 
 export function parseReview(c) {
-  if (!trusted(c) || (!marked(c, REPORT) && !marked(c, REPORT2)) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trusted(c) || !markedVersioned(c, 'REVIEW-PROVENANCE') || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = {}
   for (const name of fields) {
     const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
@@ -173,7 +174,7 @@ const gap2Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvid
   'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
 export function parseGapReportV2(c) {
-  if (!trusted(c) || (!marked(c, GAP2) && !marked(c, GAP3)) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trusted(c) || !(typeof c.body === 'string' && /^TASK-GAP-AUDIT-v(?:[2-9]|\d{2,})\r?\n/.test(c.body)) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = {}
   for (const name of gap2Fields) {
     const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
@@ -187,8 +188,8 @@ export function parseGapReportV2(c) {
       (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
   return r
 }
-const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v[123]\b/.test(c.body)
-const gap2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v[23]\b/.test(c.body)
+const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v\d+\b/.test(c.body)
+const gap2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v(?:[2-9]|\d{2,})\b/.test(c.body)
 function gapState(s) {
   const reports = [...s.comments, ...s.submitted.map(c => ({ ...c, updated_at: timestamp(c) }))]
     .filter(c => trusted(c) && gapLike(c))
