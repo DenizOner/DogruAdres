@@ -33,7 +33,7 @@ function isMatchingRedelivery(delivery, record) {
     Number.isFinite(deliveredAt) && deliveredAt >= Date.parse(record.requestedAt)
 }
 
-async function latestRedeliveryAttempt(github, record, config, now) {
+async function listRedeliveryAttempts(github, record, config, now) {
   if (typeof github.listWebhookDeliveries !== 'function')
     throw Error('GitHub App client must list all delivery outcomes to verify a redelivery GUID')
   const attempts = []
@@ -45,22 +45,21 @@ async function latestRedeliveryAttempt(github, record, config, now) {
     for (const delivery of result.deliveries) {
       if (delivery?.guid !== record.guid || delivery?.redelivery !== true ||
           !Number.isSafeInteger(delivery?.id) || delivery.id === record.id) continue
+      if (Date.parse(delivery.delivered_at) < Date.parse(record.originalDeliveredAt)) continue
       if (!isDeliveryForInstallation(delivery, {
         repositoryId: config.repositoryId, installationId: config.installationId, now
       })) continue
-      if (isMatchingRedelivery(delivery, record)) attempts.push(delivery)
+      attempts.push(delivery)
     }
     cursor = result.nextCursor ?? null
-    if (!cursor) {
-      return attempts.sort((a, b) =>
-        Date.parse(b.delivered_at) - Date.parse(a.delivered_at) || b.id - a.id
-      )[0] ?? null
-    }
+    if (!cursor) return attempts.sort((a, b) =>
+      Date.parse(b.delivered_at) - Date.parse(a.delivered_at) || b.id - a.id
+    )
   }
   if (cursor) throw Error('All-delivery GUID scan exceeded its page limit; recovery remains pending')
   return attempts.sort((a, b) =>
     Date.parse(b.delivered_at) - Date.parse(a.delivered_at) || b.id - a.id
-  )[0] ?? null
+  )
 }
 
 export async function recoverFailedWebhookDeliveries({ github, config, store, logger = console, now = Date.now }) {
@@ -188,7 +187,9 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
 
     let attempt
     try {
-      attempt = await latestRedeliveryAttempt(github, record, config, now())
+      const attempts = await listRedeliveryAttempts(github, record, config, now())
+      attempt = attempts.find(item => isMatchingRedelivery(item, record)) ?? null
+      record._allRedeliveryIds = attempts.map(item => item.id)
     } catch (error) {
       await store.deferWebhookRecoveryCheck(record.id, {
         nextAttemptAt: new Date(now() + REDELIVERY_POLL_MS).toISOString(),
@@ -213,6 +214,9 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
       if (Number.isInteger(statusCode) && statusCode >= 200 && statusCode <= 399) {
         // GitHub's App delivery list uses the 200–399 range for success.
         await store.markWebhookDeliveryHandled(record.id)
+        for (const attemptId of record._allRedeliveryIds ?? []) {
+          await store.markWebhookDeliveryHandled(attemptId)
+        }
         stats.recovered++
         logger.info?.('PR Gate App verified a successful redelivery with a distinct delivery ID', {
           originalDeliveryId: record.id, redeliveryId: attempt.id, guid: record.guid, statusCode
@@ -280,6 +284,11 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
     if (await store.wasWebhookDeliveryHandled(record.id)) continue
     await inspectExisting(record)
   }
+  // Distinct redelivery IDs share one GUID and therefore one recovery chain.
+  // Avoid creating a second ledger for a failed redelivery of an active chain.
+  const activeRecoveryGuids = new Set(
+    (await store.listWebhookRecoveries()).map(record => record.guid).filter(guid => typeof guid === 'string')
+  )
 
   let cursor = null
   for (let page = 0; page < MAX_PAGES_PER_SCAN; page++) {
@@ -295,6 +304,7 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
       }
       if (await store.wasWebhookDeliveryHandled(delivery.id)) continue
       if (await store.getWebhookRecovery(delivery.id)) continue
+      if (GUID.test(delivery.guid ?? '') && activeRecoveryGuids.has(delivery.guid)) continue
       if (!isTransientWebhookDeliveryFailure(delivery)) {
         await store.recordWebhookRecoveryManual(delivery.id, {
           statusCode: Number(delivery.status_code), at: new Date(now()).toISOString()
@@ -320,6 +330,7 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
         continue
       }
       await requestRedelivery(delivery)
+      if (GUID.test(delivery.guid ?? '')) activeRecoveryGuids.add(delivery.guid)
     }
     cursor = result.nextCursor ?? null
     if (!cursor) return stats
