@@ -13,7 +13,7 @@ export function shouldInvalidateFeedbackGate(eventName, event) {
     if (event.comment?.user?.login === 'codecov[bot]' && event.comment?.user?.type === 'Bot') return false
   }
   return ['pull_request_target', 'issue_comment', 'pull_request_review',
-    'pull_request_review_comment', 'pull_request_review_thread'].includes(eventName)
+    'pull_request_review_comment'].includes(eventName)
 }
 
 export function pullRequestNumber(event) {

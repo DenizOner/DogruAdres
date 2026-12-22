@@ -6,7 +6,7 @@ import {
 import { PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
 
 test('invalidates on PR source changes, reviews, review comments and thread resolution', () => {
-  for (const event of ['pull_request_target','pull_request_review','pull_request_review_comment','pull_request_review_thread']) {
+  for (const event of ['pull_request_target','pull_request_review','pull_request_review_comment']) {
     assert.equal(shouldInvalidateFeedbackGate(event, { pull_request: { number: 861 } }), true, event)
   }
   assert.equal(shouldInvalidateFeedbackGate('issue_comment', {
