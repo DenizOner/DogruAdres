@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 
 type ConfirmationData = Parameters<IAuthModuleService["confirmAuthVerification"]>[0]
 type TransactionManagerLike = { getTransactionContext: () => any }
+type DiagnosticLogger = { error?: (message: string, details: Record<string, unknown>) => void }
 type ManagerLike = {
   transaction?: (callback: (transactionManager: TransactionManagerLike) => Promise<any>) => Promise<any>
   transactional?: (callback: (transactionManager: TransactionManagerLike) => Promise<any>) => Promise<any>
@@ -18,6 +19,7 @@ export async function confirmNativeVerificationOnce(
   manager: unknown,
   authService: IAuthModuleService,
   data: ConfirmationData,
+  diagnosticLogger?: DiagnosticLogger,
 ): Promise<Awaited<ReturnType<IAuthModuleService["confirmAuthVerification"]>>> {
   const provider = data.code_provider ?? "token"
   const input = { ...data, code_provider: provider }
@@ -56,11 +58,16 @@ export async function confirmNativeVerificationOnce(
     })
   } catch (error) {
     const failure = error as { name?: unknown; code?: unknown }
-    console.error("[DogruAdres] native verification confirmation failed", {
+    const details = {
       stage,
       name: typeof failure?.name === "string" ? failure.name : "Error",
       code: typeof failure?.code === "string" && failure.code.length <= 64 ? failure.code : undefined,
-    })
+    }
+    if (typeof diagnosticLogger?.error === "function") {
+      diagnosticLogger.error("[DogruAdres] native verification confirmation failed", details)
+    } else {
+      console.error("[DogruAdres] native verification confirmation failed", details)
+    }
     throw error
   }
 }
