@@ -249,12 +249,15 @@ test('App client verifies its slug, caches installation tokens and publishes exa
       }), { status: 201 })
     }
     if (url.endsWith('/app/hook/deliveries?per_page=100&status=failure')) {
-      return new Response(JSON.stringify([{ id: 98765, status: 'Timed Out', status_code: 0, event: 'issue_comment', installation_id: installationId, repository_id: 1098293240, delivered_at: new Date().toISOString() }]), { status: 200, headers: { 'content-type': 'application/json' } })
+      return new Response(JSON.stringify([{ id: 98765, guid: '0b989ba4-242f-11e5-81e1-c7b6966d2516', status: 'Timed Out', status_code: 0, event: 'issue_comment', installation_id: installationId, repository_id: 1098293240, delivered_at: new Date().toISOString() }]), { status: 200, headers: { 'content-type': 'application/json' } })
+    }
+    if (url.endsWith('/app/hook/deliveries?per_page=100')) {
+      return new Response(JSON.stringify([{ id: 98766, guid: '0b989ba4-242f-11e5-81e1-c7b6966d2516', redelivery: true, status: 'OK', status_code: 200, event: 'issue_comment', installation_id: installationId, repository_id: 1098293240, delivered_at: new Date().toISOString() }]), { status: 200, headers: { 'content-type': 'application/json' } })
     }
     if (url.endsWith('/app/hook/deliveries/98765/attempts'))
       return new Response(JSON.stringify({ id: 98765, status: 'Accepted' }), { status: 202 })
     if (url.endsWith('/app/hook/deliveries/98765'))
-      return new Response(JSON.stringify({ id: 98765, status: 'Timed Out', status_code: 0, delivered_at: new Date().toISOString() }), { status: 200 })
+      return new Response(JSON.stringify({ id: 98765, guid: '0b989ba4-242f-11e5-81e1-c7b6966d2516', status: 'Timed Out', status_code: 0, delivered_at: new Date().toISOString() }), { status: 200 })
     if (url.endsWith('/repos/' + REPOSITORY)) return new Response(JSON.stringify({ id: 1098293240, full_name: REPOSITORY }), { status: 200 })
     if (url.includes('/commits/' + shaA + '/statuses?per_page=100')) {
       return new Response(JSON.stringify([{
@@ -283,9 +286,15 @@ test('App client verifies its slug, caches installation tokens and publishes exa
   assert.equal((await client.getRepository(installationId)).id, 1098293240)
   const failed = await client.listFailedWebhookDeliveries()
   assert.equal(failed.deliveries[0].id, 98765)
+  const allDeliveries = await client.listWebhookDeliveries()
+  assert.equal(allDeliveries.deliveries[0].id, 98766)
+  assert.equal(allDeliveries.deliveries[0].guid, failed.deliveries[0].guid)
+  assert.ok(!calls.find(call => call.url.endsWith('/app/hook/deliveries?per_page=100')).url.includes('status='),
+    'GUID verification must enumerate success and failure outcomes')
   await client.redeliverWebhookDelivery(98765)
   const detail = await client.getWebhookDelivery(98765)
   assert.equal(detail.id, 98765)
+  assert.equal(detail.guid, failed.deliveries[0].guid)
   assert.equal(detail.status_code, 0)
   assert.equal(calls.filter(call => call.url.endsWith('/app/installations/' + installationId + '/access_tokens')).length, 1)
 })
@@ -409,9 +418,11 @@ test('App client feedback source fingerprint is stable across learning-slot edit
   assert.equal(first.baseSha, shaB)
 })
 
-test('failed webhook recovery verifies redelivery attempts before marking deliveries handled', async () => {
+test('failed webhook recovery follows distinct redelivery IDs by shared GUID before marking the original handled', async () => {
   const now = Date.now()
   const recent = new Date(now - 60_000).toISOString()
+  const guid = '0b989ba4-242f-11e5-81e1-c7b6966d2516'
+  const permanentGuid = '1b989ba4-242f-11e5-81e1-c7b6966d2516'
   assert.equal(isTransientWebhookDeliveryFailure({ status_code: 503, status: 'Service Unavailable' }), true)
   assert.equal(isTransientWebhookDeliveryFailure({ status_code: 429, status: 'Rate limited' }), true)
   assert.equal(isTransientWebhookDeliveryFailure({ status_code: 401, status: 'Unauthorized' }), false)
@@ -419,11 +430,11 @@ test('failed webhook recovery verifies redelivery attempts before marking delive
   assert.equal(isTransientWebhookDeliveryFailure({ status: 'Timed Out' }), true)
 
   const deliveries = [
-    { id: 1, status_code: 503, status: 'Service Unavailable', installation_id: installationId, repository_id: 1098293240, delivered_at: recent, event: 'issue_comment' },
-    { id: 2, status_code: 401, status: 'Unauthorized', installation_id: installationId, repository_id: 1098293240, delivered_at: recent, event: 'issue_comment' },
-    { id: 3, status_code: 503, status: 'Service Unavailable', installation_id: installationId + 1, repository_id: 1098293240, delivered_at: recent, event: 'issue_comment' },
-    { id: 4, status_code: 503, status: 'Service Unavailable', installation_id: installationId, repository_id: 1098293241, delivered_at: recent, event: 'issue_comment' },
-    { id: 5, status_code: 503, status: 'Service Unavailable', installation_id: installationId, repository_id: 1098293240, delivered_at: new Date(now - 4 * 24 * 60 * 60 * 1000).toISOString(), event: 'issue_comment' }
+    { id: 1, guid, status_code: 503, status: 'Service Unavailable', installation_id: installationId, repository_id: 1098293240, delivered_at: recent, event: 'issue_comment' },
+    { id: 2, guid: permanentGuid, status_code: 401, status: 'Unauthorized', installation_id: installationId, repository_id: 1098293240, delivered_at: recent, event: 'issue_comment' },
+    { id: 3, guid: '2b989ba4-242f-11e5-81e1-c7b6966d2516', status_code: 503, status: 'Service Unavailable', installation_id: installationId + 1, repository_id: 1098293240, delivered_at: recent, event: 'issue_comment' },
+    { id: 4, guid: '3b989ba4-242f-11e5-81e1-c7b6966d2516', status_code: 503, status: 'Service Unavailable', installation_id: installationId, repository_id: 1098293241, delivered_at: recent, event: 'issue_comment' },
+    { id: 5, guid: '4b989ba4-242f-11e5-81e1-c7b6966d2516', status_code: 503, status: 'Service Unavailable', installation_id: installationId, repository_id: 1098293240, delivered_at: new Date(now - 4 * 24 * 60 * 60 * 1000).toISOString(), event: 'issue_comment' }
   ]
   assert.equal(isDeliveryForInstallation(deliveries[0], { repositoryId: 1098293240, installationId, now }), true)
   assert.equal(isDeliveryForInstallation(deliveries[4], { repositoryId: 1098293240, installationId, now }), false)
@@ -431,20 +442,14 @@ test('failed webhook recovery verifies redelivery attempts before marking delive
   const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-recovery-'))
   const store = new DeliveryStore(join(dir, 'deliveries.json'))
   const redelivered = []
-  const details = [
-    { id: 1, status: 'Service Unavailable', status_code: 503, redelivery: true,
-      delivered_at: new Date(now + 60_001).toISOString(), installation_id: installationId,
-      repository_id: 1098293240, event: 'issue_comment' },
-    { id: 1, status: 'OK', status_code: 200, redelivery: true,
-      delivered_at: new Date(now + 180_001).toISOString(), installation_id: installationId,
-      repository_id: 1098293240, event: 'issue_comment' }
-  ]
+  let visibleAttempts = []
   const github = {
     listFailedWebhookDeliveries: async () => ({ deliveries, nextCursor: null }),
+    listWebhookDeliveries: async () => ({ deliveries: visibleAttempts, nextCursor: null }),
     redeliverWebhookDelivery: async id => { redelivered.push(id); return { id, status: 'Accepted' } },
     getWebhookDelivery: async id => {
       assert.equal(id, 1)
-      return details.shift()
+      return deliveries[0]
     }
   }
   try {
@@ -455,46 +460,64 @@ test('failed webhook recovery verifies redelivery attempts before marking delive
     assert.equal(first.redelivered, 1)
     assert.equal(await store.wasWebhookDeliveryHandled(1), false, 'HTTP 202 acceptance is not terminal delivery success')
     assert.equal((await store.getWebhookRecovery(1)).state, 'redelivery_requested')
+    assert.equal((await store.getWebhookRecovery(1)).guid, guid)
     assert.equal((await store.getWebhookRecovery(2)).state, 'manual_required')
 
+    // GitHub creates a distinct delivery ID for each redelivery, retaining
+    // the original X-GitHub-Delivery GUID.
+    visibleAttempts = [{
+      id: 101, guid, status: 'Service Unavailable', status_code: 503, redelivery: true,
+      delivered_at: new Date(now + 60_001).toISOString(), installation_id: installationId,
+      repository_id: 1098293240, event: 'issue_comment'
+    }]
     const second = await recoverFailedWebhookDeliveries({
       github, config: { repositoryId: 1098293240, installationId }, store, logger: { warn() {}, error() {} }, now: () => now + 120_000
     })
     assert.equal(second.redelivered, 1, 'a confirmed failed redelivery attempt is retried')
-    assert.deepEqual(redelivered, [1, 1])
+    assert.deepEqual(redelivered, [1, 101], 'the newest failed redelivery ID is retried, not the original ID')
     assert.equal(await store.wasWebhookDeliveryHandled(1), false)
 
+    visibleAttempts = [
+      ...visibleAttempts,
+      { id: 102, guid, status: 'OK', status_code: 200, redelivery: true,
+        delivered_at: new Date(now + 180_001).toISOString(), installation_id: installationId,
+        repository_id: 1098293240, event: 'issue_comment' }
+    ]
     const third = await recoverFailedWebhookDeliveries({
       github, config: { repositoryId: 1098293240, installationId }, store, logger: { warn() {}, error() {} }, now: () => now + 300_000
     })
-    assert.equal(third.recovered, 1, 'only a confirmed successful redelivery becomes handled')
+    assert.equal(third.recovered, 1, 'only a confirmed successful distinct-ID redelivery becomes handled')
     assert.equal(await store.wasWebhookDeliveryHandled(1), true)
     assert.equal(await store.getWebhookRecovery(1), null)
 
     const requestedAt = new Date(now + 400_000).toISOString()
     const nextAttemptAt = new Date(now + 401_000).toISOString()
+    const redirectGuid = '5b989ba4-242f-11e5-81e1-c7b6966d2516'
     await store.recordWebhookRedeliveryRequested(6, {
-      statusCode: 503, requestedAt, nextAttemptAt
+      statusCode: 503, requestedAt, nextAttemptAt, guid: redirectGuid,
+      originalDeliveredAt: recent, requestDeliveryId: 6
     })
     await store.markWebhookRedeliveryAccepted(6, { nextAttemptAt })
     const redirectResult = await recoverFailedWebhookDeliveries({
       github: {
         listFailedWebhookDeliveries: async () => ({ deliveries: [], nextCursor: null }),
-        redeliverWebhookDelivery: async () => ({ id: 6, status: 'Accepted' }),
-        getWebhookDelivery: async id => ({
-          id, status: 'Found', status_code: 302, redelivery: true,
+        listWebhookDeliveries: async () => ({ deliveries: [{
+          id: 60, guid: redirectGuid, status: 'Found', status_code: 302, redelivery: true,
           delivered_at: new Date(now + 402_000).toISOString(),
           installation_id: installationId, repository_id: 1098293240
-        })
+        }], nextCursor: null }),
+        redeliverWebhookDelivery: async () => { throw Error('no further redelivery expected') },
+        getWebhookDelivery: async () => { throw Error('GUID-bearing ledger must not query the original ID') }
       },
       config: { repositoryId: 1098293240, installationId }, store,
       logger: { warn() {}, error() {} }, now: () => now + 403_000
     })
-    assert.equal(redirectResult.manualRequired, 2, 'the existing permanent 4xx and the HTTP 3xx require owner action')
-    assert.equal(await store.wasWebhookDeliveryHandled(6), false)
-    assert.equal((await store.getWebhookRecovery(6)).state, 'manual_required')
+    assert.equal(redirectResult.recovered, 1, 'GitHub classifies the 200–399 status range as a successful delivery')
+    assert.equal(await store.wasWebhookDeliveryHandled(6), true)
+    assert.equal((await store.getWebhookRecovery(6)), null)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
+
 test('startup reconciliation places every open main PR into exact-HEAD pending state', async () => {
   const prs = [pullRequest(17, shaA), pullRequest(18, shaB, 'closed'), { ...pullRequest(19, shaA), base: { ref: 'release' } }]
   const pending = []
