@@ -193,7 +193,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     const start = body.indexOf(startMarker)
     const contentStart = start + startMarker.length
     const end = body.indexOf(endMarker)
-    if (end <= contentStart) throw Error('PR learning checkpoint slot is malformed during feedback snapshot')
+    if (end < contentStart) throw Error('PR learning checkpoint slot is malformed during feedback snapshot')
     const checkpointContent = body.slice(contentStart, end)
     return {
       prefix: body.slice(0, start).trimEnd(),
