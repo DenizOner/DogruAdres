@@ -176,11 +176,36 @@ test('delivery store durably queues webhooks, survives restart and deduplicates 
     const third = new DeliveryStore(path, 100)
     assert.equal(await third.has(delivery), true)
     const data = JSON.parse(await readFile(path, 'utf8'))
-    assert.equal(data.schema, 'PR-GATE-DELIVERIES-v4')
+    assert.equal(data.schema, 'PR-GATE-DELIVERIES-v5')
     assert.deepEqual(data.queue, [])
     await second.markWebhookDeliveryHandled(12345)
     const fourth = new DeliveryStore(path, 100)
     assert.equal(await fourth.wasWebhookDeliveryHandled(12345), true)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('delivery store upgrades v4 state but discards gate runs without a live feedback source fingerprint', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-store-v4-upgrade-'))
+  const path = join(dir, 'deliveries.json')
+  const legacyRun = {
+    runId: 77, runAttempt: 1, prNumber: 17, headSha: shaA, baseSha: shaB,
+    feedbackVersion: 'f'.repeat(64), stage: 'check', generation: 3,
+    startedAt: new Date().toISOString()
+  }
+  try {
+    await writeFile(path, JSON.stringify({
+      schema: 'PR-GATE-DELIVERIES-v4', ids: [], queue: [], handledWebhookDeliveryIds: [],
+      webhookRecoveries: [], prGenerations: [{ prNumber: 17, headSha: shaA, generation: 3, lastDeliveryId: 'old' }],
+      gateRuns: [legacyRun], initialReconciliation: null
+    }))
+    const store = new DeliveryStore(path)
+    assert.equal(await store.getGateRun(77, 1), null,
+      'a pre-v5 run without a source snapshot cannot be finalized after upgrade')
+    await store.bumpPrGeneration({ prNumber: 17, headSha: shaA, deliveryId: 'upgrade-check' })
+    const upgraded = JSON.parse(await readFile(path, 'utf8'))
+    assert.equal(upgraded.schema, 'PR-GATE-DELIVERIES-v5')
+    assert.deepEqual(upgraded.gateRuns, [])
+    assert.equal(upgraded.prGenerations[0].generation, 4)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
