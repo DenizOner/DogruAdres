@@ -86,7 +86,7 @@ describe("B20 personal workspace first-entry navigation", () => {
     await GET({} as any,res)
     const html=String(res.send.mock.calls[0]?.[0]??'')
     expect(html).toContain("document.documentElement.lang='tr-TR'")
-    expect(html).toContain("document.documentElement.dir='ltr'")
+    expect(html).toContain("document.documentElement.dir=loc==='ar'?'rtl':'ltr'")
     expect(html).toContain("form.elements.navigation_country")
     expect(html).toContain("isCompletePersonalAppearance(d.preferences)")
     expect(html).toContain("applyPersonalAppearance(lastAcceptedPersonalAppearance)")
