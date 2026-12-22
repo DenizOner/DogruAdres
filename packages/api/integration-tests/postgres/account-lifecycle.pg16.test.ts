@@ -40,6 +40,7 @@ import { Migration20261028150000 } from "../../src/modules/dogruadres-access/mig
 import { Migration20261103200000 } from "../../src/modules/dogruadres-access/migrations/Migration20261103200000"
 import { Migration20261209130000 } from "../../src/modules/dogruadres-access/migrations/Migration20261209130000"
 import { Migration20261216000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261216000000"
+import { Migration20261219000000 } from "../../src/modules/dogruadres-access/migrations/Migration20261219000000"
 import { Migration20261021231000 } from "../../src/modules/dogruadres-access/migrations/Migration20261021231000"
 import { Migration20261104090000 } from "../../src/modules/dogruadres-access/migrations/Migration20261104090000"
 import { Migration20261020230300 } from "../../src/modules/dogruadres-access/migrations/Migration20261020230300"
@@ -66,12 +67,13 @@ if (typeof SQL !== "function") throw Error("Bun PostgreSQL driver unavailable")
 const db = new SQL(url.toString())
 type Query = { unsafe(sql: string, params?: readonly unknown[]): Promise<any[]> }
 
-const ORG = "daorg_km22d_org"
-const STAFF = "daprs_km22d_staff"
-const TARGET = "daprs_km22d_target"
-const MEMBER = "daprs_km22d_member"
-const FRESH = "daprs_km22d_fresh"
-const MEM_MEMBER = "daomem_km22d_member"
+const ORG = "daorg_account_org"
+const STAFF = "daprs_account_staff"
+const TARGET = "daprs_account_target"
+const MEMBER = "daprs_account_member"
+const FRESH = "daprs_account_fresh"
+const RACE = "daprs_account_race"
+const MEM_MEMBER = "daomem_account_member"
 
 const opaqueToken = () => randomBytes(32).toString("base64url")
 const digestOf = (value: string) => createHash("sha256").update(value).digest("hex")
@@ -91,10 +93,10 @@ async function migrate(tx: Query, Ctor: new (...args: any[]) => any) {
 
 async function seedSession(tx: Query, person: string, token: string) {
   const actorId = "user_" + person
-  const authIdentityId = "auth_km22d_" + person
+  const authIdentityId = "auth_account_" + person
   await tx.unsafe(
     "insert into da_actor_mapping(id,actor_type,actor_id,person_id,created_by_actor_type,created_by_actor_id) values ($1,'user',$2,$3,'user',$2)",
-    ["daact_km22d_" + person, actorId, person],
+    ["daact_account_" + person, actorId, person],
   )
   await tx.unsafe(
     "insert into da_login_binding(auth_identity_id,person_id,actor_type,actor_id,verified_at) values ($1,$2,'user',$3,now())",
@@ -103,7 +105,7 @@ async function seedSession(tx: Query, person: string, token: string) {
   await tx.unsafe("insert into da_person_security(person_id,epoch) values ($1,0)", [person])
   await tx.unsafe(
     `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
-     values ($1,$2,$3,'user',$4,0,'km22d-csrf-fixture','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+     values ($1,$2,$3,'user',$4,0,'account-csrf-fixture','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
     [digestOf(token), person, authIdentityId, actorId],
   )
 }
@@ -126,6 +128,7 @@ async function main() {
     const staffToken = opaqueToken()
     const targetToken = opaqueToken()
     const freshToken = opaqueToken()
+    const raceToken = opaqueToken()
 
     await db.begin(async (tx: Query) => {
       await migrate(tx, Migration20261017135550)
@@ -147,10 +150,10 @@ async function main() {
       // Medusa migration suites. Absence must fail closed (FND-02).
       await tx.unsafe(`create table "order" (id text primary key, customer_id text)`)
       await tx.unsafe(
-        "insert into da_person(id,display_name,mobile_phone) values ($1,'Platform Görevlisi',null),($2,'Hedef Kişi','+905551112233'),($3,'Üye Kişi',null),($4,'Taze Kayıt','+905554443322')",
-        [STAFF, TARGET, MEMBER, FRESH],
+        "insert into da_person(id,display_name,mobile_phone) values ($1,'Platform Görevlisi',null),($2,'Hedef Kişi','+905551112233'),($3,'Üye Kişi',null),($4,'Taze Kayıt','+905554443322'),($5,'Kilit Sırası Yarışması',null)",
+        [STAFF, TARGET, MEMBER, FRESH, RACE],
       )
-      await tx.unsafe("insert into da_organization(id,name) values ($1,'KM22D Org')", [ORG])
+      await tx.unsafe("insert into da_organization(id,name) values ($1,'ACCOUNT Org')", [ORG])
       await tx.unsafe(
         "insert into da_organization_membership(id,organization_id,person_id,role,status,protected_owner) values ($1,$2,$3,'member','active',false)",
         [MEM_MEMBER, ORG, MEMBER],
@@ -158,11 +161,19 @@ async function main() {
       await seedSession(tx, STAFF, staffToken)
       await seedSession(tx, TARGET, targetToken)
       await seedSession(tx, FRESH, freshToken)
+      await seedSession(tx, RACE, raceToken)
       await tx.unsafe(
         "insert into da_platform_staff_grant(id,person_id,task,resource,granted_by_person_id,reason) values ($1,$2,'platform.account.suspend','platform',$2,'bootstrap')",
         ["dastaff_boot_suspend", STAFF],
       )
       await migrate(tx, Migration20261216000000)
+      // Personal appearance preferences are part of the Person data that
+      // permanent anonymization must retire in the same transaction.
+      // This test has its own freshly-created public schema, so it must
+      // execute the real appearance migration rather than assume another
+      // PG16 test has created the table.
+      await migrate(tx, Migration20261219000000)
+      await tx.unsafe("insert into da_person_appearance (person_id) values ($1),($2)", [FRESH, RACE])
     })
 
     const inTx = async <T,>(fn: (ops: any, ctx: any, securityDb: any) => Promise<T>): Promise<T> =>
@@ -175,6 +186,11 @@ async function main() {
         const { securityDb } = identityCoreOperationsForTest(tx, sql)
         return new IdentitySessions(securityDb as never).current(token, false)
       })
+    const saveAppearance = async (token: string, themeMode: "light" | "dark") =>
+      db.begin(async (tx: Query) => {
+        const { appearance, context } = identityCoreOperationsForTest(tx, sql)
+        return appearance.personalSaveAppearance(token, { theme_mode: themeMode }, context)
+      })
 
     await check("suspend kills live session immediately (disabled_at + epoch)", async () => {
       assert.ok(await currentOf(targetToken), "target session live before suspension")
@@ -186,7 +202,7 @@ async function main() {
       await assert.rejects(
         db.begin(async (tx: Query) => {
           const { securityDb } = identityCoreOperationsForTest(tx, sql)
-          return new IdentitySessions(securityDb as never).create("auth_km22d_" + TARGET)
+          return new IdentitySessions(securityDb as never).create("auth_account_" + TARGET)
         }),
         "suspended person must not obtain a new session via create()",
       )
@@ -214,8 +230,8 @@ async function main() {
       const freshToken = opaqueToken()
       await db.unsafe(
         `insert into da_browser_session(id,person_id,auth_identity_id,actor_type,actor_id,epoch,csrf_hash,status,created_at,last_activity_at,last_strong_auth_at)
-         values ($1,$2,$3,'user',$4,1,'km22d-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-        [digestOf(freshToken), TARGET, "auth_km22d_" + TARGET, "user_" + TARGET],
+         values ($1,$2,$3,'user',$4,1,'account-csrf-2','active',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+        [digestOf(freshToken), TARGET, "auth_account_" + TARGET, "user_" + TARGET],
       )
       const proved = await currentOf(freshToken)
       assert.ok(proved && proved.person_id === TARGET, "reactivated person must prove current() on a fresh session")
@@ -233,7 +249,7 @@ async function main() {
       // MEMBER has an org membership (retained company history).
       const memberToken = opaqueToken()
       await db.begin(async (tx: Query) => { await seedSession(tx, MEMBER, memberToken) })
-      ;(globalThis as Record<string, unknown>).__km22dMemberToken = memberToken
+      ;(globalThis as Record<string, unknown>).__accountMemberToken = memberToken
       const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(memberToken, {}, ctx))
       assert.ok(req?.id)
       const processed = await inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: req!.id }, ctx))
@@ -246,16 +262,16 @@ async function main() {
     await check("orders block anonymization even with soft-deleted customer mapping (FND-03)", async () => {
       // Fresh person whose ONLY customer mapping is soft-deleted before
       // processing but who has a retained order: history must still count.
-      const orderPerson = "daprs_km22d_orderp"
+      const orderPerson = "daprs_account_orderp"
       const orderToken = opaqueToken()
       await db.unsafe("insert into da_person(id,display_name,mobile_phone) values ($1,'Siparişli Kişi',null)", [orderPerson])
       await db.begin(async (tx: Query) => { await seedSession(tx, orderPerson, orderToken) })
       await db.unsafe(
         "insert into da_actor_mapping(id,actor_type,actor_id,person_id,created_by_actor_type,created_by_actor_id) values ($1,'customer',$2,$3,'user',$4)",
-        ["daact_km22d_orderp_cus", "cus_km22d_orderp", orderPerson, "user_" + orderPerson],
+        ["daact_account_orderp_cus", "cus_account_orderp", orderPerson, "user_" + orderPerson],
       )
-      await db.unsafe(`insert into "order"(id,customer_id) values ($1,$2)`, ["ord_km22d_2", "cus_km22d_orderp"])
-      await db.unsafe("update da_actor_mapping set deleted_at=clock_timestamp() where id=$1", ["daact_km22d_orderp_cus"])
+      await db.unsafe(`insert into "order"(id,customer_id) values ($1,$2)`, ["ord_account_2", "cus_account_orderp"])
+      await db.unsafe("update da_actor_mapping set deleted_at=clock_timestamp() where id=$1", ["daact_account_orderp_cus"])
       const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(orderToken, {}, ctx))
       assert.ok(req?.id)
       const processed = await inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: req!.id }, ctx))
@@ -270,16 +286,16 @@ async function main() {
       // + actor credential + native credential on FRESH's session.
       await db.unsafe(
         `insert into da_verified_actor_binding(id,person_id,auth_identity_id,actor_type,actor_id,verified_at,proof_reference)
-         values ($1,$2,$3,'customer','cus_km22d_fresh',clock_timestamp(),'dual-proof:km22d-fixture')`,
-        ["dabind_km22d_fresh", FRESH, "auth_km22d_" + FRESH],
+         values ($1,$2,$3,'customer','cus_account_fresh',clock_timestamp(),'dual-proof:account-fixture')`,
+        ["dabind_account_fresh", FRESH, "auth_account_" + FRESH],
       )
       await db.unsafe(
         "insert into da_actor_credential(token_hash,session_id,binding_id,ciphertext,expires_at) values ($1,$2,$3,'fixture-cipher',clock_timestamp()+interval '1 hour')",
-        ["km22d_actor_cred_hash", digestOf(freshToken), "dabind_km22d_fresh"],
+        ["account_actor_cred_hash", digestOf(freshToken), "dabind_account_fresh"],
       )
       await db.unsafe(
         "insert into da_native_credential(token_hash,session_id,ciphertext,expires_at) values ($1,$2,'fixture-cipher',clock_timestamp()+interval '1 hour')",
-        ["km22d_native_cred_hash", digestOf(freshToken)],
+        ["account_native_cred_hash", digestOf(freshToken)],
       )
       const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(freshToken, {}, ctx))
       assert.ok(req?.id)
@@ -289,17 +305,19 @@ async function main() {
       assert.equal(row.display_name, "Silinmiş Kullanıcı")
       assert.equal(row.mobile_phone, null)
       assert.ok(row.disabled_at !== null)
+      const appearance = await db.unsafe("select count(*)::int as n from da_person_appearance where person_id=$1", [FRESH])
+      assert.equal(appearance[0].n, 0, "anonymization must remove the Person's canonical appearance preferences")
       const bindings = await db.unsafe("select count(*)::int as n from da_login_binding where person_id=$1 and revoked_at is null", [FRESH])
       assert.equal(bindings[0].n, 0)
       const mappings = await db.unsafe("select count(*)::int as n from da_actor_mapping where person_id=$1 and deleted_at is null", [FRESH])
       assert.equal(mappings[0].n, 0)
       // FND-04 executed assertions: verified binding revoked, both
       // credential ledgers retired in the same transaction.
-      const verified = await db.unsafe("select revoked_at from da_verified_actor_binding where id=$1", ["dabind_km22d_fresh"])
+      const verified = await db.unsafe("select revoked_at from da_verified_actor_binding where id=$1", ["dabind_account_fresh"])
       assert.ok(verified[0].revoked_at !== null, "verified binding must be revoked on anonymize")
-      const actorCred = await db.unsafe("select retired_at from da_actor_credential where token_hash=$1", ["km22d_actor_cred_hash"])
+      const actorCred = await db.unsafe("select retired_at from da_actor_credential where token_hash=$1", ["account_actor_cred_hash"])
       assert.ok(actorCred[0].retired_at !== null, "actor credential must be retired on anonymize")
-      const nativeCred = await db.unsafe("select retired_at from da_native_credential where token_hash=$1", ["km22d_native_cred_hash"])
+      const nativeCred = await db.unsafe("select retired_at from da_native_credential where token_hash=$1", ["account_native_cred_hash"])
       assert.ok(nativeCred[0].retired_at !== null, "native credential must be retired on anonymize")
       // Old session must fail closed: current() either returns null or
       // throws IdentityAccessDenied once bindings are revoked — both are
@@ -313,6 +331,31 @@ async function main() {
       assert.equal(oldSessionAlive, false, "anonymized person's old session must fail closed")
       const audits = await db.unsafe("select count(*)::int as n from da_audit_event where action='person.deletion_anonymized'")
       assert.equal(audits[0].n, 1)
+    })
+
+    await check("concurrent appearance save and anonymization serialize on the Person row", async () => {
+      const request = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(raceToken, { reason: "kilit sırası PG16 kanıtı" }, ctx))
+      assert.ok(request?.id)
+
+      // Start both transactions together. The save must take the Person row
+      // before session/security locks; anonymization takes the same Person
+      // row before bumping the security epoch and deleting appearance data.
+      // Either order is valid, but after anonymization no preference may
+      // survive or be recreated by the racing write.
+      const [saved, processed] = await Promise.all([
+        saveAppearance(raceToken, "dark"),
+        inTx(async (ops, ctx) => ops.personalProcessAccountDeletion(staffToken, { request_id: request!.id }, ctx)),
+      ])
+      assert.ok(saved === null || saved?.theme_mode === "dark")
+      assert.equal(processed!.state, "anonymized")
+
+      const person = (await db.unsafe("select disabled_at from da_person where id=$1", [RACE]))[0]
+      assert.ok(person.disabled_at !== null)
+      const appearance = await db.unsafe("select count(*)::int as n from da_person_appearance where person_id=$1", [RACE])
+      assert.equal(appearance[0].n, 0, "a racing appearance write must not recreate the anonymized Person's preferences")
+      let alive = false
+      try { alive = (await currentOf(raceToken)) !== null } catch { alive = false }
+      assert.equal(alive, false, "the anonymized Person's session must remain fail-closed")
     })
 
     await check("anonymized person cannot be reactivated (FND-05)", async () => {
@@ -332,7 +375,7 @@ async function main() {
       const before = (await db.unsafe("select display_name from da_person where id=$1", [MEMBER]))[0]
       // Reuse the session seeded by the blocked-retention check above;
       // seeding again would collide on the actor-mapping primary key.
-      const reqToken = (globalThis as Record<string, unknown>).__km22dMemberToken as string
+      const reqToken = (globalThis as Record<string, unknown>).__accountMemberToken as string
       assert.ok(reqToken, "member session token must be retained from the previous check")
       const req = await inTx(async (ops, ctx) => ops.personalRequestAccountDeletion(reqToken, {}, ctx))
       assert.ok(req?.id)

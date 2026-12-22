@@ -49,7 +49,7 @@ const gap2Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvid
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
 const gap3Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
   'writer_session_ids', 'reviewer_session_id', 'reviewer_provenance', 'transport',
-  'inspected', 'coverage', 'evidence', 'findings',
+  'inspected', 'coverage', 'evidence', 'learning_checkpoint', 'learning_checkpoint_version', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
 export { fields2, gap2Fields, gap3Fields }
 export const CHALLENGE_VALUES = ['ACCEPTABLE', 'NON-BLOCKING-RECOMMENDATIONS', 'CONFIRMED-FINDINGS']
@@ -327,14 +327,23 @@ export function parseGapReportV2(c) {
 export function parseGapReportV3(c) {
   if (!trusted(c) || !marked(c, GAP3) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'TASK-GAP-AUDIT-v3' }
+  const lines = c.body.split('\n')
+  const hasLearningCheckpoint = lines.some(line => line.startsWith('learning_checkpoint:'))
+  const hasLearningVersion = lines.some(line => line.startsWith('learning_checkpoint_version:'))
+  const legacyV3 = !hasLearningCheckpoint && !hasLearningVersion
   for (const name of gap3Fields) {
-    const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
+    if (legacyV3 && name === 'learning_checkpoint') { r[name] = 'INCOMPLETE'; continue }
+    if (legacyV3 && name === 'learning_checkpoint_version') { r[name] = 'NONE'; continue }
+    const matches = lines.filter(line => line.startsWith(name + ':'))
     if (matches.length !== 1 || !matches[0].slice(name.length + 1).trim()) return null
     r[name] = matches[0].slice(name.length + 1).trim()
   }
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) ||
       !/^[a-f0-9]{64}$/.test(r.feedbackVersion) || !/^[a-f0-9]{64}$/.test(r.ciEvidenceFingerprint) ||
       !['GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED'].includes(r.verdict) ||
+      !['VERIFIED', 'FINDINGS', 'INCOMPLETE'].includes(r.learning_checkpoint) ||
+      (r.learning_checkpoint_version !== 'NONE' && !/^[a-f0-9]{64}$/.test(r.learning_checkpoint_version)) ||
+      (r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === 'NONE') ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
       (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
   const indep = validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id)
@@ -354,7 +363,9 @@ function gapState(s) {
   const mapReport = c => gap3Like(c) ? parseGapReportV3(c) : gap2Like(c) ? parseGapReportV2(c) : parseGapReport(c)
   const current = reports.map(c => ({ c, r: mapReport(c) }))
     .filter(x => !x.r || x.r.target !== target || (x.r.HEAD_SHA === s.head && x.r.base_SHA === s.base))
+  const validLearningVersion = currentLearningCheckpointVersion(s)
   const validPass = ({ r }) => r?.schema === 'TASK-GAP-AUDIT-v3' && r.target === target && r.verdict === 'GAP PASS' &&
+    r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === validLearningVersion &&
     r.required_proof === 'VERIFIED' && r.findings === 'none' &&
     r.independence === 'VERIFIED' && r.read_only === 'true' && ciSettled(s.ci) &&
     r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi &&
@@ -372,16 +383,49 @@ function gapState(s) {
 
 
 const statuses = ['no-proposal', 'existing-proposal', 'proposal-pending', 'approved', 'rejected', 'implemented', 'measured']
+const LEARNING_SCHEMA = 'da-learning-checkpoint-v2'
+const learningOutcomes = ['new-lesson', 'existing-lesson', 'process-gap', 'prevention-verified', 'no-material-learning']
+const causeStatuses = ['verified', 'probable', 'unknown']
+const verificationStatuses = ['verified', 'partially-verified', 'not-yet-verified']
+function learningText(value, min, max) {
+  return typeof value === 'string' && value.trim().length >= min && value.trim().length <= max &&
+    !/^(?:n\/?a|na|none|tbd|unknown|not applicable)$/i.test(value.trim())
+}
+// Structural guard only: source truth and semantic adequacy remain the independent GAP auditor's duty.
 function validInput(v) {
-  return !!v && v.dedupChecked === true && statuses.includes(v.disposition) &&
-    nonempty(v.summary) && v.summary.length <= 1000 && nonempty(v.search) && v.search.length <= 500 &&
-    (v.disposition === 'no-proposal' || (/^[a-z0-9][a-z0-9-]{2,100}$/.test(v.mechanism ?? '') &&
-      nonempty(v.proposal) && v.proposal.length <= 300))
+  if (!v || v.schema !== LEARNING_SCHEMA || v.dedupChecked !== true ||
+      !learningOutcomes.includes(v.outcome) || !statuses.includes(v.disposition) ||
+      !learningText(v.summary, 20, 1000) || !learningText(v.search, 30, 500)) return false
+  if (v.outcome === 'no-material-learning')
+    return v.disposition === 'no-proposal' && learningText(v.rationale, 40, 800)
+  const proposalValid = v.disposition === 'no-proposal' ||
+    (/^[a-z0-9][a-z0-9-]{2,100}$/.test(v.mechanism ?? '') && learningText(v.proposal, 10, 300))
+  return proposalValid && causeStatuses.includes(v.causeStatus) &&
+    learningText(v.observation, 30, 1000) && learningText(v.cause, 20, 800) &&
+    learningText(v.controlGap, 20, 800) && learningText(v.action, 20, 800) &&
+    learningText(v.prevention, 20, 800) && verificationStatuses.includes(v.verificationStatus) &&
+    learningText(v.verification, 20, 1000) &&
+    (v.outcome !== 'prevention-verified' || v.verificationStatus === 'verified')
+}
+export function learningCheckpointVersion(body) {
+  try {
+    const value = readSlot(body).value
+    return value && typeof value === 'object' && !Array.isArray(value) ? digest(value) : null
+  } catch { return null }
+}
+function currentLearningCheckpointVersion(s) {
+  try {
+    const value = readSlot(s.body).value
+    return validInput(value) && value.phase === 'final' && value.head === s.head && value.base === s.base &&
+      value.evidenceVersion === evidenceVersion(s) ? learningCheckpointVersion(s.body) : null
+  } catch { return null }
 }
 export function evidenceVersion(s) {
+  // GAP reports are excluded to avoid a circular dependency: GAP independently binds the exact learning digest.
   return digest({ head: s.head, base: s.base, body: readSlot(s.body).prefix.trimEnd(),
-    comments: s.comments.filter(c => trusted(c) || bot(c) || trigger(c)).map(version).sort(),
-    threads: s.threads, reviews: s.reviews, inline: s.inline, submitted: s.submitted, reactions: s.reactions,
+    comments: s.comments.filter(c => !gapLike(c) && (trusted(c) || bot(c) || trigger(c))).map(version).sort(),
+    threads: s.threads, reviews: s.reviews, inline: s.inline,
+    submitted: s.submitted.filter(c => !gapLike(c)), reactions: s.reactions,
     timeline: triggerEvents(s), ci: s.ci })
 }
 // Feedback identity for GAP binding: everything feedbackInventory sees, minus
@@ -790,12 +834,21 @@ export function makeRecord(s, input, phase) {
   const context = analysisContext(s)
   if (input.head !== context.head || input.base !== context.base || input.evidenceVersion !== context.evidenceVersion)
     throw Error('Analyzed evidence changed; refresh snapshot and repeat learning analysis')
-  if (phase === 'final' && (evaluate(s, { requireLearning: false }).failures.length || !ciSettled(s.ci)))
-    throw Error('Final checkpoint requires completed review gates and settled CI')
+  if (phase === 'final') {
+    // Final learning precedes GAP; the independent GAP report binds the exact checkpoint digest.
+    const failures = evaluate(s, { requireLearning: false }).failures.filter(id => id !== 'PR-GAP-01')
+    if (failures.length || !ciSettled(s.ci)) throw Error('Final checkpoint requires completed review gates (except final GAP) and settled CI')
+  }
   if (phase === 'observation' && s.state !== 'MERGED') throw Error('Post-merge observation requires merged PR')
   if (phase === 'interim' && s.state !== 'OPEN') throw Error('Interim checkpoint requires open PR')
-  return { phase, ...context,
-    dedupChecked: true, disposition: input.disposition, summary: input.summary, search: input.search,
+  return { schema: input.schema, phase, ...context,
+    outcome: input.outcome, dedupChecked: true, disposition: input.disposition,
+    summary: input.summary, search: input.search,
+    ...(input.outcome === 'no-material-learning' ? { rationale: input.rationale } : {
+      observation: input.observation, causeStatus: input.causeStatus, cause: input.cause,
+      controlGap: input.controlGap, action: input.action, prevention: input.prevention,
+      verificationStatus: input.verificationStatus, verification: input.verification
+    }),
     ...(input.disposition === 'no-proposal' ? {} : { mechanism: input.mechanism, proposal: input.proposal }) }
 }
 const GH_NETWORK_CODES = new Set([
@@ -1165,6 +1218,7 @@ function main() {
   const s = c.load(pr)
   if (command === 'snapshot') {
     console.log(JSON.stringify({ ...analysisContext(s), gapFeedbackVersion: gapFeedbackVersion(s),
+      learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
       ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci), reviewFingerprint: reviewDiffFingerprint(s),
       reviewDiffFileCount: s.prFiles.length, reviewDiagnostics: reviewStateDiagnostics(s),
       ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures }))

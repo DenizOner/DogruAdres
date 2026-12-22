@@ -48,6 +48,8 @@ test('GAP skill documents the bound v3 format', () => {
   assert.ok(skill.includes('TASK-GAP-AUDIT-v3'))
   assert.ok(skill.includes('feedbackVersion'))
   assert.ok(skill.includes('ciEvidenceFingerprint'))
+  assert.ok(skill.includes('learning_checkpoint:'))
+  assert.ok(skill.includes('learning_checkpoint_version:'))
 })
 
 test('GAP v3 skill example carries only explicit session-ID fields (no flat writers/reviewer)', () => {

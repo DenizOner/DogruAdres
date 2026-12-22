@@ -83,8 +83,10 @@ test("real-app DAST schedule remains passive and uses only disposable loopback r
   assert.ok(dast.includes("zap-baseline.py"), "anonymous passive ZAP baseline is required")
   assert.ok(dast.includes("python3 quality/dast/zap-authenticated-scan.py"),
     "authenticated passive ZAP check is required")
-  assert.ok(dast.includes("http://127.0.0.1:8090") || dast.includes("-host 127.0.0.1"),
-    "ZAP API must bind only to the runner loopback interface")
+  assert.ok(dast.includes("network.localServers.mainProxy.address=127.0.0.1"),
+    "ZAP main proxy must bind only to the runner loopback interface")
+  assert.ok(dast.includes("network.localServers.mainProxy.port=8091"),
+    "ZAP main proxy must use the isolated 8091 port instead of colliding with the app port")
   assert.doesNotMatch(dast, /zap-full-scan\.py|zap-api-scan\.py|zap-active-scan\.py/i,
     "weekly real-app scan must not silently become an active scan")
   assert.doesNotMatch(dast, /https?:\/\/(?:api\.)?dogruadres\.com/i,

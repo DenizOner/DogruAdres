@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { getChangedCodecovSources } from "./coverage-baseline-required.mjs"
 import {
   isTrustedBaselineRun,
+  isPendingTrustedBaselineRun,
   hasTrustedBaselineArtifact,
 } from "./coverage-baseline-required.mjs"
 
@@ -31,6 +32,27 @@ test("trusted baseline requires exact main SHA, workflow, trusted event and succ
     { ...good, conclusion: "failure" },
     { ...good, conclusion: "cancelled" },
   ]) assert.equal(isTrustedBaselineRun(bad, SHA), false)
+})
+
+
+test("pending exact-main baseline runs are waited for instead of failing a concurrent PR workflow", () => {
+  const good = {
+    head_sha: SHA,
+    head_branch: "main",
+    path: ".github/workflows/coverage-main-baseline.yml",
+    event: "push",
+    status: "in_progress",
+  }
+  assert.equal(isPendingTrustedBaselineRun(good, SHA), true)
+  assert.equal(isPendingTrustedBaselineRun({ ...good, status: "queued" }, SHA), true)
+  assert.equal(isPendingTrustedBaselineRun({ ...good, status: "waiting" }, SHA), true)
+  for (const bad of [
+    { ...good, head_sha: "a".repeat(40) },
+    { ...good, head_branch: "feature/branch" },
+    { ...good, path: ".github/workflows/identity-organization-foundation.yml" },
+    { ...good, event: "pull_request" },
+    { ...good, status: "completed" },
+  ]) assert.equal(isPendingTrustedBaselineRun(bad, SHA), false)
 })
 
 test("trusted baseline requires the exact non-expired non-empty artifact", () => {
