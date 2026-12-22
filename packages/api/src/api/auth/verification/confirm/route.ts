@@ -43,14 +43,14 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       verified_at: result.verified_at,
     })
   } catch (err: any) {
-    const message = String(err?.message ?? "").toLowerCase()
-    const name = String(err?.name ?? "").toLowerCase()
-    const code = String(err?.code ?? "").toLowerCase()
-    if (message.includes("expired") || name.includes("expired") || code.includes("expired")) {
+    // Error.name and error.code are mutable provider properties, not trusted
+    // classifications. For example, an email-like name ending in ".invalid"
+    // must never turn an unknown provider failure into a consumed-token 409.
+    const message = typeof err?.message === "string" ? err.message.trim().toLowerCase() : ""
+    if (/^verification (?:code|token) (?:has )?expired$/.test(message)) {
       return res.status(410).json({ message: "Verification code has expired" })
     }
-    if (message.includes("already used") || message.includes("invalid") ||
-      name.includes("invalid") || code.includes("invalid")) {
+    if (/^verification (?:code|token) (?:is )?(?:invalid(?: or already used)?|already used)$/.test(message)) {
       return res.status(409).json({ message: "Verification code is invalid or already used" })
     }
     return res.status(400).json({ message: "Verification could not be completed" })
