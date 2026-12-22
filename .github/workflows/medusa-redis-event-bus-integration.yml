@@ -140,7 +140,11 @@ jobs:
             echo "::error::Production Medusa migration CLI selected Local Event Bus; Redis Event Bus configuration did not take effect."
             exit 1
           fi
-          echo "PASS: production medusa db:migrate completed against disposable services without the Local Event Bus warning."
+          if ! grep -Fq "Connection to Redis in module 'event-bus-redis' established" "$MIGRATION_LOG"; then
+            echo "::error::Production Medusa migration CLI did not prove that the Redis Event Bus loader connected."
+            exit 1
+          fi
+          echo "PASS: production medusa db:migrate connected the Redis Event Bus and emitted no Local Event Bus warning."
 
       - name: Verify authenticated Redis Event Bus publish/subscribe with real Medusa module
         working-directory: packages/api
