@@ -180,19 +180,28 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     })
   }
 
-  function feedbackBodyPrefix(body) {
+  function feedbackBodySnapshot(body) {
     if (typeof body !== 'string') throw Error('PR body is missing from feedback snapshot')
     const startMarker = '<!-- da-learning-checkpoint:v1 -->'
     const endMarker = '<!-- /da-learning-checkpoint:v1 -->'
     const starts = body.split(startMarker).length - 1
     const ends = body.split(endMarker).length - 1
-    if (starts === 0 && ends === 0) return body.trimEnd()
+    if (starts === 0 && ends === 0)
+      return { prefix: body.trimEnd(), learningCheckpointDigest: null }
     if (starts !== 1 || ends !== 1 || !body.trimEnd().endsWith(endMarker))
       throw Error('PR learning checkpoint slot is malformed during feedback snapshot')
     const start = body.indexOf(startMarker)
+    const contentStart = start + startMarker.length
     const end = body.indexOf(endMarker)
-    if (end <= start) throw Error('PR learning checkpoint slot is malformed during feedback snapshot')
-    return body.slice(0, start).trimEnd()
+    if (end <= contentStart) throw Error('PR learning checkpoint slot is malformed during feedback snapshot')
+    const checkpointContent = body.slice(contentStart, end)
+    return {
+      prefix: body.slice(0, start).trimEnd(),
+      // The checkpoint is a separate gate artifact. Keep its content private,
+      // but bind its exact bytes to the start/end preflight fingerprint so a
+      // mid-run checkpoint edit cannot inherit a stale final success.
+      learningCheckpointDigest: createHash('sha256').update(checkpointContent).digest('hex')
+    }
   }
 
   async function getPullRequestFeedbackFingerprint(installationId, prNumber) {
@@ -273,6 +282,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
       statuses: stableRecords(ciStatuses),
       activeBranchRules
     }
+    const bodySnapshot = feedbackBodySnapshot(pr.body ?? '')
     const snapshot = {
       pr: {
         number: prNumber, state: pr.state, draft: pr.draft,
@@ -280,7 +290,8 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
         baseSha: pr.base.sha, baseRef: pr.base.ref,
         mainSha: main.data?.commit?.sha ?? null,
         behindBy: comparison.data?.behind_by,
-        bodyPrefix: feedbackBodyPrefix(pr.body ?? ''),
+        bodyPrefix: bodySnapshot.prefix,
+        learningCheckpointDigest: bodySnapshot.learningCheckpointDigest,
         title: pr.title ?? null, author: pr.user?.login ?? null,
         createdAt: pr.created_at ?? null, mergeable: pr.mergeable ?? null
       },
