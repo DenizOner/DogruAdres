@@ -85,9 +85,10 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     req.body={...valid,mobile_phone:"+"+"1".repeat(20)}
     await POST(req,res)
     expect(auth.register).toHaveBeenCalledTimes(1)
-    expect(service.personalRegisterCustomer).toHaveBeenCalledWith(
-      "authid_own","cus_own",req.body.mobile_phone,"Test Kişi")
+    expect(service.personalRegisterCustomer).not.toHaveBeenCalled()
+    expect(requestVerificationWorkflow).toHaveBeenCalledTimes(1)
     expect(res.status).toHaveBeenLastCalledWith(201)
+    expect(res.json).toHaveBeenLastCalledWith({registered:true,next_step:"email_verification"})
   })
   it("rejects unauthorized origin and client-supplied identity fields",async()=>{
     ;(trustedOrigin as jest.Mock).mockReturnValue(false)
@@ -113,12 +114,12 @@ describe("M0 first-party Person signup with required private mobile",()=>{
         email:valid.email,first_name:valid.first_name,last_name:valid.last_name,
       }},
     })
-    expect(service.personalRegisterCustomer).toHaveBeenCalledWith(
-      "authid_own","cus_own",valid.mobile_phone,"Test Kişi")
     expect(verifiedEmailForActorContext).toHaveBeenCalledWith(expect.anything(),{
       actor_type:"customer",actor_id:"cus_own",auth_identity_id:"authid_own",
       auth_provider:"emailpass",user_metadata:{},
     })
+    expect(service.personalRegisterCustomer).not.toHaveBeenCalled(),
+      // A verified-email proof must precede creation of the canonical Person.
     expect(requestVerificationWorkflow).toHaveBeenCalledTimes(1)
     expect(verificationRun).toHaveBeenCalledWith({input:{
       auth_identity_id:"authid_own",entity_id:valid.email,
@@ -139,8 +140,9 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     service.personalRegisterCustomer.mockResolvedValue({created:false})
     await POST(req,res)
     expect(workflowRun).not.toHaveBeenCalled()
-    expect(service.personalRegisterCustomer).toHaveBeenCalledTimes(1)
-    expect(res.status).toHaveBeenCalledWith(200)
+    expect(service.personalRegisterCustomer).not.toHaveBeenCalled()
+    expect(res.status).toHaveBeenLastCalledWith(200)
+    expect(res.json).toHaveBeenLastCalledWith({registered:true,next_step:"email_verification"})
     expect(requestVerificationWorkflow).toHaveBeenCalledTimes(1)
     expect(verificationRun).toHaveBeenCalledTimes(1)
   })
@@ -150,6 +152,9 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     service.personalRegisterCustomer.mockResolvedValue({created:false})
     ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(valid.email)
     await POST(req,res)
+    expect(service.personalRegisterCustomer).toHaveBeenCalledTimes(1)
+    expect(service.personalRegisterCustomer).toHaveBeenCalledWith(
+      "authid_own","cus_own",valid.mobile_phone,"Test Kişi")
     expect(res.status).toHaveBeenLastCalledWith(200)
     expect(res.json).toHaveBeenLastCalledWith({registered:true,next_step:"personal_login"})
     expect(requestVerificationWorkflow).not.toHaveBeenCalled()
@@ -216,6 +221,7 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     expect(res.status).toHaveBeenLastCalledWith(503)
     expect(service.personalRegisterCustomer).not.toHaveBeenCalled()
     workflowRun.mockImplementation(async()=>{hasCustomer=true;return {result:{id:"cus_own"}}})
+    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(valid.email)
     service.personalRegisterCustomer.mockRejectedValue(Error("secret phone"))
     await POST(req,res)
     expect(res.status).toHaveBeenLastCalledWith(503)
