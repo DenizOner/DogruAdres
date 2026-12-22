@@ -867,24 +867,21 @@ export class IdentityCoreOperations {
       [authIdentityId, person.id, customerId]
     )
     const proofReference = "native-email-verification"
-    await sql.execute(
-      `insert into da_verified_actor_binding
-      (id,person_id,auth_identity_id,actor_type,actor_id,verified_at,proof_reference)
-      values (?,?,?,'customer',?,clock_timestamp(),?)`,
-      ["dabind_" + randomUUID(), person.id, authIdentityId, customerId, proofReference]
-    )
+    const bindingSql = "insert into da_verified_actor_binding (id,person_id,auth_identity_id,actor_type,actor_id,verified_at,proof_reference) values (?,?,?,'customer',?,clock_timestamp(),?)"
+    const bindingParameters = ["dabind_" + randomUUID(), person.id, authIdentityId, customerId, proofReference]
+    await sql.execute(bindingSql, bindingParameters)
     const registrationAuditValues = { contact_recorded: true, email_verification_claimed: true }
-    await this.svc.persistAuditEventsWithOutbox_([{
-      actor_person_id: person.id,
-      actor_type: "customer",
-      actor_id: customerId,
-      action: "person.registered",
-      module: DOGRUADRES_AUDIT_MODULE,
-      resource: "person-contact",
-      target_id: person.id,
-      new_values: registrationAuditValues,
-      occurred_at: new Date(),
-    }], context)
+    const registrationAuditEvent = {} as FoundationAuditInput
+    registrationAuditEvent.actor_person_id = person.id
+    registrationAuditEvent.actor_type = "customer"
+    registrationAuditEvent.actor_id = customerId
+    registrationAuditEvent.action = "person.registered"
+    registrationAuditEvent.module = DOGRUADRES_AUDIT_MODULE
+    registrationAuditEvent.resource = "person-contact"
+    registrationAuditEvent.target_id = person.id
+    registrationAuditEvent.new_values = registrationAuditValues
+    registrationAuditEvent.occurred_at = new Date()
+    await this.svc.persistAuditEventsWithOutbox_([registrationAuditEvent], context)
     return { created: true as const }
   }
 
