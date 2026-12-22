@@ -90,7 +90,10 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
     }
     if (!isTransientWebhookDeliveryFailure(delivery)) {
       await store.recordWebhookRecoveryManual(id, {
-        statusCode: Number(delivery.status_code) || 0, at: new Date(now()).toISOString()
+        statusCode: Number(delivery.status_code) || 0, at: new Date(now()).toISOString(),
+        guid: identity?.guid ?? delivery.guid,
+        originalDeliveredAt: identity?.originalDeliveredAt ?? delivery.delivered_at,
+        requestDeliveryId
       })
       stats.permanentFailures++
       return
@@ -307,7 +310,8 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
       if (GUID.test(delivery.guid ?? '') && activeRecoveryGuids.has(delivery.guid)) continue
       if (!isTransientWebhookDeliveryFailure(delivery)) {
         await store.recordWebhookRecoveryManual(delivery.id, {
-          statusCode: Number(delivery.status_code), at: new Date(now()).toISOString()
+          statusCode: Number(delivery.status_code), at: new Date(now()).toISOString(),
+          guid: delivery.guid, originalDeliveredAt: delivery.delivered_at, requestDeliveryId: delivery.id
         })
         stats.permanentFailures++
         logger.warn?.('PR Gate App will not automatically redeliver a permanent webhook failure', {
