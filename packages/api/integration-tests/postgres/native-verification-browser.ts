@@ -32,7 +32,7 @@ export function killProcess(proc: ChildProcess | undefined) {
 
 export interface NativeBrowserParams {
   apiOrigin: string
-  publishableKey: string
+  publishableKey?: string
   storefrontPort?: number
   token: string
   recipient: string
@@ -102,7 +102,7 @@ export async function verifyNativeBrowser({
         HOSTNAME: "127.0.0.1",
         MEDUSA_BACKEND_URL: apiOrigin,
         NEXT_PUBLIC_MEDUSA_BACKEND_URL: apiOrigin,
-        NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: publishableKey,
+        ...(publishableKey ? { NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: publishableKey } : {}),
         NEXT_PUBLIC_DEFAULT_REGION: "tr",
         NODE_ENV: "development",
         NEXT_TELEMETRY_DISABLED: "1",
@@ -280,6 +280,8 @@ export async function verifyNativeBrowser({
     await cdpSend("Runtime.enable")
 
     if (registrationForm) {
+      assert.ok(publishableKey,
+        "Native registration browser acceptance requires a disposable Storefront publishable key")
       const start = registrationForm.messages.length
       const envelopeStart = registrationForm.smtpRecipients.length
       const beforeIdentity = Number((await pg("auth_identity").count("*").first())!.count)
@@ -293,6 +295,19 @@ export async function verifyNativeBrowser({
       const beforeOrgs = Number((await pg("da_organization").count("*").first())!.count)
       const beforeMemberships = Number((await pg("da_organization_membership").count("*").first())!.count)
       const beforeStaff = Number((await pg("da_platform_staff_grant").count("*").first())!.count)
+
+      // Exercise the real first-visit middleware before Chromium. A simple
+      // /auth/verify-email readiness probe does not cover the /store/regions
+      // lookup required by the localized registration page.
+      const registrationPage = await fetch("http://127.0.0.1:" + storefrontPort + "/tr/register", {
+        redirect: "manual",
+        signal: AbortSignal.timeout(90000),
+      })
+      const registrationHtml = await registrationPage.text()
+      assert.equal(registrationPage.status, 200,
+        "First-visit Storefront registration route must render without redirect")
+      assert.ok(registrationHtml.includes('id="reg-first-name"'),
+        "Server-rendered registration form must exist before Chrome hydration")
 
       await cdpSend("Page.navigate", { url: "http://127.0.0.1:" + storefrontPort + "/tr/register" })
       await until(async () => evaluate<boolean>(
