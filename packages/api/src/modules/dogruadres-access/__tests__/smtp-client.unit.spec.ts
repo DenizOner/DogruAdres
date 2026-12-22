@@ -120,8 +120,8 @@ describe("smtp-client unit tests", () => {
       ;(connection as any).socket = plaintextSocket
 
       const writeSpy = jest.spyOn(plaintextSocket, "write").mockImplementation((chunk: any) => {
-        if (String(chunk) === "STARTTLS\\r\\n") {
-          setImmediate(() => plaintextSocket.emit("data", Buffer.from("220 Ready to start TLS\\r\\n")))
+        if (String(chunk) === "STARTTLS\r\n") {
+          setImmediate(() => plaintextSocket.emit("data", Buffer.from("220 Ready to start TLS\r\n")))
         }
         return true
       })
