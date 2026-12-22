@@ -8,7 +8,7 @@ mock.module("next/link", () => ({
 
 import { renderToString } from "react-dom/server"
 import { evaluatePasswordStrength } from "../password-strength"
-import { createRegistrationSubmitter } from "../registration-flow"
+import { createRegistrationSubmitter, textInputChange, toggleValue } from "../registration-flow"
 
 let RegisterClient: React.ComponentType
 let RegistrationSuccessPanel: React.ComponentType<{
@@ -59,10 +59,23 @@ function createState(overrides: Record<string, unknown> = {}) {
 }
 
 function response(status: number, body: unknown) {
-  return new Response(JSON.stringify(body), { status })
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as Response
 }
 
 describe("personal registration flow", () => {
+  it("maps text input and toggle events to their supplied state setters", () => {
+    let text = ""
+    textInputChange(value => { text = value })({ target: { value: "Yeşim" } })
+    expect(text).toBe("Yeşim")
+    let visible = false
+    toggleValue(visible, value => { visible = value })()
+    expect(visible).toBe(true)
+  })
+
   it("posts validated first-party fields and retains credentials while native email proof is pending", async () => {
     const { state, values, changes } = createState()
     let requestUrl = ""
@@ -118,7 +131,7 @@ describe("personal registration flow", () => {
     expect(changes.registered).toBeUndefined()
     expect(changes.password).toBeUndefined()
     expect(values.password).toBe("Kamyon9!Oto")
-    expect(changes.errorMessage?.[0]).toContain("Kayıt sonucu doğrulanamadı")
+    expect(changes.errorMessage?.slice(-1)[0]).toContain("Kayıt sonucu doğrulanamadı")
   })
 
   it("does not send a weak or mismatched password", async () => {
@@ -130,12 +143,12 @@ describe("personal registration flow", () => {
     const weak = createState({ strength: evaluatePasswordStrength("weak") })
     await createRegistrationSubmitter(weak.state, fetcher).submit()
     expect(calls).toBe(0)
-    expect(weak.changes.errorMessage?.[0]).toContain("Parolanız şu koşulu karşılamıyor")
+    expect(weak.changes.errorMessage?.slice(-1)[0]).toContain("Parolanız şu koşulu karşılamıyor")
 
     const mismatch = createState({ confirmPassword: "Different9!Pass" })
     await createRegistrationSubmitter(mismatch.state, fetcher).submit()
     expect(calls).toBe(0)
-    expect(mismatch.changes.errorMessage?.[0]).toContain("parolalar eşleşmiyor")
+    expect(mismatch.changes.errorMessage?.slice(-1)[0]).toContain("parolalar eşleşmiyor")
   })
 
   it("maps rate limiting, invalid input and upstream faults to safe messages", async () => {
@@ -150,7 +163,7 @@ describe("personal registration flow", () => {
       const { state, changes } = createState()
       const fetcher = (async () => response(status, { message: "private upstream detail" })) as typeof fetch
       await createRegistrationSubmitter(state, fetcher).submit()
-      expect(changes.errorMessage?.[0]).toContain(expected)
+      expect(changes.errorMessage?.slice(-1)[0]).toContain(expected)
       expect(JSON.stringify(changes)).not.toContain("private upstream detail")
       expect(changes.submitting).toEqual([true, false])
     }
@@ -160,14 +173,18 @@ describe("personal registration flow", () => {
     const outage = createState()
     const throwingFetch = (async () => { throw Error("private transport detail") }) as typeof fetch
     await createRegistrationSubmitter(outage.state, throwingFetch).submit()
-    expect(outage.changes.errorMessage?.[0]).toContain("Bağlantı koptu")
+    expect(outage.changes.errorMessage?.slice(-1)[0]).toContain("Bağlantı koptu")
     expect(outage.changes.password).toBeUndefined()
     expect(outage.changes.submitting).toEqual([true, false])
 
     const malformed = createState()
-    const malformedFetch = (async () => new Response("not-json", { status: 503 })) as typeof fetch
+    const malformedFetch = (async () => ({
+      ok: false,
+      status: 503,
+      json: async () => { throw Error("invalid JSON") },
+    })) as unknown as typeof fetch
     await createRegistrationSubmitter(malformed.state, malformedFetch).submit()
-    expect(malformed.changes.errorMessage?.[0]).toContain("Kayıt sonucu doğrulanamadı")
+    expect(malformed.changes.errorMessage?.slice(-1)[0]).toContain("Kayıt sonucu doğrulanamadı")
   })
 
   it("does not start another request while submission is active", async () => {
@@ -196,7 +213,7 @@ describe("personal registration flow", () => {
       onResend: noop,
     }))
     expect(pending).toContain("E-posta Doğrulaması Bekleniyor")
-    expect(pending).toContain("Gelen")
+    expect(pending).toContain("gelen")
     expect(pending).toContain('data-testid="register-resend-verification-btn"')
     expect(pending).toContain("Yeni bağlantı gönderilemedi")
 

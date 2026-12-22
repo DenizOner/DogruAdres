@@ -119,3 +119,15 @@ export function createRegistrationSubmitter(
 
   return { submit, handleSubmit }
 }
+
+/** Creates a controlled text-input handler without coupling the form to React. */
+export function textInputChange(setValue: (value: string) => void) {
+  return (event: Readonly<{ target: Readonly<{ value: string }> }>) => {
+    setValue(event.target.value)
+  }
+}
+
+/** Creates the click handler for a boolean control from the current render state. */
+export function toggleValue(current: boolean, setValue: (value: boolean) => void) {
+  return () => setValue(!current)
+}

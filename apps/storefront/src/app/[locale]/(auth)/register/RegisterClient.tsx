@@ -3,7 +3,7 @@
 import React, { useMemo, useState } from "react"
 import Link from "next/link"
 import { evaluatePasswordStrength } from "./password-strength"
-import { createRegistrationSubmitter } from "./registration-flow"
+import { createRegistrationSubmitter, textInputChange, toggleValue } from "./registration-flow"
 
 export interface RegistrationSuccessPanelProps {
   visible: boolean
@@ -239,7 +239,7 @@ export function RegisterClient() {
                     maxLength={50}
                     autoComplete="given-name"
                     value={firstName}
-                    onChange={(e) => setFirstName(e.target.value)}
+                    onChange={textInputChange(setFirstName)}
                     placeholder="Ahmet"
                     className="w-full h-12 px-3.5 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
                   />
@@ -260,7 +260,7 @@ export function RegisterClient() {
                     maxLength={50}
                     autoComplete="family-name"
                     value={lastName}
-                    onChange={(e) => setLastName(e.target.value)}
+                    onChange={textInputChange(setLastName)}
                     placeholder="Yılmaz"
                     className="w-full h-12 px-3.5 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
                   />
@@ -282,7 +282,7 @@ export function RegisterClient() {
                   maxLength={254}
                   autoComplete="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={textInputChange(setEmail)}
                   placeholder="ornek@sirketiniz.com"
                   aria-describedby="reg-email-hint"
                   className="w-full h-12 px-3.5 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
@@ -310,7 +310,7 @@ export function RegisterClient() {
                   pattern="[+]?[0-9\s]{6,21}"
                   autoComplete="tel"
                   value={mobilePhone}
-                  onChange={(e) => setMobilePhone(e.target.value)}
+                  onChange={textInputChange(setMobilePhone)}
                   placeholder="+905321234567"
                   aria-describedby="reg-mobile-hint"
                   className="w-full h-12 px-3.5 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
@@ -340,14 +340,14 @@ export function RegisterClient() {
                     maxLength={128}
                     autoComplete="new-password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={textInputChange(setPassword)}
                     placeholder="En az 8 karakterli güçlü parola"
                     aria-describedby="reg-password-strength"
                     className="w-full h-12 pl-3.5 pr-20 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
                   />
                   <button
                     type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
+                    onClick={toggleValue(showPassword, setShowPassword)}
                     aria-pressed={showPassword}
                     aria-label={showPassword ? "Parolayı gizle" : "Parolayı göster"}
                     className="absolute inset-y-0 right-1 my-1 px-3 text-xs font-semibold text-slate-600 hover:text-slate-900 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2]"
@@ -436,7 +436,7 @@ export function RegisterClient() {
                   maxLength={128}
                   autoComplete="new-password"
                   value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  onChange={textInputChange(setConfirmPassword)}
                   placeholder="Parolanızı tekrar girin"
                   aria-invalid={passwordMismatch}
                   className="w-full h-12 px-3.5 rounded-lg border border-slate-300 text-slate-900 text-sm bg-white placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"

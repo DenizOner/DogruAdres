@@ -1,6 +1,6 @@
 /** #241/6414213572: only the SMTP harness's one native identity, in its guarded CI DB. */
 import assert from "node:assert/strict"
-import { createHash, randomBytes } from "node:crypto"
+import { createHash, randomBytes, randomInt } from "node:crypto"
 import { createServer } from "node:http"
 import { dirname, join } from "node:path"
 import { ApiLoader, expressLoader } from "@medusajs/framework/http"
@@ -94,7 +94,7 @@ export async function verifyNativeHttp(
     // Create a second, independent Person via the same public registration route.
     const crossEmail = "smtp-cross-" + randomBytes(8).toString("hex") + "@example.invalid"
     const crossPassword = "Cross9!" + randomBytes(24).toString("base64url")
-    const crossMobile = "+90555" + String(1_000_000 + (randomBytes(4).readUInt32BE(0) % 8_999_999))
+    const crossMobile = "+90555" + String(randomInt(1_000_000, 9_999_999))
     const crossRegistration = await verifyPersonalRegistrationHttp(container, {
       email: crossEmail,
       password: crossPassword,
@@ -302,7 +302,7 @@ export async function verifyNativeHttp(
     const browserRegistrationEmail = "chrome-register-" + randomBytes(8).toString("hex") + "@example.invalid"
     const browserRegistrationPassword = "Br0wser9!Chrome" + randomBytes(6).toString("hex")
     const browserRegistrationMobile = "+90555" +
-      String(1_000_000 + (randomBytes(4).readUInt32BE(0) % 8_999_999))
+      String(randomInt(1_000_000, 9_999_999))
     await verifyNativeBrowser({
       apiOrigin: origin,
       storefrontPort,

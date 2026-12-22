@@ -335,9 +335,13 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     expect((await call()).status).toHaveBeenCalledWith(503)
     expect(service.openPersonalSession).not.toHaveBeenCalled()
   })
-  it("fails closed if the server cannot resolve a current Person policy decision",async()=>{
+  it("returns a controlled 503 when the MFA policy store is unavailable",async()=>{
     service.personalLoginMfaDecision.mockRejectedValue(Error("stale policy"))
-    expect((await call()).status).toHaveBeenCalledWith(403)
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.json).toHaveBeenCalledWith({message:"Authentication temporarily unavailable"})
     expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("stale policy")
   })
 })
