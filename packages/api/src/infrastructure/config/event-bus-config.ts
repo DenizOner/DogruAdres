@@ -3,18 +3,21 @@ export interface EventBusModuleEntry {
   options: {
     redisUrl: string
     jobOptions: {
+      // Keep retries disabled until subscriber side effects have a proven
+      // idempotency/deduplication contract.
       attempts: number
-      removeOnComplete: number
-      removeOnFail: { age: number }
+      removeOnComplete: { age: number; count: number }
+      removeOnFail: { age: number; count: number }
     }
   }
 }
 
 /**
  * Resolves the Medusa Event Bus module configuration.
- * - Production fails closed when EVENTS_REDIS_URL is missing (no silent Local Event Bus fallback).
- * - Development/test keeps Local Event Bus unless EVENTS_REDIS_URL is explicitly configured.
- * - Never logs or embeds Redis credentials in thrown errors.
+ * - Production fails closed when the dedicated authenticated Redis URL is missing.
+ * - Development/test keeps Local Event Bus unless EVENTS_REDIS_URL is configured.
+ * - One attempt avoids duplicate email side effects until subscribers are idempotent.
+ * - Retention is bounded by both age and count; credentials never appear in errors.
  */
 export function resolveEventBusModules(
   env: Record<string, string | undefined>
@@ -41,6 +44,14 @@ export function resolveEventBusModules(
   if (parsed.protocol !== "redis:" && parsed.protocol !== "rediss:") {
     throw new Error("EVENTS_REDIS_URL must use redis:// or rediss:// protocol.")
   }
+  if (!parsed.hostname) {
+    throw new Error("EVENTS_REDIS_URL must include a Redis hostname.")
+  }
+  if (isProduction && (parsed.username !== "medusa_events" || !parsed.password)) {
+    throw new Error(
+      "Production EVENTS_REDIS_URL must use the authenticated medusa_events ACL account."
+    )
+  }
 
   return [
     {
@@ -48,9 +59,11 @@ export function resolveEventBusModules(
       options: {
         redisUrl: rawUrl,
         jobOptions: {
-          attempts: 3,
-          removeOnComplete: 1000,
-          removeOnFail: { age: 7 * 24 * 60 * 60 },
+          // Auth email subscribers currently have external side effects that
+          // are not proven idempotent. Keep one attempt until that is fixed.
+          attempts: 1,
+          removeOnComplete: { age: 60 * 60, count: 1000 },
+          removeOnFail: { age: 7 * 24 * 60 * 60, count: 1000 },
         },
       },
     },
