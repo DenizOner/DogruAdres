@@ -384,8 +384,12 @@ describe("verify-email route unit tests", () => {
     })
 
     it("returns a generic HTTP 400 for unknown native confirmation failures", async () => {
+      const privateFailure = Object.assign(new Error("private provider failure"), {
+        name: "alice@example.invalid",
+        code: "secret-token-value",
+      })
       const authService = {
-        confirmAuthVerification: jest.fn().mockRejectedValue(new Error("private provider failure")),
+        confirmAuthVerification: jest.fn().mockRejectedValue(privateFailure),
       }
       const confirmation = createConfirmationScope(authService)
       const req: any = {
@@ -400,6 +404,12 @@ describe("verify-email route unit tests", () => {
       expect(confirmation.diagnosticLogger.error).toHaveBeenCalledWith(
         expect.stringContaining('"stage":"native_auth_confirmation"'),
       )
+      const diagnostic = String(confirmation.diagnosticLogger.error.mock.calls[0][0])
+      expect(diagnostic).toContain('"name":"Error"')
+      expect(diagnostic).not.toContain('"code"')
+      expect(diagnostic).not.toContain("alice@example.invalid")
+      expect(diagnostic).not.toContain("secret-token-value")
+      expect(diagnostic).not.toContain("private provider failure")
       expect(confirmation.diagnosticLogger.error.mock.calls[0][0]).toContain('"name":"Error"')
       expect(JSON.stringify(confirmation.diagnosticLogger.error.mock.calls)).not.toContain("private provider failure")
     })
