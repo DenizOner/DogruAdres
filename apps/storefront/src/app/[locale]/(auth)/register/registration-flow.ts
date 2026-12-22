@@ -128,6 +128,6 @@ export function textInputChange(setValue: (value: string) => void) {
 }
 
 /** Creates the click handler for a boolean control from the current render state. */
-export function toggleValue(current: boolean, setValue: (value: boolean) => void) {
-  return () => setValue(!current)
+export function toggleValue(setValue: (update: (current: boolean) => boolean) => void) {
+  return () => setValue(current => !current)
 }

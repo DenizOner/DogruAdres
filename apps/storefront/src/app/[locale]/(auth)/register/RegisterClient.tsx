@@ -2,7 +2,7 @@
 
 import React, { useMemo, useState } from "react"
 import Link from "next/link"
-import { evaluatePasswordStrength } from "./password-strength"
+import { evaluatePasswordStrength, type PasswordEvaluation } from "./password-strength"
 import { createRegistrationSubmitter, textInputChange, toggleValue } from "./registration-flow"
 
 export interface RegistrationSuccessPanelProps {
@@ -66,6 +66,54 @@ export function RegistrationSuccessPanel({
       >
         Giriş Yap Sayfasına Git (/login)
       </Link>
+    </div>
+  )
+}
+
+export function RegistrationPasswordStrength({ strength }: { strength: PasswordEvaluation }) {
+  const labelClass =
+    strength.score === 4
+      ? "font-semibold text-emerald-700"
+      : strength.score === 3
+        ? "font-semibold text-sky-700"
+        : strength.score === 2
+          ? "font-semibold text-amber-700"
+          : strength.score === 1
+            ? "font-semibold text-rose-700"
+            : "font-medium text-slate-500"
+  const barClass =
+    strength.score === 4
+      ? "bg-emerald-500"
+      : strength.score === 3
+        ? "bg-sky-500"
+        : strength.score === 2
+          ? "bg-amber-500"
+          : "bg-rose-500"
+  return (
+    <div id="reg-password-strength" className="mt-2.5 space-y-2" aria-live="polite">
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-slate-600">Parola Gücü</span>
+        <span data-testid="password-strength-label" className={labelClass}>{strength.label}</span>
+      </div>
+      <div className="grid grid-cols-4 gap-1.5" role="progressbar" aria-valuenow={strength.score} aria-valuemin={0} aria-valuemax={4} aria-label="Parola gücü">
+        {[1, 2, 3, 4].map(segment => (
+          <div key={segment} className={"h-1.5 rounded-full transition-colors duration-200 " + (strength.score >= segment ? barClass : "bg-slate-200")} />
+        ))}
+      </div>
+      <ul className="flex flex-wrap gap-1.5 pt-0.5 text-[11px]">
+        {[
+          { ok: strength.minLength, text: "8+ karakter" },
+          { ok: strength.hasUpper, text: "Büyük harf" },
+          { ok: strength.hasLower, text: "Küçük harf" },
+          { ok: strength.hasDigit, text: "Rakam" },
+          { ok: strength.hasSpecial, text: "Özel karakter" },
+        ].map(rule => (
+          <li key={rule.text} className={"inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-colors " + (rule.ok ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-slate-50 text-slate-600 border-slate-200")}>
+            <span aria-hidden="true">{rule.ok ? "✓" : "○"}</span>
+            <span>{rule.text}</span>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
@@ -347,7 +395,7 @@ export function RegisterClient() {
                   />
                   <button
                     type="button"
-                    onClick={toggleValue(showPassword, setShowPassword)}
+                    onClick={toggleValue(setShowPassword)}
                     aria-pressed={showPassword}
                     aria-label={showPassword ? "Parolayı gizle" : "Parolayı göster"}
                     className="absolute inset-y-0 right-1 my-1 px-3 text-xs font-semibold text-slate-600 hover:text-slate-900 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2]"
@@ -356,68 +404,7 @@ export function RegisterClient() {
                   </button>
                 </div>
 
-                {/* Dinamik Parola Gücü Göstergesi */}
-                <div id="reg-password-strength" className="mt-2.5 space-y-2" aria-live="polite">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-slate-600">Parola Gücü</span>
-                    <span
-                      data-testid="password-strength-label"
-                      className={
-                        strength.score === 4
-                          ? "font-semibold text-emerald-700"
-                          : strength.score === 3
-                            ? "font-semibold text-sky-700"
-                            : strength.score === 2
-                              ? "font-semibold text-amber-700"
-                              : strength.score === 1
-                                ? "font-semibold text-rose-700"
-                                : "font-medium text-slate-500"
-                      }
-                    >
-                      {strength.label}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-4 gap-1.5" role="progressbar" aria-valuenow={strength.score} aria-valuemin={0} aria-valuemax={4} aria-label="Parola gücü">
-                    {[1, 2, 3, 4].map((segment) => {
-                      const active = strength.score >= segment
-                      const colorClass =
-                        strength.score === 4
-                          ? "bg-emerald-500"
-                          : strength.score === 3
-                            ? "bg-sky-500"
-                            : strength.score === 2
-                              ? "bg-amber-500"
-                              : "bg-rose-500"
-                      return (
-                        <div
-                          key={segment}
-                          className={`h-1.5 rounded-full transition-colors duration-200 ${active ? colorClass : "bg-slate-200"}`}
-                        />
-                      )
-                    })}
-                  </div>
-                  <ul className="flex flex-wrap gap-1.5 pt-0.5 text-[11px]">
-                    {[
-                      { ok: strength.minLength, text: "8+ karakter" },
-                      { ok: strength.hasUpper, text: "Büyük harf" },
-                      { ok: strength.hasLower, text: "Küçük harf" },
-                      { ok: strength.hasDigit, text: "Rakam" },
-                      { ok: strength.hasSpecial, text: "Özel karakter" },
-                    ].map((rule) => (
-                      <li
-                        key={rule.text}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border transition-colors ${
-                          rule.ok
-                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                            : "bg-slate-50 text-slate-600 border-slate-200"
-                        }`}
-                      >
-                        <span aria-hidden="true">{rule.ok ? "✓" : "○"}</span>
-                        <span>{rule.text}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                <RegistrationPasswordStrength strength={strength} />
               </div>
 
               <div>

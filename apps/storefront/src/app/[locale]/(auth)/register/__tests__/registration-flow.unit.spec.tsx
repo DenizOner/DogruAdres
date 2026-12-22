@@ -18,11 +18,15 @@ let RegistrationSuccessPanel: React.ComponentType<{
   errorMessage: string
   onResend: () => Promise<void>
 }>
+let RegistrationPasswordStrength: React.ComponentType<{
+  strength: import("../password-strength").PasswordEvaluation
+}>
 
 beforeAll(async () => {
   const module = await import("../RegisterClient")
   RegisterClient = module.RegisterClient
   RegistrationSuccessPanel = module.RegistrationSuccessPanel
+  RegistrationPasswordStrength = module.RegistrationPasswordStrength
 })
 
 function createState(overrides: Record<string, unknown> = {}) {
@@ -72,7 +76,7 @@ describe("personal registration flow", () => {
     textInputChange(value => { text = value })({ target: { value: "Yeşim" } })
     expect(text).toBe("Yeşim")
     let visible = false
-    toggleValue(visible, value => { visible = value })()
+    toggleValue(update => { visible = update(visible) })()
     expect(visible).toBe(true)
   })
 
@@ -197,6 +201,56 @@ describe("personal registration flow", () => {
     await createRegistrationSubmitter(active.state, fetcher).submit()
     expect(calls).toBe(0)
     expect(active.changes.submitting).toBeUndefined()
+  })
+
+  it("renders all five password-strength label and progress colors", () => {
+    const expected = [
+      [0, "font-medium text-slate-500", "bg-rose-500"],
+      [1, "font-semibold text-rose-700", "bg-rose-500"],
+      [2, "font-semibold text-amber-700", "bg-amber-500"],
+      [3, "font-semibold text-sky-700", "bg-sky-500"],
+      [4, "font-semibold text-emerald-700", "bg-emerald-500"],
+    ] as const
+    for (const [score, labelClass, barClass] of expected) {
+      const html = renderToString(React.createElement(RegistrationPasswordStrength, {
+        strength: {
+          minLength: score >= 3,
+          hasLower: true,
+          hasUpper: score >= 3,
+          hasDigit: score >= 2,
+          hasSpecial: score === 4,
+          notCommon: true,
+          score,
+          label: "score-" + score,
+          valid: score === 4,
+        },
+      }))
+      expect(html).toContain(labelClass)
+      expect(html).toContain(barClass)
+      expect(html).toContain("score-" + score)
+    }
+  })
+
+  it("reports each individual missing canonical password rule", async () => {
+    const valid = evaluatePasswordStrength("Kamyon9!Oto")
+    const cases = [
+      ["minLength", "8–128 karakter arası uzunluk"],
+      ["hasUpper", "en az bir büyük harf"],
+      ["hasLower", "en az bir küçük harf"],
+      ["hasDigit", "en az bir rakam"],
+      ["hasSpecial", "en az bir özel karakter"],
+      ["notCommon", "yaygın/zayıf bir parola olmama koşulu"],
+    ] as const
+    for (const [field, expected] of cases) {
+      const { state, changes } = createState({
+        strength: { ...valid, [field]: false, valid: false },
+      })
+      await createRegistrationSubmitter(state, (async () => {
+        throw Error("Invalid password reached the registration API")
+      }) as typeof fetch).submit()
+      expect(changes.errorMessage?.slice(-1)[0]).toContain(expected)
+      expect(changes.submitting).toBeUndefined()
+    }
   })
 
   it("renders the real registration form, pending resend and already-verified panel states", () => {
