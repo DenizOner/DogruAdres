@@ -133,11 +133,12 @@ jobs:
             socket.once("error", (error) => { process.stderr.write("FAIL: runner cannot reach Redis loopback publish: " + error.code + "\\n"); process.exit(1); });
             socket.once("timeout", () => { process.stderr.write("FAIL: Redis loopback publish connect timed out.\\n"); socket.destroy(); process.exit(1); });
           '
+          set +e
           NODE_PATH="$SESSION_NPM_PREFIX/node_modules" \
             REDIS_SESSION_TEST_URL="redis://medusa_session:$SESSION_PASS@127.0.0.1:16379" \
             node quality/ci/redis-session-acl.integration.cjs
-
           session_status=$?
+          set -e
           if [ "$session_status" -ne 0 ]; then
             echo "Session ACL integration failed; sanitized Redis ACL LOG follows."
             docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \

@@ -12,6 +12,8 @@ async function callbackCall(store, method, ...args) {
   })
 }
 
+let lastClientError = null
+
 async function main() {
   const url = process.env.REDIS_SESSION_TEST_URL
   assert.ok(url, "REDIS_SESSION_TEST_URL is required")
@@ -23,7 +25,6 @@ async function main() {
   })
   // Suppress client error events; failures are surfaced through awaited calls
   // and the assertion messages below, without printing a credential-bearing URL.
-  let lastClientError = null
   client.on("error", (error) => {
     // Keep only sanitized error metadata; never serialize options or the URL.
     lastClientError = {
