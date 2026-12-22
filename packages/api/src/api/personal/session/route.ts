@@ -79,18 +79,21 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     }
   })()
   if (!result) return res.status(503).json({message:"Authentication temporarily unavailable"})
-  if (!result.success || !result.authIdentity) return res.status(401).json({message:"Access denied"})
+  const authIdentity = result.authIdentity
+  if (!result.success || !authIdentity) return res.status(401).json({message:"Access denied"})
+  const authIdentityId = authIdentity.id
   // Explicit server-verified binding is mandatory. No email-based Person creation.
   // MFA-gated identities are NOT promoted from primary password to strong auth.
   const validation = await (async () => {
-    try { return await auth.validateAuthIdentity(result.authIdentity.id,"emailpass",{}) }
+    try { return await auth.validateAuthIdentity(authIdentityId,"emailpass",{}) }
     catch { return null }
   })()
   if (!validation) return res.status(503).json({message:"Authentication temporarily unavailable"})
   if (!validation.authIdentity) return res.status(401).json({message:"Additional verification required"})
-  if (validation.mfaChallenge) {
+  const mfaChallenge = validation.mfaChallenge
+  if (mfaChallenge) {
     const pending = await (async () => {
-      try { return await access(req).pendingPersonalChallenge(result.authIdentity.id,validation.mfaChallenge.id) }
+      try { return await access(req).pendingPersonalChallenge(authIdentityId,mfaChallenge.id) }
       catch { return null }
     })()
     if (!pending) return res.status(503).json({message:"Authentication temporarily unavailable"})
@@ -101,20 +104,20 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
   let expectedRevision:Readonly<{platform:number;person:number}>|undefined
   if(mfaRuntimeEnforced()){
     let native
-    try{native=await readNativeMfaSummary(auth,result.authIdentity.id)}
+    try{native=await readNativeMfaSummary(auth,authIdentityId)}
     catch{return res.status(503).json({message:"Native MFA state unavailable"})}
     // A pending or enabled native factor cannot be promoted without a
     // completed native challenge; recovery is a distinct, audited flow.
     if(native.state==="enabled")
       return res.status(401).json({message:"Additional verification required"})
     try{
-      const decision=await access(req).personalLoginMfaDecision(result.authIdentity.id,native.state)
+      const decision=await access(req).personalLoginMfaDecision(authIdentityId,native.state)
       purpose=decision.purpose
       expectedRevision=decision.expectedRevision
     }catch{return res.status(403).json({message:"Access denied"})}
   }
   const session = await (async () => {
-    try { return await access(req).openPersonalSession(result.authIdentity.id,purpose,expectedRevision) }
+    try { return await access(req).openPersonalSession(authIdentityId,purpose,expectedRevision) }
     catch { return null }
   })()
   if (!session) return res.status(503).json({message:"Authentication temporarily unavailable"})

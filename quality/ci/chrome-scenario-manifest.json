@@ -52,7 +52,7 @@
     },
     {
       "path": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
-      "gitBlobSha": "a35984b4aace0d5ea781368ffb984bcb1e65b1f6",
+      "gitBlobSha": "020f7700f0e2db328300cb248caa8755d6dd0302",
       "markerCount": 6,
       "role": "task-owned-pg16-harness"
     },
