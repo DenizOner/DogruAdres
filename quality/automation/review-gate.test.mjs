@@ -1064,7 +1064,7 @@ test('task completion: known self-review and non-read-only audit block; unverifi
     const r=f.make()
     change(r)
     r.closure.reportVersion=reportVersion(r.report)
-    const result=checkTask(r.scope,r.report,r.closure,r.options)
+    const result=checkTask(f.scope,r.report,r.closure,f.options)
     assert.equal(result.result,'TASK COMPLETION METADATA VERIFIED')
     assert.equal(result.independence,'UNVERIFIED')
     assert.match(result.independenceNote,/informational annotation only/)
