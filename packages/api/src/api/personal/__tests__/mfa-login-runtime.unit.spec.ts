@@ -369,4 +369,48 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     expect(r.cookie).not.toHaveBeenCalled()
     expect(JSON.stringify(r.json.mock.calls)).not.toContain("stale policy")
   })
+  it("maps a native Customer identity to the actor-bound email proof",async()=>{
+    const customerIdentity={id:"auth_self",app_metadata:{customer_id:"cus_self"},user_metadata:{}}
+    auth.validateAuthIdentity.mockResolvedValue({authIdentity:customerIdentity,mfaChallenge:null})
+    const r=await call()
+    expect(verifiedEmailForActorContext).toHaveBeenCalledWith(expect.anything(),{
+      actor_type:"customer",actor_id:"cus_self",auth_identity_id:"auth_self",
+      auth_provider:"emailpass",user_metadata:{},
+    })
+    expect(r.status).toHaveBeenCalledWith(202)
+  })
+  it("maps a native Member identity to the actor-bound email proof",async()=>{
+    const memberIdentity={id:"auth_self",app_metadata:{member_id:"mem_self"},user_metadata:{}}
+    auth.validateAuthIdentity.mockResolvedValue({authIdentity:memberIdentity,mfaChallenge:null})
+    const r=await call()
+    expect(verifiedEmailForActorContext).toHaveBeenCalledWith(expect.anything(),{
+      actor_type:"member",actor_id:"mem_self",auth_identity_id:"auth_self",
+      auth_provider:"emailpass",user_metadata:{},
+    })
+    expect(r.status).toHaveBeenCalledWith(202)
+  })
+  it("fails closed when native identity metadata is absent",async()=>{
+    auth.validateAuthIdentity.mockResolvedValue({
+      authIdentity:{id:"auth_self",app_metadata:null,user_metadata:{}},mfaChallenge:null,
+    })
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(403)
+    expect(r.json).toHaveBeenCalledWith({message:"Email verification required"})
+    expect(verifiedEmailForActorContext).not.toHaveBeenCalled()
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(bindServerActor).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+  })
+  it("fails closed when a full session cannot bind the verified server actor",async()=>{
+    service.personalLoginMfaDecision.mockResolvedValue({
+      purpose:"full",expectedRevision:{platform:0,person:0},
+    })
+    ;(bindServerActor as jest.Mock).mockResolvedValue(false)
+    const r=await call()
+    expect(service.openPersonalSession).toHaveBeenCalledWith("auth_self","full",{platform:0,person:0})
+    expect(service.closePersonalSession).toHaveBeenCalledWith("S".repeat(43),false)
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.cookie).not.toHaveBeenCalled()
+  })
+
 })
