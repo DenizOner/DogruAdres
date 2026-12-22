@@ -420,7 +420,7 @@ test('learning follows review feedback; GAP separately binds the checkpoint dige
     const s = good(); change(s); blocked(s, 'PR-READY-08')
   }
   const changedGap = good()
-  changedGap.comments[1].body += '\nUnreconciled GAP change'
+  changedGap.comments[1].body = changedGap.comments[1].body.replace('learning_checkpoint: VERIFIED', 'learning_checkpoint: FINDINGS')
   blocked(changedGap, 'PR-GAP-01')
   const s = snapshot(); blocked(s, 'PR-READY-08')
   assert.deepEqual(evaluate(s, { requireLearning:false }).failures, [])
