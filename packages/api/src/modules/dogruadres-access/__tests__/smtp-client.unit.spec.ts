@@ -409,7 +409,7 @@ describe("smtp-client unit tests", () => {
 
       try {
         const upgrade = connection.upgradeStarttls()
-        rawSocket.write("220 2.0.0 Ready to start TLS\\r\\n")
+        rawSocket.write("220 2.0.0 Ready to start TLS\r\n")
         await handshakeStarted
 
         tlsSocket.emit("error", new Error("synthetic handshake failure"))
