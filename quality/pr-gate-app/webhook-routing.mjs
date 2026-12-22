@@ -28,8 +28,8 @@ export function routeWebhook({ event, payload, appId, repository = REPOSITORY })
   if (!RELEVANT_EVENTS.has(event)) return { ignored: true, reason: 'unsupported_event', prNumbers: [], commitSha: null }
   if (payload?.repository?.full_name !== repository) return { ignored: true, reason: 'repository_mismatch', prNumbers: [], commitSha: null }
   const action = payload.action ?? null
-  if (ACTIONS[event] && !ACTIONS[event].has(action))
-    return { ignored: true, reason: 'irrelevant_action', prNumbers: [], commitSha: null }
+  // Unknown actions on a subscribed event fail closed: route them through
+  // live PR/commit lookup rather than assuming a future GitHub action is harmless.
 
   if (event === 'pull_request') {
     return { ignored: false, reason: 'pull_request_' + action, prNumbers: prNumbers([payload.pull_request]), commitSha: null }
