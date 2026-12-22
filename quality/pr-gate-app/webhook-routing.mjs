@@ -3,16 +3,6 @@ import {
   RELEVANT_EVENTS, REPOSITORY, SHA40
 } from './constants.mjs'
 
-const ACTIONS = {
-  pull_request: new Set(['opened', 'reopened', 'synchronize', 'ready_for_review', 'converted_to_draft', 'edited', 'review_requested', 'review_request_removed']),
-  issue_comment: new Set(['created', 'edited', 'deleted']),
-  pull_request_review: new Set(['submitted', 'edited', 'dismissed']),
-  pull_request_review_comment: new Set(['created', 'edited', 'deleted']),
-  pull_request_review_thread: new Set(['resolved', 'unresolved']),
-  check_run: new Set(['created', 'completed', 'rerequested', 'requested_action']),
-  check_suite: new Set(['completed', 'requested', 'rerequested']),
-  workflow_run: new Set(['requested', 'in_progress', 'completed']),
-}
 
 function uniqueNumbers(values) {
   const result = [...new Set(values.map(Number).filter(value => Number.isSafeInteger(value) && value > 0))]
