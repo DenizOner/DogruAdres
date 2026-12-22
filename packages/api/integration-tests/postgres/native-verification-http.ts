@@ -925,6 +925,7 @@ export async function verifyPersonalRegistrationHttp(
       "Unverified registration must not emit Person registration outbox")
     assert.equal(await count("da_browser_session"), before.sessions,
       "Unverified registration must not create a Personal session")
+    process.stdout.write("PASS verification registration resend: same-credential retry rotates one native AuthVerification token, invalidates the previous link and sends one replacement; no Person, bindings, audit, security outbox or session before mailbox proof\\n")
 
     assert.equal(await count("da_organization"), before.organizations,
       "Personal registration must not create an Organization")
