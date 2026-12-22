@@ -404,15 +404,15 @@ finalize() {
   safe_sha "$SHA"
   safe_id "$RUN_ID"
   [[ -f "$STATE_FILE" ]] || die "Deployment state is missing."
+  local remote_sha expected_release current_release pm2_json=""
   acquire_lock
-  local remote_sha expected_release current_release pm2_json
+  trap '[[ -z "$pm2_json" ]] || rm -f "$pm2_json"; release_lock || true' EXIT
   remote_sha="$(git -C "$ROOT" ls-remote origin refs/heads/main | awk 'NR==1 {print $1}')"
   [[ "$remote_sha" == "$SHA" ]] || die "origin/main advanced before finalization."
   expected_release="$RELEASES/$SHA-$RUN_ID"
   current_release="$(readlink -f "$ROOT/current" 2>/dev/null || true)"
   [[ "$current_release" == "$expected_release" ]] || die "current symlink does not point at the expected release."
   pm2_json="$STATE_DIR/.pm2-finalize-$RUN_ID.json"
-  trap 'rm -f "$pm2_json"; release_lock || true' EXIT
   "$PM2_BIN" jlist > "$pm2_json"
   chmod 600 "$pm2_json"
   "$NODE_BIN" - "$pm2_json" "$expected_release" <<'NODE'
@@ -436,7 +436,7 @@ NODE
   mv -f "$tmp" "$MARKER"
   # Keep rollback state until a later deliberate retention/cleanup operation.
   rm -f "$pm2_json"
-  rmdir "$LOCK_DIR"
+  release_lock
   trap - EXIT
   printf 'DEPLOY_SUCCESS_MARKER_UPDATED=true\n'
 }

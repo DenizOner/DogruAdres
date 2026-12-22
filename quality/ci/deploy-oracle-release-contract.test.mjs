@@ -80,6 +80,19 @@ test("activation is serialized, probes before cutover and retains rollback state
 })
 
 
+
+test("finalize installs its lock cleanup trap before any fallible remote SHA or symlink check", () => {
+  const finalize = script.slice(script.indexOf("finalize()"), script.indexOf("\ncase \"$ACTION\""))
+  const acquire = finalize.indexOf("acquire_lock")
+  const trap = finalize.indexOf("trap ")
+  const remote = finalize.indexOf('git -C "$ROOT" ls-remote origin refs/heads/main')
+  const current = finalize.indexOf('readlink -f "$ROOT/current"')
+  assert.ok(acquire >= 0 && trap > acquire && remote > trap && current > remote)
+  assert.ok(finalize.includes("release_lock || true"))
+  assert.ok(finalize.includes("  release_lock\n  trap - EXIT"))
+  assert.doesNotMatch(finalize, /rmdir "\\$LOCK_DIR"/)
+})
+
 test("a failed automatic rollback leaves a run-owned lock that only the same run can resume", async () => {
   const acquire = script.match(/acquire_lock\(\) \{[\s\S]*?\n\}/)?.[0]
   const release = script.match(/release_lock\(\) \{[\s\S]*?\n\}/)?.[0]
