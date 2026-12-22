@@ -1,0 +1,29 @@
+{
+  "name": "DogruAdres PR Feedback Gate",
+  "url": "https://github.com/DenizOner/DogruAdres",
+  "redirect_url": "https://github.com/DenizOner/DogruAdres",
+  "hook_attributes": {
+    "url": "https://REPLACE-WITH-OWNER-APPROVED-HOST/webhooks/github",
+    "active": true
+  },
+  "public": false,
+  "default_events": [
+    "pull_request",
+    "issue_comment",
+    "pull_request_review",
+    "pull_request_review_comment",
+    "pull_request_review_thread",
+    "check_run",
+    "check_suite",
+    "workflow_run",
+    "status"
+  ],
+  "default_permissions": {
+    "checks": "write",
+    "pull_requests": "read",
+    "issues": "read",
+    "actions": "read",
+    "statuses": "read",
+    "metadata": "read"
+  }
+}
