@@ -32,6 +32,7 @@ export function killProcess(proc: ChildProcess | undefined) {
 
 export interface NativeBrowserParams {
   apiOrigin: string
+  publishableKey: string
   storefrontPort?: number
   token: string
   recipient: string
@@ -54,6 +55,7 @@ export interface NativeBrowserParams {
 
 export async function verifyNativeBrowser({
   apiOrigin,
+  publishableKey,
   storefrontPort: providedPort,
   token,
   recipient: _recipient,
@@ -100,6 +102,7 @@ export async function verifyNativeBrowser({
         HOSTNAME: "127.0.0.1",
         MEDUSA_BACKEND_URL: apiOrigin,
         NEXT_PUBLIC_MEDUSA_BACKEND_URL: apiOrigin,
+        NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: publishableKey,
         NEXT_PUBLIC_DEFAULT_REGION: "tr",
         NODE_ENV: "development",
         NEXT_TELEMETRY_DISABLED: "1",
