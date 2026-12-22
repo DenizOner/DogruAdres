@@ -91,6 +91,21 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     return data
   }
 
+  async function listWebhookDeliveries(cursor = null) {
+    const jwt = createAppJwt({ appId: numericAppId, privateKey, now: now() })
+    // No status filter: a successful redelivery is a separate delivery ID
+    // with the same GUID, so failure-only scans cannot confirm recovery.
+    const query = new URLSearchParams({ per_page: '100' })
+    if (cursor) query.set('cursor', cursor)
+    const { data, headers } = await request('/app/hook/deliveries?' + query.toString(), { jwt })
+    if (!Array.isArray(data)) throw Error('GitHub returned an invalid App webhook delivery page')
+    const link = headers.get('link') ?? ''
+    const next = link.split(',').find(part => /rel="next"/.test(part))
+    const nextUrl = next ? next.match(/<([^>]+)>/)?.[1] : null
+    const nextCursor = nextUrl ? new URL(nextUrl).searchParams.get('cursor') : null
+    return { deliveries: data, nextCursor }
+  }
+
   async function listFailedWebhookDeliveries(cursor = null) {
     const jwt = createAppJwt({ appId: numericAppId, privateKey, now: now() })
     const query = new URLSearchParams({ per_page: '100', status: 'failure' })
@@ -117,7 +132,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     if (!Number.isSafeInteger(deliveryId) || deliveryId < 1) throw Error('Invalid GitHub App webhook delivery ID')
     const jwt = createAppJwt({ appId: numericAppId, privateKey, now: now() })
     const { data } = await request('/app/hook/deliveries/' + deliveryId, { jwt })
-    if (data?.id !== deliveryId || !Number.isInteger(Number(data.status_code)))
+    if (data?.id !== deliveryId || typeof data.guid !== 'string' || !/^[0-9a-f-]{36}$/i.test(data.guid) || !Number.isInteger(Number(data.status_code)))
       throw Error('GitHub returned an invalid App webhook delivery detail')
     return data
   }
@@ -374,7 +389,7 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     return data
   }
 
-  return { appId: numericAppId, verifyAppIdentity, getInstallationToken, getRepository, listFailedWebhookDeliveries, redeliverWebhookDelivery, getPullRequest, listPullRequestsForSha,
+  return { appId: numericAppId, verifyAppIdentity, getInstallationToken, getRepository, listFailedWebhookDeliveries, listWebhookDeliveries, redeliverWebhookDelivery, getPullRequest, listPullRequestsForSha,
     listOpenPullRequests, listCommitStatuses, createCommitStatus, createPendingStatus, getWebhookDelivery,
     getPullRequestFeedbackFingerprint, getWorkflowRun }
 }
