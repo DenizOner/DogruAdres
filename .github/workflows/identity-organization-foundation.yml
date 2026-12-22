@@ -977,6 +977,7 @@ jobs:
           FILE_BACKEND_URL: http://127.0.0.1:19040/static
         shell: bash
         run: |
+          set -euo pipefail
           JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
           export JWT_SECRET
           COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
@@ -984,7 +985,17 @@ jobs:
           DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
           export DOGRUADRES_INVITATION_SECRET
           # Compile only: never launch a server, create a database, migrate or deploy.
-          timeout 420s bunx medusa build
+          # The original production warning was emitted during this exact CLI phase.
+          BUILD_LOG="$RUNNER_TEMP/medusa-production-build.log"
+          if ! timeout 420s bunx medusa build 2>&1 | tee "$BUILD_LOG"; then
+            echo "::error::Medusa production build failed."
+            exit 1
+          fi
+          if grep -Fq "Local Event Bus installed." "$BUILD_LOG"; then
+            echo "::error::Production Medusa build selected Local Event Bus; Redis Event Bus configuration did not take effect."
+            exit 1
+          fi
+          echo "PASS: production Medusa build completed without the Local Event Bus production warning."
       - name: Emit reusable CI proof (api_build)
         if: ${{ success() && github.event_name == 'pull_request' && (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') }}
         continue-on-error: true
