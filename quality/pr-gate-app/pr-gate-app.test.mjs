@@ -674,9 +674,7 @@ test('preflight freshness wait is a no-op until the App context is required by a
   const fetchImpl = async url => {
     calls.push(url)
     if (url.endsWith('/rulesets?per_page=100'))
-      return new Response(JSON.stringify([{ id: 1, target: 'branch', enforcement: 'active', conditions: {
-        ref_name: { include: ['refs/heads/release'], exclude: [] }
-      } }]), { status: 200 })
+      return new Response(JSON.stringify([{ id: 1, target: 'branch', enforcement: 'active' }]), { status: 200 })
     if (url.endsWith('/rulesets/1'))
       return new Response(JSON.stringify({ id: 1, target: 'branch', enforcement: 'active', conditions: {
         ref_name: { include: ['refs/heads/release'], exclude: [] }
