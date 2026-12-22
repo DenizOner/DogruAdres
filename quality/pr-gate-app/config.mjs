@@ -18,8 +18,11 @@ export async function loadConfig(env = process.env) {
   let privateKey = env.GITHUB_APP_PRIVATE_KEY?.replace(/\\n/g, '\n')
   if (!privateKey && env.GITHUB_APP_PRIVATE_KEY_PATH) privateKey = await readFile(env.GITHUB_APP_PRIVATE_KEY_PATH, 'utf8')
   if (typeof privateKey !== 'string' || !privateKey.includes('PRIVATE KEY')) throw Error('GitHub App private key is unavailable')
+  if (env.PR_GATE_FORCE_RECONCILIATION !== undefined && !['true', 'false'].includes(env.PR_GATE_FORCE_RECONCILIATION))
+    throw Error('PR_GATE_FORCE_RECONCILIATION must be true or false')
   return {
     appId, installationId, repository, webhookSecret, privateKey,
+    forceReconciliation: env.PR_GATE_FORCE_RECONCILIATION === 'true',
     defaultBranch: env.PR_GATE_DEFAULT_BRANCH ?? DEFAULT_BRANCH,
     stateFile: env.PR_GATE_STATE_FILE ?? '/var/lib/dogruadres-pr-gate/deliveries.json',
     host: env.PR_GATE_HOST ?? '127.0.0.1',
