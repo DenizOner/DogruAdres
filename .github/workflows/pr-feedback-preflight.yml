@@ -46,8 +46,22 @@ jobs:
       - name: Checkout trusted default-branch gate code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
+
+      - name: Verify trusted gate checkout
+        id: trusted_checkout
+        env:
+          EXPECTED_WORKFLOW_SHA: ${{ github.workflow_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          CHECKOUT_SHA="$(git rev-parse HEAD)"
+          if [[ ! "$EXPECTED_WORKFLOW_SHA" =~ ^[0-9a-f]{40}$ || "$CHECKOUT_SHA" != "$EXPECTED_WORKFLOW_SHA" ]]; then
+            echo "::error::Trusted gate checkout does not match the workflow source commit."
+            exit 1
+          fi
+          echo "checkout_sha=$CHECKOUT_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -59,6 +73,8 @@ jobs:
         id: input
         env:
           GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_CHECKOUT_SHA: ${{ steps.trusted_checkout.outputs.checkout_sha }}
         run: node quality/automation/review-gate-input.mjs "${{ runner.temp }}/pr-review-preflight/assessment.json"
 
       - name: Execute read-only gate against live GitHub state
@@ -107,6 +123,7 @@ jobs:
           GITHUB_WORKFLOW: ${{ github.workflow }}
           GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
           GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_CHECKOUT_SHA: ${{ steps.trusted_checkout.outputs.checkout_sha }}
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
           PR_FEEDBACK_ASSESSMENT_PATH: ${{ runner.temp }}/pr-review-preflight/assessment.json
