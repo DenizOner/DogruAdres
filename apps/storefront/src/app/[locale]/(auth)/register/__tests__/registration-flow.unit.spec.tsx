@@ -88,7 +88,7 @@ describe("personal registration flow", () => {
       requestUrl = String(url)
       requestInit = init
       return response(201, { registered: true, next_step: "email_verification" })
-    }) as unknown as typeof fetch
+    })
     const submitter = createRegistrationSubmitter(state, fetcher)
     let prevented = false
     await submitter.handleSubmit({ preventDefault: () => { prevented = true } })
@@ -117,7 +117,7 @@ describe("personal registration flow", () => {
     const { state, changes } = createState()
     const fetcher = (async () => response(200, {
       registered: true, next_step: "personal_login",
-    })) as unknown as typeof fetch
+    }))
     await createRegistrationSubmitter(state, fetcher).submit()
     expect(changes.registered).toEqual([true])
     expect(changes.emailVerificationPending).toEqual([false])
@@ -130,7 +130,7 @@ describe("personal registration flow", () => {
     const { state, changes, values } = createState()
     const fetcher = (async () => response(201, {
       registered: true, next_step: "unknown-step",
-    })) as unknown as typeof fetch
+    }))
     await createRegistrationSubmitter(state, fetcher).submit()
     expect(changes.registered).toBeUndefined()
     expect(changes.password).toBeUndefined()
@@ -143,7 +143,7 @@ describe("personal registration flow", () => {
     const fetcher = (async () => {
       calls++
       return response(201, { registered: true, next_step: "personal_login" })
-    }) as unknown as typeof fetch
+    })
     const weak = createState({ strength: evaluatePasswordStrength("weak") })
     await createRegistrationSubmitter(weak.state, fetcher).submit()
     expect(calls).toBe(0)
@@ -165,7 +165,7 @@ describe("personal registration flow", () => {
     ] as const
     for (const [status, expected] of cases) {
       const { state, changes } = createState()
-      const fetcher = (async () => response(status, { message: "private upstream detail" })) as unknown as typeof fetch
+      const fetcher = (async () => response(status, { message: "private upstream detail" }))
       await createRegistrationSubmitter(state, fetcher).submit()
       expect(changes.errorMessage?.slice(-1)[0]).toContain(expected)
       expect(JSON.stringify(changes)).not.toContain("private upstream detail")
@@ -175,7 +175,7 @@ describe("personal registration flow", () => {
 
   it("keeps retry available after network failure or non-JSON response", async () => {
     const outage = createState()
-    const throwingFetch = (async () => { throw Error("private transport detail") }) as unknown as typeof fetch
+    const throwingFetch = (async () => { throw Error("private transport detail") })
     await createRegistrationSubmitter(outage.state, throwingFetch).submit()
     expect(outage.changes.errorMessage?.slice(-1)[0]).toContain("Bağlantı koptu")
     expect(outage.changes.password).toBeUndefined()
@@ -186,7 +186,7 @@ describe("personal registration flow", () => {
       ok: false,
       status: 503,
       json: async () => { throw Error("invalid JSON") },
-    })) as unknown as typeof fetch
+    }))
     await createRegistrationSubmitter(malformed.state, malformedFetch).submit()
     expect(malformed.changes.errorMessage?.slice(-1)[0]).toContain("Kayıt sonucu doğrulanamadı")
   })
@@ -197,7 +197,7 @@ describe("personal registration flow", () => {
     const fetcher = (async () => {
       calls++
       return response(201, { registered: true, next_step: "personal_login" })
-    }) as unknown as typeof fetch
+    })
     await createRegistrationSubmitter(active.state, fetcher).submit()
     expect(calls).toBe(0)
     expect(active.changes.submitting).toBeUndefined()
@@ -247,7 +247,7 @@ describe("personal registration flow", () => {
       })
       await createRegistrationSubmitter(state, (async () => {
         throw Error("Invalid password reached the registration API")
-      }) as unknown as typeof fetch).submit()
+      })).submit()
       expect(changes.errorMessage?.slice(-1)[0]).toContain(expected)
       expect(changes.submitting).toBeUndefined()
     }

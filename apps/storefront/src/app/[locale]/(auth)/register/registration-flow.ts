@@ -25,9 +25,12 @@ export interface RegisterFormEvent {
   preventDefault(): void
 }
 
+type RegistrationResponse = Pick<Response, "ok" | "status" | "json">
+type RegistrationFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<RegistrationResponse>
+
 export function createRegistrationSubmitter(
   state: RegistrationSubmissionState,
-  fetcher: typeof fetch = fetch,
+  fetcher: RegistrationFetcher = fetch,
 ) {
   const submit = async (): Promise<void> => {
     if (state.submitting) return
