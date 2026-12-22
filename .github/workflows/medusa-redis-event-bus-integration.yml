@@ -64,9 +64,11 @@ jobs:
           set -euo pipefail
           ACL_FILE="$RUNNER_TEMP/dogruadres-event-bus-users.acl"
           REDIS_PASSWORD="$(openssl rand -hex 32)"
+          SESSION_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$SESSION_PASSWORD"
           echo "::add-mask::$REDIS_PASSWORD"
 
-          printf 'user default off resetkeys resetchannels -@all\nuser medusa_events on >%s ~* &* +@all\n' "$REDIS_PASSWORD" > "$ACL_FILE"
+          printf 'user default off resetkeys resetchannels -@all\nuser medusa_session on >%s ~* &* +@all\nuser medusa_events on >%s ~* &* +@all\n' "$SESSION_PASSWORD" "$REDIS_PASSWORD" > "$ACL_FILE"
           chmod 600 "$ACL_FILE"
           REDIS_UID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -u redis')"
           REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
@@ -101,8 +103,44 @@ jobs:
             sleep 1
           done
 
+          echo "REDIS_URL=redis://medusa_session:$SESSION_PASSWORD@127.0.0.1:16379" >> "$GITHUB_ENV"
           echo "EVENTS_REDIS_URL=redis://medusa_events:$REDIS_PASSWORD@127.0.0.1:16379" >> "$GITHUB_ENV"
           echo "Redis 7.4.12 is ready with a CI-only medusa_events ACL account."
+
+      - name: Verify production Medusa migration CLI uses Redis Event Bus without Local warning
+        working-directory: packages/api
+        timeout-minutes: 15
+        env:
+          NODE_ENV: production
+          DATABASE_URL: postgres://ci:ci-only-not-a-secret@127.0.0.1:5432/dogruadres_event_bus_ci
+          REDIS_URL: \${{ env.REDIS_URL }}
+          EVENTS_REDIS_URL: \${{ env.EVENTS_REDIS_URL }}
+          MEDUSA_WORKER_MODE: shared
+          MERCUR_DISABLE_TELEMETRY: "true"
+          MERCUR_TELEMETRY_FORCE_ENABLED: "false"
+          DOGRUADRES_IDENTITY_ENABLED: "false"
+          STORE_CORS: http://127.0.0.1:19040
+          ADMIN_CORS: http://127.0.0.1:19040
+          VENDOR_CORS: http://127.0.0.1:19040
+          AUTH_CORS: http://127.0.0.1:19040
+          FILE_BACKEND_URL: http://127.0.0.1:19040/static
+          STOREFRONT_URL: https://store.example.invalid
+        run: |
+          set -euo pipefail
+          export JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          export COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          export DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+          export DOGRUADRES_MFA_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
+          MIGRATION_LOG="$RUNNER_TEMP/medusa-production-migrate.log"
+          if ! timeout 600s bunx medusa db:migrate 2>&1 | tee "$MIGRATION_LOG"; then
+            echo "::error::Production Medusa migration CLI failed against disposable PostgreSQL/Redis services."
+            exit 1
+          fi
+          if grep -Fq "Local Event Bus installed." "$MIGRATION_LOG"; then
+            echo "::error::Production Medusa migration CLI selected Local Event Bus; Redis Event Bus configuration did not take effect."
+            exit 1
+          fi
+          echo "PASS: production medusa db:migrate completed against disposable services without the Local Event Bus warning."
 
       - name: Verify authenticated Redis Event Bus publish/subscribe with real Medusa module
         working-directory: packages/api
