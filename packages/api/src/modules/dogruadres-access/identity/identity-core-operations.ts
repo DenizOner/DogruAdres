@@ -869,7 +869,7 @@ export class IdentityCoreOperations {
     await sql.execute(
       `insert into da_verified_actor_binding
       (id,person_id,auth_identity_id,actor_type,actor_id,verified_at,proof_reference)
-      values (?,?,?,'customer',?,clock_timestamp(),'primary-emailpass-registration')`,
+      values (?,?,?,'customer',?,clock_timestamp(),'native-email-verification')`,
       ["dabind_" + randomUUID(), person.id, authIdentityId, customerId]
     )
     await this.svc.persistAuditEventsWithOutbox_([{
@@ -880,7 +880,7 @@ export class IdentityCoreOperations {
       module: DOGRUADRES_AUDIT_MODULE,
       resource: "person-contact",
       target_id: person.id,
-      new_values: { contact_recorded: true, email_verification_claimed: false },
+      new_values: { contact_recorded: true, email_verification_claimed: true },
       occurred_at: new Date(),
     }], context)
     return { created: true as const }
