@@ -1,0 +1,31 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import test from "node:test"
+
+const config = readFileSync(new URL("../../infra/redis/redis.hardened.conf.template", import.meta.url), "utf8")
+const acl = readFileSync(new URL("../../infra/redis/users.acl.template", import.meta.url), "utf8")
+const runbook = readFileSync(new URL("../../docs/operations/redis-host-hardening.md", import.meta.url), "utf8")
+
+test("Redis container listener and Docker host publication are distinct boundaries", () => {
+  assert.match(config, /^bind 0\.0\.0\.0$/m)
+  assert.match(config, /^protected-mode yes$/m)
+  assert.match(runbook, /127\.0\.0\.1:6379:6379/)
+  assert.match(runbook, /container-loopback/)
+  assert.doesNotMatch(config, /^bind 127\.0\.0\.1/m)
+})
+
+test("ACL defaults to deny-all and grants no wildcard commands, keys, or channels", () => {
+  assert.match(acl, /^user default off resetkeys resetchannels -@all$/m)
+  for (const user of ["medusa_session", "medusa_events"]) {
+    assert.match(acl, new RegExp("^user " + user + " on >REPLACE_WITH_STRONG_[A-Z_]+_PASSWORD resetkeys resetchannels -@all$", "m"))
+  }
+  assert.doesNotMatch(acl, /\+@all|~\*|&\*/)
+  assert.match(runbook, /zero command\/key\/channel permissions/)
+  assert.match(runbook, /smallest allowlist/)
+})
+
+test("memory limit remains an explicit deployment blocker until measured", () => {
+  assert.match(config, /^# maxmemory <measured-limit-e\.g\.-2gb>$/m)
+  assert.match(runbook, /Do not activate this template until/)
+  assert.match(runbook, /noeviction.*does not bound memory/)
+})

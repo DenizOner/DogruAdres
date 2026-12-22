@@ -1,7 +1,8 @@
-# Hardened Redis 7.4 configuration template (loopback-only, durable, BullMQ-safe)
+# Redis 7.4 container configuration template; Docker host publication stays loopback-only.
 # Replace placeholders outside Git before production activation.
 
-bind 127.0.0.1 -::1
+# Host must publish 127.0.0.1:6379:6379; container-loopback would break Docker forwarding.
+bind 0.0.0.0
 port 6379
 protected-mode yes
 
