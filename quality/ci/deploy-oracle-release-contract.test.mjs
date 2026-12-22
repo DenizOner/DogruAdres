@@ -1,13 +1,17 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { spawnSync } from "node:child_process"
-import { spawnSync } from "node:child_process"
 import test from "node:test"
 
 const scriptPath = new URL("../../scripts/operations/deploy-oracle-release.sh", import.meta.url)
 const script = readFileSync(scriptPath, "utf8")
 
 
+
+test("release deployment shell script passes bash syntax validation without execution", () => {
+  const result = spawnSync("bash", ["-n", scriptPath.pathname], { encoding: "utf8" })
+  assert.equal(result.status, 0, result.stderr || result.stdout || "bash -n failed")
+})
 
 test("release build uses an immutable pinned archive and does not build in the live tree", () => {
   assert.match(script, /git -C "\$ROOT" fetch --no-tags origin main/)

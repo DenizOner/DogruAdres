@@ -79,3 +79,20 @@ This PR does not authorize production activation. Before the first real deployme
 - testing the first deployment and rollback under a separately approved production change window.
 
 No production deployment, PM2 restart, shared env copy, current symlink change, database migration or file write was performed while preparing this PR.
+
+
+## Environment and persistence details
+
+- Existing API and Storefront environment files are copied once to `/home/ubuntu/DogruAdres/shared/env` with mode `0600`; directory permissions are `0700`. Those shared files become the canonical runtime configuration after the first activation. Later env edits must target the shared copy through a separately approved secure operation.
+- The Medusa Local File provider defaults to the `static` upload directory. The first release preparation copies existing `packages/api/static` content into `shared/uploads`; every release exposes that shared directory through `packages/api/static`.
+- The Next standalone builder must copy `public/` and `.next/static/` into `.next/standalone`; the new Storefront PM2 process uses that standalone directory as CWD and runs `node server.js`.
+- PM2 processes use the physical immutable release paths, not the `current` symlink. The symlink is the human/operations pointer to the active release.
+- PM2 rollback metadata is retained in `~/.deploy-oracle-state` so a lost SSH acknowledgement during marker finalization can still be reconciled. Files are mode `0600` and contain no environment values.
+- No release cleanup policy is implemented; old release folders are retained.
+
+## Known blockers before the first production run
+
+- Database migration changes are rejected. There is no production DB backup/restore or migration runner in this workflow.
+- The Oracle inventory reported no active PM2 systemd service. The server reboot/resurrection mechanism must be verified separately before claiming full reboot recovery.
+- If PR #908 has been merged, production currently lacks `EVENTS_REDIS_URL`; the fail-closed Medusa build will stop until that variable and the authenticated Redis account are provisioned through separately approved work.
+- The first activation and rollback have not been run in production and require a separate owner-approved change window after a genuine independent read-only review and final GAP audit.
