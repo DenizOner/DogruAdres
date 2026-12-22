@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       force_deploy:
-        description: "Rebuild and restart even if server is already on latest main"
+        description: "Rebuild and restart even if the server is already on the last successful SHA"
         required: false
         default: false
         type: boolean
@@ -18,30 +18,38 @@ concurrency:
 
 jobs:
   deploy:
-    name: Deploy main to Oracle
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: Deploy immutable release to Oracle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     environment: production
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
 
     steps:
-      - name: Validate secrets and branch
+      - name: Checkout exact main revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate Oracle secrets
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
         run: |
-          if [ -z "$ORACLE_HOST" ] || [ -z "$ORACLE_USER" ] || [ -z "$ORACLE_SSH_KEY" ] || [ -z "$ORACLE_SSH_KNOWN_HOSTS" ]; then
-            echo "::error::Missing one or more required ORACLE_* repository secrets."
-            exit 1
-          fi
+          set -euo pipefail
+          test -n "$ORACLE_HOST"
+          test -n "$ORACLE_USER"
+          test -n "$ORACLE_SSH_KEY"
+          test -n "$ORACLE_SSH_KNOWN_HOSTS"
 
-      - name: Configure SSH credentials
+      - name: Configure strict SSH credentials
         env:
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
         run: |
+          set -euo pipefail
           mkdir -p "$HOME/.ssh"
           chmod 700 "$HOME/.ssh"
           printf '%s\n' "$ORACLE_SSH_KEY" > "$HOME/.ssh/deploy_key"
@@ -49,121 +57,98 @@ jobs:
           printf '%s\n' "$ORACLE_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 644 "$HOME/.ssh/known_hosts"
 
-      - name: Check main and refuse deployment until isolated release activation is implemented
-        id: deploy_server
+      - name: Build and activate immutable release
+        id: deploy_release
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
           FORCE_DEPLOY: ${{ inputs.force_deploy }}
+          DEPLOY_SHA: ${{ github.sha }}
+          DEPLOY_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          STATUS_FILE=$(mktemp)
-          ssh \
+          STATUS_FILE="$(mktemp)"
+          trap 'rm -f "$STATUS_FILE"' EXIT
+
+          if ! ssh \
             -i "$HOME/.ssh/deploy_key" \
             -o BatchMode=yes \
             -o ConnectTimeout=15 \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$FORCE_DEPLOY" <<'EOF' | tee "$STATUS_FILE"
-          set -euo pipefail
-          FORCE_DEPLOY="${1:-}"
-          cd "$HOME/DogruAdres"
-
-          # Fetch the target without changing files that a running PM2 process may load.
-          git fetch origin main
-
-          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha-v2"
-          DEPLOYED_SHA=$(cat "$MARKER_FILE" 2>/dev/null || true)
-          REMOTE_SHA=$(git rev-parse origin/main)
-          echo "Last deployed SHA: ${DEPLOYED_SHA:-none} | origin/main: $REMOTE_SHA"
-
-          if [ "$DEPLOYED_SHA" = "$REMOTE_SHA" ] && [ "$FORCE_DEPLOY" != "true" ]; then
-            echo "No new commits on origin/main since last successful deploy. Skipping build and restart."
-            echo "DEPLOY_SKIPPED=true"
-            exit 0
+            "$ORACLE_USER@$ORACLE_HOST" \
+            bash -s -- activate "$DEPLOY_SHA" "$DEPLOY_RUN_ID" "$FORCE_DEPLOY" \
+            < scripts/operations/deploy-oracle-release.sh | tee "$STATUS_FILE"; then
+            echo "::error::Oracle immutable release activation failed. The remote script attempted an automatic rollback if cutover had begun; the explicit rollback step will reconcile any retained state."
+            exit 1
           fi
 
-          # FAIL-CLOSED: release-aware PM2 launch definitions, activation, and
-          # rollback have not been implemented and independently tested.
-          # Keep all mutating deployment commands out of this workflow until
-          # the release implementation is reviewed and wired in.
-          echo "::error::Production deployment refused: isolated-release activation is not implemented yet."
-          echo "::error::No production files, database schema, PM2 process, or success marker were changed."
-          exit 1
-
-          EOF
-
-          if grep -q "DEPLOY_SKIPPED=true" "$STATUS_FILE"; then
+          if grep -Fxq "DEPLOY_SKIPPED=true" "$STATUS_FILE"; then
             echo "skipped=true" >> "$GITHUB_OUTPUT"
+            echo "state_id=" >> "$GITHUB_OUTPUT"
+            echo "deployed_sha=" >> "$GITHUB_OUTPUT"
           else
+            STATE_ID="$(sed -n 's/^STATE_ID=//p' "$STATUS_FILE" | tail -n 1)"
             DEPLOYED_SHA="$(sed -n 's/^DEPLOYED_SHA=//p' "$STATUS_FILE" | tail -n 1)"
-            if [[ ! "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-              rm -f "$STATUS_FILE"
-              echo "::error::Deploy did not return one valid 40-character commit SHA."
+            if [[ "$STATE_ID" != "$DEPLOY_RUN_ID" || "$DEPLOYED_SHA" != "$DEPLOY_SHA" ]]; then
+              echo "::error::Remote release did not return the exact deployment state and SHA."
               exit 1
             fi
             echo "skipped=false" >> "$GITHUB_OUTPUT"
+            echo "state_id=$STATE_ID" >> "$GITHUB_OUTPUT"
             echo "deployed_sha=$DEPLOYED_SHA" >> "$GITHUB_OUTPUT"
           fi
-          rm -f "$STATUS_FILE"
 
       - name: Verify live HTTPS endpoints
         run: |
+          set -euo pipefail
           sleep 3
-          HOME_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr)
-          LOGIN_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr/login)
-          PERSONAL_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/personal)
-          echo "Live check -> /tr: ${HOME_CODE}, /tr/login: ${LOGIN_CODE}, /personal: ${PERSONAL_CODE}"
-          if [ "$HOME_CODE" != "200" ] && [ "$HOME_CODE" != "307" ]; then
-            echo "::error::Unexpected status for /tr: $HOME_CODE"
-            exit 1
-          fi
-          if [ "$LOGIN_CODE" != "200" ] && [ "$LOGIN_CODE" != "307" ]; then
-            echo "::error::Unexpected status for /tr/login: $LOGIN_CODE"
-            exit 1
-          fi
-          if [ "$PERSONAL_CODE" != "200" ]; then
-            echo "::error::Unexpected status for /personal (backend): $PERSONAL_CODE"
-            exit 1
-          fi
+          HOME_CODE="$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr)"
+          LOGIN_CODE="$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr/login)"
+          PERSONAL_CODE="$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' https://www.dogruadres.net/personal)"
+          echo "Live HTTPS -> /tr: $HOME_CODE, /tr/login: $LOGIN_CODE, /personal: $PERSONAL_CODE"
+          [[ "$HOME_CODE" == "200" || "$HOME_CODE" == "307" ]]
+          [[ "$LOGIN_CODE" == "200" || "$LOGIN_CODE" == "307" ]]
+          [[ "$PERSONAL_CODE" == "200" ]]
 
       - name: Finalize successful deployment marker
-        if: ${{ success() && steps.deploy_server.outputs.skipped != 'true' }}
+        if: ${{ success() && steps.deploy_release.outputs.skipped != 'true' }}
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
-          DEPLOYED_SHA: ${{ steps.deploy_server.outputs.deployed_sha }}
+          DEPLOYED_SHA: ${{ steps.deploy_release.outputs.deployed_sha }}
+          STATE_ID: ${{ steps.deploy_release.outputs.state_id }}
         run: |
           set -euo pipefail
-          if [[ ! "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Missing or invalid deployed SHA; refusing to record deployment success."
-            exit 1
-          fi
+          [[ "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$STATE_ID" =~ ^[0-9]+-[0-9]+$ ]]
           ssh \
             -i "$HOME/.ssh/deploy_key" \
             -o BatchMode=yes \
             -o ConnectTimeout=15 \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$DEPLOYED_SHA" <<'EOF'
+            "$ORACLE_USER@$ORACLE_HOST" \
+            bash -s -- finalize "$DEPLOYED_SHA" "$STATE_ID" false \
+            < scripts/operations/deploy-oracle-release.sh
+
+      - name: Roll back release if deployment or HTTPS verification failed
+        if: ${{ failure() && steps.deploy_release.outputs.skipped != 'true' }}
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          STATE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
           set -euo pipefail
-          EXPECTED_SHA="$1"
-          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-          cd "$HOME/DogruAdres"
-          CURRENT_SHA="$(git rev-parse HEAD)"
-          REMOTE_MAIN_SHA="$(git ls-remote origin refs/heads/main | awk 'NR == 1 {print $1}')"
-          if [[ "$CURRENT_SHA" != "$EXPECTED_SHA" || "$REMOTE_MAIN_SHA" != "$EXPECTED_SHA" ]]; then
-            echo "::error::Deployed SHA no longer matches the checked-out main and origin/main; refusing to mark success."
-            exit 1
-          fi
-          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha-v2"
-          TEMP_MARKER="${MARKER_FILE}.tmp.$$"
-          umask 077
-          printf '%s\n' "$EXPECTED_SHA" > "$TEMP_MARKER"
-          chmod 600 "$TEMP_MARKER"
-          mv -f "$TEMP_MARKER" "$MARKER_FILE"
-          echo "Successful deployment marker finalized after all HTTPS checks."
-          EOF
+          ssh \
+            -i "$HOME/.ssh/deploy_key" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$ORACLE_USER@$ORACLE_HOST" \
+            bash -s -- rollback "" "$STATE_ID" false \
+            < scripts/operations/deploy-oracle-release.sh
 
       - name: Clean up SSH credentials
         if: always()
