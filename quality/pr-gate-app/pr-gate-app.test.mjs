@@ -470,6 +470,7 @@ test('failed webhook recovery follows distinct redelivery IDs by shared GUID bef
       delivered_at: new Date(now + 60_001).toISOString(), installation_id: installationId,
       repository_id: 1098293240, event: 'issue_comment'
     }]
+    deliveries.push(visibleAttempts[0])
     const second = await recoverFailedWebhookDeliveries({
       github, config: { repositoryId: 1098293240, installationId }, store, logger: { warn() {}, error() {} }, now: () => now + 120_000
     })
@@ -488,6 +489,9 @@ test('failed webhook recovery follows distinct redelivery IDs by shared GUID bef
     })
     assert.equal(third.recovered, 1, 'only a confirmed successful distinct-ID redelivery becomes handled')
     assert.equal(await store.wasWebhookDeliveryHandled(1), true)
+    assert.equal(await store.wasWebhookDeliveryHandled(101), true,
+      'older failed redelivery IDs in the same GUID chain are also marked handled')
+    assert.equal(await store.wasWebhookDeliveryHandled(102), true)
     assert.equal(await store.getWebhookRecovery(1), null)
 
     const requestedAt = new Date(now + 400_000).toISOString()
