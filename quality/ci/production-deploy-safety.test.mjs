@@ -35,7 +35,7 @@ test("no-change skip remains a successful deployment path with post-deploy healt
   assert.match(workflow, /if \[ "\$DEPLOYED_SHA" = "\$REMOTE_SHA" \] && \[ "\$FORCE_DEPLOY" != "true" \]; then/)
 })
 
-test("deployment success marker is committed only after every live HTTPS check passes", () => {
+test("success marker remains guarded behind a successful deployment and all live HTTPS checks", () => {
   const deployStart = workflow.indexOf("- name: Check main and refuse deployment until isolated release activation is implemented")
   const verifyStart = workflow.indexOf("- name: Verify live HTTPS endpoints")
   const finalizeStart = workflow.indexOf("- name: Finalize successful deployment marker")
@@ -46,19 +46,22 @@ test("deployment success marker is committed only after every live HTTPS check p
   const verifyAndFinalize = workflow.slice(verifyStart, cleanupStart)
   const finalizeStep = workflow.slice(finalizeStart, cleanupStart)
 
-  assert.match(deployStep, /echo "DEPLOYED_SHA=\$REMOTE_SHA"/)
-  assert.doesNotMatch(deployStep, /printf [^\n]*\$REMOTE_SHA[^\n]*MARKER_FILE/)
-  assert.match(deployStep, /deployed_sha=\$DEPLOYED_SHA/)
-  assert.match(deployStep, /PULLED_SHA=\$\(git rev-parse HEAD\)/)
-  assert.match(deployStep, /\$PULLED_SHA" != "\$REMOTE_SHA/)
+  // Current changed deployments are refused, so no deployed SHA may be emitted
+  // and no success marker may be written by the remote deploy step.
+  assert.match(deployStep, /DEPLOY_SKIPPED=true/)
+  assert.match(deployStep, /Production deployment refused: isolated-release activation is not implemented yet/)
+  assert.doesNotMatch(deployStep, /DEPLOYED_SHA=/)
+  assert.doesNotMatch(deployStep, /deploy-oracle-last-success-sha-v2[^\\n]*printf/)
 
-  assert.match(verifyAndFinalize, /Verify live HTTPS endpoints[\s\S]*?Finalize successful deployment marker/)
-  assert.match(finalizeStep, /success\(\) && steps\.deploy_server\.outputs\.skipped != 'true'/)
+  // The future activation path may finalize only after all HTTPS checks pass,
+  // only for a non-skipped successful deploy, with exact-SHA fences and atomic rename.
+  assert.match(verifyAndFinalize, /Verify live HTTPS endpoints[\\s\\S]*?Finalize successful deployment marker/)
+  assert.match(finalizeStep, /success\\(\\) && steps\\.deploy_server\\.outputs\\.skipped != 'true'/)
+  assert.match(finalizeStep, /Missing or invalid deployed SHA/)
   assert.match(finalizeStep, /git rev-parse HEAD/)
-  assert.match(finalizeStep, /git ls-remote origin refs\/heads\/main/)
-  assert.match(finalizeStep, /\.deploy-oracle-last-success-sha-v2/)
-  assert.match(finalizeStep, /mv -f "\$TEMP_MARKER" "\$MARKER_FILE"/)
-  assert.match(workflow, /\.deploy-oracle-last-success-sha-v2/)
+  assert.match(finalizeStep, /git ls-remote origin refs\\/heads\\/main/)
+  assert.match(finalizeStep, /\\.deploy-oracle-last-success-sha-v2/)
+  assert.match(finalizeStep, /mv -f "\\$TEMP_MARKER" "\\$MARKER_FILE"/)
 })
 
 test("changed production deployments fail closed and legacy live-tree mutation commands are absent", () => {
