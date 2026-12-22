@@ -33,15 +33,15 @@ test("PM2 launch commands match the inspected production contract and Next stand
   assert.ok(script.includes('dogruadres-storefront'))
   assert.ok(script.includes('19090'))
   assert.ok(script.includes('18080'))
-  assert.ok(script.includes('127.0.0.1:9000'))
-  assert.ok(script.includes('127.0.0.1:8000'))
+  assert.ok(script.includes('127\\.0\\.0\\.1:9000'))
+  assert.ok(script.includes('127\\.0\\.0\\.1:8000'))
 })
 
 test("release keeps shared env and local file uploads outside immutable release directories", () => {
   for (const required of [
-    "shared/env/api",
-    "shared/env/store",
-    "shared/uploads",
+    "$SHARED/env/api",
+    "$SHARED/env/store",
+    "$SHARED/uploads",
     "packages/api/static",
     "chmod 700",
     "install -m 600",
