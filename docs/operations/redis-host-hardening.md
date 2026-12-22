@@ -18,7 +18,7 @@ This runbook hardens the existing standalone `redis7` Docker container on `dogru
 
 ## Hardening Plan (Requires Separate Production Approval)
 
-1. **ACL & Authentication:** The checked-in ACL template disables `default`; `medusa_session` has only the verified runtime session-store commands on `sess:*`, `redis_health` has `PING` only, and `medusa_events` remains deny-all until BullMQ's exact command/key/channel contract is tested. The ACL file contains only Redis `user` directives; keep explanatory comments in this runbook because Redis 7.4 rejects comment lines in an ACL file. This is deliberately non-operational. Inventory the actual Medusa session, BullMQ/Event Bus, and other Redis commands plus key/channel prefixes; prove the smallest allowlist in isolated integration tests before granting any command or key/channel access. Update every consumer (`REDIS_URL` and `EVENTS_REDIS_URL`) with authenticated URLs before disabling the default user. Store the real `users.acl` outside Git with mode `0600` and the container UID as owner.
+1. **ACL & Authentication:** The checked-in ACL template disables `default`; `medusa_session` has only the verified runtime session-store commands on `sess:*`, `redis_health` has `PING` only, and `medusa_events` has the BullMQ 5.13.0 command set proven by the real Medusa 2.22.3 publish/subscribe integration, limited to `RedisEventBusService:events-queue:*` and `staging:*` keys. No application ACL grants `+@all`, `~*` or `&*`. The ACL file contains only Redis `user` directives; keep explanatory comments in this runbook because Redis 7.4 rejects comment lines in an ACL file. This is deliberately non-operational. Inventory the actual Medusa session, BullMQ/Event Bus, and other Redis commands plus key/channel prefixes; prove the smallest allowlist in isolated integration tests before granting any command or key/channel access. Update every consumer (`REDIS_URL` and `EVENTS_REDIS_URL`) with authenticated URLs before disabling the default user. Store the real `users.acl` outside Git with mode `0600` and the container UID as owner.
 2. **Docker boundary:** Keep the Docker host publish bound to `127.0.0.1:6379:6379`. Inside the container, use `bind 0.0.0.0` so Redis accepts Docker-forwarded connections. Move Redis to a dedicated user-defined bridge network containing only Redis; leave `postgres16` on its existing network. The API is host-based and requires only the loopback-published port, so Redis and PostgreSQL do not need container-to-container connectivity. The isolated CI integration creates a dedicated per-run Docker network and asserts Redis has exactly that one network attachment, with loopback-only host publication.
 3. **Memory Budget:** Keep `maxmemory-policy noeviction` (appropriate for BullMQ). The template intentionally leaves `maxmemory` unset; do not activate it until peak session/queue use and host contention are measured, then set a real cap and validate OOM behavior. `noeviction` alone does not bound memory.
 4. **Persistence & Recovery:** Preserve the existing `redis_data` volume; do not remove it during container recreation. Back up `/data/appendonlydir` and `dump.rdb` before maintenance.
@@ -60,3 +60,18 @@ The session ACL allows only `GET`, `SET`, `EXPIRE`, `DEL`, and the ioredis conne
 Maintenance methods in connect-redis (such as listing or clearing all sessions) are intentionally not granted to the runtime identity. If operational session maintenance is required later, it needs a separate audited administrative path.
 
 The `medusa_events` account remains deny-all. The official Medusa 2.22.3 Event Bus uses BullMQ 5.13.0 and ioredis 5.11.1, with queue prefix `RedisEventBusService`, queue name default `events-queue`, plus grouped-event staging keys. Its exact command, key, and channel allowlist still needs a dedicated restricted-user integration test before any production activation.
+
+
+## Verified Medusa Event Bus ACL
+
+The real Medusa 2.22.3 Event Bus integration at PR #908 HEAD `71a5afd62873b5ee361cec8a118e75d1199dd6d3` (workflow run `51159740231`) passed both the production `medusa db:migrate` Redis loader check and the actual publish/subscriber tests while using the following restricted application identity:
+
+- Queue prefix: `RedisEventBusService` (the concrete Medusa module class name).
+- Queue name: `events-queue` (the actual default production queue name).
+- Group staging keys: `staging:<eventGroupId>`.
+- Commands are explicitly listed on `medusa_events`; the account has no command-category wildcard and no channel access.
+- Key access is restricted to `RedisEventBusService:events-queue:*` and `staging:*`.
+
+The allowed command set was exercised by the exact module integration (including the BullMQ worker lifecycle, queue completion/retention and subscriber-error path). Keep the queue name and Redis prefix stable unless the ACL template and integration tests are updated together. If a future Medusa/BullMQ upgrade introduces a new command or key family, the integration must fail with `NOPERM`; update the allowlist only after reviewing the new upstream command/key usage.
+
+The isolated CI integration uses a separate `ci_observer` account with broad diagnostic privileges only inside its disposable Redis container. That observer does not appear in this ACL template and must never be provisioned in production.

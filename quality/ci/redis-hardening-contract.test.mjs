@@ -21,10 +21,21 @@ test("ACL defaults to deny-all and grants no wildcard commands, keys, or channel
     acl.split(/\r?\n/).find((line) => line.startsWith("user medusa_session ")),
     "user medusa_session on >REPLACE_WITH_STRONG_SESSION_PASSWORD resetkeys resetchannels -@all +get +set +expire +del +client|setinfo ~sess:*"
   )
-  assert.equal(
-    acl.split(/\r?\n/).find((line) => line.startsWith("user medusa_events ")),
-    "user medusa_events on >REPLACE_WITH_STRONG_EVENTS_PASSWORD resetkeys resetchannels -@all"
-  )
+  const eventUser = acl
+    .split(/\r?\n/)
+    .filter((line) => !line.trimEnd().endsWith("\\"))
+    .join(" ")
+    .replace(/\\\s+/g, " ")
+    .split(/\r?\n/)
+    .find((line) => line.startsWith("user medusa_events "))
+  assert.ok(eventUser, "medusa_events ACL directive must exist")
+  for (const permission of [
+    "+client|setname", "+client|setinfo", "+script|load", "+evalsha", "+eval",
+    "+xadd", "+xtrim", "+rpoplpush", "+brpoplpush", "+lpush", "+rpush",
+    "+hgetall", "+hincrby", "+zadd", "+zpopmin", "+zrevrangebyscore",
+    "~RedisEventBusService:events-queue:*", "~staging:*"
+  ]) assert.ok(eventUser.includes(permission), `Event Bus ACL missing tested permission ${permission}`)
+  assert.doesNotMatch(eventUser, /\+@all|~\*|&\*/)
   const activeRules = acl
     .split(/\r?\n/)
     .filter((line) => /^\s*user\s/.test(line))
