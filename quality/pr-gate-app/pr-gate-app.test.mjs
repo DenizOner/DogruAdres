@@ -306,7 +306,7 @@ test('App client feedback source fingerprint changes for learning checkpoint edi
     { id: 9, body: '@codex review', updated_at: '2026-12-22T10:00:00Z', author_association: 'OWNER',
       user: { login: 'DenizOner', type: 'User' } }
   ]
-  let body = bodyPrefix + '\n\n<!-- da-learning-checkpoint:v1 -->\n{"phase":"final"}\n<!-- /da-learning-checkpoint:v1 -->'
+  let body = bodyPrefix + '\n\n<!-- da-learning-checkpoint:v1 --><!-- /da-learning-checkpoint:v1 -->'
   let extraComment = false
   const checkRuns = [{
     id: 101, app: { id: 254, slug: 'github-actions' }, name: 'Foundation static checks',
@@ -375,7 +375,7 @@ test('App client feedback source fingerprint changes for learning checkpoint edi
   body = bodyPrefix + '\n\n<!-- da-learning-checkpoint:v1 -->\n{"phase":"final","version":2}\n<!-- /da-learning-checkpoint:v1 -->'
   const learningOnly = await client.getPullRequestFeedbackFingerprint(installationId, 17)
   assert.notEqual(learningOnly.feedbackSourceFingerprint, first.feedbackSourceFingerprint,
-    'a learning checkpoint edit during a preflight must change the source fingerprint and prevent stale finalization')
+    'writing a learning checkpoint after an initially empty slot must change the source fingerprint and prevent stale finalization')
   extraComment = true
   const withComment = await client.getPullRequestFeedbackFingerprint(installationId, 17)
   assert.notEqual(withComment.feedbackSourceFingerprint, first.feedbackSourceFingerprint,
