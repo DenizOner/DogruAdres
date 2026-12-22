@@ -22,7 +22,16 @@ export async function verificationBoundarySnapshot(pg: any) {
   return snapshot
 }
 
-export async function verifyNativeHttp(container: MedusaContainer, message: string, recipient: string, identityId: string) {
+export async function verifyNativeHttp(
+  container: MedusaContainer,
+  message: string,
+  recipient: string,
+  identityId: string,
+  registration?: Readonly<{
+    password: string
+    messages: string[]
+  }>,
+) {
   const target = new URL(process.env.DATABASE_URL || "postgres://invalid/invalid")
   assert.ok(process.env.CI === "true" && process.env.NODE_ENV === "test" &&
     process.env.PG_MFA_TEST_SENTINEL === "mfa-pg16-disposable-ci-v1" &&
@@ -43,6 +52,9 @@ export async function verifyNativeHttp(container: MedusaContainer, message: stri
   const providersBefore = JSON.stringify(await pg("provider_identity").orderBy("id"))
   const notificationsBefore = JSON.stringify(await pg("notification").orderBy("id"))
   const verificationCount = Number((await pg("auth_verification").count("*").first())!.count)
+  const beforeIdentityCount = Number((await pg("auth_identity").count("*").first())!.count)
+  const beforeCustomerCount = Number((await pg("customer").count("*").first())!.count)
+  const beforePersonCount = Number((await pg("da_person").count("*").first())!.count)
   const logger = container.resolve("logger")
   const originals = new Map<string, (...args: unknown[]) => void>()
   const logs: string[] = []
@@ -168,7 +180,94 @@ export async function verifyNativeHttp(container: MedusaContainer, message: stri
     assert.ok(JSON.stringify(await pg("auth_identity").orderBy("id")) === authBefore && JSON.stringify(await pg("provider_identity").orderBy("id")) === providersBefore, "HTTP verification changed identities/provider mappings")
     assert.ok(JSON.stringify(await pg("notification").orderBy("id")) === notificationsBefore, "HTTP inspection/confirmation sent another notification")
     assert.ok(JSON.stringify(await verificationBoundarySnapshot(pg)) === JSON.stringify(protectedBefore), "HTTP verification mutated domain identities/organizations/memberships/grants/audit")
-    assert.ok([token, tokenHash, recipient, identityId, initial.id].every(secret => logs.every(line => !line.includes(secret))), "Private verification data entered native test logs")
+
+    if (registration) {
+      const previousPublicOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+      const mfaFlagNames = [
+        "DOGRUADRES_MFA_SETTINGS_ENABLED",
+        "DOGRUADRES_MFA_ENROLLMENT_ENABLED",
+        "DOGRUADRES_MFA_RUNTIME_ENABLED",
+      ] as const
+      const previousMfaFlags = new Map(mfaFlagNames.map(name => [name, process.env[name]]))
+      try {
+        process.env.DOGRUADRES_PUBLIC_ORIGIN = origin
+        const policy = await pg("da_session_policy").where({ id: "current" }).first()
+        assert.ok(!policy || String(policy.mfa_activated) !== "true",
+          "Isolated registration retry requires the MFA activation latch to remain off")
+        for (const name of mfaFlagNames) delete process.env[name]
+
+        const messagesBeforeRetry = registration.messages.length
+        const notificationsBeforeRetry = Number(
+          (await pg("notification").where({ to: recipient, status: "success" }).count("*").first())!.count
+        )
+        const retry = await fetch(origin + "/personal/register", {
+          method: "POST",
+          headers: { Origin: origin, "Content-Type": "application/json" },
+          body: JSON.stringify({
+            first_name: "SMTP",
+            last_name: "Acceptance",
+            email: recipient,
+            password: registration.password,
+            mobile_phone: "+905551234567",
+          }),
+          redirect: "error",
+          signal: AbortSignal.timeout(20000),
+        })
+        assert.equal(retry.status, 200, "Confirmed registration retry must resume the same Customer and Person")
+        assert.deepEqual(await retry.json(), { registered: true, next_step: "personal_login" },
+          "Confirmed native AuthVerification must move the retry to the personal-login step")
+        assert.equal(registration.messages.length, messagesBeforeRetry,
+          "A verified registration retry must not send another verification email")
+        assert.equal(Number(
+          (await pg("notification").where({ to: recipient, status: "success" }).count("*").first())!.count
+        ), notificationsBeforeRetry)
+        assert.equal(Number((await pg("auth_identity").count("*").first())!.count), beforeIdentityCount)
+        assert.equal(Number((await pg("customer").count("*").first())!.count), beforeCustomerCount)
+        assert.equal(Number((await pg("da_person").count("*").first())!.count), beforePersonCount)
+        assert.equal(Number((await pg("auth_verification").count("*").first())!.count), verificationCount)
+
+        const login = await fetch(origin + "/personal/session", {
+          method: "POST",
+          headers: { Origin: origin, "Content-Type": "application/json" },
+          body: JSON.stringify({ email: recipient, password: registration.password }),
+          redirect: "error",
+          signal: AbortSignal.timeout(20000),
+        })
+        assert.equal(login.status, 200, "Verified account must be able to open a fresh Personal session")
+        const loginBody = await login.json() as { csrf_token?: string }
+        const cookieHeader = login.headers.getSetCookie().find(value => value.startsWith("da_session="))
+        assert.ok(cookieHeader && loginBody.csrf_token, "Verified login must issue an opaque session and CSRF token")
+        const session = await fetch(origin + "/personal/session", {
+          headers: { Cookie: cookieHeader.split(";")[0] },
+          redirect: "error",
+          signal: AbortSignal.timeout(10000),
+        })
+        assert.equal(session.status, 200)
+        const sessionBody = await session.json() as { email_verification?: string }
+        assert.equal(sessionBody.email_verification, "verified",
+          "A second Personal session must read the committed native AuthVerification, not the binding timestamp")
+        const logout = await fetch(origin + "/personal/session", {
+          method: "DELETE",
+          headers: {
+            Origin: origin,
+            Cookie: cookieHeader.split(";")[0],
+            "x-csrf-token": loginBody.csrf_token,
+          },
+          redirect: "error",
+          signal: AbortSignal.timeout(10000),
+        })
+        assert.equal(logout.status, 200, "Verified Personal session must remain revocable")
+        process.stdout.write("PASS registration completion: confirmed retry reuses one identity/Customer/Person, sends no duplicate email, and a second session reads native email_verification=verified\n")
+      } finally {
+        if (previousPublicOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+        else process.env.DOGRUADRES_PUBLIC_ORIGIN = previousPublicOrigin
+        for (const [name, value] of previousMfaFlags) {
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+        }
+      }
+    }
+    assert.ok([token, tokenHash, recipient, identityId, initial.id, ...(registration ? [registration.password] : [])].every(secret => logs.every(line => !line.includes(secret))), "Private verification data entered native test logs")
     process.stdout.write("PASS verification HTTP POST: explicit confirmation, committed PostgreSQL verified_at readback, consumed GET and replay rejection, stable identity/domain/notification snapshots\n")
     process.stdout.write("PASS verification HTTP privacy: nine real requests, no bearer/recipient/internal IDs in response or test logs; NODE_ENV=test HTTP logger disabled by framework\n")
   } finally {
@@ -176,5 +275,245 @@ export async function verifyNativeHttp(container: MedusaContainer, message: stri
     if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
     await shutdown?.()
     for (const [level, original] of originals) logger[level] = original
+  }
+}
+
+export async function verifyPersonalRegistrationHttp(
+  container: MedusaContainer,
+  input: Readonly<{
+    email: string
+    password: string
+    mobilePhone: string
+    messages: string[]
+    smtpRecipients: string[]
+  }>,
+): Promise<{ identityId: string; message: string }> {
+  const target = new URL(process.env.DATABASE_URL || "postgres://invalid/invalid")
+  assert.ok(process.env.CI === "true" && process.env.NODE_ENV === "test" &&
+    process.env.PG_MFA_TEST_SENTINEL === "mfa-pg16-disposable-ci-v1" &&
+    target.hostname === "127.0.0.1" && target.port === "5432" && target.username === "mfa_test" &&
+    target.password === "ci-disposable-only-not-a-real-secret" &&
+    /^\/mfa_cli_ci_[a-f0-9]{16}$/.test(target.pathname) &&
+    process.env.PG_MFA_NATIVE_TEST_DATABASE === target.pathname.slice(1),
+  "REFUSED: exact disposable registration CI database required")
+
+  const pg = container.resolve(ContainerRegistrationKeys.PG_CONNECTION)
+  const count = async (table: string) => Number((await pg(table).count("*").first())!.count)
+  const before = {
+    identities: await count("auth_identity"),
+    customers: await count("customer"),
+    people: await count("da_person"),
+    mappings: await count("da_actor_mapping"),
+    loginBindings: await count("da_login_binding"),
+    verifiedBindings: await count("da_verified_actor_binding"),
+    organizations: await count("da_organization"),
+    memberships: await count("da_organization_membership"),
+    staffGrants: await count("da_platform_staff_grant"),
+    audits: await count("da_audit_event"),
+    outbox: await count("da_security_outbox"),
+    verifications: await count("auth_verification"),
+  }
+  const messageStart = input.messages.length
+  const recipientStart = input.smtpRecipients.length
+  const previousPublicOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+  const mfaFlagNames = [
+    "DOGRUADRES_MFA_SETTINGS_ENABLED",
+    "DOGRUADRES_MFA_ENROLLMENT_ENABLED",
+    "DOGRUADRES_MFA_RUNTIME_ENABLED",
+  ] as const
+  const previousMfaFlags = new Map(mfaFlagNames.map(name => [name, process.env[name]]))
+
+  const app = express()
+  const server = createServer(app)
+  let shutdown: (() => Promise<void>) | undefined
+  try {
+    const storefrontPort = await getFreePort()
+    const storefrontOrigin = "http://127.0.0.1:" + storefrontPort
+    app.use((req: any, _res, next) => {
+      req.scope = container.createScope()
+      req.requestId = "synthetic-personal-registration"
+      next()
+    })
+    shutdown = (await expressLoader({ app, container })).shutdown
+    const config = container.resolve(ContainerRegistrationKeys.CONFIG_MODULE)
+    config.projectConfig.http.authCors =
+      [config.projectConfig.http.authCors, storefrontOrigin].filter(Boolean).join(",")
+    try {
+      const { configManager } = require(require.resolve("@medusajs/framework/config", {
+        paths: [require.resolve("@medusajs/framework/package.json")],
+      }))
+      if (configManager?.config?.projectConfig?.http) {
+        configManager.config.projectConfig.http.authCors = config.projectConfig.http.authCors
+      }
+    } catch {}
+    const plugins = await getResolvedPlugins(process.cwd(), config, true)
+    const sourceDir = [
+      join(dirname(require.resolve("@medusajs/medusa/package.json")), "dist/api"),
+      ...plugins.map(plugin => join(plugin.resolve, "api")),
+    ]
+    assert.ok(sourceDir.includes(join(process.cwd(), "src/api")),
+      "Project API middleware must be part of native route discovery")
+    await new ApiLoader({
+      app,
+      sourceDir,
+      container,
+      baseRestrictedFields: config.projectConfig.http.restrictedFields?.store,
+      storeRelationsLimit: config.projectConfig.http.storeRelationsLimit,
+    }).load()
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", resolve)
+    })
+    const address = server.address()
+    assert.ok(address && typeof address !== "string" && address.address === "127.0.0.1",
+      "Registration API must bind only to task-owned loopback")
+    const origin = "http://127.0.0.1:" + address.port
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = origin
+
+    // This harness verifies mailbox ownership independently of MFA. The
+    // disposable DB's immutable latch must remain off; no production policy
+    // flag or persisted state is changed to manufacture a test pass.
+    const policy = await pg("da_session_policy").where({ id: "current" }).first()
+    assert.ok(!policy || String(policy.mfa_activated) !== "true",
+      "Registration acceptance requires the isolated MFA activation latch to be off")
+    for (const name of mfaFlagNames) delete process.env[name]
+
+    const response = await fetch(origin + "/personal/register", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        first_name: "SMTP",
+        last_name: "Acceptance",
+        email: input.email,
+        password: input.password,
+        mobile_phone: input.mobilePhone,
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    })
+    assert.equal(response.status, 201, "Real native /personal/register route must commit the account")
+    const body = await response.json() as Record<string, unknown>
+    assert.deepEqual(body, { registered: true, next_step: "email_verification" },
+      "New registration must report pending mailbox verification, never verified")
+    assert.ok(!response.headers.has("set-cookie"), "Registration must not create a browser session")
+    assert.ok(!JSON.stringify(body).includes(input.password), "Registration response must not echo credentials")
+
+    const waitFor = async (check: () => Promise<boolean>, message: string) => {
+      const end = Date.now() + 15000
+      while (Date.now() < end) {
+        if (await check()) return
+        await new Promise(resolve => setTimeout(resolve, 30))
+      }
+      throw Error(message)
+    }
+    await waitFor(async () =>
+      input.messages.length === messageStart + 1 &&
+      (await pg("notification").where({ to: input.email, status: "success" })).length === 1,
+    "The real registration workflow did not dispatch exactly one verification notification")
+    const message = input.messages[messageStart]
+    assert.ok(message.includes(input.email) && message.includes("/auth/verify-email?token=") &&
+      message.includes("tek kullanımlıktır"),
+    "Registration SMTP message must contain the native single-use verification link")
+    assert.equal(input.smtpRecipients.length, recipientStart + 1)
+    assert.equal(input.smtpRecipients[recipientStart], "<" + input.email + ">")
+
+    const customer = await pg("customer").where({ email: input.email }).whereNull("deleted_at").first()
+    assert.ok(customer?.id, "Registration must create one native Customer")
+    const identities = await pg("auth_identity as a")
+      .join("provider_identity as p", "p.auth_identity_id", "a.id")
+      .where({ "p.provider": "emailpass", "p.entity_id": input.email })
+      .whereNull("a.deleted_at")
+      .select("a.id")
+    assert.equal(identities.length, 1, "Registration must resolve exactly one native AuthIdentity")
+    const identityId = String(identities[0].id)
+    const provider = await pg("provider_identity")
+      .where({ auth_identity_id: identityId, provider: "emailpass" }).first()
+    assert.equal(provider?.entity_id, input.email, "Provider identity must bind the same email")
+    const verificationRows = await pg("auth_verification")
+      .where({ auth_identity_id: identityId, entity_type: "email", entity_id: input.email })
+      .whereNull("deleted_at")
+    assert.equal(verificationRows.length, 1, "Exactly one pending native AuthVerification must exist")
+    const initial = verificationRows[0]
+    assert.ok(!initial.verified_at &&
+      /^[a-f0-9]{64}$/i.test(initial.provider_metadata?.token_hash ?? ""),
+    "Native provider must store only a pending token hash")
+    assert.ok(!JSON.stringify(initial).includes(message.match(/token=([^\\s"<>]+)/)?.[1] ?? "NEVER_MATCH"),
+      "Native AuthVerification row must not persist the delivery bearer")
+
+    assert.equal(await count("auth_identity"), before.identities + 1)
+    assert.equal(await count("customer"), before.customers + 1)
+    assert.equal(await count("da_person"), before.people + 1)
+    assert.equal(await count("da_actor_mapping"), before.mappings + 1)
+    assert.equal(await count("da_login_binding"), before.loginBindings + 1)
+    assert.equal(await count("da_verified_actor_binding"), before.verifiedBindings + 1)
+    assert.equal(await count("auth_verification"), before.verifications + 1)
+    assert.equal(await count("da_organization"), before.organizations,
+      "Personal registration must not create an Organization")
+    assert.equal(await count("da_organization_membership"), before.memberships,
+      "Personal registration must not create Organization membership")
+    assert.equal(await count("da_platform_staff_grant"), before.staffGrants,
+      "Personal registration must not create platform authority")
+    assert.equal(await count("da_audit_event"), before.audits + 1,
+      "Person registration must create one source audit event")
+    assert.equal(await count("da_security_outbox"), before.outbox + 1,
+      "Person registration audit must have one transactional outbox pointer")
+
+    const audit = await pg("da_audit_event").where({ action: "person.registered" })
+      .orderBy("occurred_at", "desc").first()
+    assert.equal(audit?.new_values?.email_verification_claimed, false,
+      "Registration audit must not claim email ownership")
+    assert.ok(await pg("da_security_outbox").where({ source_audit_event_id: audit.id }).first(),
+      "Registration audit must have its source outbox pointer")
+
+    // Until the mailbox proof is confirmed, the password may establish only
+    // a Personal session. It must not create or imply Organization authority.
+    const login = await fetch(origin + "/personal/session", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: input.email, password: input.password }),
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    })
+    assert.equal(login.status, 200, "Unverified account may enter its Personal workspace")
+    const loginBody = await login.json() as { csrf_token?: string }
+    assert.ok(loginBody.csrf_token, "Login must return CSRF without an actor JWT")
+    const cookieHeader = login.headers.getSetCookie().find(value => value.startsWith("da_session="))
+    assert.ok(cookieHeader, "Login must issue an opaque HttpOnly session cookie")
+    const cookie = cookieHeader.split(";")[0]
+    const ownSession = await fetch(origin + "/personal/session", {
+      headers: { Cookie: cookie }, redirect: "error", signal: AbortSignal.timeout(10000),
+    })
+    assert.equal(ownSession.status, 200)
+    const ownSessionBody = await ownSession.json() as { email_verification?: string }
+    assert.equal(ownSessionBody.email_verification, "not_verified",
+      "Password/Person binding must not impersonate mailbox verification")
+    const foreignOrgSurface = await fetch(origin + "/organization/permission-groups?organization=daorg_registration_probe", {
+      headers: { Cookie: cookie }, redirect: "error", signal: AbortSignal.timeout(10000),
+    })
+    assert.equal(foreignOrgSurface.status, 403,
+      "A new Customer with no Organization membership must not read permission groups")
+    const logout = await fetch(origin + "/personal/session", {
+      method: "DELETE",
+      headers: {
+        Origin: origin,
+        Cookie: cookie,
+        "x-csrf-token": loginBody.csrf_token!,
+      },
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    })
+    assert.equal(logout.status, 200, "Unverified Personal session must remain safely revocable")
+    process.stdout.write("PASS real registration: HTTP -> native Customer/Person -> TLS SMTP -> pending AuthVerification; no Organization/staff grant; unverified login remains Personal-only\n")
+    return { identityId, message }
+  } finally {
+    if (previousPublicOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+    else process.env.DOGRUADRES_PUBLIC_ORIGIN = previousPublicOrigin
+    for (const [name, value] of previousMfaFlags) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    server.closeAllConnections()
+    if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
+    await shutdown?.()
   }
 }

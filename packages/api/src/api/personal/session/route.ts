@@ -64,15 +64,37 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
     if(!await access(req).personalLoginAttempt(digest(body.email.toLowerCase()),source))
       return res.status(429).json({message:"Try again later"})
   }catch{return res.status(503).json({message:"Service unavailable"})}
-  const auth: IAuthModuleService = req.scope.resolve("auth")
-  const result = await auth.authenticate("emailpass",{body:{email:body.email,password:body.password},headers:{},query:{},url:req.url,protocol:req.protocol})
+  let auth: IAuthModuleService
+  try {
+    auth = req.scope.resolve("auth")
+  } catch {
+    return res.status(503).json({message:"Authentication temporarily unavailable"})
+  }
+  let result
+  try {
+    result = await auth.authenticate("emailpass",{body:{email:body.email,password:body.password},headers:{},query:{},url:req.url,protocol:req.protocol})
+  } catch {
+    // Native provider outages are transient infrastructure failures, not bad
+    // credentials. Never surface the upstream exception or turn it into 500.
+    return res.status(503).json({message:"Authentication temporarily unavailable"})
+  }
   if (!result.success || !result.authIdentity) return res.status(401).json({message:"Access denied"})
   // Explicit server-verified binding is mandatory. No email-based Person creation.
   // MFA-gated identities are NOT promoted from primary password to strong auth.
-  const validation = await auth.validateAuthIdentity(result.authIdentity.id,"emailpass",{})
+  let validation
+  try {
+    validation = await auth.validateAuthIdentity(result.authIdentity.id,"emailpass",{})
+  } catch {
+    return res.status(503).json({message:"Authentication temporarily unavailable"})
+  }
   if (!validation.authIdentity) return res.status(401).json({message:"Additional verification required"})
   if (validation.mfaChallenge) {
-    const pending=await access(req).pendingPersonalChallenge(result.authIdentity.id,validation.mfaChallenge.id)
+    let pending
+    try {
+      pending=await access(req).pendingPersonalChallenge(result.authIdentity.id,validation.mfaChallenge.id)
+    } catch {
+      return res.status(503).json({message:"Authentication temporarily unavailable"})
+    }
     res.cookie("da_challenge",pending.token,{httpOnly:true,secure:secureCookies(),sameSite:"strict",path:"/personal",maxAge:300000})
     return res.status(202).json({challenge_required:true,csrf_token:pending.csrf})
   }
@@ -92,7 +114,12 @@ export const POST = async (req: MedusaRequest, res: MedusaResponse) => {
       expectedRevision=decision.expectedRevision
     }catch{return res.status(403).json({message:"Access denied"})}
   }
-  const session = await access(req).openPersonalSession(result.authIdentity.id,purpose,expectedRevision)
+  let session
+  try {
+    session = await access(req).openPersonalSession(result.authIdentity.id,purpose,expectedRevision)
+  } catch {
+    return res.status(503).json({message:"Authentication temporarily unavailable"})
+  }
   if(purpose!=="mfa_enroll"){
     try { if(!await bindServerActor(req,session.token))throw new Error("Session unavailable") }
     catch {

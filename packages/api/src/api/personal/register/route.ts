@@ -2,6 +2,8 @@ import type { MedusaRequest, MedusaResponse } from "@medusajs/framework/http"
 import type { IAuthModuleService } from "@medusajs/framework/types"
 import { z } from "@medusajs/framework/zod"
 import { createCustomerAccountWorkflow } from "@medusajs/medusa/core-flows"
+import { requestVerificationWorkflow } from "@medusajs/core-flows"
+import { verifiedEmailForActorContext } from "../../../modules/dogruadres-access/authorization/actor-email"
 import { access, enabled, trustedOrigin, visitorRateAddress } from "../../../infrastructure/http/security"
 import { digest } from "../../../modules/dogruadres-access/sessions/identity-session"
 import { isStrongPassword } from "../../../infrastructure/http/password-policy"
@@ -90,8 +92,27 @@ export const POST = async (req:MedusaRequest,res:MedusaResponse) => {
       return res.status(403).json({message:"Access denied"})
     const result=await service.personalRegisterCustomer(
       identity.id,actorId,mobile_phone,first_name+" "+last_name)
+
+    // A password-authenticated identity is not proof of mailbox ownership.
+    // Reuse the actor-bound native AuthVerification reader; a failed proof
+    // lookup is an unavailable result, never an implicit verification.
+    const verifiedEmail=await verifiedEmailForActorContext(req,{
+      actor_type:"customer",actor_id:actorId,auth_identity_id:verifiedIdentity.id,
+      auth_provider:"emailpass",user_metadata:{},
+    })
+    if(!verifiedEmail){
+      // Native Auth persists only the token hash and emits the existing
+      // auth.verification_requested event consumed by the SMTP subscriber.
+      // A delivery/commit uncertainty remains resumable with the same identity.
+      await requestVerificationWorkflow(req.scope).run({input:{
+        auth_identity_id:verifiedIdentity.id,entity_id:email,
+        entity_type:"email",code_provider:"token",
+      }})
+    }
     // No native JWT, personal session, phone, Person ID, Organization or Store
-    // authority leaks to the browser. The existing MFA-aware login is next.
-    return res.status(result.created?201:200).json({registered:true,next_step:"personal_login"})
+    // authority leaks to the browser.
+    return res.status(result.created?201:200).json({
+      registered:true,next_step:verifiedEmail?"personal_login":"email_verification",
+    })
   }catch{return res.status(503).json({message:"Registration result could not be confirmed; sign in to check"})}
 }

@@ -3,6 +3,53 @@
   "workflow": ".github/workflows/identity-organization-foundation.yml",
   "rules": [
     {
+      "id": "native-personal-registration-verification-pg16",
+      "match": "^packages/api/integration-tests/postgres/native-(?:smtp-notification\\.exec|verification-http)\\.ts$",
+      "mode": "alternative",
+      "proof": "The exact real /personal/register -> native AuthVerification -> TLS SMTP -> loopback HTTP -> real Chrome confirmation -> committed PostgreSQL readback journey is executed by the Foundation disposable PostgreSQL 16 producer; integration harness source is intentionally outside LCOV patch scope.",
+      "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
+      "requiredFiles": [
+        "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
+        "packages/api/integration-tests/postgres/native-smtp-notification.exec.ts",
+        "packages/api/integration-tests/postgres/native-verification-http.ts",
+        "packages/api/integration-tests/postgres/native-verification-browser.ts"
+      ],
+      "requiredWorkflowText": [
+        "name: MFA migration and transaction — isolated PostgreSQL 16",
+        "bun integration-tests/postgres/foundation-medusa-cli.pg16.test.ts"
+      ],
+      "requiredFileAssertions": [
+        {
+          "path": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
+          "mustContain": [
+            "./integration-tests/postgres/native-smtp-notification.exec.ts"
+          ]
+        },
+        {
+          "path": "packages/api/integration-tests/postgres/native-smtp-notification.exec.ts",
+          "mustContain": [
+            "verifyPersonalRegistrationHttp(container",
+            "verifyNativeHttp(container"
+          ]
+        },
+        {
+          "path": "packages/api/integration-tests/postgres/native-verification-http.ts",
+          "mustContain": [
+            "export async function verifyPersonalRegistrationHttp",
+            "await verifyNativeBrowser({",
+            "A second Personal session must read the committed native AuthVerification"
+          ]
+        },
+        {
+          "path": "packages/api/integration-tests/postgres/native-verification-browser.ts",
+          "mustContain": [
+            "Page.navigate",
+            "Runtime.evaluate"
+          ]
+        }
+      ]
+    },
+    {
       "id": "browser-workspace-runtime",
       "match": "^packages/api/src/workspaces/(?:features/.+/script|platform/script|shared/runtime/lifecycle)\\.ts$",
       "mode": "alternative",

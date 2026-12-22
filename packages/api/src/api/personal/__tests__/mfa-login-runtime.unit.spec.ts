@@ -53,9 +53,9 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
       "DOGRUADRES_MFA_ENROLLMENT_ENABLED","DOGRUADRES_MFA_RUNTIME_ENABLED"])
       delete process.env[name]
   })
-  const call=async()=>{
+  const call=async(resolve:jest.Mock=jest.fn().mockReturnValue(auth))=>{
     const req:any={body:{email:"self@example.invalid",password:"pw"},socket:{remoteAddress:"127.0.0.1"},
-      headers:{},url:"/personal/session",protocol:"https",scope:{resolve:jest.fn().mockReturnValue(auth)}}
+      headers:{},url:"/personal/session",protocol:"https",scope:{resolve}}
     const res:any={setHeader:jest.fn(),status:jest.fn().mockReturnThis(),json:jest.fn().mockReturnThis(),cookie:jest.fn()}
     await POST(req,res)
     return res
@@ -67,6 +67,50 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     await (kind==="GET"?GET:DELETE)(req,res)
     return res
   }
+  it("returns controlled HTTP 503 when the auth module cannot be resolved",async()=>{
+    const resolve=jest.fn(()=>{throw Error("private container failure")})
+    const r=await call(resolve)
+    expect(resolve).toHaveBeenCalledWith("auth")
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private container failure")
+  })
+  it("returns controlled HTTP 503 when native emailpass authentication is unavailable",async()=>{
+    auth.authenticate.mockRejectedValue(Error("private native provider failure"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.json).toHaveBeenCalledWith({message:"Authentication temporarily unavailable"})
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private native provider failure")
+  })
+  it("returns controlled HTTP 503 when native identity validation is unavailable",async()=>{
+    auth.validateAuthIdentity.mockRejectedValue(Error("private validation failure"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private validation failure")
+  })
+  it("returns controlled HTTP 503 when native challenge ticket cannot be persisted",async()=>{
+    auth.validateAuthIdentity.mockResolvedValue({authIdentity:identity,mfaChallenge:{id:"native_challenge"}})
+    service.pendingPersonalChallenge.mockRejectedValue(Error("private challenge store failure"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private challenge store failure")
+  })
+  it("returns controlled HTTP 503 when the policy-bound session cannot be opened",async()=>{
+    service.personalLoginMfaDecision.mockResolvedValue({
+      purpose:"full",expectedRevision:{platform:0,person:0},
+    })
+    service.openPersonalSession.mockRejectedValue(Error("private session store failure"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private session store failure")
+  })
   it("returns HTTP 401 for missing GET cookie without touching the database",async()=>{
     const result=await callRead("GET")
     expect(result.status).toHaveBeenCalledWith(401)

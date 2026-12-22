@@ -1,6 +1,8 @@
 import { POST } from "../register/route"
 import { access, enabled, trustedOrigin } from "../../../infrastructure/http/security"
 import { createCustomerAccountWorkflow } from "@medusajs/medusa/core-flows"
+import { requestVerificationWorkflow } from "@medusajs/core-flows"
+import { verifiedEmailForActorContext } from "../../../modules/dogruadres-access/authorization/actor-email"
 
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),trustedOrigin:jest.fn(),visitorRateAddress:jest.fn(()=>"private-direct:synthetic"),
@@ -8,11 +10,18 @@ jest.mock("../../../infrastructure/http/security",()=>({
 jest.mock("@medusajs/medusa/core-flows",()=>({
   createCustomerAccountWorkflow:jest.fn(),
 }))
+jest.mock("@medusajs/core-flows",()=>({
+  requestVerificationWorkflow:jest.fn(),
+}))
+jest.mock("../../../modules/dogruadres-access/authorization/actor-email",()=>({
+  verifiedEmailForActorContext:jest.fn(),
+}))
 
 describe("M0 first-party Person signup with required private mobile",()=>{
   let req:any,res:any,auth:any,customer:any,service:any
   let hasCustomer:boolean
   let workflowRun:jest.Mock
+  let verificationRun:jest.Mock
   const valid={
     first_name:"Test",last_name:"Kişi",email:"test@example.invalid",
     password:"Kamyon9!Oto",mobile_phone:"+905551234567",
@@ -41,6 +50,9 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     })}
     workflowRun=jest.fn().mockImplementation(async()=>{hasCustomer=true;return {result:{id:"cus_own"}}})
     ;(createCustomerAccountWorkflow as unknown as jest.Mock).mockReturnValue({run:workflowRun})
+    verificationRun=jest.fn().mockResolvedValue(undefined)
+    ;(requestVerificationWorkflow as jest.Mock).mockReturnValue({run:verificationRun})
+    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(null)
     req={
       body:{...valid},query:{},headers:{},socket:{remoteAddress:"127.0.0.1"},
       protocol:"https",url:"/personal/register",
@@ -103,9 +115,18 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     })
     expect(service.personalRegisterCustomer).toHaveBeenCalledWith(
       "authid_own","cus_own",valid.mobile_phone,"Test Kişi")
+    expect(verifiedEmailForActorContext).toHaveBeenCalledWith(expect.anything(),{
+      actor_type:"customer",actor_id:"cus_own",auth_identity_id:"authid_own",
+      auth_provider:"emailpass",user_metadata:{},
+    })
+    expect(requestVerificationWorkflow).toHaveBeenCalledTimes(1)
+    expect(verificationRun).toHaveBeenCalledWith({input:{
+      auth_identity_id:"authid_own",entity_id:valid.email,
+      entity_type:"email",code_provider:"token",
+    }})
     expect(res.status).toHaveBeenLastCalledWith(201)
     expect(res.json).toHaveBeenLastCalledWith({
-      registered:true,next_step:"personal_login",
+      registered:true,next_step:"email_verification",
     })
     const output=JSON.stringify(res.json.mock.calls)
     expect(output).not.toContain(valid.mobile_phone)
@@ -120,6 +141,31 @@ describe("M0 first-party Person signup with required private mobile",()=>{
     expect(workflowRun).not.toHaveBeenCalled()
     expect(service.personalRegisterCustomer).toHaveBeenCalledTimes(1)
     expect(res.status).toHaveBeenCalledWith(200)
+    expect(requestVerificationWorkflow).toHaveBeenCalledTimes(1)
+    expect(verificationRun).toHaveBeenCalledTimes(1)
+  })
+  it("does not request another email when native actor-bound verification already exists",async()=>{
+    hasCustomer=true
+    auth.register.mockResolvedValue({success:false,error:"Identity already registered"})
+    service.personalRegisterCustomer.mockResolvedValue({created:false})
+    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(valid.email)
+    await POST(req,res)
+    expect(res.status).toHaveBeenLastCalledWith(200)
+    expect(res.json).toHaveBeenLastCalledWith({registered:true,next_step:"personal_login"})
+    expect(requestVerificationWorkflow).not.toHaveBeenCalled()
+  })
+  it("fails closed when verification dispatch is uncertain",async()=>{
+    verificationRun.mockRejectedValue(Error("private SMTP failure"))
+    await POST(req,res)
+    expect(res.status).toHaveBeenLastCalledWith(503)
+    expect(JSON.stringify(res.json.mock.calls)).not.toMatch(/private SMTP failure|test@example.invalid|Kamyon9/)
+  })
+  it("fails closed when native mailbox proof cannot be inspected",async()=>{
+    ;(verifiedEmailForActorContext as jest.Mock).mockRejectedValue(Error("private provider failure"))
+    await POST(req,res)
+    expect(res.status).toHaveBeenLastCalledWith(503)
+    expect(requestVerificationWorkflow).not.toHaveBeenCalled()
+    expect(JSON.stringify(res.json.mock.calls)).not.toContain("private provider failure")
   })
   it("rejects passwords violating the canonical policy before any native write",async()=>{
     // Canonical policy (DA-FOUNDATION-COMPLETE-02 §2.1): 8–128 + upper +
