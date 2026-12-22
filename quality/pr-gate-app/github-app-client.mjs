@@ -1,4 +1,4 @@
-import { createSign } from 'node:crypto'
+import { createHash, createSign } from 'node:crypto'
 import { DEFAULT_BRANCH, FRESHNESS_CONTEXT, REPOSITORY, SHA40 } from './constants.mjs'
 
 const API_VERSION = '2026-03-10'
@@ -127,6 +127,112 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     return data
   }
 
+  async function graphqlConnection(token, prNumber, connectionName, fields) {
+    const output = []
+    let cursor = null
+    for (let page = 0; page < 20; page++) {
+      const query = [
+        'query($number:Int!,$cursor:String){',
+        ' repository(owner:"DenizOner",name:"DogruAdres"){',
+        '  pullRequest(number:$number){',
+        '   ' + connectionName + '(first:100,after:$cursor){',
+        '    nodes{' + fields + '} pageInfo{hasNextPage endCursor}',
+        '   }',
+        '  }',
+        ' }',
+        '}'
+      ].join('\n')
+      const { data } = await request('/graphql', {
+        token, method: 'POST', body: { query, variables: { number: prNumber, cursor } }
+      })
+      if (Array.isArray(data?.errors) && data.errors.length) throw Error('GitHub GraphQL returned incomplete ' + connectionName)
+      const connection = data?.data?.repository?.pullRequest?.[connectionName]
+      if (!Array.isArray(connection?.nodes) || !connection.pageInfo) throw Error('GitHub GraphQL returned invalid ' + connectionName)
+      output.push(...connection.nodes)
+      if (output.length > 2000) throw Error(connectionName + ' exceeds the feedback snapshot limit')
+      if (!connection.pageInfo.hasNextPage) return output
+      if (typeof connection.pageInfo.endCursor !== 'string' || !connection.pageInfo.endCursor || connection.pageInfo.endCursor === cursor)
+        throw Error('GitHub GraphQL pagination did not advance for ' + connectionName)
+      cursor = connection.pageInfo.endCursor
+    }
+    throw Error('GitHub GraphQL pagination limit exceeded for ' + connectionName)
+  }
+
+  function stableRecords(records, key = item => String(item.id ?? '')) {
+    return [...records].sort((a, b) => key(a).localeCompare(key(b)))
+  }
+
+  function feedbackBodyPrefix(body) {
+    if (typeof body !== 'string') throw Error('PR body is missing from feedback snapshot')
+    const startMarker = '<!-- da-learning-checkpoint:v1 -->'
+    const endMarker = '<!-- /da-learning-checkpoint:v1 -->'
+    const starts = body.split(startMarker).length - 1
+    const ends = body.split(endMarker).length - 1
+    if (starts === 0 && ends === 0) return body.trimEnd()
+    if (starts !== 1 || ends !== 1 || !body.trimEnd().endsWith(endMarker))
+      throw Error('PR learning checkpoint slot is malformed during feedback snapshot')
+    const start = body.indexOf(startMarker)
+    const end = body.indexOf(endMarker)
+    if (end <= start) throw Error('PR learning checkpoint slot is malformed during feedback snapshot')
+    return body.slice(0, start).trimEnd()
+  }
+
+  async function getPullRequestFeedbackFingerprint(installationId, prNumber) {
+    if (!Number.isSafeInteger(prNumber) || prNumber < 1) throw Error('Invalid PR number for feedback snapshot')
+    const token = await getInstallationToken(installationId)
+    const root = '/repos/' + REPOSITORY
+    const pr = (await request(root + '/pulls/' + prNumber, { token })).data
+    if (pr?.number !== prNumber || pr.state !== 'open' ||
+        typeof pr.head?.sha !== 'string' || !SHA40.test(pr.head.sha) ||
+        typeof pr.base?.sha !== 'string' || !SHA40.test(pr.base.sha) ||
+        typeof pr.base?.ref !== 'string' || typeof pr.draft !== 'boolean')
+      throw Error('Live PR identity is incomplete for feedback snapshot')
+
+    const [comments, timeline, inline, submitted, issueReactions, threads, latestReviews, main] = await Promise.all([
+      paginated(token, root + '/issues/' + prNumber + '/comments?per_page=100'),
+      paginated(token, root + '/issues/' + prNumber + '/timeline?per_page=100'),
+      paginated(token, root + '/pulls/' + prNumber + '/comments?per_page=100'),
+      paginated(token, root + '/pulls/' + prNumber + '/reviews?per_page=100'),
+      paginated(token, root + '/issues/' + prNumber + '/reactions?per_page=100'),
+      graphqlConnection(token, prNumber, 'reviewThreads', 'id isResolved'),
+      graphqlConnection(token, prNumber, 'latestOpinionatedReviews', 'id state submittedAt'),
+      request(root + '/branches/' + DEFAULT_BRANCH, { token })
+    ])
+    const trigger = record => typeof record?.body === 'string' &&
+      /@codex\s+(?:review|security review)\b/i.test(record.body)
+    const reactionPaths = [
+      ...comments.filter(trigger).map(record => root + '/issues/comments/' + record.id + '/reactions?per_page=100'),
+      ...inline.filter(trigger).map(record => root + '/pulls/comments/' + record.id + '/reactions?per_page=100')
+    ]
+    const triggerReactions = await Promise.all(reactionPaths.map(path => paginated(token, path)))
+    const relevantTimeline = timeline.filter(event =>
+      ['ready_for_review', 'reopened', 'base_ref_changed'].includes(event.event)
+    )
+    const snapshot = {
+      pr: {
+        number: prNumber, state: pr.state, draft: pr.draft,
+        headSha: pr.head.sha, headRef: pr.head.ref,
+        baseSha: pr.base.sha, baseRef: pr.base.ref,
+        mainSha: main.data?.commit?.sha ?? null,
+        bodyPrefix: feedbackBodyPrefix(pr.body ?? ''),
+        title: pr.title ?? null, mergeable: pr.mergeable ?? null
+      },
+      comments: stableRecords(comments),
+      inline: stableRecords(inline),
+      submitted: stableRecords(submitted),
+      threads: stableRecords(threads),
+      reviews: stableRecords(latestReviews),
+      timeline: stableRecords(relevantTimeline, item => String(item.id ?? item.event + ':' + item.created_at)),
+      reactions: stableRecords([...issueReactions, ...triggerReactions.flat()])
+    }
+    if (!SHA40.test(snapshot.pr.mainSha ?? '')) throw Error('Default branch SHA is missing from feedback snapshot')
+    const sourceFingerprint = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')
+    return {
+      prNumber, headSha: pr.head.sha, baseSha: pr.base.sha,
+      feedbackSourceFingerprint: sourceFingerprint
+    }
+  }
+
   async function paginated(token, initialPath, { maxPages = 20, maxItems = 2000, arrayKey = null } = {}) {
     const output = []
     let path = initialPath
@@ -222,5 +328,6 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
   }
 
   return { appId: numericAppId, verifyAppIdentity, getInstallationToken, getRepository, listFailedWebhookDeliveries, redeliverWebhookDelivery, getPullRequest, listPullRequestsForSha,
-    listOpenPullRequests, listCommitStatuses, createCommitStatus, createPendingStatus, getWebhookDelivery, getWorkflowRun }
+    listOpenPullRequests, listCommitStatuses, createCommitStatus, createPendingStatus, getWebhookDelivery,
+    getPullRequestFeedbackFingerprint, getWorkflowRun }
 }
