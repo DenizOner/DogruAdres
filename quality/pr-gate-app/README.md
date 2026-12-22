@@ -110,17 +110,21 @@ Use a dedicated unprivileged OS account, a private state directory, a root-owned
 
 ## Actions integration
 
-The existing trusted owner-only `PR Feedback Preflight` workflow must be extended to:
-1. Keep the existing owner-only `workflow_dispatch` and read-only `review-gate.mjs check` on protected `main`; no PR code is checked out or executed.
-2. The App receives the trusted preflight's `workflow_run` `in_progress` event and records the PR/HEAD/base/feedback version plus current invalidation generation.
-3. When the same owner-triggered preflight completes, the App re-reads the workflow run, PR, current generation and latest App-issued Commit Status.
-4. Publish `success` only if the preflight conclusion is success, the PR remains open on `main` with the same exact HEAD/base, no newer webhook generation has been processed, and the latest status is this App's own `pending` status. Otherwise leave a newer pending status authoritative or publish `error` for a failed preflight.
-5. Never use Actions App ID 15368 to impersonate the new App; it is used only to identify the trusted final preflight workflow's Check Run event.
+The trusted owner-only `PR Feedback Preflight` workflow is integrated with the App's asynchronous freshness transition:
 
-The freshness status must be excluded from the CI evidence fingerprint to avoid self-reference, but `review-gate.mjs` must independently verify that the live ruleset requires this context from the configured App ID and that the latest exact-HEAD App status is pending/successful. A missing publisher, missing status, wrong App bot identity, wrong SHA, or failure must fail closed.
+1. It remains an owner-only `workflow_dispatch` running trusted gate code from protected `main`; no PR code is checked out or executed.
+2. On `workflow_run in_progress`, the App validates the workflow path, owner actor and triggering actor, parses the exact PR/HEAD/base/feedback identity from the run title, increments the PR generation, and publishes a pending Commit Status whose description includes that workflow run ID and attempt.
+3. Before `review-gate.mjs check` executes, `wait-for-freshness-status.mjs` reads the live main rulesets. If the freshness context is not yet required, it safely no-ops. If required, it verifies the exact App integration ID, configured App slug, current PR HEAD/base/state, and waits for the exact current workflow run's App-issued pending status.
+4. The read-only gate receives `PR_GATE_APP_ID` and `PR_GATE_APP_SLUG`. It excludes the derived freshness status from `ciEvidenceFingerprint` to avoid self-reference, but independently requires the live ruleset's expected App publisher and a pending status from `<app-slug>[bot]` on the exact HEAD.
+5. On `workflow_run completed`, the App re-reads the workflow, PR, generation and latest App status. It publishes `success` only if the exact preflight succeeded, the PR is still open on `main` with the same HEAD/base, no newer event advanced the generation, and the latest status is this App's pending status. A failed preflight becomes `error`; a newer webhook generation remains pending.
+6. Out-of-order workflow events are reconciled against the live workflow-run API; a delayed `in_progress` delivery cannot overwrite a completed finalization or leave the check permanently unresolved.
+7. Actions App ID 15368 identifies only the existing trusted final-preflight Check Run event; it never publishes or impersonates the new App's status.
+
+The preflight waiter requires `administration: read` to inspect live repository rulesets. If the App context is not required yet, the App secrets are not required and the workflow no-ops safely.
 
 Required GitHub Actions secrets after App registration:
 - `PR_GATE_APP_ID`
+- `PR_GATE_APP_SLUG`
 - `PR_GATE_APP_INSTALLATION_ID`
 - `PR_GATE_APP_PRIVATE_KEY` (PEM value)
 
