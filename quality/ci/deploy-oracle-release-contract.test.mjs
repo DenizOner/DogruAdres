@@ -101,8 +101,8 @@ test("a failed automatic rollback leaves a run-owned lock that only the same run
     const phaseOne = [
       "set -e",
       "RUN_ID=run-123",
-      \`LOCK_DIR=\${JSON.stringify(lock)}\`,
-      \`STATE_FILE=\${JSON.stringify(state)}\`,
+      "LOCK_DIR=" + JSON.stringify(lock),
+      "STATE_FILE=" + JSON.stringify(state),
       'API_PROBE=""',
       'STORE_PROBE=""',
       'ROLLBACK_REQUIRED=true',
@@ -126,7 +126,7 @@ test("a failed automatic rollback leaves a run-owned lock that only the same run
       "set -e",
       "RUN_ID=run-456",
       'die() { echo "ERROR: $1" >&2; exit 1; }',
-      \`LOCK_DIR=\${JSON.stringify(lock)}\`,
+      "LOCK_DIR=" + JSON.stringify(lock),
       acquire,
       'acquire_lock',
     ].join("\n")
@@ -137,8 +137,8 @@ test("a failed automatic rollback leaves a run-owned lock that only the same run
     const retry = [
       "set -e",
       "RUN_ID=run-123",
-      \`LOCK_DIR=\${JSON.stringify(lock)}\`,
-      \`STATE_FILE=\${JSON.stringify(state)}\`,
+      "LOCK_DIR=" + JSON.stringify(lock),
+      "STATE_FILE=" + JSON.stringify(state),
       "ROLLBACK_COMPLETED=false",
       acquire,
       release,
