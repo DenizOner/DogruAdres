@@ -518,6 +518,50 @@ test('failed webhook recovery follows distinct redelivery IDs by shared GUID bef
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
+test('legacy v5 recovery records restore the original GUID before inspecting distinct redelivery IDs', async () => {
+  const now = Date.now()
+  const originalDeliveredAt = new Date(now - 120_000).toISOString()
+  const requestedAt = new Date(now - 60_000).toISOString()
+  const nextAttemptAt = new Date(now - 1).toISOString()
+  const guid = '6b989ba4-242f-11e5-81e1-c7b6966d2516'
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-legacy-guid-'))
+  const store = new DeliveryStore(join(dir, 'deliveries.json'))
+  try {
+    await store.recordWebhookRedeliveryRequested(77, {
+      statusCode: 503, requestedAt, nextAttemptAt, requestDeliveryId: 77
+    })
+    await store.markWebhookRedeliveryAccepted(77, { nextAttemptAt })
+    let getOriginalCalls = 0
+    let redeliveryCalls = 0
+    const github = {
+      listFailedWebhookDeliveries: async () => ({ deliveries: [], nextCursor: null }),
+      listWebhookDeliveries: async () => ({ deliveries: [{
+        id: 78, guid, redelivery: true, status: 'OK', status_code: 200,
+        delivered_at: new Date(now - 30_000).toISOString(),
+        installation_id: installationId, repository_id: 1098293240
+      }], nextCursor: null }),
+      getWebhookDelivery: async id => {
+        getOriginalCalls++
+        assert.equal(id, 77)
+        return {
+          id: 77, guid, redelivery: false, status: 'Service Unavailable', status_code: 503,
+          delivered_at: originalDeliveredAt, installation_id: installationId, repository_id: 1098293240
+        }
+      },
+      redeliverWebhookDelivery: async () => { redeliveryCalls++; throw Error('no new redelivery expected') }
+    }
+    const result = await recoverFailedWebhookDeliveries({
+      github, config: { repositoryId: 1098293240, installationId }, store,
+      logger: { warn() {}, error() {} }, now: () => now
+    })
+    assert.equal(getOriginalCalls, 1, 'legacy records recover immutable GUID identity from the original delivery')
+    assert.equal(redeliveryCalls, 0)
+    assert.equal(result.recovered, 1)
+    assert.equal(await store.wasWebhookDeliveryHandled(77), true)
+    assert.equal(await store.getWebhookRecovery(77), null)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
 test('startup reconciliation places every open main PR into exact-HEAD pending state', async () => {
   const prs = [pullRequest(17, shaA), pullRequest(18, shaB, 'closed'), { ...pullRequest(19, shaA), base: { ref: 'release' } }]
   const pending = []
