@@ -550,7 +550,7 @@ export async function verifyNativeHttp(
           redirect: "error",
           signal: AbortSignal.timeout(20000),
         })
-        assert.equal(retry.status, 200, "Confirmed registration retry must resume the same Customer and Person")
+        assert.equal(retry.status, 201, "Confirmed registration must create the canonical Person after native mailbox proof")
         assert.deepEqual(await retry.json(), { registered: true, next_step: "personal_login" },
           "Confirmed native AuthVerification must move the retry to the personal-login step")
         assert.equal(registration.messages.length, messagesBeforeRetry,
