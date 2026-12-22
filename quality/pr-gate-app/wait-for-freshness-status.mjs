@@ -58,7 +58,12 @@ async function pages(path, token, fetchImpl) {
     result.push(...response.data)
     const link = response.headers.get('link') ?? ''
     const match = link.split(',').find(part => /rel="next"/.test(part))
-    next = match ? match.match(/<([^>]+)>/)?.[1] ?? null : null
+    const candidate = match ? match.match(/<([^>]+)>/)?.[1] ?? null : null
+    if (candidate) {
+      const parsed = new URL(candidate)
+      if (parsed.origin !== 'https://api.github.com') throw Error('GitHub pagination link used an unexpected host')
+    }
+    next = candidate
   }
   if (next) throw Error('GitHub API pagination limit exceeded')
   return result
@@ -74,6 +79,7 @@ export async function requiredFreshnessPublisher({ token, repository = REPOSITOR
   const requirements = []
   for (const summary of applicable) {
     const detail = (await api(root + '/rulesets/' + summary.id, token, fetchImpl)).data
+    if (detail?.target !== 'branch' || detail?.enforcement !== 'active' || !appliesToDefaultBranch(detail)) continue
     for (const rule of detail?.rules ?? []) {
       if (rule.type !== 'required_status_checks') continue
       for (const check of rule.parameters?.required_status_checks ?? []) {
