@@ -1,5 +1,7 @@
 name: PR Feedback Preflight
 
+run-name: PR Feedback Preflight #${{ inputs.pr_number }} stage=${{ inputs.stage }} head=${{ fromJSON(inputs.assessment_json).head }} base=${{ fromJSON(inputs.assessment_json).base }} feedback=${{ fromJSON(inputs.assessment_json).feedbackVersion }}
+
 on:
   workflow_dispatch:
     inputs:
