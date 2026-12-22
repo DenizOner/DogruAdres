@@ -10,7 +10,7 @@ export function isTransientWebhookDeliveryFailure(delivery) {
   if (code === 408 || code === 429 || code === 0 || (code >= 500 && code <= 599)) return true
   if (Number.isInteger(code) && code >= 400 && code <= 499) return false
   const status = String(delivery?.status ?? '')
-  return /timed?\\s*out|timeout|connection|network/i.test(status)
+  return /timed?\s*out|timeout|connection|network/i.test(status)
 }
 
 function deliveryAgeValid(delivery, now) {
@@ -139,11 +139,6 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
       stats.manualRequired++
       return
     }
-    if (Date.parse(record.nextAttemptAt) > now()) {
-      stats.pending++
-      return
-    }
-
     // v5 ledgers created before GUID-aware recovery may have an accepted
     // redelivery without its original GUID. Recover that immutable identity
     // from the original delivery record; never guess from a newer event.
@@ -175,6 +170,11 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
       record = await store.setWebhookRecoveryIdentity(record.id, {
         guid: original.guid, originalDeliveredAt: original.delivered_at
       })
+    }
+
+    if (Date.parse(record.nextAttemptAt) > now()) {
+      stats.pending++
+      return
     }
 
     if (!deliveryAgeValid({ delivered_at: record.originalDeliveredAt }, now())) {
