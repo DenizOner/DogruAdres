@@ -34,3 +34,27 @@ test("no-change skip remains a successful deployment path with post-deploy healt
   assert.match(workflow, /origin\/main/)
   assert.match(workflow, /if \[ "\$DEPLOYED_SHA" = "\$REMOTE_SHA" \] && \[ "\$FORCE_DEPLOY" != "true" \]; then/)
 })
+
+test("deployment success marker is committed only after every live HTTPS check passes", () => {
+  const deployStart = workflow.indexOf("- name: Check main for changes, build, and restart services")
+  const verifyStart = workflow.indexOf("- name: Verify live HTTPS endpoints")
+  const finalizeStart = workflow.indexOf("- name: Finalize successful deployment marker")
+  const cleanupStart = workflow.indexOf("- name: Clean up SSH credentials")
+  assert.ok(deployStart >= 0 && verifyStart > deployStart && finalizeStart > verifyStart && cleanupStart > finalizeStart)
+
+  const deployStep = workflow.slice(deployStart, verifyStart)
+  const verifyAndFinalize = workflow.slice(verifyStart, cleanupStart)
+  const finalizeStep = workflow.slice(finalizeStart, cleanupStart)
+
+  assert.match(deployStep, /echo "DEPLOYED_SHA=\$REMOTE_SHA"/)
+  assert.doesNotMatch(deployStep, /printf [^\n]*\$REMOTE_SHA[^\n]*MARKER_FILE/)
+  assert.match(deployStep, /deployed_sha=\$DEPLOYED_SHA/)
+
+  assert.match(verifyAndFinalize, /Verify live HTTPS endpoints[\s\S]*?Finalize successful deployment marker/)
+  assert.match(finalizeStep, /if: \\$\\{\\{ success\\(\\) && steps\\.deploy_server\\.outputs\\.skipped != 'true' \\}\\}/)
+  assert.match(finalizeStep, /git rev-parse HEAD/)
+  assert.match(finalizeStep, /git ls-remote origin refs\/heads\/main/)
+  assert.match(finalizeStep, /\.deploy-oracle-last-success-sha-v2/)
+  assert.match(finalizeStep, /mv -f "\$TEMP_MARKER" "\$MARKER_FILE"/)
+  assert.match(workflow, /\.deploy-oracle-last-success-sha-v2/)
+})
