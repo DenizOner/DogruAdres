@@ -113,8 +113,6 @@ jobs:
         env:
           NODE_ENV: production
           DATABASE_URL: postgres://ci:ci-only-not-a-secret@127.0.0.1:5432/dogruadres_event_bus_ci
-          REDIS_URL: \${{ env.REDIS_URL }}
-          EVENTS_REDIS_URL: \${{ env.EVENTS_REDIS_URL }}
           MEDUSA_WORKER_MODE: shared
           MERCUR_DISABLE_TELEMETRY: "true"
           MERCUR_TELEMETRY_FORCE_ENABLED: "false"
@@ -127,6 +125,8 @@ jobs:
           STOREFRONT_URL: https://store.example.invalid
         run: |
           set -euo pipefail
+          test -n "$REDIS_URL"
+          test -n "$EVENTS_REDIS_URL"
           export JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
           export COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
           export DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
