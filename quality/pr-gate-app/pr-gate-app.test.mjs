@@ -264,6 +264,65 @@ test('App client verifies its slug, caches installation tokens and publishes exa
   assert.equal(detail.status_code, 0)
   assert.equal(calls.filter(call => call.url.endsWith('/app/installations/' + installationId + '/access_tokens')).length, 1)
 })
+test('App client feedback source fingerprint is stable across learning-slot edits and changes for new feedback', async () => {
+  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const pem = privateKey.export({ type: 'pkcs8', format: 'pem' })
+  const bodyPrefix = 'Product task context\n\nAcceptance criteria'
+  const comments = [
+    { id: 9, body: '@codex review', updated_at: '2026-12-22T10:00:00Z', author_association: 'OWNER',
+      user: { login: 'DenizOner', type: 'User' } }
+  ]
+  let body = bodyPrefix + '\n\n<!-- da-learning-checkpoint:v1 -->\n{"phase":"final"}\n<!-- /da-learning-checkpoint:v1 -->'
+  let extraComment = false
+  let appCalls = 0
+  const makeFetch = () => async (url, options = {}) => {
+    if (url.endsWith('/app/installations/' + installationId + '/access_tokens'))
+      return new Response(JSON.stringify({ token: 'snapshot-token', expires_at: new Date(Date.now() + 3600000).toISOString() }), { status: 201 })
+    if (url.endsWith('/app')) return new Response(JSON.stringify({ id: appId, slug: 'dogruadres-pr-gate' }), { status: 200 })
+    if (url.endsWith('/repos/' + REPOSITORY + '/pulls/17')) {
+      return new Response(JSON.stringify({
+        number: 17, state: 'open', draft: true, title: 'Test PR', body,
+        head: { sha: shaA, ref: 'feature' }, base: { sha: shaB, ref: 'main' }, mergeable: 'MERGEABLE'
+      }), { status: 200 })
+    }
+    if (url.endsWith('/repos/' + REPOSITORY + '/issues/17/comments?per_page=100')) {
+      const value = extraComment ? [...comments, { id: 10, body: 'new review feedback', updated_at: '2026-12-22T10:01:00Z',
+        author_association: 'MEMBER', user: { login: 'Reviewer', type: 'User' } }] : comments
+      return new Response(JSON.stringify(value), { status: 200 })
+    }
+    if (url.endsWith('/repos/' + REPOSITORY + '/issues/17/timeline?per_page=100') ||
+        url.endsWith('/repos/' + REPOSITORY + '/pulls/17/comments?per_page=100') ||
+        url.endsWith('/repos/' + REPOSITORY + '/pulls/17/reviews?per_page=100') ||
+        url.endsWith('/repos/' + REPOSITORY + '/issues/17/reactions?per_page=100'))
+      return new Response(JSON.stringify([]), { status: 200 })
+    if (url.endsWith('/repos/' + REPOSITORY + '/branches/main'))
+      return new Response(JSON.stringify({ commit: { sha: 'e'.repeat(40) } }), { status: 200 })
+    if (url.endsWith('/repos/' + REPOSITORY + '/compare/' + shaB + '...' + shaA))
+      return new Response(JSON.stringify({ behind_by: 0 }), { status: 200 })
+    if (url.endsWith('/graphql')) {
+      const query = JSON.parse(options.body).query
+      const name = query.includes('reviewThreads') ? 'reviewThreads' : 'latestOpinionatedReviews'
+      return new Response(JSON.stringify({ data: { repository: { pullRequest: {
+        [name]: { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } }
+      } } } }), { status: 200 })
+    }
+    throw Error('Unexpected snapshot API URL: ' + url)
+  }
+  const client = createGitHubAppClient({ appId, privateKey: pem, fetchImpl: makeFetch() })
+  await client.verifyAppIdentity()
+  const first = await client.getPullRequestFeedbackFingerprint(installationId, 17)
+  body = bodyPrefix + '\n\n<!-- da-learning-checkpoint:v1 -->\n{"phase":"final","version":2}\n<!-- /da-learning-checkpoint:v1 -->'
+  const learningOnly = await client.getPullRequestFeedbackFingerprint(installationId, 17)
+  assert.equal(learningOnly.feedbackSourceFingerprint, first.feedbackSourceFingerprint,
+    'learning slot changes must not self-invalidate the feedback source snapshot')
+  extraComment = true
+  const withComment = await client.getPullRequestFeedbackFingerprint(installationId, 17)
+  assert.notEqual(withComment.feedbackSourceFingerprint, first.feedbackSourceFingerprint,
+    'a new conversation comment must change the live feedback source fingerprint')
+  assert.equal(first.headSha, shaA)
+  assert.equal(first.baseSha, shaB)
+})
+
 test('failed webhook recovery verifies redelivery attempts before marking deliveries handled', async () => {
   const now = Date.now()
   const recent = new Date(now - 60_000).toISOString()
