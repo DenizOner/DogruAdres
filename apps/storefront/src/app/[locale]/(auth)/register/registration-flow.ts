@@ -81,7 +81,7 @@ export function createRegistrationSubmitter(
         state.setEmailVerificationPending(pendingEmailProof)
         state.setRegistered(true)
         // Keep credentials only while native mailbox verification is pending.
-        // Resend rotates the one-time token but reuses the same Customer/Person.
+        // A same-credential retry finalizes the Person only after native proof is confirmed.
         if (pendingEmailProof) return
         state.setFirstName("")
         state.setLastName("")
