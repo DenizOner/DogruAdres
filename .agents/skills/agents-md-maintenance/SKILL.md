@@ -21,7 +21,7 @@ Keep metrics and detailed learning evidence in their natural Issue/PR/CI records
 
 ## 2. Form a complete proposal
 
-Analysis and proposal preparation are part of the accountable Task Lead's autonomous delivery work: findings, evidence and the proposed change are recorded in the existing canonical Issue/PR record. Do not block on a separate proposal-approval round-trip when the Product Owner has already approved the governing policy (for example the autonomous-delivery transformation); record the approval provenance (canonical decision/Issue) in the task record instead. A genuinely new policy direction still requires explicit Product Owner approval before implementation.
+Analysis and proposal preparation are autonomous Task Lead work: examine evidence, formulate the exact proposed change, and record it in the existing canonical Issue/PR record. A previously approved governance process or broad delivery delegation authorizes analysis only; it does not authorize a newly discovered AGENTS.md content change. Every new proposal must be presented to the Product Owner in the six-part format below and receive explicit approval of that exact proposal before any AGENTS.md branch, worktree, commit or PR is created. After that exact proposal is approved, do not ask again for the same scope; record the approval provenance in the canonical task/PR record.
 
 Every new proposal must be presented with exactly these six elements:
 
@@ -36,8 +36,8 @@ Deduplicate by mechanism and invariant. Do not resubmit a rejected proposal with
 
 ## 3. Approval boundary before implementation
 
-- **Already-approved policy:** when the governing Product Owner decision explicitly approves the exact change class (including autonomous branch/commit/PR/merge delivery within that scope), implement directly and record the approval provenance in the canonical Issue/PR. Do not re-request approval for the same approved scope.
-- **New policy direction:** do not create a branch, worktree, commit, PR, stage or push any AGENTS.md change before explicit Product Owner approval of the exact proposal.
+- **Exact proposal approved:** once the Product Owner has explicitly approved the six-part proposal itself, implement only that approved wording and scope; record the approval provenance and do not request duplicate approval for the same proposal.
+- **Unapproved or newly discovered proposal:** do not create a branch, worktree, commit, PR, stage or push any AGENTS.md change before explicit Product Owner approval of that exact proposal. Approval of the maintenance process, autonomous delivery, or a different proposal is not blanket approval for future content changes.
 - Approval is limited to the proposal and scope actually presented. If an unexpected requirement or additional change is discovered, stop that expansion and request a new decision before including it.
 - Rejected or unapproved proposals must not be introduced indirectly through another skill, template, workflow or neighboring document.
 - Record the approval provenance in the existing canonical task/PR record; do not create a parallel approval archive.

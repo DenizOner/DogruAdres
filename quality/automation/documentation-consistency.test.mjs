@@ -20,6 +20,16 @@ test('AGENTS.md has one current execution model and no pending-transition claim'
   assert.ok(!/Coordinator has issued/i.test(agents))
 })
 
+test('AGENTS maintenance requires approval of each exact proposal, not blanket process permission', () => {
+  const agents = read('AGENTS.md')
+  const skill = read('.agents/skills/agents-md-maintenance/SKILL.md')
+  assert.ok(agents.includes('explicit Product Owner approval of the exact proposal'))
+  assert.ok(skill.includes('A previously approved governance process or broad delivery delegation authorizes analysis only'))
+  assert.ok(skill.includes('explicit approval of that exact proposal'))
+  assert.ok(skill.includes('Approval of the maintenance process, autonomous delivery, or a different proposal is not blanket approval'))
+  assert.ok(!skill.includes('Do not block on a separate proposal-approval round-trip'))
+})
+
 test('AGENTS.md current-only invariant and historical-phrase ban hold', () => {
   const agents = read('AGENTS.md')
   assert.ok(agents.includes('Current-only documentation invariant'))
