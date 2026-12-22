@@ -14,13 +14,14 @@ function at(needle, label) {
 test("both production builds complete before backup and any database migration", () => {
   const apiBuild = at('cd "$HOME/DogruAdres/packages/api"\n          bun run build', "API build")
   const storefrontBuild = at('cd "$HOME/DogruAdres/apps/storefront"\n          bun run build', "Storefront build")
-  const backup = at('BACKUP_FILE="$BACKUP_DIR/pre-migrate-', "pre-migration backup")
+  const backup = at('BACKUP_FILE="$BACKUP_DIR/pre-migrate-', "pre-migration backup file")
+  const verifiedBackup = at('test -s "$BACKUP_FILE"', "non-empty verified backup")
   const migrate = at("bun x medusa db:migrate", "Medusa migration")
   const restart = at("pm2 restart all --update-env", "PM2 restart")
 
   assert.ok(apiBuild < storefrontBuild, "API build must generate routes before Storefront build")
   assert.ok(storefrontBuild < backup, "Storefront build must finish before production backup/migration window")
-  assert.ok(backup < migrate, "verified backup must precede migration")
+  assert.ok(backup < verifiedBackup && verifiedBackup < migrate, "non-empty verified backup must precede migration")
   assert.ok(migrate < restart, "services restart only after migration")
 })
 
