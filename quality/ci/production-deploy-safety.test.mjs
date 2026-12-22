@@ -55,13 +55,15 @@ test("success marker remains guarded behind a successful deployment and all live
 
   // The future activation path may finalize only after all HTTPS checks pass,
   // only for a non-skipped successful deploy, with exact-SHA fences and atomic rename.
-  assert.match(verifyAndFinalize, /Verify live HTTPS endpoints[\\s\\S]*?Finalize successful deployment marker/)
-  assert.match(finalizeStep, /success\\(\\) && steps\\.deploy_server\\.outputs\\.skipped != 'true'/)
-  assert.match(finalizeStep, /Missing or invalid deployed SHA/)
-  assert.match(finalizeStep, /git rev-parse HEAD/)
+  assert.ok(verifyAndFinalize.includes("- name: Verify live HTTPS endpoints"))
+  assert.ok(verifyAndFinalize.includes("- name: Finalize successful deployment marker"))
+  assert.ok(finalizeStep.includes("if: ${{ success() && steps.deploy_server.outputs.skipped != 'true' }}"))
+  assert.ok(finalizeStep.includes("Missing or invalid deployed SHA"))
+  assert.ok(finalizeStep.includes("git rev-parse HEAD"))
   assert.ok(finalizeStep.includes("git ls-remote origin refs/heads/main"))
-  assert.match(finalizeStep, /\\.deploy-oracle-last-success-sha-v2/)
+  assert.ok(finalizeStep.includes(".deploy-oracle-last-success-sha-v2"))
   assert.ok(finalizeStep.includes('mv -f "$TEMP_MARKER" "$MARKER_FILE"'))
+
 })
 
 test("changed production deployments fail closed and legacy live-tree mutation commands are absent", () => {
