@@ -24,6 +24,10 @@ test("ACL defaults to deny-all and grants no wildcard commands, keys, or channel
     .filter((line) => /^\s*user\s/.test(line))
     .join("\n")
   assert.doesNotMatch(activeRules, /\+@all|~\*|&\*/)
+  assert.ok(
+    acl.split(/\r?\n/).filter(Boolean).every((line) => /^\s*user\s/.test(line)),
+    "Redis ACL file must contain only user directives; Redis 7.4 rejects comment/blank lines."
+  )
   assert.match(runbook, /zero command\/key\/channel permissions/)
   assert.match(runbook, /smallest allowlist/)
 })

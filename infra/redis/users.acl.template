@@ -1,8 +1,3 @@
-# Redis 7.4 ACL template — NEVER commit real passwords or SHA-256 hashes.
-# This file is intentionally deny-all until real command/key/channel use is audited.
-# Do not add +@all, ~*, or &*. Grant only explicit commands and key/channel prefixes
-# proven necessary by isolated integration tests and production consumer inventory.
-
 user default off resetkeys resetchannels -@all
 user medusa_session on >REPLACE_WITH_STRONG_SESSION_PASSWORD resetkeys resetchannels -@all
 user medusa_events on >REPLACE_WITH_STRONG_EVENTS_PASSWORD resetkeys resetchannels -@all
