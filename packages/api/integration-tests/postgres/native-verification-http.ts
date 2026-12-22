@@ -163,6 +163,57 @@ export async function verifyNativeHttp(
     assert.equal(JSON.stringify(await pg("provider_identity").orderBy("id")), providersBeforeCross)
     assert.equal(JSON.stringify(await pg("notification").orderBy("id")), notificationsBeforeCross)
 
+    // The built-in Medusa confirm path is public too. Ensure the project
+    // route override applies the same row lock, so it cannot bypass Storefront.
+    const nativeEmail = "native-confirm-" + randomBytes(8).toString("hex") + "@example.invalid"
+    const nativePassword = "Native9!" + randomBytes(16).toString("base64url")
+    const nativeMobile = "+90555" + String(randomInt(1_000_000, 9_999_999))
+    const nativeRegistration = await verifyPersonalRegistrationHttp(container, {
+      email: nativeEmail,
+      password: nativePassword,
+      mobilePhone: nativeMobile,
+      messages: registrationContext.messages,
+      smtpRecipients: registrationContext.smtpRecipients,
+    })
+    const nativeLink = nativeRegistration.message.match(/https:\/\/shop\.example\.invalid\/auth\/verify-email\?token=([^\s"<>]+)/)
+    assert.ok(nativeLink, "Native endpoint probe registration must receive its own SMTP verification link")
+    const nativeToken = decodeURIComponent(nativeLink[1])
+    const nativeTokenHash = createHash("sha256").update(nativeToken).digest("hex")
+    const nativePending = await pg("auth_verification")
+      .where({ auth_identity_id: nativeRegistration.identityId, entity_type: "email", entity_id: nativeEmail })
+      .whereRaw("provider_metadata->>'token_hash' = ?", [nativeTokenHash])
+      .whereNull("deleted_at").first()
+    assert.ok(nativePending && !nativePending.verified_at)
+    const confirmNative = () => fetch(origin + "/auth/verification/confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: nativeToken, code_provider: "token" }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15000),
+    })
+    const nativeConcurrent = await Promise.all([confirmNative(), confirmNative()])
+    const nativeBodies = await Promise.all(nativeConcurrent.map(async response => ({
+      status: response.status,
+      body: await response.json() as Record<string, unknown>,
+      cache: response.headers.get("cache-control") ?? "",
+      referrer: response.headers.get("referrer-policy"),
+      hasCookie: response.headers.has("set-cookie"),
+    })))
+    assert.equal(nativeBodies.filter(result => result.status === 200 &&
+      result.body.entity_type === "email" && result.body.code_provider === "token").length, 1,
+    "Native Medusa confirmation must allow exactly one concurrent winner")
+    assert.equal(nativeBodies.filter(result => result.status === 409).length, 1,
+      "Native Medusa confirmation must reject the losing replay")
+    for (const result of nativeBodies) {
+      assert.ok(/no-store/.test(result.cache) && result.referrer === "no-referrer" && !result.hasCookie)
+      assert.ok(!JSON.stringify(result.body).includes(nativeToken) &&
+        !JSON.stringify(result.body).includes(nativeTokenHash) &&
+        !JSON.stringify(result.body).includes(nativeRegistration.identityId))
+    }
+    const nativeConfirmed = await pg("auth_verification").where({ id: nativePending.id }).first()
+    assert.ok(nativeConfirmed?.verified_at, "Native Medusa route must durably consume its token")
+    process.stdout.write("PASS native verification route race: one native confirmation winner and one consumed replay across concurrent requests\\n")
+
     const firstLogin = await fetch(origin + "/personal/session", {
       method: "POST",
       headers: { Origin: origin, "Content-Type": "application/json" },
@@ -492,6 +543,7 @@ export async function verifyNativeHttp(
     assert.ok([token, tokenHash, staleToken, staleTokenHash, recipient, identityId, initial.id,
       crossEmail, crossPassword, crossToken, crossTokenHash, crossRegistration.identityId,
       browserRegistrationEmail, browserRegistrationPassword,
+      nativeEmail, nativePassword, nativeToken, nativeTokenHash, nativeRegistration.identityId,
       registrationContext.password].every(secret => logs.every(line => !line.includes(secret))),
     "Private verification data entered native test logs")
     process.stdout.write("PASS verification HTTP POST: explicit confirmation, committed PostgreSQL verified_at readback, consumed GET and replay rejection, stable identity/domain/notification snapshots\n")
