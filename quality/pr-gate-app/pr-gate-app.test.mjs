@@ -325,7 +325,7 @@ test('webhook service retries when PR head moves during invalidation', async () 
   const store = { has: async () => false, markProcessed: async () => {} }
   const service = createWebhookService({ config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' }, github, deliveryStore: store, logger: { info() {}, warn() {} } })
   const payload = { repository: repoPayload, installation, action: 'submitted', pull_request: { number: 17 } }
-  const result = await service.handle({ event: 'pull_request_review', deliveryId: '22345678-1234-4123-8123-123456789012', payload })
+  const result = await service.handle({ event: 'pull_request_review', deliveryId: '22345678-1234-4123-8123-123456789012', payload, allowLargeFanout: true })
   assert.equal(result.outcomes[0].headSha, shaB)
   assert.deepEqual(pending.map(item => item.headSha), [shaA, shaB])
 })
