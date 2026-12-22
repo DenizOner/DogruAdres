@@ -165,7 +165,7 @@ Do not add the context while the service is unavailable, uninstalled, or unteste
 14. Failed-delivery recovery ignores another repository/installation, does not redeliver permanent 4xx, and redelivers only transient timeout/408/429/5xx failures.
 15. Initial reconciliation -> each open PR on main has a pending check before the context is made required.
 
-Also run actionlint/zizmor and the repository's independent read-only review + GAP process. GitHub webhook delivery is asynchronous; combine this App with a controlled merge policy/merge queue if a stronger final race barrier is required. Do not claim atomic event-to-merge exclusion until the merge path is independently enforced and tested.
+Also run actionlint/zizmor and the repository's independent read-only review + GAP process. GitHub webhook delivery is asynchronous. The current repository is public and owned by a personal user account, so it is not eligible for GitHub Merge Queue under the documented availability (public organization repositories, or private organization repositories on GitHub Enterprise Cloud): https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue. For a stronger final race barrier on this repository, the viable future path is a separately owner-approved controlled merge orchestrator plus ruleset restrictions that prevent direct main updates. Do not claim atomic event-to-merge exclusion until that merge path is independently enforced and tested. If repository ownership/visibility later changes to an eligible organization configuration, merge_group integration can be reconsidered as a separate design.
 
 ## Current delivery boundary
 
