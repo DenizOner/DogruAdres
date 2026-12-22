@@ -87,29 +87,32 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     return data
   }
 
+  async function paginated(token, initialPath, { maxPages = 20, maxItems = 2000 } = {}) {
+    const output = []
+    let path = initialPath
+    for (let page = 0; path && page < maxPages; page++) {
+      const { data, headers } = await request(path, { token })
+      if (!Array.isArray(data)) throw Error('GitHub returned an invalid paginated list')
+      output.push(...data)
+      if (output.length > maxItems) throw Error('GitHub paginated result exceeds the configured safety limit')
+      const link = headers.get('link') ?? ''
+      const next = link.split(',').find(part => /rel="next"/.test(part))
+      path = next ? next.match(/<([^>]+)>/)?.[1]?.replace(apiBase, '') ?? null : null
+    }
+    if (path) throw Error('GitHub pagination exceeded the configured page limit')
+    return output
+  }
+
   async function listPullRequestsForSha(installationId, sha) {
     if (!SHA40.test(sha ?? '')) throw Error('Invalid commit SHA for pull request lookup')
     const token = await getInstallationToken(installationId)
-    const path = '/repos/' + REPOSITORY + '/commits/' + sha + '/pulls?per_page=100'
-    const { data } = await request(path, { token })
-    if (!Array.isArray(data)) throw Error('GitHub returned an invalid pull request list for commit')
-    return data
+    return paginated(token, '/repos/' + REPOSITORY + '/commits/' + sha + '/pulls?per_page=100')
   }
 
   async function listOpenPullRequests(installationId, base = DEFAULT_BRANCH) {
     const token = await getInstallationToken(installationId)
-    const output = []
-    let path = '/repos/' + REPOSITORY + '/pulls?state=open&base=' + encodeURIComponent(base) + '&per_page=100'
-    for (let page = 0; page < 10 && path; page++) {
-      const { data, headers } = await request(path, { token })
-      if (!Array.isArray(data)) throw Error('GitHub returned an invalid open PR list')
-      output.push(...data)
-      const link = headers.get('link') ?? ''
-      const next = link.split(',').find(part => /rel="next"/.test(part))
-      path = next ? next.match(/<([^>]+)>/)?.[1]?.replace(apiBase, '') ?? null : null
-      if (output.length > 1000) throw Error('Initial PR reconciliation exceeds the 1000-PR safety limit')
-    }
-    return output
+    return paginated(token, '/repos/' + REPOSITORY + '/pulls?state=open&base=' + encodeURIComponent(base) + '&per_page=100',
+      { maxPages: 10, maxItems: 1000 })
   }
 
   async function createPendingCheck(installationId, { prNumber, headSha, deliveryId, reason }) {
@@ -133,9 +136,9 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
 
   async function listCheckRuns(installationId, headSha) {
     if (!SHA40.test(headSha ?? '')) throw Error('Invalid check-run head SHA')
-    const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY + '/commits/' + headSha + '/check-runs?filter=all&per_page=100')
-    if (!Array.isArray(data?.check_runs)) throw Error('GitHub returned an invalid check-run list')
-    return data.check_runs
+    const token = await getInstallationToken(installationId)
+    return paginated(token, '/repos/' + REPOSITORY + '/commits/' + headSha + '/check-runs?filter=all&per_page=100',
+      { maxPages: 20, maxItems: 2000 })
   }
 
   async function completeCheckRun(installationId, checkRunId, { conclusion, summary }) {
