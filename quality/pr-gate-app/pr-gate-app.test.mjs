@@ -254,6 +254,46 @@ test('failed webhook recovery retries only transient failures for the exact App 
   assert.equal(stats.permanentFailures, 1)
 })
 
+test('startup reconciliation places every open main PR into exact-HEAD pending state', async () => {
+  const prs = [pullRequest(17, shaA), pullRequest(18, shaB, 'closed'), { ...pullRequest(19, shaA), base: { ref: 'release' } }]
+  const pending = []
+  const github = {
+    listOpenPullRequests: async () => prs,
+    getPullRequest: async (_installation, number) => prs.find(pr => pr.number === number),
+    createPendingCheck: async (_installation, input) => {
+      pending.push(input)
+      return { id: 900 + pending.length, head_sha: input.headSha, name: FRESHNESS_CONTEXT, status: 'in_progress', app: { id: appId } }
+    }
+  }
+  const result = await reconcileOpenPullRequests({
+    config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' },
+    github, logger: { info() {} }
+  })
+  assert.deepEqual(result.map(item => item.pr), [17])
+  assert.deepEqual(pending.map(item => item.headSha), [shaA])
+  assert.equal(result[0].state, 'pending')
+})
+
+test('startup reconciliation retries when the PR head changes while pending is created', async () => {
+  const current = pullRequest(17, shaB)
+  const heads = [shaA, shaB]
+  const pending = []
+  const github = {
+    listOpenPullRequests: async () => [current],
+    getPullRequest: async () => ({ ...current, head: { sha: heads.shift() ?? shaB } }),
+    createPendingCheck: async (_installation, input) => {
+      pending.push(input.headSha)
+      return { id: 990 + pending.length, head_sha: input.headSha, name: FRESHNESS_CONTEXT, status: 'in_progress', app: { id: appId } }
+    }
+  }
+  const result = await reconcileOpenPullRequests({
+    config: { appId, installationId, repository: REPOSITORY, defaultBranch: 'main' },
+    github, logger: { info() {}, warn() {} }
+  })
+  assert.deepEqual(pending, [shaA, shaB])
+  assert.equal(result[0].head, shaB)
+})
+
 test('webhook service reads the current PR head instead of trusting an event snapshot', async () => {
   const pending = []
   const processed = new Set()
