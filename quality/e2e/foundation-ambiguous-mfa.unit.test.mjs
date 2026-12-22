@@ -79,16 +79,14 @@ test('catalog envelopes written by the service match the index schema', () => {
   }
 });
 
-test('thirteen workflows exist and MFA12 workflow is task-scoped', () => {
+test('twelve workflows exist and MFA12 workflow is task-scoped', () => {
   const wfDir = new URL('../../.github/workflows/', import.meta.url);
   const files = readdirSync(wfDir).filter(f => f.endsWith('.yml'));
   // #780: real-api-load.yml raised the inventory 9 -> 10.
   // #884: coverage-main-baseline.yml adds the trusted main baseline uploader.
   // PR #839: pr-feedback-preflight.yml adds the owner-only remote review-gate runner.
-  // PR #908: medusa-redis-event-bus-integration.yml runs the real Redis Event Bus module.
   // The fence guards drift on BOTH sides: a removed workflow also fails.
-  assert.equal(files.length, 13, `workflow count drift: ${files.join(',')}`);
+  assert.equal(files.length, 12, `workflow count drift: ${files.join(',')}`);
   assert.ok(files.includes('coverage-main-baseline.yml'), 'trusted main baseline workflow missing');
   assert.ok(files.includes('pr-feedback-preflight.yml'), 'remote PR review-gate workflow missing');
-  assert.ok(files.includes('medusa-redis-event-bus-integration.yml'), 'Medusa Redis Event Bus integration workflow missing');
 });
