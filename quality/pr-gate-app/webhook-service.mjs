@@ -44,14 +44,14 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         if (!shouldInvalidatePullRequest(pr, config.defaultBranch))
           return { prNumber, invalidated: false, reason: 'pull_request_not_open_on_default_branch' }
         const headSha = pr.head.sha
+        // Advance generation before publishing pending. A finalizer that runs
+        // after this point must observe the newer generation and cannot write
+        // success from a pre-existing preflight run.
+        const generation = await deliveryStore.bumpPrGeneration({ prNumber, headSha, deliveryId })
         const status = await github.createPendingStatus(installationId, {
           prNumber, headSha, deliveryId: deliveryId + ':pr-' + prNumber + ':attempt-' + attempt,
           reason
         })
-        // Serialize the event generation after the pending status is visible.
-        // A finalizer uses the same per-PR lock and cannot publish success from
-        // an older generation once this update has completed.
-        const generation = await deliveryStore.bumpPrGeneration({ prNumber, headSha, deliveryId })
         const latestPr = await github.getPullRequest(installationId, prNumber)
         if (latestPr.state !== 'open') return { prNumber, invalidated: false, reason: 'pull_request_closed_during_invalidation' }
         if (latestPr.base?.ref !== config.defaultBranch) return { prNumber, invalidated: false, reason: 'base_branch_changed_during_invalidation' }
