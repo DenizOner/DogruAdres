@@ -19,11 +19,11 @@
     "status"
   ],
   "default_permissions": {
-    "checks": "write",
+    "checks": "read",
     "pull_requests": "read",
     "issues": "read",
     "actions": "read",
-    "statuses": "read",
+    "statuses": "write",
     "metadata": "read"
   }
 }
