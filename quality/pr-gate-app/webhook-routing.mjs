@@ -14,7 +14,7 @@ function prNumbers(values) {
   return uniqueNumbers((Array.isArray(values) ? values : []).map(item => item?.number))
 }
 
-export function routeWebhook({ event, payload, appId, repository = REPOSITORY }) {
+export function routeWebhook({ event, payload, appId, appSlug, repository = REPOSITORY }) {
   if (!RELEVANT_EVENTS.has(event)) return { ignored: true, reason: 'unsupported_event', prNumbers: [], commitSha: null }
   if (payload?.repository?.full_name !== repository) return { ignored: true, reason: 'repository_mismatch', prNumbers: [], commitSha: null }
   const action = payload.action ?? null
@@ -48,14 +48,21 @@ export function routeWebhook({ event, payload, appId, repository = REPOSITORY })
   if (event === 'workflow_run') {
     const workflow = payload.workflow
     const run = payload.workflow_run
-    if (workflow?.path === PREFLIGHT_WORKFLOW_PATH || workflow?.name === 'PR Feedback Preflight')
-      return { ignored: true, reason: 'preflight_workflow_is_not_ci_evidence', prNumbers: [], commitSha: null }
+    if (workflow?.path === PREFLIGHT_WORKFLOW_PATH || workflow?.name === 'PR Feedback Preflight') {
+      if (!['in_progress', 'completed'].includes(action))
+        return { ignored: true, reason: 'preflight_workflow_action_not_relevant', prNumbers: [], commitSha: null }
+      if (!Number.isSafeInteger(Number(run?.id)) || Number(run.id) < 1)
+        throw Error('Trusted preflight workflow event is missing a valid run ID')
+      return { ignored: false, reason: 'trusted_preflight_workflow_run_' + action,
+        prNumbers: [], commitSha: null, workflowRunId: Number(run.id), workflowRunAction: action }
+    }
     return { ignored: false, reason: 'workflow_run_' + action, prNumbers: prNumbers(run?.pull_requests), commitSha: run?.head_sha ?? null }
   }
   if (event === 'status') {
-    // This App currently publishes Check Runs, not Commit Statuses. Never
-    // suppress a status event by context name alone: another publisher could
-    // reuse the same context and its update must invalidate the PR.
+    const sender = payload.sender
+    if (payload.context === FRESHNESS_CONTEXT && sender?.type === 'Bot' &&
+        typeof appSlug === 'string' && sender.login === appSlug + '[bot]')
+      return { ignored: true, reason: 'own_freshness_commit_status', prNumbers: [], commitSha: null }
     return { ignored: false, reason: 'commit_status_changed', prNumbers: [], commitSha: SHA40.test(payload.sha ?? '') ? payload.sha : null }
   }
   return { ignored: true, reason: 'unhandled_event', prNumbers: [], commitSha: null }
@@ -99,12 +106,15 @@ export function minimizeWebhookPayload(event, payload) {
       path: String(payload.workflow?.path ?? '').slice(0, 500)
     }
     minimal.workflow_run = {
+      id: Number(payload.workflow_run?.id) || null,
+      run_attempt: Number(payload.workflow_run?.run_attempt) || 1,
       head_sha: typeof payload.workflow_run?.head_sha === 'string' ? payload.workflow_run.head_sha : null,
       pull_requests: numbers(payload.workflow_run?.pull_requests).map(number => ({ number }))
     }
   } else if (event === 'status') {
     minimal.context = String(payload.context ?? '').slice(0, 200)
     minimal.sha = typeof payload.sha === 'string' ? payload.sha : null
+    minimal.sender = { login: String(payload.sender?.login ?? '').slice(0, 100), type: String(payload.sender?.type ?? '').slice(0, 30) }
   }
   return minimal
 }
