@@ -1,3 +1,4 @@
 user default off resetkeys resetchannels -@all
 user medusa_session on >REPLACE_WITH_STRONG_SESSION_PASSWORD resetkeys resetchannels -@all
 user medusa_events on >REPLACE_WITH_STRONG_EVENTS_PASSWORD resetkeys resetchannels -@all
+user redis_health on >REPLACE_WITH_STRONG_HEALTH_PASSWORD resetkeys resetchannels -@all +ping

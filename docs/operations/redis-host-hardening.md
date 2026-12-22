@@ -10,7 +10,7 @@ This runbook hardens the existing standalone `redis7` Docker container on `dogru
 - Docker host publish: `127.0.0.1:6379->6379/tcp` (host loopback only). The Redis process is inside a container; binding `127.0.0.1` inside Redis would bind container-loopback and can break traffic forwarded to the container interface.
 - Network: default Docker `bridge`, shared with `postgres16` (confirmed by the read-only inventory). This is an unnecessary peer-network exposure: the API process runs on the host and connects through the loopback-published port, so Redis does not need to share a Docker network with PostgreSQL.
 - Restart policy: `always`
-- Healthcheck: `null` (should be added on recreation)
+- Healthcheck: `null` (current baseline; the hardened template workflow now defines a PING-only `redis_health` ACL identity and verifies the resulting Docker healthcheck in CI)
 - Persistent volume: `redis_data` -> `/data` (rw)
 - Persistence: `appendonly=yes`, `appendfsync=everysec`, `aof_last_write_status=ok`, `rdb_last_bgsave_status=ok`
 - Memory: `used_memory_human=1.07M`, `maxmemory=0`, `maxmemory_policy=noeviction`
@@ -22,7 +22,8 @@ This runbook hardens the existing standalone `redis7` Docker container on `dogru
 2. **Docker boundary:** Keep the Docker host publish bound to `127.0.0.1:6379:6379`. Inside the container, use `bind 0.0.0.0` so Redis accepts Docker-forwarded connections. Move Redis to a dedicated user-defined bridge network containing only Redis; leave `postgres16` on its existing network. The API is host-based and requires only the loopback-published port, so Redis and PostgreSQL do not need container-to-container connectivity. The isolated CI integration creates a dedicated per-run Docker network and asserts Redis has exactly that one network attachment, with loopback-only host publication.
 3. **Memory Budget:** Keep `maxmemory-policy noeviction` (appropriate for BullMQ). The template intentionally leaves `maxmemory` unset; do not activate it until peak session/queue use and host contention are measured, then set a real cap and validate OOM behavior. `noeviction` alone does not bound memory.
 4. **Persistence & Recovery:** Preserve the existing `redis_data` volume; do not remove it during container recreation. Back up `/data/appendonlydir` and `dump.rdb` before maintenance.
-5. **Secret Safety:** Never commit real passwords or ACL hashes. Store `.env` with mode `0600`, mask credentials in all logs/error messages, and rotate passwords on any suspected exposure.
+5. **Healthcheck:** Use a dedicated `redis_health` ACL identity with `+ping` only. Mount its password from a root-owned/Redis-readable secret file, read-only, and configure Docker healthcheck to use `REDISCLI_AUTH` rather than embedding credentials in command arguments or logs. The isolated CI integration verifies `PING=PONG`, denies `GET` with `NOPERM`, and waits for Docker's `healthy` state.
+6. **Secret Safety:** Never commit real passwords or ACL hashes. Store `.env` with mode `0600`, mask credentials in all logs/error messages, and rotate passwords on any suspected exposure.
 
 
 ## Dedicated Docker Network Migration (Production — Not Executed)
@@ -38,3 +39,8 @@ The intended hardened topology is:
 - The network is not published externally; the host port remains loopback-only.
 
 This migration must be performed only after the ACL allowlist, authenticated healthcheck, memory budget, backup/restore and container-recreation plan have been independently reviewed. Container recreation requires preserving the existing `redis_data` volume and verifying the data after recreation. Do not disconnect/recreate the live container merely to achieve this network change, and never remove the existing volume. The CI workflow proves only the isolated network and port-binding contract; it does not change production networking.
+
+
+### Healthcheck secret handling
+
+The hardened ACL template adds `redis_health` with permission for `PING` only. On container recreation, provision a separate random password outside the repository, mount it read-only at `/run/secrets/redis-health-password`, and set file ownership so the Redis container user can read it. Docker's healthcheck reads that file into `REDISCLI_AUTH` for `redis-cli --user redis_health PING`; the password must never appear in command-line arguments, Docker labels, or logs. The CI test uses a disposable password file and proves this identity cannot read application keys.

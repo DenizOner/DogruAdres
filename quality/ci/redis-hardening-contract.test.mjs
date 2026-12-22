@@ -32,6 +32,17 @@ test("ACL defaults to deny-all and grants no wildcard commands, keys, or channel
   assert.match(runbook, /smallest allowlist/)
 })
 
+
+test("Redis healthcheck identity is restricted to PING", () => {
+  assert.match(acl, /^user redis_health on >REPLACE_WITH_STRONG_HEALTH_PASSWORD resetkeys resetchannels -@all \\+ping$/m)
+  assert.match(workflow, /--health-cmd/)
+  assert.match(workflow, /--health-interval 5s/)
+  assert.match(workflow, /health_state/)
+  assert.match(workflow, /redis-health-password:ro/)
+  assert.match(workflow, /redis-cli --user redis_health --raw PING/)
+  assert.match(workflow, /redis_health must not read application data/)
+})
+
 test("memory limit remains an explicit deployment blocker until measured", () => {
   assert.match(config, /^# maxmemory <measured-limit-e\.g\.-2gb>$/m)
   assert.match(runbook, /Do not activate this template until/)

@@ -40,23 +40,27 @@ jobs:
           REDIS_NETWORK="dogruadres-redis-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           SESSION_PASS="$(openssl rand -hex 32)"
           EVENTS_PASS="$(openssl rand -hex 32)"
+          HEALTH_PASS="$(openssl rand -hex 32)"
+          HEALTH_FILE="$RUNNER_TEMP/dogruadres-redis-health-password"
           OBSERVER_PASS="$(openssl rand -hex 32)"
           PERSISTENCE_KEY="ci:redis-hardening:persistence-probe"
           PERSISTENCE_VALUE="$(openssl rand -hex 24)"
-          trap 'docker rm -f redis-acl-template-test >/dev/null 2>&1 || true; docker volume rm "$DATA_VOLUME" >/dev/null 2>&1 || true; docker network rm "$REDIS_NETWORK" >/dev/null 2>&1 || true; rm -f "$ACL_FILE" "$CONF_FILE"' EXIT
+          trap 'docker rm -f redis-acl-template-test >/dev/null 2>&1 || true; docker volume rm "$DATA_VOLUME" >/dev/null 2>&1 || true; docker network rm "$REDIS_NETWORK" >/dev/null 2>&1 || true; rm -f "$ACL_FILE" "$CONF_FILE" "$HEALTH_FILE"' EXIT
 
           sed \
             -e "s/REPLACE_WITH_STRONG_SESSION_PASSWORD/$SESSION_PASS/" \
             -e "s/REPLACE_WITH_STRONG_EVENTS_PASSWORD/$EVENTS_PASS/" \
+            -e "s/REPLACE_WITH_STRONG_HEALTH_PASSWORD/$HEALTH_PASS/" \
             infra/redis/users.acl.template > "$ACL_FILE"
+          printf '%s\n' "$HEALTH_PASS" > "$HEALTH_FILE"
           # This privileged observer exists only in the disposable CI container.
           # It is never written to the checked-in ACL template or used by apps.
           printf '%s\n' "user ci_observer on >$OBSERVER_PASS resetkeys resetchannels +@all ~* &*" >> "$ACL_FILE"
           cp infra/redis/redis.hardened.conf.template "$CONF_FILE"
-          chmod 600 "$ACL_FILE" "$CONF_FILE"
+          chmod 600 "$ACL_FILE" "$CONF_FILE" "$HEALTH_FILE"
           REDIS_UID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -u redis')"
           REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
-          sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE" "$CONF_FILE"
+          sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE" "$CONF_FILE" "$HEALTH_FILE"
           docker volume create "$DATA_VOLUME" >/dev/null
           docker network create "$REDIS_NETWORK" >/dev/null
 
@@ -66,9 +70,14 @@ jobs:
               --network "$REDIS_NETWORK" \
               --network-alias redis \
               --publish 127.0.0.1:16379:6379 \
+              --health-cmd 'REDISCLI_AUTH="$(cat /run/secrets/redis-health-password)" redis-cli --user redis_health --raw PING | grep -qx PONG' \
+              --health-interval 5s \
+              --health-timeout 3s \
+              --health-retries 5 \
               --volume "$DATA_VOLUME:/data" \
               --volume "$ACL_FILE:/usr/local/etc/redis/users.acl:ro" \
               --volume "$CONF_FILE:/usr/local/etc/redis/redis.conf:ro" \
+              --volume "$HEALTH_FILE:/run/secrets/redis-health-password:ro" \
               redis:7.4.12-alpine \
               redis-server /usr/local/etc/redis/redis.conf >/dev/null
           }
@@ -76,12 +85,14 @@ jobs:
           wait_redis() {
             for attempt in $(seq 1 30); do
               state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
-              [ "$state" = "running" ] && break
+              health_state="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' redis-acl-template-test 2>/dev/null || true)"
+              [ "$state" = "running" ] && [ "$health_state" = "healthy" ] && break
               sleep 1
             done
             state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
-            if [ "$state" != "running" ]; then
-              echo "FAIL: hardened Redis config did not start (state=$state)"
+            health_state="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' redis-acl-template-test 2>/dev/null || true)"
+            if [ "$state" != "running" ] || [ "$health_state" != "healthy" ]; then
+              echo "FAIL: hardened Redis config/ACL healthcheck did not become healthy (state=$state health=$health_state)"
               docker inspect --format 'container_error={{.State.Error}}' redis-acl-template-test 2>/dev/null || true
               docker logs --tail=40 redis-acl-template-test 2>/dev/null || true
               return 1
@@ -146,6 +157,20 @@ jobs:
           set -e
           if ! printf '%s' "$wrong" | grep -qi 'WRONGPASS\|NOAUTH'; then
             echo "FAIL: invalid ACL credentials were not rejected (exit=$wrong_rc)"
+            exit 1
+          fi
+
+          # The healthcheck identity is intentionally limited to PING only.
+          health_ping="$(docker exec -e REDISCLI_AUTH="$HEALTH_PASS" redis-acl-template-test \
+            redis-cli --user redis_health --raw PING)"
+          test "$health_ping" = "PONG"
+          set +e
+          health_get="$(docker exec -e REDISCLI_AUTH="$HEALTH_PASS" redis-acl-template-test \
+            redis-cli --user redis_health --raw GET "$PERSISTENCE_KEY" 2>&1)"
+          health_get_rc=$?
+          set -e
+          if ! printf '%s' "$health_get" | grep -qi 'NOPERM'; then
+            echo "FAIL: redis_health must not read application data (exit=$health_get_rc)"
             exit 1
           fi
 
