@@ -68,7 +68,7 @@ test("valid production configuration selects Redis Event Bus with bounded retent
       redisUrl: url,
       jobOptions: {
         attempts: 1,
-        removeOnComplete: { age: 3600, count: 1000 },
+        removeOnComplete: { age: 86400, count: 1000 },
         removeOnFail: { age: 604800, count: 1000 },
       },
     },

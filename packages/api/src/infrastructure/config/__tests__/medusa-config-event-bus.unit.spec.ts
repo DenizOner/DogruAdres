@@ -97,7 +97,7 @@ describe("Medusa Redis Event Bus configuration", () => {
     expect(eventModule.options.redisUrl).toBe(process.env.EVENTS_REDIS_URL)
     expect(eventModule.options.jobOptions.attempts).toBe(1)
     expect(eventModule.options.jobOptions.removeOnComplete).toEqual({
-      age: 3600,
+      age: 86400,
       count: 1000,
     })
     expect(eventModule.options.jobOptions.removeOnFail).toEqual({

@@ -61,8 +61,11 @@ export function resolveEventBusModules(
         jobOptions: {
           // Auth email subscribers currently have external side effects that
           // are not proven idempotent. Keep one attempt until that is fixed.
+          // Medusa 2.22.3 logs/returns subscriber errors on the final attempt;
+          // it does not necessarily put them in BullMQ's failed-job set.
+          // Retain completed jobs for investigation as well as failed jobs.
           attempts: 1,
-          removeOnComplete: { age: 60 * 60, count: 1000 },
+          removeOnComplete: { age: 24 * 60 * 60, count: 1000 },
           removeOnFail: { age: 7 * 24 * 60 * 60, count: 1000 },
         },
       },
