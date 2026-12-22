@@ -258,6 +258,20 @@ class TaskChrome {
     assert.ok(!result.exceptionDetails,"Chrome appearance probe evaluation")
     return result.result?.value
   }
+  private async callFunctionOnWindow(functionDeclaration:string,args:unknown[]=[]){
+    const target=await this.send("Runtime.evaluate",{expression:"window",returnByValue:false})
+    const objectId=target.result?.objectId
+    assert.ok(typeof objectId==="string","Chrome window object must be addressable")
+    const result=await this.send("Runtime.callFunctionOn",{
+      objectId,
+      functionDeclaration,
+      arguments:args.map(value=>({value})),
+      returnByValue:true,
+      awaitPromise:true,
+    })
+    assert.ok(!result.exceptionDetails,"Chrome appearance function probe evaluation")
+    return result.result?.value
+  }
   async appearancePreferencesAcceptance(sessionCookie:string){
     const installed=await this.send("Network.setCookie",{
       name:"da_session",value:sessionCookie,url:this.origin+"/personal",
@@ -270,7 +284,7 @@ class TaskChrome {
     const readClient=async()=>this.inspect(`(()=>{const f=document.getElementById("personal-appearance-panel");const raw=document.cookie.split(";").map(v=>v.trim()).find(v=>v.startsWith("da_appearance="));return {theme:document.documentElement.getAttribute("data-theme"),mode:document.documentElement.getAttribute("data-theme-mode"),lang:document.documentElement.lang,dir:document.documentElement.dir,background:getComputedStyle(document.body).backgroundColor,prefersDark:window.matchMedia("(prefers-color-scheme: dark)").matches,uiLocale:f.elements.ui_locale.value,currency:f.elements.display_currency.value,country:f.elements.navigation_country.value,themeSelect:f.elements.theme_mode.value,cookieRaw:raw||null,cookie:raw?JSON.parse(decodeURIComponent(raw.slice(14))):null,status:document.getElementById("personal-appearance-status")?.textContent||""}})()`)
     const readServer=async()=>this.inspect(`(async()=>{const r=await fetch("/personal/appearance",{credentials:"same-origin"});const d=await r.json();return {status:r.status,preferences:d.preferences}})()`)
     const setValues=async(values:{ui_locale:string;display_currency:string;navigation_country:string;theme_mode:string})=>{
-      const ok=await this.inspect(`(()=>{const f=document.getElementById("personal-appearance-panel");if(!f)return false;const values=${JSON.stringify(values)};for(const [name,value] of Object.entries(values)){const field=f.elements.namedItem(name);if(!field)return false;field.value=value;field.dispatchEvent(new Event("change",{bubbles:true}));}return true})()`)
+      const ok=await this.callFunctionOnWindow("function(values){const f=document.getElementById('personal-appearance-panel');if(!f)return false;for(const [name,value] of Object.entries(values)){const field=f.elements.namedItem(name);if(!field)return false;field.value=value;field.dispatchEvent(new Event('change',{bubbles:true}));}return true}",[values])
       assert.equal(ok,true,"Chrome appearance controls must be available")
     }
     const clickSave=async()=>{
@@ -282,7 +296,7 @@ class TaskChrome {
     const save=async(values:{ui_locale:string;display_currency:string;navigation_country:string;theme_mode:string})=>{
       await setValues(values)
       await clickSave()
-      await wait(async()=>Boolean(await this.inspect(`(async()=>{const r=await fetch("/personal/appearance",{credentials:"same-origin"});const d=await r.json();const f=document.getElementById("personal-appearance-panel");const raw=document.cookie.split(";").map(v=>v.trim()).find(v=>v.startsWith("da_appearance="));const cookie=raw?JSON.parse(decodeURIComponent(raw.slice(14))):null;const p=d.preferences||{};const status=document.getElementById("personal-appearance-status")?.textContent||"";return r.ok&&${JSON.stringify(["ui_locale","display_currency","navigation_country","theme_mode"])}.every(k=>p[k]===${JSON.stringify(values)}[k]&&cookie?.[k]===${JSON.stringify(values)}[k]&&f.elements[k].value===${JSON.stringify(values)}[k])&&status.includes("tercihleri kaydedildi")})()`)),15000)
+      await wait(async()=>Boolean(await this.callFunctionOnWindow("async function(expected){const r=await fetch('/personal/appearance',{credentials:'same-origin'});const d=await r.json();const f=document.getElementById('personal-appearance-panel');const raw=document.cookie.split(';').map(v=>v.trim()).find(v=>v.startsWith('da_appearance='));const cookie=raw?JSON.parse(decodeURIComponent(raw.slice(14))):null;const p=d.preferences||{};const status=document.getElementById('personal-appearance-status')?.textContent||'';const keys=['ui_locale','display_currency','navigation_country','theme_mode'];return r.ok&&keys.every(k=>p[k]===expected[k]&&cookie?.[k]===expected[k]&&f.elements[k].value===expected[k])&&status.includes('tercihleri kaydedildi')}",[values])),15000)
       return readClient()
     }
 
