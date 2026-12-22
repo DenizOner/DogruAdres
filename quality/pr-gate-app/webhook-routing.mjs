@@ -1,5 +1,5 @@
 import {
-  DEFAULT_BRANCH, FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, MAX_PR_FANOUT, PREFLIGHT_WORKFLOW_PATH,
+  DEFAULT_BRANCH, FINAL_GATE_APP_ID, FINAL_GATE_CONTEXT, FRESHNESS_CONTEXT, MAX_PR_FANOUT, PREFLIGHT_WORKFLOW_PATH,
   RELEVANT_EVENTS, REPOSITORY, SHA40
 } from './constants.mjs'
 
@@ -33,8 +33,11 @@ export function routeWebhook({ event, payload, appId, repository = REPOSITORY })
   }
   if (event === 'check_run') {
     const check = payload.check_run
-    if (check?.name === FRESHNESS_CONTEXT || check?.name === FINAL_GATE_CONTEXT)
-      return { ignored: true, reason: 'own_gate_check_run', prNumbers: [], commitSha: null }
+    const publisherAppId = Number(check?.app?.id)
+    if (check?.name === FRESHNESS_CONTEXT && publisherAppId === appId)
+      return { ignored: true, reason: 'own_freshness_check_run', prNumbers: [], commitSha: null }
+    if (check?.name === FINAL_GATE_CONTEXT && publisherAppId === FINAL_GATE_APP_ID)
+      return { ignored: true, reason: 'trusted_final_gate_check_run', prNumbers: [], commitSha: null }
     return { ignored: false, reason: 'check_run_' + action, prNumbers: prNumbers(check?.pull_requests), commitSha: check?.head_sha ?? null }
   }
   if (event === 'check_suite') {
@@ -50,8 +53,9 @@ export function routeWebhook({ event, payload, appId, repository = REPOSITORY })
     return { ignored: false, reason: 'workflow_run_' + action, prNumbers: prNumbers(run?.pull_requests), commitSha: run?.head_sha ?? null }
   }
   if (event === 'status') {
-    if ([FRESHNESS_CONTEXT, FINAL_GATE_CONTEXT].includes(payload.context))
-      return { ignored: true, reason: 'own_gate_status', prNumbers: [], commitSha: null }
+    // This App currently publishes Check Runs, not Commit Statuses. Never
+    // suppress a status event by context name alone: another publisher could
+    // reuse the same context and its update must invalidate the PR.
     return { ignored: false, reason: 'commit_status_changed', prNumbers: [], commitSha: SHA40.test(payload.sha ?? '') ? payload.sha : null }
   }
   return { ignored: true, reason: 'unhandled_event', prNumbers: [], commitSha: null }
