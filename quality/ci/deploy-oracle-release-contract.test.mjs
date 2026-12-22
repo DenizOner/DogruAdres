@@ -221,7 +221,8 @@ test("successful activate() EXIT trap retains state after function-local scope e
 
 test("EXIT cleanup retains state and activation lock when rollback fails", async () => {
   const match = script.match(/activation_exit_cleanup\(\) \{[\s\S]*?\n\}/)
-  assert.ok(match, "global EXIT cleanup function must exist")
+  const release = script.match(/release_lock\(\) \{[\s\S]*?\n\}/)
+  assert.ok(match && release, "global EXIT cleanup and run-owned lock release functions must exist")
   const { mkdtempSync, mkdirSync, writeFileSync, existsSync, rmSync } = await import("node:fs")
   const { join } = await import("node:path")
   const { tmpdir } = await import("node:os")
