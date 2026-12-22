@@ -72,20 +72,33 @@ jobs:
         run: |
           set -euo pipefail
           bun run build
-          test -f .next/standalone/server.js
+          if [ -f .next/standalone/server.js ]; then
+            SERVER_FILE=".next/standalone/server.js"
+          elif [ -f .next/standalone/apps/storefront/server.js ]; then
+            SERVER_FILE=".next/standalone/apps/storefront/server.js"
+          else
+            SERVER_FILE="$(find .next/standalone -type d -name node_modules -prune -o -type f -name server.js -print -quit)"
+          fi
+          if [ -z "$SERVER_FILE" ]; then
+            echo "FAIL: Next standalone server.js missing from traced output."
+            find .next/standalone -maxdepth 6 -not -path '*/node_modules/*' -print | head -n 120 || true
+            exit 1
+          fi
+          SERVER_DIR="$(dirname "$SERVER_FILE")"
+          echo "Resolved standalone server entrypoint inside .next/standalone."
           if [ -d public ]; then
-            mkdir -p .next/standalone/public
-            cp -a public/. .next/standalone/public/
+            mkdir -p "$SERVER_DIR/public"
+            cp -a public/. "$SERVER_DIR/public/"
           fi
-          mkdir -p .next/standalone/.next/static
+          mkdir -p "$SERVER_DIR/.next/static"
           if [ -d .next/static ]; then
-            cp -a .next/static/. .next/standalone/.next/static/
+            cp -a .next/static/. "$SERVER_DIR/.next/static/"
           fi
-          test -d .next/standalone/.next/static
+          test -d "$SERVER_DIR/.next/static"
 
           LOG="$RUNNER_TEMP/storefront-standalone-smoke.log"
           (
-            cd .next/standalone
+            cd "$SERVER_DIR"
             NODE_ENV=production PORT=18080 HOSTNAME=127.0.0.1 node server.js
           ) >"$LOG" 2>&1 &
           SERVER_PID=$!

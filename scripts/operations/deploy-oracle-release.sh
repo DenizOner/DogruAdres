@@ -297,6 +297,22 @@ activation_exit_cleanup() {
   exit "$exit_code"
 }
 
+resolve_standalone_dir() {
+  local root="$1"
+  if [[ -f "$root/server.js" ]]; then
+    printf '%s\n' "$root"
+    return 0
+  fi
+  if [[ -f "$root/apps/storefront/server.js" ]]; then
+    printf '%s\n' "$root/apps/storefront"
+    return 0
+  fi
+  local -a matches=()
+  mapfile -t matches < <(find "$root" -type d -name node_modules -prune -o -type f -name server.js -print)
+  [[ \${#matches[@]} -eq 1 ]] || die "Expected one standalone server.js entrypoint beneath .next/standalone; found \${#matches[@]}."
+  dirname "\${matches[0]}"
+}
+
 build_release() {
   local sha="$1" id="$2" release="$RELEASES/$2"
   [[ ! -e "$release" ]] || die "Release directory already exists."
@@ -311,17 +327,19 @@ build_release() {
   (cd "$release/packages/api" && NODE_ENV=production "$BUN_BIN" run build) >&2
   (cd "$release/apps/storefront" && NODE_ENV=production "$BUN_BIN" run build) >&2
 
-  local standalone="$release/apps/storefront/.next/standalone"
-  [[ -f "$standalone/server.js" ]] || die "Next standalone server.js was not built."
+  local standalone_root="$release/apps/storefront/.next/standalone"
+  local standalone_dir
+  standalone_dir="$(resolve_standalone_dir "$standalone_root")"
+  [[ -f "$standalone_dir/server.js" ]] || die "Resolved Next standalone server.js is missing."
   if [[ -d "$release/apps/storefront/public" ]]; then
-    mkdir -p "$standalone/public"
-    cp -a "$release/apps/storefront/public/." "$standalone/public/"
+    mkdir -p "$standalone_dir/public"
+    cp -a "$release/apps/storefront/public/." "$standalone_dir/public/"
   fi
   if [[ -d "$release/apps/storefront/.next/static" ]]; then
-    mkdir -p "$standalone/.next/static"
-    cp -a "$release/apps/storefront/.next/static/." "$standalone/.next/static/"
+    mkdir -p "$standalone_dir/.next/static"
+    cp -a "$release/apps/storefront/.next/static/." "$standalone_dir/.next/static/"
   fi
-  wire_standalone_env "$standalone"
+  wire_standalone_env "$standalone_dir"
   printf '%s\n' "$release"
 }
 
@@ -377,8 +395,10 @@ activate() {
   capture_state "$pm2_json" "$previous_link" "$previous_marker"
   rm -f "$pm2_json"
 
+  local standalone_dir
+  standalone_dir="$(resolve_standalone_dir "$release/apps/storefront/.next/standalone")"
   start_api "$API_PROBE" "$release/packages/api" 19090
-  start_store_standalone "$STORE_PROBE" "$release/apps/storefront/.next/standalone" 18080
+  start_store_standalone "$STORE_PROBE" "$standalone_dir" 18080
   health 19090 18080 || die "Release smoke check failed."
   delete_pm2 "$API_PROBE"
   delete_pm2 "$STORE_PROBE"
@@ -387,7 +407,7 @@ activate() {
   delete_pm2 "$API_NAME"
   delete_pm2 "$STORE_NAME"
   start_api "$API_NAME" "$release/packages/api" 9000
-  start_store_standalone "$STORE_NAME" "$release/apps/storefront/.next/standalone" 8000
+  start_store_standalone "$STORE_NAME" "$standalone_dir" 8000
   health 9000 8000 || die "New processes failed local health checks."
 
   atomic_link "releases/$id" "$ROOT/current"
@@ -412,16 +432,23 @@ finalize() {
   expected_release="$RELEASES/$SHA-$RUN_ID"
   current_release="$(readlink -f "$ROOT/current" 2>/dev/null || true)"
   [[ "$current_release" == "$expected_release" ]] || die "current symlink does not point at the expected release."
+  local standalone_dir
+  standalone_dir="$(resolve_standalone_dir "$expected_release/apps/storefront/.next/standalone")"
   pm2_json="$STATE_DIR/.pm2-finalize-$RUN_ID.json"
   "$PM2_BIN" jlist > "$pm2_json"
   chmod 600 "$pm2_json"
-  "$NODE_BIN" - "$pm2_json" "$expected_release" <<'NODE'
+  "$NODE_BIN" - "$pm2_json" "$expected_release" "$standalone_dir" <<'NODE'
 const fs = require("node:fs");
-const [file, release] = process.argv.slice(2);
+const path = require("node:path");
+const [file, release, standaloneDir] = process.argv.slice(2);
+if (!fs.existsSync(path.join(standaloneDir, "server.js")) ||
+    !standaloneDir.startsWith(path.join(release, "apps/storefront/.next/standalone") + path.sep)) {
+  throw new Error("Resolved standalone server directory is outside the pinned release.");
+}
 const processes = JSON.parse(fs.readFileSync(file, "utf8"));
 const expected = new Map([
   ["dogruadres-api", release + "/packages/api"],
-  ["dogruadres-storefront", release + "/apps/storefront/.next/standalone"],
+  ["dogruadres-storefront", standaloneDir],
 ]);
 for (const [name, cwd] of expected) {
   const p = processes.find(x => (x.name || x.pm2_env?.name) === name);

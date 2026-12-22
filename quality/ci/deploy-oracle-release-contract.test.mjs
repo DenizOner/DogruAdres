@@ -43,6 +43,16 @@ test("PM2 launch commands match the inspected production contract and Next stand
   }
 })
 
+
+test("standalone server resolution supports root and workspace-nested Next output", () => {
+  assert.match(script, /resolve_standalone_dir\\(\\)/)
+  assert.match(script, /\\$root\\/server\\.js/)
+  assert.match(script, /\\$root\\/apps\\/storefront\\/server\\.js/)
+  assert.match(script, /find "\\$root" -type d -name node_modules -prune -o -type f -name server\\.js -print/)
+  assert.match(script, /standaloneDir\\.startsWith\\(path\\.join\\(release, "apps\\/storefront\\/\\.next\\/standalone"\\)/)
+  assert.ok(script.includes('wire_standalone_env "$standalone_dir"'))
+})
+
 test("release keeps shared env and local file uploads outside immutable release directories", () => {
   for (const required of [
     "$SHARED/env/api",

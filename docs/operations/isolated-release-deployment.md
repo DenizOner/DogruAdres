@@ -11,7 +11,7 @@ The read-only PM2 inventory confirmed:
 | `dogruadres-api` | `bash -c "bun start"` from `packages/api` | `0.0.0.0:9000` | Same Bun start command, CWD inside the immutable release |
 | `dogruadres-storefront` | `bash -c "bun run start -p 8000"` from `apps/storefront` | `*:8000` | Node `.next/standalone/server.js` from the standalone directory, `PORT=8000`, `HOSTNAME=127.0.0.1` |
 
-The Storefront has `output: "standalone"` in `next.config.ts`. The release builder copies `public/` and `.next/static/` into the standalone artifact and runs its generated `server.js`; it does not call `next start` for new releases.
+The Storefront has `output: "standalone"` in `next.config.ts`. The release builder resolves the actual `server.js` under `.next/standalone` (including workspace-nested output), copies `public/` and `.next/static/` into that entrypoint directory, and runs the generated server; it does not call `next start` for new releases.
 
 Caddy remains unchanged: API paths are proxied to `127.0.0.1:9000`, all other paths to `127.0.0.1:8000`. The deployment script verifies both proxy targets, all eight API path matchers (`/personal*`, `/organization*`, `/platform*`, `/auth*`, `/admin*`, `/dashboard*`, `/seller*`, `/store*`) and the three public host mappings before activation.
 
@@ -39,7 +39,7 @@ The repository root is never checked out or built in-place by the new release sc
 - Existing API and Storefront `.env*` files are copied once to `shared/env` with mode `0600`; the directory tree is mode `0700`.
 - Once shared env files exist, they become the canonical runtime configuration for future releases. Updating production environment settings requires a separately approved secure edit to the corresponding shared file.
 - The Medusa Local File provider defaults to the `static` directory. Existing `packages/api/static` contents are copied into `shared/uploads` on first initialization; every new release gets a symlink from `packages/api/static` to that shared directory.
-- The Storefront standalone directory receives symlinks to the shared Storefront env files. Secret values are never printed by the workflow.
+- The directory containing the resolved Storefront standalone `server.js` receives symlinks to the shared Storefront env files. Secret values are never printed by the workflow.
 - Previous release directories are retained; this workflow does not prune releases.
 
 ## Activation sequence
@@ -86,7 +86,7 @@ No production deployment, PM2 restart, shared env copy, current symlink change, 
 
 - Existing API and Storefront environment files are copied once to `/home/ubuntu/DogruAdres/shared/env` with mode `0600`; directory permissions are `0700`. Those shared files become the canonical runtime configuration after the first activation. Later env edits must target the shared copy through a separately approved secure operation.
 - The Medusa Local File provider defaults to the `static` upload directory. The first release preparation copies existing `packages/api/static` content into `shared/uploads`; every release exposes that shared directory through `packages/api/static`.
-- The Next standalone builder must copy `public/` and `.next/static/` into `.next/standalone`; the new Storefront PM2 process uses that standalone directory as CWD and runs `node server.js`.
+- The Next standalone builder resolves the generated `server.js` directory beneath `.next/standalone`, copies `public/` and `.next/static/` there, and starts `node server.js` with that exact directory as PM2 CWD. Finalization verifies the same resolved CWD.
 - PM2 processes use the physical immutable release paths, not the `current` symlink. The symlink is the human/operations pointer to the active release.
 - PM2 rollback metadata is retained in `~/.deploy-oracle-state` so a lost SSH acknowledgement during marker finalization can still be reconciled. Files are mode `0600` and contain no environment values.
 - No release cleanup policy is implemented; old release folders are retained.
