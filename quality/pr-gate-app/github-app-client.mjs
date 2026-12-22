@@ -191,7 +191,8 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
         typeof pr.base?.ref !== 'string' || typeof pr.draft !== 'boolean')
       throw Error('Live PR identity is incomplete for feedback snapshot')
 
-    const [comments, timeline, inline, submitted, issueReactions, threads, latestReviews, main, comparison] = await Promise.all([
+    const [comments, timeline, inline, submitted, issueReactions, threads, latestReviews, main, comparison,
+      checkRuns, workflowRuns, statuses, ruleSetSummaries] = await Promise.all([
       paginated(token, root + '/issues/' + prNumber + '/comments?per_page=100'),
       paginated(token, root + '/issues/' + prNumber + '/timeline?per_page=100'),
       paginated(token, root + '/pulls/' + prNumber + '/comments?per_page=100'),
@@ -200,10 +201,19 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
       graphqlConnection(token, prNumber, 'reviewThreads', 'id isResolved'),
       graphqlConnection(token, prNumber, 'latestOpinionatedReviews', 'id state submittedAt'),
       request(root + '/branches/' + DEFAULT_BRANCH, { token }),
-      request(root + '/compare/' + pr.base.sha + '...' + pr.head.sha, { token })
+      request(root + '/compare/' + pr.base.sha + '...' + pr.head.sha, { token }),
+      paginated(token, root + '/commits/' + pr.head.sha + '/check-runs?filter=all&per_page=100', {
+        arrayKey: 'check_runs', maxPages: 20, maxItems: 2000
+      }),
+      paginated(token, root + '/actions/runs?head_sha=' + pr.head.sha + '&event=pull_request&per_page=100', {
+        arrayKey: 'workflow_runs', maxPages: 20, maxItems: 2000
+      }),
+      paginated(token, root + '/commits/' + pr.head.sha + '/statuses?per_page=100'),
+      paginated(token, root + '/rulesets?per_page=100')
     ])
-    const trigger = record => typeof record?.body === 'string' &&
-      /@codex\s+(?:review|security review)\b/i.test(record.body)
+    const trigger = record =>
+      !(record?.user?.type === 'Bot' && record?.user?.login === 'chatgpt-codex-connector[bot]') &&
+      typeof record?.body === 'string' && /@codex\s+(?:review|security review)\b/i.test(record.body)
     const reactionPaths = [
       ...comments.filter(trigger).map(record => root + '/issues/comments/' + record.id + '/reactions?per_page=100'),
       ...inline.filter(trigger).map(record => root + '/pulls/comments/' + record.id + '/reactions?per_page=100')
@@ -212,6 +222,42 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     const relevantTimeline = timeline.filter(event =>
       ['ready_for_review', 'reopened', 'base_ref_changed'].includes(event.event)
     )
+    const branchRulesets = await Promise.all(
+      ruleSetSummaries.filter(ruleSet => ruleSet?.target === 'branch' && Number.isSafeInteger(ruleSet.id))
+        .map(ruleSet => request(root + '/rulesets/' + ruleSet.id, { token }))
+    )
+    const rulesetSnapshot = branchRulesets.map(response => {
+      const ruleSet = response.data
+      if (!Number.isSafeInteger(ruleSet?.id) || !Array.isArray(ruleSet.rules))
+        throw Error('Live branch ruleset detail is incomplete during feedback snapshot')
+      return {
+        id: ruleSet.id, target: ruleSet.target, enforcement: ruleSet.enforcement,
+        conditions: ruleSet.conditions ?? null,
+        requiredStatusChecks: ruleSet.rules.filter(rule => rule.type === 'required_status_checks')
+          .map(rule => rule.parameters?.required_status_checks ?? null)
+      }
+    }).sort((a, b) => a.id - b.id)
+    const ciStatuses = statuses.filter(status =>
+      !(status.context === FRESHNESS_CONTEXT && status.creator?.type === 'Bot' &&
+        status.creator?.login === appSlug + '[bot]')
+    ).map(status => ({ id: status.id, context: status.context, state: status.state }))
+    const ciSource = {
+      checks: checkRuns.map(check => ({
+        id: check.id ?? null, app: check.app?.id ?? null, appSlug: check.app?.slug ?? null,
+        name: check.name, status: check.status, conclusion: check.conclusion ?? null,
+        started: check.started_at ?? null, completed: check.completed_at ?? null,
+        headSha: check.head_sha ?? null, externalId: check.external_id ?? null,
+        checkSuiteId: check.check_suite?.id ?? null, detailsUrl: check.details_url ?? null
+      })).sort((a, b) => a.id - b.id),
+      runs: workflowRuns.map(run => ({
+        id: run.id ?? null, workflow: run.workflow_id ?? null, workflowPath: run.path ?? null,
+        workflowName: run.name ?? null, event: run.event ?? null, headSha: run.head_sha ?? null,
+        attempt: run.run_attempt ?? null, status: run.status ?? null,
+        conclusion: run.conclusion ?? null, updated: run.updated_at ?? null
+      })).sort((a, b) => a.id - b.id),
+      statuses: stableRecords(ciStatuses),
+      rulesets: rulesetSnapshot
+    }
     const snapshot = {
       pr: {
         number: prNumber, state: pr.state, draft: pr.draft,
@@ -220,7 +266,8 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
         mainSha: main.data?.commit?.sha ?? null,
         behindBy: comparison.data?.behind_by,
         bodyPrefix: feedbackBodyPrefix(pr.body ?? ''),
-        title: pr.title ?? null, mergeable: pr.mergeable ?? null
+        title: pr.title ?? null, author: pr.user?.login ?? null,
+        createdAt: pr.created_at ?? null, mergeable: pr.mergeable ?? null
       },
       comments: stableRecords(comments),
       inline: stableRecords(inline),
@@ -228,7 +275,8 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
       threads: stableRecords(threads),
       reviews: stableRecords(latestReviews),
       timeline: stableRecords(relevantTimeline, item => String(item.id ?? item.event + ':' + item.created_at)),
-      reactions: stableRecords([...issueReactions, ...triggerReactions.flat()])
+      reactions: stableRecords([...issueReactions, ...triggerReactions.flat()]),
+      ci: ciSource
     }
     if (!SHA40.test(snapshot.pr.mainSha ?? '') || !Number.isSafeInteger(snapshot.pr.behindBy) || snapshot.pr.behindBy < 0)
       throw Error('Default branch SHA or comparison state is missing from feedback snapshot')
@@ -238,7 +286,6 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
       feedbackSourceFingerprint: sourceFingerprint
     }
   }
-
   async function paginated(token, initialPath, { maxPages = 20, maxItems = 2000, arrayKey = null } = {}) {
     const output = []
     let path = initialPath
