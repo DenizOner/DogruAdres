@@ -1,0 +1,159 @@
+import { createSign } from 'node:crypto'
+import { DEFAULT_BRANCH, FRESHNESS_CONTEXT, REPOSITORY, SHA40 } from './constants.mjs'
+
+const API_VERSION = '2022-11-28'
+const API_BASE = 'https://api.github.com'
+
+function base64url(value) {
+  return Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url')
+}
+
+export function createAppJwt({ appId, privateKey, now = Date.now() }) {
+  if (!Number.isSafeInteger(Number(appId)) || Number(appId) < 1) throw Error('Invalid GitHub App ID')
+  if (typeof privateKey !== 'string' || !privateKey.includes('PRIVATE KEY')) throw Error('Invalid GitHub App private key')
+  const nowSeconds = Math.floor(now / 1000)
+  const header = base64url({ alg: 'RS256', typ: 'JWT' })
+  const payload = base64url({ iat: nowSeconds - 60, exp: nowSeconds + 8 * 60, iss: Number(appId) })
+  const unsigned = header + '.' + payload
+  const signer = createSign('RSA-SHA256')
+  signer.update(unsigned)
+  signer.end()
+  return unsigned + '.' + signer.sign(privateKey).toString('base64url')
+}
+
+export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, apiBase = API_BASE, now = Date.now }) {
+  const numericAppId = Number(appId)
+  const tokenCache = new Map()
+  if (!Number.isSafeInteger(numericAppId) || numericAppId < 1) throw Error('Invalid GitHub App ID')
+  if (typeof privateKey !== 'string' || !privateKey.includes('PRIVATE KEY')) throw Error('Invalid GitHub App private key')
+
+  async function request(path, { token, jwt, method = 'GET', body, expected = [200], timeoutMs = 5000 } = {}) {
+    const headers = {
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': API_VERSION
+    }
+    if (token) headers.Authorization = 'Bearer ' + token
+    else if (jwt) headers.Authorization = 'Bearer ' + jwt
+    else throw Error('GitHub API authorization is missing')
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const response = await fetchImpl(apiBase + path, {
+      method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+    const text = await response.text()
+    let data = null
+    if (text) {
+      try { data = JSON.parse(text) } catch { throw Error('GitHub API returned an invalid JSON response') }
+    }
+    if (!expected.includes(response.status)) {
+      const suffix = response.status === 429 || response.status === 403 ? ' (permission, rate limit, or secondary rate limit)' : ''
+      throw Error('GitHub API ' + method + ' ' + path + ' failed with HTTP ' + response.status + suffix)
+    }
+    return { data, headers: response.headers, status: response.status }
+  }
+
+  async function getInstallationToken(installationId, repository = REPOSITORY) {
+    if (!Number.isSafeInteger(installationId) || installationId < 1) throw Error('Invalid GitHub App installation ID')
+    const cached = tokenCache.get(installationId)
+    if (cached && cached.expiresAt > now() + 60000) return cached.token
+    const jwt = createAppJwt({ appId: numericAppId, privateKey, now: now() })
+    const repoName = repository.split('/')[1]
+    const { data } = await request('/app/installations/' + installationId + '/access_tokens', {
+      jwt, method: 'POST', expected: [201],
+      body: { repositories: [repoName], permissions: {
+        actions: 'read', checks: 'write', issues: 'read', pull_requests: 'read', statuses: 'read'
+      } }
+    })
+    if (typeof data?.token !== 'string' || !data.token || !Number.isFinite(Date.parse(data.expires_at)))
+      throw Error('GitHub did not issue a valid installation token')
+    tokenCache.set(installationId, { token: data.token, expiresAt: Date.parse(data.expires_at) })
+    return data.token
+  }
+
+  async function verifyAppIdentity() {
+    const jwt = createAppJwt({ appId: numericAppId, privateKey, now: now() })
+    const { data } = await request('/app', { jwt })
+    if (data?.id !== numericAppId) throw Error('GitHub App identity does not match configured App ID')
+    return data
+  }
+
+  async function apiForInstallation(installationId, path, options = {}) {
+    const token = await getInstallationToken(installationId)
+    return request(path, { ...options, token })
+  }
+
+  async function getPullRequest(installationId, prNumber) {
+    const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY + '/pulls/' + prNumber)
+    return data
+  }
+
+  async function listPullRequestsForSha(installationId, sha) {
+    if (!SHA40.test(sha ?? '')) throw Error('Invalid commit SHA for pull request lookup')
+    const token = await getInstallationToken(installationId)
+    const path = '/repos/' + REPOSITORY + '/commits/' + sha + '/pulls?per_page=100'
+    const { data } = await request(path, { token })
+    if (!Array.isArray(data)) throw Error('GitHub returned an invalid pull request list for commit')
+    return data
+  }
+
+  async function listOpenPullRequests(installationId, base = DEFAULT_BRANCH) {
+    const token = await getInstallationToken(installationId)
+    const output = []
+    let path = '/repos/' + REPOSITORY + '/pulls?state=open&base=' + encodeURIComponent(base) + '&per_page=100'
+    for (let page = 0; page < 10 && path; page++) {
+      const { data, headers } = await request(path, { token })
+      if (!Array.isArray(data)) throw Error('GitHub returned an invalid open PR list')
+      output.push(...data)
+      const link = headers.get('link') ?? ''
+      const next = link.split(',').find(part => /rel="next"/.test(part))
+      path = next ? next.match(/<([^>]+)>/)?.[1]?.replace(apiBase, '') ?? null : null
+      if (output.length > 1000) throw Error('Initial PR reconciliation exceeds the 1000-PR safety limit')
+    }
+    return output
+  }
+
+  async function createPendingCheck(installationId, { prNumber, headSha, deliveryId, reason }) {
+    if (!Number.isSafeInteger(prNumber) || prNumber < 1 || !SHA40.test(headSha ?? '') || typeof deliveryId !== 'string' || !deliveryId)
+      throw Error('Invalid freshness check identity')
+    const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY + '/check-runs', {
+      method: 'POST', expected: [201],
+      body: {
+        name: FRESHNESS_CONTEXT, head_sha: headSha, status: 'in_progress', external_id: deliveryId,
+        details_url: 'https://github.com/' + REPOSITORY + '/pull/' + prNumber,
+        output: {
+          title: 'PR feedback changed — reassessment required',
+          summary: 'A new GitHub event (' + String(reason).slice(0, 160) + ') was received. The previous final assessment is no longer current.'
+        }
+      }
+    })
+    if (data?.name !== FRESHNESS_CONTEXT || data?.head_sha !== headSha || data?.status !== 'in_progress' || data?.app?.id !== numericAppId)
+      throw Error('GitHub did not confirm the expected pending freshness check')
+    return data
+  }
+
+  async function listCheckRuns(installationId, headSha) {
+    if (!SHA40.test(headSha ?? '')) throw Error('Invalid check-run head SHA')
+    const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY + '/commits/' + headSha + '/check-runs?filter=all&per_page=100')
+    if (!Array.isArray(data?.check_runs)) throw Error('GitHub returned an invalid check-run list')
+    return data.check_runs
+  }
+
+  async function completeCheckRun(installationId, checkRunId, { conclusion, summary }) {
+    if (!Number.isSafeInteger(checkRunId) || checkRunId < 1 || !['success', 'failure', 'cancelled'].includes(conclusion))
+      throw Error('Invalid freshness check completion')
+    const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY + '/check-runs/' + checkRunId, {
+      method: 'PATCH', expected: [200], body: {
+        status: 'completed', conclusion, completed_at: new Date(now()).toISOString(),
+        output: { title: conclusion === 'success' ? 'PR feedback is current' : 'PR feedback requires reassessment',
+          summary: String(summary ?? '').slice(0, 60000) || 'No gate summary was provided.' }
+      }
+    })
+    if (data?.id !== checkRunId || data?.name !== FRESHNESS_CONTEXT || data?.app?.id !== numericAppId ||
+        data?.status !== 'completed' || data?.conclusion !== conclusion)
+      throw Error('GitHub did not confirm freshness check completion under this App identity')
+    return data
+  }
+
+  return { appId: numericAppId, verifyAppIdentity, getInstallationToken, getPullRequest, listPullRequestsForSha,
+    listOpenPullRequests, createPendingCheck, listCheckRuns, completeCheckRun }
+}
