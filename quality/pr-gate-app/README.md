@@ -2,7 +2,7 @@
 
 This service invalidates a previously successful PR feedback gate whenever new review, comment, PR-state, or CI evidence arrives.
 
-It is deliberately separate from GitHub Actions. It accepts signed GitHub webhooks, never checks out or executes PR code, and uses a narrowly scoped GitHub App installation token to create/update check runs on the exact current PR HEAD.
+It is deliberately separate from GitHub Actions. It accepts signed GitHub webhooks, never checks out or executes PR code, and uses a narrowly scoped GitHub App installation token to publish the fixed `PR Feedback Gate — Live Freshness` Commit Status on the exact current PR HEAD.
 
 ## Security contract
 
@@ -10,9 +10,9 @@ It is deliberately separate from GitHub Actions. It accepts signed GitHub webhoo
 - One configured GitHub App installation only.
 - HTTPS webhook endpoint; raw-body `X-Hub-Signature-256` HMAC-SHA256 verification is mandatory.
 - `X-GitHub-Delivery` IDs are durably queued and deduplicated in an atomic, mode-0600 state file. For a single-PR event, the webhook endpoint acknowledges only after the exact-current-HEAD pending Check Run has been created and re-read. Multi-PR/CI events are acknowledged with 202 only after durable enqueue; the background worker processes fan-out. Processing failures retain the job and use bounded exponential retry. GitHub does not automatically redeliver failed webhook deliveries.
-- The service re-reads the live PR before publishing a pending check and again afterwards. It does not trust a webhook's possibly stale head SHA.
-- Each relevant event creates a new `in_progress` Check Run named `PR Feedback Gate — Live Freshness` on the exact current HEAD. A newer pending run supersedes an earlier success under the required-check context.
-- Events for this App's own freshness check, the existing final preflight check, and the preflight workflow are ignored to prevent self-trigger loops.
+- The service re-reads the live PR before publishing a pending status and again afterwards. It does not trust a webhook's possibly stale head SHA.
+- Each relevant event publishes `pending` to the single fixed Commit Status context `PR Feedback Gate — Live Freshness` on the exact current HEAD. GitHub's latest status for that SHA/context is the combined-status result; a newer pending status therefore replaces an earlier success for the same context.
+- Events for this App's own freshness status (verified by exact bot identity), the existing final preflight check (verified by Actions App ID 15368), and unrelated workflow runs are handled without self-trigger loops.
 - Before persistence, webhook payloads are projected to gate-relevant metadata only (repository, installation, event/action, PR number, commit SHA, check/workflow identity). Comment bodies, diff text, sender profiles, emails and unrelated repository/user fields are not retained.
 - No PR source or artifact is executed by the service.
 - Unknown repositories, installations, malformed IDs, invalid signatures, oversized payloads, corrupt delivery state, API failures, and unstable PR HEADs fail closed.
@@ -32,11 +32,11 @@ Webhook:
 - TLS: terminate with a trusted certificate. Do not expose the Node listener directly to the public network.
 
 Repository permissions (minimum required by the current implementation):
-- Checks: Read and write.
+- Checks: Read-only (for subscribed check events; the App does not publish Check Runs).
 - Pull requests: Read-only.
 - Issues: Read-only.
 - Actions: Read-only.
-- Commit statuses: Read-only.
+- Commit statuses: Read and write (to publish the pending/success/error freshness context).
 - Metadata: read-only (GitHub requires this).
 
 Subscribe to:
@@ -100,7 +100,7 @@ Initial installation reconciliation (run once after deployment and before requir
 node quality/pr-gate-app/reconcile.mjs
 ```
 
-The service automatically runs this reconciliation on every startup before opening its webhook listener. It creates a pending freshness check for every currently open PR targeting main, so a long outage or expired webhook-delivery history does not leave old successes silently trusted. A service restart can therefore require final preflight to be rerun for all open PRs. The command remains available for an explicit owner-run reconciliation. Do not mark existing PRs successful merely because the App was installed.
+The service runs initial reconciliation before opening its webhook listener only when the persistent bootstrap marker is missing or belongs to a different repository/installation. Normal service restarts preserve already-published statuses and do not reset every open PR to pending. Set `PR_GATE_FORCE_RECONCILIATION=true` only for an explicit owner-approved repair/recovery. If the state ledger is lost or webhook history is outside GitHub's retained recovery window, stop and restore the ledger or explicitly force reconciliation; inspect the effects before requiring the context. Do not mark existing PRs successful merely because the App was installed.
 
 ## Host deployment
 
@@ -111,13 +111,13 @@ Use a dedicated unprivileged OS account, a private state directory, a root-owned
 ## Actions integration
 
 The existing trusted owner-only `PR Feedback Preflight` workflow must be extended to:
-1. Use the App's installation token to create a new pending freshness Check Run before final validation.
-2. Run the existing read-only `review-gate.mjs check` against live GitHub state.
-3. Re-read the PR and the App's latest freshness Check Run.
-4. Complete its own freshness Check Run only if it remains the latest App-issued check for the same PR HEAD, the PR is still open against main, and the final gate passes. Otherwise complete it as failure or leave the newer pending run authoritative.
-5. Never use Actions App ID 15368 to impersonate the new App.
+1. Keep the existing owner-only `workflow_dispatch` and read-only `review-gate.mjs check` on protected `main`; no PR code is checked out or executed.
+2. The App receives the trusted preflight's `workflow_run` `in_progress` event and records the PR/HEAD/base/feedback version plus current invalidation generation.
+3. When the same owner-triggered preflight completes, the App re-reads the workflow run, PR, current generation and latest App-issued Commit Status.
+4. Publish `success` only if the preflight conclusion is success, the PR remains open on `main` with the same exact HEAD/base, no newer webhook generation has been processed, and the latest status is this App's own `pending` status. Otherwise leave a newer pending status authoritative or publish `error` for a failed preflight.
+5. Never use Actions App ID 15368 to impersonate the new App; it is used only to identify the trusted final preflight workflow's Check Run event.
 
-The freshness check must be excluded from the CI evidence fingerprint to avoid self-reference, but `review-gate.mjs` must independently verify that the live ruleset requires this context from the configured App ID and that the latest exact-HEAD App check is pending/successful. A missing publisher, missing check, wrong App, wrong SHA, or failure must fail closed.
+The freshness status must be excluded from the CI evidence fingerprint to avoid self-reference, but `review-gate.mjs` must independently verify that the live ruleset requires this context from the configured App ID and that the latest exact-HEAD App status is pending/successful. A missing publisher, missing status, wrong App bot identity, wrong SHA, or failure must fail closed.
 
 Required GitHub Actions secrets after App registration:
 - `PR_GATE_APP_ID`
@@ -137,7 +137,7 @@ Do not add the context while the service is unavailable, uninstalled, or unteste
 
 ## Required operational tests before activation
 
-1. New issue comment -> latest exact-HEAD App check becomes in_progress immediately.
+1. New issue comment -> latest exact-HEAD App Commit Status becomes pending immediately.
 2. Review submission, dismissal, or edit -> pending check.
 3. Inline review comment create/edit/delete and thread resolve/unresolve -> pending check.
 4. Relevant non-App CI/check/status/workflow event -> pending check for every associated open PR on main.
@@ -146,9 +146,9 @@ Do not add the context while the service is unavailable, uninstalled, or unteste
 7. Invalid signature, wrong installation, wrong repository, oversized body -> rejected.
 8. State-store write failure -> 503 before acknowledgement; App API outage after durable enqueue -> 202 plus worker retry; failed GitHub App webhook deliveries -> bounded JWT-based recovery within GitHub's retained delivery window.
 9. HEAD moves during event processing -> re-read/retry; never write pending to an old HEAD only.
-10. New event during final preflight -> newer pending run remains latest and prevents success.
-11. Final preflight succeeds without a newer event -> latest freshness check completes success.
-12. Freshness check missing/wrong App ID/wrong SHA/failure -> gate and merge blocked.
+10. New event during final preflight -> App generation advances and newer pending Commit Status remains latest; earlier preflight cannot publish success.
+11. Final preflight succeeds without a newer event -> latest freshness Commit Status becomes success.
+12. Freshness status missing/wrong App bot/wrong SHA/failure -> gate and merge blocked.
 13. Restart after processing -> delivery dedupe and failed-delivery recovery ledger survive.
 14. Failed-delivery recovery ignores another repository/installation, does not redeliver permanent 4xx, and redelivers only transient timeout/408/429/5xx failures.
 15. Initial reconciliation -> each open PR on main has a pending check before the context is made required.
