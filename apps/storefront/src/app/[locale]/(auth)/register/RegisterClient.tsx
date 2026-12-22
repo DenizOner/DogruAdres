@@ -32,10 +32,11 @@ export function RegistrationSuccessPanel({
         <>
           <h3 className="text-lg font-bold text-emerald-900">E-posta Doğrulaması Bekleniyor</h3>
           <p className="text-sm text-emerald-800 leading-relaxed">
-            Hesabınız oluşturuldu ve doğrulama isteği alındı. E-postanızın gelen
-            kutusunu ve spam klasörünü kontrol edin. Bağlantı gelmediyse aynı
-            bilgilerle yeni bir bağlantı isteyebilirsiniz; yenisi oluşturulduğunda
-            önceki bağlantı geçersiz olur.
+            E-postanızın gelen kutusunu ve spam klasörünü kontrol edin. Önce
+            doğrulama bağlantısını açın; ardından bu sayfaya dönüp aynı düğmeye
+            yeniden basın. E-posta doğrulanmışsa Kişisel Hesabınız o zaman
+            tamamlanır. Henüz doğrulamadıysanız yeni bir bağlantı gönderilir;
+            yeni bağlantı oluşturulduğunda önceki bağlantı geçersiz olur.
           </p>
           {errorMessage && (
             <p role="alert" className="text-sm font-medium text-rose-700">{errorMessage}</p>
@@ -47,7 +48,7 @@ export function RegistrationSuccessPanel({
             data-testid="register-resend-verification-btn"
             className="inline-flex w-full h-12 items-center justify-center rounded-lg border border-[#0e66c2] text-[#0e66c2] hover:bg-blue-50 disabled:opacity-60 font-semibold text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0e66c2] focus-visible:ring-offset-2"
           >
-            {submitting ? "Yeni bağlantı isteniyor…" : "Doğrulama e-postasını yeniden gönder"}
+            {submitting ? "Doğrulama kontrol ediliyor…" : "Doğrulamayı kontrol et / yeni bağlantı iste"}
           </button>
         </>
       ) : (
