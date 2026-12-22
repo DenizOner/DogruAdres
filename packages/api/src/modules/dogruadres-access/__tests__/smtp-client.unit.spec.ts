@@ -1,4 +1,5 @@
 import net from "node:net"
+import tls from "node:tls"
 import { PassThrough } from "node:stream"
 import dns from "node:dns"
 import { isPrivateIp, resolveAndValidateHost, getResolvedSmtpConfig, SmtpConnection } from "../notifications/smtp/smtp-client"
@@ -383,4 +384,45 @@ describe("smtp-client unit tests", () => {
       expect(result).toBe("2001:4860:4860::8888")
     })
   })
+
+  describe("STARTTLS handshake failures", () => {
+    it("rejects with the TLS socket error while preserving handshake context", async () => {
+      const connection = new SmtpConnection({
+        enabled: true,
+        host: "127.0.0.1",
+        port: 587,
+        security: "tls",
+        fromEmail: "sender@example.invalid",
+      })
+      const rawSocket = new PassThrough()
+      const tlsSocket = new PassThrough()
+      ;(connection as any).socket = rawSocket
+
+      let notifyHandshakeStarted: (() => void) | undefined
+      const handshakeStarted = new Promise<void>((resolve) => {
+        notifyHandshakeStarted = resolve
+      })
+      const connectSpy = jest.spyOn(tls, "connect").mockImplementation((() => {
+        notifyHandshakeStarted?.()
+        return tlsSocket as any
+      }) as typeof tls.connect)
+
+      try {
+        const upgrade = connection.upgradeStarttls()
+        rawSocket.write("220 2.0.0 Ready to start TLS\\r\\n")
+        await handshakeStarted
+
+        tlsSocket.emit("error", new Error("synthetic handshake failure"))
+        await expect(upgrade).rejects.toThrow(
+          "STARTTLS handshake failed: synthetic handshake failure"
+        )
+        expect(connectSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        connectSpy.mockRestore()
+        connection.close()
+        tlsSocket.destroy()
+      }
+    })
+  })
+
 })
