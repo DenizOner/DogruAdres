@@ -84,6 +84,14 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     expect(r.cookie).not.toHaveBeenCalled()
     expect(JSON.stringify(r.json.mock.calls)).not.toContain("private native provider failure")
   })
+  it("rejects a successful native provider result without an AuthIdentity",async()=>{
+    auth.authenticate.mockResolvedValue({success:true,authIdentity:null})
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(401)
+    expect(auth.validateAuthIdentity).not.toHaveBeenCalled()
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+  })
   it("returns controlled HTTP 503 when native identity validation is unavailable",async()=>{
     auth.validateAuthIdentity.mockRejectedValue(Error("private validation failure"))
     const r=await call()
@@ -91,6 +99,13 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     expect(service.openPersonalSession).not.toHaveBeenCalled()
     expect(r.cookie).not.toHaveBeenCalled()
     expect(JSON.stringify(r.json.mock.calls)).not.toContain("private validation failure")
+  })
+  it("rejects native identity validation without an AuthIdentity",async()=>{
+    auth.validateAuthIdentity.mockResolvedValue({authIdentity:null})
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(401)
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
   })
   it("returns controlled HTTP 503 when native challenge ticket cannot be persisted",async()=>{
     auth.validateAuthIdentity.mockResolvedValue({authIdentity:identity,mfaChallenge:{id:"native_challenge"}})
