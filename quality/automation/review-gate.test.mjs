@@ -240,13 +240,13 @@ function publisherFixture() {
       repository: 'DenizOner/DogruAdres', actor: 'DenizOner',
       triggeringActor: 'DenizOner', eventName: 'workflow_dispatch',
       ref: 'refs/heads/main', workflow: 'PR Feedback Preflight', workflowRef,
-      workflowSha: 'c'.repeat(40), runId: 1234, runAttempt: 2
+      workflowSha: 'c'.repeat(40), checkoutSha: 'c'.repeat(40), runId: 1234, runAttempt: 2
     },
     assessment: { pr: 861, head, base, feedbackVersion: 'd'.repeat(64), mode: 'normal', dispositions: [] },
     repository: 'DenizOner/DogruAdres', owner: 'DenizOner', actor: 'DenizOner',
     triggeringActor: 'DenizOner', eventName: 'workflow_dispatch',
     ref: 'refs/heads/main', workflow: 'PR Feedback Preflight', workflowRef,
-    workflowSha: 'c'.repeat(40), runId: 1234, runAttempt: 2, defaultBranch: 'main'
+    workflowSha: 'c'.repeat(40), checkoutSha: 'c'.repeat(40), runId: 1234, runAttempt: 2, defaultBranch: 'main'
   }
 }
 
@@ -264,6 +264,8 @@ test('rejects untrusted actor, source ref, workflow, run identity and malformed 
     x => { x.ref = 'refs/heads/contributor' },
     x => { x.workflowRef = 'DenizOner/DogruAdres/.github/workflows/evil.yml@refs/heads/main' },
     x => { x.manifest.workflowSha = 'not-a-sha' },
+    x => { x.checkoutSha = 'e'.repeat(40) },
+    x => { x.manifest.checkoutSha = 'f'.repeat(40) },
     x => { x.runId = 999 },
     x => { x.repository = 'attacker/repo' },
     x => { x.assessment.feedbackVersion = 'not-a-hash' },
@@ -1957,7 +1959,7 @@ test('remote review-gate workflow accepts only owner-dispatched, default-branch,
     inputs: { stage: 'pre-review', pr_number: '839', assessment_json: JSON.stringify(assessment) }
   }
   const context = { repository: 'DenizOner/DogruAdres', actor: 'DenizOner',
-    triggeringActor: 'DenizOner', ref: 'refs/heads/main' }
+    triggeringActor: 'DenizOner', ref: 'refs/heads/main', workflowSha: head, checkoutSha: head }
   assert.deepEqual(parseReviewGateDispatchEvent(event, context), { stage: 'pre-review', pr: 839, assessment })
   assert.deepEqual(parseReviewGateDispatchEvent(event, { ...context, actor: 'DenizOner', triggeringActor: 'denizoner' }),
     { stage: 'pre-review', pr: 839, assessment }, 'owner may rerun their own workflow')
@@ -1970,6 +1972,8 @@ test('remote review-gate workflow accepts only owner-dispatched, default-branch,
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'snapshot' } }, context), /stage/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, assessment_json: '{broken' } }, context), /valid JSON/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'check' } }, context), /only for pre-review/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, checkoutSha: base }), /checkout.*workflow source SHA/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, workflowSha: undefined, checkoutSha: undefined }), /checkout.*workflow source SHA/)
 })
 
 
