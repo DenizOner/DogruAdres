@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import { Client } from "@medusajs/framework/pg"
 import type { ExecArgs } from "@medusajs/framework/types"
 import Foundation from "../modules/dogruadres-access/service"
@@ -16,51 +15,6 @@ import { assertRealappSeedEnvironment } from "./realapp-seed-guard"
  * test traffic. The demo password comes from REALAPP_SEED_PASSWORD
  * (synthetic CI fixture value, never a real credential).
  */
-/**
- * Pre-verifies only the synthetic .invalid identity used by isolated real-app
- * load/DAST runs. The proof is written before Person/actor mapping creation;
- * this helper is never used by production registration or verification routes.
- */
-export async function ensureRealappSeedEmailProof(
-  pg: { query: (sql: string, params?: any[]) => Promise<{ rows: any[] }> },
-  authIdentityId: string,
-  email: string,
-): Promise<void> {
-  const existing = await pg.query(
-    "select id, verified_at from auth_verification " +
-      "where auth_identity_id = $1 and entity_type = 'email' " +
-      "and lower(btrim(entity_id)) = lower(btrim($2)) and deleted_at is null",
-    [authIdentityId, email],
-  )
-  if (existing.rows.length > 1) {
-    throw new Error("REFUSED: synthetic account has ambiguous native email proofs")
-  }
-  if (existing.rows.length === 0) {
-    await pg.query(
-      "insert into auth_verification " +
-        "(id, auth_identity_id, entity_id, entity_type, code_provider, verified_at, requested_at, created_at, updated_at) " +
-        "values ($1, $2, $3, 'email', 'token', now(), now(), now(), now())",
-      ["authver_" + randomUUID(), authIdentityId, email],
-    )
-  } else if (!existing.rows[0].verified_at) {
-    await pg.query(
-      "update auth_verification set verified_at = now(), updated_at = now() " +
-        "where id = $1 and auth_identity_id = $2 and deleted_at is null",
-      [existing.rows[0].id, authIdentityId],
-    )
-  }
-  const proof = await pg.query(
-    "select count(*)::int as count from auth_verification " +
-      "where auth_identity_id = $1 and entity_type = 'email' " +
-      "and lower(btrim(entity_id)) = lower(btrim($2)) " +
-      "and verified_at is not null and deleted_at is null",
-    [authIdentityId, email],
-  )
-  if (Number(proof.rows[0]?.count) !== 1) {
-    throw new Error("REFUSED: native verified-email fixture was not established")
-  }
-}
-
 export default async function ({ container }: ExecArgs) {
   assertRealappSeedEnvironment()
   const logger = container.resolve("logger") as unknown as { info: (message: string) => void }
@@ -85,20 +39,6 @@ export default async function ({ container }: ExecArgs) {
   const pg = new Client({ connectionString: process.env.DATABASE_URL })
   await pg.connect()
   try {
-    const identities = await pg.query(
-      "select a.id from auth_identity a " +
-        "join provider_identity p on p.auth_identity_id = a.id " +
-        "where a.deleted_at is null and a.app_metadata->>'user_id' = $1 " +
-        "and p.provider = 'emailpass' and lower(btrim(p.entity_id)) = lower(btrim($2))",
-      [user.id, email],
-    )
-    if (identities.rows.length !== 1) {
-      throw new Error("REFUSED: expected exactly one synthetic emailpass identity")
-    }
-    // Establish the synthetic test account's native mailbox proof before
-    // creating its Person or actor mapping, matching the KM-09 invariant.
-    await ensureRealappSeedEmailProof(pg, String(identities.rows[0].id), email)
-
     const prior = await pg.query(
       "select person_id from da_login_binding where actor_type='user' and actor_id=$1 limit 1",
       [user.id]

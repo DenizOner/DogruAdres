@@ -351,6 +351,38 @@ describe("verify-email route unit tests", () => {
       expect(res.json).toHaveBeenCalledWith({ message: "A valid verification code is required" })
     })
 
+
+    it("maps an expired native token to HTTP 410", async () => {
+      const authService = {
+        confirmAuthVerification: jest.fn().mockRejectedValue(new Error("Verification token expired")),
+      }
+      const confirmation = createConfirmationScope(authService)
+      const req: any = {
+        body: { code: "expired-native-token", code_provider: "token" },
+        scope: confirmation.scope,
+      }
+      const res = createMockResponse()
+      await NativeConfirmPOST(req, res)
+      expect(res.status).toHaveBeenCalledWith(410)
+      expect(res.json).toHaveBeenCalledWith({ message: "Verification code has expired" })
+    })
+
+    it("returns a generic HTTP 400 for unknown native confirmation failures", async () => {
+      const authService = {
+        confirmAuthVerification: jest.fn().mockRejectedValue(new Error("private provider failure")),
+      }
+      const confirmation = createConfirmationScope(authService)
+      const req: any = {
+        body: { code: "unknown-error-native-token", code_provider: "token" },
+        scope: confirmation.scope,
+      }
+      const res = createMockResponse()
+      await NativeConfirmPOST(req, res)
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(res.json).toHaveBeenCalledWith({ message: "Verification could not be completed" })
+      expect(JSON.stringify(res.json.mock.calls)).not.toContain("private provider failure")
+    })
+
     it("maps a consumed native token to HTTP 409", async () => {
       const mockAuthService = {
         confirmAuthVerification: jest.fn().mockRejectedValue(

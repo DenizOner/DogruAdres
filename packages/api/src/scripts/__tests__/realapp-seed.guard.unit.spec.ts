@@ -1,5 +1,5 @@
 import { assertRealappSeedEnvironment } from "../realapp-seed-guard"
-import { ensureRealappSeedEmailProof } from "../realapp-seed"
+import prepareRealappSeedEmailProof, { ensureRealappSeedEmailProof } from "../realapp-seed-native-proof"
 
 describe("realapp seed environment guard", () => {
   it("refuses production environments", () => {
@@ -65,6 +65,113 @@ describe("realapp seed native mailbox fixture", () => {
     const f = fixture([], 0)
     await expect(ensureRealappSeedEmailProof(f.pg, "authid_ci_owner", "realapp-owner@example.invalid"))
       .rejects.toThrow("native verified-email fixture was not established")
+  })
+})
+
+describe("realapp seed native-proof preflight", () => {
+  const originalPassword = process.env.REALAPP_SEED_PASSWORD
+  const originalDatabaseUrl = process.env.DATABASE_URL
+  const originalNodeEnv = process.env.NODE_ENV
+
+  afterEach(() => {
+    if (originalPassword === undefined) delete process.env.REALAPP_SEED_PASSWORD
+    else process.env.REALAPP_SEED_PASSWORD = originalPassword
+    if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL
+    else process.env.DATABASE_URL = originalDatabaseUrl
+    if (originalNodeEnv === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = originalNodeEnv
+  })
+
+  const setup = (options: {
+    existingUser?: boolean
+    registrationSuccess?: boolean
+    identityRows?: any[]
+    proofExisting?: any[]
+    proofCount?: number
+  } = {}) => {
+    process.env.NODE_ENV = "test"
+    process.env.REALAPP_SEED_PASSWORD = "Disposable9!password"
+    process.env.DATABASE_URL = "postgres://synthetic.invalid/fixture"
+    const calls: string[] = []
+    const auth = {
+      register: jest.fn(async () => {
+        calls.push("auth.register")
+        return options.registrationSuccess === false
+          ? { success: false }
+          : { success: true, authIdentity: { id: "authid_realapp" } }
+      }),
+      updateAuthIdentities: jest.fn(async () => { calls.push("auth.updateAuthIdentities") }),
+    }
+    const users = {
+      listUsers: jest.fn(async () => {
+        calls.push("user.listUsers")
+        return options.existingUser ? [{ id: "user_realapp" }] : []
+      }),
+      createUsers: jest.fn(async () => {
+        calls.push("user.createUsers")
+        return { id: "user_realapp" }
+      }),
+    }
+    const container = { resolve: (key: string) => key === "auth" ? auth : users }
+    const pg = {
+      connect: jest.fn(async () => { calls.push("pg.connect") }),
+      query: jest.fn(async (sql: string) => {
+        calls.push(sql.startsWith("select a.id") ? "identity.lookup" : "verification.query")
+        if (sql.startsWith("select a.id")) return { rows: options.identityRows ?? [{ id: "authid_realapp" }] }
+        if (sql.includes("select id, verified_at from auth_verification")) return { rows: options.proofExisting ?? [] }
+        if (sql.includes("select count(*)::int as count from auth_verification")) return { rows: [{ count: options.proofCount ?? 1 }] }
+        return { rows: [] }
+      }),
+      end: jest.fn(async () => { calls.push("pg.end") }),
+    }
+    const createClient = jest.fn(() => pg)
+    return { container, auth, users, pg, createClient, calls }
+  }
+
+  it("creates a native synthetic user and commits email proof before the Person seeder runs", async () => {
+    const f = setup()
+    await prepareRealappSeedEmailProof({ container: f.container } as any, { createClient: f.createClient })
+    expect(f.users.createUsers).toHaveBeenCalledWith({ email: "realapp-owner@example.invalid" })
+    expect(f.auth.register).toHaveBeenCalledTimes(1)
+    expect(f.auth.updateAuthIdentities).toHaveBeenCalledWith([
+      { id: "authid_realapp", app_metadata: { user_id: "user_realapp" } },
+    ])
+    expect(f.calls.indexOf("identity.lookup")).toBeGreaterThan(f.calls.indexOf("auth.updateAuthIdentities"))
+    expect(f.pg.query.mock.calls.some(([sql]) => String(sql).includes("insert into auth_verification"))).toBe(true)
+    expect(f.calls.indexOf("pg.end")).toBeGreaterThan(f.calls.indexOf("identity.lookup"))
+  })
+
+  it("reuses an existing synthetic user and an already-verified native proof", async () => {
+    const f = setup({ existingUser: true, proofExisting: [{ id: "authver_existing", verified_at: new Date() }] })
+    await prepareRealappSeedEmailProof({ container: f.container } as any, { createClient: f.createClient })
+    expect(f.users.createUsers).not.toHaveBeenCalled()
+    expect(f.auth.register).not.toHaveBeenCalled()
+    expect(f.auth.updateAuthIdentities).not.toHaveBeenCalled()
+    expect(f.pg.query.mock.calls.some(([sql]) => String(sql).includes("insert into auth_verification") || String(sql).includes("update auth_verification"))).toBe(false)
+  })
+
+  it("fails closed when native emailpass registration does not return an identity", async () => {
+    const f = setup({ registrationSuccess: false })
+    await expect(prepareRealappSeedEmailProof({ container: f.container } as any, { createClient: f.createClient }))
+      .rejects.toThrow("seed auth registration failed")
+    expect(f.pg.connect).not.toHaveBeenCalled()
+  })
+
+  it("refuses missing or ambiguous native emailpass identities and always closes PostgreSQL", async () => {
+    for (const identityRows of [[], [{ id: "one" }, { id: "two" }]]) {
+      const f = setup({ identityRows })
+      await expect(prepareRealappSeedEmailProof({ container: f.container } as any, { createClient: f.createClient }))
+        .rejects.toThrow("exactly one synthetic emailpass identity")
+      expect(f.pg.end).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it("refuses to seed without the disposable fixture password", async () => {
+    const f = setup()
+    delete process.env.REALAPP_SEED_PASSWORD
+    await expect(prepareRealappSeedEmailProof({ container: f.container } as any, { createClient: f.createClient }))
+      .rejects.toThrow("REALAPP_SEED_PASSWORD is required")
+    expect(f.users.listUsers).not.toHaveBeenCalled()
   })
 })
 
