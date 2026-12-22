@@ -95,7 +95,8 @@ async function main() {
   const config = await loadConfig()
   const github = createGitHubAppClient({ appId: config.appId, privateKey: config.privateKey, apiBase: config.apiBase })
   const app = await github.verifyAppIdentity()
-  if (app.id !== config.appId) throw Error('GitHub App identity verification failed')
+  if (app.id !== config.appId || typeof app.slug !== 'string' || !app.slug) throw Error('GitHub App identity verification failed')
+  config.appSlug = app.slug
   await github.getInstallationToken(config.installationId, config.repository)
   const repository = await github.getRepository(config.installationId)
   config.repositoryId = repository.id
@@ -103,8 +104,20 @@ async function main() {
   await deliveryStore.load()
   const service = createWebhookService({ config, github, deliveryStore })
   const server = createWebhookServer({ config, deliveryStore, service })
-  const bootstrap = await reconcileOpenPullRequests({ config, github })
-  console.info('DogruAdres PR Gate startup reconciliation completed', { openPullRequests: bootstrap.length })
+  const reconciliation = await deliveryStore.getInitialReconciliation()
+  const reconciliationMatches = reconciliation?.repositoryId === repository.id &&
+    reconciliation?.installationId === config.installationId
+  if (config.forceReconciliation || !reconciliationMatches) {
+    const bootstrap = await reconcileOpenPullRequests({ config, github, store: deliveryStore })
+    await deliveryStore.markInitialReconciliationCompleted({
+      repositoryId: repository.id, installationId: config.installationId, completedAt: new Date().toISOString()
+    })
+    console.info('DogruAdres PR Gate initial reconciliation completed', {
+      openPullRequests: bootstrap.length, forced: config.forceReconciliation
+    })
+  } else {
+    console.info('DogruAdres PR Gate startup reconciliation skipped; persistent bootstrap marker is current')
+  }
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(config.port, config.host, resolve)
