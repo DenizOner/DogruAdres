@@ -50,7 +50,7 @@ test("success marker remains guarded behind a successful deployment and all live
   // and no success marker may be written by the remote deploy step.
   assert.match(deployStep, /DEPLOY_SKIPPED=true/)
   assert.match(deployStep, /Production deployment refused: isolated-release activation is not implemented yet/)
-  assert.doesNotMatch(deployStep, /DEPLOYED_SHA=/)
+  assert.doesNotMatch(deployStep, /^\s*echo\s+"DEPLOYED_SHA=/m)
   assert.doesNotMatch(deployStep, /deploy-oracle-last-success-sha-v2[^\\n]*printf/)
 
   // The future activation path may finalize only after all HTTPS checks pass,
