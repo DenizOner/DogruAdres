@@ -86,22 +86,26 @@ moduleIntegrationTestRunner<EventBusService>({
           { subscriberId: `subscriber-${eventName}` }
         )
 
-        await eventBus.emit({
-          name: eventName,
-          data: payload,
-          metadata: { source: "dogruadres-redis-integration" },
-        })
-
-        const event = await received
-        expect(event.name).toBe(eventName)
-        expect(event.data).toEqual(payload)
-        expect(event.metadata).toEqual(
-          expect.objectContaining({
-            source: "dogruadres-redis-integration",
-            created_at: expect.any(Date),
-            published_at: expect.any(Date),
+        try {
+          await eventBus.emit({
+            name: eventName,
+            data: payload,
+            metadata: { source: "dogruadres-redis-integration" },
           })
-        )
+
+          const event = await received
+          expect(event.name).toBe(eventName)
+          expect(event.data).toEqual(payload)
+          expect(event.metadata).toEqual(
+            expect.objectContaining({
+              source: "dogruadres-redis-integration",
+              created_at: expect.any(Date),
+              published_at: expect.any(Date),
+            })
+          )
+        } finally {
+          clearTimeout(timeout)
+        }
       },
       20_000
     )

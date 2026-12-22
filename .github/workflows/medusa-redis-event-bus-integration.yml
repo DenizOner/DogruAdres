@@ -109,8 +109,9 @@ jobs:
         env:
           NODE_ENV: test
           DATABASE_URL: postgres://ci:ci-only-not-a-secret@127.0.0.1:5432/dogruadres_event_bus_ci
-          EVENTS_REDIS_URL: ${{ env.EVENTS_REDIS_URL }}
-        run: bun run test:integration:modules --runTestsByPath src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts
+        run: |
+          test -n "$EVENTS_REDIS_URL"
+          bun run test:integration:modules --runTestsByPath src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts
 
       - name: Remove isolated Redis and temporary ACL
         if: always()
