@@ -60,7 +60,7 @@ export async function ensureRealappSeedEmailProof(
  */
 export default async function (
   { container }: ExecArgs,
-  dependencies?: { createClient?: (connectionString?: string) => PgClientLike },
+  dependencies?: { Client?: new (config: { connectionString?: string }) => PgClientLike },
 ) {
   assertRealappSeedEnvironment()
   const password = process.env.REALAPP_SEED_PASSWORD
@@ -81,9 +81,8 @@ export default async function (
   }
 
   const connectionString = process.env.DATABASE_URL
-  const pg = dependencies?.createClient
-    ? dependencies.createClient(connectionString)
-    : new Client({ connectionString })
+  const PgClient = dependencies?.Client ?? Client
+  const pg = new PgClient({ connectionString })
   await pg.connect()
   try {
     const identities = await pg.query(

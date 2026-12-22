@@ -124,13 +124,21 @@ describe("realapp seed native-proof preflight", () => {
       }),
       end: jest.fn(async () => { calls.push("pg.end") }),
     }
-    const createClient = jest.fn(() => pg)
-    return { container, auth, users, pg, createClient, calls }
+    const Client = class {
+      connect = pg.connect
+      query = pg.query
+      end = pg.end
+      constructor(config: { connectionString?: string }) {
+        calls.push("pg.construct")
+        expect(config.connectionString).toBe(process.env.DATABASE_URL)
+      }
+    }
+    return { container, auth, users, pg, Client, calls }
   }
 
   it("creates a native synthetic user and commits email proof before the Person seeder runs", async () => {
     const f = setup()
-    await prepareRealappSeedEmailProof({ container: f.container } as any, { createClient: f.createClient })
+    await prepareRealappSeedEmailProof({ container: f.container } as any, { Client: f.Client })
     expect(f.users.createUsers).toHaveBeenCalledWith({ email: "realapp-owner@example.invalid" })
     expect(f.auth.register).toHaveBeenCalledTimes(1)
     expect(f.auth.updateAuthIdentities).toHaveBeenCalledWith([
@@ -143,7 +151,7 @@ describe("realapp seed native-proof preflight", () => {
 
   it("reuses an existing synthetic user and an already-verified native proof", async () => {
     const f = setup({ existingUser: true, proofExisting: [{ id: "authver_existing", verified_at: new Date() }] })
-    await prepareRealappSeedEmailProof({ container: f.container } as any, { createClient: f.createClient })
+    await prepareRealappSeedEmailProof({ container: f.container } as any, { Client: f.Client })
     expect(f.users.createUsers).not.toHaveBeenCalled()
     expect(f.auth.register).not.toHaveBeenCalled()
     expect(f.auth.updateAuthIdentities).not.toHaveBeenCalled()
@@ -152,7 +160,7 @@ describe("realapp seed native-proof preflight", () => {
 
   it("fails closed when native emailpass registration does not return an identity", async () => {
     const f = setup({ registrationSuccess: false })
-    await expect(prepareRealappSeedEmailProof({ container: f.container } as any, { createClient: f.createClient }))
+    await expect(prepareRealappSeedEmailProof({ container: f.container } as any, { Client: f.Client }))
       .rejects.toThrow("seed auth registration failed")
     expect(f.pg.connect).not.toHaveBeenCalled()
   })
@@ -160,7 +168,7 @@ describe("realapp seed native-proof preflight", () => {
   it("refuses missing or ambiguous native emailpass identities and always closes PostgreSQL", async () => {
     for (const identityRows of [[], [{ id: "one" }, { id: "two" }]]) {
       const f = setup({ identityRows })
-      await expect(prepareRealappSeedEmailProof({ container: f.container } as any, { createClient: f.createClient }))
+      await expect(prepareRealappSeedEmailProof({ container: f.container } as any, { Client: f.Client }))
         .rejects.toThrow("exactly one synthetic emailpass identity")
       expect(f.pg.end).toHaveBeenCalledTimes(1)
     }
@@ -169,7 +177,7 @@ describe("realapp seed native-proof preflight", () => {
   it("refuses to seed without the disposable fixture password", async () => {
     const f = setup()
     delete process.env.REALAPP_SEED_PASSWORD
-    await expect(prepareRealappSeedEmailProof({ container: f.container } as any, { createClient: f.createClient }))
+    await expect(prepareRealappSeedEmailProof({ container: f.container } as any, { Client: f.Client }))
       .rejects.toThrow("REALAPP_SEED_PASSWORD is required")
     expect(f.users.listUsers).not.toHaveBeenCalled()
   })
