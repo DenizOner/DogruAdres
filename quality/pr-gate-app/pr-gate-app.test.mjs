@@ -12,6 +12,7 @@ import { routeWebhook, validateWebhookInstallation, shouldInvalidatePullRequest 
 import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookServer } from './server.mjs'
 import { createWebhookService } from './webhook-service.mjs'
+import { startDeliveryWorker } from './worker.mjs'
 
 const shaA = 'a'.repeat(40)
 const shaB = 'b'.repeat(40)
@@ -95,18 +96,26 @@ test('installation binding and PR eligibility fail closed', () => {
   assert.equal(shouldInvalidatePullRequest({ ...pullRequest(), base: { ref: 'release' } }), false)
 })
 
-test('delivery store persists bounded idempotency across restarts', async () => {
+test('delivery store durably queues webhooks, survives restart and deduplicates processed IDs', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-'))
   const path = join(dir, 'deliveries.json')
+  const payload = { repository: repoPayload, installation, action: 'created' }
   try {
     const first = new DeliveryStore(path, 100)
     assert.equal(await first.has(delivery), false)
-    await first.markProcessed(delivery)
-    assert.equal(await first.has(delivery), true)
+    assert.deepEqual(await first.enqueue({ deliveryId: delivery, event: 'issue_comment', payload }), { duplicate: false, queued: true })
+    assert.deepEqual(await first.enqueue({ deliveryId: delivery, event: 'issue_comment', payload }), { duplicate: true, queued: true })
     const second = new DeliveryStore(path, 100)
+    assert.equal((await second.pending()).length, 1)
+    assert.equal((await second.pending())[0].deliveryId, delivery)
+    await second.markProcessed(delivery)
     assert.equal(await second.has(delivery), true)
+    assert.deepEqual(await second.pending(), [])
+    const third = new DeliveryStore(path, 100)
+    assert.equal(await third.has(delivery), true)
     const data = JSON.parse(await readFile(path, 'utf8'))
-    assert.equal(data.schema, 'PR-GATE-DELIVERIES-v1')
+    assert.equal(data.schema, 'PR-GATE-DELIVERIES-v2')
+    assert.deepEqual(data.queue, [])
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
@@ -193,11 +202,35 @@ test('wrong installation cannot invalidate PRs', async () => {
   await assert.rejects(() => service.handle({ event: 'issue_comment', deliveryId: '32345678-1234-4123-8123-123456789012', payload }), error => error.statusCode === 403)
 })
 
-test('HTTP webhook endpoint rejects invalid signatures and acknowledges processed deliveries', async t => {
+test('delivery worker retries failures without dropping the durable queue item', async () => {
+  const job = { deliveryId: '42345678-1234-4123-8123-123456789012', event: 'issue_comment', payload: { repository: repoPayload } }
+  let queued = [job]
+  let attempts = 0
+  let resolveSuccess
+  const success = new Promise(resolve => { resolveSuccess = resolve })
+  const store = { pending: async () => queued }
+  const service = { handle: async () => {
+    attempts++
+    if (attempts === 1) throw Error('temporary GitHub API outage')
+    queued = []
+    resolveSuccess()
+  } }
+  const worker = startDeliveryWorker({ store, service, pollMs: 5, baseDelayMs: 5, maxDelayMs: 20, logger: { error() {} } })
+  try {
+    await Promise.race([success, new Promise((_, reject) => setTimeout(() => reject(Error('worker retry timed out')), 1000))])
+    assert.equal(attempts, 2)
+    assert.deepEqual(queued, [])
+  } finally {
+    worker.stop()
+    await worker.done
+  }
+})
+
+test('HTTP webhook endpoint rejects invalid signatures and durably enqueues before acknowledging', async t => {
   const delivered = []
-  const service = { handle: async input => { delivered.push(input); return { invalidated: 1 } } }
+  const deliveryStore = { enqueue: async input => { delivered.push(input); return { duplicate: false, queued: true } } }
   const config = { webhookSecret: secret }
-  const server = createWebhookServer({ config, service, logger: { warn() {}, error() {} } })
+  const server = createWebhookServer({ config, deliveryStore, logger: { warn() {}, error() {} } })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const address = server.address()
@@ -212,4 +245,6 @@ test('HTTP webhook endpoint rejects invalid signatures and acknowledges processe
     'x-github-delivery': delivery, 'x-hub-signature-256': signature }, body: raw })
   assert.equal(good.status, 202)
   assert.equal(delivered.length, 1)
+  assert.equal(delivered[0].deliveryId, delivery)
+  assert.equal(delivered[0].event, 'issue_comment')
 })
