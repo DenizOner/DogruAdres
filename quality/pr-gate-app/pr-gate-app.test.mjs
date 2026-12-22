@@ -119,6 +119,18 @@ test('delivery store durably queues webhooks, survives restart and deduplicates 
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
 
+test('delivery queue can select later jobs while an earlier job is in backoff', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-backoff-'))
+  const path = join(dir, 'deliveries.json')
+  try {
+    const store = new DeliveryStore(path)
+    await store.enqueue({ deliveryId: '52345678-1234-4123-8123-123456789012', event: 'issue_comment', payload: { repository: repoPayload } })
+    await store.enqueue({ deliveryId: '62345678-1234-4123-8123-123456789012', event: 'pull_request_review', payload: { repository: repoPayload } })
+    const later = await store.pending(10, ['52345678-1234-4123-8123-123456789012'])
+    assert.deepEqual(later.map(job => job.deliveryId), ['62345678-1234-4123-8123-123456789012'])
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
 test('corrupt delivery store fails closed instead of forgetting processed webhooks', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-corrupt-'))
   const path = join(dir, 'deliveries.json')
@@ -220,6 +232,33 @@ test('delivery worker retries failures without dropping the durable queue item',
     await Promise.race([success, new Promise((_, reject) => setTimeout(() => reject(Error('worker retry timed out')), 1000))])
     assert.equal(attempts, 2)
     assert.deepEqual(queued, [])
+  } finally {
+    worker.stop()
+    await worker.done
+  }
+})
+
+test('delivery worker processes later events while one earlier delivery is backing off', async () => {
+  const first = { deliveryId: '72345678-1234-4123-8123-123456789012', event: 'issue_comment', payload: { repository: repoPayload } }
+  const second = { deliveryId: '82345678-1234-4123-8123-123456789012', event: 'pull_request_review', payload: { repository: repoPayload } }
+  let queued = [first, second]
+  let firstAttempts = 0
+  let resolveSecond
+  const secondProcessed = new Promise(resolve => { resolveSecond = resolve })
+  const store = { pending: async (_limit, excluded = []) => queued.filter(job => !excluded.includes(job.deliveryId)) }
+  const service = { handle: async ({ deliveryId }) => {
+    if (deliveryId === first.deliveryId) {
+      firstAttempts++
+      throw Error('first delivery API outage')
+    }
+    queued = queued.filter(job => job.deliveryId !== deliveryId)
+    resolveSecond()
+  } }
+  const worker = startDeliveryWorker({ store, service, pollMs: 5, baseDelayMs: 100, maxDelayMs: 100, logger: { error() {} } })
+  try {
+    await Promise.race([secondProcessed, new Promise((_, reject) => setTimeout(() => reject(Error('later delivery starved')), 1000))])
+    assert.equal(firstAttempts, 1)
+    assert.deepEqual(queued.map(job => job.deliveryId), [first.deliveryId])
   } finally {
     worker.stop()
     await worker.done
