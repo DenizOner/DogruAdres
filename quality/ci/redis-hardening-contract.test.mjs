@@ -75,9 +75,10 @@ test("isolated Redis integration uses a dedicated network and does not use the s
     new URL("../../.github/workflows/redis-acl-template-integration.yml", import.meta.url),
     "utf8"
   )
-  assert.match(workflow, /docker network create --opt com\.docker\.network\.bridge\.enable_ip_masquerade=false "\$REDIS_NETWORK"/)
+  assert.match(workflow, /docker network create --opt com\.docker\.network\.bridge\.enable_ip_masquerade=false --opt com\.docker\.network\.bridge\.enable_icc=false "\$REDIS_NETWORK"/)
   assert.match(workflow, /network\.Internal !== false/)
   assert.match(workflow, /network\.Options\?\.\["com\.docker\.network\.bridge\.enable_ip_masquerade"\] !== "false"/)
+  assert.match(workflow, /network\.Options\?\.\["com\.docker\.network\.bridge\.enable_icc"\] !== "false"/)
   assert.match(workflow, /runner can reach the loopback-published Redis port/)
   assert.match(workflow, /--network "\$REDIS_NETWORK"/)
   assert.match(workflow, /REDIS_NETWORK="dogruadres-redis-/)
