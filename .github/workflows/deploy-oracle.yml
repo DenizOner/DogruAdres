@@ -45,6 +45,7 @@ jobs:
           test -n "$ORACLE_SSH_KNOWN_HOSTS"
 
       - name: Configure strict SSH credentials
+        id: configure_ssh
         env:
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
@@ -77,7 +78,7 @@ jobs:
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             "$ORACLE_USER@$ORACLE_HOST" \
-            bash -s -- activate "$DEPLOY_SHA" "$DEPLOY_RUN_ID" "$FORCE_DEPLOY" \
+            "bash -lc 'exec bash -s -- activate \"$DEPLOY_SHA\" \"$DEPLOY_RUN_ID\" \"$FORCE_DEPLOY\"'" \
             < scripts/operations/deploy-oracle-release.sh | tee "$STATUS_FILE"; then
             echo "::error::Oracle immutable release activation failed. The remote script attempted an automatic rollback if cutover had begun; the explicit rollback step will reconcile any retained state."
             exit 1
@@ -129,7 +130,7 @@ jobs:
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             "$ORACLE_USER@$ORACLE_HOST" \
-            bash -s -- finalize "$DEPLOYED_SHA" "$STATE_ID" false \
+            "bash -lc 'exec bash -s -- finalize \"$DEPLOYED_SHA\" \"$STATE_ID\" false'" \
             < scripts/operations/deploy-oracle-release.sh
 
       - name: Roll back release if deployment or HTTPS verification failed
@@ -147,7 +148,7 @@ jobs:
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             "$ORACLE_USER@$ORACLE_HOST" \
-            bash -s -- rollback "" "$STATE_ID" false \
+            "bash -lc 'exec bash -s -- rollback \"\" \"$STATE_ID\" false'" \
             < scripts/operations/deploy-oracle-release.sh
 
       - name: Clean up SSH credentials

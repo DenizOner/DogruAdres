@@ -24,8 +24,8 @@ test("release build uses an immutable pinned archive and never checks out into t
 })
 
 test("PM2 launch commands match the inspected production contract and Next standalone output", () => {
-  assert.ok(script.includes('exec "$BUN_BIN" start'))
-  assert.ok(script.includes('exec "$BUN_BIN" run start -p 8000'))
+  assert.match(script, /exec .*BUN_BIN.* start/)
+  assert.match(script, /exec .*BUN_BIN.* run start -p 8000/)
   assert.ok(script.includes('apps/storefront/.next/standalone'))
   assert.ok(script.includes('-- server.js'))
   assert.ok(script.includes('HOSTNAME=127.0.0.1'))

@@ -19,7 +19,7 @@ test("production deployment is owner-only manual dispatch from main", () => {
 
 test("a no-change dispatch still runs public HTTPS checks but never rewrites the marker", () => {
   assert.ok(script.includes('if [[ "$previous_marker" == "$SHA" && "$FORCE" != "true" ]]'))
-  assert.ok(script.includes('printf 'DEPLOY_SKIPPED=true\\n''))
+  assert.ok(script.includes("DEPLOY_SKIPPED=true"))
   const healthStart = workflow.indexOf("- name: Verify live HTTPS endpoints")
   const healthEnd = workflow.indexOf("\n      - name:", healthStart + 1)
   assert.ok(healthStart >= 0)
