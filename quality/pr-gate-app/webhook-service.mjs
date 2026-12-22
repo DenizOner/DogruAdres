@@ -1,4 +1,4 @@
-import { FRESHNESS_CONTEXT, MAX_PR_FANOUT, REPOSITORY } from './constants.mjs'
+import { FRESHNESS_CONTEXT, MAX_PR_FANOUT, PREFLIGHT_WORKFLOW_PATH, REPOSITORY, SHA40 } from './constants.mjs'
 import { routeWebhook, shouldInvalidatePullRequest, validateWebhookInstallation } from './webhook-routing.mjs'
 
 function keyedSerialExecutor() {
@@ -18,11 +18,23 @@ function keyedSerialExecutor() {
   }
 }
 
+function parsePreflightDisplayTitle(value) {
+  if (typeof value !== 'string') return null
+  const match = value.match(/^PR Feedback Preflight #([1-9][0-9]*) stage=(pre-review|pre-ready|pre-ci|check) head=([a-f0-9]{40}) base=([a-f0-9]{40}) feedback=([a-f0-9]{64})$/)
+  if (!match) return null
+  return {
+    prNumber: Number(match[1]), stage: match[2], headSha: match[3], baseSha: match[4], feedbackVersion: match[5]
+  }
+}
+
 export function createWebhookService({ config, github, deliveryStore, logger = console }) {
   if (!config || config.repository !== REPOSITORY) throw Error('PR Gate App is restricted to the configured DogruAdres repository')
   if (!Number.isSafeInteger(config.installationId) || config.installationId < 1) throw Error('A single GitHub App installation ID is required')
+  if (typeof config.appSlug !== 'string' || !config.appSlug) throw Error('Verified GitHub App slug is required')
   const serial = keyedSerialExecutor()
   const deliverySerial = keyedSerialExecutor()
+  const appBotLogin = config.appSlug + '[bot]'
+  const owner = config.repository.split('/')[0]
 
   async function invalidatePullRequest(installationId, prNumber, deliveryId, reason, maxAttempts = 3) {
     if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 3) throw Error('Invalid PR invalidation retry count')
@@ -32,16 +44,112 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         if (!shouldInvalidatePullRequest(pr, config.defaultBranch))
           return { prNumber, invalidated: false, reason: 'pull_request_not_open_on_default_branch' }
         const headSha = pr.head.sha
-        const check = await github.createPendingCheck(installationId, {
-          prNumber, headSha, deliveryId: deliveryId + ':pr-' + prNumber + ':attempt-' + attempt, reason
+        const status = await github.createPendingStatus(installationId, {
+          prNumber, headSha, deliveryId: deliveryId + ':pr-' + prNumber + ':attempt-' + attempt,
+          reason
         })
+        // Serialize the event generation after the pending status is visible.
+        // A finalizer uses the same per-PR lock and cannot publish success from
+        // an older generation once this update has completed.
+        const generation = await deliveryStore.bumpPrGeneration({ prNumber, headSha, deliveryId })
         const latestPr = await github.getPullRequest(installationId, prNumber)
         if (latestPr.state !== 'open') return { prNumber, invalidated: false, reason: 'pull_request_closed_during_invalidation' }
         if (latestPr.base?.ref !== config.defaultBranch) return { prNumber, invalidated: false, reason: 'base_branch_changed_during_invalidation' }
-        if (latestPr.head?.sha === headSha) return { prNumber, invalidated: true, headSha, checkRunId: check.id }
+        if (latestPr.head?.sha === headSha) return { prNumber, invalidated: true, headSha, statusId: status.id, generation }
         logger.warn?.('PR Gate App observed a moving PR head; retrying invalidation', { prNumber, attempt })
       }
       throw Error('PR HEAD kept changing while invalidating; the durable local worker must retry this delivery')
+    })
+  }
+
+  async function handlePreflightWorkflowRun(installationId, runId, action) {
+    const run = await github.getWorkflowRun(installationId, runId)
+    const workflowPath = String(run.path ?? '').split('@')[0]
+    if (workflowPath !== PREFLIGHT_WORKFLOW_PATH || run.event !== 'workflow_dispatch' ||
+        run.head_branch !== config.defaultBranch ||
+        run.actor?.login?.toLowerCase() !== owner.toLowerCase() ||
+        run.triggering_actor?.login?.toLowerCase() !== owner.toLowerCase()) {
+      logger.warn?.('PR Gate App ignored a workflow run outside the trusted owner-only preflight boundary', {
+        runId, workflowPath, event: run.event, headBranch: run.head_branch
+      })
+      return { ignored: true, reason: 'workflow_run_not_trusted_owner_preflight' }
+    }
+    const identity = parsePreflightDisplayTitle(run.display_title)
+    if (!identity || identity.stage !== 'check') return { ignored: true, reason: 'preflight_run_not_final_check_stage' }
+    if (run.status !== (action === 'in_progress' ? 'in_progress' : 'completed'))
+      throw Error('Trusted preflight workflow event action/status mismatch')
+    if (run.head_branch !== config.defaultBranch) throw Error('Trusted preflight workflow did not run on main')
+
+    return serial(String(identity.prNumber), async () => {
+      const pr = await github.getPullRequest(installationId, identity.prNumber)
+      if (!shouldInvalidatePullRequest(pr, config.defaultBranch) ||
+          pr.head.sha !== identity.headSha || pr.base?.sha !== identity.baseSha) {
+        if (action === 'completed') await deliveryStore.markGateRunCompleted(runId, Number(run.run_attempt) || 1)
+        return { ignored: true, reason: 'preflight_target_moved_or_closed' }
+      }
+
+      const runAttempt = Number(run.run_attempt) || 1
+      if (action === 'in_progress') {
+        const record = await deliveryStore.beginGateRun({
+          runId, runAttempt, prNumber: identity.prNumber, headSha: identity.headSha,
+          baseSha: identity.baseSha, feedbackVersion: identity.feedbackVersion,
+          startedAt: run.run_started_at ?? run.created_at
+        })
+        return { preflight: 'started', prNumber: identity.prNumber, generation: record.generation }
+      }
+
+      const record = await deliveryStore.getGateRun(runId, runAttempt)
+      if (!record) throw Error('Final preflight completion has no persisted in-progress generation record')
+      const currentGeneration = await deliveryStore.currentPrGeneration(identity.prNumber)
+      if (currentGeneration !== record.generation) {
+        await deliveryStore.markGateRunCompleted(runId, runAttempt)
+        return { ignored: true, reason: 'newer_feedback_generation_superseded_preflight' }
+      }
+      if (run.conclusion !== 'success') {
+        const statuses = await github.listCommitStatuses(installationId, identity.headSha)
+        const latest = statuses.filter(item => item.context === FRESHNESS_CONTEXT)
+          .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
+        if (latest?.state === 'pending' && latest.creator?.type === 'Bot' && latest.creator?.login === appBotLogin) {
+          await github.createCommitStatus(installationId, {
+            headSha: identity.headSha, state: 'error',
+            description: 'Final PR feedback preflight did not pass.',
+            targetUrl: 'https://github.com/' + REPOSITORY + '/actions/runs/' + runId
+          })
+        }
+        await deliveryStore.markGateRunCompleted(runId, runAttempt)
+        return { preflight: 'failed', prNumber: identity.prNumber, conclusion: run.conclusion }
+      }
+
+      // Re-read after the final gate has settled. The status is completed only
+      // when this exact App's latest status is still pending and no later
+      // webhook generation has been processed for the PR.
+      const [latestPr, latestGeneration, statuses] = await Promise.all([
+        github.getPullRequest(installationId, identity.prNumber),
+        deliveryStore.currentPrGeneration(identity.prNumber),
+        github.listCommitStatuses(installationId, identity.headSha)
+      ])
+      if (latestGeneration !== record.generation || latestPr.state !== 'open' ||
+          latestPr.base?.ref !== config.defaultBranch || latestPr.base?.sha !== identity.baseSha ||
+          latestPr.head?.sha !== identity.headSha) {
+        await deliveryStore.markGateRunCompleted(runId, runAttempt)
+        return { ignored: true, reason: 'preflight_evidence_became_stale_before_finalize' }
+      }
+      const latest = statuses.filter(item => item.context === FRESHNESS_CONTEXT)
+        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
+      if (latest?.state !== 'pending' || latest.creator?.type !== 'Bot' || latest.creator?.login !== appBotLogin) {
+        await deliveryStore.markGateRunCompleted(runId, runAttempt)
+        throw Error('Final preflight cannot finalize because the latest freshness status is not this App pending status')
+      }
+      const success = await github.createCommitStatus(installationId, {
+        headSha: identity.headSha, state: 'success',
+        description: 'PR feedback review, GAP and CI evidence are current.',
+        targetUrl: 'https://github.com/' + REPOSITORY + '/actions/runs/' + runId
+      })
+      await deliveryStore.markGateRunCompleted(runId, runAttempt)
+      logger.info?.('PR Gate App finalized the exact-HEAD freshness status after trusted preflight', {
+        prNumber: identity.prNumber, headSha: identity.headSha, runId, statusId: success.id
+      })
+      return { preflight: 'success', prNumber: identity.prNumber, headSha: identity.headSha, statusId: success.id }
     })
   }
 
@@ -56,13 +164,19 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         throw Object.assign(Error('Webhook installation identity does not match the configured installation'), { statusCode: 403 })
       if (await deliveryStore.has(deliveryId)) return { duplicate: true, deliveryId }
 
-      const routed = routeWebhook({ event, payload, appId: config.appId, repository: config.repository })
+      const routed = routeWebhook({ event, payload, appId: config.appId, appSlug: config.appSlug, repository: config.repository })
       if (routed.ignored) {
         await deliveryStore.markProcessed(deliveryId)
         return { ignored: true, reason: routed.reason, deliveryId }
       }
 
       const installationId = payload.installation.id
+      if (event === 'workflow_run' && routed.reason.startsWith('trusted_preflight_workflow_run_')) {
+        const result = await handlePreflightWorkflowRun(installationId, routed.workflowRunId, routed.workflowRunAction)
+        await deliveryStore.markProcessed(deliveryId)
+        return { deliveryId, event, ...result }
+      }
+
       let numbers = routed.prNumbers
       if (!numbers.length && routed.commitSha) {
         const associated = await github.listPullRequestsForSha(installationId, routed.commitSha)
