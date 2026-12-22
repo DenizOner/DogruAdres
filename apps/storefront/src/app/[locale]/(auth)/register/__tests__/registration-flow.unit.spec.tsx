@@ -205,7 +205,7 @@ describe("personal registration flow", () => {
 
   it("renders all five password-strength label and progress colors", () => {
     const expected = [
-      [0, "font-medium text-slate-500", "bg-rose-500"],
+      [0, "font-medium text-slate-500", "bg-slate-200"],
       [1, "font-semibold text-rose-700", "bg-rose-500"],
       [2, "font-semibold text-amber-700", "bg-amber-500"],
       [3, "font-semibold text-sky-700", "bg-sky-500"],
