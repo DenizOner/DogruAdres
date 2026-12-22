@@ -277,14 +277,19 @@ export class DeliveryStore {
     })
   }
 
-  async recordWebhookRecoveryManual(id, { statusCode, at }) {
-    if (!Number.isSafeInteger(id) || id < 1 || !Number.isInteger(statusCode) || !validTime(at))
+  async recordWebhookRecoveryManual(id, { statusCode, at, guid, originalDeliveredAt, requestDeliveryId }) {
+    if (!Number.isSafeInteger(id) || id < 1 || !Number.isInteger(statusCode) || !validTime(at) ||
+        (guid !== undefined && (typeof guid !== 'string' || !/^[0-9a-f-]{36}$/i.test(guid))) ||
+        (originalDeliveredAt !== undefined && !validTime(originalDeliveredAt)) ||
+        (requestDeliveryId !== undefined && (!Number.isSafeInteger(requestDeliveryId) || requestDeliveryId < 1)))
       throw Error('Webhook manual recovery record is invalid')
     await this.load()
     return this.serialize(async () => {
       const previous = this.webhookRecoveries.get(id)
       const record = {
-        ...previous,
+        ...previous, guid: guid ?? previous?.guid,
+        originalDeliveredAt: originalDeliveredAt ?? previous?.originalDeliveredAt,
+        requestDeliveryId: requestDeliveryId ?? previous?.requestDeliveryId,
         id, attempts: previous?.attempts ?? 0, requestedAt: previous?.requestedAt ?? at,
         nextAttemptAt: at, lastStatusCode: statusCode, state: 'manual_required'
       }
