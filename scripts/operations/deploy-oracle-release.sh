@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 umask 077
+export PATH="$HOME/.bun/bin:$HOME/.local/bin:$HOME/.npm-global/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
 ACTION="$1"
 SHA="$2"
@@ -205,11 +206,11 @@ check_caddy() {
 build_release() {
   local sha="$1" id="$2" release="$RELEASES/$2"
   [[ ! -e "$release" ]] || die "Release directory already exists."
-  prepare_shared
-  mkdir -p "$RELEASES" "$release"
   git -C "$ROOT" fetch --no-tags origin main >&2
   [[ "$(git -C "$ROOT" rev-parse origin/main)" == "$sha" ]] || die "origin/main changed."
   git -C "$ROOT" cat-file -e "$sha^{commit}" || die "Pinned commit is unavailable."
+  prepare_shared
+  mkdir -p "$RELEASES" "$release"
   git -C "$ROOT" archive --format=tar "$sha" | tar -xf - -C "$release"
   wire_release_env "$release"
   (cd "$release" && NODE_ENV=production "$BUN_BIN" install --frozen-lockfile) >&2
@@ -254,6 +255,9 @@ activate() {
   migration_files="$(git -C "$ROOT" diff --name-only "$baseline" "$SHA" -- 'packages/api/src/**/migrations/**' 'packages/api/migrations/**' || true)"
   [[ -z "$migration_files" ]] || die "Database migration delta detected; refusing deployment."
 
+  if [[ -e "$ROOT/current" && ! -L "$ROOT/current" ]]; then
+    die "current exists but is not a symlink; refusing shared-state preparation or activation."
+  fi
   mkdir -p "$STATE_DIR"
   chmod 700 "$STATE_DIR"
   mkdir "$LOCK_DIR" 2>/dev/null || die "Another deployment activation is already in progress."
@@ -305,13 +309,40 @@ finalize() {
   safe_sha "$SHA"
   safe_id "$RUN_ID"
   [[ -f "$STATE_FILE" ]] || die "Deployment state is missing."
-  local remote_sha
+  mkdir "$LOCK_DIR" 2>/dev/null || die "Another deployment operation is in progress."
+  local remote_sha expected_release current_release pm2_json
   remote_sha="$(git -C "$ROOT" ls-remote origin refs/heads/main | awk 'NR==1 {print $1}')"
   [[ "$remote_sha" == "$SHA" ]] || die "origin/main advanced before finalization."
+  expected_release="$RELEASES/$SHA-$RUN_ID"
+  current_release="$(readlink -f "$ROOT/current" 2>/dev/null || true)"
+  [[ "$current_release" == "$expected_release" ]] || die "current symlink does not point at the expected release."
+  pm2_json="$STATE_DIR/.pm2-finalize-$RUN_ID.json"
+  trap 'rm -f "$pm2_json"; rmdir "$LOCK_DIR" 2>/dev/null || true' EXIT
+  "$PM2_BIN" jlist > "$pm2_json"
+  chmod 600 "$pm2_json"
+  "$NODE_BIN" - "$pm2_json" "$expected_release" <<'NODE'
+const fs = require("node:fs");
+const [file, release] = process.argv.slice(2);
+const processes = JSON.parse(fs.readFileSync(file, "utf8"));
+const expected = new Map([
+  ["dogruadres-api", release + "/packages/api"],
+  ["dogruadres-storefront", release + "/apps/storefront/.next/standalone"],
+]);
+for (const [name, cwd] of expected) {
+  const p = processes.find(x => (x.name || x.pm2_env?.name) === name);
+  if (!p || p.pm2_env?.status !== "online" || (p.pm2_env?.pm_cwd || p.pm_cwd) !== cwd) {
+    throw new Error("PM2 process is not online on the expected release: " + name);
+  }
+}
+NODE
   local tmp="$HOME/.deploy-oracle-last-success-sha-v2.tmp.$$"
   printf '%s\n' "$SHA" > "$tmp"
   chmod 600 "$tmp"
   mv -f "$tmp" "$MARKER"
+  # Keep rollback state until a later deliberate retention/cleanup operation.
+  rm -f "$pm2_json"
+  rmdir "$LOCK_DIR"
+  trap - EXIT
   printf 'DEPLOY_SUCCESS_MARKER_UPDATED=true\n'
 }
 
