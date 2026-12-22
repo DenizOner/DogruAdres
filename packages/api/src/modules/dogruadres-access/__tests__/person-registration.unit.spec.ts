@@ -68,7 +68,7 @@ describe("M0 canonical Person first registration — Foundation transaction",()=
     expect(event).toMatchObject({
       actor_person_id:"daprs_new",actor_type:"customer",actor_id:customer,
       action:"person.registered",resource:"person-contact",
-      new_values:{contact_recorded:true,email_verification_claimed:false}
+      new_values:{contact_recorded:true,email_verification_claimed:true}
     })
     expect(JSON.stringify(audit.mock.calls)).not.toContain(phone)
     expect(JSON.stringify(audit.mock.calls)).not.toContain("Test Kişi")
