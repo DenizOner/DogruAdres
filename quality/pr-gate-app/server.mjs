@@ -70,10 +70,16 @@ async function main() {
   const service = createWebhookService({ config, github, deliveryStore })
   const worker = startDeliveryWorker({ store: deliveryStore, service })
   const server = createWebhookServer({ config, deliveryStore })
-  await new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(config.port, config.host, resolve)
-  })
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(config.port, config.host, resolve)
+    })
+  } catch (error) {
+    worker.stop()
+    await worker.done
+    throw error
+  }
   console.info('DogruAdres PR Gate webhook service is listening', { host: config.host, port: config.port, appId: config.appId })
   let shuttingDown = false
   const shutdown = async () => {
