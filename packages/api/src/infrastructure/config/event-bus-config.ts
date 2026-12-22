@@ -12,6 +12,14 @@ export interface EventBusModuleEntry {
   }
 }
 
+export function parseEventsRedisUrl(rawUrl: string): URL {
+  try {
+    return new URL(rawUrl)
+  } catch {
+    throw new Error("EVENTS_REDIS_URL is not a valid URL.")
+  }
+}
+
 /**
  * Resolves the Medusa Event Bus module configuration.
  * - Production fails closed when the dedicated authenticated Redis URL is missing.
@@ -34,12 +42,7 @@ export function resolveEventBusModules(
     return []
   }
 
-  let parsed: URL
-  try {
-    parsed = new URL(rawUrl)
-  } catch {
-    throw new Error("EVENTS_REDIS_URL is not a valid URL.")
-  }
+  const parsed = parseEventsRedisUrl(rawUrl)
 
   if (parsed.protocol !== "redis:" && parsed.protocol !== "rediss:") {
     throw new Error("EVENTS_REDIS_URL must use redis:// or rediss:// protocol.")

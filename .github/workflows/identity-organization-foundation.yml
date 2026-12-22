@@ -690,7 +690,7 @@ jobs:
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-all --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
+        run: bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-all --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts'
       - name: Measured-observation fence regressions (#686/#687/#614/#764 locks, #780 KM-14, #761 P-14/P-15 + GAP-03 guards)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: .
