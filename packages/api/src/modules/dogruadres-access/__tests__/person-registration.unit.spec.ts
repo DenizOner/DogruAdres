@@ -90,6 +90,14 @@ describe("M0 canonical Person first registration — Foundation transaction",()=
       .toBe(false)
     expect(flush).toHaveBeenCalledTimes(1)
   })
+  it("refuses to write a security outbox row when canonical audit persistence returns no rows",async()=>{
+    audit.mockResolvedValue([])
+    await expect(service.personalRegisterCustomer(identity,customer,phone,"Test Kişi",context))
+      .rejects.toThrow("Canonical registration audit identity unavailable")
+    expect(execute.mock.calls.some(([sql])=>String(sql).includes("insert into da_security_outbox")))
+      .toBe(false)
+    expect(flush).toHaveBeenCalledTimes(1)
+  })
   it("allows idempotent same-identity readback but never overwrites saved mobile",async()=>{
     mappingRows=[{person_id:"daprs_new"}]
     bindingRows=[{person_id:"daprs_new",actor_type:"customer",
