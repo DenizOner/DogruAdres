@@ -1,0 +1,120 @@
+name: Redis ACL template integration
+
+on:
+  pull_request:
+    paths:
+      - "infra/redis/**"
+      - "docs/operations/redis-host-hardening.md"
+      - "quality/ci/redis-hardening-contract.test.mjs"
+      - ".github/workflows/redis-acl-template-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redis-acl-template-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  redis-acl-template:
+    name: Redis 7.4 ACL template — isolated Docker integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact PR revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Boot isolated Redis 7.4.12 with the checked-in ACL template
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACL_FILE="$RUNNER_TEMP/dogruadres-redis-users.acl"
+          SESSION_PASS="$(openssl rand -hex 32)"
+          EVENTS_PASS="$(openssl rand -hex 32)"
+          trap 'docker rm -f redis-acl-template-test >/dev/null 2>&1 || true; rm -f "$ACL_FILE"' EXIT
+
+          sed \
+            -e "s/REPLACE_WITH_STRONG_SESSION_PASSWORD/$SESSION_PASS/" \
+            -e "s/REPLACE_WITH_STRONG_EVENTS_PASSWORD/$EVENTS_PASS/" \
+            infra/redis/users.acl.template > "$ACL_FILE"
+          chmod 600 "$ACL_FILE"
+
+          docker run -d \
+            --name redis-acl-template-test \
+            --publish 127.0.0.1:16379:6379 \
+            --volume "$ACL_FILE:/usr/local/etc/redis/users.acl:ro" \
+            redis:7.4.12-alpine \
+            redis-server \
+              --bind 0.0.0.0 \
+              --port 6379 \
+              --protected-mode yes \
+              --aclfile /usr/local/etc/redis/users.acl \
+              --save "" \
+              --appendonly no >/dev/null
+
+          for attempt in $(seq 1 30); do
+            state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
+            [ "$state" = "running" ] && break
+            sleep 1
+          done
+          test "$(docker inspect --format '{{.State.Status}}' redis-acl-template-test)" = "running"
+
+          # The ACL file must parse and the container may publish only on host loopback.
+          docker inspect redis-acl-template-test | node -e '
+            let raw = "";
+            process.stdin.on("data", d => raw += d);
+            process.stdin.on("end", () => {
+              const c = JSON.parse(raw)[0];
+              const binding = c.NetworkSettings?.Ports?.["6379/tcp"]?.[0];
+              if (!binding || binding.HostIp !== "127.0.0.1" || binding.HostPort !== "16379") {
+                process.exit(1);
+              }
+              console.log("PASS: host Redis publish is restricted to 127.0.0.1");
+            });
+          '
+
+          # The disabled default user must reject unauthenticated requests.
+          set +e
+          unauth="$(docker exec redis-acl-template-test redis-cli --raw PING 2>&1)"
+          unauth_rc=$?
+          set -e
+          if ! printf '%s' "$unauth" | grep -qi 'NOAUTH\|Authentication required'; then
+            echo "FAIL: default user did not reject unauthenticated PING (exit=$unauth_rc)"
+            exit 1
+          fi
+
+          # Correct ACL credentials authenticate, but the template deliberately grants
+          # zero commands; NOPERM proves authentication succeeded without widening ACL.
+          for account in medusa_session medusa_events; do
+            case "$account" in
+              medusa_session) password="$SESSION_PASS" ;;
+              medusa_events) password="$EVENTS_PASS" ;;
+            esac
+            set +e
+            result="$(docker exec -e REDISCLI_AUTH="$password" redis-acl-template-test \
+              redis-cli --user "$account" --raw PING 2>&1)"
+            rc=$?
+            set -e
+            if ! printf '%s' "$result" | grep -qi 'NOPERM'; then
+              echo "FAIL: $account did not authenticate into the deny-all ACL policy (exit=$rc)"
+              exit 1
+            fi
+            unset password result
+            echo "PASS: $account authenticated and received the intended no-command permission"
+          done
+
+          # Incorrect credentials must not be accepted.
+          set +e
+          wrong="$(docker exec -e REDISCLI_AUTH=definitely-wrong redis-acl-template-test \
+            redis-cli --user medusa_events --raw PING 2>&1)"
+          wrong_rc=$?
+          set -e
+          if ! printf '%s' "$wrong" | grep -qi 'WRONGPASS\|NOAUTH'; then
+            echo "FAIL: invalid ACL credentials were not rejected (exit=$wrong_rc)"
+            exit 1
+          fi
+
+          echo "PASS: Redis 7.4.12 parsed the ACL template; default access is disabled; named accounts authenticate; wildcard permissions remain absent."
