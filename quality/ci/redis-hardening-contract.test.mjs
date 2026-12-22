@@ -75,7 +75,8 @@ test("isolated Redis integration uses a dedicated network and does not use the s
     new URL("../../.github/workflows/redis-acl-template-integration.yml", import.meta.url),
     "utf8"
   )
-  assert.match(workflow, /docker network create "\$REDIS_NETWORK"/)
+  assert.match(workflow, /docker network create --internal "\$REDIS_NETWORK"/)
+  assert.match(workflow, /network\.Internal !== true/)
   assert.match(workflow, /--network "\$REDIS_NETWORK"/)
   assert.match(workflow, /REDIS_NETWORK="dogruadres-redis-/)
   assert.match(workflow, /networks\.length !== 1/)

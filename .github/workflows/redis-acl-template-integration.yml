@@ -65,7 +65,7 @@ jobs:
           REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
           sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE" "$CONF_FILE" "$HEALTH_FILE"
           docker volume create "$DATA_VOLUME" >/dev/null
-          docker network create "$REDIS_NETWORK" >/dev/null
+          docker network create --internal "$REDIS_NETWORK" >/dev/null
 
           start_redis() {
             docker run -d \
@@ -106,6 +106,16 @@ jobs:
             docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
               redis-cli --user ci_observer --raw CONFIG GET "$1" | tail -n 1
           }
+
+          docker network inspect "$REDIS_NETWORK" | node -e '
+            let raw = "";
+            process.stdin.on("data", d => raw += d);
+            process.stdin.on("end", () => {
+              const network = JSON.parse(raw)[0];
+              if (network.Driver !== "bridge" || network.Internal !== true) process.exit(1);
+              console.log("PASS: Redis network is a dedicated internal bridge with no external routing");
+            });
+          '
 
           start_redis
           wait_redis
