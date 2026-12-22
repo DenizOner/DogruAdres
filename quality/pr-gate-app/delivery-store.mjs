@@ -2,8 +2,8 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 
-const STORE_SCHEMA = 'PR-GATE-DELIVERIES-v2'
-const LEGACY_SCHEMA = 'PR-GATE-DELIVERIES-v1'
+const STORE_SCHEMA = 'PR-GATE-DELIVERIES-v3'
+const LEGACY_SCHEMAS = new Set(['PR-GATE-DELIVERIES-v1', 'PR-GATE-DELIVERIES-v2'])
 const MAX_PENDING_DELIVERIES = 20000
 const MAX_QUEUE_BYTES = 128 * 1024 * 1024
 
@@ -15,6 +15,7 @@ export class DeliveryStore {
     this.maxEntries = maxEntries
     this.ids = new Set()
     this.queue = []
+    this.handledWebhookDeliveryIds = new Set()
     this.loaded = false
     this.writeQueue = Promise.resolve()
   }
@@ -41,9 +42,10 @@ export class DeliveryStore {
         parsed.ids.some(id => typeof id !== 'string' || !id)) {
       throw Error('Webhook delivery store has an unsupported or invalid schema')
     }
-    if (parsed.schema === LEGACY_SCHEMA) {
+    if (LEGACY_SCHEMAS.has(parsed.schema)) {
       this.ids = new Set(parsed.ids.slice(-this.maxEntries))
-      this.queue = []
+      this.queue = parsed.schema === 'PR-GATE-DELIVERIES-v2' && Array.isArray(parsed.queue) ? parsed.queue : []
+      this.handledWebhookDeliveryIds = new Set()
     } else if (parsed.schema === STORE_SCHEMA && Array.isArray(parsed.queue)) {
       if (parsed.queue.some(job => !job || typeof job.deliveryId !== 'string' ||
           typeof job.event !== 'string' || !job.payload || typeof job.payload !== 'object' || Array.isArray(job.payload))) {
@@ -52,17 +54,21 @@ export class DeliveryStore {
       this.ids = new Set(parsed.ids.slice(-this.maxEntries))
       if (parsed.queue.length > MAX_PENDING_DELIVERIES) throw Error('Webhook delivery queue exceeds its safety limit; refusing to discard pending deliveries')
       this.queue = parsed.queue
-      if (this.queue.some(job => this.ids.has(job.deliveryId))) {
+      if (parsed.queue.some(job => this.ids.has(job.deliveryId))) {
         throw Error('Webhook delivery store has an ID present in both processed and pending sets')
       }
+      if (!Array.isArray(parsed.handledWebhookDeliveryIds) ||
+          parsed.handledWebhookDeliveryIds.some(id => !Number.isSafeInteger(id) || id < 1))
+        throw Error('Webhook recovery ledger is malformed; refusing to repeat or forget recovery decisions')
+      this.handledWebhookDeliveryIds = new Set(parsed.handledWebhookDeliveryIds.slice(-this.maxEntries))
     } else {
       throw Error('Webhook delivery store has an unsupported or invalid schema')
     }
     this.loaded = true
   }
 
-  async persist(ids, queue) {
-    const body = JSON.stringify({ schema: STORE_SCHEMA, ids: [...ids], queue })
+  async persist(ids, queue, handledWebhookDeliveryIds = this.handledWebhookDeliveryIds) {
+    const body = JSON.stringify({ schema: STORE_SCHEMA, ids: [...ids], queue, handledWebhookDeliveryIds: [...handledWebhookDeliveryIds] })
     if (Buffer.byteLength(body, 'utf8') > MAX_QUEUE_BYTES) throw Error('Webhook delivery queue capacity exceeded')
     const temp = this.filePath + '.tmp-' + process.pid + '-' + randomUUID()
     try {
@@ -90,7 +96,7 @@ export class DeliveryStore {
       }
       if (this.queue.length >= MAX_PENDING_DELIVERIES) throw Error('Webhook delivery queue is full')
       const next = [...this.queue, { deliveryId, event, payload, queuedAt: new Date().toISOString() }]
-      await this.persist(this.ids, next)
+      await this.persist(this.ids, next, this.handledWebhookDeliveryIds)
       this.queue = next
       return { duplicate: false, queued: true }
     })
@@ -105,6 +111,23 @@ export class DeliveryStore {
     return this.queue.filter(job => !excluded.has(job.deliveryId)).slice(0, limit).map(job => structuredClone(job))
   }
 
+  async wasWebhookDeliveryHandled(id) {
+    await this.load()
+    return this.handledWebhookDeliveryIds.has(id)
+  }
+
+  async markWebhookDeliveryHandled(id) {
+    if (!Number.isSafeInteger(id) || id < 1) throw Error('GitHub App webhook delivery ID must be a positive integer')
+    await this.load()
+    return this.serialize(async () => {
+      if (this.handledWebhookDeliveryIds.has(id)) return
+      const next = new Set([...this.handledWebhookDeliveryIds, id])
+      while (next.size > this.maxEntries) next.delete(next.values().next().value)
+      await this.persist(this.ids, this.queue, next)
+      this.handledWebhookDeliveryIds = next
+    })
+  }
+
   async markProcessed(id) {
     if (typeof id !== 'string' || !id) throw Error('Webhook delivery ID is required')
     await this.load()
@@ -113,7 +136,7 @@ export class DeliveryStore {
       if (this.ids.has(id) && nextQueue.length === this.queue.length) return
       const nextIds = new Set([...this.ids, id])
       while (nextIds.size > this.maxEntries) nextIds.delete(nextIds.values().next().value)
-      await this.persist(nextIds, nextQueue)
+      await this.persist(nextIds, nextQueue, this.handledWebhookDeliveryIds)
       this.ids = nextIds
       this.queue = nextQueue
     })
