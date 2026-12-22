@@ -153,8 +153,12 @@ prepare_shared() {
   preserve_env "$ROOT/apps/storefront/.env.production" "$SHARED/env/store/.env.production"
   preserve_env "$ROOT/apps/storefront/.env.production.local" "$SHARED/env/store/.env.production.local"
   preserve_env "$ROOT/.env" "$SHARED/env/root/.env"
-  if [[ -d "$ROOT/packages/api/static" && ! -L "$ROOT/packages/api/static" ]]; then
-    cp -a "$ROOT/packages/api/static/." "$SHARED/uploads/"
+  if [[ ! -f "$SHARED/.initialized" ]]; then
+    if [[ -d "$ROOT/packages/api/static" && ! -L "$ROOT/packages/api/static" ]]; then
+      cp -a "$ROOT/packages/api/static/." "$SHARED/uploads/"
+    fi
+    : > "$SHARED/.initialized"
+    chmod 600 "$SHARED/.initialized"
   fi
 }
 wire_env() {
@@ -185,9 +189,9 @@ build_release() {
   [[ "$(git -C "$ROOT" rev-parse origin/main)" == "$sha" ]] || die "origin/main changed."
   git -C "$ROOT" archive --format=tar "$sha" | tar -xf - -C "$(mkdir -p "$release"; printf '%s' "$release")"
   wire_env "$release"
-  (cd "$release" && "$BUN_BIN" install --frozen-lockfile)
-  (cd "$release/packages/api" && "$BUN_BIN" run build)
-  (cd "$release/apps/storefront" && "$BUN_BIN" run build)
+  (cd "$release" && "$BUN_BIN" install --frozen-lockfile) >&2
+  (cd "$release/packages/api" && "$BUN_BIN" run build) >&2
+  (cd "$release/apps/storefront" && "$BUN_BIN" run build) >&2
   local standalone="$release/apps/storefront/.next/standalone"
   [[ -f "$standalone/server.js" ]] || die "Next standalone server.js was not built."
   if [[ -d "$release/apps/storefront/public" ]]; then
