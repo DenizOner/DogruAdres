@@ -24,7 +24,7 @@ export function startDeliveryWorker({ store, service, logger = console, pollMs =
         if ((retryAt.get(job.deliveryId) ?? 0) > Date.now()) continue
         attempted = true
         try {
-          await service.handle({ event: job.event, deliveryId: job.deliveryId, payload: job.payload })
+          await service.handle({ event: job.event, deliveryId: job.deliveryId, payload: job.payload, allowLargeFanout: true })
           retryAt.delete(job.deliveryId)
           attempts.delete(job.deliveryId)
         } catch (error) {
