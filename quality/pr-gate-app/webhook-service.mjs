@@ -103,7 +103,7 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         const pending = await github.createPendingStatus(installationId, {
           prNumber: identity.prNumber, headSha: identity.headSha,
           deliveryId: 'preflight:' + runId + ':' + runAttempt,
-          reason: 'trusted_final_preflight_started'
+          reason: 'trusted_final_preflight_started_run_' + runId + '_attempt_' + runAttempt
         })
         const record = await deliveryStore.beginGateRun({
           runId, runAttempt, prNumber: identity.prNumber, headSha: identity.headSha,
@@ -125,7 +125,7 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         await github.createPendingStatus(installationId, {
           prNumber: identity.prNumber, headSha: identity.headSha,
           deliveryId: 'preflight:' + runId + ':' + runAttempt,
-          reason: 'trusted_final_preflight_completion_reconciliation'
+          reason: 'trusted_final_preflight_completion_reconciliation_run_' + runId + '_attempt_' + runAttempt
         })
         record = await deliveryStore.beginGateRun({
           runId, runAttempt, prNumber: identity.prNumber, headSha: identity.headSha,
