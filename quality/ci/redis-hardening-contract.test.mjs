@@ -17,9 +17,14 @@ test("Redis container listener and Docker host publication are distinct boundari
 
 test("ACL defaults to deny-all and grants no wildcard commands, keys, or channels", () => {
   assert.match(acl, /^user default off resetkeys resetchannels -@all$/m)
-  for (const user of ["medusa_session", "medusa_events"]) {
-    assert.match(acl, new RegExp("^user " + user + " on >REPLACE_WITH_STRONG_[A-Z_]+_PASSWORD resetkeys resetchannels -@all$", "m"))
-  }
+  assert.equal(
+    acl.split(/\r?\n/).find((line) => line.startsWith("user medusa_session ")),
+    "user medusa_session on >REPLACE_WITH_STRONG_SESSION_PASSWORD resetkeys resetchannels -@all +get +set +expire +del +client|setinfo ~sess:*"
+  )
+  assert.equal(
+    acl.split(/\r?\n/).find((line) => line.startsWith("user medusa_events ")),
+    "user medusa_events on >REPLACE_WITH_STRONG_EVENTS_PASSWORD resetkeys resetchannels -@all"
+  )
   const activeRules = acl
     .split(/\r?\n/)
     .filter((line) => /^\s*user\s/.test(line))
@@ -35,7 +40,9 @@ test("ACL defaults to deny-all and grants no wildcard commands, keys, or channel
 
 
 test("Medusa session user has only the exact tested connect-redis runtime permissions", () => {
-  assert.match(acl, /^user medusa_session on >REPLACE_WITH_STRONG_SESSION_PASSWORD resetkeys resetchannels -@all \\+get \\+set \\+expire \\+del \\+client\\|setinfo ~sess:\\*$/m)
+  assert.ok(
+    acl.includes("user medusa_session on >REPLACE_WITH_STRONG_SESSION_PASSWORD resetkeys resetchannels -@all +get +set +expire +del +client|setinfo ~sess:*")
+  )
   assert.match(workflow, /ioredis@5\\.11\\.1 connect-redis@5\\.2\\.0 express-session@1\\.19\\.0/)
   assert.match(workflow, /redis-session-acl\\.integration\\.cjs/)
   assert.match(readFileSync(new URL("./redis-session-acl.integration.cjs", import.meta.url), "utf8"), /store, "set"/)
