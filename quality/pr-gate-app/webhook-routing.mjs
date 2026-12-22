@@ -91,6 +91,7 @@ export function minimizeWebhookPayload(event, payload) {
   } else if (event === 'check_run') {
     minimal.check_run = {
       name: String(payload.check_run?.name ?? '').slice(0, 200),
+      app: { id: Number(payload.check_run?.app?.id) || null },
       head_sha: typeof payload.check_run?.head_sha === 'string' ? payload.check_run.head_sha : null,
       pull_requests: numbers(payload.check_run?.pull_requests).map(number => ({ number }))
     }
