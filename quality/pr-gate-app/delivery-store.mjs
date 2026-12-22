@@ -284,6 +284,7 @@ export class DeliveryStore {
     return this.serialize(async () => {
       const previous = this.webhookRecoveries.get(id)
       const record = {
+        ...previous,
         id, attempts: previous?.attempts ?? 0, requestedAt: previous?.requestedAt ?? at,
         nextAttemptAt: at, lastStatusCode: statusCode, state: 'manual_required'
       }
