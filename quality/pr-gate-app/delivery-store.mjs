@@ -16,7 +16,10 @@ function validateRecoveryRecord(record) {
   return record && Number.isSafeInteger(record.id) && record.id > 0 &&
     Number.isSafeInteger(record.attempts) && record.attempts >= (record.state === 'manual_required' ? 0 : 1) && record.attempts <= 3 &&
     validTime(record.requestedAt) && validTime(record.nextAttemptAt) &&
-    Number.isInteger(record.lastStatusCode) && ['redelivery_submitting', 'redelivery_requested', 'manual_required'].includes(record.state)
+    Number.isInteger(record.lastStatusCode) && ['redelivery_submitting', 'redelivery_requested', 'manual_required'].includes(record.state) &&
+    (record.guid === undefined || (typeof record.guid === 'string' && /^[0-9a-f-]{36}$/i.test(record.guid))) &&
+    (record.originalDeliveredAt === undefined || validTime(record.originalDeliveredAt)) &&
+    (record.requestDeliveryId === undefined || (Number.isSafeInteger(record.requestDeliveryId) && record.requestDeliveryId > 0))
 }
 
 function validateGateRun(record, requireSourceFingerprint = false) {
@@ -188,20 +191,47 @@ export class DeliveryStore {
     return item ? structuredClone(item) : null
   }
 
+  async setWebhookRecoveryIdentity(id, { guid, originalDeliveredAt }) {
+    if (!Number.isSafeInteger(id) || id < 1 ||
+        typeof guid !== 'string' || !/^[0-9a-f-]{36}$/i.test(guid) ||
+        !validTime(originalDeliveredAt)) throw Error('Webhook recovery identity is invalid')
+    await this.load()
+    return this.serialize(async () => {
+      const previous = this.webhookRecoveries.get(id)
+      if (!previous) throw Error('Webhook recovery record does not exist')
+      if (previous.guid && (previous.guid !== guid || previous.originalDeliveredAt !== originalDeliveredAt))
+        throw Error('Webhook recovery GUID identity cannot be changed')
+      const record = { ...previous, guid, originalDeliveredAt }
+      if (!validateRecoveryRecord(record)) throw Error('Webhook recovery identity record is invalid')
+      const next = new Map(this.webhookRecoveries)
+      next.set(id, record)
+      await this.persist({ webhookRecoveries: next })
+      this.webhookRecoveries = next
+      return structuredClone(record)
+    })
+  }
+
   async listWebhookRecoveries() {
     await this.load()
     await this.writeQueue
     return [...this.webhookRecoveries.values()].map(item => structuredClone(item))
   }
 
-  async recordWebhookRedeliveryRequested(id, { statusCode, requestedAt, nextAttemptAt }) {
+  async recordWebhookRedeliveryRequested(id, { statusCode, requestedAt, nextAttemptAt, guid, originalDeliveredAt, requestDeliveryId = id }) {
     if (!Number.isSafeInteger(id) || id < 1 || !Number.isInteger(statusCode) ||
-        !validTime(requestedAt) || !validTime(nextAttemptAt)) throw Error('Webhook redelivery request record is invalid')
+        !validTime(requestedAt) || !validTime(nextAttemptAt) ||
+        !Number.isSafeInteger(requestDeliveryId) || requestDeliveryId < 1 ||
+        (guid !== undefined && (typeof guid !== 'string' || !/^[0-9a-f-]{36}$/i.test(guid))) ||
+        (originalDeliveredAt !== undefined && !validTime(originalDeliveredAt)))
+      throw Error('Webhook redelivery request record is invalid')
     await this.load()
     return this.serialize(async () => {
       const previous = this.webhookRecoveries.get(id)
       const record = {
-        id, attempts: (previous?.attempts ?? 0) + 1, requestedAt, nextAttemptAt,
+        id, guid: guid ?? previous?.guid,
+        originalDeliveredAt: originalDeliveredAt ?? previous?.originalDeliveredAt,
+        requestDeliveryId,
+        attempts: (previous?.attempts ?? 0) + 1, requestedAt, nextAttemptAt,
         lastStatusCode: statusCode, state: 'redelivery_submitting'
       }
       if (!validateRecoveryRecord(record)) throw Error('Webhook redelivery attempt limit or record shape is invalid')
