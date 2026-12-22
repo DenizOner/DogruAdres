@@ -13,6 +13,13 @@ test("release deployment shell script passes bash syntax validation without exec
   assert.equal(result.status, 0, result.stderr || result.stdout || "bash -n failed")
 })
 
+test("release install retains locked build-time workspace dependencies", () => {
+  assert.ok(script.includes('(cd "$release" && "$BUN_BIN" install --frozen-lockfile)'))
+  assert.doesNotMatch(script, /NODE_ENV=production "\$BUN_BIN" install --frozen-lockfile/)
+  assert.ok(script.includes('(cd "$release/packages/api" && NODE_ENV=production "$BUN_BIN" run build)'))
+  assert.ok(script.includes('(cd "$release/apps/storefront" && NODE_ENV=production "$BUN_BIN" run build)'))
+})
+
 test("release build uses an immutable pinned archive and never checks out into the live tree", () => {
   assert.ok(script.includes('git -C "$ROOT" fetch --no-tags origin main'))
   assert.ok(script.includes('git -C "$ROOT" rev-parse origin/main'))
