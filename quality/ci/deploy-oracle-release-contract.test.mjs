@@ -14,7 +14,7 @@ test("release deployment shell script passes bash syntax validation without exec
 })
 
 test("release install retains locked build-time workspace dependencies", () => {
-  assert.ok(script.includes('(cd "$release" && "$BUN_BIN" install --frozen-lockfile)'))
+  assert.ok(script.includes('(cd "$release" && env -u NODE_ENV "$BUN_BIN" install --frozen-lockfile)'))
   assert.doesNotMatch(script, /NODE_ENV=production "\$BUN_BIN" install --frozen-lockfile/)
   assert.ok(script.includes('(cd "$release/packages/api" && NODE_ENV=production "$BUN_BIN" run build)'))
   assert.ok(script.includes('(cd "$release/apps/storefront" && NODE_ENV=production "$BUN_BIN" run build)'))

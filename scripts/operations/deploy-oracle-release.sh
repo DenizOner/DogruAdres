@@ -325,7 +325,7 @@ build_release() {
   wire_release_env "$release"
   # Build tooling and workspace dashboard packages live in devDependencies.
   # Install the full lockfile for build; NODE_ENV=production is applied only to builds/runtime.
-  (cd "$release" && "$BUN_BIN" install --frozen-lockfile) >&2
+  (cd "$release" && env -u NODE_ENV "$BUN_BIN" install --frozen-lockfile) >&2
   (cd "$release/packages/api" && NODE_ENV=production "$BUN_BIN" run build) >&2
   (cd "$release/apps/storefront" && NODE_ENV=production "$BUN_BIN" run build) >&2
 
