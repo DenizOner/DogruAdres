@@ -68,8 +68,10 @@ jobs:
           ACL_FILE="$RUNNER_TEMP/dogruadres-event-bus-users.acl"
           REDIS_PASSWORD="$(openssl rand -hex 32)"
           SESSION_PASSWORD="$(openssl rand -hex 32)"
+          OBSERVER_PASSWORD="$(openssl rand -hex 32)"
           echo "::add-mask::$SESSION_PASSWORD"
           echo "::add-mask::$REDIS_PASSWORD"
+          echo "::add-mask::$OBSERVER_PASSWORD"
 
           cat > "$ACL_FILE" <<EOF
           user default off resetkeys resetchannels -@all
@@ -84,6 +86,7 @@ jobs:
             +zremrangebyrank +zremrangebyscore +zscore \
             +set +get +del +expire +pexpire +pttl +ttl +time +select +quit \
             ~RedisEventBusService:events-queue:* ~staging:*
+          user ci_observer on >$OBSERVER_PASSWORD resetkeys resetchannels +@all ~* &*
           EOF
           chmod 600 "$ACL_FILE"
           REDIS_UID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -u redis')"
@@ -121,7 +124,8 @@ jobs:
 
           echo "REDIS_URL=redis://medusa_session:$SESSION_PASSWORD@127.0.0.1:16379" >> "$GITHUB_ENV"
           echo "EVENTS_REDIS_URL=redis://medusa_events:$REDIS_PASSWORD@127.0.0.1:16379" >> "$GITHUB_ENV"
-          echo "Redis 7.4.12 is ready with a CI-only medusa_events ACL account."
+          echo "REDIS_OBSERVER_PASSWORD=$OBSERVER_PASSWORD" >> "$GITHUB_ENV"
+          echo "Redis 7.4.12 is ready with scoped medusa_events and a disposable CI-only ACL observer."
 
       - name: Verify production Medusa migration CLI uses Redis Event Bus without Local warning
         working-directory: packages/api
@@ -169,7 +173,40 @@ jobs:
           DATABASE_URL: postgres://ci:ci-only-not-a-secret@127.0.0.1:5432/dogruadres_event_bus_ci
         run: |
           test -n "$EVENTS_REDIS_URL"
+          set +e
           bun run test:integration:modules --runTestsByPath src/modules/dogruadres-access/__tests__/redis-event-bus.integration.spec.ts
+          test_status=$?
+          set -e
+          if [ "$test_status" -ne 0 ]; then
+            echo "::error::Restricted Redis Event Bus integration failed. Sanitized Redis ACL LOG follows (only reason, username and rejected object are shown):"
+            docker exec -e REDISCLI_AUTH="$REDIS_OBSERVER_PASSWORD" dogruadres-event-bus-redis \
+              redis-cli --json --user ci_observer ACL LOG 20 |
+              node -e '
+                let raw = "";
+                process.stdin.on("data", d => raw += d);
+                process.stdin.on("end", () => {
+                  try {
+                    const entries = JSON.parse(raw);
+                    const normalized = entries.map((entry) => {
+                      if (!Array.isArray(entry)) return entry;
+                      const value = {};
+                      for (let i = 0; i + 1 < entry.length; i += 2) value[String(entry[i])] = entry[i + 1];
+                      return value;
+                    });
+                    const safe = normalized.map((entry) => ({
+                      reason: entry.reason ?? null,
+                      username: entry.username ?? null,
+                      object: entry.object ?? null,
+                      context: entry.context ?? null
+                    }));
+                    process.stdout.write(JSON.stringify(safe, null, 2) + "\n");
+                  } catch {
+                    process.stdout.write("ACL LOG output could not be parsed; raw output intentionally suppressed.\n");
+                  }
+                });
+              '
+            exit "$test_status"
+          fi
 
       - name: Remove isolated Redis and temporary ACL
         if: always()

@@ -31,7 +31,7 @@ moduleIntegrationTestRunner<EventBusService>({
   resolve: "@medusajs/medusa/event-bus-redis",
   moduleOptions: {
     redisUrl,
-    queueName: `dogruadres-event-bus-integration-${process.pid}`,
+    queueName: "events-queue",
     jobOptions: {
       attempts: 1,
       removeOnComplete: { age: 300, count: 100 },
