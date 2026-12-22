@@ -191,7 +191,7 @@ test("successful activate() EXIT trap retains state after function-local scope e
     const lock = join(root, ".lock")
     writeFileSync(state, "{}")
     mkdirSync(lock)
-    writeFileSync(join(lock, "run-id"), "run-123\\n", { mode: 0o600 })
+    writeFileSync(join(lock, "run-id"), "run-123\n", { mode: 0o600 })
     const harness = [
       "set -e",
       "RUN_ID=run-123",
@@ -231,7 +231,7 @@ test("EXIT cleanup retains state and activation lock when rollback fails", async
     const lock = join(root, ".lock")
     writeFileSync(state, "{}")
     mkdirSync(lock)
-    writeFileSync(join(lock, "run-id"), "run-123\\n", { mode: 0o600 })
+    writeFileSync(join(lock, "run-id"), "run-123\n", { mode: 0o600 })
     const harness = [
       "set -e",
       "RUN_ID=run-123",
