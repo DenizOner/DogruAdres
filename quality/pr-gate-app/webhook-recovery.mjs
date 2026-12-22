@@ -25,11 +25,15 @@ export function isDeliveryForInstallation(delivery, { repositoryId, installation
   return deliveryAgeValid(delivery, now)
 }
 
-function isSuccessfulRedelivery(detail, requestedAt) {
+function isNewerRedeliveryAttempt(detail, requestedAt) {
   const deliveredAt = Date.parse(detail?.delivered_at)
-  return detail?.redelivery === true && Number(detail?.status_code) >= 200 &&
-    Number(detail?.status_code) <= 399 && Number.isFinite(deliveredAt) &&
+  return detail?.redelivery === true && Number.isFinite(deliveredAt) &&
     deliveredAt >= Date.parse(requestedAt)
+}
+
+function isSuccessfulRedelivery(detail, requestedAt) {
+  return isNewerRedeliveryAttempt(detail, requestedAt) &&
+    Number(detail?.status_code) >= 200 && Number(detail?.status_code) <= 399
 }
 
 export async function recoverFailedWebhookDeliveries({ github, config, store, logger = console, now = Date.now }) {
@@ -41,6 +45,7 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
       typeof store.listWebhookRecoveries !== 'function' ||
       typeof store.getWebhookRecovery !== 'function' ||
       typeof store.recordWebhookRedeliveryRequested !== 'function' ||
+      typeof store.markWebhookRedeliveryAccepted !== 'function' ||
       typeof store.recordWebhookRecoveryManual !== 'function' ||
       typeof store.deferWebhookRecoveryCheck !== 'function') {
     throw Error('Webhook recovery requires App JWT delivery inspection and a persistent redelivery state ledger')
@@ -48,8 +53,40 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
 
   const stats = { listed: 0, redelivered: 0, recovered: 0, pending: 0, manualRequired: 0, permanentFailures: 0, ignored: 0 }
   let redeliveriesThisScan = 0
-  const nowValue = now()
   const records = await store.listWebhookRecoveries()
+
+  async function requestRedelivery(delivery, id = delivery.id) {
+    if (redeliveriesThisScan >= MAX_REDELIVERIES_PER_SCAN) {
+      stats.pending++
+      return
+    }
+    if (!isTransientWebhookDeliveryFailure(delivery)) {
+      await store.recordWebhookRecoveryManual(id, { statusCode: Number(delivery.status_code), at: new Date(now()).toISOString() })
+      stats.permanentFailures++
+      return
+    }
+    const requestedAt = new Date(now()).toISOString()
+    const nextAttemptAt = new Date(now() + REDELIVERY_POLL_MS).toISOString()
+    const record = await store.recordWebhookRedeliveryRequested(id, {
+      statusCode: Number(delivery.status_code) || 0, requestedAt, nextAttemptAt
+    })
+    try {
+      // Persist "submitting" before the request. A network timeout after the
+      // server accepted the request is ambiguous; the next scan inspects the
+      // current delivery first and only resubmits when no newer attempt exists.
+      await github.redeliverWebhookDelivery(id)
+      await store.markWebhookRedeliveryAccepted(id, { nextAttemptAt })
+      redeliveriesThisScan++
+      stats.redelivered++
+      logger.warn?.('PR Gate App requested webhook redelivery; awaiting a confirmed attempt result', {
+        deliveryId: id, statusCode: delivery.status_code, attempt: record.attempts, event: delivery.event
+      })
+    } catch (error) {
+      logger.error?.('PR Gate App redelivery request outcome is uncertain; durable submitting state retained', {
+        deliveryId: id, attempt: record.attempts, message: String(error.message ?? 'unknown').slice(0, 240)
+      })
+    }
+  }
 
   async function inspectExisting(record) {
     if (record.state === 'manual_required') {
@@ -74,10 +111,10 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
       return
     }
 
-    const deliveredAt = Date.parse(detail.delivered_at)
-    if (!Number.isFinite(deliveredAt) || deliveredAt > now() + 60_000 ||
-        now() - deliveredAt > MAX_DELIVERY_AGE_MS) {
-      await store.recordWebhookRecoveryManual(record.id, { statusCode: Number(detail.status_code) || 0, at: new Date(now()).toISOString() })
+    if (!deliveryAgeValid(detail, now())) {
+      await store.recordWebhookRecoveryManual(record.id, {
+        statusCode: Number(detail.status_code) || record.lastStatusCode, at: new Date(now()).toISOString()
+      })
       stats.manualRequired++
       return
     }
@@ -91,69 +128,51 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
       return
     }
 
-    // The 202 only acknowledges the redelivery request. Until GitHub exposes a
-    // newer redelivery attempt, poll again instead of marking the delivery handled.
-    if (detail.redelivery !== true || deliveredAt < Date.parse(record.requestedAt)) {
-      await store.deferWebhookRecoveryCheck(record.id, {
-        nextAttemptAt: new Date(now() + REDELIVERY_POLL_MS).toISOString(),
-        lastStatusCode: Number(detail.status_code) || record.lastStatusCode
-      })
-      stats.pending++
+    if (isNewerRedeliveryAttempt(detail, record.requestedAt)) {
+      if (!isTransientWebhookDeliveryFailure(detail)) {
+        await store.recordWebhookRecoveryManual(record.id, {
+          statusCode: Number(detail.status_code), at: new Date(now()).toISOString()
+        })
+        stats.manualRequired++
+        logger.error?.('PR Gate App webhook redelivery ended in a permanent failure; owner action is required', {
+          deliveryId: record.id, statusCode: detail.status_code
+        })
+        return
+      }
+      if (record.attempts >= MAX_REDELIVERIES) {
+        await store.recordWebhookRecoveryManual(record.id, {
+          statusCode: Number(detail.status_code), at: new Date(now()).toISOString()
+        })
+        stats.manualRequired++
+        logger.error?.('PR Gate App exhausted bounded webhook redelivery attempts', {
+          deliveryId: record.id, attempts: record.attempts
+        })
+        return
+      }
+      await requestRedelivery(detail, record.id)
       return
     }
 
-    if (!isTransientWebhookDeliveryFailure(detail)) {
-      await store.recordWebhookRecoveryManual(record.id, { statusCode: Number(detail.status_code), at: new Date(now()).toISOString() })
-      stats.manualRequired++
-      logger.error?.('PR Gate App webhook redelivery ended in a permanent failure; owner action is required', {
-        deliveryId: record.id, statusCode: detail.status_code
-      })
+    // No newer attempt is visible. If the POST outcome was ambiguous (state
+    // still "submitting"), retry it within the bounded attempt budget. If the
+    // POST returned 202 ("requested"), just poll until GitHub exposes its result.
+    if (record.state === 'redelivery_submitting') {
+      if (record.attempts >= MAX_REDELIVERIES || now() - Date.parse(record.requestedAt) > MAX_DELIVERY_AGE_MS) {
+        await store.recordWebhookRecoveryManual(record.id, {
+          statusCode: record.lastStatusCode, at: new Date(now()).toISOString()
+        })
+        stats.manualRequired++
+        return
+      }
+      await requestRedelivery(detail, record.id)
       return
     }
 
-    if (record.attempts >= MAX_REDELIVERIES || now() - Date.parse(record.requestedAt) > MAX_DELIVERY_AGE_MS) {
-      await store.recordWebhookRecoveryManual(record.id, { statusCode: Number(detail.status_code), at: new Date(now()).toISOString() })
-      stats.manualRequired++
-      logger.error?.('PR Gate App exhausted bounded webhook redelivery attempts', {
-        deliveryId: record.id, attempts: record.attempts
-      })
-      return
-    }
-
-    await requestRedelivery(detail, record.id)
-  }
-
-  async function requestRedelivery(delivery, id = delivery.id) {
-    if (redeliveriesThisScan >= MAX_REDELIVERIES_PER_SCAN) {
-      stats.pending++
-      return
-    }
-    if (!isTransientWebhookDeliveryFailure(delivery)) {
-      await store.recordWebhookRecoveryManual(id, { statusCode: Number(delivery.status_code), at: new Date(now()).toISOString() })
-      stats.permanentFailures++
-      return
-    }
-    const requestedAt = new Date(now()).toISOString()
-    // Persist the attempt BEFORE calling GitHub. A crash after GitHub accepted
-    // the 202 cannot lose the attempt counter and cause unbounded redelivery.
-    const nextAttemptAt = new Date(now() + REDELIVERY_POLL_MS).toISOString()
-    const record = await store.recordWebhookRedeliveryRequested(id, {
-      statusCode: Number(delivery.status_code) || 0, requestedAt, nextAttemptAt
+    await store.deferWebhookRecoveryCheck(record.id, {
+      nextAttemptAt: new Date(now() + REDELIVERY_POLL_MS).toISOString(),
+      lastStatusCode: Number(detail.status_code) || record.lastStatusCode
     })
-    try {
-      await github.redeliverWebhookDelivery(id)
-      redeliveriesThisScan++
-      stats.redelivered++
-      logger.warn?.('PR Gate App requested webhook redelivery; awaiting a confirmed attempt result', {
-        deliveryId: id, statusCode: delivery.status_code, attempt: record.attempts, event: delivery.event
-      })
-    } catch (error) {
-      // The durable pending attempt remains. A future scan inspects GitHub's
-      // delivery detail before retrying, so uncertain network outcomes are safe.
-      logger.error?.('PR Gate App redelivery request outcome is uncertain; durable recovery state retained', {
-        deliveryId: id, attempt: record.attempts, message: String(error.message ?? 'unknown').slice(0, 240)
-      })
-    }
+    stats.pending++
   }
 
   for (const record of records) {
@@ -174,8 +193,7 @@ export async function recoverFailedWebhookDeliveries({ github, config, store, lo
         continue
       }
       if (await store.wasWebhookDeliveryHandled(delivery.id)) continue
-      const existing = await store.getWebhookRecovery(delivery.id)
-      if (existing) continue
+      if (await store.getWebhookRecovery(delivery.id)) continue
       if (!isTransientWebhookDeliveryFailure(delivery)) {
         await store.recordWebhookRecoveryManual(delivery.id, {
           statusCode: Number(delivery.status_code), at: new Date(now()).toISOString()
