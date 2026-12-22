@@ -19,7 +19,11 @@ test("ACL defaults to deny-all and grants no wildcard commands, keys, or channel
   for (const user of ["medusa_session", "medusa_events"]) {
     assert.match(acl, new RegExp("^user " + user + " on >REPLACE_WITH_STRONG_[A-Z_]+_PASSWORD resetkeys resetchannels -@all$", "m"))
   }
-  assert.doesNotMatch(acl, /\+@all|~\*|&\*/)
+  const activeRules = acl
+    .split(/\r?\n/)
+    .filter((line) => /^\s*user\s/.test(line))
+    .join("\n")
+  assert.doesNotMatch(activeRules, /\+@all|~\*|&\*/)
   assert.match(runbook, /zero command\/key\/channel permissions/)
   assert.match(runbook, /smallest allowlist/)
 })
