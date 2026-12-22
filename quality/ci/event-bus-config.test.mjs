@@ -16,6 +16,18 @@ const medusaConfig = readFileSync(
   "utf8"
 )
 
+function captureThrow(fn, expectedMessage) {
+  let caught
+  try {
+    fn()
+  } catch (error) {
+    caught = error
+  }
+  assert.ok(caught instanceof Error, "expected function to throw an Error")
+  assert.match(caught.message, expectedMessage)
+  return caught.message
+}
+
 test("development and test retain Local Event Bus when no URL is configured", () => {
   assert.deepEqual(resolveEventBusModules({ NODE_ENV: "development" }), [])
   assert.deepEqual(resolveEventBusModules({ NODE_ENV: "test" }), [])
@@ -77,23 +89,23 @@ test("development may use explicit redis:// or rediss:// URLs", () => {
 })
 
 test("malformed, unsupported, and hostless URLs fail without exposing credentials", () => {
-  const malformed = assert.throws(
+  const malformed = captureThrow(
     () => resolveEventBusModules({
       NODE_ENV: "development",
       EVENTS_REDIS_URL: "redis://user:top-secret@[invalid",
     }),
     /not a valid URL/
   )
-  assert.doesNotMatch(malformed.message, /top-secret/)
+  assert.doesNotMatch(malformed, /top-secret/)
 
-  const unsupported = assert.throws(
+  const unsupported = captureThrow(
     () => resolveEventBusModules({
       NODE_ENV: "development",
       EVENTS_REDIS_URL: "http://user:top-secret@example.test",
     }),
     /must use redis:\/\/ or rediss:\/\//
   )
-  assert.doesNotMatch(unsupported.message, /top-secret/)
+  assert.doesNotMatch(unsupported, /top-secret/)
 
   assert.throws(
     () => resolveEventBusModules({
