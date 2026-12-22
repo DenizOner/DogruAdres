@@ -1,7 +1,7 @@
 import { createSign } from 'node:crypto'
 import { DEFAULT_BRANCH, FRESHNESS_CONTEXT, REPOSITORY, SHA40 } from './constants.mjs'
 
-const API_VERSION = '2022-11-28'
+const API_VERSION = '2026-03-10'
 const API_BASE = 'https://api.github.com'
 
 function base64url(value) {
@@ -82,6 +82,35 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     return request(path, { ...options, token })
   }
 
+  async function getRepository(installationId) {
+    const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY)
+    if (data?.full_name !== REPOSITORY || !Number.isSafeInteger(data?.id) || data.id < 1)
+      throw Error('GitHub repository identity does not match the configured repository')
+    return data
+  }
+
+  async function listFailedWebhookDeliveries(cursor = null) {
+    const jwt = createAppJwt({ appId: numericAppId, privateKey, now: now() })
+    const query = new URLSearchParams({ per_page: '100', status: 'failure' })
+    if (cursor) query.set('cursor', cursor)
+    const { data, headers } = await request('/app/hook/deliveries?' + query.toString(), { jwt })
+    if (!Array.isArray(data)) throw Error('GitHub returned an invalid App webhook delivery list')
+    const link = headers.get('link') ?? ''
+    const next = link.split(',').find(part => /rel="next"/.test(part))
+    const nextUrl = next ? next.match(/<([^>]+)>/)?.[1] : null
+    const nextCursor = nextUrl ? new URL(nextUrl).searchParams.get('cursor') : null
+    return { deliveries: data, nextCursor }
+  }
+
+  async function redeliverWebhookDelivery(deliveryId) {
+    if (!Number.isSafeInteger(deliveryId) || deliveryId < 1) throw Error('Invalid GitHub App webhook delivery ID')
+    const jwt = createAppJwt({ appId: numericAppId, privateKey, now: now() })
+    const { data } = await request('/app/hook/deliveries/' + deliveryId + '/attempts', {
+      jwt, method: 'POST', expected: [202]
+    })
+    return data
+  }
+
   async function getPullRequest(installationId, prNumber) {
     const { data } = await apiForInstallation(installationId, '/repos/' + REPOSITORY + '/pulls/' + prNumber)
     return data
@@ -158,6 +187,6 @@ export function createGitHubAppClient({ appId, privateKey, fetchImpl = fetch, ap
     return data
   }
 
-  return { appId: numericAppId, verifyAppIdentity, getInstallationToken, getPullRequest, listPullRequestsForSha,
+  return { appId: numericAppId, verifyAppIdentity, getInstallationToken, getRepository, listFailedWebhookDeliveries, redeliverWebhookDelivery, getPullRequest, listPullRequestsForSha,
     listOpenPullRequests, createPendingCheck, listCheckRuns, completeCheckRun }
 }
