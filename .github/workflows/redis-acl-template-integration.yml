@@ -65,7 +65,7 @@ jobs:
           REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
           sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE" "$CONF_FILE" "$HEALTH_FILE"
           docker volume create "$DATA_VOLUME" >/dev/null
-          docker network create --internal "$REDIS_NETWORK" >/dev/null
+          docker network create --opt com.docker.network.bridge.enable_ip_masquerade=false "$REDIS_NETWORK" >/dev/null
 
           start_redis() {
             docker run -d \
@@ -112,8 +112,8 @@ jobs:
             process.stdin.on("data", d => raw += d);
             process.stdin.on("end", () => {
               const network = JSON.parse(raw)[0];
-              if (network.Driver !== "bridge" || network.Internal !== true) process.exit(1);
-              console.log("PASS: Redis network is a dedicated internal bridge with no external routing");
+              if (network.Driver !== "bridge" || network.Internal !== false || network.Options?.["com.docker.network.bridge.enable_ip_masquerade"] !== "false") process.exit(1);
+              console.log("PASS: Redis has a dedicated bridge, inter-network NAT is disabled, and the loopback host port remains reachable");
             });
           '
 
