@@ -3,7 +3,23 @@ import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import { ManagedChrome } from "../chrome-cdp"
 import { B19Chrome } from "../../postgres/managed-chrome-browser"
+import { B06Chrome } from "../../postgres/mfa-enrollment-ui-browser"
 import { BrowserEvalError, Deadline, FailureCategory, TerminalTestError, TestTimeoutError, until } from "../timing"
+
+test("B06Chrome.wait uses the extended default timeout with an immediately ready page", async () => {
+  // Construct only the prototype: no Chrome process, profile directory or
+  // network connection is created by this default-argument contract check.
+  const chrome = Object.create(B06Chrome.prototype) as B06Chrome
+  ;(chrome as any).phase = "unit-contract"
+  let probes = 0
+  ;(chrome as any).evalForWait = async () => {
+    probes += 1
+    return true
+  }
+
+  await chrome.wait("true")
+  assert.equal(probes, 1)
+})
 
 test("F01/F05: BrowserEvalError retries cleanly while real AssertionError fails fast", async () => {
   let evalCount = 0

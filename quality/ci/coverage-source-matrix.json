@@ -83,13 +83,13 @@
       "id": "appearance-migration",
       "match": "^packages/api/src/modules/dogruadres-access/migrations/Migration20261219000000\\.ts$",
       "mode": "alternative",
-      "proof": "The exact KM-20 appearance migration is applied and its Person-scoped defaults, constraints and rollback policy are asserted on disposable PostgreSQL 16. Unit LCOV alone is not migration proof.",
+      "proof": "The exact Person-scoped appearance migration is applied and its Person-scoped defaults, constraints and rollback policy are asserted on disposable PostgreSQL 16. Unit LCOV alone is not migration proof.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
       "requiredFiles": [
-        "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts"
+        "packages/api/integration-tests/postgres/appearance-preferences.pg16.test.ts"
       ],
       "requiredWorkflowText": [
-        "bun integration-tests/postgres/appearance-km22.pg16.test.ts"
+        "bun integration-tests/postgres/appearance-preferences.pg16.test.ts"
       ]
     },
     {
@@ -269,14 +269,14 @@
       "proof": "The exact Person-scoped appearance SELECT/UPSERT statements are executed through the real AppearancePreferencesOperations on disposable PostgreSQL 16. Executable TypeScript normalization, session and service logic remains in LCOV patch coverage.",
       "requiredCheck": "MFA migration and transaction — isolated PostgreSQL 16",
       "requiredFiles": [
-        "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts"
+        "packages/api/integration-tests/postgres/appearance-preferences.pg16.test.ts"
       ],
       "requiredWorkflowText": [
-        "bun integration-tests/postgres/appearance-km22.pg16.test.ts"
+        "bun integration-tests/postgres/appearance-preferences.pg16.test.ts"
       ],
       "requiredFileAssertions": [
         {
-          "path": "packages/api/integration-tests/postgres/appearance-km22.pg16.test.ts",
+          "path": "packages/api/integration-tests/postgres/appearance-preferences.pg16.test.ts",
           "mustContain": [
             "Migration20261219000000",
             "personalAppearance",
