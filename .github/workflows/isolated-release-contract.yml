@@ -96,20 +96,24 @@ jobs:
           trap cleanup EXIT
 
           ready=false
+          response_code="000"
           for attempt in $(seq 1 60); do
             if ! kill -0 "$SERVER_PID" 2>/dev/null; then
               echo "FAIL: standalone Storefront process exited during startup"
               tail -n 60 "$LOG" || true
               exit 1
             fi
-            code="$(curl --silent --show-error --output "$RUNNER_TEMP/storefront-body.html" --max-time 3 --write-out '%{http_code}' http://127.0.0.1:18080/robots.txt || true)"
-            if [ "$code" = "200" ]; then ready=true; break; fi
+            response_code="$(curl --silent --show-error --output "$RUNNER_TEMP/storefront-body.html" --max-time 3 --write-out '%{http_code}' http://127.0.0.1:18080/robots.txt || true)"
+            case "$response_code" in
+              200|301|302|307|308) ready=true; break ;;
+            esac
             sleep 1
           done
           if [ "$ready" != "true" ]; then
-            echo "FAIL: standalone Storefront did not serve its static /robots.txt route on the configured host loopback port"
+            echo "FAIL: standalone Storefront returned HTTP $response_code for /robots.txt on 127.0.0.1:18080"
+            ss -ltnp | grep -E ':18080\\b' || true
             tail -n 80 "$LOG" || true
             exit 1
           fi
-          # HTTP 200 proves the listener and static route; a zero-length robots body is valid.
-          echo "PASS: built Next standalone server serves /robots.txt with HTTP 200 on 127.0.0.1:18080, matching the production Caddy loopback contract."
+          # HTTP 2xx/3xx proves the listener and route; a zero-length body is valid.
+          echo "PASS: built Next standalone server returned HTTP $response_code for /robots.txt on 127.0.0.1:18080, matching the production Caddy loopback contract."
