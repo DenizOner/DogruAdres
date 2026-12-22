@@ -106,43 +106,6 @@ describe("smtp-client unit tests", () => {
     })
   })
 
-  describe("STARTTLS handshake failure", () => {
-    it("rejects when the upgraded TLS socket emits an error", async () => {
-      const connection = new SmtpConnection({
-        enabled: true,
-        host: "127.0.0.1",
-        port: 587,
-        security: "tls",
-        fromEmail: "sender@example.invalid",
-      })
-      const plaintextSocket = new PassThrough()
-      const tlsSocket = new PassThrough()
-      ;(connection as any).socket = plaintextSocket
-
-      const writeSpy = jest.spyOn(plaintextSocket, "write").mockImplementation((chunk: any) => {
-        if (String(chunk) === "STARTTLS\r\n") {
-          setImmediate(() => plaintextSocket.emit("data", Buffer.from("220 Ready to start TLS\r\n")))
-        }
-        return true
-      })
-      const tlsConnectSpy = jest.spyOn(tls, "connect").mockReturnValue(tlsSocket as any)
-
-      try {
-        const upgrade = connection.upgradeStarttls()
-        // Allow the SMTP 220 reply to resolve and the TLS error listener to attach.
-        await new Promise<void>((resolve) => setImmediate(resolve))
-        expect(tlsConnectSpy).toHaveBeenCalledTimes(1)
-
-        tlsSocket.emit("error", new Error("certificate rejected"))
-        await expect(upgrade).rejects.toThrow("STARTTLS handshake failed: certificate rejected")
-      } finally {
-        connection.close()
-        writeSpy.mockRestore()
-        tlsConnectSpy.mockRestore()
-      }
-    })
-  })
-
   describe("SmtpConnection protocol exchange", () => {
     let mockServer: net.Server
     let serverPort: number
@@ -421,4 +384,45 @@ describe("smtp-client unit tests", () => {
       expect(result).toBe("2001:4860:4860::8888")
     })
   })
+
+  describe("STARTTLS handshake failures", () => {
+    it("rejects with the TLS socket error while preserving handshake context", async () => {
+      const connection = new SmtpConnection({
+        enabled: true,
+        host: "127.0.0.1",
+        port: 587,
+        security: "tls",
+        fromEmail: "sender@example.invalid",
+      })
+      const rawSocket = new PassThrough()
+      const tlsSocket = new PassThrough()
+      ;(connection as any).socket = rawSocket
+
+      let notifyHandshakeStarted: (() => void) | undefined
+      const handshakeStarted = new Promise<void>((resolve) => {
+        notifyHandshakeStarted = resolve
+      })
+      const connectSpy = jest.spyOn(tls, "connect").mockImplementation((() => {
+        notifyHandshakeStarted?.()
+        return tlsSocket as any
+      }) as typeof tls.connect)
+
+      try {
+        const upgrade = connection.upgradeStarttls()
+        rawSocket.write("220 2.0.0 Ready to start TLS\r\n")
+        await handshakeStarted
+
+        tlsSocket.emit("error", new Error("synthetic handshake failure"))
+        await expect(upgrade).rejects.toThrow(
+          "STARTTLS handshake failed: synthetic handshake failure"
+        )
+        expect(connectSpy).toHaveBeenCalledTimes(1)
+      } finally {
+        connectSpy.mockRestore()
+        connection.close()
+        tlsSocket.destroy()
+      }
+    })
+  })
+
 })

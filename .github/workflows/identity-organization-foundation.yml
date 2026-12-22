@@ -931,6 +931,14 @@ jobs:
           DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
           export DOGRUADRES_INVITATION_SECRET
           bun run build
+      - name: Type-check Storefront production imports after API route generation
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        working-directory: apps/storefront
+        timeout-minutes: 6
+        run: node ../../node_modules/typescript/bin/tsc --noEmit --incremental false -p tsconfig.json
+      - name: Verify production deployment build-before-migration contract
+        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        run: node --test quality/ci/deploy-pre-migration-build.test.mjs
       - name: Production Medusa CLI rejects scaffold JWT and cookie secrets (no database)
         if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         working-directory: packages/api
