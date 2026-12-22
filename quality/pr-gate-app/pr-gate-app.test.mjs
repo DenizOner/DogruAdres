@@ -387,6 +387,24 @@ test('App client feedback source fingerprint is stable across learning-slot edit
     'the App own pending-to-success status must not self-invalidate its source snapshot')
 
   checkRuns.push({
+    id: 102, app: { id: FINAL_GATE_APP_ID, slug: 'github-actions' }, name: FINAL_GATE_CONTEXT,
+    status: 'completed', conclusion: 'success', head_sha: shaA, external_id: '7001:1:pr-17:' + shaA,
+    check_suite: { id: 203 }, details_url: 'https://github.com/' + REPOSITORY + '/actions/runs/7001'
+  })
+  const withTrustedFinalGate = await client.getPullRequestFeedbackFingerprint(installationId, 17)
+  assert.equal(withTrustedFinalGate.feedbackSourceFingerprint, ownStatusCompletion.feedbackSourceFingerprint,
+    'the trusted final owner Check Run is created by the same workflow before workflow_run:completed and must not self-invalidate')
+
+  checkRuns.push({
+    id: 103, app: { id: FINAL_GATE_APP_ID + 1, slug: 'untrusted-check-publisher' }, name: FINAL_GATE_CONTEXT,
+    status: 'completed', conclusion: 'success', head_sha: shaA, external_id: 'untrusted-final-gate',
+    check_suite: { id: 204 }, details_url: 'https://example.invalid/untrusted'
+  })
+  const withSpoofedFinalGatePublisher = await client.getPullRequestFeedbackFingerprint(installationId, 17)
+  assert.notEqual(withSpoofedFinalGatePublisher.feedbackSourceFingerprint, ownStatusCompletion.feedbackSourceFingerprint,
+    'a same-name Check Run from any other publisher remains source evidence and must invalidate')
+
+  checkRuns.push({
     id: 102, app: { id: 254, slug: 'github-actions' }, name: 'New security check',
     status: 'in_progress', conclusion: null, head_sha: shaA, external_id: 'run-2',
     check_suite: { id: 202 }, details_url: 'https://github.com/' + REPOSITORY + '/actions/runs/2/job/3'
