@@ -37,12 +37,13 @@ jobs:
           ACL_FILE="$RUNNER_TEMP/dogruadres-redis-users.acl"
           CONF_FILE="$RUNNER_TEMP/dogruadres-redis.conf"
           DATA_VOLUME="dogruadres-redis-acl-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          REDIS_NETWORK="dogruadres-redis-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           SESSION_PASS="$(openssl rand -hex 32)"
           EVENTS_PASS="$(openssl rand -hex 32)"
           OBSERVER_PASS="$(openssl rand -hex 32)"
           PERSISTENCE_KEY="ci:redis-hardening:persistence-probe"
           PERSISTENCE_VALUE="$(openssl rand -hex 24)"
-          trap 'docker rm -f redis-acl-template-test >/dev/null 2>&1 || true; docker volume rm "$DATA_VOLUME" >/dev/null 2>&1 || true; rm -f "$ACL_FILE" "$CONF_FILE"' EXIT
+          trap 'docker rm -f redis-acl-template-test >/dev/null 2>&1 || true; docker volume rm "$DATA_VOLUME" >/dev/null 2>&1 || true; docker network rm "$REDIS_NETWORK" >/dev/null 2>&1 || true; rm -f "$ACL_FILE" "$CONF_FILE"' EXIT
 
           sed \
             -e "s/REPLACE_WITH_STRONG_SESSION_PASSWORD/$SESSION_PASS/" \
@@ -57,10 +58,13 @@ jobs:
           REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
           sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE" "$CONF_FILE"
           docker volume create "$DATA_VOLUME" >/dev/null
+          docker network create "$REDIS_NETWORK" >/dev/null
 
           start_redis() {
             docker run -d \
               --name redis-acl-template-test \
+              --network "$REDIS_NETWORK" \
+              --network-alias redis \
               --publish 127.0.0.1:16379:6379 \
               --volume "$DATA_VOLUME:/data" \
               --volume "$ACL_FILE:/usr/local/etc/redis/users.acl:ro" \
@@ -92,7 +96,7 @@ jobs:
           start_redis
           wait_redis
 
-          docker inspect redis-acl-template-test | node -e '
+          docker inspect redis-acl-template-test | REDIS_NETWORK="$REDIS_NETWORK" node -e '
             let raw = "";
             process.stdin.on("data", d => raw += d);
             process.stdin.on("end", () => {
@@ -100,9 +104,12 @@ jobs:
               const binding = c.NetworkSettings?.Ports?.["6379/tcp"]?.[0];
               const config = c.Mounts?.find(m => m.Destination === "/usr/local/etc/redis/redis.conf");
               const data = c.Mounts?.find(m => m.Destination === "/data");
+              const networks = Object.keys(c.NetworkSettings?.Networks ?? {});
+              const expectedNetwork = process.env.REDIS_NETWORK;
               if (!binding || binding.HostIp !== "127.0.0.1" || binding.HostPort !== "16379" ||
-                  !config || config.RW !== false || !data || data.Type !== "volume") process.exit(1);
-              console.log("PASS: config mounted read-only, persistent named volume attached, host publish loopback-only");
+                  !config || config.RW !== false || !data || data.Type !== "volume" ||
+                  networks.length !== 1 || networks[0] !== expectedNetwork) process.exit(1);
+              console.log("PASS: config mounted read-only, persistent named volume attached, host publish loopback-only, sole dedicated Docker network attached");
             });
           '
 

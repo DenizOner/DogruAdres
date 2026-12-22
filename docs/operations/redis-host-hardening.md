@@ -8,6 +8,7 @@ This runbook hardens the existing standalone `redis7` Docker container on `dogru
 
 - Container: `redis7` (`redis:7-alpine`, version `7.4.12`, standalone `docker run`, `LABELS={}`)
 - Docker host publish: `127.0.0.1:6379->6379/tcp` (host loopback only). The Redis process is inside a container; binding `127.0.0.1` inside Redis would bind container-loopback and can break traffic forwarded to the container interface.
+- Network: default Docker `bridge`, shared with `postgres16` (confirmed by the read-only inventory). This is an unnecessary peer-network exposure: the API process runs on the host and connects through the loopback-published port, so Redis does not need to share a Docker network with PostgreSQL.
 - Restart policy: `always`
 - Healthcheck: `null` (should be added on recreation)
 - Persistent volume: `redis_data` -> `/data` (rw)
@@ -18,7 +19,22 @@ This runbook hardens the existing standalone `redis7` Docker container on `dogru
 ## Hardening Plan (Requires Separate Production Approval)
 
 1. **ACL & Authentication:** The checked-in ACL template disables `default` and gives both service users no command, key, or channel permissions. The ACL file contains only Redis `user` directives; keep explanatory comments in this runbook because Redis 7.4 rejects comment lines in an ACL file. This is deliberately non-operational. Inventory the actual Medusa session, BullMQ/Event Bus, and other Redis commands plus key/channel prefixes; prove the smallest allowlist in isolated integration tests before granting any command or key/channel access. Update every consumer (`REDIS_URL` and `EVENTS_REDIS_URL`) with authenticated URLs before disabling the default user. Store the real `users.acl` outside Git with mode `0600` and the container UID as owner.
-2. **Docker boundary:** Keep the Docker host publish bound to `127.0.0.1:6379:6379`. Inside the container, use `bind 0.0.0.0` so Redis accepts Docker-forwarded connections; verify exact container network attachments and ensure no public host bind or unintended published port exists.
+2. **Docker boundary:** Keep the Docker host publish bound to `127.0.0.1:6379:6379`. Inside the container, use `bind 0.0.0.0` so Redis accepts Docker-forwarded connections. Move Redis to a dedicated user-defined bridge network containing only Redis; leave `postgres16` on its existing network. The API is host-based and requires only the loopback-published port, so Redis and PostgreSQL do not need container-to-container connectivity. The isolated CI integration creates a dedicated per-run Docker network and asserts Redis has exactly that one network attachment, with loopback-only host publication.
 3. **Memory Budget:** Keep `maxmemory-policy noeviction` (appropriate for BullMQ). The template intentionally leaves `maxmemory` unset; do not activate it until peak session/queue use and host contention are measured, then set a real cap and validate OOM behavior. `noeviction` alone does not bound memory.
 4. **Persistence & Recovery:** Preserve the existing `redis_data` volume; do not remove it during container recreation. Back up `/data/appendonlydir` and `dump.rdb` before maintenance.
 5. **Secret Safety:** Never commit real passwords or ACL hashes. Store `.env` with mode `0600`, mask credentials in all logs/error messages, and rotate passwords on any suspected exposure.
+
+
+## Dedicated Docker Network Migration (Production — Not Executed)
+
+The live inventory confirmed that `redis7` and `postgres16` share Docker's default `bridge` network. That shared peer visibility is not required: the Medusa API runs directly on the host and reaches Redis through `127.0.0.1:6379`.
+
+The intended hardened topology is:
+
+- `postgres16` remains on its existing network.
+- `redis7` is recreated on a dedicated user-defined network such as `dogruadres-redis`.
+- Redis keeps the same host publication `127.0.0.1:6379:6379`, so the host-based API connection does not change.
+- No other application/database container is attached to the dedicated Redis network.
+- The network is not published externally; the host port remains loopback-only.
+
+This migration must be performed only after the ACL allowlist, authenticated healthcheck, memory budget, backup/restore and container-recreation plan have been independently reviewed. Container recreation requires preserving the existing `redis_data` volume and verifying the data after recreation. Do not disconnect/recreate the live container merely to achieve this network change, and never remove the existing volume. The CI workflow proves only the isolated network and port-binding contract; it does not change production networking.

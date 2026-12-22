@@ -37,3 +37,17 @@ test("memory limit remains an explicit deployment blocker until measured", () =>
   assert.match(runbook, /Do not activate this template until/)
   assert.match(runbook, /noeviction.*does not bound memory/)
 })
+
+
+test("isolated Redis integration uses a dedicated network and does not use the shared default bridge", () => {
+  const workflow = readFileSync(
+    new URL("../../.github/workflows/redis-acl-template-integration.yml", import.meta.url),
+    "utf8"
+  )
+  assert.match(workflow, /docker network create "\$REDIS_NETWORK"/)
+  assert.match(workflow, /--network "\$REDIS_NETWORK"/)
+  assert.match(workflow, /REDIS_NETWORK="dogruadres-redis-/)
+  assert.match(workflow, /networks\.length !== 1/)
+  assert.match(workflow, /networks\[0\] !== expectedNetwork/)
+  assert.doesNotMatch(workflow, /--network bridge/)
+})
