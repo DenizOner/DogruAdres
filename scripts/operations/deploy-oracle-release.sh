@@ -240,7 +240,7 @@ activation_exit_cleanup() {
 
   if [[ "$ROLLBACK_REQUIRED" == "true" ]]; then
     if ! rollback_state "$STATE_FILE"; then
-      printf 'ERROR: rollback failed; state and activation lock retained.\\n' >&2
+      printf 'ERROR: rollback failed; state and activation lock retained.\n' >&2
       cleanup_ok=false
     fi
   fi
