@@ -14,7 +14,7 @@ const validTime = value => typeof value === 'string' && Number.isFinite(Date.par
 
 function validateRecoveryRecord(record) {
   return record && Number.isSafeInteger(record.id) && record.id > 0 &&
-    Number.isSafeInteger(record.attempts) && record.attempts >= 1 && record.attempts <= 3 &&
+    Number.isSafeInteger(record.attempts) && record.attempts >= (record.state === 'manual_required' ? 0 : 1) && record.attempts <= 3 &&
     validTime(record.requestedAt) && validTime(record.nextAttemptAt) &&
     Number.isInteger(record.lastStatusCode) && ['redelivery_requested', 'manual_required'].includes(record.state)
 }
@@ -205,6 +205,22 @@ export class DeliveryStore {
       await this.persist({ webhookRecoveries: next })
       this.webhookRecoveries = next
       return structuredClone(record)
+    })
+  }
+
+  async deferWebhookRecoveryCheck(id, { nextAttemptAt, lastStatusCode }) {
+    if (!Number.isSafeInteger(id) || id < 1 || !validTime(nextAttemptAt) || !Number.isInteger(lastStatusCode))
+      throw Error('Webhook recovery poll schedule is invalid')
+    await this.load()
+    return this.serialize(async () => {
+      const previous = this.webhookRecoveries.get(id)
+      if (!previous || previous.state !== 'redelivery_requested') return false
+      const record = { ...previous, nextAttemptAt, lastStatusCode }
+      const next = new Map(this.webhookRecoveries)
+      next.set(id, record)
+      await this.persist({ webhookRecoveries: next })
+      this.webhookRecoveries = next
+      return true
     })
   }
 
