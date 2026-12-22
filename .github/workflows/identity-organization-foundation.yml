@@ -939,6 +939,8 @@ jobs:
           NODE_ENV: production
           DATABASE_URL: postgres://ci@127.0.0.1:1/safe0a_build_sentinel
           REDIS_URL: redis://127.0.0.1:1
+          # Synthetic authenticated identity for config/module resolution only; no Redis connection is made.
+          EVENTS_REDIS_URL: redis://medusa_events:ci-only-not-a-secret@127.0.0.1:6379
           STORE_CORS: http://127.0.0.1:19040
           ADMIN_CORS: http://127.0.0.1:19040
           VENDOR_CORS: http://127.0.0.1:19040
