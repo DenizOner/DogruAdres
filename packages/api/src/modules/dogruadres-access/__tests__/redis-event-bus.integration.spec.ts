@@ -109,5 +109,44 @@ moduleIntegrationTestRunner<EventBusService>({
       },
       20_000
     )
+
+    it(
+      "retains a final-attempt subscriber error as a completed job, not a BullMQ failed job",
+      async () => {
+        const eventBus = service
+        const eventName = `dogruadres.failure.${Date.now()}.${Math.random().toString(16).slice(2)}`
+        const queue = (service as any).queue_
+
+        eventBus.subscribe(
+          eventName,
+          async () => {
+            throw new Error("synthetic-subscriber-failure")
+          },
+          { subscriberId: `subscriber-${eventName}` }
+        )
+
+        await eventBus.emit({
+          name: eventName,
+          data: { eventId: `failure-${Date.now()}` },
+        })
+
+        const deadline = Date.now() + 10_000
+        let completedJob: any
+        while (Date.now() < deadline) {
+          const jobs = await queue.getJobs(["completed"], 0, 100)
+          completedJob = jobs.find((job: any) => job.name === eventName)
+          if (completedJob) break
+          await new Promise((resolve) => setTimeout(resolve, 50))
+        }
+
+        expect(completedJob).toBeDefined()
+        expect(await completedJob.getState()).toBe("completed")
+        expect(Array.isArray(completedJob.returnvalue)).toBe(true)
+
+        const failedJobs = await queue.getJobs(["failed"], 0, 100)
+        expect(failedJobs.some((job: any) => job.name === eventName)).toBe(false)
+      },
+      20_000
+    )
   },
 })
