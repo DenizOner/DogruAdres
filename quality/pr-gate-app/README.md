@@ -120,7 +120,7 @@ The trusted owner-only `PR Feedback Preflight` workflow is integrated with the A
 6. Out-of-order workflow events are reconciled against the live workflow-run API; a delayed `in_progress` delivery cannot overwrite a completed finalization or leave the check permanently unresolved.
 7. Actions App ID 15368 identifies only the existing trusted final-preflight Check Run event; it never publishes or impersonates the new App's status.
 
-The preflight waiter requires `administration: read` to inspect live repository rulesets. If the App context is not required yet, the App secrets are not required and the workflow no-ops safely.
+The preflight waiter reads repository rulesets through the workflow's `GITHUB_TOKEN`. GitHub's repository-ruleset read endpoints accept the implicit `Metadata: read` permission; no unsupported `administration` workflow-token permission or App private key is required for this read-only lookup. If the App context is not required yet, the App secrets are not required and the workflow no-ops safely.
 
 Required GitHub Actions secrets after App registration:
 - `PR_GATE_APP_ID`
