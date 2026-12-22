@@ -9,7 +9,7 @@ It is deliberately separate from GitHub Actions. It accepts signed GitHub webhoo
 - One repository only: `DenizOner/DogruAdres`.
 - One configured GitHub App installation only.
 - HTTPS webhook endpoint; raw-body `X-Hub-Signature-256` HMAC-SHA256 verification is mandatory.
-- `X-GitHub-Delivery` IDs are durably queued and deduplicated in an atomic, mode-0600 state file. For a single-PR event, the webhook endpoint acknowledges only after the exact-current-HEAD pending Check Run has been created and re-read. Events affecting multiple PRs are persisted first, then receive a retryable 503 so the background worker can process the full fan-out without exceeding GitHub's webhook response window. Processing failures retain the job and use bounded exponential retry.
+- `X-GitHub-Delivery` IDs are durably queued and deduplicated in an atomic, mode-0600 state file. For a single-PR event, the webhook endpoint acknowledges only after the exact-current-HEAD pending Check Run has been created and re-read. Multi-PR/CI events are acknowledged with 202 only after durable enqueue; the background worker processes fan-out. Processing failures retain the job and use bounded exponential retry. GitHub does not automatically redeliver failed webhook deliveries.
 - The service re-reads the live PR before publishing a pending check and again afterwards. It does not trust a webhook's possibly stale head SHA.
 - Each relevant event creates a new `in_progress` Check Run named `PR Feedback Gate — Live Freshness` on the exact current HEAD. A newer pending run supersedes an earlier success under the required-check context.
 - Events for this App's own freshness check, the existing final preflight check, and the preflight workflow are ignored to prevent self-trigger loops.
@@ -17,7 +17,7 @@ It is deliberately separate from GitHub Actions. It accepts signed GitHub webhoo
 - No PR source or artifact is executed by the service.
 - Unknown repositories, installations, malformed IDs, invalid signatures, oversized payloads, corrupt delivery state, API failures, and unstable PR HEADs fail closed.
 - The persistent delivery store is the durable work queue and dedupe ledger. Use a durable disk volume with backups and restrictive permissions. If the state file is lost, stop the service, restore it or re-run initial reconciliation for open PRs, and inspect pending deliveries before relying on it again.
-- A separate App-JWT recovery worker polls GitHub App webhook failures every five minutes. It redelivers only transient 408/429/5xx/timeout failures from the exact repository + installation, and records permanent 4xx dispositions to avoid retry loops. GitHub retains failed deliveries for a limited recovery window (currently three days); the App's recovery ledger persists processed delivery IDs.
+- A separate App-JWT recovery worker polls GitHub App webhook failures every five minutes using the App-only `/app/hook/deliveries` API. It redelivers only transient 408/429/5xx/timeout failures from the exact repository + installation, and records permanent 4xx dispositions to avoid retry loops. GitHub's App webhook delivery history/recovery window is currently three days; the App's recovery ledger persists processed delivery IDs.
 
 ## GitHub App registration
 
@@ -150,8 +150,8 @@ Do not add the context while the service is unavailable, uninstalled, or unteste
 11. Final preflight succeeds without a newer event -> latest freshness check completes success.
 12. Freshness check missing/wrong App ID/wrong SHA/failure -> gate and merge blocked.
 13. Restart after processing -> delivery dedupe and failed-delivery recovery ledger survive.
-15. Failed-delivery recovery ignores another repository/installation, does not redeliver permanent 4xx, and redelivers only transient timeout/408/429/5xx failures.
-14. Initial reconciliation -> each open PR on main has a pending check before the context is made required.
+14. Failed-delivery recovery ignores another repository/installation, does not redeliver permanent 4xx, and redelivers only transient timeout/408/429/5xx failures.
+15. Initial reconciliation -> each open PR on main has a pending check before the context is made required.
 
 Also run actionlint/zizmor and the repository's independent read-only review + GAP process. GitHub webhook delivery is asynchronous; combine this App with a controlled merge policy/merge queue if a stronger final race barrier is required. Do not claim atomic event-to-merge exclusion until the merge path is independently enforced and tested.
 
