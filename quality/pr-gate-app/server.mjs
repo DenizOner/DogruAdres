@@ -6,6 +6,7 @@ import { loadConfig } from './config.mjs'
 import { MAX_WEBHOOK_BYTES, RELEVANT_EVENTS } from './constants.mjs'
 import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookService } from './webhook-service.mjs'
+import { validateWebhookInstallation } from './webhook-routing.mjs'
 import { startDeliveryWorker } from './worker.mjs'
 
 function reply(response, status, body) {
@@ -45,6 +46,12 @@ export function createWebhookServer({ config, deliveryStore, service, logger = c
     let payload
     try { payload = JSON.parse(rawBody.toString('utf8')) }
     catch { return reply(response, 400, { error: 'invalid_json' }) }
+    if (payload?.repository?.full_name !== config.repository) {
+      return reply(response, 202, { accepted: true, ignored: true, reason: 'repository_mismatch' })
+    }
+    if (!validateWebhookInstallation(payload, config.installationId, config.repository)) {
+      return reply(response, 403, { error: 'installation_mismatch' })
+    }
     if (!RELEVANT_EVENTS.has(event)) return reply(response, 202, { accepted: true, ignored: true })
     try {
       const result = await deliveryStore.enqueue({ deliveryId, event, payload })
