@@ -85,18 +85,7 @@ This protocol governs evidence-based changes to this root `AGENTS.md` only. Foll
 - Every AGENTS.md PR requires a separate, strictly read-only independent review against scope, standard compliance, consistency, authority/security, clarity, document brevity, regression and stage-appropriate readiness. A missing or adverse review blocks readiness/merge under the existing PR gates.
 - The general PR merge, CI, repository protection and post-merge rules above remain authoritative; this protocol does not create a separate merge shortcut.
 
-#### Immutable governance and safety invariants
-
-1. **No self-approval:** an agent cannot approve its own proposal or authored diff.
-2. **Prior approval:** no AGENTS.md improvement branch, commit or PR before explicit approval.
-3. **No unsupported resubmission:** a rejected proposal needs substantial new evidence before reconsideration.
-4. **Strict scope:** approved scope cannot be expanded silently.
-5. **No indirect propagation:** unapproved proposals cannot be introduced through adjacent instructions or skills.
-6. **No security degradation:** security, authorization, resource-custody and approval controls cannot be weakened.
-7. **Independent review fail-closed:** missing or failed independent review blocks readiness/merge; no inferred PASS.
-8. **No bypass:** repository protection, required pre-flight checks and zero-cost rules remain binding.
-9. **Traceability and reversibility:** preserve Git provenance and a clean revert path.
-10. **Self-protection:** this protocol cannot be used to modify, bypass or weaken these invariants.
+All safeguards in the linked maintenance skill remain binding, including no self-approval or indirect propagation, exact scope-bound approval, security and authorization preservation, fail-closed independent review, no bypass, traceability and reversibility.
 
 # DoğruAdres project constitution
 
