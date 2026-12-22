@@ -12,6 +12,7 @@ import { routeWebhook, validateWebhookInstallation, shouldInvalidatePullRequest,
 import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookServer } from './server.mjs'
 import { createWebhookService } from './webhook-service.mjs'
+import { reconcileOpenPullRequests } from './reconcile.mjs'
 import { startDeliveryWorker } from './worker.mjs'
 import { isDeliveryForInstallation, isTransientWebhookDeliveryFailure, recoverFailedWebhookDeliveries } from './webhook-recovery.mjs'
 
@@ -444,13 +445,20 @@ test('HTTP webhook endpoint rejects invalid signatures and durably enqueues befo
   const deliveryStore = { enqueue: async input => { delivered.push(input); return { duplicate: false, queued: true } } }
   const config = { webhookSecret: secret, repository: REPOSITORY, installationId }
   let invalidated = false
+  let serviceCalls = 0
+  const serviceErrors = []
   const service = { handle: async input => {
+    serviceCalls++
     assert.equal(delivered.length, 1, 'the event must be durable before processing')
     assert.equal(input.deliveryId, delivery)
+    assert.equal(input.event, 'issue_comment')
     invalidated = true
     return { invalidated: 1 }
   } }
-  const server = createWebhookServer({ config, deliveryStore, service, logger: { warn() {}, error() {} } })
+  const server = createWebhookServer({ config, deliveryStore, service, logger: {
+    warn() {},
+    error(message, metadata) { serviceErrors.push({ message, metadata }) }
+  } })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
   const address = server.address()
@@ -475,6 +483,7 @@ test('HTTP webhook endpoint rejects invalid signatures and durably enqueues befo
   assert.equal(delivered[0].event, 'issue_comment')
   assert.equal('comment' in delivered[0].payload, false, 'raw comment body is not retained in the durable queue')
   assert.deepEqual(delivered[0].payload.issue, { number: 17, pull_request: {} })
+  assert.equal(serviceCalls, 1, 'the durable delivery must reach the invalidation service; errors: ' + JSON.stringify(serviceErrors))
   assert.equal(invalidated, true, 'the pending invalidation must finish before HTTP 202 is returned')
   assert.equal((await good.json()).invalidated, true)
 })
