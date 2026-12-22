@@ -232,8 +232,6 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 
-const head = 'a'.repeat(40)
-const base = 'b'.repeat(40)
 function fixture() {
   const workflowRef = 'DenizOner/DogruAdres/.github/workflows/pr-feedback-preflight.yml@refs/heads/main'
   return {
