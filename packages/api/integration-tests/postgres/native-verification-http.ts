@@ -58,6 +58,20 @@ export async function verifyNativeHttp(
   const logger = container.resolve("logger")
   const originals = new Map<string, (...args: unknown[]) => void>()
   const logs: string[] = []
+  const originalConsoleError = console.error
+  console.error = (...args: unknown[]) => {
+    if (args[0] === "[DogruAdres] native verification confirmation failed") {
+      const details = args[1] && typeof args[1] === "object" ? args[1] as Record<string, unknown> : {}
+      // Capture only the deliberately sanitized diagnostic contract.
+      logs.push("[DogruAdres] native verification confirmation failed " + JSON.stringify({
+        stage: typeof details.stage === "string" ? details.stage : "unknown",
+        name: typeof details.name === "string" ? details.name : "Error",
+        code: typeof details.code === "string" && details.code.length <= 64 ? details.code : undefined,
+      }))
+      return
+    }
+    originalConsoleError(...args)
+  }
   for (const level of ["info", "warn", "error", "http", "debug"]) {
     originals.set(level, (logger as unknown as Record<string, (...args: unknown[]) => void>)[level])
     ;(logger as unknown as Record<string, (...args: unknown[]) => void>)[level] = (...args: unknown[]) => { logs.push(args.map(arg => arg instanceof Error ? arg.message : typeof arg === "string" ? arg : JSON.stringify(arg)).join(" ")) }
@@ -137,7 +151,8 @@ export async function verifyNativeHttp(
     })))
     assert.equal(concurrentBodies.filter(result =>
       result.status === 200 && result.body.ok === true && result.body.status === "confirmed").length, 1,
-    "Concurrent confirmations for one token must have exactly one winner; responses=" + JSON.stringify(concurrentBodies.map(result => ({ status: result.status, statusField: result.body.status, message: result.body.message }))))
+    "Concurrent confirmations for one token must have exactly one winner; responses=" + JSON.stringify(concurrentBodies.map(result => ({ status: result.status, statusField: result.body.status, message: result.body.message }))) +
+      "; sanitizedDiagnostics=" + JSON.stringify(logs.filter(line => line.startsWith("[DogruAdres] native verification confirmation failed "))) )
     assert.equal(concurrentBodies.filter(result =>
       result.status === 409 && result.body.ok === false && result.body.status === "consumed").length, 1,
     "Concurrent losing confirmation must observe consumed state")
@@ -553,6 +568,7 @@ export async function verifyNativeHttp(
     if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()))
     await shutdown?.()
     for (const [level, original] of originals) logger[level] = original
+    console.error = originalConsoleError
   }
 }
 
