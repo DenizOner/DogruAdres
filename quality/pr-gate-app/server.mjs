@@ -19,8 +19,9 @@ function reply(response, status, body) {
   response.end(text)
 }
 
-export function createWebhookServer({ config, deliveryStore, logger = console }) {
-  if (!config || !deliveryStore || typeof deliveryStore.enqueue !== 'function') throw Error('PR Gate server requires validated config and durable delivery store')
+export function createWebhookServer({ config, deliveryStore, service, logger = console }) {
+  if (!config || !deliveryStore || typeof deliveryStore.enqueue !== 'function' || !service || typeof service.handle !== 'function')
+    throw Error('PR Gate server requires validated config, durable delivery store and invalidation service')
   const server = createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/healthz') {
       return reply(response, 200, { ok: true, service: 'dogruadres-pr-gate' })
@@ -47,14 +48,19 @@ export function createWebhookServer({ config, deliveryStore, logger = console })
     if (!RELEVANT_EVENTS.has(event)) return reply(response, 202, { accepted: true, ignored: true })
     try {
       const result = await deliveryStore.enqueue({ deliveryId, event, payload })
-      return reply(response, 202, { accepted: true, duplicate: result.duplicate === true, queued: result.queued === true })
+      let invalidated = false
+      if (!result.duplicate || result.queued) {
+        const outcome = await service.handle({ event, deliveryId, payload })
+        invalidated = Number(outcome?.invalidated ?? 0) > 0
+      }
+      return reply(response, 202, { accepted: true, duplicate: result.duplicate === true, queued: result.queued === true, invalidated })
     } catch (error) {
       logger.error?.('PR Gate App webhook processing failed', { event, deliveryId, statusCode: error.statusCode ?? 500, message: String(error.message ?? 'unknown').slice(0, 300) })
       return reply(response, error.statusCode ?? 503, { error: 'webhook_processing_failed', retry: (error.statusCode ?? 503) >= 500 })
     }
   })
   server.headersTimeout = 10000
-  server.requestTimeout = 15000
+  server.requestTimeout = 9500
   server.maxHeadersCount = 32
   return server
 }
@@ -69,7 +75,7 @@ async function main() {
   await deliveryStore.load()
   const service = createWebhookService({ config, github, deliveryStore })
   const worker = startDeliveryWorker({ store: deliveryStore, service })
-  const server = createWebhookServer({ config, deliveryStore })
+  const server = createWebhookServer({ config, deliveryStore, service })
   try {
     await new Promise((resolve, reject) => {
       server.once('error', reject)
