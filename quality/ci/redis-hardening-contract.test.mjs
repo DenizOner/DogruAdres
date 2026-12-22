@@ -5,6 +5,7 @@ import test from "node:test"
 const config = readFileSync(new URL("../../infra/redis/redis.hardened.conf.template", import.meta.url), "utf8")
 const acl = readFileSync(new URL("../../infra/redis/users.acl.template", import.meta.url), "utf8")
 const runbook = readFileSync(new URL("../../docs/operations/redis-host-hardening.md", import.meta.url), "utf8")
+const workflow = readFileSync(new URL("../../.github/workflows/redis-acl-template-integration.yml", import.meta.url), "utf8")
 
 test("Redis container listener and Docker host publication are distinct boundaries", () => {
   assert.match(config, /^bind 0\.0\.0\.0$/m)
