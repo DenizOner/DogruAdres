@@ -115,42 +115,52 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
 
       const runAttempt = Number(run.run_attempt) || 1
       if (effectiveAction === 'in_progress') {
+        const preflightDeliveryId = 'preflight:' + runId + ':' + runAttempt
         const generation = await deliveryStore.bumpPrGeneration({
-          prNumber: identity.prNumber, headSha: identity.headSha,
-          deliveryId: 'preflight:' + runId + ':' + runAttempt
+          prNumber: identity.prNumber, headSha: identity.headSha, deliveryId: preflightDeliveryId
         })
+        // Pending is published before the potentially slower feedback snapshot.
+        // If the source read fails, the merge barrier remains closed.
         const pending = await github.createPendingStatus(installationId, {
           prNumber: identity.prNumber, headSha: identity.headSha,
-          deliveryId: 'preflight:' + runId + ':' + runAttempt,
+          deliveryId: preflightDeliveryId,
           reason: 'trusted_preflight_started_stage_' + identity.stage + '_run_' + runId + '_attempt_' + runAttempt
         })
+        const source = await github.getPullRequestFeedbackFingerprint(installationId, identity.prNumber)
+        if (source.headSha !== identity.headSha || source.baseSha !== identity.baseSha)
+          throw Error('PR HEAD/base changed while capturing the preflight feedback source')
         const record = await deliveryStore.beginGateRun({
           runId, runAttempt, prNumber: identity.prNumber, headSha: identity.headSha,
-          baseSha: identity.baseSha, feedbackVersion: identity.feedbackVersion, stage: identity.stage,
+          baseSha: identity.baseSha, feedbackVersion: identity.feedbackVersion,
+          sourceFingerprint: source.feedbackSourceFingerprint, stage: identity.stage,
           startedAt: run.run_started_at ?? run.created_at
         })
-        return { preflight: 'started', prNumber: identity.prNumber, generation: record.generation, statusId: pending.id }
+        const currentGeneration = await deliveryStore.currentPrGeneration(identity.prNumber)
+        if (currentGeneration !== generation || record.generation !== generation) {
+          await deliveryStore.markGateRunCompleted(runId, runAttempt)
+          return { ignored: true, reason: 'newer_feedback_generation_during_source_capture' }
+        }
+        return { preflight: 'started', prNumber: identity.prNumber, generation: record.generation,
+          sourceFingerprint: record.sourceFingerprint, statusId: pending.id }
       }
 
-      let record = await deliveryStore.getGateRun(runId, runAttempt)
+      const record = await deliveryStore.getGateRun(runId, runAttempt)
       if (!record) {
-        // A completed webhook may be delivered before its in_progress partner.
-        // Reconstruct the run binding only after re-reading the trusted run and
-        // PR above, and publish pending before considering final success.
+        // A completion without its start snapshot cannot prove feedback stayed
+        // unchanged. Keep the merge barrier pending and require a fresh run.
+        const missingStartDeliveryId = 'missing-start-snapshot:' + runId + ':' + runAttempt
         await deliveryStore.bumpPrGeneration({
-          prNumber: identity.prNumber, headSha: identity.headSha,
-          deliveryId: 'preflight:' + runId + ':' + runAttempt
+          prNumber: identity.prNumber, headSha: identity.headSha, deliveryId: missingStartDeliveryId
         })
         await github.createPendingStatus(installationId, {
-          prNumber: identity.prNumber, headSha: identity.headSha,
-          deliveryId: 'preflight:' + runId + ':' + runAttempt,
-          reason: 'trusted_preflight_completion_reconciliation_stage_' + identity.stage + '_run_' + runId + '_attempt_' + runAttempt
+          prNumber: identity.prNumber, headSha: identity.headSha, deliveryId: missingStartDeliveryId,
+          reason: 'preflight_start_snapshot_missing_run_' + runId + '_attempt_' + runAttempt
         })
-        record = await deliveryStore.beginGateRun({
-          runId, runAttempt, prNumber: identity.prNumber, headSha: identity.headSha,
-          baseSha: identity.baseSha, feedbackVersion: identity.feedbackVersion, stage: identity.stage,
-          startedAt: run.run_started_at ?? run.created_at
-        })
+        return { ignored: true, reason: 'preflight_start_snapshot_missing_retry_required' }
+      }
+      if (!record.sourceFingerprint) {
+        await deliveryStore.markGateRunCompleted(runId, runAttempt)
+        throw Error('Preflight run has no source feedback snapshot; final success is forbidden')
       }
       const currentGeneration = await deliveryStore.currentPrGeneration(identity.prNumber)
       if (currentGeneration !== record.generation) {
@@ -195,16 +205,35 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
       // Re-read after the final gate has settled. The status is completed only
       // when this exact App's latest status is still pending and no later
       // webhook generation has been processed for the PR.
-      const [latestPr, latestGeneration, statuses] = await Promise.all([
+      const [latestPr, latestGeneration, statuses, latestSource] = await Promise.all([
         github.getPullRequest(installationId, identity.prNumber),
         deliveryStore.currentPrGeneration(identity.prNumber),
-        github.listCommitStatuses(installationId, identity.headSha)
+        github.listCommitStatuses(installationId, identity.headSha),
+        github.getPullRequestFeedbackFingerprint(installationId, identity.prNumber)
       ])
-      if (latestGeneration !== record.generation || latestPr.state !== 'open' ||
+      const generationAfterSnapshot = await deliveryStore.currentPrGeneration(identity.prNumber)
+      if (latestGeneration !== record.generation || generationAfterSnapshot !== record.generation ||
+          latestPr.state !== 'open' ||
           latestPr.base?.ref !== config.defaultBranch || latestPr.base?.sha !== identity.baseSha ||
-          latestPr.head?.sha !== identity.headSha) {
+          latestPr.head?.sha !== identity.headSha ||
+          latestSource.headSha !== identity.headSha || latestSource.baseSha !== identity.baseSha) {
         await deliveryStore.markGateRunCompleted(runId, runAttempt)
         return { ignored: true, reason: 'preflight_evidence_became_stale_before_finalize' }
+      }
+      if (latestSource.feedbackSourceFingerprint !== record.sourceFingerprint) {
+        const staleDeliveryId = 'stale-feedback-source:' + runId + ':' + runAttempt
+        await deliveryStore.bumpPrGeneration({
+          prNumber: identity.prNumber, headSha: identity.headSha, deliveryId: staleDeliveryId
+        })
+        await github.createPendingStatus(installationId, {
+          prNumber: identity.prNumber, headSha: identity.headSha, deliveryId: staleDeliveryId,
+          reason: 'live_feedback_changed_during_preflight_run_' + runId + '_attempt_' + runAttempt
+        })
+        await deliveryStore.markGateRunCompleted(runId, runAttempt)
+        logger.warn?.('PR Gate App kept freshness pending because live feedback changed during preflight', {
+          prNumber: identity.prNumber, runId, runAttempt
+        })
+        return { ignored: true, reason: 'live_feedback_snapshot_changed_during_preflight' }
       }
       const latest = statuses.filter(item => item.context === FRESHNESS_CONTEXT)
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0]
