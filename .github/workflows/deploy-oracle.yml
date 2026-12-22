@@ -258,7 +258,7 @@ jobs:
             exit 1
           fi
           MARKER_FILE="$HOME/.deploy-oracle-last-success-sha-v2"
-          TEMP_MARKER="${MARKER_FILE}.tmp.$"
+          TEMP_MARKER="${MARKER_FILE}.tmp.$$"
           umask 077
           printf '%s\n' "$EXPECTED_SHA" > "$TEMP_MARKER"
           chmod 600 "$TEMP_MARKER"
