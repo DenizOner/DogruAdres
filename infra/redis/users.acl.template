@@ -1,0 +1,6 @@
+# Redis 7.4 ACL template — NEVER commit real passwords or SHA-256 hashes.
+# Generate passwords out-of-band and store the real users.acl with mode 0600.
+
+user default off
+user medusa_session on >REPLACE_WITH_STRONG_SESSION_PASSWORD ~* &* +@all -@dangerous
+user medusa_events on >REPLACE_WITH_STRONG_EVENTS_PASSWORD ~* &* +@all -@dangerous

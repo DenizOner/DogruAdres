@@ -1,0 +1,18 @@
+# Hardened Redis 7.4 configuration template (loopback-only, durable, BullMQ-safe)
+# Replace placeholders outside Git before production activation.
+
+bind 127.0.0.1 -::1
+port 6379
+protected-mode yes
+
+aclfile /usr/local/etc/redis/users.acl
+
+appendonly yes
+appendfsync everysec
+dir /data
+dbfilename dump.rdb
+save 3600 1 300 100 60 10000
+
+# BullMQ requires noeviction. Set maxmemory only after measuring live workload.
+maxmemory-policy noeviction
+# maxmemory <measured-limit-e.g.-2gb>
