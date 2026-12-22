@@ -552,7 +552,7 @@ export async function verifyB20CompanyLauncher(input:{
       await key("End","End",35)
       await owner.wait("document.querySelector('#personal-appearance-panel select[name=ui_locale]').value==='ar'")
       await owner.click("#personal-appearance-panel button[type=submit]")
-      await owner.wait("document.documentElement.dir==='rtl' && document.documentElement.lang==='ar'")
+      await owner.wait("document.documentElement.dir==='rtl' && document.documentElement.lang==='tr-TR'")
       await owner.select(organizationName,"owner")
       await owner.wait("document.documentElement.dir==='rtl' && getComputedStyle(document.getElementById('company-launcher-list')).direction==='rtl' && !document.getElementById('company-launcher-panel').hidden")
       await tabTo(moveHandle)

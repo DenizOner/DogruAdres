@@ -17,6 +17,7 @@ Exit 2 on High/Medium alerts, 1 on setup/auth failure. The session cookie
 value is never printed or written to the report.
 """
 import json
+import http.client
 import os
 import sys
 import time
@@ -101,11 +102,27 @@ def proxied_get(path: str, with_cookie: bool):
     if with_cookie:
         headers["Cookie"] = cookie_value
     req = urllib.request.Request(f"{BASE}{path}", headers=headers)
-    try:
-        with opener.open(req, timeout=30) as resp:
-            return resp.status
-    except urllib.error.HTTPError as e:
-        return e.code
+    # ZAP's network add-on may still finish loading passive listeners after
+    # the daemon API first becomes responsive. During that narrow startup
+    # window it can close the first proxied socket with RemoteDisconnected.
+    # Retry transport resets only; never retry or normalize an HTTP response.
+    for attempt in range(1, 13):
+        try:
+            with opener.open(req, timeout=30) as resp:
+                return resp.status
+        except urllib.error.HTTPError as e:
+            return e.code
+        except (http.client.RemoteDisconnected, ConnectionResetError, urllib.error.URLError) as error:
+            if attempt == 12:
+                raise RuntimeError(
+                    f"ZAP proxy transport did not stabilize for {path} after {attempt} attempts"
+                ) from error
+            delay = min(5, attempt)
+            print(
+                f"ZAP proxy transport reset for {path}; retry {attempt}/12 after {delay}s"
+            )
+            time.sleep(delay)
+    raise RuntimeError(f"Unreachable ZAP proxy retry state for {path}")
 
 
 code_with = proxied_get("/personal/session", True)

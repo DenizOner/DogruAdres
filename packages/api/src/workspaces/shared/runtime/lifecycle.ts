@@ -55,7 +55,7 @@ export const scriptLifecycle: string = `  let idleTimeoutSeconds=1800,idleTimerI
       // Console copy remains Turkish until a complete locale resource is active.
       // Keep assistive-technology metadata aligned with the rendered content.
       document.documentElement.lang='tr-TR';
-      document.documentElement.dir='ltr';
+      document.documentElement.dir=loc==='ar'?'rtl':'ltr';
       document.documentElement.setAttribute('data-theme',resolvedTheme);
       document.documentElement.setAttribute('data-theme-mode',theme);
     }

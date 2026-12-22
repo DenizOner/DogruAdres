@@ -315,6 +315,7 @@ class TaskChrome {
     assert.equal(dark.theme,"dark")
     assert.equal(dark.background,"rgb(15, 23, 35)","dark theme must change the real Chrome body background")
     assert.equal(dark.lang,"tr-TR","untranslated console copy must keep truthful language metadata")
+    assert.equal(dark.dir,"rtl","Arabic preference retains right-to-left layout direction")
     assert.equal(dark.uiLocale,"ar")
     assert.equal(dark.currency,"USD")
     assert.equal(dark.country,"TR")
@@ -333,11 +334,13 @@ class TaskChrome {
     assert.notEqual(light.background,"rgb(15, 23, 35)","light theme must leave the dark palette")
     assert.equal(light.uiLocale,"en")
     assert.equal(light.currency,"EUR")
+    assert.equal(light.dir,"ltr")
 
     const system=await save({ui_locale:"tr",display_currency:"TRY",navigation_country:"TR",theme_mode:"system"})
     assert.equal(system.mode,"system")
     assert.equal(system.theme,system.prefersDark?"dark":"light","system theme must follow the actual Chrome OS preference")
     assert.equal(system.lang,"tr-TR")
+    assert.equal(system.dir,"ltr")
     assert.equal(system.uiLocale,"tr")
     assert.equal(system.currency,"TRY")
 
