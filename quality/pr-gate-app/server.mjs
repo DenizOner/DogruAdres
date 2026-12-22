@@ -8,6 +8,7 @@ import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookService } from './webhook-service.mjs'
 import { minimizeWebhookPayload, validateWebhookInstallation } from './webhook-routing.mjs'
 import { startDeliveryWorker } from './worker.mjs'
+import { startWebhookRecoveryWorker } from './webhook-recovery-worker.mjs'
 
 function reply(response, status, body) {
   const text = JSON.stringify(body)
@@ -94,10 +95,13 @@ async function main() {
   const app = await github.verifyAppIdentity()
   if (app.id !== config.appId) throw Error('GitHub App identity verification failed')
   await github.getInstallationToken(config.installationId, config.repository)
+  const repository = await github.getRepository(config.installationId)
+  config.repositoryId = repository.id
   const deliveryStore = new DeliveryStore(config.stateFile)
   await deliveryStore.load()
   const service = createWebhookService({ config, github, deliveryStore })
   const worker = startDeliveryWorker({ store: deliveryStore, service })
+  const recoveryWorker = startWebhookRecoveryWorker({ github, config, store: deliveryStore })
   const server = createWebhookServer({ config, deliveryStore, service })
   try {
     await new Promise((resolve, reject) => {
@@ -106,7 +110,8 @@ async function main() {
     })
   } catch (error) {
     worker.stop()
-    await worker.done
+    recoveryWorker.stop()
+    await Promise.all([worker.done, recoveryWorker.done])
     throw error
   }
   console.info('DogruAdres PR Gate webhook service is listening', { host: config.host, port: config.port, appId: config.appId })
@@ -115,8 +120,9 @@ async function main() {
     if (shuttingDown) return
     shuttingDown = true
     worker.stop()
+    recoveryWorker.stop()
     await new Promise(resolve => server.close(resolve))
-    await worker.done
+    await Promise.all([worker.done, recoveryWorker.done])
   }
   process.once('SIGTERM', () => { void shutdown() })
   process.once('SIGINT', () => { void shutdown() })
