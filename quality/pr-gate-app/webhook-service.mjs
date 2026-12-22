@@ -62,7 +62,26 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
     })
   }
 
-  async function handlePreflightWorkflowRun(installationId, runId, action) {
+  async function findQueuedInvalidation(prNumber, headSha, installationId, currentDeliveryId) {
+    const queued = await deliveryStore.pending(1000, [currentDeliveryId])
+    if (queued.length >= 1000) throw Error('Webhook backlog exceeds the finalization scan limit; freshness remains pending')
+    for (const job of queued) {
+      const routed = routeWebhook({
+        event: job.event, payload: job.payload, appId: config.appId,
+        appSlug: config.appSlug, repository: config.repository
+      })
+      if (routed.ignored) continue
+      if (routed.prNumbers?.includes(prNumber) || routed.commitSha === headSha) return job
+      if (routed.workflowRunId) {
+        const queuedRun = await github.getWorkflowRun(installationId, routed.workflowRunId)
+        const queuedIdentity = parsePreflightDisplayTitle(queuedRun.display_title)
+        if (queuedIdentity?.prNumber === prNumber && queuedIdentity.headSha === headSha) return job
+      }
+    }
+    return null
+  }
+
+  async function handlePreflightWorkflowRun(installationId, runId, action, currentDeliveryId) {
     const run = await github.getWorkflowRun(installationId, runId)
     const workflowPath = String(run.path ?? '').split('@')[0]
     if (workflowPath !== PREFLIGHT_WORKFLOW_PATH || run.event !== 'workflow_dispatch' ||
@@ -193,6 +212,17 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
         await deliveryStore.markGateRunCompleted(runId, runAttempt)
         throw Error('Final preflight cannot finalize because the latest freshness status is not this App pending status')
       }
+      // The webhook endpoint may have durably queued feedback that the worker
+      // has not processed yet. Do not publish success while a matching event is
+      // waiting behind another delivery or transient API retry.
+      const queuedInvalidation = await findQueuedInvalidation(identity.prNumber, identity.headSha, installationId, currentDeliveryId)
+      if (queuedInvalidation) {
+        await deliveryStore.markGateRunCompleted(runId, runAttempt)
+        logger.warn?.('PR Gate App kept freshness pending because an invalidating webhook is still queued', {
+          prNumber: identity.prNumber, deliveryId: queuedInvalidation.deliveryId, event: queuedInvalidation.event
+        })
+        return { ignored: true, reason: 'queued_webhook_event_superseded_preflight', deliveryId: queuedInvalidation.deliveryId }
+      }
       const success = await github.createCommitStatus(installationId, {
         headSha: identity.headSha, state: 'success',
         description: 'PR feedback review, GAP and CI evidence are current.',
@@ -225,7 +255,7 @@ export function createWebhookService({ config, github, deliveryStore, logger = c
 
       const installationId = payload.installation.id
       if (event === 'workflow_run' && routed.reason.startsWith('trusted_preflight_workflow_run_')) {
-        const result = await handlePreflightWorkflowRun(installationId, routed.workflowRunId, routed.workflowRunAction)
+        const result = await handlePreflightWorkflowRun(installationId, routed.workflowRunId, routed.workflowRunAction, deliveryId)
         await deliveryStore.markProcessed(deliveryId)
         return { deliveryId, event, ...result }
       }
