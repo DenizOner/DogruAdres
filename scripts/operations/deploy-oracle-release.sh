@@ -1,0 +1,299 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+ACTION="$1"
+SHA="$2"
+RUN_ID="$3"
+FORCE="$4"
+ROOT="$(printenv DOGRUADRES_DEPLOY_ROOT || true)"
+CADDY_FILE="$(printenv DOGRUADRES_CADDYFILE || true)"
+[[ -n "$ROOT" ]] || ROOT="$HOME/DogruAdres"
+[[ -n "$CADDY_FILE" ]] || CADDY_FILE="/etc/caddy/Caddyfile"
+RELEASES="$ROOT/releases"
+SHARED="$ROOT/shared"
+STATE_DIR="$HOME/.deploy-oracle-state"
+MARKER="$HOME/.deploy-oracle-last-success-sha-v2"
+STATE_FILE="$STATE_DIR/$RUN_ID.json"
+API_NAME="dogruadres-api"
+STORE_NAME="dogruadres-storefront"
+BASH_BIN="$(command -v bash)"
+NODE_BIN="$(command -v node)"
+BUN_BIN="$(command -v bun)"
+PM2_BIN="$(command -v pm2)"
+
+die() { printf 'ERROR: %s\n' "$1" >&2; exit 1; }
+safe_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]] || die "Invalid deployment SHA."; }
+safe_id() { [[ "$1" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || die "Invalid deployment ID."; }
+
+atomic_link() {
+  local target="$1" dest="$2" tmp
+  tmp="$(dirname "$dest")/.current.$$.$RANDOM.tmp"
+  ln -s "$target" "$tmp"
+  mv -Tf "$tmp" "$dest"
+}
+delete_pm2() { "$PM2_BIN" delete "$1" >/dev/null 2>&1 || true; }
+
+health() {
+  local api="$1" store="$2" code
+  for i in $(seq 1 30); do
+    if curl -fsS --connect-timeout 2 --max-time 5 "http://127.0.0.1:$api/health" >/dev/null 2>&1; then break; fi
+    [[ "$i" -lt 30 ]] || return 1
+    sleep 2
+  done
+  for i in $(seq 1 30); do
+    code="$(curl -sS --connect-timeout 2 --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$store/tr" 2>/dev/null || true)"
+    [[ "$code" == "200" || "$code" == "307" ]] && return 0
+    [[ "$i" -lt 30 ]] || return 1
+    sleep 2
+  done
+  return 1
+}
+
+start_api() {
+  env NODE_ENV=production PORT="$3" "$PM2_BIN" start "$BASH_BIN" \
+    --name "$1" --cwd "$2" --interpreter none -- -c "exec \"$BUN_BIN\" start" >/dev/null
+}
+start_store_legacy() {
+  env NODE_ENV=production PORT="$3" "$PM2_BIN" start "$BASH_BIN" \
+    --name "$1" --cwd "$2" --interpreter none -- -c "exec \"$BUN_BIN\" run start -p 8000" >/dev/null
+}
+start_store_standalone() {
+  env NODE_ENV=production PORT="$3" HOSTNAME=127.0.0.1 "$PM2_BIN" start "$NODE_BIN" \
+    --name "$1" --cwd "$2" --interpreter none -- .next/standalone/server.js >/dev/null
+}
+
+capture_state() {
+  local pm2_json="$1" previous_link="$2" previous_marker="$3"
+  "$NODE_BIN" - "$pm2_json" "$STATE_FILE" "$ROOT" "$previous_link" "$previous_marker" <<'NODE'
+const fs = require("node:fs");
+const path = require("node:path");
+const [input, output, root, previousLink, previousMarker] = process.argv.slice(2);
+const list = JSON.parse(fs.readFileSync(input, "utf8"));
+const map = new Map(list.map(p => [p.name || p.pm2_env?.name, p]));
+function get(name, kind) {
+  const p = map.get(name);
+  if (!p) throw new Error("Missing PM2 process: " + name);
+  const e = p.pm2_env || {};
+  if (e.status !== "online") throw new Error("PM2 process is not online: " + name);
+  const cwd = e.pm_cwd || p.pm_cwd;
+  const legacy = path.join(root, kind === "api" ? "packages/api" : "apps/storefront");
+  if (!cwd || !(cwd === legacy || cwd.startsWith(path.join(root, "releases") + path.sep))) throw new Error("Unexpected PM2 CWD: " + name);
+  const script = e.pm_exec_path || p.pm_exec_path || "";
+  const args = Array.isArray(e.args) ? e.args.map(String).join(" ") : "";
+  let launch = "";
+  if (kind === "api" && /(^|\/)bash$/.test(script) && /bun\s+start/.test(args)) launch = "api-bun";
+  if (kind === "store" && /(^|\/)bash$/.test(script) && /bun\s+run\s+start\s+-p\s+8000/.test(args)) launch = "store-legacy";
+  if (kind === "store" && /(^|\/)node$/.test(script) && /standalone\/server\.js/.test(args)) launch = "store-standalone";
+  if (!launch) throw new Error("Unrecognized PM2 launch definition: " + name);
+  return { cwd, launch };
+}
+const state = {
+  previousLink,
+  previousMarker,
+  api: get("dogruadres-api", "api"),
+  store: get("dogruadres-storefront", "store"),
+};
+fs.writeFileSync(output, JSON.stringify(state) + "\n", { mode: 0o600, flag: "wx" });
+NODE
+}
+
+rollback_state() {
+  local state="$1" fields previous_link old_api old_store old_store_type old_marker
+  fields="$("$NODE_BIN" - "$state" <<'NODE'
+const fs = require("node:fs");
+const s = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+process.stdout.write([s.previousLink || "", s.api.cwd, s.store.cwd, s.store.launch, s.previousMarker || ""].join("\t"));
+NODE
+)"
+  IFS=$'\t' read -r previous_link old_api old_store old_store_type old_marker <<< "$fields"
+  delete_pm2 "$API_NAME"
+  delete_pm2 "$STORE_NAME"
+  if [[ -n "$previous_link" ]]; then atomic_link "$previous_link" "$ROOT/current"
+  elif [[ -L "$ROOT/current" ]]; then rm -f "$ROOT/current"; fi
+  start_api "$API_NAME" "$old_api" 9000
+  if [[ "$old_store_type" == "store-legacy" ]]; then
+    start_store_legacy "$STORE_NAME" "$old_store" 8000
+  else
+    start_store_standalone "$STORE_NAME" "$old_store" 8000
+  fi
+  "$PM2_BIN" save >/dev/null
+  health 9000 8000 || die "Previous release failed rollback health checks."
+  if [[ -n "$old_marker" ]]; then
+    printf '%s\n' "$old_marker" > "$MARKER.rollback.$$"
+    chmod 600 "$MARKER.rollback.$$"
+    mv -f "$MARKER.rollback.$$" "$MARKER"
+  else
+    rm -f "$MARKER"
+  fi
+  rm -f "$state"
+  printf 'ROLLBACK=success\n'
+}
+
+preserve_env() {
+  local source="$1" dest="$2"
+  mkdir -p "$(dirname "$dest")"
+  if [[ -f "$dest" ]]; then chmod 600 "$dest"; return; fi
+  [[ -f "$source" ]] || return 0
+  install -m 600 "$source" "$dest"
+}
+link_env() {
+  local dir="$1" name="$2" shared="$3"
+  [[ -f "$shared" ]] || return 0
+  rm -f "$dir/$name"
+  ln -s "$shared" "$dir/$name"
+}
+prepare_shared() {
+  mkdir -p "$SHARED/env/api" "$SHARED/env/store" "$SHARED/env/root" "$SHARED/uploads"
+  chmod 700 "$SHARED" "$SHARED/env" "$SHARED/env/api" "$SHARED/env/store" "$SHARED/env/root" "$SHARED/uploads"
+  preserve_env "$ROOT/packages/api/.env" "$SHARED/env/api/.env"
+  [[ -f "$SHARED/env/api/.env" ]] || die "Existing API .env was not found."
+  preserve_env "$ROOT/apps/storefront/.env" "$SHARED/env/store/.env"
+  preserve_env "$ROOT/apps/storefront/.env.local" "$SHARED/env/store/.env.local"
+  preserve_env "$ROOT/apps/storefront/.env.production" "$SHARED/env/store/.env.production"
+  preserve_env "$ROOT/apps/storefront/.env.production.local" "$SHARED/env/store/.env.production.local"
+  preserve_env "$ROOT/.env" "$SHARED/env/root/.env"
+  if [[ -d "$ROOT/packages/api/static" && ! -L "$ROOT/packages/api/static" ]]; then
+    cp -a "$ROOT/packages/api/static/." "$SHARED/uploads/"
+  fi
+}
+wire_env() {
+  local release="$1"
+  link_env "$release/packages/api" ".env" "$SHARED/env/api/.env"
+  link_env "$release" ".env" "$SHARED/env/root/.env"
+  link_env "$release/apps/storefront" ".env" "$SHARED/env/store/.env"
+  link_env "$release/apps/storefront" ".env.local" "$SHARED/env/store/.env.local"
+  link_env "$release/apps/storefront" ".env.production" "$SHARED/env/store/.env.production"
+  link_env "$release/apps/storefront" ".env.production.local" "$SHARED/env/store/.env.production.local"
+  rm -rf "$release/packages/api/static"
+  ln -s "$SHARED/uploads" "$release/packages/api/static"
+}
+wire_standalone_env() {
+  local standalone="$1"
+  for name in .env .env.local .env.production .env.production.local; do
+    local shared="$SHARED/env/store/$name"
+    if [[ -f "$shared" ]]; then rm -f "$standalone/$name"; ln -s "$shared" "$standalone/$name"; fi
+  done
+}
+
+build_release() {
+  local sha="$1" id="$2" release="$RELEASES/$2"
+  [[ ! -e "$release" ]] || die "Release directory already exists."
+  prepare_shared
+  mkdir -p "$RELEASES"
+  git -C "$ROOT" fetch --no-tags origin main
+  [[ "$(git -C "$ROOT" rev-parse origin/main)" == "$sha" ]] || die "origin/main changed."
+  git -C "$ROOT" archive --format=tar "$sha" | tar -xf - -C "$(mkdir -p "$release"; printf '%s' "$release")"
+  wire_env "$release"
+  (cd "$release" && "$BUN_BIN" install --frozen-lockfile)
+  (cd "$release/packages/api" && "$BUN_BIN" run build)
+  (cd "$release/apps/storefront" && "$BUN_BIN" run build)
+  local standalone="$release/apps/storefront/.next/standalone"
+  [[ -f "$standalone/server.js" ]] || die "Next standalone server.js was not built."
+  if [[ -d "$release/apps/storefront/public" ]]; then
+    mkdir -p "$standalone/public"
+    cp -a "$release/apps/storefront/public/." "$standalone/public/"
+  fi
+  if [[ -d "$release/apps/storefront/.next/static" ]]; then
+    mkdir -p "$standalone/.next/static"
+    cp -a "$release/apps/storefront/.next/static/." "$standalone/.next/static/"
+  fi
+  wire_standalone_env "$standalone"
+  printf '%s\n' "$release"
+}
+
+check_caddy() {
+  [[ -r "$CADDY_FILE" ]] || die "Caddyfile is unavailable."
+  grep -Eq 'reverse_proxy[[:space:]]+127\.0\.0\.1:9000' "$CADDY_FILE" || die "Caddy API proxy target changed."
+  grep -Eq 'reverse_proxy[[:space:]]+127\.0\.0\.1:8000' "$CADDY_FILE" || die "Caddy Storefront proxy target changed."
+}
+
+activate() {
+  safe_sha "$SHA"
+  safe_id "$RUN_ID"
+  [[ "$FORCE_DEPLOY" == "true" || "$FORCE_DEPLOY" == "false" ]] || die "Invalid force flag."
+  check_caddy
+  [[ -d "$ROOT/.git" ]] || die "Existing git repository is missing."
+  git -C "$ROOT" fetch --no-tags origin main
+  [[ "$(git -C "$ROOT" rev-parse origin/main)" == "$SHA" ]] || die "Requested SHA is not current origin/main."
+  local previous_marker
+  previous_marker="$(cat "$MARKER" 2>/dev/null || true)"
+  if [[ "$previous_marker" == "$SHA" && "$FORCE_DEPLOY" != "true" ]]; then
+    printf 'DEPLOY_SKIPPED=true\n'
+    return 0
+  fi
+  [[ -z "$previous_marker" || "$previous_marker" =~ ^[0-9a-f]{40}$ ]] || die "Previous success marker is malformed."
+  local baseline
+  if [[ -n "$previous_marker" ]]; then baseline="$previous_marker"; else baseline="$(git -C "$ROOT" rev-parse HEAD)"; fi
+
+  # This release cutover deliberately does not run DB migrations. Any migration
+  # delta blocks deployment until its separate backup/restore and compatibility
+  # approval workflow is implemented and independently reviewed.
+  local migration_files
+  migration_files="$(git -C "$ROOT" diff --name-only "$baseline" "$SHA" -- 'packages/api/src/**/migrations/**' 'packages/api/migrations/**' || true)"
+  [[ -z "$migration_files" ]] || die "Database migration delta detected; refusing deployment in this workflow."
+
+  mkdir -p "$STATE_DIR"
+  chmod 700 "$STATE_DIR"
+  local id="$SHA-$RUN_ID"
+  local release
+  release="$(build_release "$SHA" "$id")"
+
+  local pm2_json="$STATE_DIR/.pm2-$RUN_ID.json"
+  "$PM2_BIN" jlist > "$pm2_json"
+  chmod 600 "$pm2_json"
+  local previous_link=""
+  if [[ -L "$ROOT/current" ]]; then previous_link="$(readlink "$ROOT/current")"
+  elif [[ -e "$ROOT/current" ]]; then rm -f "$pm2_json"; die "current exists but is not a symlink."
+  fi
+  capture_state "$pm2_json" "$STATE_FILE" "$previous_link" "$previous_marker"
+  rm -f "$pm2_json"
+
+  local api_probe="dogruadres-api-probe-$RUN_ID"
+  local store_probe="dogruadres-storefront-probe-$RUN_ID"
+  local rollback_required=false
+  trap 'rc=$?; trap - ERR EXIT; if [[ "$rollback_required" == "true" ]]; then rollback_state "$STATE_FILE" || printf "ERROR: rollback failed; state retained.\n" >&2; else delete_pm2 "'"$api_probe"'"; delete_pm2 "'"$store_probe"'"; rm -f "'"$STATE_FILE"'"; fi; exit "$rc"' EXIT
+
+  start_api "$api_probe" "$release/packages/api" 19090
+  start_store_standalone "$store_probe" "$release/apps/storefront" 18080
+  health 19090 18080 || die "Release smoke check failed."
+  delete_pm2 "$api_probe"
+  delete_pm2 "$store_probe"
+
+  rollback_required=true
+  delete_pm2 "$API_NAME"
+  delete_pm2 "$STORE_NAME"
+  start_api "$API_NAME" "$release/packages/api" 9000
+  start_store_standalone "$STORE_NAME" "$release/apps/storefront" 8000
+  health 9000 8000 || die "New processes failed local health checks."
+  atomic_link "releases/$id" "$ROOT/current"
+  "$PM2_BIN" save >/dev/null
+  trap - ERR EXIT
+  rollback_required=false
+
+  printf 'STATE_ID=%s\n' "$RUN_ID"
+  printf 'DEPLOYED_SHA=%s\n' "$SHA"
+  printf 'ACTIVE_RELEASE=%s\n' "$id"
+}
+
+finalize() {
+  safe_sha "$SHA"
+  safe_id "$RUN_ID"
+  [[ -f "$STATE_FILE" ]] || die "Deployment state is missing."
+  local remote_sha
+  remote_sha="$(git -C "$ROOT" ls-remote origin refs/heads/main | awk 'NR==1 {print $1}')"
+  [[ "$remote_sha" == "$SHA" ]] || die "origin/main advanced before finalization."
+  local tmp="$HOME/.deploy-oracle-last-success-sha-v2.tmp.$$"
+  printf '%s\n' "$SHA" > "$tmp"
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$MARKER"
+  rm -f "$STATE_FILE"
+  printf 'DEPLOY_SUCCESS_MARKER_UPDATED=true\n'
+}
+
+case "$ACTION" in
+  activate) activate ;;
+  finalize) finalize ;;
+  rollback) safe_id "$RUN_ID"; rollback_state "$STATE_FILE" ;;
+  *) die "Unknown action." ;;
+esac
