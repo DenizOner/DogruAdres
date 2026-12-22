@@ -819,6 +819,14 @@ export async function verifyPersonalRegistrationHttp(
       "New registration must report pending mailbox verification, never verified")
     assert.ok(!response.headers.has("set-cookie"), "Registration must not create a browser session")
     assert.ok(!JSON.stringify(body).includes(input.password), "Registration response must not echo credentials")
+    assert.equal(await count("da_person"), before.people,
+      "Initial unverified registration response must not create a canonical Person")
+    assert.equal(await count("da_security_outbox"), before.outbox,
+      "Initial unverified registration response must not emit Person security outbox")
+    assert.equal(await count("da_audit_event"), before.audits,
+      "Initial unverified registration response must not emit a Person audit")
+    assert.equal(await count("da_browser_session"), before.sessions,
+      "Initial unverified registration response must not persist a browser session")
 
     const waitFor = async (check: () => Promise<boolean>, message: string) => {
       const end = Date.now() + 15000
