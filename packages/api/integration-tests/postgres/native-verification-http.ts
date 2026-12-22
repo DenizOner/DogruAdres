@@ -481,6 +481,7 @@ export async function verifyPersonalRegistrationHttp(
     staffGrants: await count("da_platform_staff_grant"),
     audits: await count("da_audit_event"),
     outbox: await count("da_security_outbox"),
+    sessions: await count("da_browser_session"),
     verifications: await count("auth_verification"),
   }
   const messageStart = input.messages.length
@@ -658,14 +659,21 @@ export async function verifyPersonalRegistrationHttp(
       ["<" + input.email + ">", "<" + input.email + ">"])
     assert.equal(await count("auth_identity"), before.identities + 1)
     assert.equal(await count("customer"), before.customers + 1)
-    assert.equal(await count("da_person"), before.people + 1)
-    assert.equal(await count("da_actor_mapping"), before.mappings + 1)
-    assert.equal(await count("da_login_binding"), before.loginBindings + 1)
-    assert.equal(await count("da_verified_actor_binding"), before.verifiedBindings + 1)
+    assert.equal(await count("da_person"), before.people,
+      "Unverified registration must not create a canonical Person")
+    assert.equal(await count("da_actor_mapping"), before.mappings,
+      "Unverified registration must not create an actor mapping")
+    assert.equal(await count("da_login_binding"), before.loginBindings,
+      "Unverified registration must not create a login binding")
+    assert.equal(await count("da_verified_actor_binding"), before.verifiedBindings,
+      "Unverified registration must not create a verified actor binding")
     assert.equal(await count("auth_verification"), before.verifications + 1)
-    assert.equal(await count("da_audit_event"), before.audits + 1)
-    assert.equal(await count("da_security_outbox"), before.outbox + 1)
-    process.stdout.write("PASS verification registration resend: one native row rotates to a new hash; the original email link is invalidated\n")
+    assert.equal(await count("da_audit_event"), before.audits,
+      "Unverified registration must not emit person.registered audit")
+    assert.equal(await count("da_security_outbox"), before.outbox,
+      "Unverified registration must not emit Person registration outbox")
+    assert.equal(await count("da_browser_session"), before.sessions,
+      "Unverified registration must not create a Personal session")
 
     assert.equal(await count("da_organization"), before.organizations,
       "Personal registration must not create an Organization")
@@ -674,52 +682,20 @@ export async function verifyPersonalRegistrationHttp(
     assert.equal(await count("da_platform_staff_grant"), before.staffGrants,
       "Personal registration must not create platform authority")
 
-    const audit = await pg("da_audit_event").where({ action: "person.registered" })
-      .orderBy("occurred_at", "desc").first()
-    assert.equal(audit?.new_values?.email_verification_claimed, false,
-      "Registration audit must not claim email ownership")
-    assert.ok(await pg("da_security_outbox").where({ source_audit_event_id: audit.id }).first(),
-      "Registration audit must have its source outbox pointer")
-
-    // Until the mailbox proof is confirmed, the password may establish only
-    // a Personal session. It must not create or imply Organization authority.
-    const login = await fetch(origin + "/personal/session", {
+    const unverifiedLogin = await fetch(origin + "/personal/session", {
       method: "POST",
       headers: { Origin: origin, "Content-Type": "application/json" },
       body: JSON.stringify({ email: input.email, password: input.password }),
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     })
-    assert.equal(login.status, 200, "Unverified account may enter its Personal workspace")
-    const loginBody = await login.json() as { csrf_token?: string }
-    assert.ok(loginBody.csrf_token, "Login must return CSRF without an actor JWT")
-    const cookieHeader = login.headers.getSetCookie().find(value => value.startsWith("da_session="))
-    assert.ok(cookieHeader, "Login must issue an opaque HttpOnly session cookie")
-    const cookie = cookieHeader.split(";")[0]
-    const ownSession = await fetch(origin + "/personal/session", {
-      headers: { Cookie: cookie }, redirect: "error", signal: AbortSignal.timeout(10000),
-    })
-    assert.equal(ownSession.status, 200)
-    const ownSessionBody = await ownSession.json() as { email_verification?: string }
-    assert.equal(ownSessionBody.email_verification, "not_verified",
-      "Password/Person binding must not impersonate mailbox verification")
-    const foreignOrgSurface = await fetch(origin + "/organization/permission-groups?organization=daorg_registration_probe", {
-      headers: { Cookie: cookie }, redirect: "error", signal: AbortSignal.timeout(10000),
-    })
-    assert.equal(foreignOrgSurface.status, 403,
-      "A new Customer with no Organization membership must not read permission groups")
-    const logout = await fetch(origin + "/personal/session", {
-      method: "DELETE",
-      headers: {
-        Origin: origin,
-        Cookie: cookie,
-        "x-csrf-token": loginBody.csrf_token!,
-      },
-      redirect: "error",
-      signal: AbortSignal.timeout(10000),
-    })
-    assert.equal(logout.status, 200, "Unverified Personal session must remain safely revocable")
-    process.stdout.write("PASS verification registration: real HTTP -> native Customer/Person -> TLS SMTP -> pending AuthVerification; no Organization/staff grant; unverified login remains Personal-only\n")
+    assert.equal(unverifiedLogin.status, 403,
+      "Password-only authentication must not open a Personal session before native mailbox ownership")
+    assert.ok(!unverifiedLogin.headers.has("set-cookie"),
+      "Unverified native Customer must not receive a Personal session cookie")
+    assert.equal(await count("da_browser_session"), before.sessions,
+      "Rejected pre-verification login must not persist a browser session")
+    process.stdout.write("PASS verification registration: real HTTP -> native Customer/AuthIdentity -> SMTP pending AuthVerification; no Person/bindings/audit/session before mailbox proof\\n")
     return { identityId, message, previousMessage }
   } finally {
     if (previousPublicOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
