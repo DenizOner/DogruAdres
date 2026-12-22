@@ -477,6 +477,7 @@ test('trusted final preflight publishes success only for the current exact HEAD 
     })
     assert.equal(started.preflight, 'started')
     assert.equal((await store.getGateRun(runId, runAttempt)).generation, 2)
+    assert.equal((await store.getGateRun(runId, runAttempt)).stage, 'check')
 
     runState.status = 'completed'
     runState.conclusion = 'success'
@@ -492,6 +493,87 @@ test('trusted final preflight publishes success only for the current exact HEAD 
     assert.equal(completed.headSha, shaA)
     assert.deepEqual(published.map(status => status.state), ['success'])
     assert.equal(statuses.at(-1).creator.login, appSlug + '[bot]')
+    assert.equal(await store.getGateRun(runId, runAttempt), null)
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+test('successful preparatory preflight stages leave the freshness status pending for the final check', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-preflight-preparation-'))
+  const store = new DeliveryStore(join(dir, 'deliveries.json'))
+  const baseSha = 'c'.repeat(40)
+  const feedbackVersion = 'd'.repeat(64)
+  const appSlug = 'dogruadres-pr-gate'
+  const runId = 7005
+  const runAttempt = 1
+  const workflowPath = '.github/workflows/pr-feedback-preflight.yml'
+  const displayTitle = 'PR Feedback Preflight #17 stage=pre-review head=' + shaA + ' base=' + baseSha + ' feedback=' + feedbackVersion
+  const runState = { status: 'in_progress', conclusion: null }
+  const statuses = [{
+    id: 1000, sha: shaA, context: FRESHNESS_CONTEXT, state: 'pending',
+    creator: { type: 'Bot', login: appSlug + '[bot]' }, created_at: new Date().toISOString()
+  }]
+  const pendingInputs = []
+  const pr = { ...pullRequest(17, shaA), base: { ref: 'main', sha: baseSha } }
+  const github = {
+    getWorkflowRun: async (_installation, id) => ({
+      id, path: workflowPath + '@refs/heads/main', event: 'workflow_dispatch',
+      head_branch: 'main', actor: { login: 'DenizOner' }, triggering_actor: { login: 'DenizOner' },
+      display_title: displayTitle, status: runState.status, conclusion: runState.conclusion,
+      run_attempt: runAttempt, run_started_at: new Date().toISOString(), created_at: new Date().toISOString()
+    }),
+    getPullRequest: async () => pr,
+    createPendingStatus: async (_installation, input) => {
+      pendingInputs.push(input)
+      const status = {
+        id: 1000 + statuses.length, sha: input.headSha, context: FRESHNESS_CONTEXT,
+        state: 'pending', creator: { type: 'Bot', login: appSlug + '[bot]' },
+        description: input.reason, created_at: new Date().toISOString()
+      }
+      statuses.push(status)
+      return status
+    },
+    listCommitStatuses: async () => [...statuses],
+    createCommitStatus: async (_installation, input) => {
+      assert.notEqual(input.state, 'success', 'preparatory stages must never clear the merge barrier')
+      const status = {
+        id: 2000 + statuses.length, sha: input.headSha, context: FRESHNESS_CONTEXT,
+        state: input.state, creator: { type: 'Bot', login: appSlug + '[bot]' }, created_at: new Date().toISOString()
+      }
+      statuses.push(status)
+      return status
+    }
+  }
+  try {
+    await store.bumpPrGeneration({ prNumber: 17, headSha: shaA, deliveryId: 'initial-pending' })
+    const service = createWebhookService({
+      config: { appId, appSlug, installationId, repository: REPOSITORY, defaultBranch: 'main' },
+      github, deliveryStore: store, logger: { info() {}, warn() {} }
+    })
+    const started = await service.handle({
+      event: 'workflow_run', deliveryId: '76345678-1234-4123-8123-123456789012',
+      payload: {
+        repository: repoPayload, installation, action: 'in_progress',
+        workflow: { name: 'PR Feedback Preflight', path: workflowPath },
+        workflow_run: { id: runId, run_attempt: runAttempt, head_sha: shaA }
+      }
+    })
+    assert.equal(started.preflight, 'started')
+    assert.equal(pendingInputs[0].reason, 'trusted_preflight_started_stage_pre-review_run_' + runId + '_attempt_' + runAttempt)
+    assert.equal((await store.getGateRun(runId, runAttempt)).stage, 'pre-review')
+
+    runState.status = 'completed'
+    runState.conclusion = 'success'
+    const completed = await service.handle({
+      event: 'workflow_run', deliveryId: '77345678-1234-4123-8123-123456789012',
+      payload: {
+        repository: repoPayload, installation, action: 'completed',
+        workflow: { name: 'PR Feedback Preflight', path: workflowPath },
+        workflow_run: { id: runId, run_attempt: runAttempt, head_sha: shaA }
+      }
+    })
+    assert.equal(completed.preflight, 'stage_completed_pending')
+    assert.equal(completed.stage, 'pre-review')
+    assert.equal(statuses.at(-1).state, 'pending')
     assert.equal(await store.getGateRun(runId, runAttempt), null)
   } finally { await rm(dir, { recursive: true, force: true }) }
 })
