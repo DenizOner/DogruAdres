@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 
 type ConfirmationData = Parameters<IAuthModuleService["confirmAuthVerification"]>[0]
 type ManagerLike = {
-  transactional<T>(callback: (transactionManager: any) => Promise<T>): Promise<T>
+  transactional(callback: (transactionManager: any) => Promise<any>): Promise<any>
 }
 
 /**
@@ -12,7 +12,7 @@ type ManagerLike = {
  * preserving the installed provider as the authority for expiry and use.
  */
 export async function confirmNativeVerificationOnce(
-  manager: ManagerLike,
+  manager: unknown,
   authService: IAuthModuleService,
   data: ConfirmationData,
 ): Promise<Awaited<ReturnType<IAuthModuleService["confirmAuthVerification"]>>> {
@@ -25,7 +25,8 @@ export async function confirmNativeVerificationOnce(
   }
 
   const tokenHash = createHash("sha256").update(data.code).digest("hex")
-  return manager.transactional(async (transactionManager) => {
+  const transactionalManager = manager as ManagerLike
+  return transactionalManager.transactional(async (transactionManager) => {
     await transactionManager.getConnection().execute(
       "select id from auth_verification " +
         "where provider_metadata->>'token_hash' = ? " +
