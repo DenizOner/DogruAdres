@@ -79,6 +79,7 @@ jobs:
           set -e
           cat "$OUTPUT_PATH"
           echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+          printf '{"exit_code":%s}\n' "$result" > "${{ runner.temp }}/pr-review-preflight/gate-result.json"
 
       - name: Upload exact gate output
         if: ${{ always() && steps.gate.outputs.exit_code != '' }}
@@ -89,6 +90,7 @@ jobs:
             ${{ runner.temp }}/pr-review-preflight/gate-output.txt
             ${{ runner.temp }}/pr-review-preflight/assessment.json
             ${{ runner.temp }}/pr-review-preflight/manifest.json
+            ${{ runner.temp }}/pr-review-preflight/gate-result.json
           if-no-files-found: error
           retention-days: 3
 
