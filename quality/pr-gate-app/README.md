@@ -91,7 +91,7 @@ node quality/pr-gate-app/server.mjs
 
 Health probe: `GET /healthz`.
 
-Webhook: `POST /webhooks/github` with GitHub's standard `X-GitHub-Event`, `X-GitHub-Delivery`, and `X-Hub-Signature-256` headers. After signature validation the request is atomically persisted. A single-PR event is invalidated synchronously before HTTP 202; multi-PR fan-out returns retryable 503 and is processed by the background worker. Jobs are retained and retried after transient API failures.
+Webhook: `POST /webhooks/github` with GitHub's standard `X-GitHub-Event`, `X-GitHub-Delivery`, and `X-Hub-Signature-256` headers. After signature validation the request is atomically persisted. A single-PR event creates and verifies the pending check before HTTP 202. Multi-PR fan-out is acknowledged with 202 only after durable enqueue, then processed by the background worker. Jobs are retained and retried after transient API failures; the App must not rely on GitHub to redeliver failed deliveries automatically.
 
 Initial installation reconciliation (run once after deployment and before requiring the App check):
 ```bash
