@@ -9,7 +9,7 @@ const WORKFLOW_PATH = '.github/workflows/pr-feedback-preflight.yml'
 const WORKFLOW_NAME = 'PR Feedback Preflight'
 
 export function validateDispatchEnvelope({ manifest, assessment, repository, owner, actor,
-  triggeringActor, eventName, ref, workflow, workflowRef, workflowSha, runId, runAttempt, defaultBranch }) {
+  triggeringActor, eventName, ref, workflow, workflowRef, workflowSha, checkoutSha, runId, runAttempt, defaultBranch }) {
   if (!manifest || typeof manifest !== 'object' || !assessment || typeof assessment !== 'object')
     throw Error('Missing owner-dispatch manifest or assessment')
   if (manifest.schema !== 'PR-FEEDBACK-PREFLIGHT-v1' || manifest.stage !== 'check')
@@ -29,8 +29,9 @@ export function validateDispatchEnvelope({ manifest, assessment, repository, own
       workflowRef !== repository + '/' + WORKFLOW_PATH + '@refs/heads/' + defaultBranch ||
       manifest.workflowRef !== workflowRef)
     throw Error('Unexpected workflow source identity')
-  if (!SHA40.test(workflowSha ?? '') || manifest.workflowSha !== workflowSha)
-    throw Error('Workflow source SHA is missing or changed')
+  if (!SHA40.test(workflowSha ?? '') || manifest.workflowSha !== workflowSha ||
+      !SHA40.test(checkoutSha ?? '') || manifest.checkoutSha !== checkoutSha || checkoutSha !== workflowSha)
+    throw Error('Trusted checkout SHA does not match the workflow source SHA')
   if (!Number.isSafeInteger(manifest.pr) || manifest.pr < 1 ||
       manifest.runId !== runId || manifest.runAttempt !== runAttempt ||
       !Number.isSafeInteger(runId) || runId < 1 ||
@@ -89,7 +90,7 @@ function main() {
   const required = [
     'GH_TOKEN','GITHUB_REPOSITORY','GITHUB_REPOSITORY_OWNER','GITHUB_ACTOR',
     'GITHUB_TRIGGERING_ACTOR','GITHUB_EVENT_NAME','GITHUB_REF','GITHUB_WORKFLOW',
-    'GITHUB_WORKFLOW_REF','GITHUB_WORKFLOW_SHA','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT',
+    'GITHUB_WORKFLOW_REF','GITHUB_WORKFLOW_SHA','GITHUB_CHECKOUT_SHA','GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT',
     'PR_FEEDBACK_ASSESSMENT_PATH','PR_FEEDBACK_MANIFEST_PATH','PR_FEEDBACK_RESULT_PATH',
     'PR_FEEDBACK_OUTPUT_PATH'
   ]
@@ -104,7 +105,8 @@ function main() {
     owner: env.GITHUB_REPOSITORY_OWNER, actor: env.GITHUB_ACTOR,
     triggeringActor: env.GITHUB_TRIGGERING_ACTOR, eventName: env.GITHUB_EVENT_NAME,
     ref: env.GITHUB_REF, workflow: env.GITHUB_WORKFLOW, workflowRef: env.GITHUB_WORKFLOW_REF,
-    workflowSha: env.GITHUB_WORKFLOW_SHA, runId: Number(env.GITHUB_RUN_ID),
+    workflowSha: env.GITHUB_WORKFLOW_SHA, checkoutSha: env.GITHUB_CHECKOUT_SHA,
+    runId: Number(env.GITHUB_RUN_ID),
     runAttempt: Number(env.GITHUB_RUN_ATTEMPT), defaultBranch
   })
 
