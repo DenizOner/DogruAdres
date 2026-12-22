@@ -16,7 +16,7 @@ function validateRecoveryRecord(record) {
   return record && Number.isSafeInteger(record.id) && record.id > 0 &&
     Number.isSafeInteger(record.attempts) && record.attempts >= (record.state === 'manual_required' ? 0 : 1) && record.attempts <= 3 &&
     validTime(record.requestedAt) && validTime(record.nextAttemptAt) &&
-    Number.isInteger(record.lastStatusCode) && ['redelivery_requested', 'manual_required'].includes(record.state)
+    Number.isInteger(record.lastStatusCode) && ['redelivery_submitting', 'redelivery_requested', 'manual_required'].includes(record.state)
 }
 
 function validateGateRun(record) {
@@ -197,7 +197,7 @@ export class DeliveryStore {
       const previous = this.webhookRecoveries.get(id)
       const record = {
         id, attempts: (previous?.attempts ?? 0) + 1, requestedAt, nextAttemptAt,
-        lastStatusCode: statusCode, state: 'redelivery_requested'
+        lastStatusCode: statusCode, state: 'redelivery_submitting'
       }
       if (!validateRecoveryRecord(record)) throw Error('Webhook redelivery attempt limit or record shape is invalid')
       const next = new Map(this.webhookRecoveries)
@@ -214,13 +214,31 @@ export class DeliveryStore {
     await this.load()
     return this.serialize(async () => {
       const previous = this.webhookRecoveries.get(id)
-      if (!previous || previous.state !== 'redelivery_requested') return false
+      if (!previous || !['redelivery_submitting', 'redelivery_requested'].includes(previous.state)) return false
       const record = { ...previous, nextAttemptAt, lastStatusCode }
       const next = new Map(this.webhookRecoveries)
       next.set(id, record)
       await this.persist({ webhookRecoveries: next })
       this.webhookRecoveries = next
       return true
+    })
+  }
+
+  async markWebhookRedeliveryAccepted(id, { nextAttemptAt }) {
+    if (!Number.isSafeInteger(id) || id < 1 || !validTime(nextAttemptAt))
+      throw Error('Webhook redelivery acceptance record is invalid')
+    await this.load()
+    return this.serialize(async () => {
+      const previous = this.webhookRecoveries.get(id)
+      if (!previous || previous.state !== 'redelivery_submitting')
+        throw Error('Webhook redelivery acceptance has no matching submitted attempt')
+      const record = { ...previous, state: 'redelivery_requested', nextAttemptAt }
+      if (!validateRecoveryRecord(record)) throw Error('Webhook redelivery acceptance record is invalid')
+      const next = new Map(this.webhookRecoveries)
+      next.set(id, record)
+      await this.persist({ webhookRecoveries: next })
+      this.webhookRecoveries = next
+      return structuredClone(record)
     })
   }
 
