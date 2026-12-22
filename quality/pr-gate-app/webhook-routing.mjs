@@ -67,6 +67,54 @@ export function routeWebhook({ event, payload, appId, repository = REPOSITORY })
   return { ignored: true, reason: 'unhandled_event', prNumbers: [], commitSha: null }
 }
 
+export function minimizeWebhookPayload(event, payload) {
+  if (!RELEVANT_EVENTS.has(event) || !payload || typeof payload !== 'object' ||
+      payload.repository?.full_name !== REPOSITORY || !Number.isSafeInteger(payload.installation?.id)) {
+    throw Error('Webhook payload cannot be minimized for this repository/event')
+  }
+  const minimal = {
+    repository: { full_name: REPOSITORY },
+    installation: { id: payload.installation.id },
+    action: typeof payload.action === 'string' ? payload.action : null
+  }
+  const numbers = values => [...new Set((Array.isArray(values) ? values : [])
+    .map(item => Number(item?.number)).filter(value => Number.isSafeInteger(value) && value > 0))]
+    .sort((a, b) => a - b)
+  if (event === 'pull_request') {
+    minimal.pull_request = { number: Number(payload.pull_request?.number) }
+  } else if (event === 'issue_comment') {
+    minimal.issue = { number: Number(payload.issue?.number) }
+    if (payload.issue?.pull_request) minimal.issue.pull_request = {}
+  } else if (['pull_request_review', 'pull_request_review_comment', 'pull_request_review_thread'].includes(event)) {
+    minimal.pull_request = { number: Number(payload.pull_request?.number) }
+  } else if (event === 'check_run') {
+    minimal.check_run = {
+      name: String(payload.check_run?.name ?? '').slice(0, 200),
+      head_sha: typeof payload.check_run?.head_sha === 'string' ? payload.check_run.head_sha : null,
+      pull_requests: numbers(payload.check_run?.pull_requests).map(number => ({ number }))
+    }
+  } else if (event === 'check_suite') {
+    minimal.check_suite = {
+      app: { id: Number(payload.check_suite?.app?.id) || null },
+      head_sha: typeof payload.check_suite?.head_sha === 'string' ? payload.check_suite.head_sha : null,
+      pull_requests: numbers(payload.check_suite?.pull_requests).map(number => ({ number }))
+    }
+  } else if (event === 'workflow_run') {
+    minimal.workflow = {
+      name: String(payload.workflow?.name ?? '').slice(0, 200),
+      path: String(payload.workflow?.path ?? '').slice(0, 500)
+    }
+    minimal.workflow_run = {
+      head_sha: typeof payload.workflow_run?.head_sha === 'string' ? payload.workflow_run.head_sha : null,
+      pull_requests: numbers(payload.workflow_run?.pull_requests).map(number => ({ number }))
+    }
+  } else if (event === 'status') {
+    minimal.context = String(payload.context ?? '').slice(0, 200)
+    minimal.sha = typeof payload.sha === 'string' ? payload.sha : null
+  }
+  return minimal
+}
+
 export function validateWebhookInstallation(payload, expectedInstallationId, repository = REPOSITORY) {
   if (payload?.repository?.full_name !== repository) return false
   const id = payload?.installation?.id
