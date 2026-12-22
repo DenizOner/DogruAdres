@@ -6,7 +6,7 @@
  * No protected writes, credentials or real documents are stored in evidence.
  */
 import assert from "node:assert/strict"
-import {randomBytes,createHash,randomInt} from "node:crypto"
+import {randomBytes,createHash,randomInt,randomUUID} from "node:crypto"
 import {createServer as tlsServer,request as tlsRequest} from "node:https"
 import {createServer as plainServer} from "node:http"
 import {dirname} from "node:path"
@@ -161,6 +161,10 @@ export default async function({container}:any){
       const reg=await auth.register("emailpass",{body:{email,password}})
       assert.ok(reg.success&&reg.authIdentity?.id)
       await auth.updateAuthIdentities({id:reg.authIdentity.id,app_metadata:{user_id:user.id}})
+      await q(
+        "insert into auth_verification (id, auth_identity_id, entity_id, entity_type, code_provider, verified_at, requested_at, created_at, updated_at) "+
+        "values ($1, $2, $3, 'email', 'token', now(), now(), now(), now())",
+        ["authver_"+randomUUID(),reg.authIdentity.id,email])
       const [person]=await foundation.createPeople([{}])
       await foundation.createActorMappings([{actor_type:"user",actor_id:user.id,
         person_id:person.id,created_by_actor_type:"user",created_by_actor_id:user.id}])
