@@ -34,7 +34,7 @@ test("ACL defaults to deny-all and grants no wildcard commands, keys, or channel
 
 
 test("Redis healthcheck identity is restricted to PING", () => {
-  assert.match(acl, /^user redis_health on >REPLACE_WITH_STRONG_HEALTH_PASSWORD resetkeys resetchannels -@all \\+ping$/m)
+  assert.match(acl, /^user redis_health on >REPLACE_WITH_STRONG_HEALTH_PASSWORD resetkeys resetchannels -@all \+ping$/m)
   assert.match(workflow, /--health-cmd/)
   assert.match(workflow, /--health-interval 5s/)
   assert.match(workflow, /health_state/)
