@@ -35,55 +35,47 @@ test("no-change skip remains a successful deployment path with post-deploy healt
   assert.match(workflow, /if \[ "\$DEPLOYED_SHA" = "\$REMOTE_SHA" \] && \[ "\$FORCE_DEPLOY" != "true" \]; then/)
 })
 
-test("success marker remains guarded behind a successful deployment and all live HTTPS checks", () => {
-  const deployStart = workflow.indexOf("- name: Check main and refuse deployment until isolated release activation is implemented")
+test("success marker is finalized only after deployment and all HTTPS checks", () => {
+  const deployStart = workflow.indexOf("- name: Build and activate immutable release")
   const verifyStart = workflow.indexOf("- name: Verify live HTTPS endpoints")
   const finalizeStart = workflow.indexOf("- name: Finalize successful deployment marker")
+  const rollbackStart = workflow.indexOf("- name: Roll back release if deployment or HTTPS verification failed")
   const cleanupStart = workflow.indexOf("- name: Clean up SSH credentials")
-  assert.ok(deployStart >= 0 && verifyStart > deployStart && finalizeStart > verifyStart && cleanupStart > finalizeStart)
+  assert.ok(deployStart >= 0 && verifyStart > deployStart && finalizeStart > verifyStart)
+  assert.ok(rollbackStart > finalizeStart && cleanupStart > rollbackStart)
 
   const deployStep = workflow.slice(deployStart, verifyStart)
-  const verifyAndFinalize = workflow.slice(verifyStart, cleanupStart)
-  const finalizeStep = workflow.slice(finalizeStart, cleanupStart)
-
-  // Current changed deployments are refused, so no deployed SHA may be emitted
-  // and no success marker may be written by the remote deploy step.
-  assert.match(deployStep, /DEPLOY_SKIPPED=true/)
-  assert.match(deployStep, /Production deployment refused: isolated-release activation is not implemented yet/)
-  assert.doesNotMatch(deployStep, /^\s*echo\s+"DEPLOYED_SHA=/m)
-  assert.doesNotMatch(deployStep, /deploy-oracle-last-success-sha-v2[^\\n]*printf/)
-
-  // The future activation path may finalize only after all HTTPS checks pass,
-  // only for a non-skipped successful deploy, with exact-SHA fences and atomic rename.
-  assert.ok(verifyAndFinalize.includes("- name: Verify live HTTPS endpoints"))
-  assert.ok(verifyAndFinalize.includes("- name: Finalize successful deployment marker"))
-  assert.ok(finalizeStep.includes("if: ${{ success() && steps.deploy_server.outputs.skipped != 'true' }}"))
-  assert.ok(finalizeStep.includes("Missing or invalid deployed SHA"))
-  assert.ok(finalizeStep.includes("git rev-parse HEAD"))
-  assert.ok(finalizeStep.includes("git ls-remote origin refs/heads/main"))
-  assert.ok(finalizeStep.includes(".deploy-oracle-last-success-sha-v2"))
-  assert.ok(finalizeStep.includes('mv -f "$TEMP_MARKER" "$MARKER_FILE"'))
-
+  const finalizeStep = workflow.slice(finalizeStart, rollbackStart)
+  assert.ok(deployStep.includes("scripts/operations/deploy-oracle-release.sh"))
+  assert.ok(deployStep.includes("bash -s -- activate"))
+  assert.ok(finalizeStep.includes("bash -s -- finalize"))
+  assert.match(finalizeStep, /if:\\s*\\$\\{\\{ success\\(\\) && steps\\.deploy_release\\.outputs\\.skipped != 'true' \\}\\}/)
+  assert.ok(deployStep.includes("StrictHostKeyChecking=yes"))
+  assert.ok(finalizeStep.includes("StrictHostKeyChecking=yes"))
 })
 
-test("changed production deployments fail closed and legacy live-tree mutation commands are absent", () => {
-  const deployStart = workflow.indexOf("- name: Check main and refuse deployment until isolated release activation is implemented")
-  const verifyStart = workflow.indexOf("- name: Verify live HTTPS endpoints")
-  assert.ok(deployStart >= 0 && verifyStart > deployStart)
-  const deployStep = workflow.slice(deployStart, verifyStart)
-  assert.match(deployStep, /FAIL-CLOSED: release-aware PM2 launch definitions, activation, and/)
-  assert.match(deployStep, /Production deployment refused: isolated-release activation is not implemented yet/)
-  assert.match(deployStep, /No production files, database schema, PM2 process, or success marker were changed/)
+test("deployment failure after activation has a compensating rollback path", () => {
+  const deployStart = workflow.indexOf("- name: Build and activate immutable release")
+  const rollbackStart = workflow.indexOf("- name: Roll back release if deployment or HTTPS verification failed")
+  const cleanupStart = workflow.indexOf("- name: Clean up SSH credentials")
+  assert.ok(deployStart >= 0 && rollbackStart > deployStart && cleanupStart > rollbackStart)
+  const rollbackStep = workflow.slice(rollbackStart, cleanupStart)
+  assert.match(rollbackStep, /if:\\s*\\$\\{\\{ failure\\(\\) && steps\\.deploy_release\\.outputs\\.skipped != 'true' \\}\\}/)
+  assert.ok(rollbackStep.includes("bash -s -- rollback"))
+  assert.ok(rollbackStep.includes("github.run_id"))
+  assert.ok(rollbackStep.includes("github.run_attempt"))
+})
+
+test("workflow never embeds live-tree build, migration or PM2 restart commands", () => {
   for (const operation of [
-    "git pull --ff-only origin main",
+    "git pull --ff-only",
     "bun install --frozen-lockfile",
     "bun x medusa db:migrate",
     "bun run build",
     "pm2 restart all",
-    "echo \"DEPLOYED_SHA=$REMOTE_SHA\"",
-    "mkdir -p \"$HOME/backups\"",
   ]) {
-    assert.equal(deployStep.includes(operation), false, operation + " must not exist in the guarded workflow")
+    assert.equal(workflow.includes(operation), false, operation + " belongs only in the reviewed remote release script or must remain blocked")
   }
-  assert.match(deployStep, /DEPLOY_SKIPPED=true/)
+  assert.match(workflow, /workflow_dispatch:/)
+  assert.doesNotMatch(on, /^\\s{2}schedule:/m)
 })
