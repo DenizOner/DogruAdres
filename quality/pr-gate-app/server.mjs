@@ -6,6 +6,7 @@ import { loadConfig } from './config.mjs'
 import { MAX_WEBHOOK_BYTES, RELEVANT_EVENTS } from './constants.mjs'
 import { readRawBody, verifyWebhookSignature } from './webhook-security.mjs'
 import { createWebhookService } from './webhook-service.mjs'
+import { startDeliveryWorker } from './worker.mjs'
 
 function reply(response, status, body) {
   const text = JSON.stringify(body)
@@ -18,8 +19,8 @@ function reply(response, status, body) {
   response.end(text)
 }
 
-export function createWebhookServer({ config, service, logger = console }) {
-  if (!config || !service) throw Error('PR Gate server requires validated config and service')
+export function createWebhookServer({ config, deliveryStore, logger = console }) {
+  if (!config || !deliveryStore || typeof deliveryStore.enqueue !== 'function') throw Error('PR Gate server requires validated config and durable delivery store')
   const server = createServer(async (request, response) => {
     if (request.method === 'GET' && request.url === '/healthz') {
       return reply(response, 200, { ok: true, service: 'dogruadres-pr-gate' })
@@ -45,13 +46,16 @@ export function createWebhookServer({ config, service, logger = console }) {
     catch { return reply(response, 400, { error: 'invalid_json' }) }
     if (!RELEVANT_EVENTS.has(event)) return reply(response, 202, { accepted: true, ignored: true })
     try {
-      const result = await service.handle({ event, deliveryId, payload })
-      return reply(response, 202, { accepted: true, duplicate: result.duplicate === true, ignored: result.ignored === true })
+      const result = await deliveryStore.enqueue({ deliveryId, event, payload })
+      return reply(response, 202, { accepted: true, duplicate: result.duplicate === true, queued: result.queued === true })
     } catch (error) {
       logger.error?.('PR Gate App webhook processing failed', { event, deliveryId, statusCode: error.statusCode ?? 500, message: String(error.message ?? 'unknown').slice(0, 300) })
       return reply(response, error.statusCode ?? 503, { error: 'webhook_processing_failed', retry: (error.statusCode ?? 503) >= 500 })
     }
   })
+  server.headersTimeout = 10000
+  server.requestTimeout = 15000
+  server.maxHeadersCount = 32
   return server
 }
 
@@ -64,15 +68,23 @@ async function main() {
   const deliveryStore = new DeliveryStore(config.stateFile)
   await deliveryStore.load()
   const service = createWebhookService({ config, github, deliveryStore })
-  const server = createWebhookServer({ config, service })
+  const worker = startDeliveryWorker({ store: deliveryStore, service })
+  const server = createWebhookServer({ config, deliveryStore })
   await new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(config.port, config.host, resolve)
   })
   console.info('DogruAdres PR Gate webhook service is listening', { host: config.host, port: config.port, appId: config.appId })
-  const shutdown = () => server.close(() => process.exit(0))
-  process.once('SIGTERM', shutdown)
-  process.once('SIGINT', shutdown)
+  let shuttingDown = false
+  const shutdown = async () => {
+    if (shuttingDown) return
+    shuttingDown = true
+    worker.stop()
+    await new Promise(resolve => server.close(resolve))
+    await worker.done
+  }
+  process.once('SIGTERM', () => { void shutdown() })
+  process.once('SIGINT', () => { void shutdown() })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
