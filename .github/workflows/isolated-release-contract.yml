@@ -1,0 +1,39 @@
+name: Isolated release filesystem contract
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/deploy-oracle.yml"
+      - ".github/workflows/isolated-release-contract.yml"
+      - "quality/ci/isolated-release-layout.mjs"
+      - "quality/ci/isolated-release-layout.test.mjs"
+      - "quality/ci/production-deploy-safety.test.mjs"
+      - "docs/operations/isolated-release-deployment.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolated-release-contract-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-release:
+    name: Real filesystem activation and rollback contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact PR revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Run release state-machine and real POSIX symlink tests
+        run: node --test quality/ci/isolated-release-layout.test.mjs
