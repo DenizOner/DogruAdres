@@ -18,7 +18,7 @@ test("production deployment is owner-only manual dispatch from main", () => {
 
 test("force deployment is opt-in and production HTTPS checks cannot be bypassed", () => {
   assert.match(workflow, /force_deploy:[\s\S]*?default:\s*false/)
-  assert.doesNotMatch(dispatch, /skip_healthcheck/)
+  assert.doesNotMatch(on, /skip_healthcheck/)
   assert.doesNotMatch(workflow, /inputs\.skip_healthcheck/)
   assert.match(workflow, /- name: Verify live HTTPS endpoints/)
   const healthStep = workflow.split("- name: Verify live HTTPS endpoints")[1]?.split("\n      - name:")[0] ?? ""
