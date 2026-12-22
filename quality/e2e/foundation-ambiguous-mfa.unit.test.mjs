@@ -2,7 +2,7 @@
 // GAP-FND-INT-01 (catalog-merge audit relay). SOURCE-ONLY: proves the write
 // fences, reconciliation re-reads, and the full 6-source relay wiring exist.
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 
 const read = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -79,14 +79,23 @@ test('catalog envelopes written by the service match the index schema', () => {
   }
 });
 
-test('twelve workflows exist and MFA12 workflow is task-scoped', () => {
-  const wfDir = new URL('../../.github/workflows/', import.meta.url);
-  const files = readdirSync(wfDir).filter(f => f.endsWith('.yml'));
-  // #780: real-api-load.yml raised the inventory 9 -> 10.
-  // #884: coverage-main-baseline.yml adds the trusted main baseline uploader.
-  // PR #839: pr-feedback-preflight.yml adds the owner-only remote review-gate runner.
-  // The fence guards drift on BOTH sides: a removed workflow also fails.
-  assert.equal(files.length, 12, `workflow count drift: ${files.join(',')}`);
+test('core workflow inventory and feature-owned workflows remain merge-order independent', () => {
+  const workflowDir = new URL('../../.github/workflows/', import.meta.url);
+  const files = readdirSync(workflowDir).filter((file) => file.endsWith('.yml'));
+  const optional = [
+    { workflow: 'isolated-release-contract.yml', source: '../../quality/ci/isolated-release-layout.mjs' },
+    { workflow: 'redis-acl-template-integration.yml', source: '../../infra/redis/users.acl.template' },
+    { workflow: 'medusa-redis-event-bus-integration.yml', source: '../../packages/api/src/infrastructure/config/event-bus-config.ts' },
+  ];
+  const presentFeatures = optional.filter(({ source }) => existsSync(new URL(source, import.meta.url)));
+  assert.equal(
+    files.length,
+    12 + presentFeatures.length,
+    `workflow inventory drift: ${files.join(',')}`
+  );
+  for (const { workflow } of presentFeatures) {
+    assert.ok(files.includes(workflow), `feature source exists but workflow is missing: ${workflow}`);
+  }
   assert.ok(files.includes('coverage-main-baseline.yml'), 'trusted main baseline workflow missing');
   assert.ok(files.includes('pr-feedback-preflight.yml'), 'remote PR review-gate workflow missing');
 });
