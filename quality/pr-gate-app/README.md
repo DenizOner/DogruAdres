@@ -145,13 +145,14 @@ Do not add the context while the service is unavailable, uninstalled, or unteste
 2. Review submission, dismissal, or edit -> pending check.
 3. Inline review comment create/edit/delete and thread resolve/unresolve -> pending check.
 4. Relevant non-App CI/check/status/workflow event -> pending check for every associated open PR on main.
-5. App's own Check Run and preflight workflow events -> ignored (no loops).
+5. App's own Commit Status event (verified by bot identity), trusted final-preflight Check Run (Actions App ID 15368), and unrelated workflow runs -> ignored or reconciled without self-trigger loops.
 6. Duplicate delivery ID -> idempotent, no extra check.
 7. Invalid signature, wrong installation, wrong repository, oversized body -> rejected.
 8. State-store write failure -> 503 before acknowledgement; App API outage after durable enqueue -> 202 plus worker retry; failed GitHub App webhook deliveries -> bounded JWT-based recovery within GitHub's retained delivery window.
 9. HEAD moves during event processing -> re-read/retry; never write pending to an old HEAD only.
 10. New event during any preflight stage -> App generation advances and newer pending Commit Status remains latest; an earlier run cannot publish success.
-10a. Successful `pre-review`, `pre-ready` or `pre-ci` stage -> freshness remains pending; only final `check` can publish success.
+11. Successful `pre-review`, `pre-ready` or `pre-ci` stage -> freshness remains pending; only final `check` can publish success.
+12. A relevant webhook already durable in the worker queue blocks final success even before the worker processes it.
 11. Final preflight succeeds without a newer event -> latest freshness Commit Status becomes success.
 12. Freshness status missing/wrong App bot/wrong SHA/failure -> gate and merge blocked.
 13. Restart after processing -> delivery dedupe and failed-delivery recovery ledger survive.
