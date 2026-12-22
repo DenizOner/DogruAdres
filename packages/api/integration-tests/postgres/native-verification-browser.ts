@@ -282,6 +282,11 @@ export async function verifyNativeBrowser({
       const beforeIdentity = Number((await pg("auth_identity").count("*").first())!.count)
       const beforeCustomer = Number((await pg("customer").count("*").first())!.count)
       const beforePerson = Number((await pg("da_person").count("*").first())!.count)
+      const beforeMappings = Number((await pg("da_actor_mapping").count("*").first())!.count)
+      const beforeLoginBindings = Number((await pg("da_login_binding").count("*").first())!.count)
+      const beforeVerifiedBindings = Number((await pg("da_verified_actor_binding").count("*").first())!.count)
+      const beforeAudits = Number((await pg("da_audit_event").count("*").first())!.count)
+      const beforeOutbox = Number((await pg("da_security_outbox").count("*").first())!.count)
       const beforeOrgs = Number((await pg("da_organization").count("*").first())!.count)
       const beforeMemberships = Number((await pg("da_organization_membership").count("*").first())!.count)
       const beforeStaff = Number((await pg("da_platform_staff_grant").count("*").first())!.count)
@@ -337,7 +342,18 @@ export async function verifyNativeBrowser({
       assert.ok(!await evaluate<boolean>("!!document.querySelector('#reg-password')"))
       assert.equal(Number((await pg("auth_identity").count("*").first())!.count),beforeIdentity+1)
       assert.equal(Number((await pg("customer").count("*").first())!.count),beforeCustomer+1)
-      assert.equal(Number((await pg("da_person").count("*").first())!.count),beforePerson+1)
+      assert.equal(Number((await pg("da_person").count("*").first())!.count),beforePerson,
+        "Unverified registration must not create a canonical Person")
+      assert.equal(Number((await pg("da_actor_mapping").count("*").first())!.count),beforeMappings,
+        "Unverified registration must not create an actor mapping")
+      assert.equal(Number((await pg("da_login_binding").count("*").first())!.count),beforeLoginBindings,
+        "Unverified registration must not create a login binding")
+      assert.equal(Number((await pg("da_verified_actor_binding").count("*").first())!.count),beforeVerifiedBindings,
+        "Unverified registration must not create a verified actor binding")
+      assert.equal(Number((await pg("da_audit_event").count("*").first())!.count),beforeAudits,
+        "Unverified registration must not emit person.registered audit")
+      assert.equal(Number((await pg("da_security_outbox").count("*").first())!.count),beforeOutbox,
+        "Unverified registration must not emit person registration outbox")
       assert.equal(Number((await pg("da_organization").count("*").first())!.count),beforeOrgs)
       assert.equal(Number((await pg("da_organization_membership").count("*").first())!.count),beforeMemberships)
       assert.equal(Number((await pg("da_platform_staff_grant").count("*").first())!.count),beforeStaff)
@@ -367,7 +383,7 @@ export async function verifyNativeBrowser({
       assert.equal((await newLink.json() as {status?:string}).status,"pending")
       assert.ok([registrationForm.email,registrationForm.password,firstToken,secondToken,firstHash,secondHash]
         .every(secret=>logs.every(line=>!line.includes(secret))))
-      process.stdout.write("PASS verification storefront registration: real Chrome form -> API -> SMTP -> Person only, no Organization/staff grant\n")
+      process.stdout.write("PASS verification storefront registration: real Chrome form -> native Customer/AuthIdentity -> SMTP; no Person/bindings/audit before email proof\n")
       process.stdout.write("PASS verification storefront resend: actual button rotates one AuthVerification row and invalidates old token\n")
       await registrationForm.afterRegistration()
     }
