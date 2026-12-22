@@ -9,13 +9,13 @@ It is deliberately separate from GitHub Actions. It accepts signed GitHub webhoo
 - One repository only: `DenizOner/DogruAdres`.
 - One configured GitHub App installation only.
 - HTTPS webhook endpoint; raw-body `X-Hub-Signature-256` HMAC-SHA256 verification is mandatory.
-- `X-GitHub-Delivery` IDs are durably deduplicated. Processing failures return 5xx so GitHub can redeliver; the ID is persisted only after invalidation succeeds.
+- `X-GitHub-Delivery` IDs are durably queued and deduplicated in an atomic, mode-0600 state file. The webhook endpoint acknowledges only after the event payload is persisted; a separate worker performs GitHub API calls. Processing failures retain the job and use bounded exponential retry.
 - The service re-reads the live PR before publishing a pending check and again afterwards. It does not trust a webhook's possibly stale head SHA.
 - Each relevant event creates a new `in_progress` Check Run named `PR Feedback Gate — Live Freshness` on the exact current HEAD. A newer pending run supersedes an earlier success under the required-check context.
 - Events for this App's own freshness check, the existing final preflight check, and the preflight workflow are ignored to prevent self-trigger loops.
 - No PR source or artifact is executed by the service.
 - Unknown repositories, installations, malformed IDs, invalid signatures, oversized payloads, corrupt delivery state, API failures, and unstable PR HEADs fail closed.
-- The persistent delivery store is not a queue substitute. Use a durable disk volume with backups and restrictive permissions. If the state file is lost, stop the service and reconcile open PRs before relying on it again.
+- The persistent delivery store is the durable work queue and dedupe ledger. Use a durable disk volume with backups and restrictive permissions. If the state file is lost, stop the service, restore it or re-run initial reconciliation for open PRs, and inspect pending deliveries before relying on it again.
 
 ## GitHub App registration
 
@@ -91,7 +91,7 @@ node quality/pr-gate-app/server.mjs
 
 Health probe: `GET /healthz`.
 
-Webhook: `POST /webhooks/github` with GitHub's standard `X-GitHub-Event`, `X-GitHub-Delivery`, and `X-Hub-Signature-256` headers.
+Webhook: `POST /webhooks/github` with GitHub's standard `X-GitHub-Event`, `X-GitHub-Delivery`, and `X-Hub-Signature-256` headers. After signature validation the request is atomically persisted in the local delivery queue and acknowledged; the background worker then processes it and retries failures without dropping the job.
 
 Initial installation reconciliation (run once after deployment and before requiring the App check):
 ```bash
