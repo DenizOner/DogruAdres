@@ -836,6 +836,93 @@ test('final preflight workflow pins trusted source and waits for App freshness b
   assert.match(workflow.slice(gateAt), /PR_GATE_APP_SLUG/)
 })
 
+test('a durably queued feedback webhook blocks final success before its worker processes the event', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'da-pr-gate-queued-invalidation-'))
+  const store = new DeliveryStore(join(dir, 'deliveries.json'))
+  const baseSha = 'c'.repeat(40)
+  const feedbackVersion = 'd'.repeat(64)
+  const appSlug = 'dogruadres-pr-gate'
+  const runId = 7006
+  const runAttempt = 1
+  const workflowPath = '.github/workflows/pr-feedback-preflight.yml'
+  const displayTitle = 'PR Feedback Preflight #17 stage=check head=' + shaA + ' base=' + baseSha + ' feedback=' + feedbackVersion
+  const runState = { status: 'in_progress', conclusion: null }
+  const statuses = [{
+    id: 1100, sha: shaA, context: FRESHNESS_CONTEXT, state: 'pending',
+    creator: { type: 'Bot', login: appSlug + '[bot]' }, created_at: new Date().toISOString()
+  }]
+  const successes = []
+  const pr = { ...pullRequest(17, shaA), base: { ref: 'main', sha: baseSha } }
+  const github = {
+    getWorkflowRun: async (_installation, id) => ({
+      id, path: workflowPath + '@refs/heads/main', event: 'workflow_dispatch',
+      head_branch: 'main', actor: { login: 'DenizOner' }, triggering_actor: { login: 'DenizOner' },
+      display_title: displayTitle, status: runState.status, conclusion: runState.conclusion,
+      run_attempt: runAttempt, run_started_at: new Date().toISOString(), created_at: new Date().toISOString()
+    }),
+    getPullRequest: async () => pr,
+    createPendingStatus: async (_installation, input) => {
+      const status = {
+        id: 1100 + statuses.length, sha: input.headSha, context: FRESHNESS_CONTEXT,
+        state: 'pending', creator: { type: 'Bot', login: appSlug + '[bot]' },
+        description: input.reason, created_at: new Date().toISOString()
+      }
+      statuses.push(status)
+      return status
+    },
+    listCommitStatuses: async () => [...statuses],
+    createCommitStatus: async (_installation, input) => {
+      if (input.state === 'success') successes.push(input)
+      const status = {
+        id: 1200 + statuses.length, sha: input.headSha, context: FRESHNESS_CONTEXT,
+        state: input.state, creator: { type: 'Bot', login: appSlug + '[bot]' },
+        description: input.description, created_at: new Date().toISOString()
+      }
+      statuses.push(status)
+      return status
+    }
+  }
+  try {
+    await store.bumpPrGeneration({ prNumber: 17, headSha: shaA, deliveryId: 'initial' })
+    const service = createWebhookService({
+      config: { appId, appSlug, installationId, repository: REPOSITORY, defaultBranch: 'main' },
+      github, deliveryStore: store, logger: { info() {}, warn() {} }
+    })
+    await service.handle({
+      event: 'workflow_run', deliveryId: '78345678-1234-4123-8123-123456789012',
+      payload: {
+        repository: repoPayload, installation, action: 'in_progress',
+        workflow: { name: 'PR Feedback Preflight', path: workflowPath },
+        workflow_run: { id: runId, run_attempt: runAttempt, head_sha: shaA }
+      }
+    })
+    await store.enqueue({
+      deliveryId: '79345678-1234-4123-8123-123456789012',
+      event: 'issue_comment',
+      payload: {
+        repository: repoPayload, installation, action: 'created',
+        issue: { number: 17, pull_request: {} }
+      }
+    })
+    runState.status = 'completed'
+    runState.conclusion = 'success'
+    const result = await service.handle({
+      event: 'workflow_run', deliveryId: '80345678-1234-4123-8123-123456789012',
+      payload: {
+        repository: repoPayload, installation, action: 'completed',
+        workflow: { name: 'PR Feedback Preflight', path: workflowPath },
+        workflow_run: { id: runId, run_attempt: runAttempt, head_sha: shaA }
+      }
+    })
+    assert.equal(result.ignored, true)
+    assert.equal(result.reason, 'queued_webhook_event_superseded_preflight')
+    assert.equal(result.deliveryId, '79345678-1234-4123-8123-123456789012')
+    assert.deepEqual(successes, [])
+    assert.equal(statuses.at(-1).state, 'pending')
+    assert.equal((await store.pending()).length, 1, 'the queued feedback event remains durable for the worker')
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
 test('delivery worker retries failures without dropping the durable queue item', async () => {
   const job = { deliveryId: '42345678-1234-4123-8123-123456789012', event: 'issue_comment', payload: { repository: repoPayload } }
   let queued = [job]
