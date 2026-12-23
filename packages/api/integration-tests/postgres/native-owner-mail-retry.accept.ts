@@ -53,9 +53,8 @@ export async function verifyB22NativeOwnerMailRetry(input:{
   assert.equal(firstAuth.length,1)
   assert.notEqual(nativeOwner.auth_identity_id,firstAuth[0].auth_identity_id)
   const nativeAuth=container.resolve("auth")
-  await nativeAuth.listAuthVerifications({
-    auth_identity_id:nativeOwner.auth_identity_id,entity_type:"email"
-  },{take:null})
+  await q("update auth_verification set deleted_at=now() where auth_identity_id=$1 and entity_type='email' and deleted_at is null",
+    [nativeOwner.auth_identity_id])
 
   const observed={recipients:[] as string[],messageIds:[] as string[],
     dataMessages:0,invalidRecipients:0,safeLink:false}
