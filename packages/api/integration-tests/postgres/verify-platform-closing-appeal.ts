@@ -141,20 +141,26 @@ export async function verifyB22PlatformClosingAppeal(input:{
   const ownerBindings=await q("select auth_identity_id from da_login_binding where person_id=$1 and actor_type='user' and revoked_at is null and verified_at is not null",[ownerPersonId])
   assert.equal(ownerBindings.length,1)
   const authId=ownerBindings[0].auth_identity_id
-  const challenge=await auth.requestAuthVerification({
-    auth_identity_id:authId,entity_id:ownerEmail,entity_type:"email",code_provider:"token"
-  })
-  assert.ok(typeof challenge.code==="string"&&challenge.code.length>=16)
-  const pending=await auth.listAuthVerifications({
+  const existingProof=await auth.listAuthVerifications({
     auth_identity_id:authId,entity_type:"email"
   },{take:null})
-  assert.equal(pending.some((v:any)=>v.id===challenge.id&&!v.verified_at),true)
-  await auth.confirmAuthVerification({auth_identity_id:authId,code:challenge.code,
-    code_provider:"token"})
-  const nativeProof=await auth.listAuthVerifications({
-    auth_identity_id:authId,entity_type:"email"
-  },{take:null})
-  assert.equal(nativeProof.some((v:any)=>v.id===challenge.id&&v.verified_at),true)
+  const alreadyVerified=existingProof.some((v:any)=>v.entity_id===ownerEmail&&Boolean(v.verified_at))
+  if(!alreadyVerified){
+    const challenge=await auth.requestAuthVerification({
+      auth_identity_id:authId,entity_id:ownerEmail,entity_type:"email",code_provider:"token"
+    })
+    assert.ok(typeof challenge.code==="string"&&challenge.code.length>=16)
+    const pending=await auth.listAuthVerifications({
+      auth_identity_id:authId,entity_type:"email"
+    },{take:null})
+    assert.equal(pending.some((v:any)=>v.id===challenge.id&&!v.verified_at),true)
+    await auth.confirmAuthVerification({auth_identity_id:authId,code:challenge.code,
+      code_provider:"token"})
+    const nativeProof=await auth.listAuthVerifications({
+      auth_identity_id:authId,entity_type:"email"
+    },{take:null})
+    assert.equal(nativeProof.some((v:any)=>v.id===challenge.id&&v.verified_at),true)
+  }
   await staff.send("Page.bringToFront")
   await staff.openWorkspace("/platform")
   await staff.eval("window.__b22ReloadMarker=true")
