@@ -661,7 +661,6 @@ export function ciSettled(ci) {
   // run/job API; any other skipped required check blocks GAP.
   for (const requirement of ci.requiredCheckPublishers) {
     const context = requirement.context
-<<<<<<< HEAD
     if (context === PR_GATE_FRESHNESS_CONTEXT) {
       const expectedAppId = Number(process.env.PR_GATE_APP_ID)
       const expectedAppSlug = process.env.PR_GATE_APP_SLUG
@@ -675,13 +674,9 @@ export function ciSettled(ci) {
           latestFreshness?.state !== 'pending' ||
           latestFreshness.creatorType !== 'Bot' ||
           latestFreshness.creatorLogin !== expectedAppSlug + '[bot]') return false
-=======
-    // This derived enforcement result cannot be an input to its own GAP fingerprint.
-    // The live ruleset's required publisher is nevertheless pinned to GitHub Actions.
+    }
     if (context === PR_FEEDBACK_GATE_CONTEXT) {
       if (requirement.integration_id !== PR_FEEDBACK_GATE_APP_ID) return false
->>>>>>> origin/main
-      continue
     }
     const key = CONTEXT_TO_KEY.get(context)
     if (!key) return false
