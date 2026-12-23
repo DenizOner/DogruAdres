@@ -144,8 +144,11 @@ export async function verifyB22PlatformClosingAppeal(input:{
   const existingProof=await auth.listAuthVerifications({
     auth_identity_id:authId,entity_type:"email"
   },{take:null})
-  const alreadyVerified=existingProof.some((v:any)=>v.entity_id===ownerEmail&&Boolean(v.verified_at))
-  if(!alreadyVerified){
+  const verifiedRecord=existingProof.find((v:any)=>v.entity_id===ownerEmail&&Boolean(v.verified_at))
+  let challengeId:string
+  if(verifiedRecord){
+    challengeId=verifiedRecord.id
+  }else{
     const challenge=await auth.requestAuthVerification({
       auth_identity_id:authId,entity_id:ownerEmail,entity_type:"email",code_provider:"token"
     })
@@ -160,6 +163,7 @@ export async function verifyB22PlatformClosingAppeal(input:{
       auth_identity_id:authId,entity_type:"email"
     },{take:null})
     assert.equal(nativeProof.some((v:any)=>v.id===challenge.id&&v.verified_at),true)
+    challengeId=challenge.id
   }
   await staff.send("Page.bringToFront")
   await staff.openWorkspace("/platform")
@@ -300,7 +304,7 @@ export async function verifyB22PlatformClosingAppeal(input:{
     "Canonical mapping restoration must restore positive native proof counting")
   // Native soft-delete simulates only this test-owned proof's revocation.
   // The Owner's actual login, MFA and Store authorization stay untouched.
-  await q("update auth_verification set deleted_at=clock_timestamp() where id=$1 and auth_identity_id=$2",[challenge.id,authId])
+  await q("update auth_verification set deleted_at=clock_timestamp() where id=$1 and auth_identity_id=$2",[challengeId,authId])
   const revokedReadiness=await read(staff,mailPath)
   assert.equal(revokedReadiness.status,200)
   assert.equal(revokedReadiness.body?.verified_email_identity_count,0,
