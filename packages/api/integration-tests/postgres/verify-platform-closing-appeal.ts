@@ -493,6 +493,17 @@ export async function verifyB22PlatformClosingAppeal(input:{
     ownerEmail,ownerPassword,ownerPersonId,
     foreignEmail,foreignPassword,foreignPersonId
   })
+  // Re-revoke Owner A's proof (restored temporarily for verifyCrossSessionClosingReason login)
+  // and clear any pre-existing proof for the soon-to-be second Owner so this section starts
+  // with zero verified email proofs as originally asserted below.
+  await q("update auth_verification set deleted_at=clock_timestamp() where id=$1 and auth_identity_id=$2",[challengeId,authId])
+  const preSecondBindings=await q("select auth_identity_id from da_login_binding "+
+    "where person_id=$1 and actor_type='user' and revoked_at is null "+
+    "and verified_at is not null",[staffPersonId])
+  if(preSecondBindings.length===1){
+    await q("update auth_verification set deleted_at=clock_timestamp() where auth_identity_id=$1 and entity_type='email' and deleted_at is null",
+      [preSecondBindings[0].auth_identity_id])
+  }
   // Add B as the genuine second protected Gamma Owner only AFTER all foreign
   // Staff/Owner denial checks. This reuses the later fixture's same membership
   // and never relaxes any production Owner-protection or Staff permission.
