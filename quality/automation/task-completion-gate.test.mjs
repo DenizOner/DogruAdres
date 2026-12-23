@@ -63,6 +63,12 @@ function make() {
 function taskPass(f) {
   assert.equal(checkTask(f.scope, f.report, f.closure, f.options).result, 'TASK COMPLETION METADATA VERIFIED')
 }
+function taskPassUnverified(f) {
+  const result = checkTask(f.scope, f.report, f.closure, f.options)
+  assert.equal(result.result, 'TASK COMPLETION METADATA VERIFIED')
+  assert.equal(result.independence, 'UNVERIFIED')
+  assert.match(result.independenceNote, /informational annotation only/)
+}
 function taskBlock(f, pattern) {
   assert.throws(() => checkTask(f.scope, f.report, f.closure, f.options), pattern)
 }
@@ -96,46 +102,45 @@ test('session contract unit: reviewer with two IDs => BLOCKED', () => {
 test('session contract unit: reviewer description in separate provenance field is valid', () => {
   assert.equal(validateSessionIndependence('session-A', 'session-B').valid, true)
 })
-test('task completion v2: different session IDs and valid provenance => PASS', () => {
+test('task completion v2: different session IDs and valid provenance => VERIFIED PASS', () => {
+  const f = make(), result = checkTask(f.scope, f.report, f.closure, f.options)
+  assert.equal(result.result, 'TASK COMPLETION METADATA VERIFIED')
+  assert.equal(result.independence, 'VERIFIED')
+})
+test('task completion v2: positively identified same writer/reviewer session remains invalid', () => {
+  const f = make(); f.report.reviewerSessionId = f.report.writerSessionIds[0]
+  taskBlock(f, /known to match a writer execution/)
+})
+test('task completion v2: missing, malformed or incomplete session identities are informational', () => {
+  const changes = [
+    f => { f.report.reviewerSessionId = 'independent-3 — 16.12.2026' },
+    f => { f.report.reviewerSessionId = 'independent-3 https://ci.example.com/exec/123' },
+    f => { f.report.reviewerSessionId = 'independent-3,other-session' },
+    f => { f.report.writerSessionIds = ['author-1', '', 'worker-2'] },
+    f => { f.report.writerSessionIds = ['author-1', 'author-1'] },
+    f => { delete f.report.writerSessionIds },
+    f => { delete f.report.reviewerSessionId },
+    f => { f.report.writerSessionIds = ['UNVERIFIED'] },
+    f => { f.report.reviewerSessionId = 'UNKNOWN' },
+    f => { f.report.writerSessionIds = 'author-1,worker-2' },
+    f => { f.report.writerSessionIds = ['author-1'] },
+    f => { delete f.report.reviewerProvenance }
+  ]
+  for (const change of changes) {
+    const f = make(); change(f); f.report.independence = 'UNVERIFIED'
+    f.closure.reportVersion = reportVersion(f.report); taskPassUnverified(f)
+  }
+})
+test('task completion v2: a VERIFIED claim with incomplete identity data becomes UNVERIFIED', () => {
   const f = make()
-  taskPass(f)
+  delete f.report.writerSessionIds; delete f.report.reviewerSessionId; delete f.report.reviewerProvenance
+  f.report.independence = 'VERIFIED'
+  f.closure.reportVersion = reportVersion(f.report); taskPassUnverified(f)
 })
-test('task completion v2: same writer/reviewer session => BLOCKED', () => {
-  const f = make(); f.report.reviewerSessionId = f.report.writerSessionIds[0]; taskBlock(f, /reviewer provenance/)
-})
-test('task completion v2: reviewer session ID with date suffix => BLOCKED', () => {
-  const f = make(); f.report.reviewerSessionId = 'independent-3 — 16.12.2026'; taskBlock(f, /reviewer provenance/)
-})
-test('task completion v2: reviewer session ID with execution URL => BLOCKED', () => {
-  const f = make(); f.report.reviewerSessionId = 'independent-3 https://ci.example.com/exec/123'; taskBlock(f, /reviewer provenance/)
-})
-test('task completion v2: reviewer field holds two IDs => BLOCKED', () => {
-  const f = make(); f.report.reviewerSessionId = 'independent-3,other-session'; taskBlock(f, /reviewer provenance/)
-})
-test('task completion v2: writer list with blank element => BLOCKED', () => {
-  const f = make(); f.report.writerSessionIds = ['author-1', '', 'worker-2']; taskBlock(f, /reviewer provenance/)
-})
-test('task completion v2: duplicate writer session ID => BLOCKED', () => {
-  const f = make(); f.report.writerSessionIds = ['author-1', 'author-1']; taskBlock(f, /reviewer provenance/)
-})
-test('task completion v2: missing writerSessionIds => BLOCKED', () => {
-  const f = make(); delete f.report.writerSessionIds; taskBlock(f, /reviewer provenance/)
-})
-test('task completion v2: missing reviewerSessionId => BLOCKED', () => {
-  const f = make(); delete f.report.reviewerSessionId; taskBlock(f, /reviewer provenance/)
-})
-test('task completion v2: placeholder identity => BLOCKED', () => {
-  const f = make(); f.report.writerSessionIds = ['UNVERIFIED']; taskBlock(f, /reviewer provenance/)
-  const g = make(); g.report.reviewerSessionId = 'UNKNOWN'; taskBlock(g, /reviewer provenance/)
-})
-test('task completion v2: writerSessionIds must be an array (string rejected) => BLOCKED', () => {
-  const f = make(); f.report.writerSessionIds = 'author-1,worker-2'; taskBlock(f, /reviewer provenance/)
-})
-test('task completion v2: reviewerProvenance separate from session ID => PASS when ID clean', () => {
-  const f = make(); f.report.reviewerProvenance = 'Different person, 2026-12-16, https://ci.example.com/exec/999'; f.closure.reportVersion = reportVersion(f.report); taskPass(f)
-})
-test('task completion v2: scope.writers vs report writerSessionIds mismatch => BLOCKED', () => {
-  const f = make(); f.report.writerSessionIds = ['author-1']; taskBlock(f, /reviewer provenance/)
+test('task completion v2: reviewerProvenance is optional annotation', () => {
+  const f = make()
+  delete f.report.reviewerProvenance; f.report.independence = 'UNVERIFIED'
+  f.closure.reportVersion = reportVersion(f.report); taskPassUnverified(f)
 })
 test('task completion v2: v1 schema rejected by v2 gate => BLOCKED', () => {
   const f = make(); f.report.schema = 'TASK-COMPLETION-PROVENANCE-v1'; taskBlock(f, /Stale or wrong task audit/)
@@ -372,7 +377,7 @@ test('historical v1: multiple prior v1 reports keep separate finding sets and v1
   const { report: r3, closure: c3 } = fx.makeV2()
   r3.reviewerSessionId = r3.writerSessionIds[0]
   c3.reportVersion = reportVersion(r3)
-  assert.throws(() => checkTask(fx.localScope, r3, c3, fx.localOpts()), /reviewer provenance/)
+  assert.throws(() => checkTask(fx.localScope, r3, c3, fx.localOpts()), /known to match a writer execution/)
 })
 
 // F1: Mandatory fingerprint verification (missing, empty, wrong, swapped)
