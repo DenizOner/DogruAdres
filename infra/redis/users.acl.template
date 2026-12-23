@@ -1,0 +1,4 @@
+user default off resetkeys resetchannels -@all
+user medusa_session on >REPLACE_WITH_STRONG_SESSION_PASSWORD resetkeys resetchannels -@all +get +set +expire +del +client|setinfo ~sess:*
+user medusa_events on >REPLACE_WITH_STRONG_EVENTS_PASSWORD resetkeys resetchannels -@all +client|setname +client|setinfo +info +ping +script|load +evalsha +eval +exists +incr +hget +hset +hmget +hmset +hgetall +hincrby +hdel +xadd +xtrim +lpush +rpush +rpoplpush +brpoplpush +blpop +lrem +llen +lrange +sadd +srem +smembers +scard +zadd +zrem +zcard +zpopmin +zrange +zrangebyscore +zrevrange +zrevrangebyscore +zremrangebyrank +zremrangebyscore +zscore +set +get +del +expire +pexpire +pttl +ttl +time +select +quit ~RedisEventBusService:events-queue:* ~staging:*
+user redis_health on >REPLACE_WITH_STRONG_HEALTH_PASSWORD resetkeys resetchannels -@all +ping
