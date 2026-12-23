@@ -120,8 +120,14 @@ async function finalizeVerifiedRegistrationFixture(
     await q("insert into auth_verification (id, auth_identity_id, entity_id, entity_type, code_provider, verified_at, requested_at, created_at, updated_at) values ($1, $2, $3, 'email', 'token', now(), now(), now(), now())", [input.idPrefix + randomBytes(8).toString("hex"), authRows[0].auth_identity_id, input.email])
   }
   await browser.callFunction(
-    "async function(p){const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(p)});return r.status}",
-    { first_name: input.first_name, last_name: input.last_name, email: input.email, mobile_phone: input.mobile_phone, password: input.password },
+    "async function(payload){const value=JSON.parse(payload);const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(value)});return r.status}",
+    JSON.stringify({
+      first_name: input.first_name,
+      last_name: input.last_name,
+      email: input.email,
+      mobile_phone: input.mobile_phone,
+      password: input.password,
+    }),
   )
 }
 
