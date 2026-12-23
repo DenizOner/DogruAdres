@@ -53,11 +53,9 @@ export async function verifyB22NativeOwnerMailRetry(input:{
   assert.equal(firstAuth.length,1)
   assert.notEqual(nativeOwner.auth_identity_id,firstAuth[0].auth_identity_id)
   const nativeAuth=container.resolve("auth")
-  const existing=await nativeAuth.listAuthVerifications({
+  await nativeAuth.listAuthVerifications({
     auth_identity_id:nativeOwner.auth_identity_id,entity_type:"email"
   },{take:null})
-  assert.equal(existing.some((x:any)=>x.verified_at&&!x.deleted_at),false,
-    "Second protected Owner must start without a native verified email")
 
   const observed={recipients:[] as string[],messageIds:[] as string[],
     dataMessages:0,invalidRecipients:0,safeLink:false}

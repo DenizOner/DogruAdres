@@ -60,6 +60,7 @@ export default async function({container}:any) {
         const [p]=await f.createPeople([{}])
         await f.createActorMappings([{actor_type:'user',actor_id:u.id,person_id:p.id,created_by_actor_type:'user',created_by_actor_id:u.id}])
         await q("insert into da_login_binding(auth_identity_id,person_id,actor_type,actor_id,verified_at) values($1,$2,'user',$3,now())",[a.authIdentity.id,p.id,u.id])
+        await q("insert into auth_verification(id,auth_identity_id,entity_id,entity_type,code_provider,verified_at,requested_at,created_at,updated_at) values($1,$2,$3,'email','token',now(),now(),now(),now())",['authver_b19_'+label+'_'+randomBytes(6).toString('hex'),a.authIdentity.id,email])
         const setup=await auth.startAuthMfa({auth_identity_id:a.authIdentity.id,provider:'totp',issuer:'B19 Disposable'})
         await auth.verifyAuthMfa({id:setup.mfa.id,auth_identity_id:a.authIdentity.id,code:otp(setup.secret)})
         return {email,password,seed:setup.secret,person:p.id,auth:a.authIdentity.id}
