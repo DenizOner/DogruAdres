@@ -4,21 +4,15 @@ import Access from "../service"
 describe("M0 canonical Person first registration — Foundation transaction",()=>{
   const phone="+905551234567",identity="authid_new",customer="cus_new"
   let service:Access,execute:jest.Mock,flush:jest.Mock,mappings:jest.Mock,people:jest.Mock,audit:jest.Mock,context:Context
-  let mappingRows:any[],bindingRows:any[],verifiedRows:any[],mobileVersionRows:any[],existingPhone:string|null,existingActive:boolean
+  let mappingRows:any[],bindingRows:any[],verifiedRows:any[],existingPhone:string|null,existingActive:boolean
   beforeEach(()=>{
-    mappingRows=[];bindingRows=[];verifiedRows=[];mobileVersionRows=[{mobile_version:1}];existingPhone=phone;existingActive=true
+    mappingRows=[];bindingRows=[];verifiedRows=[];existingPhone=phone;existingActive=true
     execute=jest.fn(async(sql:string,args:unknown[]=[])=>{
       if(sql.includes("pg_advisory_xact_lock")){
         expect(args).toEqual([identity]);return [{}]
       }
       if(sql.includes("from da_login_binding where auth_identity_id")){
         expect(args).toEqual([identity]);return bindingRows
-      }
-      if(sql.includes("update da_person set mobile_version=1")){
-        expect(sql).toContain("where id=? and mobile_phone=? and mobile_version=0")
-        expect(args).toEqual(["daprs_new",phone])
-        expect(flush).toHaveBeenCalledTimes(1)
-        return mobileVersionRows
       }
       if(sql.includes("from da_verified_actor_binding where person_id=")){
         expect(args).toEqual(["daprs_new"]);return verifiedRows
@@ -62,7 +56,7 @@ describe("M0 canonical Person first registration — Foundation transaction",()=
     expect(await service.personalRegisterCustomer(identity,customer,phone,"Test Kişi",context))
       .toEqual({created:true})
     expect(people).toHaveBeenCalledWith([{display_name:"Test Kişi",
-      mobile_phone:phone}],context)
+      mobile_phone:phone,mobile_version:1}],context)
     expect(mappings).toHaveBeenCalledWith({actor_type:"customer",actor_id:customer},
       {take:2},context)
     expect((service as any).createActorMappings).toHaveBeenCalledWith([{
@@ -72,7 +66,6 @@ describe("M0 canonical Person first registration — Foundation transaction",()=
     expect(execute.mock.calls.map(x=>x[0])).toEqual([
       expect.stringContaining("pg_advisory_xact_lock"),
       expect.stringContaining("from da_login_binding where auth_identity_id"),
-      expect.stringContaining("update da_person set mobile_version=1"),
       expect.stringContaining("insert into da_login_binding"),
       expect.stringContaining("insert into da_verified_actor_binding"),
       expect.stringContaining("insert into da_security_outbox"),
@@ -88,13 +81,6 @@ describe("M0 canonical Person first registration — Foundation transaction",()=
     expect(JSON.stringify(audit.mock.calls)).not.toContain(phone)
     expect(JSON.stringify(audit.mock.calls)).not.toContain("Test Kişi")
     expect(audit.mock.calls[0][1]).toBe(context)
-  })
-  it("fails closed when first mobile-version initialization does not persist exactly one row",async()=>{
-    mobileVersionRows=[]
-    await expect(service.personalRegisterCustomer(identity,customer,phone,"Test Kişi",context))
-      .rejects.toThrow()
-    expect(execute.mock.calls.some(([sql])=>String(sql).includes("insert into da_login_binding"))).toBe(false)
-    expect(audit).not.toHaveBeenCalled()
   })
   it("refuses to write a security outbox row without a persisted canonical audit identity",async()=>{
     audit.mockResolvedValue([{}])
