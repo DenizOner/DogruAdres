@@ -527,20 +527,27 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
     // Reset DB platform/person MFA state before each case
     const resetState = async () => {
       // Clear rate limiter so 12 successive logins don't hit 429
-      await db.query("delete from da_login_attempt").catch(()=>{})
+      await db.query("delete from da_login_attempt")
       // Remove all factors and recovery codes for person A
       await db.query("delete from auth_mfa_recovery_code where auth_identity_id=$1",
-        [creds.authIdentityIds[0]]).catch(()=>{})
+        [creds.authIdentityIds[0]])
       await db.query("delete from auth_mfa_factor where auth_identity_id=$1",
-        [creds.authIdentityIds[0]]).catch(()=>{})
+        [creds.authIdentityIds[0]])
       // Remove platform policy row
-      await db.query("delete from da_mfa_policy where id='current'").catch(()=>{})
+      await db.query("delete from da_mfa_policy where id='current'")
       // Remove person A preference
       await db.query("delete from da_person_mfa_preference where person_id=$1",
-        [creds.persons[0]]).catch(()=>{})
-      // Close open sessions for person A only (keep Person B reference session alive)
-      await db.query("delete from da_browser_session where auth_identity_id=$1",
-        [creds.authIdentityIds[0]]).catch(()=>{})
+        [creds.persons[0]])
+      // Revoke open/locked sessions for person A only (match IdentitySessions.logout(); preserve credential/session history and FK integrity; keep Person B alive)
+      await db.query(
+        "update da_browser_session set status='revoked' where status in ('active','locked') and auth_identity_id=$1",
+        [creds.authIdentityIds[0]]
+      )
+      const remaining = await db.query(
+        "select count(*)::int as n from da_browser_session where status in ('active','locked') and auth_identity_id=$1",
+        [creds.authIdentityIds[0]]
+      )
+      assert.equal(Number(remaining.rows[0].n), 0, "Target auth identity must have no active or locked sessions after resetState")
     }
     // Set platform mode directly (without HTTP — test driver privilege)
     const setPlatformMode = async (mode: string) => {
