@@ -28,7 +28,7 @@ test("Chrome source-marker extractor accepts static stdout and console string li
 
 test("Chrome source-marker manifest is bound to exact source blobs", () => {
   assert.equal(manifest.schema, "CHROME-SOURCE-MARKER-INVENTORY-v1")
-  assert.equal(manifest.executionBoundary.workflowJob, "B22 Chrome Core — Store, Buyer, Seller & ClamAV")
+  assert.equal(manifest.executionBoundary.workflowJob, "Chrome Core — Store, Buyer, Seller & Document Scanner")
   assert.equal(manifest.executionBoundary.independentlyRunnable, false)
   assert.equal(manifest.executionBoundary.splitStatus, "NOT_EXTRACTED")
 
