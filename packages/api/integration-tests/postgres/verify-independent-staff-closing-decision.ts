@@ -53,7 +53,13 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
   await independent.input("#login input[name=email]",email)
   await independent.input("#login input[name=password]",password)
   await independent.click("#login button")
-  await independent.wait("!document.getElementById('workspace').hidden || !document.getElementById('mfa-enrollment').hidden")
+  try{
+    await independent.wait("!document.getElementById('workspace').hidden || !document.getElementById('mfa-enrollment').hidden")
+  }catch(err){
+    const status=await independent.eval("document.getElementById('status')?.textContent||''")
+    const recent=independent.http.slice(-6).map(r=>`${r.method} ${r.path} -> ${r.status}`).join("; ")
+    throw new Error(`independent reviewer login timeout; status=${JSON.stringify(status)} recent=[${recent}] (${err instanceof Error ? err.message : String(err)})`)
+  }
   if(await independent.eval("!document.getElementById('mfa-enrollment').hidden")){
     await independent.input("#mfa-enroll-start input[name=email]",email)
     await independent.input("#mfa-enroll-start input[name=password]",password)
