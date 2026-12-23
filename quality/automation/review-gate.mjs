@@ -14,7 +14,11 @@ export const PR_FEEDBACK_GATE_CONTEXT = 'PR Feedback Preflight — exact HEAD re
 export const PR_FEEDBACK_GATE_APP_ID = 15368
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
 const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE', GAP = 'TASK-GAP-AUDIT'
-const marked = (c, marker) => typeof c?.body === 'string' && new RegExp('^(?:#{1,6}\\s+)?' + marker + '(?:-v\\d+)?\\b').test(c.body)
+const marked = (c, marker) => typeof c?.body === 'string' && (
+  marker.startsWith('<!--')
+    ? c.body.startsWith(marker + '\n')
+    : new RegExp('^(?:#{1,6}\\s+)?' + marker + '(?:-v\\d+)?\\b').test(c.body)
+)
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
