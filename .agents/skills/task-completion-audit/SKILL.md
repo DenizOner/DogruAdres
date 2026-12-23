@@ -9,14 +9,14 @@ Root [AGENTS.md](../../../AGENTS.md) controls policy. This skill owns the task-l
 
 ## 0. Per-PR final GAP (mandatory before every merge)
 
-Before any PR merge, after normal independent source review (`REVIEW-PROVENANCE-v2`) findings are adjudicated and applicable CI settles, the Task Lead writes the `da-learning-checkpoint-v2` final record in the existing PR body. A genuinely separate read-only execution then performs the final GAP audit on exact HEAD/base and emits `TASK-GAP-AUDIT-v3` bound to current feedbackVersion, ciEvidenceFingerprint and exact `learningCheckpointVersion` (from `review-gate.mjs snapshot`) in the canonical PR/Issue record. It independently re-derives original scope and acceptance criteria, traces changed files plus affected unchanged producers/consumers and callers/callees, backend/frontend/API/data/authorization/error-negative paths, actual test proof, prior reviewer finding closure, new debt/security risk and planned-but-unimplemented work. Reading only the diff is insufficient. The auditor is strictly read-only and never acts as a test runner.
+Before any PR merge, after normal independent source review (`REVIEW-PROVENANCE`) findings are adjudicated and applicable CI settles, the Task Lead writes the `da-learning-checkpoint` final record in the existing PR body. A genuinely separate read-only execution then performs the final GAP audit on exact HEAD/base and emits `TASK-GAP-AUDIT` bound to current feedbackVersion, ciEvidenceFingerprint and exact `learningCheckpointVersion` (from `review-gate.mjs snapshot`) in the canonical PR/Issue record. It independently re-derives original scope and acceptance criteria, traces changed files plus affected unchanged producers/consumers and callers/callees, backend/frontend/API/data/authorization/error-negative paths, actual test proof, prior reviewer finding closure, new debt/security risk and planned-but-unimplemented work. Reading only the diff is insufficient. The auditor is strictly read-only and never acts as a test runner.
 
 The final GAP auditor must independently assess the PR-body learning checkpoint against source, original scope, all review/feedback findings and real test/CI evidence. For `no-material-learning`, verify that the rationale and deduplication search credibly explain why no durable lesson exists and do not omit material friction. For material outcomes, verify the observation, cause status and uncertainty, control gap, corrective action, prevention mechanism, verification status and evidence; distinguish a diagnosed root cause from a hypothesis and a proposed safeguard from an implemented/tested one. `dedupChecked`, field presence and `PR-READY-08` are structural signals, not semantic proof. The report may set `learning_checkpoint: VERIFIED` only when the exact parsed checkpoint is substantively supported; otherwise use `FINDINGS` or `INCOMPLETE` and do not issue `GAP PASS`. A valuable lesson need not produce an AGENTS.md proposal when a test, code or skill change is the appropriate remedy. The independent reviewer does not rewrite the checkpoint.
 
 Exact first-line field format (one field per line, verdict values `GAP PASS | GAP FINDINGS | GAP BLOCKED`):
 
 ```
-TASK-GAP-AUDIT-v3
+TASK-GAP-AUDIT
 target: DenizOner/DogruAdres PR #<number>
 HEAD_SHA: <full SHA>
 base_SHA: <full SHA>
@@ -58,7 +58,7 @@ These layers are evidence for different claims and **never substitute for one an
 |---|---|---|
 | 1. Pre-task approach / reuse assessment (`task-approach-challenge`, `mercur-medusa-reuse-check`) | Is the proposed approach the smallest sufficient one? | Assessment note; grants no approval |
 | 2. In-flight technical verification (unit/integration/browser tests run by the implementer) | Does the changed code behave as intended in the tested boundary? | Test output bound to exact HEAD |
-| 3. Per-PR GAP audit (§0, `TASK-GAP-AUDIT-v3`) | Is **this PR's diff** complete against its acceptance scope? | PR-scoped `GAP PASS` |
+| 3. Per-PR GAP audit (§0, `TASK-GAP-AUDIT`) | Is **this PR's diff** complete against its acceptance scope? | PR-scoped `GAP PASS` |
 | 4. Parent-task GAP audit (§1–5, `TASK-COMPLETION-PROVENANCE-v2`, `kind: "parent-task"`) | Is the **entire user-assigned outcome**, integrated across all PRs/modules, complete? | Parent Task Completion Receipt |
 | 5. Closure verification (completion gate `check` + manual parent closure) | Is the parent receipt structurally bound to the exact integrated HEAD with metadata verified? | `TASK COMPLETION METADATA VERIFIED` (metadata only, §4) |
 
