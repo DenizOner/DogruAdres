@@ -51,10 +51,10 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
       ["authver_cr_"+randomBytes(8).toString("hex"),reviewerAuthId,email]
     )
   }
-  await q(
-    "update da_login_binding set verified_at=coalesce(verified_at,now()) where auth_identity_id=$1 and revoked_at is null",
-    [reviewerAuthId]
-  )
+  // Re-submit registration with the same credentials after native email proof
+  // so POST /personal/register creates da_person, da_login_binding and da_verified_actor_binding.
+  await independent.click("#register button")
+  await independent.wait("document.getElementById('status').textContent.includes('Kişi hesabı kaydedildi')")
   await independent.input("#login input[name=email]",email)
   await independent.input("#login input[name=password]",password)
   await independent.click("#login button")
