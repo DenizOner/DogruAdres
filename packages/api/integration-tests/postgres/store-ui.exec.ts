@@ -6,7 +6,7 @@
  * No protected writes, credentials or real documents are stored in evidence.
  */
 import assert from "node:assert/strict"
-import {randomBytes,createHash,randomInt} from "node:crypto"
+import {randomBytes,createHash,randomInt,randomUUID} from "node:crypto"
 import {createServer as tlsServer,request as tlsRequest} from "node:https"
 import {createServer as plainServer} from "node:http"
 import {dirname} from "node:path"
@@ -108,6 +108,121 @@ import {
 import { runB22ProbeSections } from "./store-ui-exec-probe"
 
 
+async function finalizeVerifiedRegistrationFixture(
+  q: (sql: string, params?: unknown[]) => Promise<any[]>,
+  browser: B06Chrome,
+  input: { first_name: string; last_name: string; email: string; mobile_phone: string; password: string; idPrefix: string },
+) {
+  // This fixture helper is used only after the public registration route has
+  // created a task-owned pending AuthIdentity/Customer. Keep the synthetic
+  // proof scoped to that exact emailpass identity; never mark another
+  // identity's email-verification row as confirmed.
+  const authRows = await q(
+    "select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null",
+    [input.email],
+  )
+  assert.equal(authRows.length, 1, "Synthetic verification fixture requires one exact native emailpass identity")
+  const identityId = authRows[0].auth_identity_id
+  const updated = await q(
+    "update auth_verification set verified_at=coalesce(verified_at,now()) "+
+    "where auth_identity_id=$1 and entity_id=$2 and entity_type='email' and deleted_at is null returning id",
+    [identityId, input.email],
+  )
+  if (updated.length === 0) {
+    await q(
+      "insert into auth_verification (id, auth_identity_id, entity_id, entity_type, code_provider, verified_at, requested_at, created_at, updated_at) "+
+      "values ($1, $2, $3, 'email', 'token', now(), now(), now(), now())",
+      [input.idPrefix + randomBytes(8).toString("hex"), identityId, input.email],
+    )
+  }
+  const confirmedProofs = await q(
+    "select id,verified_at from auth_verification "+
+    "where auth_identity_id=$1 and entity_id=$2 and entity_type='email' and deleted_at is null",
+    [identityId, input.email],
+  )
+  assert.equal(confirmedProofs.length, 1, "Fixture must leave exactly one active native email proof")
+  assert.ok(confirmedProofs[0].verified_at, "Fixture must confirm only the task-owned native email proof")
+
+  // The B22 Core Chrome job deliberately has no SMTP transport. The separate
+  // KM-09 registration job covers real TLS SMTP delivery and native HTTP
+  // token confirmation. Here we resume the same public route only after
+  // establishing this narrowly scoped disposable-database proof fixture.
+  const status = await browser.callFunction(
+    "async function(payload){const value=JSON.parse(payload);const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(value)});return r.status}",
+    JSON.stringify({
+      first_name: input.first_name,
+      last_name: input.last_name,
+      email: input.email,
+      mobile_phone: input.mobile_phone,
+      password: input.password,
+    }),
+  )
+  assert.equal(status, 201, "Confirmed task-owned email proof must resume and create exactly one canonical Person")
+  return status
+}
+
+
+async function completePendingB22CustomerSignupFixture(
+  q: (sql: string, params?: unknown[]) => Promise<any[]>,
+  browser: B06Chrome,
+  input: {
+    email: string;
+    first_name: string;
+    last_name: string;
+    mobile_phone: string;
+    password: string;
+    beforePeople: number;
+  },
+) {
+  // The first public registration request must leave a native Customer
+  // pending mailbox verification and must not create canonical Person access.
+  const signupRequest = browser.http.filter(r => r.path === "/personal/register").slice(-1)[0]
+  assert.ok(signupRequest?.requestId, "Chrome must record the first native registration response")
+  assert.equal(signupRequest.status, 201, "First registration must create only a pending native Customer")
+  const signupResponseRaw = await browser.send("Network.getResponseBody", { requestId: signupRequest.requestId })
+  assert.deepEqual(JSON.parse(signupResponseRaw.body), {
+    registered: true, next_step: "email_verification",
+  }, "Unverified registration must explicitly request native email confirmation")
+
+  const identityRows = await q(
+    "select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null",
+    [input.email],
+  )
+  assert.equal(identityRows.length, 1, "Pending signup must own exactly one native emailpass identity")
+  const identityId = identityRows[0].auth_identity_id
+  const pendingProofs = await q(
+    "select id,verified_at from auth_verification " +
+    "where auth_identity_id=$1 and entity_id=$2 and entity_type='email' and deleted_at is null",
+    [identityId, input.email],
+  )
+  assert.equal(pendingProofs.length, 1, "Native pending signup must persist exactly one email proof")
+  assert.equal(pendingProofs[0].verified_at, null, "The first registration must remain unverified")
+  assert.equal(Number((await q(
+    "select count(*)::int n from public.customer where email=$1", [input.email],
+  ))[0].n), 1, "Only the native authentication Customer may exist before mailbox verification")
+  assert.equal(Number((await q("select count(*)::int n from da_person"))[0].n), input.beforePeople,
+    "Unverified native registration must not create a canonical Person")
+  assert.equal(Number((await q(
+    "select count(*)::int n from da_login_binding where auth_identity_id=$1", [identityId],
+  ))[0].n), 0, "Unverified native registration must not create a Person login binding")
+  assert.equal(Number((await q(
+    "select count(*)::int n from da_verified_actor_binding where auth_identity_id=$1", [identityId],
+  ))[0].n), 0, "Unverified native registration must not create a verified actor binding")
+
+  // The B22 Core Chrome job deliberately has no SMTP transport. The separate
+  // KM-09 registration job covers real TLS SMTP delivery and native HTTP token
+  // confirmation. This fixture resumes the same endpoint only after creating
+  // a proof row scoped to the exact disposable emailpass identity.
+  await finalizeVerifiedRegistrationFixture(q, browser, {
+    first_name: input.first_name,
+    last_name: input.last_name,
+    email: input.email,
+    mobile_phone: input.mobile_phone,
+    password: input.password,
+    idPrefix: "authver_b22signup_",
+  })
+}
+
 export default async function({container}:any){
   const u=new URL(process.env.DATABASE_URL??"postgres://invalid/invalid")
   const preparing=process.env.B22_UI_PREPARE==="true"
@@ -161,6 +276,10 @@ export default async function({container}:any){
       const reg=await auth.register("emailpass",{body:{email,password}})
       assert.ok(reg.success&&reg.authIdentity?.id)
       await auth.updateAuthIdentities({id:reg.authIdentity.id,app_metadata:{user_id:user.id}})
+      await q(
+        "insert into auth_verification (id, auth_identity_id, entity_id, entity_type, code_provider, verified_at, requested_at, created_at, updated_at) "+
+        "values ($1, $2, $3, 'email', 'token', now(), now(), now(), now())",
+        ["authver_"+randomUUID(),reg.authIdentity.id,email])
       const [person]=await foundation.createPeople([{}])
       await foundation.createActorMappings([{actor_type:"user",actor_id:user.id,
         person_id:person.id,created_by_actor_type:"user",created_by_actor_id:user.id}])
@@ -8458,6 +8577,16 @@ export default async function({container}:any){
         nativeCustomerCreated,registrationRequestCount:requests.length
       }))
     }
+
+    await completePendingB22CustomerSignupFixture(q, signupChrome, {
+      email: signupEmail,
+      first_name: "Synthetic",
+      last_name: "Registrant",
+      mobile_phone: signupPhone,
+      password: signupPassword,
+      beforePeople,
+    })
+
     const registered=await q(`select b.person_id,p.mobile_phone,p.mobile_version,
         b.actor_type,b.actor_id,b.auth_identity_id
       from da_login_binding b join da_person p on p.id=b.person_id
@@ -8476,7 +8605,7 @@ export default async function({container}:any){
     assert.equal(primaryCustomerProof[0].auth_identity_id,registered[0].auth_identity_id)
     assert.equal(primaryCustomerProof[0].actor_id,registered[0].actor_id)
     assert.equal(primaryCustomerProof[0].revoked_at,null)
-    assert.equal(primaryCustomerProof[0].proof_reference,"primary-emailpass-registration")
+    assert.equal(primaryCustomerProof[0].proof_reference,"native-email-verification")
     assert.equal(Number((await q("select count(*)::int n from da_person"))[0].n),beforePeople+1)
     const signupAudits=await q(`select new_values::text as value from da_audit_event
       where actor_person_id=$1 and action='person.registered'`,[signupPerson])
@@ -8800,6 +8929,7 @@ export default async function({container}:any){
     await foreignDraftChrome.input("#register input[name=password]",foreignPassword)
     await foreignDraftChrome.click("#register button")
     await foreignDraftChrome.wait("document.getElementById('status').textContent.includes('Kişi hesabı kaydedildi')")
+    await finalizeVerifiedRegistrationFixture(q,foreignDraftChrome,{first_name:"Synthetic",last_name:"Other",email:foreignEmail,mobile_phone:"+905551234578",password:foreignPassword,idPrefix:"authver_fd_"})
     await foreignDraftChrome.input("#login input[name=email]",foreignEmail)
     await foreignDraftChrome.input("#login input[name=password]",foreignPassword)
     await foreignDraftChrome.click("#login button")
@@ -9448,6 +9578,7 @@ export default async function({container}:any){
     await reviewChrome.input("#register input[name=password]",reviewPassword)
     await reviewChrome.click("#register button")
     await reviewChrome.wait("document.getElementById('status').textContent.includes('Kişi hesabı kaydedildi')")
+    await finalizeVerifiedRegistrationFixture(q,reviewChrome,{first_name:"Synthetic",last_name:"Reviewer",email:reviewEmail,mobile_phone:"+905551234579",password:reviewPassword,idPrefix:"authver_rv_"})
     await reviewChrome.input("#login input[name=email]",reviewEmail)
     await reviewChrome.input("#login input[name=password]",reviewPassword)
     await reviewChrome.click("#login button")

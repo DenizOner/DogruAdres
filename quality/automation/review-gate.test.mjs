@@ -1373,6 +1373,11 @@ test('R11 invalid transition configuration fails closed at module initialization
   const dir = mkdtempSync(join(tmpdir(), 'challenge-gate-'))
   try {
     const source = readFileSync(new URL('./review-gate.mjs', import.meta.url), 'utf8')
+      // The copied module lives under tmpdir; preserve its real dependencies so
+      // the test reaches the invalid-configuration guard instead of failing on
+      // relative ESM import resolution from the temporary directory.
+      .replace("from '../ci/ci-impact-plan.mjs'", `from '${new URL('../ci/ci-impact-plan.mjs', import.meta.url).href}'`)
+      .replace("from './session-contract.mjs'", `from '${new URL('./session-contract.mjs', import.meta.url).href}'`)
       .replace(/CHALLENGE_REQUIRED_FROM = '[^']*'/, "CHALLENGE_REQUIRED_FROM = 'not-canonical'")
     assert.ok(source.includes("'not-canonical'"))
     writeFileSync(join(dir, 'gate.mjs'), source)

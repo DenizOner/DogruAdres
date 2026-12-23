@@ -52,7 +52,7 @@
     },
     {
       "path": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
-      "gitBlobSha": "a35984b4aace0d5ea781368ffb984bcb1e65b1f6",
+      "gitBlobSha": "65736ccc967dd2c2c2a30abb8571b3c6114b3b6f",
       "markerCount": 6,
       "role": "task-owned-pg16-harness"
     },
@@ -130,7 +130,7 @@
     },
     {
       "path": "packages/api/integration-tests/postgres/store-ui.exec.ts",
-      "gitBlobSha": "6a82ab0d0e3e3fd0d4dcb1548cbf54940ccba48f",
+      "gitBlobSha": "3de5c895d37a1fdaeec1642ca05f47dceb16a086",
       "markerCount": 134,
       "role": "main-monolithic-runner"
     },

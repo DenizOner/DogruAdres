@@ -3,6 +3,7 @@ import { access,enabled,sessionToken,trustedOrigin,secureCookies,csrf,csrfEnroll
 import { bindServerActor } from "../../../infrastructure/http/server-actor"
 import { readNativeMfaSummary } from "../../../modules/dogruadres-access/mfa/native-mfa-summary"
 import { verifiedEmailForActorContext } from "../../../modules/dogruadres-access/authorization/actor-email"
+import { IdentityAccessDenied } from "../../../modules/dogruadres-access/sessions/identity-session"
 
 jest.mock("../../../infrastructure/http/security",()=>({
   access:jest.fn(),enabled:jest.fn(),sessionToken:jest.fn(),trustedOrigin:jest.fn(),visitorRateAddress:jest.fn(()=>"private-direct:synthetic"),
@@ -15,7 +16,7 @@ jest.mock("../../../modules/dogruadres-access/mfa/native-mfa-summary",()=>({
 }))
 
 describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
-  const identity={id:"auth_self"}
+  const identity={id:"auth_self",app_metadata:{user_id:"user_self"},user_metadata:{}}
   const service={
     personalLoginAttempt:jest.fn(),pendingPersonalChallenge:jest.fn(),
     personalMfaRuntimeActivation:jest.fn(),
@@ -35,7 +36,7 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     ;(access as jest.Mock).mockReturnValue(service)
     ;(sessionToken as jest.Mock).mockReturnValue("")
     ;(bindServerActor as jest.Mock).mockResolvedValue(true)
-    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(null)
+    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue("self@example.invalid")
     service.personalSession.mockResolvedValue(null)
     service.personalLoginAttempt.mockResolvedValue(true)
     service.personalMfaRuntimeActivation.mockResolvedValue(true)
@@ -53,9 +54,9 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
       "DOGRUADRES_MFA_ENROLLMENT_ENABLED","DOGRUADRES_MFA_RUNTIME_ENABLED"])
       delete process.env[name]
   })
-  const call=async()=>{
+  const call=async(resolve:jest.Mock=jest.fn().mockReturnValue(auth))=>{
     const req:any={body:{email:"self@example.invalid",password:"pw"},socket:{remoteAddress:"127.0.0.1"},
-      headers:{},url:"/personal/session",protocol:"https",scope:{resolve:jest.fn().mockReturnValue(auth)}}
+      headers:{},url:"/personal/session",protocol:"https",scope:{resolve}}
     const res:any={setHeader:jest.fn(),status:jest.fn().mockReturnThis(),json:jest.fn().mockReturnThis(),cookie:jest.fn()}
     await POST(req,res)
     return res
@@ -67,6 +68,99 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     await (kind==="GET"?GET:DELETE)(req,res)
     return res
   }
+  it("returns controlled HTTP 503 when the auth module cannot be resolved",async()=>{
+    const resolve=jest.fn(()=>{throw Error("private container failure")})
+    const r=await call(resolve)
+    expect(resolve).toHaveBeenCalledWith("auth")
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private container failure")
+  })
+  it("refuses to create any Personal session before native mailbox ownership is verified",async()=>{
+    ;(verifiedEmailForActorContext as jest.Mock).mockResolvedValue(null)
+    const result=await call()
+    expect(result.status).toHaveBeenCalledWith(403)
+    expect(result.json).toHaveBeenCalledWith({message:"Email verification required"})
+    expect(service.pendingPersonalChallenge).not.toHaveBeenCalled()
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(result.cookie).not.toHaveBeenCalled()
+    expect(bindServerActor).not.toHaveBeenCalled()
+    expect(verifiedEmailForActorContext).toHaveBeenCalledWith(expect.anything(),{
+      actor_type:"user",actor_id:"user_self",auth_identity_id:"auth_self",
+      auth_provider:"emailpass",user_metadata:{},
+    })
+  })
+  it("returns controlled HTTP 503 when native mailbox proof cannot be read",async()=>{
+    ;(verifiedEmailForActorContext as jest.Mock).mockRejectedValue(Error("private native email proof failure"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.json).toHaveBeenCalledWith({message:"Email verification status unavailable"})
+    expect(service.pendingPersonalChallenge).not.toHaveBeenCalled()
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(bindServerActor).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private native email proof failure")
+  })
+  it("returns controlled HTTP 503 when native emailpass authentication is unavailable",async()=>{
+    auth.authenticate.mockRejectedValue(Error("private native provider failure"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.json).toHaveBeenCalledWith({message:"Authentication temporarily unavailable"})
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private native provider failure")
+  })
+  it("rejects a successful native provider result without an AuthIdentity",async()=>{
+    auth.authenticate.mockResolvedValue({success:true,authIdentity:null})
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(401)
+    expect(auth.validateAuthIdentity).not.toHaveBeenCalled()
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+  })
+  it("returns controlled HTTP 503 when native identity validation is unavailable",async()=>{
+    auth.validateAuthIdentity.mockRejectedValue(Error("private validation failure"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private validation failure")
+  })
+  it("rejects native identity validation without an AuthIdentity",async()=>{
+    auth.validateAuthIdentity.mockResolvedValue({authIdentity:null})
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(401)
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+  })
+  it("returns controlled HTTP 503 when native challenge ticket cannot be persisted",async()=>{
+    auth.validateAuthIdentity.mockResolvedValue({authIdentity:identity,mfaChallenge:{id:"native_challenge"}})
+    service.pendingPersonalChallenge.mockRejectedValue(Error("private challenge store failure"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private challenge store failure")
+  })
+  it("returns controlled HTTP 503 when the MFA policy store is unavailable",async()=>{
+    service.personalLoginMfaDecision.mockRejectedValue(Error("synthetic PostgreSQL outage"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.json).toHaveBeenCalledWith({message:"Authentication temporarily unavailable"})
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("synthetic PostgreSQL outage")
+  })
+  it("returns controlled HTTP 503 when the policy-bound session cannot be opened",async()=>{
+    service.personalLoginMfaDecision.mockResolvedValue({
+      purpose:"full",expectedRevision:{platform:0,person:0},
+    })
+    service.openPersonalSession.mockRejectedValue(Error("private session store failure"))
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("private session store failure")
+  })
   it("returns HTTP 401 for missing GET cookie without touching the database",async()=>{
     const result=await callRead("GET")
     expect(result.status).toHaveBeenCalledWith(401)
@@ -217,7 +311,7 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
   })
   it("does not mint any session if pending native factor meets disabled platform policy",async()=>{
     ;(readNativeMfaSummary as jest.Mock).mockResolvedValue({enabled:false,state:"pending"})
-    service.personalLoginMfaDecision.mockRejectedValue(Error("Access denied"))
+    service.personalLoginMfaDecision.mockRejectedValue(new IdentityAccessDenied())
     const res=await call()
     expect(service.personalLoginMfaDecision).toHaveBeenCalledWith("auth_self","pending")
     expect(res.status).toHaveBeenCalledWith(403)
@@ -266,9 +360,57 @@ describe("M0 login MFA runtime policy (rollout-off unless four flags)",()=>{
     expect((await call()).status).toHaveBeenCalledWith(503)
     expect(service.openPersonalSession).not.toHaveBeenCalled()
   })
-  it("fails closed if the server cannot resolve a current Person policy decision",async()=>{
+  it("returns a controlled 503 when the MFA policy store is unavailable",async()=>{
     service.personalLoginMfaDecision.mockRejectedValue(Error("stale policy"))
-    expect((await call()).status).toHaveBeenCalledWith(403)
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.json).toHaveBeenCalledWith({message:"Authentication temporarily unavailable"})
     expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+    expect(JSON.stringify(r.json.mock.calls)).not.toContain("stale policy")
   })
+  it("maps a native Customer identity to the actor-bound email proof",async()=>{
+    const customerIdentity={id:"auth_self",app_metadata:{customer_id:"cus_self"},user_metadata:{}}
+    auth.validateAuthIdentity.mockResolvedValue({authIdentity:customerIdentity,mfaChallenge:null})
+    const r=await call()
+    expect(verifiedEmailForActorContext).toHaveBeenCalledWith(expect.anything(),{
+      actor_type:"customer",actor_id:"cus_self",auth_identity_id:"auth_self",
+      auth_provider:"emailpass",user_metadata:{},
+    })
+    expect(r.status).toHaveBeenCalledWith(202)
+  })
+  it("maps a native Member identity to the actor-bound email proof",async()=>{
+    const memberIdentity={id:"auth_self",app_metadata:{member_id:"mem_self"},user_metadata:{}}
+    auth.validateAuthIdentity.mockResolvedValue({authIdentity:memberIdentity,mfaChallenge:null})
+    const r=await call()
+    expect(verifiedEmailForActorContext).toHaveBeenCalledWith(expect.anything(),{
+      actor_type:"member",actor_id:"mem_self",auth_identity_id:"auth_self",
+      auth_provider:"emailpass",user_metadata:{},
+    })
+    expect(r.status).toHaveBeenCalledWith(202)
+  })
+  it("fails closed when native identity metadata is absent",async()=>{
+    auth.validateAuthIdentity.mockResolvedValue({
+      authIdentity:{id:"auth_self",app_metadata:null,user_metadata:{}},mfaChallenge:null,
+    })
+    const r=await call()
+    expect(r.status).toHaveBeenCalledWith(403)
+    expect(r.json).toHaveBeenCalledWith({message:"Email verification required"})
+    expect(verifiedEmailForActorContext).not.toHaveBeenCalled()
+    expect(service.openPersonalSession).not.toHaveBeenCalled()
+    expect(bindServerActor).not.toHaveBeenCalled()
+    expect(r.cookie).not.toHaveBeenCalled()
+  })
+  it("fails closed when a full session cannot bind the verified server actor",async()=>{
+    service.personalLoginMfaDecision.mockResolvedValue({
+      purpose:"full",expectedRevision:{platform:0,person:0},
+    })
+    ;(bindServerActor as jest.Mock).mockResolvedValue(false)
+    const r=await call()
+    expect(service.openPersonalSession).toHaveBeenCalledWith("auth_self","full",{platform:0,person:0})
+    expect(service.closePersonalSession).toHaveBeenCalledWith("S".repeat(43),false)
+    expect(r.status).toHaveBeenCalledWith(503)
+    expect(r.cookie).not.toHaveBeenCalled()
+  })
+
 })

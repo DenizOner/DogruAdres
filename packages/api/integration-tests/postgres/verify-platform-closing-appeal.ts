@@ -141,20 +141,30 @@ export async function verifyB22PlatformClosingAppeal(input:{
   const ownerBindings=await q("select auth_identity_id from da_login_binding where person_id=$1 and actor_type='user' and revoked_at is null and verified_at is not null",[ownerPersonId])
   assert.equal(ownerBindings.length,1)
   const authId=ownerBindings[0].auth_identity_id
-  const challenge=await auth.requestAuthVerification({
-    auth_identity_id:authId,entity_id:ownerEmail,entity_type:"email",code_provider:"token"
-  })
-  assert.ok(typeof challenge.code==="string"&&challenge.code.length>=16)
-  const pending=await auth.listAuthVerifications({
+  const existingProof=await auth.listAuthVerifications({
     auth_identity_id:authId,entity_type:"email"
   },{take:null})
-  assert.equal(pending.some((v:any)=>v.id===challenge.id&&!v.verified_at),true)
-  await auth.confirmAuthVerification({auth_identity_id:authId,code:challenge.code,
-    code_provider:"token"})
-  const nativeProof=await auth.listAuthVerifications({
-    auth_identity_id:authId,entity_type:"email"
-  },{take:null})
-  assert.equal(nativeProof.some((v:any)=>v.id===challenge.id&&v.verified_at),true)
+  const verifiedRecord=existingProof.find((v:any)=>v.entity_id===ownerEmail&&Boolean(v.verified_at))
+  let challengeId:string
+  if(verifiedRecord){
+    challengeId=verifiedRecord.id
+  }else{
+    const challenge=await auth.requestAuthVerification({
+      auth_identity_id:authId,entity_id:ownerEmail,entity_type:"email",code_provider:"token"
+    })
+    assert.ok(typeof challenge.code==="string"&&challenge.code.length>=16)
+    const pending=await auth.listAuthVerifications({
+      auth_identity_id:authId,entity_type:"email"
+    },{take:null})
+    assert.equal(pending.some((v:any)=>v.id===challenge.id&&!v.verified_at),true)
+    await auth.confirmAuthVerification({auth_identity_id:authId,code:challenge.code,
+      code_provider:"token"})
+    const nativeProof=await auth.listAuthVerifications({
+      auth_identity_id:authId,entity_type:"email"
+    },{take:null})
+    assert.equal(nativeProof.some((v:any)=>v.id===challenge.id&&v.verified_at),true)
+    challengeId=challenge.id
+  }
   await staff.send("Page.bringToFront")
   await staff.openWorkspace("/platform")
   await staff.eval("window.__b22ReloadMarker=true")
@@ -294,13 +304,17 @@ export async function verifyB22PlatformClosingAppeal(input:{
     "Canonical mapping restoration must restore positive native proof counting")
   // Native soft-delete simulates only this test-owned proof's revocation.
   // The Owner's actual login, MFA and Store authorization stay untouched.
-  await q("update auth_verification set deleted_at=clock_timestamp() where id=$1 and auth_identity_id=$2",[challenge.id,authId])
-  const revokedReadiness=await read(staff,mailPath)
-  assert.equal(revokedReadiness.status,200)
-  assert.equal(revokedReadiness.body?.verified_email_identity_count,0,
-    "Soft-deleted native email proof must not be treated as verified")
-  assert.equal(revokedReadiness.body?.mandatory_email_verified,false)
-  assert.equal(revokedReadiness.body?.deadline_started,false)
+  await q("update auth_verification set deleted_at=clock_timestamp() where id=$1 and auth_identity_id=$2",[challengeId,authId])
+  try{
+    const revokedReadiness=await read(staff,mailPath)
+    assert.equal(revokedReadiness.status,200)
+    assert.equal(revokedReadiness.body?.verified_email_identity_count,0,
+      "Soft-deleted native email proof must not be treated as verified")
+    assert.equal(revokedReadiness.body?.mandatory_email_verified,false)
+    assert.equal(revokedReadiness.body?.deadline_started,false)
+  }finally{
+    await q("update auth_verification set deleted_at=null where id=$1 and auth_identity_id=$2",[challengeId,authId])
+  }
   assert.equal((await read(browser,mailPath)).status,403,
     "Protected Owner cannot use independent platform Staff preflight")
   assert.equal((await read(staff,mailPath+"&unknown=1")).status,400)
@@ -479,6 +493,17 @@ export async function verifyB22PlatformClosingAppeal(input:{
     ownerEmail,ownerPassword,ownerPersonId,
     foreignEmail,foreignPassword,foreignPersonId
   })
+  // Re-revoke Owner A's proof (restored temporarily for verifyCrossSessionClosingReason login)
+  // and clear any pre-existing proof for the soon-to-be second Owner so this section starts
+  // with zero verified email proofs as originally asserted below.
+  await q("update auth_verification set deleted_at=clock_timestamp() where id=$1 and auth_identity_id=$2",[challengeId,authId])
+  const preSecondBindings=await q("select auth_identity_id from da_login_binding "+
+    "where person_id=$1 and actor_type='user' and revoked_at is null "+
+    "and verified_at is not null",[staffPersonId])
+  if(preSecondBindings.length===1){
+    await q("update auth_verification set deleted_at=clock_timestamp() where auth_identity_id=$1 and entity_type='email' and deleted_at is null",
+      [preSecondBindings[0].auth_identity_id])
+  }
   // Add B as the genuine second protected Gamma Owner only AFTER all foreign
   // Staff/Owner denial checks. This reuses the later fixture's same membership
   // and never relaxes any production Owner-protection or Staff permission.
@@ -1149,6 +1174,10 @@ export async function verifyB22PlatformClosingAppeal(input:{
   await assertStaffBlockers(staff,sellerId,
     "sonuçlanmamış itiraz veya üst inceleme mevcut",
     ["itiraz kabul edildi; ayrıca kapatma uygulanamaz"])
+
+  // Restore Owner A's and second Owner B's latest native email proofs before later tests re-login.
+  await q("update auth_verification set deleted_at=null where id=$1 and auth_identity_id=$2",[challengeId,authId])
+  await q("update auth_verification set deleted_at=null where id=(select id from auth_verification where auth_identity_id=$1 and entity_type='email' order by verified_at desc nulls last, created_at desc limit 1) and not exists (select 1 from auth_verification where auth_identity_id=$1 and entity_type='email' and deleted_at is null)",[secondaryAuthId])
 
   // The two real strong browser Persons now share this verified Owner Org.
   // Reuse the task's existing isolated PG16 and native Chrome sessions for B20,

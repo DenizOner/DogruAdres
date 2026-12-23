@@ -73,6 +73,8 @@ export async function verifyTwoIndependentStaffNameRightRace(input:{
     person_id:person.id,created_by_actor_type:"user",created_by_actor_id:user.id}])
   await q("insert into da_login_binding(auth_identity_id,person_id,actor_type,actor_id,verified_at) values($1,$2,'user',$3,clock_timestamp())",
     [registration.authIdentity.id,person.id,user.id])
+  await q("insert into auth_verification(id,auth_identity_id,entity_id,entity_type,code_provider,verified_at,requested_at,created_at,updated_at) values($1,$2,$3,'email','token',now(),now(),now(),now())",
+    ["authver_staff_race_"+rand,registration.authIdentity.id,email])
   assert.equal((await q("select count(*)::int n from da_organization_membership where person_id=$1",
     [person.id]))[0].n,0,"Second Staff must not inherit Organization access")
   const granted=await q("insert into da_platform_staff_grant(id,person_id,task,resource,granted_by_person_id,reason) values($1,$2,'store.approve','platform',$3,$4) returning id",

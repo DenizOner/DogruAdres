@@ -1,5 +1,7 @@
 import { GET, POST } from "../verify-email/route"
 import { createHash } from "node:crypto"
+import { ContainerRegistrationKeys } from "@medusajs/framework/utils"
+import { POST as NativeConfirmPOST } from "../verification/confirm/route"
 
 describe("verify-email route unit tests", () => {
   const createMockResponse = () => {
@@ -8,6 +10,30 @@ describe("verify-email route unit tests", () => {
     res.json = jest.fn().mockReturnValue(res)
     res.setHeader = jest.fn().mockReturnValue(res)
     return res
+  }
+
+  const createConfirmationScope = (authService: any) => {
+    const query = {
+      whereRaw: jest.fn().mockReturnThis(),
+      whereNull: jest.fn().mockReturnThis(),
+      forUpdate: jest.fn().mockReturnThis(),
+      select: jest.fn().mockResolvedValue([{ id: "authver_locked" }]),
+    }
+    const knex = jest.fn(() => query)
+    const transactionManager = { getTransactionContext: jest.fn(() => knex) }
+    const manager = {
+      transaction: jest.fn(async (callback: (manager: any) => Promise<unknown>) =>
+        callback(transactionManager),
+      ),
+    }
+    const diagnosticLogger = { error: jest.fn() }
+    const resolve = jest.fn((key: string) => {
+      if (key === ContainerRegistrationKeys.MANAGER) return manager
+      if (key === ContainerRegistrationKeys.LOGGER) return diagnosticLogger
+      return authService
+    })
+    authService.baseRepository_ = manager
+    return { scope: { resolve }, query, knex, manager, transactionManager, diagnosticLogger }
   }
 
   describe("GET /auth/verify-email (Safe Landing)", () => {
@@ -218,18 +244,26 @@ describe("verify-email route unit tests", () => {
         }),
       }
 
+      const confirmation = createConfirmationScope(mockAuthService)
       const req: any = {
         body: { token: "token-to-confirm-123" },
-        scope: { resolve: jest.fn().mockReturnValue(mockAuthService) },
+        scope: confirmation.scope,
       }
       const res = createMockResponse()
 
       await POST(req, res)
 
+      expect(confirmation.knex).toHaveBeenCalledWith("auth_verification")
+      expect(confirmation.query.whereRaw).toHaveBeenCalledWith(
+        "provider_metadata->>'token_hash' = ?",
+        [createHash("sha256").update("token-to-confirm-123").digest("hex")],
+      )
+      expect(confirmation.query.whereNull).toHaveBeenCalledWith("deleted_at")
+      expect(confirmation.query.forUpdate).toHaveBeenCalledTimes(1)
       expect(mockAuthService.confirmAuthVerification).toHaveBeenCalledWith({
         code: "token-to-confirm-123",
         code_provider: "token",
-      })
+      }, { transactionManager: confirmation.transactionManager })
       expect(res.status).toHaveBeenCalledWith(200)
       expect(JSON.stringify(res.json.mock.calls)).not.toContain("user@example.com")
       expect(res.json).toHaveBeenCalledWith(
@@ -248,7 +282,7 @@ describe("verify-email route unit tests", () => {
 
       const req: any = {
         body: { token: "expired-token-123" },
-        scope: { resolve: jest.fn().mockReturnValue(mockAuthService) },
+        scope: createConfirmationScope(mockAuthService).scope,
       }
       const res = createMockResponse()
 
@@ -270,7 +304,7 @@ describe("verify-email route unit tests", () => {
 
       const req: any = {
         body: { token: "already-used-token-123" },
-        scope: { resolve: jest.fn().mockReturnValue(mockAuthService) },
+        scope: createConfirmationScope(mockAuthService).scope,
       }
       const res = createMockResponse()
 
@@ -283,6 +317,143 @@ describe("verify-email route unit tests", () => {
           status: "consumed",
         })
       )
+    })
+  })
+
+  describe("POST /auth/verification/confirm (Native compatibility)", () => {
+    it("serializes the native public endpoint and retains its response contract", async () => {
+      const mockAuthService = {
+        confirmAuthVerification: jest.fn().mockResolvedValue({
+          id: "authver_native_confirmed",
+          entity_id: "native@example.invalid",
+          entity_type: "email",
+          code_provider: "token",
+          verified_at: new Date().toISOString(),
+        }),
+      }
+      const confirmation = createConfirmationScope(mockAuthService)
+      const req: any = {
+        body: { code: "native-confirm-token" },
+        auth_context: { auth_identity_id: "authid_native" },
+        scope: confirmation.scope,
+      }
+      const res = createMockResponse()
+      await NativeConfirmPOST(req, res)
+      expect(confirmation.knex).toHaveBeenCalledWith("auth_verification")
+      expect(confirmation.query.whereRaw).toHaveBeenCalledWith(
+        "provider_metadata->>'token_hash' = ?",
+        [createHash("sha256").update("native-confirm-token").digest("hex")],
+      )
+      expect(confirmation.query.forUpdate).toHaveBeenCalledTimes(1)
+      expect(mockAuthService.confirmAuthVerification).toHaveBeenCalledWith({
+        auth_identity_id: "authid_native",
+        code: "native-confirm-token",
+        code_provider: "token",
+      }, { transactionManager: confirmation.transactionManager })
+      expect(res.status).toHaveBeenCalledWith(200)
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+        entity_id: "native@example.invalid",
+        entity_type: "email",
+        code_provider: "token",
+      }))
+      expect(res.setHeader).toHaveBeenCalledWith("Cache-Control", expect.stringContaining("no-store"))
+      expect(res.setHeader).toHaveBeenCalledWith("Referrer-Policy", "no-referrer")
+    })
+
+    it("rejects malformed native confirmation payloads", async () => {
+      const req: any = { body: { code: "" }, scope: { resolve: jest.fn() } }
+      const res = createMockResponse()
+      await NativeConfirmPOST(req, res)
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(res.json).toHaveBeenCalledWith({ message: "A valid verification code is required" })
+    })
+
+
+    it("fails closed with a generic HTTP 400 when the provider throws a non-Error value", async () => {
+      const authService = {
+        confirmAuthVerification: jest.fn().mockRejectedValue({
+          name: "provider@example.invalid",
+          code: "private-provider-code",
+        }),
+      }
+      const confirmation = createConfirmationScope(authService)
+      const req: any = {
+        body: { code: "non-error-provider-value", code_provider: "token" },
+        scope: confirmation.scope,
+      }
+      const res = createMockResponse()
+
+      await NativeConfirmPOST(req, res)
+
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(res.json).toHaveBeenCalledWith({ message: "Verification could not be completed" })
+      const diagnostic = String(confirmation.diagnosticLogger.error.mock.calls[0]?.[0] ?? "")
+      expect(diagnostic).toContain('"name":"Error"')
+      expect(diagnostic).not.toContain("provider@example.invalid")
+      expect(diagnostic).not.toContain("private-provider-code")
+    })
+
+    it("maps an expired native token to HTTP 410", async () => {
+      const authService = {
+        confirmAuthVerification: jest.fn().mockRejectedValue(new Error("Verification token expired")),
+      }
+      const confirmation = createConfirmationScope(authService)
+      const req: any = {
+        body: { code: "expired-native-token", code_provider: "token" },
+        scope: confirmation.scope,
+      }
+      const res = createMockResponse()
+      await NativeConfirmPOST(req, res)
+      expect(res.status).toHaveBeenCalledWith(410)
+      expect(res.json).toHaveBeenCalledWith({ message: "Verification code has expired" })
+    })
+
+    it("returns a generic HTTP 400 for unknown native confirmation failures", async () => {
+      const privateFailure = Object.assign(new Error("private provider failure"), {
+        name: "alice@example.invalid",
+        code: "secret-token-value",
+      })
+      const authService = {
+        confirmAuthVerification: jest.fn().mockRejectedValue(privateFailure),
+      }
+      const confirmation = createConfirmationScope(authService)
+      const req: any = {
+        body: { code: "unknown-error-native-token", code_provider: "token" },
+        scope: confirmation.scope,
+      }
+      const res = createMockResponse()
+      await NativeConfirmPOST(req, res)
+      expect(res.status).toHaveBeenCalledWith(400)
+      expect(res.json).toHaveBeenCalledWith({ message: "Verification could not be completed" })
+      expect(JSON.stringify(res.json.mock.calls)).not.toContain("private provider failure")
+      expect(confirmation.diagnosticLogger.error).toHaveBeenCalledWith(
+        expect.stringContaining('"stage":"native_auth_confirmation"'),
+      )
+      const diagnostic = String(confirmation.diagnosticLogger.error.mock.calls[0][0])
+      expect(diagnostic).toContain('"name":"Error"')
+      expect(diagnostic).not.toContain('"code"')
+      expect(diagnostic).not.toContain("alice@example.invalid")
+      expect(diagnostic).not.toContain("secret-token-value")
+      expect(diagnostic).not.toContain("private provider failure")
+      expect(confirmation.diagnosticLogger.error.mock.calls[0][0]).toContain('"name":"Error"')
+      expect(JSON.stringify(confirmation.diagnosticLogger.error.mock.calls)).not.toContain("private provider failure")
+    })
+
+    it("maps a consumed native token to HTTP 409", async () => {
+      const mockAuthService = {
+        confirmAuthVerification: jest.fn().mockRejectedValue(
+          new Error("Verification code is invalid or already used"),
+        ),
+      }
+      const confirmation = createConfirmationScope(mockAuthService)
+      const req: any = {
+        body: { code: "already-used-native-token", code_provider: "token" },
+        scope: confirmation.scope,
+      }
+      const res = createMockResponse()
+      await NativeConfirmPOST(req, res)
+      expect(res.status).toHaveBeenCalledWith(409)
+      expect(res.json).toHaveBeenCalledWith({ message: "Verification code is invalid or already used" })
     })
   })
 })

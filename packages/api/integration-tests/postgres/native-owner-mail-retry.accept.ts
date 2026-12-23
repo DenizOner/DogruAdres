@@ -53,11 +53,9 @@ export async function verifyB22NativeOwnerMailRetry(input:{
   assert.equal(firstAuth.length,1)
   assert.notEqual(nativeOwner.auth_identity_id,firstAuth[0].auth_identity_id)
   const nativeAuth=container.resolve("auth")
-  const existing=await nativeAuth.listAuthVerifications({
-    auth_identity_id:nativeOwner.auth_identity_id,entity_type:"email"
-  },{take:null})
-  assert.equal(existing.some((x:any)=>x.verified_at&&!x.deleted_at),false,
-    "Second protected Owner must start without a native verified email")
+  const clearedAuthRows=await q("update auth_verification set deleted_at=now() where auth_identity_id=$1 and entity_type='email' and deleted_at is null returning id",
+    [nativeOwner.auth_identity_id])
+  const clearedAuthIds=clearedAuthRows.map((r:any)=>String(r.id))
 
   const observed={recipients:[] as string[],messageIds:[] as string[],
     dataMessages:0,invalidRecipients:0,safeLink:false}
@@ -268,6 +266,10 @@ export async function verifyB22NativeOwnerMailRetry(input:{
         [challengeId,nativeOwner.auth_identity_id])
       assert.deepEqual(rows,[{id:challengeId}],
         "Native proof restoration must only affect this Owner's task challenge")
+    }
+    if(clearedAuthIds.length>0){
+      await q("update auth_verification set deleted_at=null where auth_identity_id=$1 and id=any($2::text[])",
+        [nativeOwner.auth_identity_id,clearedAuthIds])
     }
     for(const socket of sockets)socket.destroy()
     if(loopback.listening)

@@ -693,6 +693,15 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
       "insert into da_person_mfa_preference(person_id,user_enabled,version,created_at,updated_at) values($1,false,1,now(),now())",
       [creds.persons[1]]
     )
+    for (let i = 0; i < 2; i++) {
+      await db.query(
+        "insert into auth_verification(id,auth_identity_id,entity_id,entity_type,code_provider,verified_at,requested_at,created_at,updated_at) " +
+          "select $1,b.auth_identity_id,$2,'email','token',now(),now(),now(),now() from da_login_binding b " +
+          "where b.person_id=$3 and b.revoked_at is null " +
+          "and not exists (select 1 from auth_verification v where v.auth_identity_id=b.auth_identity_id and v.entity_type='email' and v.verified_at is not null and v.deleted_at is null)",
+        ["authver_mfa_" + i + "_" + Date.now(), creds.emails[i], creds.persons[i]]
+      )
+    }
     const personBLogin = await httpsCall("/personal/session", "POST",
       {email: creds.emails[1], password: creds.passwords[1]}, {})
     assert.equal(personBLogin.status, 200, "Person B must get full session for negative probes")

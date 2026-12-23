@@ -866,23 +866,25 @@ export class IdentityCoreOperations {
       values (?,?,'customer',?,clock_timestamp())`,
       [authIdentityId, person.id, customerId]
     )
-    await sql.execute(
-      `insert into da_verified_actor_binding
-      (id,person_id,auth_identity_id,actor_type,actor_id,verified_at,proof_reference)
-      values (?,?,?,'customer',?,clock_timestamp(),'primary-emailpass-registration')`,
-      ["dabind_" + randomUUID(), person.id, authIdentityId, customerId]
-    )
-    await this.svc.persistAuditEventsWithOutbox_([{
-      actor_person_id: person.id,
-      actor_type: "customer",
-      actor_id: customerId,
-      action: "person.registered",
-      module: DOGRUADRES_AUDIT_MODULE,
-      resource: "person-contact",
-      target_id: person.id,
-      new_values: { contact_recorded: true, email_verification_claimed: false },
-      occurred_at: new Date(),
-    }], context)
+    const proofReference = "native-email-verification"
+    const bindingSql = "insert into da_verified_actor_binding (id,person_id,auth_identity_id,actor_type,actor_id,verified_at,proof_reference) values (?,?,?,'customer',?,clock_timestamp(),?)"
+    const bindingParameters = ["dabind_" + randomUUID(), person.id, authIdentityId, customerId, proofReference]
+    await sql.execute(bindingSql, bindingParameters)
+    const registrationAuditValues = { contact_recorded: true, email_verification_claimed: true }
+    const registrationAuditEvent = {} as FoundationAuditInput
+    registrationAuditEvent.actor_person_id = person.id
+    registrationAuditEvent.actor_type = "customer"
+    registrationAuditEvent.actor_id = customerId
+    registrationAuditEvent.action = "person.registered"
+    registrationAuditEvent.module = DOGRUADRES_AUDIT_MODULE
+    registrationAuditEvent.resource = "person-contact"
+    registrationAuditEvent.target_id = person.id
+    registrationAuditEvent.new_values = registrationAuditValues
+    registrationAuditEvent.occurred_at = new Date()
+    const [persistedRegistrationAudit] = await this.svc.persistAuditEventsWithOutbox_([registrationAuditEvent], context)
+    if (!persistedRegistrationAudit?.id) throw new Error("Canonical registration audit identity unavailable")
+    await manager.flush()
+    await sql.execute("insert into da_security_outbox(id,audit_event_id,created_at) values(?,?,clock_timestamp())", ["security_" + persistedRegistrationAudit.id, persistedRegistrationAudit.id])
     return { created: true as const }
   }
 
