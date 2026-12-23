@@ -8605,7 +8605,7 @@ export default async function({container}:any){
     assert.equal(primaryCustomerProof[0].auth_identity_id,registered[0].auth_identity_id)
     assert.equal(primaryCustomerProof[0].actor_id,registered[0].actor_id)
     assert.equal(primaryCustomerProof[0].revoked_at,null)
-    assert.equal(primaryCustomerProof[0].proof_reference,"primary-emailpass-registration")
+    assert.equal(primaryCustomerProof[0].proof_reference,"native-email-verification")
     assert.equal(Number((await q("select count(*)::int n from da_person"))[0].n),beforePeople+1)
     const signupAudits=await q(`select new_values::text as value from da_audit_event
       where actor_person_id=$1 and action='person.registered'`,[signupPerson])
