@@ -295,7 +295,9 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
   // that synthetic proof in the disposable PG16 database. The login binding,
   // MFA factor, and authenticated browser session remain unchanged.
   const retiredFixtureProofs=await q(
-    "update auth_verification set deleted_at=clock_timestamp(),updated_at=clock_timestamp() "+
+    // Keep updated_at intact: this is a temporary test-only visibility change,
+    // not a new verification event or a modification of the native proof.
+    "update auth_verification set deleted_at=clock_timestamp() "+
     "where auth_identity_id=$1 and entity_type='email' and deleted_at is null returning id",
     [actor.auth_identity_id]
   )
@@ -473,6 +475,20 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
         "and auth_identity_id=$2 and deleted_at is null returning id",
         [proofId,actor.auth_identity_id])
       assert.equal(removed.length,1)
+    }
+    // Restore the shared primary-Owner proof retired above. This negative/
+    // positive mail scenario must leave the surrounding B22 browser fixture
+    // able to perform later real password + MFA recovery logins.
+    if(retiredFixtureProofs.length){
+      const originalIds=retiredFixtureProofs.map((row:any)=>row.id).sort()
+      const restored=await q(
+        "update auth_verification set deleted_at=null "+
+        "where auth_identity_id=$1 and id=any($2::text[]) "+
+        "and deleted_at is not null returning id",
+        [actor.auth_identity_id,originalIds]
+      )
+      assert.deepEqual(restored.map((row:any)=>row.id).sort(),originalIds,
+        "Restore every original synthetic verified-email proof after the isolated SMTP test")
     }
     if(aDeferred){
       if(insertedA.length){
