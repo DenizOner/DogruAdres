@@ -1,0 +1,19 @@
+# Redis 7.4 container configuration template; Docker host publication stays loopback-only.
+# Replace placeholders outside Git before production activation.
+
+# Host must publish 127.0.0.1:6379:6379; container-loopback would break Docker forwarding.
+bind 0.0.0.0
+port 6379
+protected-mode yes
+
+aclfile /usr/local/etc/redis/users.acl
+
+appendonly yes
+appendfsync everysec
+dir /data
+dbfilename dump.rdb
+save 3600 1 300 100 60 10000
+
+# BullMQ requires noeviction. Set maxmemory only after measuring live workload.
+maxmemory-policy noeviction
+# maxmemory <measured-limit-e.g.-2gb>
