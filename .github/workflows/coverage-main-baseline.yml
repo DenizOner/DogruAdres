@@ -44,7 +44,7 @@ jobs:
         working-directory: packages/api
         env:
           TEST_TYPE: unit
-        run: bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/main-baseline --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**'
+        run: bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/main-baseline --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts'
       - name: API source script behavior contracts
         working-directory: packages/api
         run: node --test scripts/dashboard-csp.unit.test.mjs integration-tests/session-vertical/frontdoor.unit.test.mjs

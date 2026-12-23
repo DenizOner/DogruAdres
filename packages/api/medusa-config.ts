@@ -3,6 +3,7 @@ import { withMercur } from '@mercurjs/core'
 import fs from 'fs'
 import path from 'path'
 import { resolveHttpSecrets } from './src/infrastructure/config/production-secrets'
+import { resolveEventBusModules } from './src/infrastructure/config/event-bus-config'
 import {ingressConfig} from './src/infrastructure/config/ingress-config'
 
 loadEnv(process.env.NODE_ENV || 'development', process.cwd())
@@ -107,6 +108,7 @@ module.exports = withMercur({
     caching: false
   },
   modules: [
+    ...resolveEventBusModules(process.env),
     ...(b22DisposablePgLock ? [{
       resolve: "@medusajs/medusa/locking",
       options: { providers: [{

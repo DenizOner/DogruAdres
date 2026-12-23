@@ -234,6 +234,9 @@ function normalizeSf(sf) {
   const posix = posixPath(sf)
   // Strip leading ./ or /
   let n = posix.replace(/^(\.\/|\/)+/, "")
+  // Jest runs from packages/api, so its root Medusa config appears as a
+  // bare SF:medusa-config.ts path. Map this one known entry back to repo root.
+  if (n === "medusa-config.ts") return "packages/api/medusa-config.ts"
   return n
 }
 
