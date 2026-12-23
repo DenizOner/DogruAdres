@@ -53,7 +53,10 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
   }
   // Re-submit registration with the same credentials after native email proof
   // so POST /personal/register creates da_person, da_login_binding and da_verified_actor_binding.
-  const finalized=await independent.eval(`(async()=>{const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({first_name:'Synthetic',last_name:'ClosureReviewer',email:${JSON.stringify(email)},mobile_phone:'+905551234581',password:${JSON.stringify(password)}})});return {status:r.status,body:await r.json().catch(()=>null)}})()`)
+  const finalized=await independent.callFunction(
+    "async function(email,password){const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({first_name:'Synthetic',last_name:'ClosureReviewer',email,mobile_phone:'+905551234581',password})});return {status:r.status,body:await r.json().catch(()=>null)}}",
+    email,password
+  )
   assert.equal(finalized?.status,201,"Finalizing verified reviewer registration must succeed")
   await independent.input("#login input[name=email]",email)
   await independent.input("#login input[name=password]",password)
