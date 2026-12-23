@@ -9,6 +9,7 @@ import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDA
 import { validateSessionIndependence } from './session-contract.mjs'
 
 export const REPO = 'DenizOner/DogruAdres'
+export const PR_GATE_FRESHNESS_CONTEXT = 'PR Feedback Gate — Live Freshness'
 export const PR_FEEDBACK_GATE_CONTEXT = 'PR Feedback Preflight — exact HEAD review, GAP & learning'
 export const PR_FEEDBACK_GATE_APP_ID = 15368
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
@@ -534,7 +535,10 @@ export function ciEvidenceFingerprint(ci) {
       workflowName: x.workflowName ?? null, event: x.event ?? null, headSha: x.headSha ?? null,
       attempt: x.attempt, status: x.status, conclusion: x.conclusion ?? null }))
     .sort((a, b) => a.workflow - b.workflow || a.id - b.id)
-  const statuses = [...ci.statuses].map(x => ({ id: x.id ?? null, context: x.context, state: x.state }))
+  // The App's freshness status is a derived gate result, not independent CI evidence.
+  // Excluding it prevents pending -> success from changing the fingerprint it gates.
+  const statuses = [...ci.statuses].filter(x => x.context !== PR_GATE_FRESHNESS_CONTEXT)
+    .map(x => ({ id: x.id ?? null, context: x.context, state: x.state }))
     .sort((a, b) => (a.context < b.context ? -1 : a.context > b.context ? 1 : a.id - b.id))
   const requiredContexts = Array.isArray(ci.requiredContexts) ? [...ci.requiredContexts].sort() : null
   const requiredCheckPublishers = Array.isArray(ci.requiredCheckPublishers)
@@ -642,7 +646,7 @@ export function ciSettled(ci) {
   if ([...evidenceChecks, ...ci.runs].some(x => x.status !== 'completed')) return false
   const checks = latestBy(evidenceChecks, x => x.app + ':' + x.name, x => x.started)
   const runs = latestBy(ci.runs, x => x.workflow, x => x.updated)
-  const statuses = latestBy(ci.statuses, x => x.context, x => x.updated)
+  const statuses = latestBy(ci.statuses.filter(x => x.context !== PR_GATE_FRESHNESS_CONTEXT), x => x.context, x => x.updated)
   if (!statuses.every(x => x.state === 'success')) return false
   if (runs.some(x => x.headSha !== ci.headSha)) return false
   if (!checks.some(x => x.conclusion === 'success') || !runs.some(x => x.conclusion === 'success')) return false
@@ -657,8 +661,21 @@ export function ciSettled(ci) {
   // run/job API; any other skipped required check blocks GAP.
   for (const requirement of ci.requiredCheckPublishers) {
     const context = requirement.context
-    // This derived enforcement result cannot be an input to its own GAP fingerprint.
-    // The live ruleset's required publisher is nevertheless pinned to GitHub Actions.
+    if (context === PR_GATE_FRESHNESS_CONTEXT) {
+      const expectedAppId = Number(process.env.PR_GATE_APP_ID)
+      const expectedAppSlug = process.env.PR_GATE_APP_SLUG
+      const latestFreshness = latestBy(
+        ci.statuses.filter(x => x.context === PR_GATE_FRESHNESS_CONTEXT),
+        x => x.context, x => x.updated
+      )[0]
+      if (!Number.isSafeInteger(expectedAppId) || expectedAppId < 1 ||
+          requirement.integration_id !== expectedAppId ||
+          typeof expectedAppSlug !== 'string' || !expectedAppSlug ||
+          latestFreshness?.state !== 'pending' ||
+          latestFreshness.creatorType !== 'Bot' ||
+          latestFreshness.creatorLogin !== expectedAppSlug + '[bot]') return false
+      continue
+    }
     if (context === PR_FEEDBACK_GATE_CONTEXT) {
       if (requirement.integration_id !== PR_FEEDBACK_GATE_APP_ID) return false
       continue
@@ -1159,7 +1176,8 @@ export function client(run = gh, runBuffer = ghBuffer) {
         event:x.event ?? null, headSha:x.head_sha ?? null, attempt:x.run_attempt, status:x.status,
         conclusion:x.conclusion, updated:x.updated_at})).sort(byId)
     const statuses = pages(root + '/commits/' + p.headRefOid + '/statuses?per_page=100')
-      .map(x => ({id:x.id,context:x.context,state:x.state,updated:x.updated_at})).sort(byId)
+      .map(x => ({id:x.id,context:x.context,state:x.state,updated:x.updated_at,
+        creatorType:x.creator?.type ?? null, creatorLogin:x.creator?.login ?? null})).sort(byId)
     if ([...checks,...runs,...statuses].some(x => !Number.isSafeInteger(x.id))) throw Error('Invalid CI metadata')
     // Live required contexts from the active branch rulesets (never hardcoded).
     function fetchRequiredContexts() {

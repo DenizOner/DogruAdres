@@ -398,6 +398,8 @@ jobs:
       # Execute PR-authored JavaScript only after the protected-base classification and validation.
       - name: Review and learning record unit contracts
         run: node --test quality/automation/review-gate.test.mjs quality/automation/documentation-consistency.test.mjs quality/automation/session-contract.test.mjs quality/automation/task-completion-gate.test.mjs
+      - name: PR Gate GitHub App webhook security and invalidation contracts
+        run: node --test quality/pr-gate-app/pr-gate-app.test.mjs
       # coverage-completeness uses the repository-pinned TypeScript compiler AST.
       # Install from the lockfile only after trusted-base classification; skip
       # lifecycle scripts because this is an untrusted PR checkout.

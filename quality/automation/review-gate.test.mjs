@@ -223,6 +223,51 @@ test('GAP v2 bindings: feedback or CI change invalidates, posting GAP does not',
   blocked(drifted, 'PR-GAP-01')
 })
 
+test('freshness App status is excluded from CI fingerprint but required from the configured publisher', () => {
+  const ci = structuredClone(snapshot().ci)
+  const context = 'PR Feedback Gate — Live Freshness'
+  const appId = 7654321
+  const appSlug = 'dogruadres-pr-gate'
+  ci.requiredContexts.push(context)
+  ci.requiredCheckPublishers.push({ context, integration_id: appId })
+  ci.statuses.push({
+    id: 98765, context, state: 'pending', updated: late,
+    creatorType: 'Bot', creatorLogin: appSlug + '[bot]'
+  })
+  const previousId = process.env.PR_GATE_APP_ID
+  const previousSlug = process.env.PR_GATE_APP_SLUG
+  try {
+    process.env.PR_GATE_APP_ID = String(appId)
+    process.env.PR_GATE_APP_SLUG = appSlug
+    assert.equal(ciSettled(ci), true, 'the App pending status is the expected in-progress preflight state')
+    const fingerprint = ciEvidenceFingerprint(ci)
+
+    const completed = structuredClone(ci)
+    const freshness = completed.statuses.find(x => x.context === context)
+    freshness.state = 'success'
+    freshness.updated = new Date(Date.parse(late) + 1000).toISOString()
+    assert.equal(ciEvidenceFingerprint(completed), fingerprint,
+      'pending-to-success freshness transition must not change the CI fingerprint it gates')
+
+    process.env.PR_GATE_APP_ID = String(appId + 1)
+    assert.equal(ciSettled(ci), false, 'ruleset expected publisher ID must match the configured App')
+
+    process.env.PR_GATE_APP_ID = String(appId)
+    process.env.PR_GATE_APP_SLUG = 'another-app'
+    assert.equal(ciSettled(ci), false, 'same context from a different bot cannot satisfy freshness')
+
+    process.env.PR_GATE_APP_SLUG = appSlug
+    const missing = structuredClone(ci)
+    missing.statuses = missing.statuses.filter(x => x.context !== context)
+    assert.equal(ciSettled(missing), false, 'required freshness status must exist')
+  } finally {
+    if (previousId === undefined) delete process.env.PR_GATE_APP_ID
+    else process.env.PR_GATE_APP_ID = previousId
+    if (previousSlug === undefined) delete process.env.PR_GATE_APP_SLUG
+    else process.env.PR_GATE_APP_SLUG = previousSlug
+  }
+})
+
 test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner dispositions', () => {
   const s0 = snapshot(), ci0 = ciEvidenceFingerprint(s0.ci)
   assert.equal(ciSettled(s0.ci), true)
