@@ -16,7 +16,9 @@ describe("M0 canonical Person first registration — Foundation transaction",()=
       }
       if(sql.includes("update da_person set mobile_version=1")){
         expect(sql).toContain("where id=? and mobile_phone=? and mobile_version=0")
-        expect(args).toEqual(["daprs_new",phone]);return mobileVersionRows
+        expect(args).toEqual(["daprs_new",phone])
+        expect(flush).toHaveBeenCalledTimes(1)
+        return mobileVersionRows
       }
       if(sql.includes("from da_verified_actor_binding where person_id=")){
         expect(args).toEqual(["daprs_new"]);return verifiedRows
