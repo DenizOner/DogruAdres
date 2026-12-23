@@ -674,9 +674,11 @@ export function ciSettled(ci) {
           latestFreshness?.state !== 'pending' ||
           latestFreshness.creatorType !== 'Bot' ||
           latestFreshness.creatorLogin !== expectedAppSlug + '[bot]') return false
+      continue
     }
     if (context === PR_FEEDBACK_GATE_CONTEXT) {
       if (requirement.integration_id !== PR_FEEDBACK_GATE_APP_ID) return false
+      continue
     }
     const key = CONTEXT_TO_KEY.get(context)
     if (!key) return false
