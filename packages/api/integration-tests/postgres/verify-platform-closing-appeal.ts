@@ -305,12 +305,16 @@ export async function verifyB22PlatformClosingAppeal(input:{
   // Native soft-delete simulates only this test-owned proof's revocation.
   // The Owner's actual login, MFA and Store authorization stay untouched.
   await q("update auth_verification set deleted_at=clock_timestamp() where id=$1 and auth_identity_id=$2",[challengeId,authId])
-  const revokedReadiness=await read(staff,mailPath)
-  assert.equal(revokedReadiness.status,200)
-  assert.equal(revokedReadiness.body?.verified_email_identity_count,0,
-    "Soft-deleted native email proof must not be treated as verified")
-  assert.equal(revokedReadiness.body?.mandatory_email_verified,false)
-  assert.equal(revokedReadiness.body?.deadline_started,false)
+  try{
+    const revokedReadiness=await read(staff,mailPath)
+    assert.equal(revokedReadiness.status,200)
+    assert.equal(revokedReadiness.body?.verified_email_identity_count,0,
+      "Soft-deleted native email proof must not be treated as verified")
+    assert.equal(revokedReadiness.body?.mandatory_email_verified,false)
+    assert.equal(revokedReadiness.body?.deadline_started,false)
+  }finally{
+    await q("update auth_verification set deleted_at=null where id=$1 and auth_identity_id=$2",[challengeId,authId])
+  }
   assert.equal((await read(browser,mailPath)).status,403,
     "Protected Owner cannot use independent platform Staff preflight")
   assert.equal((await read(staff,mailPath+"&unknown=1")).status,400)
