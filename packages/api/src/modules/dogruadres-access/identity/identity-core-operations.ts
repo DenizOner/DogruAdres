@@ -851,16 +851,6 @@ export class IdentityCoreOperations {
       mobile_phone: mobile,
     }], context)
     if (!person?.id) throw new IdentityAccessDenied()
-    const initializedMobileVersion = await sql.execute(
-      `update da_person set mobile_version=1,updated_at=clock_timestamp()
-       where id=? and mobile_phone=? and mobile_version=0
-       returning mobile_version`,
-      [person.id, mobile]
-    )
-    if (initializedMobileVersion.length !== 1 ||
-        Number(initializedMobileVersion[0].mobile_version) !== 1) {
-      throw new IdentityAccessDenied()
-    }
     await this.svc.createActorMappings([{
       actor_type: "customer",
       actor_id: customerId,
@@ -873,6 +863,20 @@ export class IdentityCoreOperations {
       throw new Error("Foundation transaction manager unavailable")
     }
     await manager.flush()
+    // createPeople applies the model's default mobile_version (0) even when
+    // this custom field is present in its input. Initialize the first
+    // registered contact version only after the Person row is flushed, using
+    // the same transaction-bound SQL connection before publishing bindings.
+    const initializedMobileVersion = await sql.execute(
+      `update da_person set mobile_version=1,updated_at=clock_timestamp()
+       where id=? and mobile_phone=? and mobile_version=0
+       returning mobile_version`,
+      [person.id, mobile]
+    )
+    if (initializedMobileVersion.length !== 1 ||
+        Number(initializedMobileVersion[0].mobile_version) !== 1) {
+      throw new IdentityAccessDenied()
+    }
     await sql.execute(
       `insert into da_login_binding
       (auth_identity_id,person_id,actor_type,actor_id,verified_at)
