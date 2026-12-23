@@ -289,6 +289,18 @@ async function verifyLinkedNativeMemberOwnerMail(input:{
   assert.ok(actor)
   assert.equal(actor.email,emailB)
   const nativeAuth=container.resolve("auth")
+  // The shared B22 primary-Owner fixture creates one verified native proof
+  // so that this Person can be provisioned under KM-09. This isolated mail
+  // retry scenario specifically needs an unverified mailbox: retire only
+  // that synthetic proof in the disposable PG16 database. The login binding,
+  // MFA factor, and authenticated browser session remain unchanged.
+  const retiredFixtureProofs=await q(
+    "update auth_verification set deleted_at=clock_timestamp(),updated_at=clock_timestamp() "+
+    "where auth_identity_id=$1 and entity_type='email' and deleted_at is null returning id",
+    [actor.auth_identity_id]
+  )
+  assert.ok(retiredFixtureProofs.length>=1,
+    "B22 disposable Owner fixture must have its synthetic verified email proof")
   const proofs=await nativeAuth.listAuthVerifications({
     auth_identity_id:actor.auth_identity_id,entity_type:"email"
   },{take:null})
