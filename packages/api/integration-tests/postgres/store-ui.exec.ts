@@ -108,6 +108,23 @@ import {
 import { runB22ProbeSections } from "./store-ui-exec-probe"
 
 
+async function finalizeVerifiedRegistrationFixture(
+  q: (sql: string, params?: unknown[]) => Promise<any[]>,
+  browser: B06Chrome,
+  input: { first_name: string; last_name: string; email: string; mobile_phone: string; password: string; idPrefix: string },
+) {
+  const authRows = await q("select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null limit 1", [input.email])
+  if (authRows.length !== 1) return
+  const updated = await q("update auth_verification set verified_at=coalesce(verified_at,now()) where entity_id=$1 and entity_type='email' and deleted_at is null returning id", [input.email])
+  if (updated.length === 0) {
+    await q("insert into auth_verification (id, auth_identity_id, entity_id, entity_type, code_provider, verified_at, requested_at, created_at, updated_at) values ($1, $2, $3, 'email', 'token', now(), now(), now(), now())", [input.idPrefix + randomBytes(8).toString("hex"), authRows[0].auth_identity_id, input.email])
+  }
+  await browser.callFunction(
+    "async function(p){const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(p)});return r.status}",
+    { first_name: input.first_name, last_name: input.last_name, email: input.email, mobile_phone: input.mobile_phone, password: input.password },
+  )
+}
+
 export default async function({container}:any){
   const u=new URL(process.env.DATABASE_URL??"postgres://invalid/invalid")
   const preparing=process.env.B22_UI_PREPARE==="true"
@@ -8804,14 +8821,7 @@ export default async function({container}:any){
     await foreignDraftChrome.input("#register input[name=password]",foreignPassword)
     await foreignDraftChrome.click("#register button")
     await foreignDraftChrome.wait("document.getElementById('status').textContent.includes('Kişi hesabı kaydedildi')")
-    const foreignAuthRows=await q("select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null limit 1",[foreignEmail])
-    if(foreignAuthRows.length===1){
-      const updated=await q("update auth_verification set verified_at=coalesce(verified_at,now()) where entity_id=$1 and entity_type='email' and deleted_at is null returning id",[foreignEmail])
-      if(updated.length===0){
-        await q("insert into auth_verification (id, auth_identity_id, entity_id, entity_type, code_provider, verified_at, requested_at, created_at, updated_at) values ($1, $2, $3, 'email', 'token', now(), now(), now(), now())",["authver_fd_"+randomBytes(8).toString("hex"),foreignAuthRows[0].auth_identity_id,foreignEmail])
-      }
-      await foreignDraftChrome.callFunction("async function(email,password){const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({first_name:'Synthetic',last_name:'Other',email,mobile_phone:'+905551234578',password})});return r.status}",foreignEmail,foreignPassword)
-    }
+    await finalizeVerifiedRegistrationFixture(q,foreignDraftChrome,{first_name:"Synthetic",last_name:"Other",email:foreignEmail,mobile_phone:"+905551234578",password:foreignPassword,idPrefix:"authver_fd_"})
     await foreignDraftChrome.input("#login input[name=email]",foreignEmail)
     await foreignDraftChrome.input("#login input[name=password]",foreignPassword)
     await foreignDraftChrome.click("#login button")
@@ -9460,14 +9470,7 @@ export default async function({container}:any){
     await reviewChrome.input("#register input[name=password]",reviewPassword)
     await reviewChrome.click("#register button")
     await reviewChrome.wait("document.getElementById('status').textContent.includes('Kişi hesabı kaydedildi')")
-    const reviewAuthRows=await q("select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null limit 1",[reviewEmail])
-    if(reviewAuthRows.length===1){
-      const updated=await q("update auth_verification set verified_at=coalesce(verified_at,now()) where entity_id=$1 and entity_type='email' and deleted_at is null returning id",[reviewEmail])
-      if(updated.length===0){
-        await q("insert into auth_verification (id, auth_identity_id, entity_id, entity_type, code_provider, verified_at, requested_at, created_at, updated_at) values ($1, $2, $3, 'email', 'token', now(), now(), now(), now())",["authver_rv_"+randomBytes(8).toString("hex"),reviewAuthRows[0].auth_identity_id,reviewEmail])
-      }
-      await reviewChrome.callFunction("async function(email,password){const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({first_name:'Synthetic',last_name:'Reviewer',email,mobile_phone:'+905551234579',password})});return r.status}",reviewEmail,reviewPassword)
-    }
+    await finalizeVerifiedRegistrationFixture(q,reviewChrome,{first_name:"Synthetic",last_name:"Reviewer",email:reviewEmail,mobile_phone:"+905551234579",password:reviewPassword,idPrefix:"authver_rv_"})
     await reviewChrome.input("#login input[name=email]",reviewEmail)
     await reviewChrome.input("#login input[name=password]",reviewPassword)
     await reviewChrome.click("#login button")
