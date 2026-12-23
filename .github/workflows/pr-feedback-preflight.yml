@@ -23,7 +23,7 @@ permissions:
   contents: read
   pull-requests: read
   issues: read
-  checks: read
+  checks: write
   statuses: read
   actions: read
 
@@ -41,7 +41,7 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
-      checks: read
+      checks: write
       statuses: read
       actions: read
     steps:
@@ -52,6 +52,7 @@ jobs:
           persist-credentials: false
 
       - name: Verify trusted gate checkout matches workflow source
+        id: trusted_checkout
         env:
           EXPECTED_WORKFLOW_SHA: ${{ github.workflow_sha }}
         shell: bash
@@ -62,6 +63,7 @@ jobs:
             echo "::error::Trusted gate checkout does not match the workflow source commit."
             exit 1
           fi
+          echo "checkout_sha=$CHECKOUT_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -73,6 +75,8 @@ jobs:
         id: input
         env:
           GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_CHECKOUT_SHA: ${{ steps.trusted_checkout.outputs.checkout_sha }}
         run: node quality/automation/review-gate-input.mjs "${{ runner.temp }}/pr-review-preflight/assessment.json"
 
       - name: Wait for this run's exact App freshness status when required
@@ -108,15 +112,42 @@ jobs:
           set -e
           cat "$OUTPUT_PATH"
           echo "exit_code=$result" >> "$GITHUB_OUTPUT"
+          printf '{"exit_code":%s}\n' "$result" > "${{ runner.temp }}/pr-review-preflight/gate-result.json"
 
       - name: Upload exact gate output
         if: ${{ always() && steps.gate.outputs.exit_code != '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-review-gate-${{ inputs.pr_number }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/pr-review-preflight/gate-output.txt
+          path: |
+            ${{ runner.temp }}/pr-review-preflight/gate-output.txt
+            ${{ runner.temp }}/pr-review-preflight/assessment.json
+            ${{ runner.temp }}/pr-review-preflight/manifest.json
+            ${{ runner.temp }}/pr-review-preflight/gate-result.json
           if-no-files-found: error
           retention-days: 3
+
+      - name: Publish exact-HEAD final delivery check
+        if: ${{ inputs.stage == 'check' && steps.input.outcome == 'success' && steps.gate.outputs.exit_code != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_TRIGGERING_ACTOR: ${{ github.triggering_actor }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_WORKFLOW: ${{ github.workflow }}
+          GITHUB_WORKFLOW_REF: ${{ github.workflow_ref }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_CHECKOUT_SHA: ${{ steps.trusted_checkout.outputs.checkout_sha }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          PR_FEEDBACK_ASSESSMENT_PATH: ${{ runner.temp }}/pr-review-preflight/assessment.json
+          PR_FEEDBACK_MANIFEST_PATH: ${{ runner.temp }}/pr-review-preflight/manifest.json
+          PR_FEEDBACK_RESULT_PATH: ${{ runner.temp }}/pr-review-preflight/gate-result.json
+          PR_FEEDBACK_OUTPUT_PATH: ${{ runner.temp }}/pr-review-preflight/gate-output.txt
+        run: node quality/automation/publish-pr-feedback-check.mjs
 
       - name: Publish run summary and enforce gate result
         if: ${{ always() }}

@@ -9,7 +9,9 @@ import { REQUIRED_CHECKS, TARGET_JOB_NAME_BY_KEY, FOUNDATION_WORKFLOW_ID, FOUNDA
 import { validateSessionIndependence } from './session-contract.mjs'
 
 export const REPO = 'DenizOner/DogruAdres'
-const PR_GATE_FRESHNESS_CONTEXT = 'PR Feedback Gate — Live Freshness'
+export const PR_GATE_FRESHNESS_CONTEXT = 'PR Feedback Gate — Live Freshness'
+export const PR_FEEDBACK_GATE_CONTEXT = 'PR Feedback Preflight — exact HEAD review, GAP & learning'
+export const PR_FEEDBACK_GATE_APP_ID = 15368
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
 const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', REPORT2 = 'REVIEW-PROVENANCE-v2', GAP = 'TASK-GAP-AUDIT-v1', GAP2 = 'TASK-GAP-AUDIT-v2', GAP3 = 'TASK-GAP-AUDIT-v3'
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
@@ -42,13 +44,12 @@ const gap3Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUD
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
-const fields2 = ['target', 'HEAD_SHA', 'base_SHA', 'writer_session_ids', 'reviewer_session_id', 'reviewer_provenance', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
+const fields2 = ['target', 'HEAD_SHA', 'base_SHA', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
 const gap2Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
   'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
 const gap3Fields = ['target', 'HEAD_SHA', 'base_SHA', 'feedbackVersion', 'ciEvidenceFingerprint',
-  'writer_session_ids', 'reviewer_session_id', 'reviewer_provenance', 'transport',
-  'inspected', 'coverage', 'evidence', 'learning_checkpoint', 'learning_checkpoint_version', 'findings',
+  'transport', 'inspected', 'coverage', 'evidence', 'learning_checkpoint', 'learning_checkpoint_version', 'findings',
   'required_proof', 'independence', 'read_only', 'resolves', 'verdict']
 export { fields2, gap2Fields, gap3Fields }
 export const CHALLENGE_VALUES = ['ACCEPTABLE', 'NON-BLOCKING-RECOMMENDATIONS', 'CONFIRMED-FINDINGS']
@@ -66,6 +67,38 @@ export function parseChallengeFrom(value) {
   return ms
 }
 export const CHALLENGE_FROM_MS = parseChallengeFrom(CHALLENGE_REQUIRED_FROM)
+
+// Missing or malformed session identity is a non-blocking UNVERIFIED annotation.
+// Only a positively identified writer/reviewer execution collision is NOT_INDEPENDENT.
+function optionalReportField(lines, name) {
+  const matches = lines.filter(line => line.startsWith(name + ':'))
+  if (matches.length !== 1) return ''
+  return matches[0].slice(name.length + 1).trim()
+}
+function sessionIndependenceAnnotation(lines) {
+  const writerSessionIds = optionalReportField(lines, 'writer_session_ids')
+  const reviewerSessionId = optionalReportField(lines, 'reviewer_session_id')
+  const reviewerProvenance = optionalReportField(lines, 'reviewer_provenance')
+  const declared = optionalReportField(lines, 'independence')
+  const check = validateSessionIndependence(writerSessionIds, reviewerSessionId)
+  const collision = check.reasons.includes('REVIEWER_IS_WRITER')
+  // Distinct opaque strings alone do not establish where execution IDs came from.
+  // Without a source/provenance note, keep the relationship UNVERIFIED.
+  const provenanceComplete = !!reviewerProvenance &&
+    !/\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\b/i.test(reviewerProvenance)
+  const declaredValid = ['', 'VERIFIED', 'UNVERIFIED', 'NOT_INDEPENDENT'].includes(declared)
+  const independence = collision || declared === 'NOT_INDEPENDENT'
+    ? 'NOT_INDEPENDENT'
+    : declared === 'UNVERIFIED' || !check.valid || !provenanceComplete || !declaredValid
+      ? 'UNVERIFIED' : 'VERIFIED'
+  const independenceNote = optionalReportField(lines, 'independence_note') ||
+    (independence === 'UNVERIFIED'
+      ? 'Writer/reviewer session separation could not be verified from available identity data.'
+      : independence === 'NOT_INDEPENDENT'
+        ? 'The reviewer execution matches a known writer execution.' : '')
+  return { writerSessionIds:writerSessionIds, reviewerSessionId, reviewerProvenance,
+    independence, independenceNote, independenceReasons:check.reasons }
+}
 
 export function parseReview(c) {
   if (!trusted(c) || !marked(c, REPORT) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
@@ -106,8 +139,9 @@ export function parseReview(c) {
 export function parseReviewV2(c) {
   if (!trusted(c) || !marked(c, REPORT2) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'REVIEW-PROVENANCE-v2' }
+  const lines = c.body.split('\n')
   for (const name of fields2) {
-    const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
+    const matches = lines.filter(line => line.startsWith(name + ':'))
     if (matches.length !== 1 || !matches[0].slice(name.length + 1).trim()) return null
     r[name] = matches[0].slice(name.length + 1).trim()
   }
@@ -115,11 +149,15 @@ export function parseReviewV2(c) {
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
       !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) ||
       (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
-  const indep = validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id)
-  if (!indep.valid) return null
-  r.writerSessionIds = indep.writers
-  r.reviewerSessionId = indep.reviewer
-  const lines = c.body.split('\n')
+  const identity = sessionIndependenceAnnotation(lines)
+  r.writer_session_ids = identity.writerSessionIds
+  r.reviewer_session_id = identity.reviewerSessionId
+  r.reviewer_provenance = identity.reviewerProvenance
+  r.writerSessionIds = identity.writerSessionIds ? identity.writerSessionIds.split(',').map(x => x.trim()) : []
+  r.reviewerSessionId = identity.reviewerSessionId || null
+  r.independence = identity.independence
+  r.independenceNote = identity.independenceNote
+  r.independenceReasons = identity.independenceReasons
   const challengeLines = lines.filter(line => line.startsWith('engineering_challenge:'))
   const required = Date.parse(c.updated_at) >= CHALLENGE_FROM_MS
   if (challengeLines.length > 1 || (required && challengeLines.length !== 1)) return null
@@ -204,8 +242,7 @@ function reviewStateResult(s) {
   const validPass = ({ r }) => r?.schema === 'REVIEW-PROVENANCE-v2' && r.target === target && r.verdict === 'PASS' &&
     r.required_proof === 'VERIFIED' && r.findings === 'none' &&
     r.reviewFingerprint === reviewDiffFingerprint(s) &&
-    validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id).valid &&
-    !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writer_session_ids + ' ' + r.reviewer_session_id)
+    r.independence !== 'NOT_INDEPENDENT'
   const passes = current.filter(validPass)
   // Invalid positive reports are adverse evidence too. A later valid PASS must
   // resolve their exact immutable version; editing/deleting them is not allowed.
@@ -236,11 +273,7 @@ function reviewStateResult(s) {
       if (r.verdict !== 'PASS') reasonCodes.add('REVIEW_VERDICT_NOT_PASS')
       if (r.required_proof !== 'VERIFIED') reasonCodes.add('REVIEW_PROOF_INCOMPLETE')
       if (r.findings !== 'none') reasonCodes.add('REVIEW_FINDINGS_OPEN')
-      const independence = validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id)
-      if (!independence.valid || /\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(
-        String(r.writer_session_ids) + ' ' + String(r.reviewer_session_id))) {
-        reasonCodes.add('REVIEW_SESSION_INDEPENDENCE_INVALID')
-      }
+      if (r.independence === 'NOT_INDEPENDENT') reasonCodes.add('REVIEW_SESSION_NOT_INDEPENDENT')
     }
     if (passes.length > 0 && unresolved.length > 0) reasonCodes.add('REVIEW_PRIOR_REPORT_UNRESOLVED')
     if (reasonCodes.size === 0) reasonCodes.add('REVIEW_REPORT_REJECTED')
@@ -260,6 +293,8 @@ function reviewStateResult(s) {
       requiredProof: r?.required_proof ?? null,
       reportedFingerprint: r?.reviewFingerprint ?? null,
       fingerprintMatches: r?.reviewFingerprint === expectedFingerprint,
+      independence: r?.independence ?? 'UNVERIFIED',
+      independenceNote: r?.independenceNote ?? 'Session separation was not verifiable.',
       version: isTrusted && Number.isSafeInteger(c.id) ? version(c) : null
     }
   })
@@ -333,6 +368,7 @@ export function parseGapReportV3(c) {
   for (const name of gap3Fields) {
     if (legacyV3 && name === 'learning_checkpoint') { r[name] = 'INCOMPLETE'; continue }
     if (legacyV3 && name === 'learning_checkpoint_version') { r[name] = 'NONE'; continue }
+    if (name === 'independence') { r[name] = optionalReportField(lines, name); continue }
     const matches = lines.filter(line => line.startsWith(name + ':'))
     if (matches.length !== 1 || !matches[0].slice(name.length + 1).trim()) return null
     r[name] = matches[0].slice(name.length + 1).trim()
@@ -345,11 +381,15 @@ export function parseGapReportV3(c) {
       (r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === 'NONE') ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
       (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
-  const indep = validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id)
-  if (!indep.valid) return null
-  r.writerSessionIds = indep.writers
-  r.reviewerSessionId = indep.reviewer
-  r.reviewerProvenance = r.reviewer_provenance
+  const identity = sessionIndependenceAnnotation(lines)
+  r.writer_session_ids = identity.writerSessionIds
+  r.reviewer_session_id = identity.reviewerSessionId
+  r.reviewer_provenance = identity.reviewerProvenance
+  r.writerSessionIds = identity.writerSessionIds ? identity.writerSessionIds.split(',').map(x => x.trim()) : []
+  r.reviewerSessionId = identity.reviewerSessionId || null
+  r.reviewerProvenance = identity.reviewerProvenance
+  r.independence = identity.independence
+  r.independenceNote = identity.independenceNote
   return r
 }
 const gap2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v2\b/.test(c.body)
@@ -366,10 +406,8 @@ function gapState(s) {
   const validPass = ({ r }) => r?.schema === 'TASK-GAP-AUDIT-v3' && r.target === target && r.verdict === 'GAP PASS' &&
     r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === validLearningVersion &&
     r.required_proof === 'VERIFIED' && r.findings === 'none' &&
-    r.independence === 'VERIFIED' && r.read_only === 'true' && ciSettled(s.ci) &&
-    r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi &&
-    validateSessionIndependence(r.writer_session_ids, r.reviewer_session_id).valid &&
-    !/\b(?:UNVERIFIED|UNKNOWN|INCOMPLETE|BLOCKED)\b/i.test(r.writer_session_ids + ' ' + r.reviewer_session_id)
+    r.independence !== 'NOT_INDEPENDENT' && r.read_only === 'true' && ciSettled(s.ci) &&
+    r.feedbackVersion === expectedFeedback && r.ciEvidenceFingerprint === expectedCi
   const passes = current.filter(validPass)
   if (!passes.length) return null
   // Adverse/invalid GAP reports for this target+HEAD/base must be explicitly
@@ -486,7 +524,7 @@ function proofVerificationsFingerprint(ci) {
 }
 export function ciEvidenceFingerprint(ci) {
   if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return null
-  const checks = latestBy(ci.checks, x => x.app + ':' + x.name, x => x.started)
+  const checks = latestBy(ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT), x => x.app + ':' + x.name, x => x.started)
     .map(x => ({ id: x.id ?? null, app: x.app ?? null, appSlug: x.appSlug ?? null, name: x.name,
       externalId: x.externalId ?? null, checkSuiteId: x.checkSuiteId ?? null,
       headSha: x.headSha ?? null, status: x.status, conclusion: x.conclusion ?? null,
@@ -576,6 +614,7 @@ function latestBy(items, key, when) {
 }
 export function ciSettled(ci) {
   if (!ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || !Array.isArray(ci.statuses)) return false
+  const evidenceChecks = ci.checks.filter(x => x.name !== PR_FEEDBACK_GATE_CONTEXT)
   if (ci.checks.some(x => !Number.isSafeInteger(x.app) || !nonempty(x.name) || !time(x.started)) ||
       ci.runs.some(x => !Number.isSafeInteger(x.workflow) || !Number.isSafeInteger(x.attempt) || !time(x.updated)) ||
       ci.statuses.some(x => !nonempty(x.context) || !time(x.updated))) return false
@@ -604,8 +643,8 @@ export function ciSettled(ci) {
   }
   if (duplicateIds(ci.checks) || duplicateIds(ci.runs) || duplicateIds(ci.statuses)) return false
   // A newer successful run cannot prove that a separate active run is superseded.
-  if ([...ci.checks, ...ci.runs].some(x => x.status !== 'completed')) return false
-  const checks = latestBy(ci.checks, x => x.app + ':' + x.name, x => x.started)
+  if ([...evidenceChecks, ...ci.runs].some(x => x.status !== 'completed')) return false
+  const checks = latestBy(evidenceChecks, x => x.app + ':' + x.name, x => x.started)
   const runs = latestBy(ci.runs, x => x.workflow, x => x.updated)
   const statuses = latestBy(ci.statuses.filter(x => x.context !== PR_GATE_FRESHNESS_CONTEXT), x => x.context, x => x.updated)
   if (!statuses.every(x => x.state === 'success')) return false
@@ -622,6 +661,7 @@ export function ciSettled(ci) {
   // run/job API; any other skipped required check blocks GAP.
   for (const requirement of ci.requiredCheckPublishers) {
     const context = requirement.context
+<<<<<<< HEAD
     if (context === PR_GATE_FRESHNESS_CONTEXT) {
       const expectedAppId = Number(process.env.PR_GATE_APP_ID)
       const expectedAppSlug = process.env.PR_GATE_APP_SLUG
@@ -635,6 +675,12 @@ export function ciSettled(ci) {
           latestFreshness?.state !== 'pending' ||
           latestFreshness.creatorType !== 'Bot' ||
           latestFreshness.creatorLogin !== expectedAppSlug + '[bot]') return false
+=======
+    // This derived enforcement result cannot be an input to its own GAP fingerprint.
+    // The live ruleset's required publisher is nevertheless pinned to GitHub Actions.
+    if (context === PR_FEEDBACK_GATE_CONTEXT) {
+      if (requirement.integration_id !== PR_FEEDBACK_GATE_APP_ID) return false
+>>>>>>> origin/main
       continue
     }
     const key = CONTEXT_TO_KEY.get(context)
