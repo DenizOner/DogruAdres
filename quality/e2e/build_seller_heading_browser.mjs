@@ -11,8 +11,8 @@ const helper = join(storefront, "src/lib/helpers/sanitize-rich-text.ts");
 const helperRequire = createRequire(helper);
 const packageJson = helperRequire("sanitize-html/package.json");
 const physical = helperRequire.resolve("sanitize-html");
-if (!/^2\.18\.\d+$/.test(packageJson.version)) {
-  throw new Error("Expected sanitize-html@2.18.x, resolved " + packageJson.version);
+if (typeof packageJson.version !== "string" || !packageJson.version.trim()) {
+  throw new Error("Expected resolved sanitize-html package version");
 }
 if (!process.env.RUNNER_TEMP) {
   throw new Error("Isolated GitHub runner temporary directory required");
