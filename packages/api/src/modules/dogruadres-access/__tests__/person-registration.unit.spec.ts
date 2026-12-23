@@ -18,9 +18,16 @@ describe("M0 canonical Person first registration — Foundation transaction",()=
         expect(args).toEqual(["daprs_new"]);return verifiedRows
       }
       if(sql.includes("insert into da_verified_actor_binding")){
+        expect(sql).toContain("values (?,?,?,'customer',?,clock_timestamp(),?)")
         expect(args[0]).toMatch(/^dabind_/)
-        expect(args.slice(1)).toEqual(["daprs_new",identity,customer])
+        expect(args.slice(1)).toEqual(["daprs_new",identity,customer,"native-email-verification"])
         expect(flush).toHaveBeenCalledTimes(1)
+        return []
+      }
+      if(sql.includes("insert into da_security_outbox")){
+        expect(sql).toContain("values(?,?,clock_timestamp())")
+        expect(args).toEqual(["security_daevt_new","daevt_new"])
+        expect(flush).toHaveBeenCalledTimes(2)
         return []
       }
       if(sql.includes("select mobile_phone from da_person")){
@@ -35,7 +42,7 @@ describe("M0 canonical Person first registration — Foundation transaction",()=
     })
     mappings=jest.fn().mockImplementation(async()=>mappingRows)
     people=jest.fn().mockResolvedValue([{id:"daprs_new"}])
-    audit=jest.fn().mockResolvedValue([])
+    audit=jest.fn().mockResolvedValue([{id:"daevt_new"}])
     service=Object.create(Access.prototype) as Access
     Object.assign(service,{
       listActorMappings:mappings,createPeople:people,
@@ -61,18 +68,35 @@ describe("M0 canonical Person first registration — Foundation transaction",()=
       expect.stringContaining("from da_login_binding where auth_identity_id"),
       expect.stringContaining("insert into da_login_binding"),
       expect.stringContaining("insert into da_verified_actor_binding"),
+      expect.stringContaining("insert into da_security_outbox"),
     ])
-    expect(flush).toHaveBeenCalledTimes(1)
+    expect(flush).toHaveBeenCalledTimes(2)
     expect(audit).toHaveBeenCalledTimes(1)
     const event=audit.mock.calls[0][0][0]
     expect(event).toMatchObject({
       actor_person_id:"daprs_new",actor_type:"customer",actor_id:customer,
       action:"person.registered",resource:"person-contact",
-      new_values:{contact_recorded:true,email_verification_claimed:false}
+      new_values:{contact_recorded:true,email_verification_claimed:true}
     })
     expect(JSON.stringify(audit.mock.calls)).not.toContain(phone)
     expect(JSON.stringify(audit.mock.calls)).not.toContain("Test Kişi")
     expect(audit.mock.calls[0][1]).toBe(context)
+  })
+  it("refuses to write a security outbox row without a persisted canonical audit identity",async()=>{
+    audit.mockResolvedValue([{}])
+    await expect(service.personalRegisterCustomer(identity,customer,phone,"Test Kişi",context))
+      .rejects.toThrow("Canonical registration audit identity unavailable")
+    expect(execute.mock.calls.some(([sql])=>String(sql).includes("insert into da_security_outbox")))
+      .toBe(false)
+    expect(flush).toHaveBeenCalledTimes(1)
+  })
+  it("refuses to write a security outbox row when canonical audit persistence returns no rows",async()=>{
+    audit.mockResolvedValue([])
+    await expect(service.personalRegisterCustomer(identity,customer,phone,"Test Kişi",context))
+      .rejects.toThrow("Canonical registration audit identity unavailable")
+    expect(execute.mock.calls.some(([sql])=>String(sql).includes("insert into da_security_outbox")))
+      .toBe(false)
+    expect(flush).toHaveBeenCalledTimes(1)
   })
   it("allows idempotent same-identity readback but never overwrites saved mobile",async()=>{
     mappingRows=[{person_id:"daprs_new"}]

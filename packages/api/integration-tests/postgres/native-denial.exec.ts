@@ -42,6 +42,8 @@ export default async function({container}:any){
       person_id:person.id,created_by_actor_type:"user",created_by_actor_id:user.id}])
     await rows("insert into da_login_binding(auth_identity_id,person_id,actor_type,actor_id,verified_at) values($1,$2,'user',$3,now())",
       [reg.authIdentity.id,person.id,user.id])
+    await rows("insert into auth_verification(id,auth_identity_id,entity_id,entity_type,code_provider,verified_at,requested_at,created_at,updated_at) values($1,$2,$3,'email','token',now(),now(),now(),now())",
+      ["authver_neg_"+suffix,reg.authIdentity.id,mail])
     const [org]=await f.createOrganizations([{name:"B22 temporary Organization "+suffix,status:"active"}])
     await f.createMemberships([{organization_id:org.id,person_id:person.id,
       role:"owner",status:"active",protected_owner:true}])

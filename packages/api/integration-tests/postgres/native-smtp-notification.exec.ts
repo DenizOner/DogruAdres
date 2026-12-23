@@ -1,9 +1,9 @@
 /** Issue #241: real Medusa exec boot + loaded subscriber + native Notification + TLS SMTP.
  * Runs only in the existing random disposable CI database. No public ingress change.
  */
-import type { ExecArgs, IAuthModuleService, INotificationModuleService } from "@medusajs/framework/types"
+import type { ExecArgs, INotificationModuleService } from "@medusajs/framework/types"
 import { AuthWorkflowEvents, ContainerRegistrationKeys, Modules } from "@medusajs/framework/utils"
-import { generateResetPasswordTokenWorkflow, requestVerificationWorkflow } from "@medusajs/core-flows"
+import { generateResetPasswordTokenWorkflow } from "@medusajs/core-flows"
 import { readFileSync } from "node:fs"
 import { createServer, TLSSocket } from "node:tls"
 import { randomBytes } from "node:crypto"
@@ -12,7 +12,7 @@ import subscriber from "../../src/subscribers/auth-verification-requested"
 import { encryptSmtpPassword } from "../../src/modules/dogruadres-access/notifications/smtp/smtp-crypto"
 import { PlatformSmtpPersistence, SmtpCredentialScopeChanged } from "../../src/modules/dogruadres-access/notifications/smtp/smtp-settings"
 import type DogruAdresAccessModuleService from "../../src/modules/dogruadres-access/service"
-import { verificationBoundarySnapshot, verifyNativeHttp } from "./native-verification-http"
+import { verifyNativeHttp, verifyPersonalRegistrationHttp } from "./native-verification-http"
 import { verifyNativePasswordResetHttp } from "./native-password-reset-http"
 
 export default async function({ container }: ExecArgs) {
@@ -129,30 +129,32 @@ export default async function({ container }: ExecArgs) {
     assert.equal(messages.length, smtpSentBefore, "No SMTP packet/message may be sent on rejected credential reuse")
     process.stdout.write("PASS SMTP native PG16 credential scope: changed endpoint without new password rejected; stored secret, settings, audit/outbox and SMTP envelope unchanged\n")
 
-    const auth: IAuthModuleService = container.resolve(Modules.AUTH)
-    const domainBefore = await verificationBoundarySnapshot(pg)
-    const identitiesBefore = Number((await pg("auth_identity").count("*").first())!.count)
     const originalPassword = "OldA9!" + randomBytes(24).toString("base64url")
-    const registration = await auth.register("emailpass", { body: { email: recipient, password: originalPassword } })
-    assert.ok(registration.success && registration.authIdentity?.id, "Synthetic native identity registration failed")
-    await requestVerificationWorkflow(container).run({ input: { auth_identity_id: registration.authIdentity!.id, entity_id: recipient, entity_type: "email", code_provider: "token" } })
-    await until(async () => (await pg("notification").where({ to: recipient, status: "success" })).length === 1)
-    assert.ok(Number(messages.length) === 1, "Native event must produce exactly one SMTP message")
-    assert.ok(messages[0].includes("first@example.invalid") && messages[0].includes("/auth/verify-email?token=") && messages[0].includes("tek kullanımlıktır"), "Verification message content/URL mismatch")
+    const registration = await verifyPersonalRegistrationHttp(container, {
+      email: recipient,
+      password: originalPassword,
+      mobilePhone: "+905551234567",
+      messages,
+      smtpRecipients: smtpRcptTo,
+    })
     const delivered = await pg("notification").where({ to: recipient, status: "success" }).first()
-    assert.ok(delivered.provider_id === "notification-smtp" && delivered.external_id, "Native result must retain SMTP message id")
-    process.stdout.write("PASS SMTP native event: requestVerificationWorkflow -> loaded subscriber -> Notification -> TLS SMTP; one message and persisted success/external_id\n")
+    assert.ok(delivered?.provider_id === "notification-smtp" && delivered.external_id,
+      "Registration must retain the native SMTP Notification receipt")
+    process.stdout.write("PASS SMTP native registration: real /personal/register -> AuthVerification workflow -> loaded subscriber -> TLS SMTP\n")
 
-    await verifyNativeHttp(container, messages[0], recipient, registration.authIdentity!.id)
-    assert.ok(Number((await pg("auth_identity").count("*").first())!.count) === identitiesBefore + 1 &&
-      JSON.stringify(await verificationBoundarySnapshot(pg)) === JSON.stringify(domainBefore),
-      "Verification acceptance must create exactly one native identity and preserve existing domain records")
-    process.stdout.write("PASS verification scope: exactly one new synthetic AuthIdentity; all existing domain rows unchanged\n")
+    await verifyNativeHttp(container, registration.message, recipient, registration.identityId, {
+      password: originalPassword,
+      messages,
+      smtpRecipients: smtpRcptTo,
+      previousMessage: registration.previousMessage,
+    })
 
+    const beforeSettingsSend = messages.length
     await pg("da_platform_smtp_settings").where({ id: "current" }).update({ from_email: "second@example.invalid", version: 2 })
     await dispatch()
-    assert.ok(Number(messages.length) === 2 && messages[1].includes("second@example.invalid"), "Next send must use changed settings without restart")
-    assert.ok(messages[1].includes(encodeURIComponent(code)), "Synthetic verification code must be URL encoded")
+    assert.equal(messages.length, beforeSettingsSend + 1, "Settings update must send exactly one next notification")
+    assert.ok(messages[beforeSettingsSend].includes("second@example.invalid"), "Next send must use changed settings without restart")
+    assert.ok(messages[beforeSettingsSend].includes(encodeURIComponent(code)), "Synthetic verification code must be URL encoded")
     process.stdout.write("PASS SMTP native runtime: persisted settings change affects next send without restart\n")
 
     for (const failure of ["auth", "network", "disabled", "provider"]) {

@@ -75,6 +75,27 @@ runs:
         MERCUR_DISABLE_TELEMETRY: "true"
       run: bun run seed
 
+    - name: Prepare native verified-email proof for synthetic real-app owner
+      if: inputs.seed == 'true'
+      working-directory: packages/api
+      shell: bash
+      env:
+        NODE_ENV: test
+        JWT_SECRET: supersecret
+        COOKIE_SECRET: supersecret
+        MERCUR_DISABLE_TELEMETRY: "true"
+        DOGRUADRES_IDENTITY_ENABLED: "true"
+        DOGRUADRES_PUBLIC_ORIGIN: "http://127.0.0.1:9000"
+        DOGRUADRES_PRIVATE_API: "http://127.0.0.1:9001"
+        REALAPP_SEED_PASSWORD: "RealAppCIUser2026!"
+      run: |
+        set -euo pipefail
+        export JWT_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+        export COOKIE_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+        export DOGRUADRES_INVITATION_SECRET="$(node -e "process.stdout.write(require('node:crypto').randomBytes(48).toString('hex'))")"
+        export DOGRUADRES_MFA_ENCRYPTION_KEY="$(node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))")"
+        bunx medusa exec ./src/scripts/realapp-seed-native-proof.ts
+
     - name: Provision Foundation person + organization for real login flows
       if: inputs.seed == 'true'
       working-directory: packages/api
