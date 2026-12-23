@@ -11,7 +11,7 @@ import path from "node:path"
 export const PRODUCER_DEFINITIONS = {
   "b22-browser-core": {
     artifactName: "b22-core-provenance",
-    jobWorkflowName: "B22 Chrome Core — Store, Buyer, Seller & ClamAV",
+    jobWorkflowName: "Chrome Core — Store, Buyer, Seller & Document Scanner",
     tests: [
       {
         id: "foundation-medusa-cli:b22",

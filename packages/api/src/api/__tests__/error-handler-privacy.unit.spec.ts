@@ -67,7 +67,21 @@ describe("middlewares errorHandler privacy and Cache-Control", () => {
   it("does not match unrelated prefixes like /personalized", () => {
     const res = makeRes()
     const next = jest.fn()
-    handleError({ type: "unknown_x" }, { path: "/personalized" } as any, res, next)
+    const logger = { error: jest.fn(), info: jest.fn() }
+    const req = {
+      path: "/personalized",
+      scope: { resolve: jest.fn(() => logger) },
+    }
+    const err = { type: "unknown_x" }
+    handleError(err, req as any, res, next)
     expect(res.headers["cache-control"]).toBeUndefined()
+    expect(res.statusCode).toBe(500)
+    expect(res.body).toEqual({
+      code: "unknown_error",
+      type: "unknown_error",
+      message: "An unknown error occurred.",
+    })
+    expect(req.scope.resolve).toHaveBeenCalledWith("logger")
+    expect(logger.error).toHaveBeenCalledWith(err)
   })
 })

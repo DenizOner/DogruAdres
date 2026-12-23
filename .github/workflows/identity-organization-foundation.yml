@@ -1274,7 +1274,7 @@ jobs:
     # Dedicated parallel job for real Chrome, WCAG axe-core, ClamAV and UI acceptance.
     needs: static
     if: ${{ always() && !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.scope != 'closure-20x') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && (needs.static.result != 'success' || needs.static.outputs.decision_b22_browser == 'RUN' || needs.static.outputs.decision_b22_browser == 'FULL_FALLBACK'))) }}
-    name: B22 Chrome Core — Store, Buyer, Seller & ClamAV
+    name: Chrome Core — Store, Buyer, Seller & Document Scanner
     runs-on: ubuntu-24.04
     # Full main-child trial legitimately takes ~24m (see pg16 harness budget
     # evidence) plus ClamAV/setup steps; 25m truncated it mid-run.

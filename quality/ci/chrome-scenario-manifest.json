@@ -5,7 +5,7 @@
   "sourceExtraction": "Only direct line-start B22 markers, the exact PG16 Medusa bootstrap PASS marker, and the exact R1 activation fixture PASS marker emitted by process.stdout.write/console.log string literals are inventoried.",
   "sourceEvidenceLimit": "A source marker declaration is not proof it ran in a particular Actions attempt. Runtime execution is established by the exact producer artifact/log and successful job conclusion.",
   "executionBoundary": {
-    "workflowJob": "B22 Chrome Core — Store, Buyer, Seller & ClamAV",
+    "workflowJob": "Chrome Core — Store, Buyer, Seller & Document Scanner",
     "suite": "packages/api/integration-tests/postgres/foundation-medusa-cli.pg16.test.ts",
     "mainFile": "packages/api/integration-tests/postgres/store-ui.exec.ts",
     "fixture": "one task-owned PG16/Medusa/Chrome/Redis context shared by the B22 UI flow and local acceptance helpers",

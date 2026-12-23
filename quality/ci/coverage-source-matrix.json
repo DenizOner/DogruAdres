@@ -77,7 +77,7 @@
       "requiredCheck": "B22 browser acceptance and document scanner — Chrome and ClamAV",
       "requiredFiles": [],
       "requiredWorkflowText": [
-        "name: B22 Chrome Core — Store, Buyer, Seller & ClamAV",
+        "name: Chrome Core — Store, Buyer, Seller & Document Scanner",
         "name: B22 browser acceptance and document scanner — Chrome and ClamAV"
       ]
     },
@@ -297,7 +297,7 @@
       "requiredCheck": "B22 browser acceptance and document scanner — Chrome and ClamAV",
       "requiredFiles": [],
       "requiredWorkflowText": [
-        "name: B22 Chrome Core — Store, Buyer, Seller & ClamAV",
+        "name: Chrome Core — Store, Buyer, Seller & Document Scanner",
         "name: B22 browser acceptance and document scanner — Chrome and ClamAV"
       ]
     },

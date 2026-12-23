@@ -562,7 +562,7 @@ test("REUSED is disabled: draft aggregate success with skipped producers never r
     name === aggregateName ? {} : { status: "completed", conclusion: "skipped" });
   api.state.jobs = [
     api.jobFor("Foundation static checks", 11111),
-    aggregateJob("B22 Chrome Core — Store, Buyer, Seller & ClamAV"),
+    aggregateJob("Chrome Core — Store, Buyer, Seller & Document Scanner"),
     aggregateJob(aggregateName)];
   api.state.runAttempt = 1;
   installFetch(t, api.request);
