@@ -34,22 +34,27 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
   await independent.input("#register input[name=password]",password)
   await independent.click("#register button")
   await independent.wait("document.getElementById('status').textContent.includes('Kişi hesabı kaydedildi')")
+  const authRows=await q(
+    "select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null limit 1",
+    [email]
+  )
+  assert.equal(authRows.length,1,"Registered independent reviewer must have an emailpass auth identity")
+  const reviewerAuthId=authRows[0].auth_identity_id
   const updatedProof=await q(
     "update auth_verification set verified_at=coalesce(verified_at,now()) where entity_id=$1 and entity_type='email' and deleted_at is null returning id",
     [email]
   )
   if(updatedProof.length===0){
-    const authRows=await q(
-      "select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null limit 1",
-      [email]
-    )
-    assert.equal(authRows.length,1,"Registered independent reviewer must have an emailpass auth identity")
     await q(
       "insert into auth_verification (id, auth_identity_id, entity_id, entity_type, code_provider, verified_at, requested_at, created_at, updated_at) "+
       "values ($1, $2, $3, 'email', 'token', now(), now(), now(), now())",
-      ["authver_cr_"+randomBytes(8).toString("hex"),authRows[0].auth_identity_id,email]
+      ["authver_cr_"+randomBytes(8).toString("hex"),reviewerAuthId,email]
     )
   }
+  await q(
+    "update da_login_binding set verified_at=coalesce(verified_at,now()) where auth_identity_id=$1 and revoked_at is null",
+    [reviewerAuthId]
+  )
   await independent.input("#login input[name=email]",email)
   await independent.input("#login input[name=password]",password)
   await independent.click("#login button")
