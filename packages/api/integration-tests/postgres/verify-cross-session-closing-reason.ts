@@ -49,7 +49,7 @@ export async function verifyCrossSessionClosingReason(input:{
       const loginHidden=await browser.eval("document.getElementById('login')?.hidden")
       const wsHidden=await browser.eval("document.getElementById('workspace')?.hidden")
       const recent=browser.http.slice(-6).map(r=>`${r.method} ${r.path} -> ${r.status}`).join("; ")
-      throw new Error(`loginExisting(${personId}) challenge timeout; status=${JSON.stringify(status)} loginHidden=${loginHidden} wsHidden=${wsHidden} recent=[${recent}]`,{cause:err})
+      throw new Error(`loginExisting(${personId}) challenge timeout; status=${JSON.stringify(status)} loginHidden=${loginHidden} wsHidden=${wsHidden} recent=[${recent}] (${err instanceof Error ? err.message : String(err)})`)
     }
     await browser.input("#challenge input[name=code]",await otpSource.nextLoginOtp())
     await browser.click("#challenge button")
