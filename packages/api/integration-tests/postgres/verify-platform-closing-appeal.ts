@@ -1175,6 +1175,9 @@ export async function verifyB22PlatformClosingAppeal(input:{
     "sonuçlanmamış itiraz veya üst inceleme mevcut",
     ["itiraz kabul edildi; ayrıca kapatma uygulanamaz"])
 
+  // Restore Owner A's native email proof before B20 re-logs in as Owner A.
+  await q("update auth_verification set deleted_at=null where id=$1 and auth_identity_id=$2",[challengeId,authId])
+
   // The two real strong browser Persons now share this verified Owner Org.
   // Reuse the task's existing isolated PG16 and native Chrome sessions for B20,
   // without editing the shared #263 B22 runner or creating a second test DB.
