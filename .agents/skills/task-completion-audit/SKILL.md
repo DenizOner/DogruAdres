@@ -22,9 +22,9 @@ HEAD_SHA: <full SHA>
 base_SHA: <full SHA>
 feedbackVersion: <64-hex from review-gate snapshot, GAP-excluded>
 ciEvidenceFingerprint: <64-hex from review-gate snapshot, settled CI only>
-writer_session_ids: <virgülle ayrılmış writer execution identity token'ları>
-reviewer_session_id: <writer token'larından farklı read-only reviewer execution identity token'ı>
-reviewer_provenance: <her token'ın kaynağı: native | task-issued | owner-attested-retrospective; tarih/context ve varsa execution referansı>
+writer_session_ids: <varsa bilinen writer execution identity token'ları; yoksa boş bırak veya alanı atla>
+reviewer_session_id: <varsa read-only reviewer execution identity token'ı>
+reviewer_provenance: <varsa kimlik kaynağı/context; bilinmeyen bilgi uydurulmaz>
 transport: <access path>
 inspected: <complete coverage incl. unchanged dependencies>
 coverage: <requirement-by-requirement GAP coverage>
@@ -33,19 +33,22 @@ learning_checkpoint: VERIFIED | FINDINGS | INCOMPLETE
 learning_checkpoint_version: <64-hex exact parsed checkpoint digest | NONE if missing/unreadable>
 findings: none | <real gaps only>
 required_proof: VERIFIED | INCOMPLETE
-independence: VERIFIED | UNVERIFIED
+independence: VERIFIED | UNVERIFIED | NOT_INDEPENDENT
+independence_note: <UNVERIFIED ise kısa bilgilendirme şerhi>
 read_only: true
 resolves: none | <comma-separated adverse report versions this PASS reconciles>
 verdict: GAP PASS | GAP FINDINGS | GAP BLOCKED
 ```
 
-Execution identity contract (same semantics as root AGENTS.md and independent-pr-review):
-- Use native provider session IDs when exposed; otherwise the Task Lead issues a unique opaque token **before** each writer/reviewer invocation and includes it in that execution's prompt.
-- For already-completed legacy executions without native IDs or pre-issued tokens, a retrospective token is permitted only after the Product Owner explicitly attests that the complete writer set and reviewer were separately initiated. When individual writers cannot be reliably enumerated, one clearly labelled writer-set attestation token may represent the complete set.
-- The `writer_session_ids` / `writerSessionIds` and reviewer fields carry opaque execution identity tokens, not necessarily provider-native session IDs. Disclose the source of each token in provenance; never imply task-issued or owner-attested tokens are native IDs.
-- Same execution token for writer and reviewer remains BLOCKED. Blank/duplicate/placeholder values remain invalid. The gate validates shape and token distinctness; the independent reviewer must inspect provenance and the owner attestation rather than treating parser success as authentication.
+Execution identity annotation (same semantics as root AGENTS.md and independent-pr-review):
+- Record native or already-available execution IDs when present; writer and reviewer identity fields may be omitted when unavailable.
+- Never fabricate historical IDs, mint retrospective tokens, or request Product Owner attestation.
+- If writer/reviewer separation cannot be established, set `independence: UNVERIFIED` and add a brief note. This is informational only and does not block GAP PASS or parent-task completion.
+- If the same execution is positively identified on both sides, set `independence: NOT_INDEPENDENT`; that receipt cannot claim an independent PASS.
+- `UNVERIFIED` is not the same as a missing source, missing acceptance proof or incomplete audit. Those substantive gaps continue to block PASS.
 
-`review-gate.mjs check` requires a valid v3 `GAP PASS` (`PR-GAP-01`) whose `feedbackVersion`, `ciEvidenceFingerprint` and `learning_checkpoint_version` are independently recomputed by the gate (never trusted from the report); the checkpoint digest must match the current valid final learning record, and any later checkpoint edit invalidates GAP although the slot is excluded from feedbackVersion; legacy v1/v2 reports cannot authorize a new merge. `GAP FINDINGS`/`GAP BLOCKED`, stale HEAD/base/feedback/CI bindings, unresolved writers/reviewer, non-verified independence, pending/unsettled CI or non-read-only reports block merge. Posting the GAP report itself does not change its feedbackVersion (GAP reports and the learning slot are excluded); CI progress alone does not change feedbackVersion but does change the CI fingerprint. Real defects are fixed by the Task Lead, affected tests rerun, and GAP repeated on the new exact HEAD. Category B optional recommendations alone never block GAP PASS. Any source/test/feedback/base or relevant settled-CI evidence change after the report invalidates it. For multi-PR parent outcomes the integrated parent GAP (§1–5) additionally covers the combined result and does not gratuitously block safe individual PR merges.
+
+`review-gate.mjs check` requires a valid v3 `GAP PASS` (`PR-GAP-01`) whose `feedbackVersion`, `ciEvidenceFingerprint` and `learning_checkpoint_version` are independently recomputed by the gate (never trusted from the report); the checkpoint digest must match the current valid final learning record, and any later checkpoint edit invalidates GAP although the slot is excluded from feedbackVersion; legacy v1/v2 reports cannot authorize a new merge. `GAP FINDINGS`/`GAP BLOCKED`, stale HEAD/base/feedback/CI bindings, a positively identified same-session writer/reviewer, pending/unsettled CI or non-read-only reports block merge. Missing or unverifiable session IDs are recorded as a non-blocking `UNVERIFIED` annotation. Posting the GAP report itself does not change its feedbackVersion (GAP reports and the learning slot are excluded); CI progress alone does not change feedbackVersion but does change the CI fingerprint. Real defects are fixed by the Task Lead, affected tests rerun, and GAP repeated on the new exact HEAD. Category B optional recommendations alone never block GAP PASS. Any source/test/feedback/base or relevant settled-CI evidence change after the report invalidates it. For multi-PR parent outcomes the integrated parent GAP (§1–5) additionally covers the combined result and does not gratuitously block safe individual PR merges.
 
 ## 0.5 Five non-substitutable verification layers
 
@@ -78,9 +81,9 @@ Freeze the actual authorized integrated source: live branch ref, full HEAD and t
 
 ## 3. Independent delegation (English command)
 
-Send the independent read-only reviewer the following instantiated directive. Supply original sources first and hold the Task Lead's scope matrix, findings and completion claims until the reviewer has independently derived the requirement inventory and traced actual implementation. The Task Lead cannot author the independent receipt; the reviewer must not have authored/fixed the audited work. Distinct execution identity tokens and truthful provenance matter, not different display names or shared GitHub credentials. Prefer native opaque provider session IDs. If a platform hides them, use task-issued opaque tokens minted before each execution and injected into its task prompt. For legacy runs only, the Product Owner may explicitly attest that the complete writer set and reviewer were separately initiated; use one token per known writer or one clearly labelled writer-set attestation token when the legacy set cannot be reliably enumerated. Never represent task-issued or owner-attested tokens as native IDs.
+Send the independent read-only reviewer the following instantiated directive. Supply original sources first and hold the Task Lead's scope matrix, findings and completion claims until the reviewer has independently derived the requirement inventory and traced actual implementation. The Task Lead cannot author the independent receipt; the reviewer should not have authored/fixed the audited work. Record native or already-available execution IDs when present. If identity evidence is unavailable, mark `UNVERIFIED` with a note rather than requesting Product Owner attestation or inventing tokens. A positively identified same execution cannot claim independent PASS.
 
-> **Independent Task Completion / GAP Audit — STRICT READ-ONLY.** Repository: DenizOner/DogruAdres. Parent task: <identity>. Audit target: <authorized integrated ref, exact full HEAD/tree and baseline where applicable>. You did not author or fix this work. Read the complete original user request and all applicable amendments, referenced Issues, Discussions, decisions, ADRs and authorized exclusions: <versioned original source references and private source bundle access>. Independently derive every mandatory requirement and applicable acceptance criterion, with source provenance, including any not represented in the implementation plan. Trace each requirement against the actual integrated code and deliverables, including unchanged or missing functionality. Verify actual positive/negative user journeys, frontend/backend/API/persistence, authorization/isolation, integration, lifecycle, failure, concurrency, accessibility, regressions and executed test evidence as applicable; do not infer runtime success from source or mocks. Verify joint behavior across the contributing slices/PRs. Only after independently deriving the inventory and source findings, reconcile the Task Lead's manifest, author claims and exact acceptance evidence. Identify every missing, partial, incorrect, unverified or unauthorized behavior; distinguish absent product functionality from missing proof. Return TASK-COMPLETION-PROVENANCE-v2 with a complete requirement/criterion matrix, source/implementation/test references, actual independence, exact target, all findings, any Category B engineering recommendations in the optional `engineeringRecommendations` property, and explicit prior-report reconciliation. PASS only with all mandatory requirements individually complete, sufficient applicable proof and no unresolved in-scope findings. Remain strictly read-only; no file/ref/DB mutation, mutating tests, CI triggers, issue closure, thread resolution or merge. Missing sources/proof/separation block PASS. Return the receipt and detailed findings to the Task Lead; do not publish sensitive evidence.
+> **Independent Task Completion / GAP Audit — STRICT READ-ONLY.** Repository: DenizOner/DogruAdres. Parent task: <identity>. Audit target: <authorized integrated ref, exact full HEAD/tree and baseline where applicable>. You did not author or fix this work. Read the complete original user request and all applicable amendments, referenced Issues, Discussions, decisions, ADRs and authorized exclusions: <versioned original source references and private source bundle access>. Independently derive every mandatory requirement and applicable acceptance criterion, with source provenance, including any not represented in the implementation plan. Trace each requirement against the actual integrated code and deliverables, including unchanged or missing functionality. Verify actual positive/negative user journeys, frontend/backend/API/persistence, authorization/isolation, integration, lifecycle, failure, concurrency, accessibility, regressions and executed test evidence as applicable; do not infer runtime success from source or mocks. Verify joint behavior across the contributing slices/PRs. Only after independently deriving the inventory and source findings, reconcile the Task Lead's manifest, author claims and exact acceptance evidence. Identify every missing, partial, incorrect, unverified or unauthorized behavior; distinguish absent product functionality from missing proof. Return TASK-COMPLETION-PROVENANCE-v2 with a complete requirement/criterion matrix, source/implementation/test references, actual independence, exact target, all findings, any Category B engineering recommendations in the optional `engineeringRecommendations` property, and explicit prior-report reconciliation. PASS only with all mandatory requirements individually complete, sufficient applicable proof and no unresolved in-scope findings. Unverified session identity is an informational annotation; a positively identified same-session reviewer is not an independent PASS. Remain strictly read-only; no file/ref/DB mutation, mutating tests, CI triggers, issue closure, thread resolution or merge. Missing sources or substantive acceptance proof block PASS; unverified session identity alone does not. Return the receipt and detailed findings to the Task Lead; do not publish sensitive evidence.
 
 That inheritance includes the independent-pr-review Engineering Challenge Pass as scoped to the audited integrated result: confirmed in-scope engineering findings are in-scope GAP findings (`findings[]`), while Category B non-blocking recommendations go only in the optional `engineeringRecommendations` property — never in `findings[]`, which must remain empty for a PASS — and never make a requirement incomplete by themselves. `reportVersion` covers the whole parsed report, so recommendations are immutable once issued; the gate validates their shape when present and ignores the property when absent (historical reports).
 
@@ -97,7 +100,7 @@ Scope JSON (`TASK-SCOPE-v1`):
   "schema": "TASK-SCOPE-v1",
   "task": "<stable parent ID>",
   "outcome": "<authorized deliverable and completion boundary>",
-  "writers": ["<writer execution identity tokens: native provider ID or pre-issued task token; legacy owner-attested token only with explicit Product Owner attestation>"],
+  "writers": ["<known writer execution identity tokens, when available; use [] when unavailable>"],
   "ref": "refs/heads/main",
   "sources": [{"id":"S1","kind":"assignment","reference":"<original source>","revision":"<version>","file":"<private absolute path>","sha256":"<64 hex>"}],
   "requirements": [{"id":"R1","description":"<requirement>","sources":["S1"],"disposition":"required","criteria":[{"id":"C1","description":"<acceptance criterion>","proof":"executed"}]}],
@@ -143,11 +146,12 @@ Independent report JSON (`TASK-COMPLETION-PROVENANCE-v2`):
   "scopeVersion":"<snapshot scopeVersion>",
   "historyVersion":"<snapshot historyVersion>",
   "target":{"repository":"DenizOner/DogruAdres","ref":"refs/heads/main","head":"<40 hex>","tree":"<40 hex>"},
-  "reviewerSessionId":"<distinct reviewer execution identity token; native or task-issued before invocation, legacy retrospective only with explicit Product Owner attestation>",
-  "writerSessionIds":["<all writer execution identity tokens; source of each disclosed in reviewerProvenance>"],
-  "independence":"VERIFIED",
+  "reviewerSessionId":"<optional reviewer execution identity token when available>",
+  "writerSessionIds":["<optional known writer execution identity tokens; omit or use [] when unavailable>"],
+  "independence":"UNVERIFIED",
   "readOnly":true,
-  "reviewerProvenance":"<token source for every writer/reviewer identity: native | task-issued | owner-attested-retrospective; explicit Product Owner attestation for legacy tokens; execution separation/context and reference if available>",
+  "reviewerProvenance":"<optional provenance for identity evidence actually available>",
+  "independenceNote":"<brief note when identity separation cannot be verified>",
   "sources":["S1"],
   "rows":[{"id":"R1","sources":["S1"],"status":"COMPLETE","implementation":["<exact source lines or artifact evidence>"],"criteria":[{"id":"C1","status":"VERIFIED","proof":"executed","evidence":["<exact target, actual command/run, exit/result and assertions>"]}]}],
   "reconciles":[
