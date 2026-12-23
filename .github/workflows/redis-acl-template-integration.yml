@@ -1,0 +1,306 @@
+name: Redis ACL template integration
+
+on:
+  pull_request:
+    paths:
+      - "infra/redis/**"
+      - "docs/operations/redis-host-hardening.md"
+      - "quality/ci/redis-hardening-contract.test.mjs"
+      - ".github/workflows/redis-acl-template-integration.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: redis-acl-template-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  redis-acl-template:
+    name: Redis 7.4 ACL template — isolated Docker integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact PR revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Redis hardening contract tests
+        run: node --test quality/ci/redis-hardening-contract.test.mjs
+
+      - name: Load hardened Redis config and verify ACL, persistence and loopback boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          ACL_FILE="$RUNNER_TEMP/dogruadres-redis-users.acl"
+          CONF_FILE="$RUNNER_TEMP/dogruadres-redis.conf"
+          DATA_VOLUME="dogruadres-redis-acl-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          RESTORE_VOLUME="dogruadres-redis-restore-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          REDIS_NETWORK="dogruadres-redis-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          BACKUP_ARCHIVE="$RUNNER_TEMP/dogruadres-redis-data-$GITHUB_RUN_ID.tar.gz"
+          ACTIVE_VOLUME="$DATA_VOLUME"
+          SESSION_PASS="$(openssl rand -hex 32)"
+          EVENTS_PASS="$(openssl rand -hex 32)"
+          HEALTH_PASS="$(openssl rand -hex 32)"
+          HEALTH_FILE="$RUNNER_TEMP/dogruadres-redis-health-password"
+          OBSERVER_PASS="$(openssl rand -hex 32)"
+          PERSISTENCE_KEY="ci:redis-hardening:persistence-probe"
+          PERSISTENCE_VALUE="$(openssl rand -hex 24)"
+          trap 'docker rm -f redis-acl-template-test >/dev/null 2>&1 || true; docker volume rm "$DATA_VOLUME" "$RESTORE_VOLUME" >/dev/null 2>&1 || true; docker network rm "$REDIS_NETWORK" >/dev/null 2>&1 || true; rm -f "$ACL_FILE" "$CONF_FILE" "$HEALTH_FILE" "$BACKUP_ARCHIVE"' EXIT
+
+          sed \
+            -e "s/REPLACE_WITH_STRONG_SESSION_PASSWORD/$SESSION_PASS/" \
+            -e "s/REPLACE_WITH_STRONG_EVENTS_PASSWORD/$EVENTS_PASS/" \
+            -e "s/REPLACE_WITH_STRONG_HEALTH_PASSWORD/$HEALTH_PASS/" \
+            infra/redis/users.acl.template > "$ACL_FILE"
+          printf '%s\n' "$HEALTH_PASS" > "$HEALTH_FILE"
+          # This privileged observer exists only in the disposable CI container.
+          # It is never written to the checked-in ACL template or used by apps.
+          printf '%s\n' "user ci_observer on >$OBSERVER_PASS resetkeys resetchannels +@all ~* &*" >> "$ACL_FILE"
+          cp infra/redis/redis.hardened.conf.template "$CONF_FILE"
+          chmod 600 "$ACL_FILE" "$CONF_FILE" "$HEALTH_FILE"
+          REDIS_UID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -u redis')"
+          REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
+          sudo chown "$REDIS_UID:$REDIS_GID" "$ACL_FILE" "$CONF_FILE" "$HEALTH_FILE"
+          docker volume create "$DATA_VOLUME" >/dev/null
+          docker network create --opt com.docker.network.bridge.enable_ip_masquerade=false --opt com.docker.network.bridge.enable_icc=false "$REDIS_NETWORK" >/dev/null
+
+          start_redis() {
+            docker run -d \
+              --name redis-acl-template-test \
+              --network "$REDIS_NETWORK" \
+              --network-alias redis \
+              --publish 127.0.0.1:16379:6379 \
+              --health-cmd 'REDISCLI_AUTH="$(cat /run/secrets/redis-health-password)" redis-cli --user redis_health --raw PING | grep -qx PONG' \
+              --health-interval 5s \
+              --health-timeout 3s \
+              --health-retries 5 \
+              --volume "$ACTIVE_VOLUME:/data" \
+              --volume "$ACL_FILE:/usr/local/etc/redis/users.acl:ro" \
+              --volume "$CONF_FILE:/usr/local/etc/redis/redis.conf:ro" \
+              --volume "$HEALTH_FILE:/run/secrets/redis-health-password:ro" \
+              redis:7.4.12-alpine \
+              redis-server /usr/local/etc/redis/redis.conf >/dev/null
+          }
+
+          wait_redis() {
+            for attempt in $(seq 1 30); do
+              state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
+              health_state="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' redis-acl-template-test 2>/dev/null || true)"
+              [ "$state" = "running" ] && [ "$health_state" = "healthy" ] && break
+              sleep 1
+            done
+            state="$(docker inspect --format '{{.State.Status}}' redis-acl-template-test 2>/dev/null || true)"
+            health_state="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}missing{{end}}' redis-acl-template-test 2>/dev/null || true)"
+            if [ "$state" != "running" ] || [ "$health_state" != "healthy" ]; then
+              echo "FAIL: hardened Redis config/ACL healthcheck did not become healthy (state=$state health=$health_state)"
+              docker inspect --format 'container_error={{.State.Error}}' redis-acl-template-test 2>/dev/null || true
+              docker logs --tail=40 redis-acl-template-test 2>/dev/null || true
+              return 1
+            fi
+          }
+
+          config_value() {
+            docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+              redis-cli --user ci_observer --raw CONFIG GET "$1" | tail -n 1
+          }
+
+          docker network inspect "$REDIS_NETWORK" | node -e '
+            let raw = "";
+            process.stdin.on("data", d => raw += d);
+            process.stdin.on("end", () => {
+              const network = JSON.parse(raw)[0];
+              if (network.Driver !== "bridge" || network.Internal !== false || network.Options?.["com.docker.network.bridge.enable_ip_masquerade"] !== "false" ||
+                  network.Options?.["com.docker.network.bridge.enable_icc"] !== "false") process.exit(1);
+              console.log("PASS: Redis has a dedicated bridge, NAT and inter-container communication are disabled, and the loopback host port remains reachable");
+            });
+          '
+
+          start_redis
+          wait_redis
+
+          # Exercise the exact Medusa 2.22.3 transitive session-store packages
+          # without installing dependencies into the repository checkout.
+          SESSION_NPM_PREFIX="$RUNNER_TEMP/redis-session-acl"
+          npm install --prefix "$SESSION_NPM_PREFIX" --ignore-scripts --no-audit --no-fund --no-save --package-lock=false \
+            ioredis@5.11.1 connect-redis@5.2.0 express-session@1.19.0
+          node -e '
+            const net = require("node:net");
+            const socket = net.connect(16379, "127.0.0.1");
+            socket.setTimeout(3000);
+            socket.once("connect", () => { socket.destroy(); process.stdout.write("PASS: runner can reach the loopback-published Redis port.\\n"); });
+            socket.once("error", (error) => { process.stderr.write("FAIL: runner cannot reach Redis loopback publish: " + error.code + "\\n"); process.exit(1); });
+            socket.once("timeout", () => { process.stderr.write("FAIL: Redis loopback publish connect timed out.\\n"); socket.destroy(); process.exit(1); });
+          '
+          set +e
+          NODE_PATH="$SESSION_NPM_PREFIX/node_modules" \
+            REDIS_SESSION_TEST_URL="redis://medusa_session:$SESSION_PASS@127.0.0.1:16379" \
+            node quality/ci/redis-session-acl.integration.cjs
+          session_status=$?
+          set -e
+          if [ "$session_status" -ne 0 ]; then
+            echo "Session ACL integration failed; sanitized Redis ACL LOG follows."
+            docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+              redis-cli --json --user ci_observer ACL LOG 20 |
+              node -e '
+                let raw = "";
+                process.stdin.on("data", d => raw += d);
+                process.stdin.on("end", () => {
+                  try {
+                    const rows = JSON.parse(raw);
+                    process.stdout.write(JSON.stringify(rows.map(row => ({
+                      reason: row.reason ?? null,
+                      username: row.username ?? null,
+                      object: row.object ?? null,
+                      context: row.context ?? null
+                    })), null, 2) + "\\n");
+                  } catch {
+                    process.stdout.write("ACL LOG could not be parsed; raw output suppressed.\\n");
+                  }
+                });
+              '
+            exit "$session_status"
+          fi
+
+          docker inspect redis-acl-template-test | REDIS_NETWORK="$REDIS_NETWORK" node -e '
+            let raw = "";
+            process.stdin.on("data", d => raw += d);
+            process.stdin.on("end", () => {
+              const c = JSON.parse(raw)[0];
+              const binding = c.NetworkSettings?.Ports?.["6379/tcp"]?.[0];
+              const config = c.Mounts?.find(m => m.Destination === "/usr/local/etc/redis/redis.conf");
+              const data = c.Mounts?.find(m => m.Destination === "/data");
+              const networks = Object.keys(c.NetworkSettings?.Networks ?? {});
+              const expectedNetwork = process.env.REDIS_NETWORK;
+              if (!binding || binding.HostIp !== "127.0.0.1" || binding.HostPort !== "16379" ||
+                  !config || config.RW !== false || !data || data.Type !== "volume" ||
+                  networks.length !== 1 || networks[0] !== expectedNetwork) process.exit(1);
+              console.log("PASS: config mounted read-only, persistent named volume attached, host publish loopback-only, sole dedicated Docker network attached");
+            });
+          '
+
+          set +e
+          unauth="$(docker exec redis-acl-template-test redis-cli --raw PING 2>&1)"
+          unauth_rc=$?
+          set -e
+          if ! printf '%s' "$unauth" | grep -qi 'NOAUTH\|Authentication required'; then
+            echo "FAIL: default user did not reject unauthenticated PING (exit=$unauth_rc)"
+            exit 1
+          fi
+
+          # Session identity must not be a healthcheck or queue account.
+          set +e
+          session_ping="$(docker exec -e REDISCLI_AUTH="$SESSION_PASS" redis-acl-template-test \
+            redis-cli --user medusa_session --raw PING 2>&1)"
+          session_ping_rc=$?
+          set -e
+          if ! printf '%s' "$session_ping" | grep -qi 'NOPERM'; then
+            echo "FAIL: medusa_session unexpectedly received PING permission (exit=$session_ping_rc)"
+            exit 1
+          fi
+
+          # Event Bus identity may PING and operate only on its BullMQ/staging
+          # namespaces; it must not enumerate or read unrelated Redis keys.
+          event_ping="$(docker exec -e REDISCLI_AUTH="$EVENTS_PASS" redis-acl-template-test \
+            redis-cli --user medusa_events --raw PING)"
+          test "$event_ping" = "PONG"
+
+          for account in medusa_session medusa_events; do
+            case "$account" in
+              medusa_session) password="$SESSION_PASS" ;;
+              medusa_events) password="$EVENTS_PASS" ;;
+            esac
+            set +e
+            outside="$(docker exec -e REDISCLI_AUTH="$password" redis-acl-template-test \
+              redis-cli --user "$account" --raw GET "outside-application:key" 2>&1)"
+            outside_rc=$?
+            scan="$(docker exec -e REDISCLI_AUTH="$password" redis-acl-template-test \
+              redis-cli --user "$account" --raw SCAN 0 2>&1)"
+            scan_rc=$?
+            set -e
+            if ! printf '%s' "$outside" | grep -qi 'NOPERM' || ! printf '%s' "$scan" | grep -qi 'NOPERM'; then
+              echo "FAIL: $account accessed an out-of-prefix key or enumerated Redis keys (GET exit=$outside_rc; SCAN exit=$scan_rc)"
+              exit 1
+            fi
+            unset password outside scan
+          done
+
+          set +e
+          wrong="$(docker exec -e REDISCLI_AUTH=definitely-wrong redis-acl-template-test \
+            redis-cli --user medusa_events --raw PING 2>&1)"
+          wrong_rc=$?
+          set -e
+          if ! printf '%s' "$wrong" | grep -qi 'WRONGPASS\|NOAUTH'; then
+            echo "FAIL: invalid ACL credentials were not rejected (exit=$wrong_rc)"
+            exit 1
+          fi
+
+          # The healthcheck identity is intentionally limited to PING only.
+          health_ping="$(docker exec -e REDISCLI_AUTH="$HEALTH_PASS" redis-acl-template-test \
+            redis-cli --user redis_health --raw PING)"
+          test "$health_ping" = "PONG"
+          set +e
+          health_get="$(docker exec -e REDISCLI_AUTH="$HEALTH_PASS" redis-acl-template-test \
+            redis-cli --user redis_health --raw GET "$PERSISTENCE_KEY" 2>&1)"
+          health_get_rc=$?
+          set -e
+          if ! printf '%s' "$health_get" | grep -qi 'NOPERM'; then
+            echo "FAIL: redis_health must not read application data (exit=$health_get_rc)"
+            exit 1
+          fi
+
+          [ "$(config_value appendonly)" = "yes" ]
+          [ "$(config_value appendfsync)" = "everysec" ]
+          [ "$(config_value maxmemory-policy)" = "noeviction" ]
+          # The production memory cap remains intentionally unset pending measurement.
+          [ "$(config_value maxmemory)" = "0" ]
+
+          docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+            redis-cli --user ci_observer SET "$PERSISTENCE_KEY" "$PERSISTENCE_VALUE" >/dev/null
+          docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+            redis-cli --user ci_observer BGSAVE >/dev/null
+
+          persistence=""
+          for attempt in $(seq 1 20); do
+            persistence="$(docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+              redis-cli --user ci_observer --raw INFO persistence)"
+            if printf '%s' "$persistence" | grep -q '^rdb_last_bgsave_status:ok' &&
+               printf '%s' "$persistence" | grep -q '^aof_last_write_status:ok'; then break; fi
+            sleep 1
+          done
+          printf '%s' "$persistence" | grep -q '^aof_enabled:1'
+          printf '%s' "$persistence" | grep -q '^aof_last_write_status:ok'
+          printf '%s' "$persistence" | grep -q '^rdb_last_bgsave_status:ok'
+
+          # Gracefully stop Redis, archive its real data directory, and restore it
+          # into a different empty named volume. This proves backup/restore, not
+          # just container recreation against the same original volume.
+          docker stop --time 20 redis-acl-template-test >/dev/null
+          docker run --rm \
+            --volume "$DATA_VOLUME:/source:ro" \
+            --volume "$RUNNER_TEMP:/backup" \
+            alpine:3.21 \
+            sh -c 'tar -czf "/backup/$(basename "$1")" -C /source .' sh "$BACKUP_ARCHIVE"
+          test -s "$BACKUP_ARCHIVE"
+          docker volume create "$RESTORE_VOLUME" >/dev/null
+          docker run --rm \
+            --volume "$RESTORE_VOLUME:/restore" \
+            --volume "$RUNNER_TEMP:/backup:ro" \
+            alpine:3.21 \
+            sh -c 'tar -xzf "/backup/$(basename "$1")" -C /restore' sh "$BACKUP_ARCHIVE"
+          REDIS_UID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -u redis')"
+          REDIS_GID="$(docker run --rm --entrypoint sh redis:7.4.12-alpine -c 'id -g redis')"
+          docker run --rm --user 0 --volume "$RESTORE_VOLUME:/restore" \
+            --entrypoint sh redis:7.4.12-alpine \
+            -c 'chown -R "$1:$2" /restore' sh "$REDIS_UID" "$REDIS_GID"
+
+          docker rm -f redis-acl-template-test >/dev/null 2>&1 || true
+          ACTIVE_VOLUME="$RESTORE_VOLUME"
+          start_redis
+          wait_redis
+          reloaded="$(docker exec -e REDISCLI_AUTH="$OBSERVER_PASS" redis-acl-template-test \
+            redis-cli --user ci_observer --raw GET "$PERSISTENCE_KEY")"
+          test "$reloaded" = "$PERSISTENCE_VALUE"
+          echo "PASS: Redis 7.4.12 recovered the synthetic data after backup archive restore into a different named volume."

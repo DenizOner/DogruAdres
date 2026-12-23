@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       force_deploy:
-        description: "Rebuild and restart even if server is already on latest main"
+        description: "Rebuild and restart even if the server is already on the last successful SHA"
         required: false
         default: false
         type: boolean
@@ -18,30 +18,39 @@ concurrency:
 
 jobs:
   deploy:
-    name: Deploy main to Oracle
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: Deploy immutable release to Oracle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     environment: production
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
 
     steps:
-      - name: Validate secrets and branch
+      - name: Checkout exact main revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Validate Oracle secrets
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
         run: |
-          if [ -z "$ORACLE_HOST" ] || [ -z "$ORACLE_USER" ] || [ -z "$ORACLE_SSH_KEY" ] || [ -z "$ORACLE_SSH_KNOWN_HOSTS" ]; then
-            echo "::error::Missing one or more required ORACLE_* repository secrets."
-            exit 1
-          fi
+          set -euo pipefail
+          test -n "$ORACLE_HOST"
+          test -n "$ORACLE_USER"
+          test -n "$ORACLE_SSH_KEY"
+          test -n "$ORACLE_SSH_KNOWN_HOSTS"
 
-      - name: Configure SSH credentials
+      - name: Configure strict SSH credentials
+        id: configure_ssh
         env:
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
         run: |
+          set -euo pipefail
           mkdir -p "$HOME/.ssh"
           chmod 700 "$HOME/.ssh"
           printf '%s\n' "$ORACLE_SSH_KEY" > "$HOME/.ssh/deploy_key"
@@ -49,229 +58,98 @@ jobs:
           printf '%s\n' "$ORACLE_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 644 "$HOME/.ssh/known_hosts"
 
-      - name: Check main for changes, build, and restart services
-        id: deploy_server
+      - name: Build and activate immutable release
+        id: deploy_release
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
           FORCE_DEPLOY: ${{ inputs.force_deploy }}
+          DEPLOY_SHA: ${{ github.sha }}
+          DEPLOY_RUN_ID: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          STATUS_FILE=$(mktemp)
-          ssh \
+          STATUS_FILE="$(mktemp)"
+          trap 'rm -f "$STATUS_FILE"' EXIT
+
+          if ! ssh \
             -i "$HOME/.ssh/deploy_key" \
             -o BatchMode=yes \
             -o ConnectTimeout=15 \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$FORCE_DEPLOY" <<'EOF' | tee "$STATUS_FILE"
-          set -euo pipefail
-          FORCE_DEPLOY="${1:-}"
-          cd "$HOME/DogruAdres"
-
-          # Reset temporary/generated files and verify tracked worktree is clean
-          git checkout -- \
-            apps/storefront/next.config.ts \
-            apps/storefront/src/components/organisms/ShippingAddress/ShippingAddress.tsx \
-            packages/api/.mercur/routes.d.ts
-          git diff --quiet
-
-          git fetch origin main
-          git checkout main
-
-          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha-v2"
-          DEPLOYED_SHA=$(cat "$MARKER_FILE" 2>/dev/null || true)
-          REMOTE_SHA=$(git rev-parse origin/main)
-          echo "Last deployed SHA: ${DEPLOYED_SHA:-none} | origin/main: $REMOTE_SHA"
-
-          if [ "$DEPLOYED_SHA" = "$REMOTE_SHA" ] && [ "$FORCE_DEPLOY" != "true" ]; then
-            echo "No new commits on origin/main since last successful deploy. Skipping build and restart."
-            echo "DEPLOY_SKIPPED=true"
-            exit 0
-          fi
-
-          git pull --ff-only origin main
-          PULLED_SHA=$(git rev-parse HEAD)
-          if [ "$PULLED_SHA" != "$REMOTE_SHA" ]; then
-            echo "::error::origin/main advanced during deploy preparation; refusing to migrate or build an unpinned revision."
+            "$ORACLE_USER@$ORACLE_HOST" \
+            "bash -lc 'exec bash -s -- activate \"$DEPLOY_SHA\" \"$DEPLOY_RUN_ID\" \"$FORCE_DEPLOY\"'" \
+            < scripts/operations/deploy-oracle-release.sh | tee "$STATUS_FILE"; then
+            echo "::error::Oracle immutable release activation failed. The remote script attempted an automatic rollback if cutover had begun; the explicit rollback step will reconcile any retained state."
             exit 1
           fi
-          bun install --frozen-lockfile
 
-          # Build both production artifacts before taking the migration backup or
-          # changing the live database. A compile failure must never advance schema.
-          cd "$HOME/DogruAdres/packages/api"
-          bun run build
-          cd "$HOME/DogruAdres/apps/storefront"
-          bun run build
-
-          # Production migration window (owner-authorized 2026-12-13):
-          # full pg_dump backup FIRST, then the real Medusa migrator.
-          # Any failure aborts before service restart; only successful builds
-          # are allowed to reach the production backup/migration window.
-          # The backup/connection values are read only on the server and
-          # never printed. Migrations are ledger-tracked and idempotent:
-          # already-applied migrations are skipped on later runs.
-          # INVARIANT: migrations must stay backward-compatible
-          # (expand-contract: additive first, destructive changes only in
-          # a follow-up after code catches up) because an aborted
-          # mid-run deploy leaves the old code serving the new schema.
-          # Rollback: redeploy the previous SHA (sound for additive
-          # migrations), or restore the dump on the server (first
-          # re-extract the URL exactly like the block below does):
-          #   DB_URL=$(grep -hE '^DATABASE_URL=' ~/DogruAdres/packages/api/.env ~/DogruAdres/.env | head -n1 | cut -d= -f2- | tr -d '"\r')
-          #   psql "$DB_URL" < "$BACKUP_DIR/pre-migrate-<ts>.sql"  (printed by the run; $HOME/backups or $HOME/.pre-migrate-backups)
-          cd "$HOME/DogruAdres/packages/api"
-          MIGRATE_DB_URL=$(grep -hE '^DATABASE_URL=' .env ../../.env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"\r' || true)
-          if [ -z "$MIGRATE_DB_URL" ]; then
-            echo "::error::DATABASE_URL not found in server .env; refusing to migrate without a verified backup target."
-            exit 1
-          fi
-          PG_DUMP_BIN=$(command -v pg_dump || ls /usr/lib/postgresql/*/bin/pg_dump /usr/pgsql-*/bin/pg_dump /usr/local/pgsql/bin/pg_dump 2>/dev/null | sort -V | tail -n 1 || true)
-          # Docker fallback (prod DB observed to carry no host pg_dump in
-          # PATH or versioned dirs across three fail-closed dispatches):
-          # dump via the postgres container itself. User/db are parsed
-          # from the URL into shell variables only — never printed.
-          PG_CONTAINER=""
-          PG_DUMP_USER=""; PG_DUMP_DB=""
-          if [ -z "$PG_DUMP_BIN" ] && command -v docker >/dev/null 2>&1; then
-            PG_CONTAINER=$(docker ps --format '{{.Names}}' 2>/dev/null | grep -E '^dogruadres-postgres$' | head -n 1 || true)
-            if [ -z "$PG_CONTAINER" ]; then
-              PG_CONTAINER=$(docker ps --format '{{.Names}} {{.Image}}' 2>/dev/null | grep -i postgres | head -n 1 | awk '{print $1}' || true)
-            fi
-            if [ -n "$PG_CONTAINER" ]; then
-              PG_DUMP_USER=$(printf '%s' "$MIGRATE_DB_URL" | sed -E 's#^postgres(ql)?://([^:/@]+).*#\2#')
-              PG_DUMP_DB=$(printf '%s' "$MIGRATE_DB_URL" | sed -E 's#^.*/([^/?]+).*#\1#')
-              # Cross-check the container really hosts the target DB
-              # (compose sets POSTGRES_DB from the same server .env the
-              # URL was parsed from); mismatch aborts fail-closed so a
-              # foreign postgres container can never be dumped instead.
-              CONTAINER_DB=$(docker exec "$PG_CONTAINER" printenv POSTGRES_DB 2>/dev/null || true)
-              if [ -n "$CONTAINER_DB" ] && [ "$CONTAINER_DB" != "$PG_DUMP_DB" ]; then
-                echo "::error::postgres container database mismatch; refusing to dump a foreign database."
-                exit 1
-              fi
-            fi
-          fi
-          if [ -z "$PG_DUMP_BIN" ] && [ -z "$PG_CONTAINER" ]; then
-            echo "::error::pg_dump is not installed on the server; refusing to migrate without a backup."
-            exit 1
-          fi
-          mkdir -p "$HOME/backups"
-          BACKUP_DIR="$HOME/backups"
-          if ! touch "$BACKUP_DIR/.writetest" 2>/dev/null; then
-            # Observed live (dispatch 49234996639): $HOME/backups exists
-            # but is not writable by the deploy user. Fall back to a
-            # user-owned hidden dir instead of aborting the window.
-            BACKUP_DIR="$HOME/.pre-migrate-backups"
-            mkdir -p "$BACKUP_DIR" && chmod 700 "$BACKUP_DIR"
-            touch "$BACKUP_DIR/.writetest"
-          fi
-          rm -f "$BACKUP_DIR/.writetest"
-          BACKUP_FILE="$BACKUP_DIR/pre-migrate-$(date +%Y%m%d%H%M%S).sql"
-          touch "$BACKUP_FILE" && chmod 600 "$BACKUP_FILE"
-          if [ -n "$PG_DUMP_BIN" ]; then
-            "$PG_DUMP_BIN" "$MIGRATE_DB_URL" > "$BACKUP_FILE"
-          else
-            docker exec "$PG_CONTAINER" pg_dump -U "$PG_DUMP_USER" "$PG_DUMP_DB" > "$BACKUP_FILE"
-          fi
-          test -s "$BACKUP_FILE"
-          chmod 600 "$BACKUP_FILE"
-          echo "Pre-migration backup written: $BACKUP_FILE"
-          # Retain the newest 7 pre-migration backups on the server.
-          ls -t "$BACKUP_DIR"/pre-migrate-*.sql 2>/dev/null | tail -n +8 | xargs -r rm -f || true
-          bun x medusa db:migrate
-          echo "Medusa migrations applied (ledger-verified by the migrator)."
-
-          pm2 restart all --update-env
-          pm2 status
-
-          for i in $(seq 1 15); do
-            if curl -fsS http://127.0.0.1:9000/health >/dev/null 2>&1; then
-              echo "Backend API healthcheck passed."
-              break
-            fi
-            if [ "$i" -eq 15 ]; then
-              echo "::error::Backend API did not become healthy on 127.0.0.1:9000/health"
-              exit 1
-            fi
-            sleep 2
-          done
-          echo "DEPLOY_SKIPPED=false"
-          echo "DEPLOYED_SHA=$REMOTE_SHA"
-          EOF
-
-          if grep -q "DEPLOY_SKIPPED=true" "$STATUS_FILE"; then
+          if grep -Fxq "DEPLOY_SKIPPED=true" "$STATUS_FILE"; then
             echo "skipped=true" >> "$GITHUB_OUTPUT"
+            echo "state_id=" >> "$GITHUB_OUTPUT"
+            echo "deployed_sha=" >> "$GITHUB_OUTPUT"
           else
+            STATE_ID="$(sed -n 's/^STATE_ID=//p' "$STATUS_FILE" | tail -n 1)"
             DEPLOYED_SHA="$(sed -n 's/^DEPLOYED_SHA=//p' "$STATUS_FILE" | tail -n 1)"
-            if [[ ! "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-              rm -f "$STATUS_FILE"
-              echo "::error::Deploy did not return one valid 40-character commit SHA."
+            if [[ "$STATE_ID" != "$DEPLOY_RUN_ID" || "$DEPLOYED_SHA" != "$DEPLOY_SHA" ]]; then
+              echo "::error::Remote release did not return the exact deployment state and SHA."
               exit 1
             fi
             echo "skipped=false" >> "$GITHUB_OUTPUT"
+            echo "state_id=$STATE_ID" >> "$GITHUB_OUTPUT"
             echo "deployed_sha=$DEPLOYED_SHA" >> "$GITHUB_OUTPUT"
           fi
-          rm -f "$STATUS_FILE"
 
       - name: Verify live HTTPS endpoints
         run: |
+          set -euo pipefail
           sleep 3
-          HOME_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr)
-          LOGIN_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr/login)
-          PERSONAL_CODE=$(curl -sS -o /dev/null -w '%{http_code}' https://www.dogruadres.net/personal)
-          echo "Live check -> /tr: ${HOME_CODE}, /tr/login: ${LOGIN_CODE}, /personal: ${PERSONAL_CODE}"
-          if [ "$HOME_CODE" != "200" ] && [ "$HOME_CODE" != "307" ]; then
-            echo "::error::Unexpected status for /tr: $HOME_CODE"
-            exit 1
-          fi
-          if [ "$LOGIN_CODE" != "200" ] && [ "$LOGIN_CODE" != "307" ]; then
-            echo "::error::Unexpected status for /tr/login: $LOGIN_CODE"
-            exit 1
-          fi
-          if [ "$PERSONAL_CODE" != "200" ]; then
-            echo "::error::Unexpected status for /personal (backend): $PERSONAL_CODE"
-            exit 1
-          fi
+          HOME_CODE="$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr)"
+          LOGIN_CODE="$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' https://www.dogruadres.net/tr/login)"
+          PERSONAL_CODE="$(curl -sS --connect-timeout 10 --max-time 30 -o /dev/null -w '%{http_code}' https://www.dogruadres.net/personal)"
+          echo "Live HTTPS -> /tr: $HOME_CODE, /tr/login: $LOGIN_CODE, /personal: $PERSONAL_CODE"
+          [[ "$HOME_CODE" == "200" || "$HOME_CODE" == "307" ]]
+          [[ "$LOGIN_CODE" == "200" || "$LOGIN_CODE" == "307" ]]
+          [[ "$PERSONAL_CODE" == "200" ]]
 
       - name: Finalize successful deployment marker
-        if: ${{ success() && steps.deploy_server.outputs.skipped != 'true' }}
+        if: ${{ success() && steps.deploy_release.outputs.skipped != 'true' }}
         env:
           ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
           ORACLE_USER: ${{ secrets.ORACLE_USER }}
-          DEPLOYED_SHA: ${{ steps.deploy_server.outputs.deployed_sha }}
+          DEPLOYED_SHA: ${{ steps.deploy_release.outputs.deployed_sha }}
+          STATE_ID: ${{ steps.deploy_release.outputs.state_id }}
         run: |
           set -euo pipefail
-          if [[ ! "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Missing or invalid deployed SHA; refusing to record deployment success."
-            exit 1
-          fi
+          [[ "$DEPLOYED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$STATE_ID" =~ ^[0-9]+-[0-9]+$ ]]
           ssh \
             -i "$HOME/.ssh/deploy_key" \
             -o BatchMode=yes \
             -o ConnectTimeout=15 \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
-            "${ORACLE_USER}@${ORACLE_HOST}" bash -s -- "$DEPLOYED_SHA" <<'EOF'
+            "$ORACLE_USER@$ORACLE_HOST" \
+            "bash -lc 'exec bash -s -- finalize \"$DEPLOYED_SHA\" \"$STATE_ID\" false'" \
+            < scripts/operations/deploy-oracle-release.sh
+
+      - name: Roll back release if deployment or HTTPS verification failed
+        if: ${{ failure() && steps.configure_ssh.outcome == 'success' && steps.deploy_release.outputs.skipped != 'true' }}
+        env:
+          ORACLE_HOST: ${{ secrets.ORACLE_HOST }}
+          ORACLE_USER: ${{ secrets.ORACLE_USER }}
+          STATE_ID: ${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
           set -euo pipefail
-          EXPECTED_SHA="$1"
-          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
-          cd "$HOME/DogruAdres"
-          CURRENT_SHA="$(git rev-parse HEAD)"
-          REMOTE_MAIN_SHA="$(git ls-remote origin refs/heads/main | awk 'NR == 1 {print $1}')"
-          if [[ "$CURRENT_SHA" != "$EXPECTED_SHA" || "$REMOTE_MAIN_SHA" != "$EXPECTED_SHA" ]]; then
-            echo "::error::Deployed SHA no longer matches the checked-out main and origin/main; refusing to mark success."
-            exit 1
-          fi
-          MARKER_FILE="$HOME/.deploy-oracle-last-success-sha-v2"
-          TEMP_MARKER="${MARKER_FILE}.tmp.$$"
-          umask 077
-          printf '%s\n' "$EXPECTED_SHA" > "$TEMP_MARKER"
-          chmod 600 "$TEMP_MARKER"
-          mv -f "$TEMP_MARKER" "$MARKER_FILE"
-          echo "Successful deployment marker finalized after all HTTPS checks."
-          EOF
+          ssh \
+            -i "$HOME/.ssh/deploy_key" \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$ORACLE_USER@$ORACLE_HOST" \
+            "bash -lc 'exec bash -s -- rollback \"\" \"$STATE_ID\" false'" \
+            < scripts/operations/deploy-oracle-release.sh
 
       - name: Clean up SSH credentials
         if: always()

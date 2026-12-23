@@ -368,6 +368,20 @@ test("S15b: medusa-config.ts → IN_SCOPE, required", () => {
   } finally { cleanup(dir) }
 })
 
+test("S15c: bare Jest SF:medusa-config.ts maps to repo-root packages/api/medusa-config.ts", () => {
+  const { base, head, dir } = makeRepo({
+    base: {},
+    head: { "packages/api/medusa-config.ts": "export const config = {}\n" },
+  })
+  try {
+    // Jest runs with packages/api as its CWD and emits this bare source path.
+    const lcov = writeLcov(dir, [{ sf: "medusa-config.ts", lines: [[1, 1]] }])
+    const result = runChecker(dir, base, head, [lcov])
+    assert.equal(result.exit, 0, `expected PASS for normalized Medusa config coverage, got ${result.exit}: ${result.combined}`)
+    assert.doesNotMatch(result.stdout, /UNMEASURED|UNCOVERED/)
+  } finally { cleanup(dir) }
+})
+
 test("S16: multiline TypeScript types, imports, signatures and braces are structural", () => {
   const content = [
     'import type { Context } from "./context"',

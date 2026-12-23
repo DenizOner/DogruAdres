@@ -1,0 +1,133 @@
+name: Isolated release filesystem contract
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/deploy-oracle.yml"
+      - ".github/workflows/isolated-release-contract.yml"
+      - "quality/ci/isolated-release-layout.mjs"
+      - "quality/ci/isolated-release-layout.test.mjs"
+      - "quality/ci/production-deploy-safety.test.mjs"
+      - "quality/ci/deploy-oracle-release-contract.test.mjs"
+      - "scripts/operations/deploy-oracle-release.sh"
+      - "apps/storefront/package.json"
+      - "apps/storefront/next.config.ts"
+      - "apps/storefront/.env.template"
+      - "bun.lock"
+      - "docs/operations/isolated-release-deployment.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: isolated-release-contract-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-release:
+    name: Real filesystem activation and rollback contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout exact PR revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.22.1"
+          package-manager-cache: false
+
+      - name: Validate remote deployment script shell syntax
+        run: bash -n scripts/operations/deploy-oracle-release.sh
+
+      - name: Run release state-machine and real POSIX symlink tests
+        run: node --test quality/ci/isolated-release-layout.test.mjs quality/ci/deploy-oracle-release-contract.test.mjs
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.2"
+          no-cache: true
+
+      - name: Install locked workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Build Storefront and smoke the exact standalone runtime used by PM2
+        working-directory: apps/storefront
+        env:
+          NODE_ENV: production
+          MEDUSA_BACKEND_URL: http://127.0.0.1:9000
+          NEXT_PUBLIC_MEDUSA_BACKEND_URL: https://api.example.invalid
+          NEXT_PUBLIC_MEDUSA_PUBLISHABLE_KEY: pk_test_ci_standalone_smoke
+          NEXT_PUBLIC_BASE_URL: https://store.example.invalid
+          NEXT_PUBLIC_DEFAULT_REGION: tr
+          NEXT_PUBLIC_STRIPE_KEY: pk_test_standalone_smoke
+          REVALIDATE_SECRET: ci-only-standalone-revalidation-secret
+          NEXT_PUBLIC_VENDOR_URL: https://vendor.example.invalid
+        shell: bash
+        run: |
+          set -euo pipefail
+          bun run build
+          if [ -f .next/standalone/server.js ]; then
+            SERVER_FILE=".next/standalone/server.js"
+          elif [ -f .next/standalone/apps/storefront/server.js ]; then
+            SERVER_FILE=".next/standalone/apps/storefront/server.js"
+          else
+            mapfile -t SERVER_FILES < <(find .next/standalone -type d -name node_modules -prune -o -type f -name server.js -print)
+            if [ "${#SERVER_FILES[@]}" -ne 1 ]; then
+              echo "FAIL: expected exactly one traced Next standalone server.js; found ${#SERVER_FILES[@]}."
+              find .next/standalone -maxdepth 6 -not -path '*/node_modules/*' -print | head -n 120 || true
+              exit 1
+            fi
+            SERVER_FILE="${SERVER_FILES[0]}"
+          fi
+          SERVER_DIR="$(dirname "$SERVER_FILE")"
+          echo "Resolved standalone server entrypoint inside .next/standalone."
+          if [ -d public ]; then
+            mkdir -p "$SERVER_DIR/public"
+            cp -a public/. "$SERVER_DIR/public/"
+          fi
+          mkdir -p "$SERVER_DIR/.next/static"
+          if [ -d .next/static ]; then
+            cp -a .next/static/. "$SERVER_DIR/.next/static/"
+          fi
+          test -d "$SERVER_DIR/.next/static"
+
+          LOG="$RUNNER_TEMP/storefront-standalone-smoke.log"
+          (
+            cd "$SERVER_DIR"
+            NODE_ENV=production PORT=18080 HOSTNAME=127.0.0.1 node server.js
+          ) >"$LOG" 2>&1 &
+          SERVER_PID=$!
+          cleanup() {
+            kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+
+          ready=false
+          response_code="000"
+          for attempt in $(seq 1 60); do
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "FAIL: standalone Storefront process exited during startup"
+              tail -n 60 "$LOG" || true
+              exit 1
+            fi
+            response_code="$(curl --silent --show-error --output "$RUNNER_TEMP/storefront-body.html" --max-time 3 --write-out '%{http_code}' http://127.0.0.1:18080/robots.txt || true)"
+            case "$response_code" in
+              200|301|302|307|308) ready=true; break ;;
+            esac
+            sleep 1
+          done
+          if [ "$ready" != "true" ]; then
+            echo "FAIL: standalone Storefront returned HTTP $response_code for /robots.txt on 127.0.0.1:18080"
+            ss -ltnp | grep -E ':18080\\b' || true
+            tail -n 80 "$LOG" || true
+            exit 1
+          fi
+          # HTTP 2xx/3xx proves the listener and route; a zero-length body is valid.
+          echo "PASS: built Next standalone server returned HTTP $response_code for /robots.txt on 127.0.0.1:18080, matching the production Caddy loopback contract."
