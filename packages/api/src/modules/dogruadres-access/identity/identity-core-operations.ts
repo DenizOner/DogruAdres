@@ -842,12 +842,25 @@ export class IdentityCoreOperations {
       }
       throw new IdentityAccessDenied()
     }
+    // The Medusa generated createPeople path applies the model's default
+    // mobile_version (0) even when this custom field is present in its input.
+    // Initialize the first registered contact version through the same
+    // transaction-bound SQL connection before publishing any login binding.
     const [person] = await this.svc.createPeople([{
       display_name: displayName,
       mobile_phone: mobile,
-      mobile_version: 1,
     }], context)
     if (!person?.id) throw new IdentityAccessDenied()
+    const initializedMobileVersion = await sql.execute(
+      `update da_person set mobile_version=1,updated_at=clock_timestamp()
+       where id=? and mobile_phone=? and mobile_version=0
+       returning mobile_version`,
+      [person.id, mobile]
+    )
+    if (initializedMobileVersion.length !== 1 ||
+        Number(initializedMobileVersion[0].mobile_version) !== 1) {
+      throw new IdentityAccessDenied()
+    }
     await this.svc.createActorMappings([{
       actor_type: "customer",
       actor_id: customerId,
