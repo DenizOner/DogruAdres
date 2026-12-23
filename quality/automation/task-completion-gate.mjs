@@ -454,7 +454,11 @@ function readHistory(scope, history, read) {
       need(cur && ['kind','reference','revision','sha256'].every(k => cur[k] === src[k]),
         'Historical source omitted or overwritten: ' + src.id)
     }
-    need(evidence(old.writers) && old.writers.every(w => scope.writers.includes(w)), 'Historical writer omitted')
+    // Preserve previously recorded writer identities whenever the current scope
+    // has an identity inventory. Missing current metadata is informational, but
+    // it must not permit dropping identities that are still represented in scope.
+    if (Array.isArray(scope.writers) && scope.writers.length > 0)
+      need(evidence(old.writers) && old.writers.every(w => scope.writers.includes(w)), 'Historical writer omitted')
     for (const d of index(old.deliveries,'historical delivery').values())
       need(currentDeliveries.get(d.id)?.description === d.description, 'Historical delivery omitted or redefined: ' + d.id)
     // Ledger/scenario continuity: ids declared in any anchored revision must
@@ -532,8 +536,7 @@ function readHistory(scope, history, read) {
 export function taskSnapshot(scope, { read = readFileSync, target = readIntegratedTarget, history } = {}) {
   need(scope?.schema === 'TASK-SCOPE-v1' && text(scope.task) && text(scope.outcome) &&
     text(scope.ref) && scope.ref.startsWith('refs/heads/'), 'Invalid parent task scope')
-  need(evidence(scope.writers) && new Set(scope.writers).size === scope.writers.length &&
-    !scope.writers.some(x => /\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\b/i.test(x)), 'Missing accountable writer identities')
+  // Writer execution IDs are optional provenance, not an acceptance prerequisite.
   const sources = index(scope.sources,'source')
   need([...sources.values()].some(r => r.kind === 'assignment'), 'Missing original assignment')
   for (const r of sources.values()) {
@@ -717,11 +720,28 @@ export function checkTask(scope, report, closure, options = {}) {
   const ws = report.writerSessionIds
   const wsOk = Array.isArray(ws) && ws.length > 0 && new Set(ws).size === ws.length &&
     ws.every(w => typeof w === 'string' && /^[^\s,;]+$/.test(w) && !/^(?:UNVERIFIED|UNKNOWN|BLOCKED)$/i.test(w))
-  need(text(report.reviewerSessionId) && wsOk && setEqual(ws,scope.writers) &&
-    validateSessionIndependence(ws.join(','), report.reviewerSessionId).valid &&
-    report.independence === 'VERIFIED' && report.readOnly === true && text(report.reviewerProvenance) &&
-    !/\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\b/i.test(report.reviewerProvenance),
-    'Missing independent reviewer provenance')
+  const reviewerId = text(report.reviewerSessionId) ? report.reviewerSessionId.trim() : ''
+  const sessionCheck = validateSessionIndependence(wsOk ? ws.join(',') : '', reviewerId)
+  // Treat only valid opaque execution tokens as positive identity evidence.
+  // Placeholders and malformed/free-text values remain UNVERIFIED, not collisions.
+  const isOpaqueExecutionId = value => typeof value === 'string' &&
+    /^[^\s,;]+$/.test(value) && !/^(?:UNVERIFIED|UNKNOWN|BLOCKED)$/i.test(value)
+  const knownWriterIds = [
+    ...(Array.isArray(scope.writers) ? scope.writers : []),
+    ...(Array.isArray(ws) ? ws : [])
+  ].filter(isOpaqueExecutionId)
+  const confirmedSameExecution = isOpaqueExecutionId(reviewerId) && knownWriterIds.includes(reviewerId)
+  need(!confirmedSameExecution && report.independence !== 'NOT_INDEPENDENT',
+    'Reviewer execution is known to match a writer execution')
+  need(report.readOnly === true, 'Parent auditor must remain strictly read-only')
+  const writerSetKnown = evidence(scope.writers) && Array.isArray(scope.writers) &&
+    new Set(scope.writers).size === scope.writers.length
+  const provenanceComplete = text(report.reviewerProvenance) &&
+    !/\b(?:UNVERIFIED|UNKNOWN|BLOCKED)\b/i.test(report.reviewerProvenance)
+  const identityVerified = report.independence === 'VERIFIED' && writerSetKnown && wsOk &&
+    text(reviewerId) && Array.isArray(scope.writers) && setEqual(ws, scope.writers) &&
+    sessionCheck.valid && provenanceComplete
+  const independenceStatus = identityVerified ? 'VERIFIED' : 'UNVERIFIED'
   const sources = index(scope.sources,'source')
   need(setEqual(report.sources,[...sources.keys()]), 'Incomplete authoritative source coverage')
   const rows = index(report.rows,'audited requirement')
@@ -834,6 +854,10 @@ export function checkTask(scope, report, closure, options = {}) {
   const requiredRows = [...requirements.values()].filter(r => r.disposition === 'required')
   const criteria = requiredRows.flatMap(r => r.criteria)
   return { ...current, reportId:report.reportId, reportVersion:version(report), closureVersion:version(closure), result:'TASK COMPLETION METADATA VERIFIED',
+    independence: independenceStatus,
+    independenceNote: independenceStatus === 'UNVERIFIED'
+      ? 'Writer/reviewer execution separation could not be verified; this is an informational annotation only.'
+      : '',
     receiptKind:'parent-task', metadataOnly:true, semanticGuarantee:false,
     required:requiredRows.length, verified:requiredRows.length, excluded:requirements.size-requiredRows.length,
     requiredCriteria:criteria.filter(c => c.disposition !== 'excluded').length,

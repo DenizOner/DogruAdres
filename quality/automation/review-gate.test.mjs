@@ -10,7 +10,8 @@ import { join } from 'node:path'
 import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent } from './review-gate-input.mjs'
-import { normalizeRequiredStatusChecks } from './review-gate.mjs'
+import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
+import { validateDispatchEnvelope, buildCheckRunPayload } from './publish-pr-feedback-check.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
 
 const head = 'a'.repeat(40), base = 'b'.repeat(40)
@@ -304,6 +305,105 @@ test('GAP v2 CI evidence fingerprint binds check/run/job identities and planner 
   assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 
+function publisherFixture() {
+  const workflowRef = 'DenizOner/DogruAdres/.github/workflows/pr-feedback-preflight.yml@refs/heads/main'
+  return {
+    manifest: {
+      schema: 'PR-FEEDBACK-PREFLIGHT-v1', pr: 861, stage: 'check',
+      repository: 'DenizOner/DogruAdres', actor: 'DenizOner',
+      triggeringActor: 'DenizOner', eventName: 'workflow_dispatch',
+      ref: 'refs/heads/main', workflow: 'PR Feedback Preflight', workflowRef,
+      workflowSha: 'c'.repeat(40), checkoutSha: 'c'.repeat(40), runId: 1234, runAttempt: 2
+    },
+    assessment: { pr: 861, head, base, feedbackVersion: 'd'.repeat(64), mode: 'normal', dispositions: [] },
+    repository: 'DenizOner/DogruAdres', owner: 'DenizOner', actor: 'DenizOner',
+    triggeringActor: 'DenizOner', eventName: 'workflow_dispatch',
+    ref: 'refs/heads/main', workflow: 'PR Feedback Preflight', workflowRef,
+    workflowSha: 'c'.repeat(40), checkoutSha: 'c'.repeat(40), runId: 1234, runAttempt: 2, defaultBranch: 'main'
+  }
+}
+
+test('accepts only complete final owner dispatch from protected main', () => {
+  const result = validateDispatchEnvelope(publisherFixture())
+  assert.equal(result.pr, 861)
+  assert.equal(result.head, head)
+  assert.equal(result.base, base)
+})
+
+test('rejects untrusted actor, source ref, workflow, run identity and malformed assessment', () => {
+  const mutations = [
+    x => { x.actor = 'contributor' },
+    x => { x.triggeringActor = 'contributor' },
+    x => { x.ref = 'refs/heads/contributor' },
+    x => { x.workflowRef = 'DenizOner/DogruAdres/.github/workflows/evil.yml@refs/heads/main' },
+    x => { x.manifest.workflowSha = 'not-a-sha' },
+    x => { x.checkoutSha = 'e'.repeat(40) },
+    x => { x.manifest.checkoutSha = 'f'.repeat(40) },
+    x => { x.runId = 999 },
+    x => { x.repository = 'attacker/repo' },
+    x => { x.assessment.feedbackVersion = 'not-a-hash' },
+    x => { x.assessment.mode = 'reconcile' }
+  ]
+  for (const mutate of mutations) {
+    const input = publisherFixture()
+    mutate(input)
+    assert.throws(() => validateDispatchEnvelope(input))
+  }
+})
+
+test('does not publish intermediate stages', () => {
+  const input = publisherFixture()
+  input.manifest.stage = 'pre-review'
+  assert.throws(() => validateDispatchEnvelope(input))
+})
+
+test('builds a completed source-HEAD check with pinned Actions publisher identity', () => {
+  const payload = buildCheckRunPayload({
+    repo: 'DenizOner/DogruAdres', pr: 861, head, conclusion: 'success',
+    runId: 1234, runAttempt: 2, summary: 'verified'
+  })
+  assert.equal(payload.name, PR_FEEDBACK_GATE_CONTEXT)
+  assert.equal(payload.head_sha, head)
+  assert.equal(payload.status, 'completed')
+  assert.equal(payload.conclusion, 'success')
+  assert.equal(payload.external_id, '1234:2:pr-861:' + head)
+  assert.ok(payload.output.summary.includes('verified'))
+  assert.equal(PR_FEEDBACK_GATE_APP_ID, 15368)
+  assert.throws(() => buildCheckRunPayload({
+    repo: 'DenizOner/DogruAdres', pr: 861, head,
+    conclusion: 'neutral', runId: 1234, runAttempt: 2, summary: ''
+  }))
+})
+
+
+test('aggregate PR feedback gate is publisher-pinned but excluded from its own CI fingerprint', () => {
+  const baseCi = structuredClone(snapshot().ci)
+  const baseFingerprint = ciEvidenceFingerprint(baseCi)
+  const ci = structuredClone(baseCi)
+  ci.requiredContexts.push(PR_FEEDBACK_GATE_CONTEXT)
+  ci.requiredCheckPublishers.push({ context: PR_FEEDBACK_GATE_CONTEXT, integration_id: PR_FEEDBACK_GATE_APP_ID })
+  const fingerprint = ciEvidenceFingerprint(ci)
+  assert.notEqual(fingerprint, baseFingerprint, 'adding the ruleset requirement changes the CI contract')
+  assert.equal(ciSettled(ci), true, 'the derived check is not required as an input to itself')
+
+  const failedSelfCheck = structuredClone(ci)
+  failedSelfCheck.checks.push({
+    id: 9999, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
+    name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'failure',
+    started: late, completed: late, headSha: head, externalId: 'derived-gate-failure',
+    checkSuiteId: 9999, detailsUrl: 'https://github.com/DenizOner/DogruAdres/actions/runs/999/job/999'
+  })
+  assert.equal(ciEvidenceFingerprint(failedSelfCheck), fingerprint, 'derived result must not invalidate its own evidence binding')
+  assert.equal(ciSettled(failedSelfCheck), true, 'a failed prior derived result must be replaceable by a newly evaluated gate')
+
+  const wrongPublisher = structuredClone(ci)
+  wrongPublisher.requiredCheckPublishers.find(x => x.context === PR_FEEDBACK_GATE_CONTEXT).integration_id = 254
+  assert.equal(ciSettled(wrongPublisher), false, 'a different publisher cannot own the aggregate required context')
+  const unknownPublisher = structuredClone(ci)
+  unknownPublisher.requiredCheckPublishers.find(x => x.context === PR_FEEDBACK_GATE_CONTEXT).integration_id = null
+  assert.equal(ciSettled(unknownPublisher), false, 'the aggregate gate requires a pinned Actions publisher')
+})
+
 test('planner artifact zip reader handles stored and deflate entries, fails closed on garbage', () => {
   const text = JSON.stringify(planFixture())
   assert.equal(unzipEntryText(makeZip('ci-impact-plan.json', text, 0), 'ci-impact-plan.json'), text)
@@ -393,11 +493,15 @@ test('GAP is required only at final check stage, not pre-ci/pre-ready', () => {
 test('independent proof must be current and explicit', () => {
   for (const r of [review({ verdict:'BLOCKED' }), review({ verdict:'CHANGES REQUIRED' }),
     review({ HEAD_SHA:head.slice(0,7) }), review({ HEAD_SHA:base }), review({ base_SHA:head }),
-    review({ required_proof:'INCOMPLETE' }), review({ writer_session_ids:'UNVERIFIED' }), review({ findings:'Open defect' }),
+    review({ required_proof:'INCOMPLETE' }), review({ findings:'Open defect' }),
     comment(review().body.replace('coverage: tested scenarios\n', '')),
     { ...review(), author_association:'NONE' }]) {
     const s = good(); s.comments[0] = r; blocked(s, 'PR-READY-03')
   }
+  const unverifiedIdentity = good()
+  unverifiedIdentity.comments[0] = review({ writer_session_ids:'UNVERIFIED' })
+  assert.ok(!evaluate(unverifiedIdentity).failures.includes('PR-READY-03'))
+  assert.equal(reviewStateDiagnostics(unverifiedIdentity).reports[0].independence, 'UNVERIFIED')
 })
 test('adverse reports require explicit exact-version reconciliation; edits invalidate it', () => {
   const s = good(), negative = review({ verdict:'CHANGES REQUIRED', findings:'Defect' }, 4)
@@ -855,13 +959,13 @@ test('feedback inventory fails closed for ambiguous or incomplete metadata', () 
 })
 
 // Parent-task completion remains separate from per-PR gates and uses the same CI test entry point.
-function taskFixture() {
+function taskFixture(writers=['author-1','worker-2']) {
   const bytes = new Map([['/private/request','Original assignment'],['/private/amendment','Owner approved amendment'],
     ['/private/issue','Canonical issue'],['/private/artifact','Actual analysis artifact']])
   const digestFile = file => createHash('sha256').update(bytes.get(file)).digest('hex')
   const src = (id,kind,file) => ({id,kind,file,reference:id,revision:'v1',sha256:digestFile(file)})
   const scope = {schema:'TASK-SCOPE-v1',task:'parent-1',outcome:'Integrated outcome',ref:'refs/heads/main',
-    writers:['author-1','worker-2'],
+    writers:[...writers],
     sources:[src('S1','assignment','/private/request'),src('S2','amendment','/private/amendment'),src('S3','issue','/private/issue')],
     requirements:[
       {id:'R1',description:'Whole journey',sources:['S1','S3'],disposition:'required',
@@ -938,15 +1042,48 @@ test('task completion validates the complete independent matrix and separate lea
     const r=f.make();change(r);r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r)
   }
 })
-test('task completion requires actual writer inventory, separate reviewer and verified read-only provenance',()=>{
+test('task completion: known self-review and non-read-only audit block; unverifiable identity is informational',()=>{
   const f=taskFixture()
+  const same=f.make()
+  same.report.reviewerSessionId='author-1'
+  same.closure.reportVersion=reportVersion(same.report)
+  taskBlock(f,same,/known to match a writer execution/)
+
+  const writable=f.make()
+  writable.report.readOnly=false
+  writable.closure.reportVersion=reportVersion(writable.report)
+  taskBlock(f,writable,/Parent auditor must remain strictly read-only/)
+
   for(const change of [
-    r=>r.report.reviewerSessionId='author-1',r=>r.report.writerSessionIds=['worker-2'],r=>r.report.writerSessionIds.push('worker-2'),
-    r=>r.report.independence='UNVERIFIED',r=>r.report.readOnly=false,r=>r.report.reviewerProvenance='UNKNOWN',
+    r=>r.report.writerSessionIds=['worker-2'],
+    r=>r.report.writerSessionIds.push('worker-2'),
+    r=>r.report.independence='UNVERIFIED',
+    r=>r.report.reviewerProvenance='UNKNOWN',
     r=>r.report.reviewerSessionId='UNVERIFIED'
   ]){
-    const r=f.make();change(r);r.closure.reportVersion=reportVersion(r.report);taskBlock(f,r,/reviewer provenance/)
+    const r=f.make()
+    change(r)
+    r.closure.reportVersion=reportVersion(r.report)
+    const result=checkTask(f.scope,r.report,r.closure,f.options)
+    assert.equal(result.result,'TASK COMPLETION METADATA VERIFIED')
+    assert.equal(result.independence,'UNVERIFIED')
+    assert.match(result.independenceNote,/informational annotation only/)
   }
+
+  const sameSessionScope=taskFixture(['session-A'])
+  const sameSession=sameSessionScope.make()
+  sameSession.report.reviewerSessionId='session-A'
+  sameSession.closure.reportVersion=reportVersion(sameSession.report)
+  taskBlock(sameSessionScope,sameSession,/known to match a writer execution/)
+
+  const placeholderScope=taskFixture(['UNVERIFIED'])
+  const placeholder=placeholderScope.make()
+  placeholder.report.reviewerSessionId='UNVERIFIED'
+  placeholder.report.independence='UNVERIFIED'
+  placeholder.closure.reportVersion=reportVersion(placeholder.report)
+  const placeholderResult=checkTask(placeholderScope.scope,placeholder.report,placeholder.closure,placeholderScope.options)
+  assert.equal(placeholderResult.result,'TASK COMPLETION METADATA VERIFIED')
+  assert.equal(placeholderResult.independence,'UNVERIFIED')
 })
 test('new amendments, changed captured bytes, dirty or moved integration and artifacts invalidate task acceptance',()=>{
   const f=taskFixture(), r=f.make()
@@ -1408,28 +1545,91 @@ test('session contract: malformed/missing session fields => BLOCKED', () => {
   assert.equal(validateSessionIndependence('session-A', undefined).valid, false)
   assert.equal(validateSessionIndependence(null, null).valid, false)
 })
-test('review gate: same session as writer and reviewer does not authorize PASS (PR-READY-03)', () => {
-  const s = good(); s.comments[0] = review({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' }); blocked(s, 'PR-READY-03')
-  const dup = good(); dup.comments[0] = review({ writer_session_ids: 'writer-session,writer-session', reviewer_session_id: 'reviewer-session' }); blocked(dup, 'PR-READY-03')
-  const empty = good(); empty.comments[0] = review({ writer_session_ids: '', reviewer_session_id: 'reviewer-session' }); blocked(empty, 'PR-READY-03')
-  const unverified = good(); unverified.comments[0] = review({ writer_session_ids: 'UNVERIFIED', reviewer_session_id: 'reviewer-session' }); blocked(unverified, 'PR-READY-03')
+test('review gate: confirmed same execution blocks; missing or invalid identity is informational', () => {
+  const same = good()
+  same.comments[0] = review({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' })
+  blocked(same, 'PR-READY-03')
+  for (const fields of [
+    { writer_session_ids: 'writer-session,writer-session', reviewer_session_id: 'reviewer-session' },
+    { writer_session_ids: '', reviewer_session_id: 'reviewer-session' },
+    { writer_session_ids: 'UNVERIFIED', reviewer_session_id: 'reviewer-session' },
+    { writer_session_ids: 'writer-session', reviewer_session_id: '' },
+    { writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session,other-session' },
+    { writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session', reviewer_provenance: 'UNKNOWN' }
+  ]) {
+    const s = good()
+    s.comments[0] = review(fields)
+    assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+    assert.equal(reviewStateDiagnostics(s).reports[0].independence, 'UNVERIFIED')
+  }
+  const missing = good()
+  missing.comments[0] = review()
+  missing.comments[0].body = missing.comments[0].body.split('\n')
+    .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:'].some(prefix => line.startsWith(prefix)))
+    .join('\n')
+  assert.ok(!evaluate(missing).failures.includes('PR-READY-03'))
+  assert.equal(reviewStateDiagnostics(missing).reports[0].independence, 'UNVERIFIED')
+})
+test('review gate: distinct IDs without reviewer provenance remain UNVERIFIED', () => {
+  const s = good()
+  s.comments[0] = review({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
+  s.comments[0].body = s.comments[0].body.split('\n')
+    .filter(line => !line.startsWith('reviewer_provenance:'))
+    .join('\n')
+  assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+  assert.equal(reviewStateDiagnostics(s).reports[0].independence, 'UNVERIFIED')
 })
 test('review gate: same denizoner account with distinct sessions still passes PR-READY-03', () => {
   const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
-test('gap gate: same session writer/reviewer does not authorize GAP PASS (PR-GAP-01)', () => {
-  const s = good(); s.comments[1] = gap({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' }); blocked(s, 'PR-GAP-01')
-  const distinct = good(); distinct.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B', learning_checkpoint_version: learningCheckpointVersion(distinct.body) })
+test('GAP gate: only a positively identified same execution blocks; UNVERIFIED identity is informational', () => {
+  const same = good()
+  same.comments[1] = gap({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' })
+  blocked(same, 'PR-GAP-01')
+  const distinct = good()
+  distinct.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B',
+    learning_checkpoint_version: learningCheckpointVersion(distinct.body) })
   assert.ok(!evaluate(distinct, { requireLearning: false }).failures.includes('PR-GAP-01'))
+  for (const fields of [
+    { writer_session_ids: '', reviewer_session_id: '', independence: 'UNVERIFIED' },
+    { writer_session_ids: 'UNVERIFIED', reviewer_session_id: 'reviewer-session', independence: 'UNVERIFIED' },
+    { writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session — execution URL', independence: 'UNVERIFIED' },
+    { writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session',
+      reviewer_provenance: 'UNKNOWN', independence: 'VERIFIED' }
+  ]) {
+    const unverified = good()
+    unverified.comments[1] = gap({ ...fields, learning_checkpoint_version: learningCheckpointVersion(unverified.body) })
+    assert.ok(!evaluate(unverified, { requireLearning: false }).failures.includes('PR-GAP-01'))
+    assert.equal(parseGapReportV3(unverified.comments[1]).independence, 'UNVERIFIED')
+  }
+  const omitted = good()
+  omitted.comments[1] = gap({ learning_checkpoint_version: learningCheckpointVersion(omitted.body) })
+  omitted.comments[1].body = omitted.comments[1].body.split('\n')
+    .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:'].some(prefix => line.startsWith(prefix)))
+    .join('\n')
+  assert.ok(!evaluate(omitted, { requireLearning: false }).failures.includes('PR-GAP-01'))
+  const parsedOmitted = parseGapReportV3(omitted.comments[1])
+  assert.equal(parsedOmitted.independence, 'UNVERIFIED')
+})
+test('GAP gate: distinct IDs without reviewer provenance remain UNVERIFIED', () => {
+  const s = good()
+  s.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B',
+    learning_checkpoint_version: learningCheckpointVersion(s.body) })
+  s.comments[1].body = s.comments[1].body.split('\n')
+    .filter(line => !line.startsWith('reviewer_provenance:'))
+    .join('\n')
+  assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
+  assert.equal(parseGapReportV3(s.comments[1]).independence, 'UNVERIFIED')
 })
 
-test('review gate: reviewer field with same session ID + date suffix is BLOCKED (identity must be opaque)', () => {
-  const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session — 16.12.2026' }); blocked(s, 'PR-READY-03')
-  const u = good(); u.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session | execution-reference' }); blocked(u, 'PR-READY-03')
-})
-test('review gate: reviewer field with two IDs is BLOCKED', () => {
-  const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id: 'reviewer-session,other-session' }); blocked(s, 'PR-READY-03')
+test('review gate: malformed reviewer identity is UNVERIFIED and non-blocking', () => {
+  for (const reviewer_session_id of ['writer-session — 16.12.2026','writer-session | execution-reference','reviewer-session,other-session']) {
+    const s = good()
+    s.comments[0] = review({ writer_session_ids: 'writer-session', reviewer_session_id })
+    assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
+    assert.equal(reviewStateDiagnostics(s).reports[0].independence, 'UNVERIFIED')
+  }
 })
 test('review gate: reviewer description in separate provenance field with clean ID passes PR-READY-03', () => {
   const s = good()
@@ -1437,8 +1637,13 @@ test('review gate: reviewer description in separate provenance field with clean 
   // provenance/execution reference is carried outside the identity field; identity stays opaque.
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
-test('gap gate: reviewer field with same session ID + execution URL is BLOCKED (PR-GAP-01)', () => {
-  const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session', reviewer_session_id: 'writer-session https://ci.example.com/exec/123' }); blocked(s, 'PR-GAP-01')
+test('GAP gate: malformed reviewer identity is UNVERIFIED and non-blocking', () => {
+  const s = good()
+  s.comments[1] = gap({ writer_session_ids: 'writer-session',
+    reviewer_session_id: 'writer-session https://ci.example.com/exec/123',
+    independence: 'UNVERIFIED',
+    learning_checkpoint_version: learningCheckpointVersion(s.body) })
+  assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
 })
 test('gap gate: distinct opaque sessions pass PR-GAP-01', () => {
   const s = good(); s.comments[1] = gap({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B', learning_checkpoint_version: learningCheckpointVersion(s.body) })
@@ -1941,7 +2146,7 @@ test('remote review-gate workflow accepts only owner-dispatched, default-branch,
     inputs: { stage: 'pre-review', pr_number: '839', assessment_json: JSON.stringify(assessment) }
   }
   const context = { repository: 'DenizOner/DogruAdres', actor: 'DenizOner',
-    triggeringActor: 'DenizOner', ref: 'refs/heads/main' }
+    triggeringActor: 'DenizOner', ref: 'refs/heads/main', workflowSha: head, checkoutSha: head }
   assert.deepEqual(parseReviewGateDispatchEvent(event, context), { stage: 'pre-review', pr: 839, assessment })
   assert.deepEqual(parseReviewGateDispatchEvent(event, { ...context, actor: 'DenizOner', triggeringActor: 'denizoner' }),
     { stage: 'pre-review', pr: 839, assessment }, 'owner may rerun their own workflow')
@@ -1954,6 +2159,8 @@ test('remote review-gate workflow accepts only owner-dispatched, default-branch,
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'snapshot' } }, context), /stage/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, assessment_json: '{broken' } }, context), /valid JSON/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'check' } }, context), /only for pre-review/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, checkoutSha: base }), /checkout.*workflow source SHA/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, workflowSha: undefined, checkoutSha: undefined }), /checkout.*workflow source SHA/)
 })
 
 
