@@ -40,14 +40,14 @@ export async function verifyAndFinalizePersonRegistration(
   }
 
   const status = await browser.callFunction(
-    "async function(p){const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(p)});return r.status}",
-    {
+    "async function(raw){const p=JSON.parse(raw);const r=await fetch('/personal/register',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(p)});return r.status}",
+    JSON.stringify({
       first_name: input.first_name,
       last_name: input.last_name,
       email: input.email,
       mobile_phone: input.mobile_phone,
       password: input.password,
-    },
+    }),
   )
   return status === 200 || status === 201
 }
