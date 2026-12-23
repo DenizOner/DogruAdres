@@ -140,7 +140,9 @@ test('no-material-learning requires a reason and no proposal disposition', () =>
   const s = snapshot(), payload = analyzed(s)
   assert.throws(() => makeRecord(s, { ...payload, rationale: 'No reason.' }, 'interim'), /Invalid learning input/)
   assert.throws(() => makeRecord(s, { ...payload, disposition: 'existing-proposal', mechanism: 'existing-mechanism', proposal: 'Existing proposal reference.' }, 'interim'), /Invalid learning input/)
-  assert.throws(() => makeRecord(s, { ...payload, schema: 'da-learning-checkpoint-v1' }, 'interim'), /Invalid learning input/)
+  assert.doesNotThrow(() => makeRecord(s, { ...payload, schema: 'da-learning-checkpoint-v1' }, 'interim'))
+  assert.doesNotThrow(() => makeRecord(s, { ...payload, schema: 'da-learning-checkpoint' }, 'interim'))
+  assert.throws(() => makeRecord(s, { ...payload, schema: 'other-schema' }, 'interim'), /Invalid learning input/)
 })
 
 test('final learning precedes GAP and GAP binds the exact checkpoint digest', () => {

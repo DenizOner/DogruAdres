@@ -13,7 +13,12 @@ export const PR_GATE_FRESHNESS_CONTEXT = 'PR Feedback Gate — Live Freshness'
 export const PR_FEEDBACK_GATE_CONTEXT = 'PR Feedback Preflight — exact HEAD review, GAP & learning'
 export const PR_FEEDBACK_GATE_APP_ID = 15368
 const START = '<!-- da-learning-checkpoint:v1 -->', END = '<!-- /da-learning-checkpoint:v1 -->'
-const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE-v1', REPORT2 = 'REVIEW-PROVENANCE-v2', GAP = 'TASK-GAP-AUDIT-v1', GAP2 = 'TASK-GAP-AUDIT-v2', GAP3 = 'TASK-GAP-AUDIT-v3'
+const CODEX = '<!-- codex-pull-request-review-summary -->', REPORT = 'REVIEW-PROVENANCE', GAP = 'TASK-GAP-AUDIT'
+const marked = (c, marker) => typeof c?.body === 'string' && (
+  marker.startsWith('<!--')
+    ? c.body.startsWith(marker + '\n')
+    : new RegExp('^(?:#{1,6}\\s+)?' + marker + '(?:-v\\d+)?\\b').test(c.body)
+)
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
@@ -27,7 +32,7 @@ const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' && c.user?.typ
 // check, not independent human feedback. Its check-run identity and publisher
 // remain bound by ciEvidenceFingerprint; the comment is only presentation.
 const codecovStatusComment = c => c?.user?.type === 'Bot' && c?.user?.login === 'codecov[bot]'
-const marked = (c, marker) => typeof c.body === 'string' && c.body.startsWith(marker + '\n')
+
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
 // Stable comparison of two live reads: CI is independently settled later,
@@ -37,10 +42,10 @@ export function stableReadFingerprint(s) {
 }
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
-const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v[12]\b/.test(c.body)
-const report2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE-v2\b/.test(c.body)
-const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v[123]\b/.test(c.body)
-const gap3Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT-v3\b/.test(c.body)
+const reportLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(c.body)
+const report2Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?REVIEW-PROVENANCE(?:-v\d+)?\b/.test(c.body)
+const gapLike = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(c.body)
+const gap3Like = c => typeof c.body === 'string' && /^(?:#{1,6}\s+)?TASK-GAP-AUDIT(?:-v\d+)?\b/.test(c.body)
 const discussion = s => [...s.comments, ...s.inline, ...s.submitted]
 const triggerEvents = s => s.timeline.filter(e => ['ready_for_review', 'reopened', 'base_ref_changed'].includes(e.event))
 const fields = ['target', 'HEAD_SHA', 'base_SHA', 'writers', 'reviewer', 'transport', 'inspected', 'coverage', 'evidence', 'findings', 'required_proof', 'resolves', 'verdict', 'reviewFingerprint']
@@ -137,7 +142,7 @@ export function parseReview(c) {
 // execution descriptions belong in `reviewer_provenance`, never in an ID field.
 // v1 reports do NOT authorize a new merge under the v2 gate.
 export function parseReviewV2(c) {
-  if (!trusted(c) || !marked(c, REPORT2) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trusted(c) || !marked(c, REPORT) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'REVIEW-PROVENANCE-v2' }
   const lines = c.body.split('\n')
   for (const name of fields2) {
@@ -341,7 +346,7 @@ export function parseGapReport(c) {
   return r
 }
 export function parseGapReportV2(c) {
-  if (!trusted(c) || !marked(c, GAP2) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trusted(c) || !marked(c, GAP) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = {}
   for (const name of gap2Fields) {
     const matches = c.body.split('\n').filter(line => line.startsWith(name + ':'))
@@ -359,7 +364,7 @@ export function parseGapReportV2(c) {
 // (writer_session_ids / reviewer_session_id / reviewer_provenance). v1 and v2
 // reports do NOT authorize a new merge under the v3 gate.
 export function parseGapReportV3(c) {
-  if (!trusted(c) || !marked(c, GAP3) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
+  if (!trusted(c) || !marked(c, GAP) || !Number.isSafeInteger(c.id) || !time(c.updated_at)) return null
   const r = { schema: 'TASK-GAP-AUDIT-v3' }
   const lines = c.body.split('\n')
   const hasLearningCheckpoint = lines.some(line => line.startsWith('learning_checkpoint:'))
@@ -420,7 +425,8 @@ function gapState(s) {
 
 
 const statuses = ['no-proposal', 'existing-proposal', 'proposal-pending', 'approved', 'rejected', 'implemented', 'measured']
-const LEARNING_SCHEMA = 'da-learning-checkpoint-v2'
+const LEARNING_SCHEMA = 'da-learning-checkpoint'
+const isLearningSchema = s => typeof s === 'string' && /^da-learning-checkpoint(?:-v\d+)?$/.test(s)
 const learningOutcomes = ['new-lesson', 'existing-lesson', 'process-gap', 'prevention-verified', 'no-material-learning']
 const causeStatuses = ['verified', 'probable', 'unknown']
 const verificationStatuses = ['verified', 'partially-verified', 'not-yet-verified']
@@ -430,7 +436,7 @@ function learningText(value, min, max) {
 }
 // Structural guard only: source truth and semantic adequacy remain the independent GAP auditor's duty.
 function validInput(v) {
-  if (!v || v.schema !== LEARNING_SCHEMA || v.dedupChecked !== true ||
+  if (!v || !isLearningSchema(v.schema) || v.dedupChecked !== true ||
       !learningOutcomes.includes(v.outcome) || !statuses.includes(v.disposition) ||
       !learningText(v.summary, 20, 1000) || !learningText(v.search, 30, 500)) return false
   if (v.outcome === 'no-material-learning')

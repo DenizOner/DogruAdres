@@ -145,7 +145,7 @@ const provenanceMatchesPr = (body, number) => {
   const lines = String(body || '').slice(0, 1800).split(/\r?\n/)
   const targetLines = lines.filter(line =>
     /^\s*(?:[-*]\s*)?\*{0,2}(?:Exact\s+target|Target\s+PR)\*{0,2}\s*:/i.test(line) ||
-    /^\s*#{1,4}\s*REVIEW-PROVENANCE-v1\b.*\bPR\s*#\d+/i.test(line))
+    /^\s*#{1,4}\s*REVIEW-PROVENANCE(?:-v\d+)?\b.*\bPR\s*#\d+/i.test(line))
   if (!targetLines.length) return true // legacy SHA-only provenance
   return targetLines.every(line => {
     const ids = [...line.matchAll(/\bPR\s*#(\d+)\b/gi)].map(m => Number(m[1]))
@@ -173,7 +173,7 @@ export function assessReviewEvidence({ pr, mainSha, queueComments, reviews, prCo
     ...reviews.filter(r => r.commit_id?.toLowerCase() === head),
     // PR Conversation issue comments have no commit_id; check exact SHA in their body.
     ...prComments
-  ].filter(r => /REVIEW-PROVENANCE-v1/.test(String(r.body || '').slice(0, 300)) &&
+  ].filter(r => /REVIEW-PROVENANCE(?:-v\d+)?/.test(String(r.body || '').slice(0, 300)) &&
     provenanceMatchesPr(r.body, pr.number) &&
     headIn(r.body) === head && baseIn(r.body) === base)
   if (!provenance.length) return { ...evidence, state: 'UNVERIFIED', reason: 'no_matching_review_provenance', resultCount: currentResults.length }
