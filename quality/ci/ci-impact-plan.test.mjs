@@ -279,6 +279,8 @@ test("application unit suites are skipped only for fully classified non-product 
   ]) assert.equal(requiresApplicationUnitTests(categories), true, categories.join(","));
 
   assert.equal(requiresApplicationUnitTests(["unknown"]), true);
+  assert.equal(requiresApplicationUnitTests(["future-planner-category"]), true,
+    "a newly added category must not silently skip product tests");
   assert.equal(requiresApplicationUnitTests([], "impact-scoped"), true, "empty input fails closed");
   assert.equal(requiresApplicationUnitTests(["governance-tooling"], "full-fallback"), true,
     "fallback must never skip application test suites");

@@ -412,15 +412,14 @@ function fullFallbackPlan(ctx, reason, extra = {}) {
 // alter product/runtime behavior or its integration/test configuration.
 // Governance, CI tooling, security policy and docs retain their focused
 // contract/CodeQL checks without repeating unrelated product suites.
-const APPLICATION_TEST_TAGS = new Set([
-  'api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'test-config',
-  'pg-test', 'api-integration-test', 'browser-test',
-  'ui-admin', 'ui-vendor', 'ui-storefront', 'ui-other', 'unknown'
+const NON_APPLICATION_TEST_TAGS = new Set([
+  'docs', 'governance-tooling', 'ci-tooling', 'security-policy'
 ])
 export function requiresApplicationUnitTests(categories, mode = 'impact-scoped') {
-  // Ambiguous/failed classification always preserves the full safety net.
+  // Skip only when every category is explicitly known to be non-product.
+  // Unknown or newly introduced planner categories must run the full suite.
   if (mode !== 'impact-scoped' || !Array.isArray(categories) || categories.length === 0) return true
-  return categories.some(tag => APPLICATION_TEST_TAGS.has(tag))
+  return categories.some(tag => !NON_APPLICATION_TEST_TAGS.has(tag))
 }
 function basePlan(ctx, mode, reason, jobs, extra = {}) {
   return {
