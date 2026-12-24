@@ -410,11 +410,11 @@ function fullFallbackPlan(ctx, reason, extra = {}) {
 }
 // Application unit/build suites are relevant only when the changed tree can
 // alter product/runtime behavior or its integration/test configuration.
-// Governance, security policy and docs retain their focused checks. General
-// CI tooling stays fail-closed until every specialized quality suite is wired
-// into the always-running static contract lane.
+// Docs and governance have dedicated validation lanes. Security policy,
+// general CI tooling, application code and unknown categories stay fail-closed
+// until every specialized test is wired into the always-running static lane.
 const NON_APPLICATION_TEST_TAGS = new Set([
-  'docs', 'governance-tooling', 'security-policy'
+  'docs', 'governance-tooling'
 ])
 export function requiresApplicationUnitTests(categories, mode = 'impact-scoped') {
   // Skip only when every category is explicitly known to be non-product.
