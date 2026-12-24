@@ -34,8 +34,9 @@ export function parseReviewGateDispatchEvent(event, context = {}) {
   if (stage === 'snapshot') {
     // Snapshot is a read-only live inventory; it deliberately needs no
     // owner-authored disposition JSON.
-    if (typeof inputs.assessment_json === 'string' && inputs.assessment_json.trim())
-      throw Error('Snapshot stage does not accept assessment_json; leave that field blank')
+    const snapshotInput = typeof inputs.assessment_json === 'string' ? inputs.assessment_json.trim() : ''
+    if (snapshotInput && snapshotInput !== '{}')
+      throw Error('Snapshot stage accepts only the default empty object; leave assessment_json at its default')
   } else {
     if (typeof inputs.assessment_json !== 'string' || !inputs.assessment_json.trim())
       throw Error('Missing assessment_json input')

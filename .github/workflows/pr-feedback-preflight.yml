@@ -1,6 +1,6 @@
 name: PR Feedback Preflight
 
-run-name: ${{ inputs.stage == 'snapshot' && format('PR Feedback Preflight #{0} stage=snapshot', inputs.pr_number) || format('PR Feedback Preflight #{0} stage={1} head={2} base={3} feedback={4}', inputs.pr_number, inputs.stage, fromJSON(inputs.assessment_json).head, fromJSON(inputs.assessment_json).base, fromJSON(inputs.assessment_json).feedbackVersion) }}
+run-name: PR Feedback Preflight #${{ inputs.pr_number }} stage=${{ inputs.stage }} head=${{ fromJSON(inputs.assessment_json).head }} base=${{ fromJSON(inputs.assessment_json).base }} feedback=${{ fromJSON(inputs.assessment_json).feedbackVersion }}
 
 on:
   workflow_dispatch:
@@ -15,8 +15,9 @@ on:
         required: true
         type: string
       assessment_json:
-        description: Required for gate stages; leave blank for snapshot. Paste the complete raw JSON document, not a file path/link or Markdown code fence.
+        description: Required for gate stages; leave the default {} for snapshot. Paste the complete raw JSON document, not a file path/link or Markdown code fence.
         required: false
+        default: '{}'
         type: string
 
 permissions:

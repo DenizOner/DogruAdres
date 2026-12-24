@@ -2208,11 +2208,14 @@ test('remote review-gate workflow accepts only owner-dispatched, default-branch,
   assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, ref: 'refs/heads/feature' }), /default branch/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, repository: { ...event.repository, full_name: 'other/repo' } }, context), /repository mismatch/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, pr_number: '840' } }, context), /identity or shape/)
-  const snapshotEvent = { ...event, inputs: { stage: 'snapshot', pr_number: '839', assessment_json: '' } }
+  const snapshotEvent = { ...event, inputs: { stage: 'snapshot', pr_number: '839', assessment_json: '{}' } }
   assert.deepEqual(parseReviewGateDispatchEvent(snapshotEvent, context),
-    { stage: 'snapshot', pr: 839, assessment: null }, 'snapshot needs no assessment JSON')
+    { stage: 'snapshot', pr: 839, assessment: null }, 'snapshot uses the default empty JSON object')
+  assert.deepEqual(parseReviewGateDispatchEvent({ ...snapshotEvent,
+    inputs: { ...snapshotEvent.inputs, assessment_json: '' } }, context),
+    { stage: 'snapshot', pr: 839, assessment: null }, 'snapshot also accepts an empty field')
   assert.throws(() => parseReviewGateDispatchEvent({ ...snapshotEvent,
-    inputs: { ...snapshotEvent.inputs, assessment_json: '{}' } }, context), /does not accept/)
+    inputs: { ...snapshotEvent.inputs, assessment_json: '{"unexpected":true}' } }, context), /empty object/)
   const filePathEvent = { ...event, inputs: { ...event.inputs,
     assessment_json: 'sandbox:/mnt/data/pr-review-assessment.json' } }
   assert.throws(() => parseReviewGateDispatchEvent(filePathEvent, context), /filename, sandbox link, or Markdown code fence/)
