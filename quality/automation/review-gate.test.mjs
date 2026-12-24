@@ -2206,7 +2206,7 @@ test('snapshot artifact pairs only matching PR, HEAD, base, and feedback version
 test('snapshot workflow publishes only a validated pair and never exposes raw mismatched input', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/pr-feedback-preflight.yml', import.meta.url), 'utf8')
   assert.match(workflow, /^run-name: "PR Feedback Preflight #\$\{\{ inputs\.pr_number \}\} stage=\$\{\{ inputs\.stage \}\}"$/m)
-  assert.match(workflow, /^    name: "PR feedback gate — \\$\\{\\{ inputs\\.stage \\}\\} — #\\$\\{\\{ inputs\\.pr_number \\}\\}"$/m)
+  assert.ok(workflow.includes('    name: "PR feedback gate — ${{ inputs.stage }} — #${{ inputs.pr_number }}"'))
   assert.doesNotMatch(workflow, /fromJSON\(inputs\.assessment_json\)/,
     'malformed assessment JSON must reach the explicit input validator')
 
