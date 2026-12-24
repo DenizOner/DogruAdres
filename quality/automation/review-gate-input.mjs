@@ -4,8 +4,61 @@ import { pathToFileURL } from 'node:url'
 
 const SHA40 = /^[a-f0-9]{40}$/
 const SHA64 = /^[a-f0-9]{64}$/
-const STAGES = new Set(['pre-review', 'pre-ready', 'pre-ci', 'check'])
+const STAGES = new Set(['snapshot', 'pre-review', 'pre-ready', 'pre-ci', 'check'])
 
+export function validateSnapshotPair(snapshot, inventory, expectedPr) {
+  if (!Number.isSafeInteger(expectedPr) || expectedPr < 1 ||
+      !snapshot || typeof snapshot !== 'object' ||
+      !inventory || typeof inventory !== 'object' ||
+      snapshot.pr !== expectedPr ||
+      inventory.pr !== expectedPr ||
+      !SHA40.test(snapshot.head ?? '') ||
+      !SHA40.test(snapshot.base ?? '') ||
+      !SHA40.test(snapshot.main ?? '') ||
+      typeof snapshot.draft !== 'boolean' ||
+      typeof snapshot.baseRef !== 'string' || !snapshot.baseRef ||
+      !Number.isSafeInteger(snapshot.behind) || snapshot.behind < 0 ||
+      !['OPEN', 'CLOSED'].includes(snapshot.state) ||
+      !['MERGEABLE', 'CONFLICTING', 'UNKNOWN'].includes(snapshot.mergeable) ||
+      !SHA40.test(inventory.head ?? '') ||
+      !SHA40.test(inventory.base ?? '') ||
+      !SHA40.test(inventory.main ?? '') ||
+      typeof inventory.draft !== 'boolean' ||
+      typeof inventory.baseRef !== 'string' || !inventory.baseRef ||
+      !Number.isSafeInteger(inventory.behind) || inventory.behind < 0 ||
+      !['OPEN', 'CLOSED'].includes(inventory.state) ||
+      !['MERGEABLE', 'CONFLICTING', 'UNKNOWN'].includes(inventory.mergeable) ||
+      !SHA64.test(snapshot.gapFeedbackVersion ?? '') ||
+      !SHA64.test(snapshot.feedbackVersion ?? '') ||
+      !SHA64.test(inventory.feedbackVersion ?? '') ||
+      snapshot.head !== inventory.head ||
+      snapshot.base !== inventory.base ||
+      snapshot.main !== inventory.main ||
+      snapshot.baseRef !== inventory.baseRef ||
+      snapshot.behind !== inventory.behind ||
+      snapshot.state !== inventory.state ||
+      snapshot.mergeable !== inventory.mergeable ||
+      snapshot.draft !== inventory.draft ||
+      snapshot.feedbackVersion !== inventory.feedbackVersion) {
+    throw Error('Snapshot and feedback inventory do not describe the same PR/HEAD/base/feedback version; rerun snapshot')
+  }
+
+  const ci = snapshot.ci
+  const learningVersion = snapshot.learningCheckpointVersion
+  if (!SHA64.test(snapshot.evidenceVersion ?? '') ||
+      !SHA64.test(snapshot.ciEvidenceFingerprint ?? '') ||
+      !SHA64.test(snapshot.reviewFingerprint ?? '') ||
+      snapshot.reviewDiagnostics?.expectedFingerprint !== snapshot.reviewFingerprint ||
+      !Number.isSafeInteger(snapshot.reviewDiffFileCount) || snapshot.reviewDiffFileCount < 1 ||
+      !ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || ci.runs.length < 1 ||
+      !Array.isArray(ci.statuses) ||
+      !Array.isArray(inventory.items) ||
+      !Array.isArray(snapshot.failures) ||
+      !(learningVersion === 'NONE' || SHA64.test(learningVersion ?? ''))) {
+    throw Error('Snapshot evidence metadata is incomplete or malformed; rerun snapshot')
+  }
+  return true
+}
 export function parseReviewGateDispatchEvent(event, context = {}) {
   const repository = context.repository
   const actor = context.actor
@@ -30,17 +83,31 @@ export function parseReviewGateDispatchEvent(event, context = {}) {
   const pr = Number(inputs.pr_number)
   if (!Number.isSafeInteger(pr) || pr < 1 || String(pr) !== String(inputs.pr_number).trim()) throw Error('Invalid PR number')
 
-  if (typeof inputs.assessment_json !== 'string' || !inputs.assessment_json.trim()) throw Error('Missing assessment_json input')
-  let assessment
-  try { assessment = JSON.parse(inputs.assessment_json) }
-  catch { throw Error('assessment_json is not valid JSON') }
-  if (!assessment || typeof assessment !== 'object' || Array.isArray(assessment)) throw Error('Assessment must be a JSON object')
-  if (assessment.pr !== pr || !SHA40.test(assessment.head ?? '') || !SHA40.test(assessment.base ?? '') ||
-      !SHA64.test(assessment.feedbackVersion ?? '') ||
-      !['normal', 'reconcile'].includes(assessment.mode) || !Array.isArray(assessment.dispositions))
-    throw Error('Assessment identity or shape is invalid')
-  if (stage !== 'pre-review' && assessment.mode !== 'normal')
-    throw Error('Reconciliation mode is allowed only for pre-review')
+  let assessment = null
+  if (stage === 'snapshot') {
+    // Snapshot is a read-only live inventory; it deliberately needs no
+    // owner-authored disposition JSON.
+    const snapshotInput = typeof inputs.assessment_json === 'string' ? inputs.assessment_json.trim() : ''
+    if (snapshotInput && snapshotInput !== '{}')
+      throw Error('Snapshot stage accepts only the default empty object; leave assessment_json at its default')
+  } else {
+    if (typeof inputs.assessment_json !== 'string' || !inputs.assessment_json.trim())
+      throw Error('Missing assessment_json input')
+    // The dispatch field must contain the raw JSON document, not a file path,
+    // sandbox link, or Markdown code fence.
+    try { assessment = JSON.parse(inputs.assessment_json) }
+    catch {
+      throw Error('assessment_json is not valid JSON; paste the complete raw JSON contents, not a filename, sandbox link, or Markdown code fence')
+    }
+    if (!assessment || typeof assessment !== 'object' || Array.isArray(assessment))
+      throw Error('Assessment must be a JSON object')
+    if (assessment.pr !== pr || !SHA40.test(assessment.head ?? '') || !SHA40.test(assessment.base ?? '') ||
+        !SHA64.test(assessment.feedbackVersion ?? '') ||
+        !['normal', 'reconcile'].includes(assessment.mode) || !Array.isArray(assessment.dispositions))
+      throw Error('Assessment identity or shape is invalid')
+    if (stage !== 'pre-review' && assessment.mode !== 'normal')
+      throw Error('Reconciliation mode is allowed only for pre-review')
+  }
 
   return { stage, pr, assessment }
 }
@@ -60,7 +127,7 @@ function main() {
     checkoutSha: process.env.GITHUB_CHECKOUT_SHA
   })
   mkdirSync(dirname(outputPath), { recursive: true })
-  writeFileSync(outputPath, JSON.stringify(request.assessment, null, 2) + '\n', { flag: 'wx' })
+  if (request.assessment !== null) writeFileSync(outputPath, JSON.stringify(request.assessment, null, 2) + '\n', { flag: 'wx' })
   const manifest = {
     schema: 'PR-FEEDBACK-PREFLIGHT-v1',
     pr: request.pr,
