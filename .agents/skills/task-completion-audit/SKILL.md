@@ -41,13 +41,13 @@ verdict: GAP PASS | GAP FINDINGS | GAP BLOCKED
 ```
 
 
-Before publishing a candidate GAP receipt, validate its exact raw body against the live PR and the gate parser:
+When a local repository shell is available, the auditor should validate the exact raw receipt body before publishing:
 
 ```bash
 node quality/automation/review-gate.mjs validate-gap-report <PR> <gap-report.txt>
 ```
 
-A new v3 receipt must begin with the literal `TASK-GAP-AUDIT-v3`. Every required field must appear exactly once and have a non-empty value on its first physical line; indented continuation text is supplemental only. In particular, do not emit empty `coverage:` or `evidence:` headers. The validator checks the exact HEAD/base, feedback version, settled-CI fingerprint, final learning-checkpoint digest, parser schema and whether a proposed `GAP PASS` is accepted by the current gate. Publish only after `validation: PASS`; then re-read live state and confirm the published comment is recognized by a fresh snapshot. If the live target changes, regenerate the receipt rather than reusing the prior hashes.
+This optional local helper catches formatting and target-binding mistakes early. A GitHub Actions/connector-only auditor is not required to create a local temporary file: use the live snapshot and final gate as the authoritative checks instead. A correctly bound `GAP FINDINGS` or `GAP BLOCKED` receipt is valid evidence to publish even though it does not clear the merge gate; only `GAP PASS` can do that, and it still requires the current verified learning digest and settled CI. Skipping local prevalidation is not a PASS, and any malformed/stale report remains blocking.
 
 
 Execution identity annotation (same semantics as root AGENTS.md and independent-pr-review):

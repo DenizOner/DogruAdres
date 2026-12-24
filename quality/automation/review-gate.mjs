@@ -469,9 +469,23 @@ export function validateReviewReportBody(s, body, updatedAt) {
     if (parsed.reviewFingerprint !== reviewDiffFingerprint(s)) errors.push('REVIEW_FINGERPRINT_MISMATCH')
   }
   const state = reviewStateResult({ ...s, comments: [...(s.comments ?? []), candidate] })
-  if (!state.diagnostics.valid) errors.push(...state.diagnostics.reasonCodes)
+  // A correctly bound adverse report is valid evidence to publish even though
+  // it must leave the merge gate closed. Only a proposed PASS must also clear
+  // every earlier adverse/malformed report through the live review-state gate.
+  const candidateDiagnostic = state.diagnostics.reports.find(x => x.commentId === candidate.id)
+  if (!candidateDiagnostic || !candidateDiagnostic.trusted ||
+      candidateDiagnostic.verdict !== parsed?.verdict ||
+      candidateDiagnostic.headSha !== s.head ||
+      candidateDiagnostic.baseSha !== s.base ||
+      !candidateDiagnostic.fingerprintMatches) {
+    errors.push('REVIEW_REPORT_NOT_RECOGNIZED_AS_CURRENT_EVIDENCE')
+  }
+  if (parsed?.verdict === 'PASS' && !state.diagnostics.valid) {
+    errors.push(...state.diagnostics.reasonCodes)
+  }
   return {
     valid: errors.length === 0,
+    gateReady: state.diagnostics.valid,
     errors: [...new Set(errors)],
     parsed,
     diagnostics: state.diagnostics
@@ -491,14 +505,23 @@ export function validateGapReportBody(s, body, updatedAt) {
     if (parsed.base_SHA !== s.base) errors.push('GAP_BASE_MISMATCH')
     if (parsed.feedbackVersion !== gapFeedbackVersion(s)) errors.push('GAP_FEEDBACK_VERSION_MISMATCH')
     if (parsed.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci)) errors.push('GAP_CI_FINGERPRINT_MISMATCH')
-    if (parsed.learning_checkpoint !== 'VERIFIED' ||
-        parsed.learning_checkpoint_version !== (currentLearningCheckpointVersion(s) ?? 'NONE'))
-      errors.push('GAP_LEARNING_CHECKPOINT_MISMATCH')
-    if (!ciSettled(s.ci)) errors.push('GAP_CI_NOT_SETTLED')
-    if (parsed.verdict === 'GAP PASS' && !gapState({ ...s, comments: [...(s.comments ?? []), candidate] }))
-      errors.push('GAP_PASS_NOT_ACCEPTED_BY_GATE')
+    const currentCheckpoint = currentLearningCheckpointVersion(s)
+    const reportedCheckpointVersion = learningCheckpointVersion(s.body) ?? 'NONE'
+    const checkpointMatches = parsed.learning_checkpoint === 'VERIFIED'
+      ? currentCheckpoint !== null && parsed.learning_checkpoint_version === currentCheckpoint
+      : currentCheckpoint === null && parsed.learning_checkpoint_version === reportedCheckpointVersion
+    if (!checkpointMatches) errors.push('GAP_LEARNING_CHECKPOINT_MISMATCH')
+    // Findings/blocked receipts are useful evidence even before CI settles or
+    // before a valid final checkpoint exists. A PASS remains strict: it needs
+    // the verified checkpoint, settled CI and full acceptance by gapState().
+    if (parsed.verdict === 'GAP PASS') {
+      if (!ciSettled(s.ci)) errors.push('GAP_CI_NOT_SETTLED')
+      if (!gapState({ ...s, comments: [...(s.comments ?? []), candidate] }))
+        errors.push('GAP_PASS_NOT_ACCEPTED_BY_GATE')
+    }
   }
-  return { valid: errors.length === 0, errors: [...new Set(errors)], parsed }
+  const gateReady = parsed?.verdict === 'GAP PASS' && errors.length === 0
+  return { valid: errors.length === 0, gateReady, errors: [...new Set(errors)], parsed }
 }
 
 

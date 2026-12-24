@@ -2256,6 +2256,47 @@ test('review report validator rejects empty first-line fields and field aliases'
   assert.ok(aliasResult.errors.includes('FIELD_MUST_APPEAR_EXACTLY_ONCE:reviewFingerprint'))
 })
 
+test('prevalidation helpers remain optional for the documented GitHub-only operator path', () => {
+  const reviewSkill = readFileSync(new URL('../../.agents/skills/independent-pr-review/SKILL.md', import.meta.url), 'utf8')
+  const gapSkill = readFileSync(new URL('../../.agents/skills/task-completion-audit/SKILL.md', import.meta.url), 'utf8')
+  const handoffSkill = readFileSync(new URL('../../.agents/skills/github-task-handoff/SKILL.md', import.meta.url), 'utf8')
+  for (const body of [reviewSkill, gapSkill, handoffSkill]) {
+    assert.match(body, /local repository shell is available/)
+  }
+  assert.match(reviewSkill, /not be blocked for lacking a local shell/)
+  assert.match(gapSkill, /not required to create a local temporary file/)
+  assert.match(handoffSkill, /Do not make a local shell.*prerequisite/)
+  assert.match(handoffSkill, /trusted live gate performs the authoritative evaluation/)
+})
+test('review validator accepts current adverse findings but never treats them as merge clearance', () => {
+  const s = snapshot()
+  const body = review({
+    verdict: 'CHANGES REQUIRED',
+    findings: 'P1 authorization regression remains open',
+    required_proof: 'INCOMPLETE'
+  }, 99, late).body
+  const result = validateReviewReportBody(s, body, late)
+  assert.equal(result.valid, true, JSON.stringify(result.errors))
+  assert.equal(result.gateReady, false)
+  assert.equal(result.parsed.verdict, 'CHANGES REQUIRED')
+})
+
+test('GAP validator accepts truthful findings about a missing checkpoint but keeps GAP PASS closed', () => {
+  const s = snapshot()
+  const body = gap({
+    feedbackVersion: gapFeedbackVersion(s),
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    learning_checkpoint: 'INCOMPLETE',
+    learning_checkpoint_version: 'NONE',
+    findings: 'The final learning checkpoint has not been recorded.',
+    required_proof: 'INCOMPLETE',
+    verdict: 'GAP BLOCKED'
+  }, 99, late).body
+  const result = validateGapReportBody(s, body, late)
+  assert.equal(result.valid, true, JSON.stringify(result.errors))
+  assert.equal(result.gateReady, false)
+  assert.equal(result.parsed.verdict, 'GAP BLOCKED')
+})
 test('review and GAP report parsers accept comma-space separated immutable versions', () => {
   const resolves = '101:' + 'a'.repeat(64) + ', 102:' + 'b'.repeat(64)
   const reviewBody = review({ resolves }, 101, late).body
