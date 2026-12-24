@@ -20,8 +20,8 @@ const marked = (c, marker) => typeof c?.body === 'string' && (
     : new RegExp('^(?:#{1,6}\\s+)?' + marker + '(?:-v\\d+)?\\b').test(c.body)
 )
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
-const validResolves = v => v === 'none' || (typeof v === 'string' && /^\\d+:[a-f0-9]{64}(?:\\s*,\\s*\\d+:[a-f0-9]{64})*$/.test(v))
-const resolveVersions = v => v === 'none' ? [] : String(v).split(/\\s*,\\s*/).map(x => x.trim())
+const validResolves = v => v === 'none' || (typeof v === 'string' && /^\d+:[a-f0-9]{64}(?:\s*,\s*\d+:[a-f0-9]{64})*$/.test(v))
+const resolveVersions = v => v === 'none' ? [] : String(v).split(/\s*,\s*/).map(x => x.trim())
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
 // Conversation comments are fetched in client.read() from GitHub REST
@@ -118,7 +118,7 @@ export function parseReview(c) {
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) || !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
       !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) ||
-      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+      !validResolves(r.resolves)) return null
   const lines = c.body.split('\n')
   const challengeLines = lines.filter(line => line.startsWith('engineering_challenge:'))
   const required = Date.parse(c.updated_at) >= CHALLENGE_FROM_MS
@@ -155,7 +155,7 @@ export function parseReviewV2(c) {
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) || !['PASS', 'CHANGES REQUIRED', 'BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
       !/^[a-f0-9]{64}$/.test(r.reviewFingerprint) ||
-      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+      !validResolves(r.resolves)) return null
   const identity = sessionIndependenceAnnotation(lines)
   r.writer_session_ids = identity.writerSessionIds
   r.reviewer_session_id = identity.reviewerSessionId
@@ -344,7 +344,7 @@ export function parseGapReport(c) {
   if (!sha(r.HEAD_SHA) || !sha(r.base_SHA) ||
       !['GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
-      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+      !validResolves(r.resolves)) return null
   return r
 }
 export function parseGapReportV2(c) {
@@ -359,7 +359,7 @@ export function parseGapReportV2(c) {
       !/^[a-f0-9]{64}$/.test(r.feedbackVersion) || !/^[a-f0-9]{64}$/.test(r.ciEvidenceFingerprint) ||
       !['GAP PASS', 'GAP FINDINGS', 'GAP BLOCKED'].includes(r.verdict) ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
-      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+      !validResolves(r.resolves)) return null
   return r
 }
 // TASK-GAP-AUDIT-v3: v2 fields plus explicit session-ID fields
@@ -387,7 +387,7 @@ export function parseGapReportV3(c) {
       (r.learning_checkpoint_version !== 'NONE' && !/^[a-f0-9]{64}$/.test(r.learning_checkpoint_version)) ||
       (r.learning_checkpoint === 'VERIFIED' && r.learning_checkpoint_version === 'NONE') ||
       !['VERIFIED', 'INCOMPLETE'].includes(r.required_proof) ||
-      (r.resolves !== 'none' && !/^\d+:[a-f0-9]{64}(,\d+:[a-f0-9]{64})*$/.test(r.resolves))) return null
+      !validResolves(r.resolves)) return null
   const identity = sessionIndependenceAnnotation(lines)
   r.writer_session_ids = identity.writerSessionIds
   r.reviewer_session_id = identity.reviewerSessionId
@@ -421,7 +421,7 @@ function gapState(s) {
   // reconciled by a later valid GAP PASS (resolves carries their versions).
   if (current.filter(x => !validPass(x)).some(({ c }) => !passes.some(({ c: p, r }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
-    r.resolves.split(',').includes(version(c))))) return null
+    resolveVersions(r.resolves).includes(version(c))))) return null
   return current.map(({ c }) => version(c)).sort()
 }
 
@@ -441,7 +441,7 @@ function validationComment(s, body, updatedAt) {
 }
 
 function firstLineFieldErrors(body, header, fields, optional = []) {
-  const lines = String(body ?? '').split('\\n')
+  const lines = String(body ?? '').split('\n')
   const errors = []
   if (lines[0] !== header) errors.push('HEADER_MUST_BE_EXACT:' + header)
   for (const name of fields) {
