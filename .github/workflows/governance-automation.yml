@@ -43,18 +43,20 @@ jobs:
         if: ${{ github.event_name == 'pull_request' }}
         env:
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags --depth=1 origin "$PR_BASE_SHA" "$PR_HEAD_SHA"
-          git diff --name-only "$PR_BASE_SHA" "$PR_HEAD_SHA" > "$RUNNER_TEMP/governance-changed-files.txt"
+          git fetch --no-tags --depth=1 origin "$PR_BASE_SHA"
+          git diff --name-only -z "$PR_BASE_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/governance-changed-files.bin"
           python3 - "$RUNNER_TEMP/governance-changed-files.txt" <<'PY'
           import re
           import sys
           from pathlib import Path
 
-          paths = Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+          paths = [
+              path for path in Path(sys.argv[1]).read_bytes().decode("utf-8").split("\0")
+              if path
+          ]
           automation = any(
               path == ".github/workflows/governance-automation.yml"
               or path.startswith("quality/automation/")
