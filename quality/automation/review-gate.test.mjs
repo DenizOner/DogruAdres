@@ -2262,9 +2262,9 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     { inventory: { ...inventory, feedbackVersion: 'f'.repeat(64) } },
   ]) {
     assert.throws(() => validateSnapshotPair(invalid.snapshot ?? snapshot,
-      invalid.inventory ?? inventory, 839), /same PR\\/HEAD\\/base\\/feedback/)
+      invalid.inventory ?? inventory, 839), /same PR\/HEAD\/base\/feedback/)
   }
-  assert.throws(() => validateSnapshotPair(snapshot, inventory, 0), /same PR\\/HEAD\\/base\\/feedback/)
+  assert.throws(() => validateSnapshotPair(snapshot, inventory, 0), /same PR\/HEAD\/base\/feedback/)
 
   for (const invalid of [
     { evidenceVersion: 'bad' },
