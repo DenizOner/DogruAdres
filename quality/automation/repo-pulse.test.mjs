@@ -141,7 +141,9 @@ test("governance PRs do not install Chromium unless browser inputs change", () =
     assert.ok(y.includes('"' + source + '"'), "Chromium scope is missing a real bundle dependency: " + source);
   }
   assert.match(y, /browser_page\.fullmatch\(path\)/);
-  assert.match(y, /Pure Node status renderer tests\n\s+if:.*steps\.scope\.outputs\.automation/);
+  assert.match(y, /Governance unit and contract tests\n\s+if:.*steps\.scope\.outputs\.automation/);
+  assert.match(y, /node --test quality\/automation\/\*\.test\.mjs quality\/governance\/\*\.test\.mjs/);
+  assert.match(y, /path\.startswith\("quality\/governance\/"\)/);
   for (const step of [
     "Setup Bun for locked storefront component dependencies",
     "Install existing locked dependencies",
