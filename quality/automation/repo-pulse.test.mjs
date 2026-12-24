@@ -168,6 +168,9 @@ test("governance PRs do not install Chromium unless browser inputs change", () =
       "pull_request path filter must trigger for browser input: " + source);
   }
   assert.match(y, /git diff --no-renames --name-only -z/);
+  const hygiene = readFileSync(new URL("../../.github/workflows/ci-workflow-and-secret-hygiene.yml", import.meta.url), "utf8");
+  assert.match(hygiene, /git diff --no-renames --name-only/,
+    "workflow/secret hygiene path detection must preserve the old path of renamed files");
   assert.match(y, /GITHUB_SHA/);
   assert.match(y, /governance-changed-files\.bin/);
   assert.match(y, /decode\("utf-8"\)\.split\("\\0"\)/);
