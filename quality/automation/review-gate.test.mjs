@@ -2254,6 +2254,11 @@ test('review report validator rejects empty first-line fields and field aliases'
   const aliasResult = validateReviewReportBody(s, wrongAlias, late)
   assert.equal(aliasResult.valid, false)
   assert.ok(aliasResult.errors.includes('FIELD_MUST_APPEAR_EXACTLY_ONCE:reviewFingerprint'))
+
+  // Windows editors commonly save CRLF; the parser must not reject a valid receipt.
+  const windowsBody = body.replace(/\n/g, '\r\n')
+  const windowsResult = validateReviewReportBody(s, windowsBody, late)
+  assert.equal(windowsResult.valid, true, JSON.stringify(windowsResult.errors))
 })
 
 test('prevalidation helpers remain optional for the documented GitHub-only operator path', () => {

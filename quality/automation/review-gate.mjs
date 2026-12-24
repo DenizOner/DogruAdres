@@ -441,7 +441,8 @@ function validationComment(s, body, updatedAt) {
 }
 
 function firstLineFieldErrors(body, header, fields, optional = []) {
-  const lines = String(body ?? '').split('\n')
+  // Treat CRLF and lone-CR text files the same as GitHub's LF-normalized comments.
+  const lines = String(body ?? '').replace(/\r\n?/g, '\n').split('\n')
   const errors = []
   if (lines[0] !== header) errors.push('HEADER_MUST_BE_EXACT:' + header)
   for (const name of fields) {
