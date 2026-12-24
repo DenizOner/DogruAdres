@@ -1037,7 +1037,7 @@ export function evaluateStage(s, stage, assessment) {
     const entry = byKey.get(item.key)
     const waiting = entry?.status === 'awaiting-independent-confirmation'
     if (waiting) awaiting++
-    fail((entry?.version === undefined || entry.version === item.version) && allowed.includes(entry.status) &&
+    fail(!!entry && (entry.version === undefined || entry.version === item.version) && allowed.includes(entry.status) &&
       nonempty(entry.evidence) && entry.evidence.length <= 1200 &&
       (!item.adverse || entry.status !== 'informational') &&
       (entry.status !== 'tracked-out-of-scope' ||

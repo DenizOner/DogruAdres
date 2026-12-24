@@ -2681,6 +2681,12 @@ test('aggregate feedbackVersion makes per-item hashes optional without allowing 
   wrongItemVersion.dispositions[0] = { ...wrongItemVersion.dispositions[0], version: '0'.repeat(64) }
   assert.ok(evaluateStage(s, 'pre-review', wrongItemVersion).failures.some(id =>
     id.startsWith('PR-FEEDBACK-OPEN-OR-UNVERIFIED:')))
+
+  const missingEntry = structuredClone(compact)
+  missingEntry.dispositions.pop()
+  assert.ok(evaluateStage(s, 'pre-review', missingEntry).failures.includes('PR-FEEDBACK-COVERAGE'))
+  assert.ok(evaluateStage(s, 'pre-review', missingEntry).failures.some(id =>
+    id.startsWith('PR-FEEDBACK-OPEN-OR-UNVERIFIED:')))
 })
 
 test('assessment validation contract uses status, not learning disposition', () => {
