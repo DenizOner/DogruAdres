@@ -504,6 +504,15 @@ test('review applicability scopes governance deltas only to governance PRs', () 
   assert.equal(affected.reuse, false)
   assert.ok(affected.scope.includes('governance-tooling'))
 
+  const browser = assessReviewApplicability(productPrior,
+    productCurrent([{ filename: 'quality/e2e/test_seller_heading.py' }]))
+  assert.equal(browser.reuse, false)
+  assert.ok(browser.scope.includes('browser-test'))
+  const migration = assessReviewApplicability(productPrior,
+    productCurrent([{ filename: 'packages/api/src/modules/example/migrations/20261224_add.ts' }]))
+  assert.equal(migration.reuse, false)
+  assert.ok(migration.scope.includes('db-migration'))
+
   const security = assessReviewApplicability(productPrior,
     productCurrent([{ filename: 'quality/security/semgrep-rules.yml' }]))
   assert.equal(security.reuse, false)

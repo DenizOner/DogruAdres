@@ -222,7 +222,7 @@ export function assessReviewApplicability(prior, current) {
         if (prTouchesGovernance) scope.add(t)
         continue
       }
-      if (['api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'ci-tooling', 'test-config', 'pg-test', 'api-integration-test', 'unknown'].includes(t)) scope.add(t)
+      if (['api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'ci-tooling', 'test-config', 'pg-test', 'api-integration-test', 'browser-test', 'unknown'].includes(t)) scope.add(t)
     }
   }
   if (scope.size) return deny('main_delta_relevant', [...scope].sort())
@@ -250,6 +250,7 @@ function classifyTagsLocal(filename) {
   else if (filename.startsWith('apps/')) add('ui')
   else if (filename.startsWith('docs/') || filename === 'AGENTS.md' || filename === 'README.md') add('docs')
   else add('unknown')
+  if (filename.includes('/migrations/') && !tags.includes('db-migration')) add('db-migration')
   if (/(dogruadres-access|authorization|session|mfa|permission|tenant|ingress|authentication|secret)/i.test(filename) &&
       (filename.startsWith('packages/api/src/') || filename.startsWith('quality/security/'))) add('auth-sec')
   if (filename.startsWith('quality/security/')) add('auth-sec')
