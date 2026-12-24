@@ -119,6 +119,26 @@ test("privileged workflow source is explicitly locked to main", () => {
 test("governance PRs do not install Chromium unless browser inputs change", () => {
   const y = readFileSync(new URL("../../.github/workflows/governance-automation.yml", import.meta.url), "utf8");
   assert.match(y, /Detect changed governance and browser inputs/);
+
+  // The event path filter must dispatch the workflow for every exact browser
+  // dependency inspected by the in-workflow changed-file classifier.
+  const triggerPaths = y.split(/^    paths:\\s*$/m)[1]?.split(/^  workflow_dispatch:/m)[0] ?? "";
+  for (const source of [
+  "bun.lock",
+  "package.json",
+  "apps/storefront/package.json",
+  "apps/storefront/src/components/atoms/Chip/Chip.tsx",
+  "apps/storefront/src/components/cells/ActiveFilterElement/ActiveFilterElement.tsx",
+  "apps/storefront/src/hooks/useFilters.tsx",
+  "apps/storefront/src/hooks/useUpdateSearchParams.ts",
+  "apps/storefront/src/lib/helpers/hreflang.ts",
+  "apps/storefront/src/lib/utils.ts",
+  "apps/storefront/src/lib/helpers/sanitize-rich-text.ts",
+  "apps/storefront/src/lib/helpers/serialize-json-ld.ts"
+]) {
+    assert.ok(triggerPaths.includes("'" + source + "'"),
+      "pull_request path filter must trigger for browser input: " + source);
+  }
   assert.match(y, /git diff --name-only -z/);
   assert.match(y, /GITHUB_SHA/);
   assert.match(y, /governance-changed-files\.bin/);
