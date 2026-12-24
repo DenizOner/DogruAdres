@@ -703,11 +703,14 @@ test("API compilation remains independent when static contract checks fail", () 
     "Build API backend under test configuration",
     "Type-check Storefront production imports after API route generation",
   ]) {
-    assert.match(stepBlock(name), /if:.*needs\\.static\\.result != 'success'.*decision_api_build/);
+    assert.ok(
+      stepBlock(name).includes("if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}"),
+      "Static planner failure must force the API verification step: " + name
+    );
   }
   assert.match(
     stepBlock("Emit reusable CI proof (api_build)"),
-    /needs\\.static\\.result == 'success'.*decision_api_build/,
+    "if: ${{ success() && github.event_name == 'pull_request' && needs.static.result == 'success' && (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') }}",
     "A failed planner may trigger a conservative build, but must never mint reusable proof"
   );
 });
