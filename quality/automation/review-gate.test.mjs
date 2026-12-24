@@ -2315,6 +2315,10 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     behind: 0, state: 'OPEN', mergeable: 'MERGEABLE', draft: false,
     feedbackVersion: 'b'.repeat(64), items: [] }
   assert.equal(snapshot.pr, 839, 'the canonical snapshot producer must expose its PR number')
+  assert.match(workflow, /--argjson pr "\\$PR_NUMBER"/,
+    'Foundation snapshot validation must bind the PR number to its dispatch event')
+  assert.match(workflow, /\\.pr == \\$pr and \\.head == \\$head and \\.base == \\$base/,
+    'Foundation snapshot validation must reject a snapshot for another PR')
   assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
 
   for (const invalid of [

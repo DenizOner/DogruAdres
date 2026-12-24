@@ -466,8 +466,8 @@ jobs:
               cat "$error_path" >&2
               exit 1
             fi
-            if ! printf '%s\n' "$snapshot" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --arg draft "$IS_DRAFT" '
-              .head == $head and .base == $base and
+            if ! printf '%s\n' "$snapshot" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --arg draft "$IS_DRAFT" --argjson pr "$PR_NUMBER" '
+              .pr == $pr and .head == $head and .base == $base and
               (.evidenceVersion | test("^[a-f0-9]{64}$")) and
               (.feedbackVersion | test("^[a-f0-9]{64}$")) and
               (.reviewFingerprint | test("^[a-f0-9]{64}$")) and
