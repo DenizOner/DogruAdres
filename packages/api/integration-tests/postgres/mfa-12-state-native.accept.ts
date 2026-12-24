@@ -28,6 +28,8 @@ import type { ExecArgs, IAuthModuleService, IUserModuleService } from "@medusajs
 import Foundation from "../../src/modules/dogruadres-access/service"
 import { resolveMfaPolicy } from "../../src/modules/dogruadres-access/mfa/mfa-policy"
 import { createPersonalHttpApp } from "../../src/scripts/personal-http-runtime"
+import { verifyAndFinalizePersonRegistration, type QueryFn } from "./fixtures/chrome-core-auth"
+import type { B06Chrome } from "./mfa-enrollment-ui-browser"
 
 const STAMP = "mfa-pg16-disposable-ci-v1"
 const BASE_DB = "mfa_ci_ephemeral"
@@ -1045,6 +1047,84 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
   }
 }
 
+
+/**
+ * Test the reusable Chrome Core auth helper against ambiguity and success.
+ * These fakes exercise the helper's control flow without a real user, browser
+ * or shared database. The full acceptance job separately proves real PG/HTTP.
+ */
+async function assertChromeCoreAuthFixtureContracts() {
+  const input = {
+    first_name: "Synthetic",
+    last_name: "Fixture",
+    email: "chrome-core-fixture@example.invalid",
+    mobile_phone: "+900000000000",
+    password: "Synthetic-Only-Password-2026!",
+  }
+
+  // An ambiguous provider lookup must stop before any proof mutation.
+  const ambiguousQueries: Array<{ sql: string; params: unknown[] }> = []
+  const ambiguousQuery: QueryFn = async (sql, params = []) => {
+    ambiguousQueries.push({ sql, params })
+    if (sql.includes("select auth_identity_id")) {
+      return [
+        { auth_identity_id: "auth_identity_a" },
+        { auth_identity_id: "auth_identity_b" },
+      ]
+    }
+    return []
+  }
+  let ambiguousBrowserCalls = 0
+  const ambiguousBrowser = {
+    async callFunction() {
+      ambiguousBrowserCalls++
+      return 201
+    },
+  } as unknown as B06Chrome
+  const ambiguousResult = await verifyAndFinalizePersonRegistration(
+    ambiguousQuery, ambiguousBrowser, input
+  )
+  assert.equal(ambiguousResult, false,
+    "ambiguous emailpass identity lookup must be rejected")
+  assert.match(ambiguousQueries[0].sql, /limit 2/i,
+    "identity lookup must request two rows so ambiguity is observable")
+  assert.equal(ambiguousQueries.length, 1,
+    "ambiguous lookup must not update or insert email verification")
+  assert.equal(ambiguousBrowserCalls, 0,
+    "ambiguous lookup must not attempt browser registration")
+
+  // A unique identity may be finalized, and its ID must be used by both
+  // the update and fallback insert when the proof row does not yet exist.
+  const uniqueQueries: Array<{ sql: string; params: unknown[] }> = []
+  const uniqueQuery: QueryFn = async (sql, params = []) => {
+    uniqueQueries.push({ sql, params })
+    if (sql.includes("select auth_identity_id")) {
+      return [{ auth_identity_id: "auth_identity_unique" }]
+    }
+    if (sql.startsWith("update auth_verification")) return []
+    return []
+  }
+  let uniqueBrowserPayload: Record<string, unknown> | null = null
+  const uniqueBrowser = {
+    async callFunction(_functionDeclaration: string, raw: string) {
+      uniqueBrowserPayload = JSON.parse(raw)
+      return 201
+    },
+  } as unknown as B06Chrome
+  const uniqueResult = await verifyAndFinalizePersonRegistration(
+    uniqueQuery, uniqueBrowser, input
+  )
+  assert.equal(uniqueResult, true, "unique identity registration should complete")
+  assert.equal(uniqueQueries.length, 3,
+    "unique identity should perform lookup, scoped update and fallback insert")
+  assert.match(uniqueQueries[1].sql, /auth_identity_id=\$2/,
+    "verification update must be identity-scoped")
+  assert.equal(uniqueQueries[1].params[1], "auth_identity_unique")
+  assert.equal(uniqueQueries[2].params[1], "auth_identity_unique",
+    "fallback verification insert must retain the selected identity")
+  assert.deepEqual(uniqueBrowserPayload, input)
+}
+
 export default async function({container}:ExecArgs) {
   const target=childEnv()
   process.stdout.write("MFA_ACCEPTANCE_STAGE CHILD_ENV_ACCEPTED\n")
@@ -1059,6 +1139,8 @@ export default async function({container}:ExecArgs) {
 }
 
 async function parent(){
+  await assertChromeCoreAuthFixtureContracts()
+  process.stdout.write("CHROME_CORE_AUTH_FIXTURE_CONTRACTS PASS\n")
   assert.equal(process.env.EMRE370_CHILD,undefined)
   assert.equal(process.env.CI,"true")
   assert.equal(process.env.GITHUB_ACTIONS,"true")

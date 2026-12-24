@@ -1290,10 +1290,37 @@ function main() {
   }
   const result = evaluateStage(s, command, JSON.parse(readFileSync(phase, 'utf8')))
   if (result.failures.length) {
-    const reviewDetail = result.failures.includes('PR-READY-03')
-      ? '; reviewDiagnostics=' + JSON.stringify(reviewStateDiagnostics(s))
-      : ''
-    throw Error(result.failures.join(', ') + reviewDetail)
+    const details = []
+    if (result.failures.includes('PR-READY-03')) {
+      details.push('reviewDiagnostics=' + JSON.stringify(reviewStateDiagnostics(s)))
+    }
+    if (result.failures.includes('PR-GAP-01')) {
+      details.push('gapDiagnostics=' + JSON.stringify({
+        expectedGapFeedbackVersion: gapFeedbackVersion(s),
+        expectedCiEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+        expectedLearningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
+        gapReportCount: (s.comments || []).filter(c => gapLike(c)).length
+      }))
+    }
+    if (result.failures.includes('PR-READY-08')) {
+      let slot = null, slotError = null, expectedEvidenceVersion = null
+      try { slot = readSlot(s.body).value } catch (e) { slotError = e.message }
+      if (!slotError) {
+        try { expectedEvidenceVersion = evidenceVersion(s) } catch (e) { slotError = e.message }
+      }
+      details.push('learningDiagnostics=' + JSON.stringify({
+        expectedEvidenceVersion,
+        actualEvidenceVersion: slot?.evidenceVersion ?? null,
+        phase: slot?.phase ?? null,
+        headMatch: slot?.head === s.head,
+        baseMatch: slot?.base === s.base,
+        validInput: validInput(slot),
+        ciSettled: ciSettled(s.ci),
+        hasReports: !!reviewState(s),
+        slotError
+      }))
+    }
+    throw Error(result.failures.join(', ') + (details.length ? '; ' + details.join('; ') : ''))
   }
   const { mode, pr: number, head, base, feedbackVersion } = result
   console.log(JSON.stringify({ stage: command, result: mode === 'reconcile' ? 'RECONCILIATION ONLY' : 'GREEN',

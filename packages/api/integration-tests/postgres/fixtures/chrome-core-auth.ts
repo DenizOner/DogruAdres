@@ -22,7 +22,7 @@ export async function verifyAndFinalizePersonRegistration(
   },
 ): Promise<boolean> {
   const authRows = await q(
-    "select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null limit 1",
+    "select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null limit 2",
     [input.email],
   )
   if (authRows.length !== 1) return false
