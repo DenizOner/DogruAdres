@@ -39,20 +39,11 @@ export function parseReviewGateDispatchEvent(event, context = {}) {
   } else {
     if (typeof inputs.assessment_json !== 'string' || !inputs.assessment_json.trim())
       throw Error('Missing assessment_json input')
-    // GitHub's manual string field is effectively a single-line transport.
-    // Accept a copied Markdown fence when it survives intact; raw JSON is preferred.
-    const rawAssessment = inputs.assessment_json.trim()
-    const lines = rawAssessment.split(/\r?\n/)
-    let assessmentText = rawAssessment
-    const fence = String.fromCharCode(96).repeat(3)
-    const openingFence = lines[0]?.trim().toLowerCase()
-    if ((openingFence === fence || openingFence === fence + 'json') &&
-        lines.length >= 3 && lines[lines.length - 1].trim() === fence) {
-      assessmentText = lines.slice(1, -1).join('\n').trim()
-    }
-    try { assessment = JSON.parse(assessmentText) }
+    // The dispatch field must contain the raw JSON document, not a file path,
+    // sandbox link, or Markdown code fence.
+    try { assessment = JSON.parse(inputs.assessment_json) }
     catch {
-      throw Error('assessment_json is not valid JSON; paste the complete raw JSON contents, not a filename or download link')
+      throw Error('assessment_json is not valid JSON; paste the complete raw JSON contents, not a filename, sandbox link, or Markdown code fence')
     }
     if (!assessment || typeof assessment !== 'object' || Array.isArray(assessment))
       throw Error('Assessment must be a JSON object')
