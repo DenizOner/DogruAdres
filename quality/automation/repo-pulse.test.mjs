@@ -115,3 +115,25 @@ test("privileged workflow source is explicitly locked to main", () => {
   assert.match(y, /Checkout trusted default-branch source[\s\S]*?ref: main/);
   assert.doesNotMatch(y, /pull_request_target/);
 });
+
+test("governance PRs do not install Chromium unless browser inputs change", () => {
+  const y = readFileSync(new URL("../../.github/workflows/governance-automation.yml", import.meta.url), "utf8");
+  assert.match(y, /Detect changed governance and browser inputs/);
+  assert.match(y, /path\.startsWith\("quality\/automation\/"\)/);
+  assert.match(y, /path\.startsWith\("quality\/e2e\/"\)/);
+  assert.match(y, /browser_page\.fullmatch\(path\)/);
+  assert.match(y, /Pure Node status renderer tests\n\s+if:.*steps\.scope\.outputs\.automation/);
+  for (const step of [
+    "Setup Bun for locked storefront component dependencies",
+    "Install existing locked dependencies",
+    "Bundle actual SellerHeading with synthetic child widgets",
+    "Install isolated free Playwright tooling",
+    "Chromium tooling, SellerHeading and JSON-LD security checks",
+  ]) {
+    const at = y.indexOf("name: " + step);
+    assert.ok(at >= 0, "Missing step: " + step);
+    const next = y.indexOf("\n      - name:", at + 1);
+    const block = y.slice(at, next < 0 ? y.length : next);
+    assert.match(block, /steps\.scope\.outputs\.browser/);
+  }
+});
