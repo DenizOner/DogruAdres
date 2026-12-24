@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, snapshotTarget, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -859,6 +859,49 @@ test('material PR body changes invalidate learning without hashing the slot itse
   restampGap(s)
   assert.deepEqual(evaluate(s).failures,[])
   assert.equal(writeSlot(s.body,makeRecord(s,fresh,'final')),s.body)
+})
+
+test('final preflight result does not invalidate its own learning evidence', () => {
+  const s = good()
+  // The branch ruleset requires this derived App check. Its own published result
+  // must not alter the evidence fingerprint that the check is validating.
+  s.ci.requiredContexts.push(PR_FEEDBACK_GATE_CONTEXT)
+  s.ci.requiredCheckPublishers.push({
+    context: PR_FEEDBACK_GATE_CONTEXT, integration_id: PR_FEEDBACK_GATE_APP_ID
+  })
+  s.ci.checks.push({
+    id: 9999, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
+    name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'failure',
+    started: late, completed: late, headSha: head, externalId: 'derived-gate-failure',
+    checkSuiteId: 9999, detailsUrl: 'https://github.com/DenizOner/DogruAdres/runs/9999'
+  })
+  const expected = evidenceVersion(s)
+
+  // A subsequent success/retry for the same derived context is also excluded.
+  const retry = structuredClone(s)
+  retry.ci.checks.push({
+    id: 10000, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
+    name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'success',
+    started: new Date(Date.parse(late) + 1000).toISOString(),
+    completed: new Date(Date.parse(late) + 2000).toISOString(), headSha: head,
+    externalId: 'derived-gate-success', checkSuiteId: 10000,
+    detailsUrl: 'https://github.com/DenizOner/DogruAdres/runs/10000'
+  })
+  assert.equal(evidenceVersion(retry), expected)
+
+  // Freshness status transitions are derived from the same preflight operation.
+  const freshness = structuredClone(s)
+  freshness.ci.statuses.push({
+    id: 10001, context: 'PR Feedback Gate — Live Freshness', state: 'success',
+    updated: new Date(Date.parse(late) + 3000).toISOString(),
+    creatorType: 'Bot', creatorLogin: 'dogruadres-pr-gate[bot]'
+  })
+  assert.equal(evidenceVersion(freshness), expected)
+
+  // Independent CI evidence must still invalidate the checkpoint.
+  const changedCi = structuredClone(s)
+  changedCi.ci.checks.find(x => x.name === 'codecov/patch').conclusion = 'failure'
+  assert.notEqual(evidenceVersion(changedCi), expected)
 })
 
 test('trusted CI classification and validation precede PR-authored review code', () => {
