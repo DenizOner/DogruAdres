@@ -669,3 +669,14 @@ test("test source paths and test headings use behavior names, not internal task 
   }
   assert.deepEqual(titleViolations, [], "test headings must not contain internal task labels");
 });
+
+test("API compilation remains independent when static contract checks fail", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
+  const lines = workflow.split("\n");
+  const start = lines.indexOf("  build:");
+  assert.ok(start >= 0, "API build job must exist");
+  const next = lines.findIndex((line, index) => index > start && /^  [a-z0-9_-]+:$/.test(line));
+  const block = lines.slice(start, next < 0 ? lines.length : next).join("\n");
+  assert.match(block, /needs: static/);
+  assert.match(block, /if: \\$\\{\\{ always\\(\\) && !cancelled\\(\\) && github\\.event_name != 'workflow_dispatch' \\}\\}/);
+});
