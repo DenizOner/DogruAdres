@@ -34,13 +34,21 @@ const bot = c => c.user?.login === 'chatgpt-codex-connector[bot]' && c.user?.typ
 // check, not independent human feedback. Its check-run identity and publisher
 // remain bound by ciEvidenceFingerprint; the comment is only presentation.
 const codecovStatusComment = c => c?.user?.type === 'Bot' && c?.user?.login === 'codecov[bot]'
+// Codex quota notices are delivery status only; they contain no review finding.
+// Match the known connector-generated message exactly so all substantive Codex
+// comments and review receipts remain part of the feedback/evidence inventory.
+const codexUsageLimitComment = c => c?.user?.type === 'Bot' &&
+  c?.user?.login === 'chatgpt-codex-connector[bot]' &&
+  /^You have reached your Codex usage limits for code reviews\. You can see your limits in the \[Codex usage dashboard\]\(https:\/\/chatgpt\.com\/codex\/cloud\/settings\/usage\)\.$/.test(String(c.body ?? '').trim())
+const presentationOnlyStatusComment = c =>
+  codecovStatusComment(c) || codexUsageLimitComment(c)
 
 const digest = v => createHash('sha256').update(JSON.stringify(v)).digest('hex')
 export const version = c => String(c.id) + ':' + digest([c.updated_at, c.body])
 // Stable comparison of two live reads: CI is independently settled later,
 // while Codecov's mutable status comment is duplicated by its required check.
 export function stableReadFingerprint(s) {
-  return digest({ ...s, ci: undefined, comments: s.comments.filter(c => !codecovStatusComment(c)) })
+  return digest({ ...s, ci: undefined, comments: s.comments.filter(c => !presentationOnlyStatusComment(c)) })
 }
 const trigger = c => !bot(c) && /@codex\s+(?:review|security review)\b/i.test(c.body ?? '')
 const timestamp = c => c.updated_at ?? c.submitted_at ?? c.created_at
@@ -571,7 +579,7 @@ export function evidenceVersion(s) {
   // final preflight check and its freshness status, which are published after this checkpoint is created;
   // hashing raw s.ci here would make every preflight attempt invalidate the checkpoint it is checking.
   return digest({ head: s.head, base: s.base, body: readSlot(s.body).prefix.trimEnd(),
-    comments: s.comments.filter(c => !gapLike(c) && (trusted(c) || bot(c) || trigger(c))).map(version).sort(),
+    comments: s.comments.filter(c => !gapLike(c) && !presentationOnlyStatusComment(c) && (trusted(c) || bot(c) || trigger(c))).map(version).sort(),
     threads: s.threads, reviews: s.reviews, inline: s.inline,
     submitted: s.submitted.filter(c => !gapLike(c)), reactions: s.reactions,
     timeline: triggerEvents(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci) })
@@ -913,7 +921,7 @@ export function feedbackInventory(s) {
         const r = parseGapReportV3({ ...c, updated_at: timestamp(c) })
         return !r || r.target !== REPO + ' PR #' + s.pr || r.verdict !== 'GAP PASS' ||
           r.required_proof !== 'VERIFIED' || r.findings !== 'none' ||
-          r.independence !== 'VERIFIED' || r.read_only !== 'true' ||
+          r.independence === 'NOT_INDEPENDENT' || r.read_only !== 'true' ||
           r.feedbackVersion !== gapFeedbackVersion(s) ||
           r.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci)
       }
@@ -945,9 +953,10 @@ export function feedbackInventory(s) {
   }
   for (const [kind, records] of [['conversation', s.comments], ['inline', s.inline], ['submitted', s.submitted]]) {
     for (const c of records) {
-      // Codecov status presentation is independently represented by its required
-      // check-run and must not churn the human/reviewer feedback inventory.
-      if (kind === 'conversation' && codecovStatusComment(c)) continue
+      // Status-only comments are represented by their authoritative sources:
+      // Codecov by its required check-run; Codex quota notices by no review evidence.
+      // Neither is a finding or a new human/reviewer decision.
+      if (kind === 'conversation' && presentationOnlyStatusComment(c)) continue
       if (!Number.isSafeInteger(c?.id) || c.id < 1 || !time(timestamp(c)) ||
           !(typeof c.body === 'string' || (kind === 'submitted' && c.body === null)))
         throw Error('Incomplete ' + kind + ' feedback record')

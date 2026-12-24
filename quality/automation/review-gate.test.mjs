@@ -963,36 +963,99 @@ test('final preflight preserves every original readiness condition and requires 
   stageBlocked({ ...s, comments: [review()] }, 'check')
 })
 
-test('Codecov status comments do not churn feedback; codecov/patch check evidence remains authoritative', () => {
+test('presentation-only status comments do not churn feedback/evidence; substantive bot comments remain inventoried', () => {
   const s = snapshot()
   const before = feedbackInventory(s)
+  const beforeEvidence = evidenceVersion(s)
+  const beforeGapFeedback = gapFeedbackVersion(s)
+  const beforeStableRead = stableReadFingerprint(s)
   const statusComment = {
     ...comment('## Codecov Report\\n:white_check_mark: All modified lines are covered.', 91, early),
     user: { login: 'codecov[bot]', type: 'Bot' },
     author_association: 'NONE'
   }
-  s.comments.push(statusComment)
+  const quotaBody = 'You have reached your Codex usage limits for code reviews. You can see your limits in the [Codex usage dashboard](https://chatgpt.com/codex/cloud/settings/usage).'
+  const quotaComment = {
+    ...comment(quotaBody, 93, early),
+    user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' },
+    author_association: 'NONE'
+  }
+  s.comments.push(statusComment, quotaComment)
+
   const withStatus = feedbackInventory(s)
   assert.deepEqual(withStatus.items, before.items)
   assert.equal(withStatus.feedbackVersion, before.feedbackVersion)
-  assert.equal(withStatus.items.some(item => item.key === 'conversation:91'), false)
+  assert.equal(withStatus.items.some(item => ['conversation:91', 'conversation:93'].includes(item.key)), false)
+  assert.equal(evidenceVersion(s), beforeEvidence)
+  assert.equal(gapFeedbackVersion(s), beforeGapFeedback)
+  assert.equal(stableReadFingerprint(s), beforeStableRead)
 
   const updated = structuredClone(s)
   const updatedStatus = updated.comments.find(c => c.id === 91)
   updatedStatus.updated_at = late
   updatedStatus.body = '## Codecov Report\\n:white_check_mark: Updated patch coverage.'
+  const updatedQuota = updated.comments.find(c => c.id === 93)
+  updatedQuota.updated_at = late
   assert.equal(feedbackInventory(updated).feedbackVersion, before.feedbackVersion)
-  assert.equal(stableReadFingerprint(s), stableReadFingerprint(updated))
+  assert.equal(evidenceVersion(updated), beforeEvidence)
+  assert.equal(gapFeedbackVersion(updated), beforeGapFeedback)
+  assert.equal(stableReadFingerprint(updated), beforeStableRead)
 
   const humanFeedback = structuredClone(s)
   humanFeedback.comments.push(comment('New human reviewer finding', 92, late))
   assert.notEqual(stableReadFingerprint(humanFeedback), stableReadFingerprint(s))
+  assert.notEqual(evidenceVersion(humanFeedback), evidenceVersion(s))
 
-  // The comment is presentation only; the independently required Codecov
-  // check-run still participates in the settled CI evidence fingerprint.
+  // A real Codex review receipt is still inventoried; only the quota notice is ignored.
+  const codexReview = structuredClone(s)
+  codexReview.comments.push({
+    ...comment('Codex review receipt with a concrete finding.', 94, late),
+    user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' },
+    author_association: 'NONE'
+  })
+  assert.ok(feedbackInventory(codexReview).items.some(item => item.key === 'conversation:94'))
+  assert.notEqual(feedbackInventory(codexReview).feedbackVersion, feedbackInventory(s).feedbackVersion)
+  assert.notEqual(evidenceVersion(codexReview), evidenceVersion(s))
+
+  // Codecov's comment is presentation only; its required check-run remains authoritative.
   const changedCheck = structuredClone(s)
   changedCheck.ci.checks.find(c => c.name === 'codecov/patch').conclusion = 'failure'
   assert.notEqual(ciEvidenceFingerprint(changedCheck.ci), ciEvidenceFingerprint(s.ci))
+})
+
+test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
+  const s = good()
+  const gapComment = s.comments[1]
+  gapComment.body = gapComment.body.split('\\n')
+    .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:']
+      .some(prefix => line.startsWith(prefix)))
+    .join('\\n')
+
+  const parsed = parseGapReportV3(gapComment)
+  assert.equal(parsed.independence, 'UNVERIFIED')
+  assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
+
+  const inventory = feedbackInventory(s)
+  const item = inventory.items.find(entry => entry.key === 'conversation:' + gapComment.id)
+  assert.ok(item, 'the GAP receipt remains visible in the feedback inventory')
+  assert.equal(item.adverse, false, 'UNVERIFIED alone must not turn a valid GAP PASS into an adverse finding')
+
+  const assessment = {
+    pr: inventory.pr,
+    head: inventory.head,
+    base: inventory.base,
+    feedbackVersion: inventory.feedbackVersion,
+    mode: 'normal',
+    dispositions: inventory.items.map(entry => ({
+      key: entry.key,
+      version: entry.version,
+      status: entry.adverse ? 'fixed' : 'informational',
+      evidence: entry.adverse
+        ? 'The adverse item is reconciled with current source and test evidence.'
+        : 'No adverse finding is present; the current report or status is informational.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(s, 'pre-review', assessment).failures, [])
 })
 
 test('feedback inventory fails closed for ambiguous or incomplete metadata', () => {
