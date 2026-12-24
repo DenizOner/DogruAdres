@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -2610,6 +2610,76 @@ test('review and GAP report parsers accept comma-space separated immutable versi
 
   const gapBody = gap({ resolves }, 102, late).body
   assert.notEqual(parseGapReportV3(comment(gapBody, 102, late)), null)
+})
+
+test('strict low-risk documentation PRs reuse the scoped review instead of requiring duplicate GAP and learning records', () => {
+  const s = snapshot()
+  s.prFiles = [{ filename: 'docs/user-guides/account-setup.md', status: 'modified', sha: 'c'.repeat(40) }]
+  s.ci.plan = {
+    ...s.ci.plan,
+    docsOnly: true,
+    mode: 'docs-only',
+    changedFiles: ['docs/user-guides/account-setup.md']
+  }
+  s.comments = [review({ reviewFingerprint: reviewDiffFingerprint(s) })]
+  assert.equal(isLowRiskDocumentationChange(s), true)
+  assert.deepEqual(evaluate(s).failures, [],
+    'the scoped independent document review, normal readiness and applicable CI are still required')
+
+  for (const filename of [
+    'AGENTS.md',
+    '.agents/skills/independent-pr-review/SKILL.md',
+    'docs/ci/b22-chrome-core-baseline.md',
+    'docs/engineering/technical-debt.md',
+    'docs/operations/redis-host-hardening.md',
+    '.github/workflows/example.yml',
+    'quality/automation/review-gate.mjs',
+    'packages/api/src/example.ts'
+  ]) {
+    const full = structuredClone(s)
+    full.prFiles = [{ filename, status: 'modified', sha: 'd'.repeat(40) }]
+    full.ci.plan = { ...s.ci.plan, changedFiles: [filename] }
+    assert.equal(isLowRiskDocumentationChange(full), false, filename)
+    assert.ok(evaluate(full).failures.includes('PR-GAP-01'), filename)
+    assert.ok(evaluate(full).failures.includes('PR-READY-08'), filename)
+  }
+
+  const stale = structuredClone(s)
+  stale.ci.plan = { ...s.ci.plan, headSha: 'f'.repeat(40) }
+  assert.equal(isLowRiskDocumentationChange(stale), false)
+  const incomplete = structuredClone(s)
+  incomplete.ci.plan = { ...s.ci.plan, changedFiles: [] }
+  assert.equal(isLowRiskDocumentationChange(incomplete), false)
+})
+
+test('aggregate feedbackVersion makes per-item hashes optional without allowing stale decisions', () => {
+  const s = snapshot()
+  const inventory = feedbackInventory(s)
+  const compact = {
+    pr: inventory.pr,
+    head: inventory.head,
+    base: inventory.base,
+    feedbackVersion: inventory.feedbackVersion,
+    mode: 'normal',
+    dispositions: inventory.items.map(item => ({
+      key: item.key,
+      status: 'not-a-defect',
+      evidence: 'Current source and feedback were inspected; no open finding remains.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(s, 'pre-review', compact).failures, [])
+
+  const staleAggregate = { ...compact, feedbackVersion: '0'.repeat(64) }
+  assert.ok(evaluateStage(s, 'pre-review', staleAggregate).failures.includes('PR-FEEDBACK-IDENTITY'))
+
+  const changed = structuredClone(s)
+  changed.comments[0].body += '\\nA newly added reviewer detail.'
+  assert.ok(evaluateStage(changed, 'pre-review', compact).failures.includes('PR-FEEDBACK-IDENTITY'))
+
+  const wrongItemVersion = structuredClone(compact)
+  wrongItemVersion.dispositions[0] = { ...wrongItemVersion.dispositions[0], version: '0'.repeat(64) }
+  assert.ok(evaluateStage(s, 'pre-review', wrongItemVersion).failures.some(id =>
+    id.startsWith('PR-FEEDBACK-OPEN-OR-UNVERIFIED:')))
 })
 
 test('assessment validation contract uses status, not learning disposition', () => {

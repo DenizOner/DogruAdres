@@ -863,6 +863,36 @@ export function writeSlot(body, value) {
   readSlot(result)
   return result
 }
+// A narrow low-risk exception for explanatory, user-facing Markdown only.
+// The planner's complete docs-only decision and exact PR/HEAD/base binding are
+// required, then paths are independently constrained to approved content areas.
+// AGENTS.md, skills, ADR/policy, CI, engineering, operations and unknown docs
+// are deliberately excluded from the lightweight path.
+export function isLowRiskDocumentationChange(s) {
+  const plan = s?.ci?.plan
+  const files = s?.prFiles
+  if (!plan || plan.docsOnly !== true || plan.mode !== 'docs-only' ||
+      plan.pr !== s.pr || plan.headSha !== s.head || plan.baseSha !== s.base ||
+      plan.mainSha !== s.main || !Array.isArray(files) || files.length === 0 ||
+      !Array.isArray(plan.changedFiles) || plan.changedFiles.length !== files.length) return false
+
+  const names = []
+  for (const file of files) {
+    if (!file || !['added', 'modified'].includes(file.status) ||
+        file.previous_filename != null || typeof file.filename !== 'string') return false
+    const path = file.filename
+    const approved = path === 'README.md' ||
+      ['docs/help/', 'docs/product/', 'docs/user-guides/', 'docs/tutorials/']
+        .some(prefix => path.startsWith(prefix) && path.endsWith('.md'))
+    if (!approved) return false
+    names.push(path)
+  }
+  if (new Set(names).size !== names.length) return false
+  const actual = [...names].sort()
+  const planned = [...plan.changedFiles].sort()
+  return actual.every((name, index) => name === planned[index])
+}
+
 export function evaluate(s, { requireLearning = true } = {}) {
   const failures = []
   const fail = (ok, id) => { if (!ok) failures.push(id) }
@@ -876,9 +906,10 @@ export function evaluate(s, { requireLearning = true } = {}) {
   // PR-READY-07 (Codex) intentionally removed: Codex is optional feedback.
   // Its comments, when present, are ordinary trusted/untrusted feedback in the
   // inventory below; absence or a usage-limit failure never blocks merge.
-  const gap = gapState(s)
-  fail(!!gap, 'PR-GAP-01')
-  if (requireLearning) {
+  const lightweightDocs = isLowRiskDocumentationChange(s)
+  const gap = lightweightDocs ? null : gapState(s)
+  fail(lightweightDocs || !!gap, 'PR-GAP-01')
+  if (requireLearning && !lightweightDocs) {
     let v
     try { v = readSlot(s.body).value } catch { /* malformed slot blocks */ }
     fail(validInput(v) && v.phase === 'final' && v.head === s.head && v.base === s.base &&
@@ -1006,7 +1037,7 @@ export function evaluateStage(s, stage, assessment) {
     const entry = byKey.get(item.key)
     const waiting = entry?.status === 'awaiting-independent-confirmation'
     if (waiting) awaiting++
-    fail(entry?.version === item.version && allowed.includes(entry.status) &&
+    fail((entry?.version === undefined || entry.version === item.version) && allowed.includes(entry.status) &&
       nonempty(entry.evidence) && entry.evidence.length <= 1200 &&
       (!item.adverse || entry.status !== 'informational') &&
       (entry.status !== 'tracked-out-of-scope' ||
