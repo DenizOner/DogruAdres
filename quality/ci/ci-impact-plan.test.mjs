@@ -692,7 +692,7 @@ test("API compilation remains independent when static contract checks fail", () 
   const stepBlock = (name) => {
     const at = block.indexOf("name: " + name);
     assert.ok(at >= 0, "Missing API build step: " + name);
-    const nextStep = block.indexOf("\\n      - name:", at + 1);
+    const nextStep = block.indexOf("\n      - name:", at + 1);
     return block.slice(at, nextStep < 0 ? block.length : nextStep);
   };
   for (const name of [
@@ -708,9 +708,8 @@ test("API compilation remains independent when static contract checks fail", () 
       "Static planner failure must force the API verification step: " + name
     );
   }
-  assert.match(
-    stepBlock("Emit reusable CI proof (api_build)"),
-    "if: ${{ success() && github.event_name == 'pull_request' && needs.static.result == 'success' && (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') }}",
+  assert.ok(
+    stepBlock("Emit reusable CI proof (api_build)").includes("if: ${{ success() && github.event_name == 'pull_request' && needs.static.result == 'success' && (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') }}"),
     "A failed planner may trigger a conservative build, but must never mint reusable proof"
   );
 });
