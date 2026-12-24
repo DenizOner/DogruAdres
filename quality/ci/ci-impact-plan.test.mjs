@@ -680,3 +680,28 @@ test("API compilation remains independent when static contract checks fail", () 
   assert.match(block, /needs: static/);
   assert.match(block, /if: \$\{\{ always\(\) && !cancelled\(\) && github\.event_name != 'workflow_dispatch' \}\}/);
 });
+
+test("browser build artifacts are still produced after an earlier static contract fails", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
+  const lines = workflow.split("\n");
+  const start = lines.indexOf("  static:");
+  assert.ok(start >= 0, "Foundation static job must exist");
+  const next = lines.findIndex((line, index) => index > start && /^  [a-z0-9_-]+:$/.test(line));
+  const block = lines.slice(start, next < 0 ? lines.length : next).join("\n");
+  for (const step of [
+    "Setup Bun",
+    "Fallback to official pinned Bun from npm",
+    "Verify exact Bun runtime",
+    "Cache Bun package store",
+    "Install locked dependencies",
+  ]) {
+    const at = block.indexOf("name: " + step);
+    assert.ok(at >= 0, "Missing dependency step: " + step);
+    const end = block.indexOf("\n      - name:", at + 1);
+    const stepBlock = block.slice(at, end < 0 ? block.length : end);
+    assert.match(stepBlock, /if:.*!cancelled\\(\\)/);
+  }
+  const artifactAt = block.indexOf("name: Preserve exact-SHA Admin and Vendor dashboard assets");
+  assert.ok(artifactAt >= 0, "Exact-SHA dashboard artifact producer must exist");
+  assert.match(block.slice(artifactAt, artifactAt + 500), /if:.*!cancelled\\(\\).*steps\\.install\\.outcome == 'success'/);
+});
