@@ -215,7 +215,7 @@ GitHub `DenizOner` credentials identify the shared **transport/account**, **not*
 
 ## Direct local execution and safe Agent execution
 
-## CI observation discipline
+### CI observation discipline
 
 - **Watch, do not poll:** While a CI run is active, do not block on it with a sleep/wait loop or repeatedly poll its status. When a real watch/notification facility is available, start it for the exact run and continue independent work. Resume CI-dependent decisions when the watch reports a change, or make one fresh status read when the next required decision is ready. A notification is not proof of success: verify the required checks and exact HEAD before acting. This rule governs Task Lead monitoring; it does not remove bounded, workflow-internal coordination needed for correctness or security.
 
