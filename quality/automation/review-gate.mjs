@@ -1303,10 +1303,13 @@ function main() {
       }))
     }
     if (result.failures.includes('PR-READY-08')) {
-      let slot = null, slotError = null
+      let slot = null, slotError = null, expectedEvidenceVersion = null
       try { slot = readSlot(s.body).value } catch (e) { slotError = e.message }
+      if (!slotError) {
+        try { expectedEvidenceVersion = evidenceVersion(s) } catch (e) { slotError = e.message }
+      }
       details.push('learningDiagnostics=' + JSON.stringify({
-        expectedEvidenceVersion: evidenceVersion(s),
+        expectedEvidenceVersion,
         actualEvidenceVersion: slot?.evidenceVersion ?? null,
         phase: slot?.phase ?? null,
         headMatch: slot?.head === s.head,
