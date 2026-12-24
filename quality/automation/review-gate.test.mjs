@@ -2235,9 +2235,11 @@ test('F4: pagination completeness and duplicate job across pages', () => {
 
 
 test('snapshot artifact pairs only matching PR, HEAD, base, and feedback versions', () => {
-  const snapshot = { head, base, gapFeedbackVersion: 'c'.repeat(64) }
+  const snapshot = { pr: 839, head, base, gapFeedbackVersion: 'c'.repeat(64) }
   const inventory = { pr: 839, head, base, feedbackVersion: 'c'.repeat(64) }
   assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
+  assert.throws(() => validateSnapshotPair({ ...snapshot, pr: 840 }, inventory, 839), /same PR\/HEAD\/base\/feedback/)
+  assert.throws(() => validateSnapshotPair({ ...snapshot, pr: undefined }, inventory, 839), /same PR\/HEAD\/base\/feedback/)
   assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, pr: 840 }, 839), /same PR\/HEAD\/base\/feedback/)
   assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, head: 'd'.repeat(40) }, 839), /same PR\/HEAD\/base\/feedback/)
   assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, base: 'e'.repeat(40) }, 839), /same PR\/HEAD\/base\/feedback/)

@@ -10,6 +10,7 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr) {
   if (!Number.isSafeInteger(expectedPr) || expectedPr < 1 ||
       !snapshot || typeof snapshot !== 'object' ||
       !inventory || typeof inventory !== 'object' ||
+      snapshot.pr !== expectedPr ||
       inventory.pr !== expectedPr ||
       !SHA40.test(snapshot.head ?? '') ||
       !SHA40.test(snapshot.base ?? '') ||
