@@ -62,6 +62,31 @@ test("rename-safe changed-path discovery retains both old and new browser input 
   }
 });
 
+test("Foundation captures snapshot and feedback inventory as one bounded matching pair", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
+  const at = workflow.indexOf("name: Live read-only review metadata contract");
+  assert.ok(at >= 0, "the read-only live evidence step must exist");
+  const end = workflow.indexOf("\\n      - name:", at + 1);
+  const block = workflow.slice(at, end < 0 ? workflow.length : end);
+
+  assert.match(block, /for attempt in 1 2 3/);
+  const snapshotAt = block.indexOf("review-gate.mjs snapshot");
+  const inventoryAt = block.indexOf("review-gate.mjs pre-resume");
+  const pairAt = block.indexOf(".gapFeedbackVersion == $version");
+  const snapshotWriteAt = block.indexOf('> "$snapshot_path"');
+  const inventoryWriteAt = block.indexOf('> "$feedback_path"');
+  assert.ok(snapshotAt >= 0 && inventoryAt > snapshotAt,
+    "both live reads must happen in the same bounded retry loop");
+  assert.ok(pairAt > inventoryAt,
+    "the snapshot and inventory feedback versions must match before publication");
+  assert.ok(snapshotWriteAt > pairAt && inventoryWriteAt > pairAt,
+    "neither file may be published before pair validation");
+  assert.equal((block.match(/grep -Fq 'PR evidence changed during check'/g) ?? []).length, 2,
+    "both live-read failure points must retry only the known transient condition");
+  assert.match(block, /test -s "\\$snapshot_path"/);
+  assert.match(block, /test -s "\\$feedback_path"/);
+});
+
 test("fingerprint hashes only meaningfully visible report", () => {
   const a = renderPulse(state());
   assert.equal(a, renderPulse(state("2026-10-24T23:59:00Z")));

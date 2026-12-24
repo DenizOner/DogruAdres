@@ -447,33 +447,65 @@ jobs:
           if cmp -s .ci_trusted_base/quality/automation/review-gate.mjs quality/automation/review-gate.mjs; then
             echo 'Review metadata helper unchanged; live snapshot is retained for independent consumers.'
           fi
-          # Read-only job token; no PR update, approval or merge. Concurrent CI may change the snapshot.
+          # Read-only job token; no PR update, approval or merge.
+          # Snapshot and inventory are one evidence pair: a changing discussion
+          # between reads retries the pair, not just the first half.
           mkdir -p "$RUNNER_TEMP/pr-review-preflight"
-          snapshot=""
+          snapshot_path="$RUNNER_TEMP/pr-review-preflight/snapshot.json"
+          feedback_path="$RUNNER_TEMP/pr-review-preflight/pre-resume.json"
+          error_path="$RUNNER_TEMP/da-review-read.err"
+          rm -f "$snapshot_path" "$feedback_path"
           for attempt in 1 2 3; do
-            if snapshot=$(node quality/automation/review-gate.mjs snapshot "$PR_NUMBER" 2>"$RUNNER_TEMP/da-review-read.err"); then
-              echo "$snapshot" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --arg draft "$IS_DRAFT" '
-                .head == $head and .base == $base and
-                (.evidenceVersion | test("^[a-f0-9]{64}$")) and
-                (.reviewFingerprint | test("^[a-f0-9]{64}$")) and
-                (.reviewDiagnostics.expectedFingerprint == .reviewFingerprint) and
-                (.reviewDiffFileCount | type == "number" and . > 0) and
-                (.ci.checks | type == "array") and (.ci.runs | length > 0) and
-                ($draft != "true" or ((.failures | index("PR-READY-04") != null) and (.failures | index("PR-GAP-01") != null)))'
-              printf '%s\n' "$snapshot" > "$RUNNER_TEMP/pr-review-preflight/snapshot.json"
-              break
+            if ! snapshot=$(node quality/automation/review-gate.mjs snapshot "$PR_NUMBER" 2>"$error_path"); then
+              if grep -Fq 'PR evidence changed during check' "$error_path"; then
+                echo "PR evidence changed during snapshot read; retrying the complete pair ($attempt/3)." >&2
+                continue
+              fi
+              echo "Snapshot read failed for a non-transient reason; refusing to publish evidence." >&2
+              cat "$error_path" >&2
+              exit 1
             fi
-            cat "$RUNNER_TEMP/da-review-read.err" >&2
-            echo "Review metadata snapshot attempt $attempt failed; retrying while evidence-change attempts remain." >&2
-            grep -Fq 'PR evidence changed during check' "$RUNNER_TEMP/da-review-read.err" || exit 1
+            if ! printf '%s\n' "$snapshot" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --arg draft "$IS_DRAFT" '
+              .head == $head and .base == $base and
+              (.evidenceVersion | test("^[a-f0-9]{64}$")) and
+              (.reviewFingerprint | test("^[a-f0-9]{64}$")) and
+              (.reviewDiagnostics.expectedFingerprint == .reviewFingerprint) and
+              (.reviewDiffFileCount | type == "number" and . > 0) and
+              (.ci.checks | type == "array") and (.ci.runs | length > 0) and
+              ($draft != "true" or ((.failures | index("PR-READY-04") != null) and (.failures | index("PR-GAP-01") != null)))' >/dev/null; then
+              echo "Snapshot identity or metadata is invalid; refusing to publish evidence." >&2
+              exit 1
+            fi
+
+            if ! feedback=$(node quality/automation/review-gate.mjs pre-resume "$PR_NUMBER" 2>"$error_path"); then
+              if grep -Fq 'PR evidence changed during check' "$error_path"; then
+                echo "PR evidence changed during feedback inventory read; retrying the complete pair ($attempt/3)." >&2
+                continue
+              fi
+              echo "Feedback inventory read failed for a non-transient reason; refusing to publish evidence." >&2
+              cat "$error_path" >&2
+              exit 1
+            fi
+            if ! printf '%s\n' "$feedback" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --argjson pr "$PR_NUMBER" '
+              .pr == $pr and .head == $head and .base == $base and
+              (.feedbackVersion | test("^[a-f0-9]{64}$")) and (.items | type == "array")' >/dev/null; then
+              echo "Feedback inventory identity or metadata is invalid; refusing to publish evidence." >&2
+              exit 1
+            fi
+
+            feedback_version=$(printf '%s\n' "$feedback" | jq -r '.feedbackVersion')
+            if ! printf '%s\n' "$snapshot" | jq -e --arg version "$feedback_version" '.gapFeedbackVersion == $version' >/dev/null; then
+              echo "Snapshot and feedback inventory versions differ; retrying the complete pair ($attempt/3)." >&2
+              continue
+            fi
+
+            printf '%s\n' "$snapshot" > "$snapshot_path"
+            printf '%s\n' "$feedback" > "$feedback_path"
+            break
           done
-          test -s "$RUNNER_TEMP/pr-review-preflight/snapshot.json"
-          feedback=$(node quality/automation/review-gate.mjs pre-resume "$PR_NUMBER")
-          echo "$feedback" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --argjson pr "$PR_NUMBER" '
-            .pr == $pr and .head == $head and .base == $base and
-            (.feedbackVersion | test("^[a-f0-9]{64}$")) and (.items | type == "array")'
-          printf '%s\n' "$feedback" > "$RUNNER_TEMP/pr-review-preflight/pre-resume.json"
-          echo 'Canonical snapshot and feedback inventory captured for read-only independent consumers.'
+          test -s "$snapshot_path"
+          test -s "$feedback_path"
+          echo 'Matching PR/HEAD/base/feedback snapshot pair captured for read-only consumers.'
       - name: Upload canonical PR review preflight evidence
         if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
