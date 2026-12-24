@@ -118,6 +118,12 @@ test('canonical snapshot exposes the same feedbackVersion as its paired feedback
   assert.equal(payload.pr, inventory.pr)
   assert.equal(payload.head, inventory.head)
   assert.equal(payload.base, inventory.base)
+  assert.equal(payload.baseRef, inventory.baseRef)
+  assert.equal(payload.main, inventory.main)
+  assert.equal(payload.behind, inventory.behind)
+  assert.equal(payload.state, inventory.state)
+  assert.equal(payload.mergeable, inventory.mergeable)
+  assert.equal(payload.draft, inventory.draft)
   assert.equal(payload.reviewFingerprint, reviewDiffFingerprint(s))
 })
 

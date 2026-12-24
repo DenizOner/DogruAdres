@@ -1268,7 +1268,16 @@ export function snapshotPayload(s) {
   // both must describe the same PR/HEAD/base and feedback inventory.
   const inventory = feedbackInventory(s)
   return {
-    ...analysisContext(s),
+    pr: s.pr,
+    head: s.head,
+    base: s.base,
+    baseRef: s.baseRef,
+    main: s.main,
+    behind: s.behind,
+    state: s.state,
+    mergeable: s.mergeable,
+    draft: s.draft,
+    evidenceVersion: evidenceVersion(s),
     feedbackVersion: inventory.feedbackVersion,
     gapFeedbackVersion: gapFeedbackVersion(s),
     learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
