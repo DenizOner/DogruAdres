@@ -20,6 +20,8 @@ const marked = (c, marker) => typeof c?.body === 'string' && (
     : new RegExp('^(?:#{1,6}\\s+)?' + marker + '(?:-v\\d+)?\\b').test(c.body)
 )
 const sha = v => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v)
+const validResolves = v => v === 'none' || (typeof v === 'string' && /^\\d+:[a-f0-9]{64}(?:\\s*,\\s*\\d+:[a-f0-9]{64})*$/.test(v))
+const resolveVersions = v => v === 'none' ? [] : String(v).split(/\\s*,\\s*/).map(x => x.trim())
 const time = v => typeof v === 'string' && Number.isFinite(Date.parse(v))
 const nonempty = v => typeof v === 'string' && v.trim().length > 0
 // Conversation comments are fetched in client.read() from GitHub REST
@@ -253,7 +255,7 @@ function reviewStateResult(s) {
   // resolve their exact immutable version; editing/deleting them is not allowed.
   const unresolved = current.filter(x => !validPass(x)).filter(({ c }) => !passes.some(({ c: p, r }) =>
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
-    r.resolves.split(',').includes(version(c))))
+    resolveVersions(r.resolves).includes(version(c))))
   const valid = passes.length > 0 && unresolved.length === 0
 
   const expectedFingerprint = reviewDiffFingerprint(s)
@@ -421,6 +423,82 @@ function gapState(s) {
     time(c.updated_at) && Date.parse(p.updated_at) > Date.parse(c.updated_at) &&
     r.resolves.split(',').includes(version(c))))) return null
   return current.map(({ c }) => version(c)).sort()
+}
+
+// Build a synthetic trusted comment only for local validation. It is never
+// published; the live source, PR metadata and existing comments remain read-only.
+function validationComment(s, body, updatedAt) {
+  const all = [...(s.comments ?? []), ...(s.submitted ?? [])]
+  const ids = all.map(x => x.id).filter(Number.isSafeInteger)
+  const latest = all.map(x => Date.parse(timestamp(x))).filter(Number.isFinite)
+  const id = Math.max(0, ...ids) + 1
+  const at = updatedAt ?? new Date(Math.max(Date.now(), ...latest.map(x => x + 1))).toISOString()
+  return {
+    id, body, updated_at: at,
+    user: { login: 'local-report-validator', type: 'User' },
+    author_association: 'OWNER'
+  }
+}
+
+function firstLineFieldErrors(body, header, fields, optional = []) {
+  const lines = String(body ?? '').split('\\n')
+  const errors = []
+  if (lines[0] !== header) errors.push('HEADER_MUST_BE_EXACT:' + header)
+  for (const name of fields) {
+    if (optional.includes(name)) continue
+    const matches = lines.filter(line => line.startsWith(name + ':'))
+    if (matches.length !== 1) errors.push('FIELD_MUST_APPEAR_EXACTLY_ONCE:' + name)
+    else if (!matches[0].slice(name.length + 1).trim())
+      errors.push('FIELD_VALUE_MUST_BE_ON_FIRST_LINE:' + name)
+  }
+  return errors
+}
+
+// Validate a proposed review receipt against the actual parser and current PR.
+// Run before publishing; this catches empty first-line values, aliases, stale
+// target/fingerprint and unreconciled adverse or malformed prior reports.
+export function validateReviewReportBody(s, body, updatedAt) {
+  const errors = firstLineFieldErrors(body, 'REVIEW-PROVENANCE-v2', fields2)
+  const candidate = validationComment(s, body, updatedAt)
+  const parsed = parseReviewV2(candidate)
+  if (!parsed) errors.push('REVIEW_REPORT_PARSER_REJECTED')
+  if (parsed) {
+    if (parsed.target !== REPO + ' PR #' + s.pr) errors.push('REVIEW_TARGET_MISMATCH')
+    if (parsed.HEAD_SHA !== s.head) errors.push('REVIEW_HEAD_MISMATCH')
+    if (parsed.base_SHA !== s.base) errors.push('REVIEW_BASE_MISMATCH')
+    if (parsed.reviewFingerprint !== reviewDiffFingerprint(s)) errors.push('REVIEW_FINGERPRINT_MISMATCH')
+  }
+  const state = reviewStateResult({ ...s, comments: [...(s.comments ?? []), candidate] })
+  if (!state.diagnostics.valid) errors.push(...state.diagnostics.reasonCodes)
+  return {
+    valid: errors.length === 0,
+    errors: [...new Set(errors)],
+    parsed,
+    diagnostics: state.diagnostics
+  }
+}
+
+// Validate a proposed final GAP receipt against the exact current learning,
+// feedback and settled-CI bindings before publishing it.
+export function validateGapReportBody(s, body, updatedAt) {
+  const errors = firstLineFieldErrors(body, 'TASK-GAP-AUDIT-v3', gap3Fields)
+  const candidate = validationComment(s, body, updatedAt)
+  const parsed = parseGapReportV3(candidate)
+  if (!parsed) errors.push('GAP_REPORT_PARSER_REJECTED')
+  if (parsed) {
+    if (parsed.target !== REPO + ' PR #' + s.pr) errors.push('GAP_TARGET_MISMATCH')
+    if (parsed.HEAD_SHA !== s.head) errors.push('GAP_HEAD_MISMATCH')
+    if (parsed.base_SHA !== s.base) errors.push('GAP_BASE_MISMATCH')
+    if (parsed.feedbackVersion !== gapFeedbackVersion(s)) errors.push('GAP_FEEDBACK_VERSION_MISMATCH')
+    if (parsed.ciEvidenceFingerprint !== ciEvidenceFingerprint(s.ci)) errors.push('GAP_CI_FINGERPRINT_MISMATCH')
+    if (parsed.learning_checkpoint !== 'VERIFIED' ||
+        parsed.learning_checkpoint_version !== (currentLearningCheckpointVersion(s) ?? 'NONE'))
+      errors.push('GAP_LEARNING_CHECKPOINT_MISMATCH')
+    if (!ciSettled(s.ci)) errors.push('GAP_CI_NOT_SETTLED')
+    if (parsed.verdict === 'GAP PASS' && !gapState({ ...s, comments: [...(s.comments ?? []), candidate] }))
+      errors.push('GAP_PASS_NOT_ACCEPTED_BY_GATE')
+  }
+  return { valid: errors.length === 0, errors: [...new Set(errors)], parsed }
 }
 
 
@@ -1265,17 +1343,50 @@ export function withRecordLock(pr, action, root = tmpdir()) {
 function main() {
   const [command, rawPr, phase, file, ...extra] = process.argv.slice(2), pr = Number(rawPr)
   const stages = ['pre-review', 'pre-ready', 'pre-ci', 'check']
-  if (!Number.isSafeInteger(pr) || pr < 1 || extra.length ||
-      !((['snapshot', 'pre-resume'].includes(command) && !phase && !file) ||
-        (stages.includes(command) && phase && !file) ||
-        (command === 'record' && ['interim', 'final', 'observation'].includes(phase) && file)))
-    throw Error('Usage: review-gate.mjs <snapshot|pre-resume> <PR> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | record <PR> <interim|final|observation> <JSON file>')
+  const reportValidators = ['validate-review-report', 'validate-gap-report', 'validate-learning']
+  const validArgs = Number.isSafeInteger(pr) && pr > 0 && extra.length === 0 && (
+    (['snapshot', 'pre-resume'].includes(command) && !phase && !file) ||
+    (stages.includes(command) && phase && !file) ||
+    (command === 'validate-assessment' && stages.includes(phase) && file) ||
+    (reportValidators.includes(command) && phase && !file) ||
+    (command === 'record' && ['interim', 'final', 'observation'].includes(phase) && file)
+  )
+  if (!validArgs)
+    throw Error('Usage: review-gate.mjs snapshot <PR> | pre-resume <PR> | <pre-review|pre-ready|pre-ci|check> <PR> <assessment.json> | validate-assessment <PR> <stage> <assessment.json> | validate-review-report <PR> <report.txt> | validate-gap-report <PR> <report.txt> | validate-learning <PR> <learning.json> | record <PR> <interim|final|observation> <JSON file>')
   const c = client()
   if (command === 'record') {
     console.log('Learning checkpoint: ' + withRecordLock(pr, () => c.record(pr, JSON.parse(readFileSync(file, 'utf8')), phase)))
     return
   }
   const s = c.load(pr)
+  if (command === 'validate-review-report') {
+    const result = validateReviewReportBody(s, readFileSync(phase, 'utf8'))
+    if (!result.valid) throw Error(result.errors.join(', '))
+    console.log(JSON.stringify({ validation: 'PASS', type: 'REVIEW-PROVENANCE-v2',
+      pr, head: s.head, base: s.base, reviewFingerprint: result.parsed.reviewFingerprint }))
+    return
+  }
+  if (command === 'validate-gap-report') {
+    const result = validateGapReportBody(s, readFileSync(phase, 'utf8'))
+    if (!result.valid) throw Error(result.errors.join(', '))
+    console.log(JSON.stringify({ validation: 'PASS', type: 'TASK-GAP-AUDIT-v3',
+      pr, head: s.head, base: s.base, verdict: result.parsed.verdict,
+      gapPassAccepted: result.parsed.verdict === 'GAP PASS' }))
+    return
+  }
+  if (command === 'validate-learning') {
+    const record = makeRecord(s, JSON.parse(readFileSync(phase, 'utf8')), 'final')
+    console.log(JSON.stringify({ validation: 'PASS', type: 'da-learning-checkpoint',
+      pr, head: record.head, base: record.base, evidenceVersion: record.evidenceVersion }))
+    return
+  }
+  if (command === 'validate-assessment') {
+    const result = evaluateStage(s, phase, JSON.parse(readFileSync(file, 'utf8')))
+    if (result.failures.length) throw Error(result.failures.join(', '))
+    console.log(JSON.stringify({ validation: 'PASS', stage: phase, pr,
+      head: result.head, base: result.base, feedbackVersion: result.feedbackVersion }))
+    return
+  }
   if (command === 'snapshot') {
     console.log(JSON.stringify({ ...analysisContext(s), gapFeedbackVersion: gapFeedbackVersion(s),
       learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
