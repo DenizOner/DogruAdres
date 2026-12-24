@@ -79,6 +79,26 @@ test("migration change runs PG and browser; workflow/CI tooling changes run ever
   }
 });
 
+test("governance control workflows run static and code security checks, not unrelated product acceptance suites", () => {
+  for (const path of [
+    ".github/workflows/governance-automation.yml",
+    ".github/workflows/pr-feedback-preflight.yml",
+  ]) {
+    const p = plan([F(path)]);
+    assert.ok(p.categories.includes("governance-tooling"), path);
+    assert.equal(dec(p, "foundation_static"), "RUN", path);
+    assert.equal(dec(p, "codeql_js_ts"), "RUN", path);
+    assert.equal(dec(p, "api_build"), "NOT_APPLICABLE", path);
+    assert.equal(dec(p, "r1_windows"), "NOT_APPLICABLE", path);
+    assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE", path);
+    assert.equal(dec(p, "b22_browser"), "NOT_APPLICABLE", path);
+  }
+  // The core Foundation workflow remains high-impact and runs the full suite.
+  const foundation = plan([F(".github/workflows/identity-organization-foundation.yml")]);
+  for (const key of ["api_build", "codeql_js_ts", "r1_windows", "mfa_postgres", "b22_browser"])
+    assert.equal(dec(foundation, key), "RUN", key);
+});
+
 test("security-policy-only change: scanners run, PG/browser/R1 proven unaffected", () => {
   const p = plan([F("quality/security/semgrep-rules.yml")]);
   assert.equal(dec(p, "codeql_js_ts"), "RUN");
