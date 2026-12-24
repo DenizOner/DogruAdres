@@ -215,7 +215,7 @@ export function assessReviewApplicability(prior, current) {
   for (const p of deltaPaths) {
     for (const t of tagOf(p)) {
       if (t === 'unknown') return deny('unknown_main_delta_path', ['full'])
-      if (['api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'ci-tooling', 'test-config', 'pg-test', 'api-integration-test', 'unknown'].includes(t)) scope.add(t)
+      if (['api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'ci-tooling', 'test-config', 'pg-test', 'api-integration-test', 'ui', 'unknown'].includes(t)) scope.add(t)
     }
   }
   if (scope.size) return deny('main_delta_relevant', [...scope].sort())

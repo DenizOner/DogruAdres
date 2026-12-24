@@ -2262,6 +2262,7 @@ test('review applicability fails closed for every non-document control-plane del
     'quality/governance/example.test.mjs',
     'quality/e2e/test_seller_heading.py',
     'quality/security/semgrep-rules.yml',
+    'apps/storefront/src/components/shared/navigation.tsx',
     'packages/api/src/modules/example/migrations/20261224_add.ts',
   ]) {
     const result = assessReviewApplicability(prior, current([{ filename }]))
