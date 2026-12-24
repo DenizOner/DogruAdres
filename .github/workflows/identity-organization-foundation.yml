@@ -536,10 +536,10 @@ jobs:
         if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' && steps.setup_bun.outcome == 'failure' }}
         run: npm install -g --no-audit --no-fund bun@1.4.2
       - name: Verify exact Bun runtime
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' }}
+        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
         run: test "$(bun --version)" = "1.4.2"
       - name: Cache Bun package store
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' }}
+        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -547,7 +547,7 @@ jobs:
           restore-keys: |
             bun-cache-${{ runner.os }}-1.4.2-
       - name: Install locked dependencies
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' }}
+        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
         id: install
         run: bun install --frozen-lockfile
       # Reuse the existing required Foundation job for the approved #159 build

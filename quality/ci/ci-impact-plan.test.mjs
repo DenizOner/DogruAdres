@@ -296,6 +296,9 @@ test("Foundation product suites are conditional on trusted protected-base applic
     "Admin dashboard TypeScript and Vite build",
     "Vendor dashboard TypeScript and Vite build",
     "Full API unit coverage - all DogruAdres suites",
+    "Verify exact Bun runtime",
+    "Cache Bun package store",
+    "Install locked dependencies",
     "Buyer OrderGroup source isolation regression (#377)",
   ]) {
     const at = workflow.indexOf("      - name: " + stepName + "\n");
