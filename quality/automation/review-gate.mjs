@@ -1299,7 +1299,9 @@ function main() {
   }
   const s = c.load(pr)
   if (command === 'snapshot') {
-    console.log(JSON.stringify({ ...snapshotTarget(s), ...analysisContext(s), gapFeedbackVersion: gapFeedbackVersion(s),
+    console.log(JSON.stringify({ ...snapshotTarget(s), ...analysisContext(s),
+      feedbackVersion: feedbackInventory(s).feedbackVersion,
+      gapFeedbackVersion: gapFeedbackVersion(s),
       learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
       ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci), reviewFingerprint: reviewDiffFingerprint(s),
       reviewDiffFileCount: s.prFiles.length, reviewDiagnostics: reviewStateDiagnostics(s),

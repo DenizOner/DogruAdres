@@ -2240,6 +2240,7 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     ...snapshotTarget({ pr: 839, head, base }),
     evidenceVersion: 'e'.repeat(64),
     gapFeedbackVersion: 'c'.repeat(64),
+    feedbackVersion: 'b'.repeat(64),
     ciEvidenceFingerprint: 'd'.repeat(64),
     learningCheckpointVersion: 'NONE',
     reviewFingerprint: fingerprint,
@@ -2249,7 +2250,7 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     failures: [],
   }
   const inventory = { pr: 839, head, base, main: base, draft: false,
-    feedbackVersion: 'c'.repeat(64), items: [] }
+    feedbackVersion: 'b'.repeat(64), items: [] }
   assert.equal(snapshot.pr, 839, 'the canonical snapshot producer must expose its PR number')
   assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
 
@@ -2259,6 +2260,8 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     { inventory: { ...inventory, pr: 840 } },
     { inventory: { ...inventory, head: 'd'.repeat(40) } },
     { inventory: { ...inventory, base: 'e'.repeat(40) } },
+    { snapshot: { ...snapshot, feedbackVersion: 'f'.repeat(64) } },
+    { snapshot: { ...snapshot, feedbackVersion: undefined } },
     { inventory: { ...inventory, feedbackVersion: 'f'.repeat(64) } },
   ]) {
     assert.throws(() => validateSnapshotPair(invalid.snapshot ?? snapshot,
