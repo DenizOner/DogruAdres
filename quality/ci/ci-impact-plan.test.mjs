@@ -207,7 +207,28 @@ test("path tags cover the main surfaces", () => {
   assert.ok(classifyPathTags(".github/actions/setup-x/action.yml").includes("workflow"));
   assert.ok(classifyPathTags("packages/api/integration-tests/postgres/x.pg16.test.ts").includes("pg-test"));
   assert.ok(classifyPathTags("docs/guide.md").includes("docs"));
+  assert.deepEqual(classifyPathTags("quality/automation/review-gate.mjs"), ["governance-tooling"]);
+  assert.ok(classifyPathTags("quality/ci/ci-impact-plan.mjs").includes("ci-tooling"));
+  assert.deepEqual(classifyPathTags("packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts"), ["browser-test"]);
   assert.equal(classifyPathTags("mystery/file.bin")[0], "unknown");
+});
+
+
+
+test("governance-only changes keep static and CodeQL checks but skip unrelated product acceptance", () => {
+  const p = plan([F("AGENTS.md"), F("quality/automation/review-gate.mjs")]);
+  assert.equal(dec(p, "foundation_static"), "RUN");
+  assert.equal(dec(p, "codeql_js_ts"), "RUN");
+  assert.equal(dec(p, "api_build"), "NOT_APPLICABLE");
+  assert.equal(dec(p, "r1_windows"), "NOT_APPLICABLE");
+  assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
+  assert.equal(dec(p, "b22_browser"), "NOT_APPLICABLE");
+});
+
+test("a Chrome Core Postgres-folder browser helper selects B22, not the standalone MFA database suite", () => {
+  const p = plan([F("packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts")]);
+  assert.equal(dec(p, "b22_browser"), "RUN");
+  assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
 });
 
 test("safe agent-guidance Markdown is docs-classified; scripts and mixed changes fall back", () => {

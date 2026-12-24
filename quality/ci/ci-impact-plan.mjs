@@ -147,12 +147,13 @@ export function classifyPathTags(filename) {
   else if (filename.startsWith(".github/workflows/") || filename.startsWith(".github/actions/") ||
            filename.startsWith(".github/scripts/")) add("workflow");
   else if (filename.startsWith("quality/security/")) add("security-policy");
-  else if (filename.startsWith("quality/ci/") || filename.startsWith("quality/automation/") ||
-           filename.startsWith("quality/governance/") || filename.startsWith("quality/architecture/") ||
+  else if (filename.startsWith("quality/automation/") || filename.startsWith("quality/governance/")) add("governance-tooling");
+  else if (filename.startsWith("quality/ci/") || filename.startsWith("quality/architecture/") ||
            filename.startsWith("quality/ast-grep/") || filename.startsWith("quality/jscpd/") ||
            filename.startsWith("quality/knip/") || filename.startsWith("quality/mutation/") ||
            filename.startsWith("quality/performance/")) add("ci-tooling");
   else if (filename.startsWith("quality/e2e/")) add("browser-test");
+  else if (filename === "packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts") add("browser-test");
   else if (filename.startsWith("packages/api/integration-tests/postgres/")) add("pg-test");
   else if (filename.startsWith("packages/api/integration-tests/")) add("api-integration-test");
   else if (filename.startsWith("packages/api/")) add("api-src");
@@ -179,7 +180,7 @@ function tagsForFile(file) {
 // Jobs whose RUN is triggered by a tag set (initial §7.3 mapping, fail-closed).
 const JOB_TRIGGERS = {
   foundation_static: null, // always RUN (planner host)
-  api_build: "not-docs-only",
+  api_build: "not-docs-or-governance",
   codeql_js_ts: "not-docs-only",
   r1_windows: ["api-src", "auth-sec", "manifest", "workflow", "ci-tooling", "test-config", "db-migration", "unknown"],
   mfa_postgres: ["api-src", "auth-sec", "pg-test", "api-integration-test", "db-migration", "manifest", "workflow", "ci-tooling", "test-config", "unknown"],
@@ -190,6 +191,7 @@ export function relevantFilesForJob(jobKey, taggedFiles) {
   const trigger = JOB_TRIGGERS[jobKey];
   if (trigger === null || trigger === undefined) return [];
   if (trigger === "not-docs-only") return taggedFiles.filter(f => f.tags.some(t => t !== "docs"));
+  if (trigger === "not-docs-or-governance") return taggedFiles.filter(f => f.tags.some(t => t !== "docs" && t !== "governance-tooling"));
   return taggedFiles.filter(f => f.tags.some(t => trigger.includes(t)));
 }
 

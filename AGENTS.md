@@ -215,7 +215,6 @@ GitHub `DenizOner` credentials identify the shared **transport/account**, **not*
 
 ## Direct local execution and safe Agent execution
 
-
 **Direct execution is the standard operating model.** The Task Lead and helpers execute directly on the local workspace (`d:\DogruAdres`) using native filesystem, terminal, test, and git tools. GitHub remote refs and reviewed PRs remain the canonical record of committed work and shared milestones.
 
 ### CI observation discipline

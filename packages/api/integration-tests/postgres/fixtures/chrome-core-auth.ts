@@ -20,12 +20,12 @@ export async function verifyAndFinalizePersonRegistration(
     password: string
     idPrefix?: string
   },
-): Promise<boolean> {
+): Promise<number | null> {
   const authRows = await q(
     "select auth_identity_id from provider_identity where entity_id=$1 and provider='emailpass' and deleted_at is null limit 2",
     [input.email],
   )
-  if (authRows.length !== 1) return false
+  if (authRows.length !== 1) return null
 
   const updated = await q(
     "update auth_verification set verified_at=coalesce(verified_at,now()) where entity_id=$1 and auth_identity_id=$2 and entity_type='email' and deleted_at is null returning id",
@@ -49,5 +49,5 @@ export async function verifyAndFinalizePersonRegistration(
       password: input.password,
     }),
   )
-  return status === 200 || status === 201
+  return status
 }

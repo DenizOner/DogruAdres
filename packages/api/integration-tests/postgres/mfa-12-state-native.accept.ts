@@ -1084,7 +1084,7 @@ async function assertChromeCoreAuthFixtureContracts() {
   const ambiguousResult = await verifyAndFinalizePersonRegistration(
     ambiguousQuery, ambiguousBrowser, input
   )
-  assert.equal(ambiguousResult, false,
+  assert.equal(ambiguousResult, null,
     "ambiguous emailpass identity lookup must be rejected")
   assert.match(ambiguousQueries[0].sql, /limit 2/i,
     "identity lookup must request two rows so ambiguity is observable")
@@ -1114,7 +1114,7 @@ async function assertChromeCoreAuthFixtureContracts() {
   const uniqueResult = await verifyAndFinalizePersonRegistration(
     uniqueQuery, uniqueBrowser, input
   )
-  assert.equal(uniqueResult, true, "unique identity registration should complete")
+  assert.equal(uniqueResult, 201, "unique identity registration should return HTTP 201")
   assert.equal(uniqueQueries.length, 3,
     "unique identity should perform lookup, scoped update and fallback insert")
   assert.match(uniqueQueries[1].sql, /auth_identity_id=\$2/,
