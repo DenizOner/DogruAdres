@@ -7,6 +7,7 @@ on:
     paths:
       - '.github/workflows/governance-automation.yml'
       - 'quality/automation/**'
+      - 'quality/governance/**'
       - 'quality/e2e/**'
       - 'apps/storefront/src/components/organisms/SellerHeading/**'
       - 'bun.lock'
@@ -20,11 +21,9 @@ on:
       - 'apps/storefront/src/lib/utils.ts'
       - 'apps/storefront/src/lib/helpers/sanitize-rich-text.ts'
       - 'apps/storefront/src/lib/helpers/serialize-json-ld.ts'
-      - 'apps/storefront/src/lib/helpers/sanitize-rich-text.ts'
       - 'apps/storefront/src/app/*/(main)/page.tsx'
       - 'apps/storefront/src/app/*/(main)/categories/page.tsx'
       - 'apps/storefront/src/app/*/(main)/categories/*/page.tsx'
-      - 'apps/storefront/src/lib/helpers/serialize-json-ld.ts'
   workflow_dispatch:
   schedule:
     - cron: '17 7 * * 1'

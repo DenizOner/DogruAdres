@@ -122,7 +122,9 @@ test("governance PRs do not install Chromium unless browser inputs change", () =
 
   // The event path filter must dispatch the workflow for every exact browser
   // dependency inspected by the in-workflow changed-file classifier.
-  const triggerPaths = y.split(/^    paths:\\s*$/m)[1]?.split(/^  workflow_dispatch:/m)[0] ?? "";
+  const triggerPaths = y.split(/^    paths:\s*$/m)[1]?.split(/^  workflow_dispatch:/m)[0] ?? "";
+  assert.ok(triggerPaths.includes("'quality/automation/**'"));
+  assert.ok(triggerPaths.includes("'quality/governance/**'"));
   for (const source of [
   "bun.lock",
   "package.json",
