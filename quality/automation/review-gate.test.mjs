@@ -2245,7 +2245,7 @@ test('review report validator rejects empty first-line fields and field aliases'
   const valid = validateReviewReportBody(s, body, late)
   assert.equal(valid.valid, true, JSON.stringify(valid.errors))
 
-  const emptyCoverage = body.replace('coverage: tested scenarios', 'coverage:\\n  acceptance: tested scenarios')
+  const emptyCoverage = body.replace('coverage: tested scenarios', 'coverage:\n  acceptance: tested scenarios')
   const emptyResult = validateReviewReportBody(s, emptyCoverage, late)
   assert.equal(emptyResult.valid, false)
   assert.ok(emptyResult.errors.includes('FIELD_VALUE_MUST_BE_ON_FIRST_LINE:coverage'))
@@ -2291,7 +2291,7 @@ test('assessment validation contract uses status, not learning disposition', () 
 test('GAP report validator rejects empty first-line evidence before publication', () => {
   const s = snapshot()
   const body = gap({}, 102, late).body
-  const malformed = body.replace('evidence: executed tests and CI', 'evidence:\\n  tests: executed')
+  const malformed = body.replace('evidence: executed tests and CI', 'evidence:\n  tests: executed')
   const result = validateGapReportBody(s, malformed, late)
   assert.equal(result.valid, false)
   assert.ok(result.errors.includes('FIELD_VALUE_MUST_BE_ON_FIRST_LINE:evidence'))
