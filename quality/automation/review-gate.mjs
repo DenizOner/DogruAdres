@@ -209,11 +209,20 @@ export function assessReviewApplicability(prior, current) {
   const deltaPaths = (current.mainDeltaFiles ?? []).map(f => f.filename)
   if (deltaPaths.some(p => prPaths.has(p))) return deny('main_delta_overlaps_pr_files', ['overlap'])
   const tagOf = p => classifyTagsLocal(p)
+  const prTouchesGovernance = (current.prFiles ?? []).some(f =>
+    tagOf(f.filename).includes('governance-tooling'))
   const scope = new Set()
   for (const p of deltaPaths) {
     for (const t of tagOf(p)) {
       if (t === 'unknown') return deny('unknown_main_delta_path', ['full'])
-      if (['api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'ci-tooling', 'test-config', 'pg-test', 'api-integration-test', 'unknown'].includes(t)) scope.add(t)
+      // A change to a governance/control tool affects review reuse only when
+      // the PR itself changes that same governance surface. Product-code PRs
+      // still receive the fresh live delivery-gate check before merge.
+      if (t === 'governance-tooling') {
+        if (prTouchesGovernance) scope.add(t)
+        continue
+      }
+      if (['api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'ci-tooling', 'test-config', 'pg-test', 'api-integration-test', 'browser-test', 'unknown'].includes(t)) scope.add(t)
     }
   }
   if (scope.size) return deny('main_delta_relevant', [...scope].sort())
@@ -225,13 +234,23 @@ function classifyTagsLocal(filename) {
   if (filename.startsWith('packages/api/integration-tests/postgres/')) add('pg-test')
   else if (filename.startsWith('packages/api/integration-tests/')) add('api-integration-test')
   else if (filename.startsWith('packages/api/')) add('api-src')
+  else if (filename === '.github/workflows/governance-automation.yml' ||
+           filename === '.github/workflows/pr-feedback-preflight.yml') add('governance-tooling')
   else if (filename.startsWith('.github/workflows/') || filename.startsWith('.github/actions/')) add('workflow')
-  else if (filename.startsWith('quality/')) add('ci-tooling')
+  else if (filename.startsWith('quality/automation/') || filename.startsWith('quality/governance/')) add('governance-tooling')
+  else if (filename.startsWith('quality/security/')) add('auth-sec')
+  else if (filename.startsWith('quality/ci/') || filename.startsWith('quality/architecture/') ||
+           filename.startsWith('quality/ast-grep/') || filename.startsWith('quality/jscpd/') ||
+           filename.startsWith('quality/knip/') || filename.startsWith('quality/mutation/') ||
+           filename.startsWith('quality/performance/')) add('ci-tooling')
+  else if (filename.startsWith('quality/e2e/')) add('browser-test')
+  else if (filename.startsWith('quality/')) add('unknown')
   else if (filename.includes('/migrations/')) add('db-migration')
   else if (filename === 'bun.lock' || filename.endsWith('package.json') || filename === 'turbo.json') add('manifest')
   else if (filename.startsWith('apps/')) add('ui')
   else if (filename.startsWith('docs/') || filename === 'AGENTS.md' || filename === 'README.md') add('docs')
   else add('unknown')
+  if (filename.includes('/migrations/') && !tags.includes('db-migration')) add('db-migration')
   if (/(dogruadres-access|authorization|session|mfa|permission|tenant|ingress|authentication|secret)/i.test(filename) &&
       (filename.startsWith('packages/api/src/') || filename.startsWith('quality/security/'))) add('auth-sec')
   if (filename.startsWith('quality/security/')) add('auth-sec')
@@ -465,11 +484,14 @@ function currentLearningCheckpointVersion(s) {
 }
 export function evidenceVersion(s) {
   // GAP reports are excluded to avoid a circular dependency: GAP independently binds the exact learning digest.
+  // CI is represented by its canonical evidence fingerprint. That fingerprint excludes the derived
+  // final preflight check and its freshness status, which are published after this checkpoint is created;
+  // hashing raw s.ci here would make every preflight attempt invalidate the checkpoint it is checking.
   return digest({ head: s.head, base: s.base, body: readSlot(s.body).prefix.trimEnd(),
     comments: s.comments.filter(c => !gapLike(c) && (trusted(c) || bot(c) || trigger(c))).map(version).sort(),
     threads: s.threads, reviews: s.reviews, inline: s.inline,
     submitted: s.submitted.filter(c => !gapLike(c)), reactions: s.reactions,
-    timeline: triggerEvents(s), ci: s.ci })
+    timeline: triggerEvents(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci) })
 }
 // Feedback identity for GAP binding: everything feedbackInventory sees, minus
 // the GAP reports themselves and events caused solely by posting them, and
@@ -612,6 +634,19 @@ function proofVerified(ci, context, job) {
 }
 export function analysisContext(s) {
   return { head: s.head, base: s.base, evidenceVersion: evidenceVersion(s) }
+}
+export function snapshotTarget(s) {
+  return {
+    pr: s.pr,
+    head: s.head,
+    base: s.base,
+    baseRef: s.baseRef,
+    main: s.main,
+    behind: s.behind,
+    state: s.state,
+    mergeable: s.mergeable,
+    draft: s.draft
+  }
 }
 function latestBy(items, key, when) {
   const result = new Map()
@@ -1277,7 +1312,9 @@ function main() {
   }
   const s = c.load(pr)
   if (command === 'snapshot') {
-    console.log(JSON.stringify({ ...analysisContext(s), gapFeedbackVersion: gapFeedbackVersion(s),
+    console.log(JSON.stringify({ ...snapshotTarget(s), ...analysisContext(s),
+      feedbackVersion: feedbackInventory(s).feedbackVersion,
+      gapFeedbackVersion: gapFeedbackVersion(s),
       learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
       ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci), reviewFingerprint: reviewDiffFingerprint(s),
       reviewDiffFileCount: s.prFiles.length, reviewDiagnostics: reviewStateDiagnostics(s),
