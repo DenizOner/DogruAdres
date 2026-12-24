@@ -210,6 +210,9 @@ test("path tags cover the main surfaces", () => {
   assert.deepEqual(classifyPathTags("quality/automation/review-gate.mjs"), ["governance-tooling"]);
   assert.ok(classifyPathTags("quality/ci/ci-impact-plan.mjs").includes("ci-tooling"));
   assert.deepEqual(classifyPathTags("packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts"), ["browser-test"]);
+  const authFixtureTags = classifyPathTags("packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts");
+  assert.ok(authFixtureTags.includes("pg-test"));
+  assert.ok(authFixtureTags.includes("browser-test"));
   assert.equal(classifyPathTags("mystery/file.bin")[0], "unknown");
 });
 
@@ -230,6 +233,13 @@ test("a Postgres-folder browser helper selects browser acceptance, not the stand
   assert.equal(dec(p, "b22_browser"), "RUN");
   assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
 });
+
+test("shared Chrome auth fixture selects both PostgreSQL and browser acceptance", () => {
+  const p = plan([F("packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts")]);
+  assert.equal(dec(p, "mfa_postgres"), "RUN");
+  assert.equal(dec(p, "b22_browser"), "RUN");
+});
+
 
 test("safe agent-guidance Markdown is docs-classified; scripts and mixed changes fall back", () => {
   assert.deepEqual(classifyPathTags(".agents/skills/some-skill/SKILL.md"), ["docs"]);
