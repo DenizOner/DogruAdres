@@ -848,7 +848,7 @@ jobs:
 
   build:
     # Required checks must execute even for drafts; a skipped required check can count as success.
-    # Keep this independent build alive when static checks fail: downstream browser tests consume its exact-SHA dashboard artifacts.
+    # Keep API compilation independent: a failed static contract must not make this separate required build disappear as a skipped check.
     if: ${{ always() && !cancelled() && github.event_name != 'workflow_dispatch' }}
     name: API backend build — test configuration
     needs: static
