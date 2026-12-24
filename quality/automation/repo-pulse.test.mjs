@@ -77,7 +77,7 @@ test("Foundation captures snapshot and feedback inventory as one bounded matchin
   const pairAt = block.indexOf(".feedbackVersion == $version");
   assert.equal(block.includes(".gapFeedbackVersion == $version"), false,
     "GAP freshness intentionally excludes GAP records and is not the full feedback inventory digest");
-  assert.match(block, /\\.feedbackVersion \\| test\("\^\[a-f0-9\]\{64\}\$"\\)/);
+  assert.ok(block.includes('(.feedbackVersion | test("^[a-f0-9]{64}$"))'));
   const snapshotWriteAt = block.indexOf('> "$snapshot_path"');
   const inventoryWriteAt = block.indexOf('> "$feedback_path"');
   assert.ok(snapshotAt >= 0 && inventoryAt > snapshotAt,
