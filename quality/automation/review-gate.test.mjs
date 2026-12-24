@@ -7,9 +7,9 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, snapshotPayload, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
-import { parseReviewGateDispatchEvent } from './review-gate-input.mjs'
+import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
 import { validateDispatchEnvelope, buildCheckRunPayload } from './publish-pr-feedback-check.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
@@ -494,6 +494,49 @@ test('review applicability: unrelated main delta reuses, relevant delta requires
     mainDeltaFiles: [{ filename: 'packages/api/src/a.ts' }] }).reuse, false)
 })
 
+test('review applicability scopes governance deltas only to governance PRs', () => {
+  const productPrior = { head, author: 'maintainer',
+    prFilesFingerprint: reviewDiffFingerprint({ prFiles: [] }) }
+  const productCurrent = mainDeltaFiles => ({ head, author: 'maintainer',
+    prFilesFingerprint: productPrior.prFilesFingerprint, prFiles: [], mainDeltaFiles })
+  for (const delta of [
+    { filename: '.github/workflows/pr-feedback-preflight.yml' },
+    { filename: '.github/workflows/governance-automation.yml' },
+    { filename: 'quality/automation/review-gate.mjs' },
+    { filename: 'quality/governance/example.test.mjs' },
+  ]) {
+    assert.equal(assessReviewApplicability(productPrior, productCurrent([delta])).reuse, true,
+      'governance-only main changes do not invalidate a product-source review')
+  }
+
+  const governanceFiles = [{ filename: 'quality/automation/review-gate.mjs',
+    status: 'modified', sha: 'a'.repeat(40) }]
+  const governancePrior = { head, author: 'maintainer',
+    prFilesFingerprint: reviewDiffFingerprint({ prFiles: governanceFiles }) }
+  const governanceCurrent = {
+    ...productCurrent([{ filename: 'quality/automation/repo-pulse.test.mjs' }]),
+    prFiles: governanceFiles,
+    prFilesFingerprint: governancePrior.prFilesFingerprint,
+  }
+  const affected = assessReviewApplicability(governancePrior, governanceCurrent)
+  assert.equal(affected.reuse, false)
+  assert.ok(affected.scope.includes('governance-tooling'))
+
+  const browser = assessReviewApplicability(productPrior,
+    productCurrent([{ filename: 'quality/e2e/test_seller_heading.py' }]))
+  assert.equal(browser.reuse, false)
+  assert.ok(browser.scope.includes('browser-test'))
+  const migration = assessReviewApplicability(productPrior,
+    productCurrent([{ filename: 'packages/api/src/modules/example/migrations/20261224_add.ts' }]))
+  assert.equal(migration.reuse, false)
+  assert.ok(migration.scope.includes('db-migration'))
+
+  const security = assessReviewApplicability(productPrior,
+    productCurrent([{ filename: 'quality/security/semgrep-rules.yml' }]))
+  assert.equal(security.reuse, false)
+  assert.ok(security.scope.includes('auth-sec'))
+});
+
 test('review fingerprint is canonical across REST file ordering and binds path, status, blob SHA and rename identity', () => {
   const files = [
     { filename: 'src/b.ts', status: 'modified', sha: 'b'.repeat(40) },
@@ -834,6 +877,49 @@ test('material PR body changes invalidate learning without hashing the slot itse
   restampGap(s)
   assert.deepEqual(evaluate(s).failures,[])
   assert.equal(writeSlot(s.body,makeRecord(s,fresh,'final')),s.body)
+})
+
+test('final preflight result does not invalidate its own learning evidence', () => {
+  const s = good()
+  // The branch ruleset requires this derived App check. Its own published result
+  // must not alter the evidence fingerprint that the check is validating.
+  s.ci.requiredContexts.push(PR_FEEDBACK_GATE_CONTEXT)
+  s.ci.requiredCheckPublishers.push({
+    context: PR_FEEDBACK_GATE_CONTEXT, integration_id: PR_FEEDBACK_GATE_APP_ID
+  })
+  s.ci.checks.push({
+    id: 9999, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
+    name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'failure',
+    started: late, completed: late, headSha: head, externalId: 'derived-gate-failure',
+    checkSuiteId: 9999, detailsUrl: 'https://github.com/DenizOner/DogruAdres/runs/9999'
+  })
+  const expected = evidenceVersion(s)
+
+  // A subsequent success/retry for the same derived context is also excluded.
+  const retry = structuredClone(s)
+  retry.ci.checks.push({
+    id: 10000, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
+    name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'success',
+    started: new Date(Date.parse(late) + 1000).toISOString(),
+    completed: new Date(Date.parse(late) + 2000).toISOString(), headSha: head,
+    externalId: 'derived-gate-success', checkSuiteId: 10000,
+    detailsUrl: 'https://github.com/DenizOner/DogruAdres/runs/10000'
+  })
+  assert.equal(evidenceVersion(retry), expected)
+
+  // Freshness status transitions are derived from the same preflight operation.
+  const freshness = structuredClone(s)
+  freshness.ci.statuses.push({
+    id: 10001, context: 'PR Feedback Gate — Live Freshness', state: 'success',
+    updated: new Date(Date.parse(late) + 3000).toISOString(),
+    creatorType: 'Bot', creatorLogin: 'dogruadres-pr-gate[bot]'
+  })
+  assert.equal(evidenceVersion(freshness), expected)
+
+  // Independent CI evidence must still invalidate the checkpoint.
+  const changedCi = structuredClone(s)
+  changedCi.ci.checks.find(x => x.name === 'codecov/patch').conclusion = 'failure'
+  assert.notEqual(evidenceVersion(changedCi), expected)
 })
 
 test('trusted CI classification and validation precede PR-authored review code', () => {
@@ -2209,6 +2295,105 @@ test('F4: pagination completeness and duplicate job across pages', () => {
 
 
 
+test('snapshot artifact pairs bind the exact PR and validate every canonical evidence field', () => {
+  const fingerprint = 'f'.repeat(64)
+  const snapshot = {
+    ...snapshotTarget({ pr: 839, head, base, baseRef: 'main', main: base,
+      behind: 0, state: 'OPEN', mergeable: 'MERGEABLE', draft: false }),
+    evidenceVersion: 'e'.repeat(64),
+    gapFeedbackVersion: 'c'.repeat(64),
+    feedbackVersion: 'b'.repeat(64),
+    ciEvidenceFingerprint: 'd'.repeat(64),
+    learningCheckpointVersion: 'NONE',
+    reviewFingerprint: fingerprint,
+    reviewDiffFileCount: 2,
+    reviewDiagnostics: { expectedFingerprint: fingerprint },
+    ci: { checks: [], runs: [{}], statuses: [] },
+    failures: [],
+  }
+  const inventory = { pr: 839, head, base, baseRef: 'main', main: base,
+    behind: 0, state: 'OPEN', mergeable: 'MERGEABLE', draft: false,
+    feedbackVersion: 'b'.repeat(64), items: [] }
+  assert.equal(snapshot.pr, 839, 'the canonical snapshot producer must expose its PR number')
+  assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
+
+  for (const invalid of [
+    { snapshot: { ...snapshot, pr: 840 } },
+    { snapshot: { ...snapshot, pr: undefined } },
+    { inventory: { ...inventory, pr: 840 } },
+    { snapshot: { ...snapshot, main: 'e'.repeat(40) } },
+    { snapshot: { ...snapshot, draft: true } },
+    { snapshot: { ...snapshot, baseRef: 'release' } },
+    { snapshot: { ...snapshot, behind: 1 } },
+    { snapshot: { ...snapshot, state: 'CLOSED' } },
+    { snapshot: { ...snapshot, mergeable: 'CONFLICTING' } },
+    { inventory: { ...inventory, main: 'e'.repeat(40) } },
+    { inventory: { ...inventory, draft: true } },
+    { inventory: { ...inventory, baseRef: 'release' } },
+    { inventory: { ...inventory, behind: 1 } },
+    { inventory: { ...inventory, state: 'CLOSED' } },
+    { inventory: { ...inventory, mergeable: 'CONFLICTING' } },
+    { inventory: { ...inventory, head: 'd'.repeat(40) } },
+    { inventory: { ...inventory, base: 'e'.repeat(40) } },
+    { snapshot: { ...snapshot, feedbackVersion: 'f'.repeat(64) } },
+    { snapshot: { ...snapshot, feedbackVersion: undefined } },
+    { inventory: { ...inventory, feedbackVersion: 'f'.repeat(64) } },
+  ]) {
+    assert.throws(() => validateSnapshotPair(invalid.snapshot ?? snapshot,
+      invalid.inventory ?? inventory, 839), /same PR\/HEAD\/base\/feedback/)
+  }
+  assert.throws(() => validateSnapshotPair(snapshot, inventory, 0), /same PR\/HEAD\/base\/feedback/)
+
+  for (const invalid of [
+    { evidenceVersion: 'bad' },
+    { ciEvidenceFingerprint: null },
+    { reviewFingerprint: 'bad' },
+    { reviewDiagnostics: { expectedFingerprint: '0'.repeat(64) } },
+    { reviewDiffFileCount: 0 },
+    { ci: { checks: [], runs: [], statuses: [] } },
+    { ci: { checks: [], runs: [{}], statuses: null } },
+    { failures: null },
+    { learningCheckpointVersion: 'bad' },
+  ]) {
+    assert.throws(() => validateSnapshotPair({ ...snapshot, ...invalid }, inventory, 839),
+      /evidence metadata is incomplete/)
+  }
+  assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, items: null }, 839),
+    /evidence metadata is incomplete/)
+})
+
+test('snapshot workflow publishes only a validated pair and never exposes raw mismatched input', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/pr-feedback-preflight.yml', import.meta.url), 'utf8')
+  assert.match(workflow, /^run-name: "PR Feedback Preflight #\$\{\{ inputs\.pr_number \}\} stage=\$\{\{ inputs\.stage \}\}"$/m)
+  assert.ok(workflow.includes('    name: "PR feedback gate — ${{ inputs.stage }} — #${{ inputs.pr_number }}"'))
+  assert.doesNotMatch(workflow, /fromJSON\(inputs\.assessment_json\)/,
+    'malformed assessment JSON must reach the explicit input validator')
+
+  const at = workflow.indexOf('name: Upload exact live snapshot and feedback inventory')
+  assert.ok(at >= 0, 'validated snapshot artifact upload must exist')
+  const start = workflow.lastIndexOf('      - name:', at)
+  const end = workflow.indexOf('\n      - name:', at + 1)
+  const block = workflow.slice(start, end < 0 ? workflow.length : end)
+  assert.match(block, /exit_code == '0'/,
+    'only a successful pair validation may publish snapshot files')
+  assert.match(block, /if-no-files-found: error/,
+    'a successful snapshot must contain every canonical artifact file')
+  assert.doesNotMatch(workflow, /cat "\$SNAPSHOT_PATH" "\$INVENTORY_PATH"/,
+    'a rejected pair must never be printed into the workflow summary')
+  assert.match(workflow, /no snapshot pair was published/)
+  assert.match(workflow, /SNAPSHOT_ERROR_PATH/)
+  assert.match(workflow, /VALIDATION_ERROR_PATH/)
+
+  const summaryAt = workflow.indexOf('name: Publish run summary and enforce gate result')
+  assert.ok(summaryAt >= 0, 'final workflow status must be enforced')
+  const summary = workflow.slice(summaryAt)
+  assert.match(summary, /test "\$INPUT_OUTCOME" = "success"/)
+  assert.match(summary, /test -n "\$GATE_EXIT_CODE"/)
+  assert.match(summary, /\[ "\$GATE_EXIT_CODE" != "0" \]/)
+  assert.match(summary, /exit 1/)
+})
+
+
 test('remote review-gate workflow accepts only owner-dispatched, default-branch, exact-PR assessment inputs', () => {
   const assessment = { pr: 839, head, base, feedbackVersion: 'c'.repeat(64), mode: 'reconcile', dispositions: [] }
   const event = {
@@ -2226,7 +2411,17 @@ test('remote review-gate workflow accepts only owner-dispatched, default-branch,
   assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, ref: 'refs/heads/feature' }), /default branch/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, repository: { ...event.repository, full_name: 'other/repo' } }, context), /repository mismatch/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, pr_number: '840' } }, context), /identity or shape/)
-  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'snapshot' } }, context), /stage/)
+  const snapshotEvent = { ...event, inputs: { stage: 'snapshot', pr_number: '839', assessment_json: '{}' } }
+  assert.deepEqual(parseReviewGateDispatchEvent(snapshotEvent, context),
+    { stage: 'snapshot', pr: 839, assessment: null }, 'snapshot uses the default empty JSON object')
+  assert.deepEqual(parseReviewGateDispatchEvent({ ...snapshotEvent,
+    inputs: { ...snapshotEvent.inputs, assessment_json: '' } }, context),
+    { stage: 'snapshot', pr: 839, assessment: null }, 'snapshot also accepts an empty field')
+  assert.throws(() => parseReviewGateDispatchEvent({ ...snapshotEvent,
+    inputs: { ...snapshotEvent.inputs, assessment_json: '{"unexpected":true}' } }, context), /empty object/)
+  const filePathEvent = { ...event, inputs: { ...event.inputs,
+    assessment_json: 'sandbox:/mnt/data/pr-review-assessment.json' } }
+  assert.throws(() => parseReviewGateDispatchEvent(filePathEvent, context), /filename, sandbox link, or Markdown code fence/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, assessment_json: '{broken' } }, context), /valid JSON/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'check' } }, context), /only for pre-review/)
   assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, checkoutSha: base }), /checkout.*workflow source SHA/)
