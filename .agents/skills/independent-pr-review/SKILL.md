@@ -1,13 +1,13 @@
 ---
 name: independent-pr-review
-description: Conducts a strictly read-only, genuinely separate DoğruAdres pull-request source review and emits REVIEW-PROVENANCE. Executed by the dedicated independent read-only reviewer in a separate read-only context before PR merge.
+description: Conducts a separately tasked, strictly read-only DoğruAdres pull-request source review and emits REVIEW-PROVENANCE. Reports execution-identity confidence transparently; UNVERIFIED alone does not block an otherwise valid review or merge.
 ---
 
 # Independent PR reviewer (Bağımsız Denetçi Alt Ajanı)
 
 This skill **cannot create reviewer independence** in the PR author/fixer's execution. If you wrote or fixed any changed code, stop and require a different actual execution context. The primary author (Task Lead or helper) can never approve or review its own code. Shared GitHub credential `DenizOner` is transport only. Root `AGENTS.md` and [#208](https://github.com/DenizOner/DogruAdres/issues/208) control.
 
-Under the single **Task Lead** model, this skill is executed by a genuinely separate, strictly read-only independent reviewer execution (`denetci-reviewer`), invoked apart from the authoring context (`EnableWriteTools: false`).
+Under the single **Task Lead** model, this skill is executed as a separately tasked, strictly read-only reviewer assignment (`denetci-reviewer`), invoked apart from the authoring context (`EnableWriteTools: false`). The reviewer must not author or fix the audited code. Execution-identity metadata is evidence, not a separate gate: unavailable or inconclusive identity evidence is reported as `UNVERIFIED` and does not block an otherwise valid PASS. A positively identified same-execution collision remains `NOT_INDEPENDENT` and cannot pass.
 
 For task-wide GAP acceptance, use [task-completion-audit](../task-completion-audit/SKILL.md). The same independent execution may satisfy both protocols only with separate complete coverage and verdicts; task-wide acceptance does not substitute for the exact-PR review below.
 

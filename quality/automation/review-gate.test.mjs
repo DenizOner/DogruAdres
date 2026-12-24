@@ -1698,6 +1698,57 @@ test('review gate: same denizoner account with distinct sessions still passes PR
   const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
+test('final check accepts UNVERIFIED review and GAP identity; confirmed same-execution review still blocks', () => {
+  const s = good()
+
+  // No usable execution IDs: both reports remain transparent about uncertainty.
+  s.comments[0] = review({
+    writer_session_ids: 'UNVERIFIED',
+    reviewer_session_id: '',
+    reviewer_provenance: 'UNKNOWN',
+    independence: 'UNVERIFIED'
+  })
+  restampGap(s)
+  const currentGap = s.comments[1]
+  s.comments[1] = gap({
+    writer_session_ids: 'UNVERIFIED',
+    reviewer_session_id: '',
+    reviewer_provenance: 'UNKNOWN',
+    independence: 'UNVERIFIED',
+    feedbackVersion: gapFeedbackVersion(s),
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    learning_checkpoint_version: learningCheckpointVersion(s.body)
+  }, currentGap.id, currentGap.updated_at)
+
+  const inventory = feedbackInventory(s)
+  const assessment = {
+    pr: inventory.pr,
+    head: inventory.head,
+    base: inventory.base,
+    feedbackVersion: inventory.feedbackVersion,
+    mode: 'normal',
+    dispositions: inventory.items.map(item => ({
+      key: item.key,
+      version: item.version,
+      status: item.adverse ? 'fixed' : 'informational',
+      evidence: 'Current exact-target record reviewed; no unresolved adverse finding.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(s, 'check', assessment).failures, [])
+
+  // A positively identified writer/reviewer execution collision is different:
+  // the parser upgrades even a claimed UNVERIFIED value to NOT_INDEPENDENT.
+  const collision = good()
+  collision.comments[0] = review({
+    writer_session_ids: 'same-execution',
+    reviewer_session_id: 'same-execution',
+    reviewer_provenance: 'same execution',
+    independence: 'UNVERIFIED'
+  })
+  assert.equal(reviewStateDiagnostics(collision).reports[0].independence, 'NOT_INDEPENDENT')
+  blocked(collision, 'PR-READY-03')
+})
+
 test('GAP gate: only a positively identified same execution blocks; UNVERIFIED identity is informational', () => {
   const same = good()
   same.comments[1] = gap({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' })
