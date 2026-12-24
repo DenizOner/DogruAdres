@@ -1,16 +1,16 @@
 # Chrome Core 4-Shard Extraction Plan
 
-The monolithic `packages/api/integration-tests/postgres/store-ui.exec.ts` (~11,045 lines, 134 direct markers) currently runs inside a single `Chrome Core — Store, Buyer, Seller & Document Scanner` job (~22–24 min).
+The monolithic `packages/api/integration-tests/postgres/store-ui.exec.ts` (~11,172 lines, 134 direct markers) currently runs inside a single `Chrome Core — Store, Buyer, Seller & Document Scanner` job (~22–24 min).
 
-Because subsequent sections reuse in-memory state (`A`, `B`, `browser`, `staff`, `org`, `seller`) created earlier in the same function, extraction must proceed incrementally using reusable fixtures under `packages/api/integration-tests/postgres/fixtures/`.
+Because subsequent sections reuse in-memory state (`A`, `B`, `browser`, `staff`, `org`, `seller`) created earlier in the same function, extraction must proceed incrementally using reusable fixtures under `packages/api/integration-tests/postgres/fixtures/`. The line ranges below are navigation hints only; scenario markers and the actual execution boundary are authoritative when the file changes.
 
 ## Target Semantic Shards
 
 | Shard Job Name | Line Range (`store-ui.exec.ts`) | Primary Coverage |
 |---|---|---|
-| `chrome-store-onboarding` | `1–4500` | Primary identity/MFA/R1 activation, org & store applications, scheduled seller window |
-| `chrome-buyer-cart-orders` | `4500–5700` | Name transfer, staff race, buyer cart, order history, native seller order attribution |
-| `chrome-platform-closing-appeal` | `5700–7000` | Platform closing appeal, independent staff closing decision, co-owner member notice |
+| `chrome-store-onboarding` | `1–4499` | Primary identity/MFA/R1 activation, org & store applications, scheduled seller window |
+| `chrome-buyer-cart-orders` | `4500–5699` | Name transfer, staff race, buyer cart, order history, native seller order attribution |
+| `chrome-platform-closing-appeal` | `5700–6999` | Platform closing appeal, independent staff closing decision, co-owner member notice |
 | `chrome-document-scanner` | `7000–11172` | MFA policy transitions, foreign draft, reviewer approval, document scanner (ClamAV), day-31 seller, real-TLS visitor-quota & forged-header checks |
 
 ## Contract Files to Update per Extracted Shard
