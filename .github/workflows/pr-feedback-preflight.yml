@@ -1,6 +1,6 @@
 name: PR Feedback Preflight
 
-run-name: PR Feedback Preflight #${{ inputs.pr_number }} stage=${{ inputs.stage }}
+run-name: "PR Feedback Preflight #${{ inputs.pr_number }} stage=${{ inputs.stage }}"
 
 on:
   workflow_dispatch:
@@ -35,7 +35,7 @@ concurrency:
 jobs:
   preflight:
     if: ${{ github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/main' }}
-    name: PR feedback gate — ${{ inputs.stage }} — #${{ inputs.pr_number }}
+    name: "PR feedback gate — ${{ inputs.stage }} — #${{ inputs.pr_number }}"
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
