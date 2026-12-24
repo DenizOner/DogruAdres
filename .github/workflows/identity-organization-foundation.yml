@@ -869,12 +869,12 @@ jobs:
           test "${{ needs.static.result }}" = 'success'
           echo 'CI impact plan decision for API build is NOT_APPLICABLE/REUSED (see Foundation static summary): required Foundation static verified the trusted planner classification. API backend compilation was NOT performed in this job; this sentinel retains the existing required context name without claiming an API build or a fresh test execution.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout PR merge ref
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Record source provenance
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         env:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MERGE_SHA: ${{ github.sha }}
@@ -883,13 +883,13 @@ jobs:
           echo "Merge ref: $MERGE_SHA"
           test "$(git rev-parse HEAD)" = "$MERGE_SHA"
       - name: Setup Node
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.1'
           package-manager-cache: false
       - name: Setup Bun
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         id: setup_bun
         continue-on-error: true
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -898,13 +898,13 @@ jobs:
           no-cache: true
       # Fallback is only for GitHub release download errors. Never skip tests.
       - name: Fallback to official pinned Bun from npm
-        if: ${{ (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') && steps.setup_bun.outcome == 'failure' }}
+        if: ${{ (needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') && steps.setup_bun.outcome == 'failure' }}
         run: npm install -g --no-audit --no-fund bun@1.4.2
       - name: Verify exact Bun runtime
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         run: test "$(bun --version)" = "1.4.2"
       - name: Cache Bun package store
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
@@ -912,10 +912,10 @@ jobs:
           restore-keys: |
             bun-cache-${{ runner.os }}-1.4.2-
       - name: Install locked dependencies
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         run: bun install --frozen-lockfile
       - name: Build API backend under test configuration
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         working-directory: packages/api
         env:
           NODE_ENV: test
@@ -935,15 +935,15 @@ jobs:
           export DOGRUADRES_INVITATION_SECRET
           bun run build
       - name: Type-check Storefront production imports after API route generation
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         working-directory: apps/storefront
         timeout-minutes: 6
         run: node ../../node_modules/typescript/bin/tsc --noEmit --incremental false -p tsconfig.json
       - name: Verify production deployment build-before-migration contract
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         run: node --test quality/ci/deploy-pre-migration-build.test.mjs
       - name: Production Medusa CLI rejects scaffold JWT and cookie secrets (no database)
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         working-directory: packages/api
         timeout-minutes: 4
         env:
@@ -972,7 +972,7 @@ jobs:
           fi
           echo "PASS: production Medusa CLI rejected scaffold secrets before server startup"
       - name: Production Medusa build accepts unique synthetic secrets (no database)
-        if: ${{ needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
+        if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         working-directory: packages/api
         timeout-minutes: 10
         env:
@@ -1008,7 +1008,7 @@ jobs:
           fi
           echo "PASS: production Medusa build completed without the Local Event Bus production warning."
       - name: Emit reusable CI proof (api_build)
-        if: ${{ success() && github.event_name == 'pull_request' && (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') }}
+        if: ${{ success() && github.event_name == 'pull_request' && needs.static.result == 'success' && (needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK') }}
         continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ github.token }}
