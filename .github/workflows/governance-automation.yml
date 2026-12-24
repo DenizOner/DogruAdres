@@ -57,7 +57,10 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --no-tags --depth=1 origin "$PR_BASE_SHA"
-          git diff --name-only -z "$PR_BASE_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/governance-changed-files.bin"
+          # Disable rename detection so both the deleted source path and new
+          # destination path reach the browser classifier. Otherwise a moved
+          # tracked input can disappear from browser_exact matching.
+          git diff --no-renames --name-only -z "$PR_BASE_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/governance-changed-files.bin"
           python3 - "$RUNNER_TEMP/governance-changed-files.bin" <<'PY'
           import re
           import sys

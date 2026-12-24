@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
   fingerprint, latestTrustedPulseComment, md, publishPulse, renderPulse, validateTrustedExecution,
@@ -34,6 +37,29 @@ test("Markdown escaping and no product-acceptance masquerade", () => {
   const s = renderPulse(state());
   assert.match(s, /ETKİN DEĞİL/);
   assert.match(s, /gerçek tarayıcı\/HTTP\/PG kabulüyle eşdeğer değildir/);
+});
+
+test("rename-safe changed-path discovery retains both old and new browser input paths", () => {
+  const root = mkdtempSync(join(tmpdir(), "dogruadres-rename-paths-"));
+  try {
+    const git = (...args) => execFileSync("git", ["-C", root, ...args], { encoding: "utf8" });
+    git("init", "--quiet");
+    git("config", "user.name", "CI test");
+    git("config", "user.email", "ci@example.test");
+    writeFileSync(join(root, "Chip.tsx"), "export const Chip = 1;\\n");
+    git("add", "Chip.tsx");
+    git("commit", "--quiet", "-m", "add tracked browser input");
+    const base = git("rev-parse", "HEAD").trim();
+    git("mv", "Chip.tsx", "RenamedChip.tsx");
+    git("commit", "--quiet", "-m", "rename browser input");
+    const head = git("rev-parse", "HEAD").trim();
+
+    const changed = git("diff", "--no-renames", "--name-only", "-z", base, head)
+      .split("\\0").filter(Boolean).sort();
+    assert.deepEqual(changed, ["Chip.tsx", "RenamedChip.tsx"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("fingerprint hashes only meaningfully visible report", () => {
@@ -141,7 +167,7 @@ test("governance PRs do not install Chromium unless browser inputs change", () =
     assert.ok(triggerPaths.includes("'" + source + "'"),
       "pull_request path filter must trigger for browser input: " + source);
   }
-  assert.match(y, /git diff --name-only -z/);
+  assert.match(y, /git diff --no-renames --name-only -z/);
   assert.match(y, /GITHUB_SHA/);
   assert.match(y, /governance-changed-files\.bin/);
   assert.match(y, /decode\("utf-8"\)\.split\("\\0"\)/);
