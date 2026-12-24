@@ -2316,9 +2316,9 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     feedbackVersion: 'b'.repeat(64), items: [] }
   assert.equal(snapshot.pr, 839, 'the canonical snapshot producer must expose its PR number')
   const workflow = readFileSync(new URL('../../.github/workflows/identity-organization-foundation.yml', import.meta.url), 'utf8')
-  assert.match(workflow, /--argjson pr "\\$PR_NUMBER"/,
+  assert.ok(workflow.includes('--argjson pr "$PR_NUMBER"'),
     'Foundation snapshot validation must bind the PR number to its dispatch event')
-  assert.match(workflow, /\\.pr == \\$pr and \\.head == \\$head and \\.base == \\$base/,
+  assert.ok(workflow.includes('.pr == $pr and .head == $head and .base == $base'),
     'Foundation snapshot validation must reject a snapshot for another PR')
   assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
 
