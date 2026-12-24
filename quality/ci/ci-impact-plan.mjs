@@ -166,6 +166,7 @@ export function classifyPathTags(filename) {
   else if (filename.includes("/migrations/") || filename.startsWith("migrations/")) add("db-migration");
   else add("unknown");
   if (filename.includes("/migrations/") && !tags.includes("db-migration")) add("db-migration");
+  if (filename === "packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts") add("browser-test");
   if ((filename.startsWith("packages/api/src/") || filename.startsWith("quality/security/")) && AUTH_RE.test(filename))
     add("auth-sec");
   return tags;
