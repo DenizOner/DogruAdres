@@ -476,6 +476,40 @@ test('review applicability: unrelated main delta reuses, relevant delta requires
     mainDeltaFiles: [{ filename: 'packages/api/src/a.ts' }] }).reuse, false)
 })
 
+test('review applicability scopes governance deltas only to governance PRs', () => {
+  const productPrior = { head, author: 'maintainer',
+    prFilesFingerprint: reviewDiffFingerprint({ prFiles: [] }) }
+  const productCurrent = mainDeltaFiles => ({ head, author: 'maintainer',
+    prFilesFingerprint: productPrior.prFilesFingerprint, prFiles: [], mainDeltaFiles })
+  for (const delta of [
+    { filename: '.github/workflows/pr-feedback-preflight.yml' },
+    { filename: '.github/workflows/governance-automation.yml' },
+    { filename: 'quality/automation/review-gate.mjs' },
+    { filename: 'quality/governance/example.test.mjs' },
+  ]) {
+    assert.equal(assessReviewApplicability(productPrior, productCurrent([delta])).reuse, true,
+      'governance-only main changes do not invalidate a product-source review')
+  }
+
+  const governanceFiles = [{ filename: 'quality/automation/review-gate.mjs',
+    status: 'modified', sha: 'a'.repeat(40) }]
+  const governancePrior = { head, author: 'maintainer',
+    prFilesFingerprint: reviewDiffFingerprint({ prFiles: governanceFiles }) }
+  const governanceCurrent = {
+    ...productCurrent([{ filename: 'quality/automation/repo-pulse.test.mjs' }]),
+    prFiles: governanceFiles,
+    prFilesFingerprint: governancePrior.prFilesFingerprint,
+  }
+  const affected = assessReviewApplicability(governancePrior, governanceCurrent)
+  assert.equal(affected.reuse, false)
+  assert.ok(affected.scope.includes('governance-tooling'))
+
+  const security = assessReviewApplicability(productPrior,
+    productCurrent([{ filename: 'quality/security/semgrep-rules.yml' }]))
+  assert.equal(security.reuse, false)
+  assert.ok(security.scope.includes('auth-sec'))
+});
+
 test('review fingerprint is canonical across REST file ordering and binds path, status, blob SHA and rename identity', () => {
   const files = [
     { filename: 'src/b.ts', status: 'modified', sha: 'b'.repeat(40) },

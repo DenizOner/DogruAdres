@@ -209,10 +209,19 @@ export function assessReviewApplicability(prior, current) {
   const deltaPaths = (current.mainDeltaFiles ?? []).map(f => f.filename)
   if (deltaPaths.some(p => prPaths.has(p))) return deny('main_delta_overlaps_pr_files', ['overlap'])
   const tagOf = p => classifyTagsLocal(p)
+  const prTouchesGovernance = (current.prFiles ?? []).some(f =>
+    tagOf(f.filename).includes('governance-tooling'))
   const scope = new Set()
   for (const p of deltaPaths) {
     for (const t of tagOf(p)) {
       if (t === 'unknown') return deny('unknown_main_delta_path', ['full'])
+      // A change to a governance/control tool affects review reuse only when
+      // the PR itself changes that same governance surface. Product-code PRs
+      // still receive the fresh live delivery-gate check before merge.
+      if (t === 'governance-tooling') {
+        if (prTouchesGovernance) scope.add(t)
+        continue
+      }
       if (['api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'ci-tooling', 'test-config', 'pg-test', 'api-integration-test', 'unknown'].includes(t)) scope.add(t)
     }
   }
@@ -225,8 +234,17 @@ function classifyTagsLocal(filename) {
   if (filename.startsWith('packages/api/integration-tests/postgres/')) add('pg-test')
   else if (filename.startsWith('packages/api/integration-tests/')) add('api-integration-test')
   else if (filename.startsWith('packages/api/')) add('api-src')
+  else if (filename === '.github/workflows/governance-automation.yml' ||
+           filename === '.github/workflows/pr-feedback-preflight.yml') add('governance-tooling')
   else if (filename.startsWith('.github/workflows/') || filename.startsWith('.github/actions/')) add('workflow')
-  else if (filename.startsWith('quality/')) add('ci-tooling')
+  else if (filename.startsWith('quality/automation/') || filename.startsWith('quality/governance/')) add('governance-tooling')
+  else if (filename.startsWith('quality/security/')) add('auth-sec')
+  else if (filename.startsWith('quality/ci/') || filename.startsWith('quality/architecture/') ||
+           filename.startsWith('quality/ast-grep/') || filename.startsWith('quality/jscpd/') ||
+           filename.startsWith('quality/knip/') || filename.startsWith('quality/mutation/') ||
+           filename.startsWith('quality/performance/')) add('ci-tooling')
+  else if (filename.startsWith('quality/e2e/')) add('browser-test')
+  else if (filename.startsWith('quality/')) add('unknown')
   else if (filename.includes('/migrations/')) add('db-migration')
   else if (filename === 'bun.lock' || filename.endsWith('package.json') || filename === 'turbo.json') add('manifest')
   else if (filename.startsWith('apps/')) add('ui')
