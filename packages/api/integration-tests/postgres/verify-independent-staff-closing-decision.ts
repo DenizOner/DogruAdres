@@ -45,7 +45,8 @@ export async function verifyB22IndependentStaffClosingDecision(input:{
     password,
     idPrefix:"authver_cr_"
   })
-  assert.ok([200,201].includes(finalized))
+  assert.ok(finalized === 200 || finalized === 201,
+    "Person registration finalization must return HTTP 200 or 201")
   await independent.input("#login input[name=email]",email)
   await independent.input("#login input[name=password]",password)
   await independent.click("#login button")

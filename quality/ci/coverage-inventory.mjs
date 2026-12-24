@@ -171,18 +171,61 @@ export function executedPathsFromWorkflow(text, { stepAware }) {
   return executed
 }
 
+
+/**
+ * Match a workflow command's shell-style path glob against one inventoried
+ * suite path. "*" stays within one directory; "**" may cross directories.
+ */
+export function workflowPathPatternMatches(pattern, relativePath) {
+  const glob = toPosix(pattern)
+  const path = toPosix(relativePath)
+  let expression = "^"
+  for (let i = 0; i < glob.length; i++) {
+    const char = glob[i]
+    if (char === "*" && glob[i + 1] === "*") {
+      if (glob[i + 2] === "/") {
+        expression += "(?:.*/)?"
+        i += 2
+      } else {
+        expression += ".*"
+        i++
+      }
+    } else if (char === "*") {
+      expression += "[^/]*"
+    } else if (char === "?") {
+      expression += "[^/]"
+    } else {
+      expression += "\\^$+?.()|{}[]".includes(char) ? "\\" + char : char
+    }
+  }
+  expression += "$"
+  return new RegExp(expression).test(path)
+}
+
 export function collectExecutedPaths(repoRoot) {
   // This is a static inventory of paths referenced by workflow run commands,
   // not proof that a step ran. Exact runtime outcomes are only established
   // from the corresponding GitHub Actions run/step evidence.
   const commandReferences = new Set()
+  const inventory = collectInventory(repoRoot)
   const workflowsDir = join(repoRoot, ".github", "workflows")
   if (!existsSync(workflowsDir)) return commandReferences
   for (const name of readdirSync(workflowsDir).sort()) {
     if (!/\.(ya?ml)$/.test(name)) continue
     const text = readFileSync(join(workflowsDir, name), "utf8")
     const stepAware = name === "identity-organization-foundation.yml"
-    for (const p of executedPathsFromWorkflow(text, { stepAware })) commandReferences.add(p)
+    for (const pattern of executedPathsFromWorkflow(text, { stepAware })) {
+      if (!/[*?]/.test(pattern)) {
+        commandReferences.add(pattern)
+        continue
+      }
+      // A configured glob is execution evidence only for files currently in
+      // the inventory that actually match it; comments and unrelated paths do
+      // not receive coverage credit.
+      for (const suite of inventory) {
+        if (workflowPathPatternMatches(pattern, suite)) commandReferences.add(suite)
+      }
+    }
   }
   return commandReferences
 }
