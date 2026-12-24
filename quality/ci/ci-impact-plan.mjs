@@ -186,7 +186,11 @@ function tagsForFile(file) {
 // Jobs whose RUN is triggered by a tag set (initial §7.3 mapping, fail-closed).
 const JOB_TRIGGERS = {
   foundation_static: null, // always RUN (planner host)
-  api_build: "not-docs-or-governance",
+  // The API build job also generates API routes before Storefront type-checking.
+  // Admin/Vendor have their own build checks; an isolated UI edit there does not
+  // justify compiling the unrelated API backend. Unknown/mixed changes stay broad.
+  api_build: ["api-src", "auth-sec", "manifest", "workflow", "ci-tooling",
+    "test-config", "db-migration", "unknown", "ui-storefront", "ui-other"],
   codeql_js_ts: "not-docs-only",
   r1_windows: ["api-src", "auth-sec", "manifest", "workflow", "ci-tooling", "test-config", "db-migration", "unknown"],
   mfa_postgres: ["api-src", "auth-sec", "pg-test", "api-integration-test", "db-migration", "manifest", "workflow", "ci-tooling", "test-config", "unknown"],

@@ -863,11 +863,11 @@ jobs:
         run: |
           echo "FAIL: unknown/empty CI impact decision for api_build ('${{ needs.static.outputs.decision_api_build }}'); refusing to skip or claim the API build" >&2
           exit 1
-      - name: Document-only required status — API compilation deliberately not run
+      - name: Not-applicable required status — API compilation deliberately not run
         if: ${{ needs.static.result == 'success' && (needs.static.outputs.decision_api_build == 'NOT_APPLICABLE' || needs.static.outputs.decision_api_build == 'REUSED') }}
         run: |
           test "${{ needs.static.result }}" = 'success'
-          echo 'CI impact plan decision for API build is NOT_APPLICABLE/REUSED (see Foundation static summary): required Foundation static verified the trusted planner classification. API backend compilation was NOT performed in this job; this sentinel retains the existing required context name without claiming an API build or a fresh test execution.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'CI impact plan decision for API build is NOT_APPLICABLE/REUSED (see Foundation static summary): the protected-base planner verified that the changed files do not require API compilation. API backend compilation was NOT performed in this job; this sentinel retains the existing required context name without claiming an API build or a fresh test execution.' >> "$GITHUB_STEP_SUMMARY"
       - name: Checkout PR merge ref
         if: ${{ needs.static.result != 'success' || needs.static.outputs.decision_api_build == 'RUN' || needs.static.outputs.decision_api_build == 'FULL_FALLBACK' }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

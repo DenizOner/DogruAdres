@@ -49,12 +49,25 @@ test("API source change runs all controllable jobs", () => {
   assert.ok(p.categories.includes("auth-sec"));
 });
 
-test("UI-only change: browser runs, versioned PG/R1 do not", () => {
-  const p = plan([F("apps/admin/src/components/X.tsx")]);
-  assert.equal(dec(p, "b22_browser"), "RUN");
-  assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
-  assert.equal(dec(p, "r1_windows"), "NOT_APPLICABLE");
-  assert.equal(dec(p, "api_build"), "RUN"); // non-docs change: build stays (fail-safe)
+test("Admin/Vendor-only UI changes use their own builds without unrelated API compilation", () => {
+  for (const path of [
+    "apps/admin/src/components/X.tsx",
+    "apps/vendor/src/components/X.tsx",
+  ]) {
+    const p = plan([F(path)]);
+    assert.equal(dec(p, "b22_browser"), "RUN", path);
+    assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE", path);
+    assert.equal(dec(p, "r1_windows"), "NOT_APPLICABLE", path);
+    assert.equal(dec(p, "api_build"), "NOT_APPLICABLE", path);
+  }
+  // Storefront depends on API-generated route types, so its type-check still
+  // runs inside the API build job.
+  const storefront = plan([F("apps/storefront/src/components/Example.tsx")]);
+  assert.equal(dec(storefront, "b22_browser"), "RUN");
+  assert.equal(dec(storefront, "api_build"), "RUN");
+  // Unclassified application areas retain the conservative full build.
+  const other = plan([F("apps/other/src/Example.tsx")]);
+  assert.equal(dec(other, "api_build"), "RUN");
 });
 
 test("storefront manifest + PG test: browser/mfa run via manifest, not via pg test alone", () => {
@@ -99,12 +112,16 @@ test("governance control workflows run static and code security checks, not unre
     assert.equal(dec(foundation, key), "RUN", key);
 });
 
-test("security-policy-only change: scanners run, PG/browser/R1 proven unaffected", () => {
+test("security-policy-only change: scanners run, application build and unrelated acceptance suites do not", () => {
   const p = plan([F("quality/security/semgrep-rules.yml")]);
   assert.equal(dec(p, "codeql_js_ts"), "RUN");
+  assert.equal(dec(p, "api_build"), "NOT_APPLICABLE");
   assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
   assert.equal(dec(p, "b22_browser"), "NOT_APPLICABLE");
   assert.equal(dec(p, "r1_windows"), "NOT_APPLICABLE");
+  // Security implementation/source is different from scanner policy.
+  const securitySource = plan([F("packages/api/src/modules/dogruadres-access/service.ts")]);
+  assert.equal(dec(securitySource, "api_build"), "RUN");
 });
 
 test("strict docs-only: heavy jobs NOT_APPLICABLE, static + default CodeQL still RUN", () => {
