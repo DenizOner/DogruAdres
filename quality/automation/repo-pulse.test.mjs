@@ -55,7 +55,7 @@ test("rename-safe changed-path discovery retains both old and new browser input 
     const head = git("rev-parse", "HEAD").trim();
 
     const changed = git("diff", "--no-renames", "--name-only", "-z", base, head)
-      .split("\\0").filter(Boolean).sort();
+      .split("\0").filter(Boolean).sort();
     assert.deepEqual(changed, ["Chip.tsx", "RenamedChip.tsx"]);
   } finally {
     rmSync(root, { recursive: true, force: true });
