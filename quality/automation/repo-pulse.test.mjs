@@ -70,6 +70,8 @@ test("Foundation captures snapshot and feedback inventory as one bounded matchin
   const block = workflow.slice(at, end < 0 ? workflow.length : end);
 
   assert.match(block, /for attempt in 1 2 3/);
+  assert.equal((block.match(/: > "\\$error_path"/g) ?? []).length, 2,
+    "each read must clear its own prior diagnostic before a new attempt");
   const snapshotAt = block.indexOf("review-gate.mjs snapshot");
   const inventoryAt = block.indexOf("review-gate.mjs pre-resume");
   const pairAt = block.indexOf(".gapFeedbackVersion == $version");

@@ -456,6 +456,7 @@ jobs:
           error_path="$RUNNER_TEMP/da-review-read.err"
           rm -f "$snapshot_path" "$feedback_path"
           for attempt in 1 2 3; do
+            : > "$error_path"
             if ! snapshot=$(node quality/automation/review-gate.mjs snapshot "$PR_NUMBER" 2>"$error_path"); then
               if grep -Fq 'PR evidence changed during check' "$error_path"; then
                 echo "PR evidence changed during snapshot read; retrying the complete pair ($attempt/3)." >&2
@@ -477,6 +478,7 @@ jobs:
               exit 1
             fi
 
+            : > "$error_path"
             if ! feedback=$(node quality/automation/review-gate.mjs pre-resume "$PR_NUMBER" 2>"$error_path"); then
               if grep -Fq 'PR evidence changed during check' "$error_path"; then
                 echo "PR evidence changed during feedback inventory read; retrying the complete pair ($attempt/3)." >&2
