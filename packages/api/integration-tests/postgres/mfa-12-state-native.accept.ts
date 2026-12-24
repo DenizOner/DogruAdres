@@ -1104,7 +1104,7 @@ async function assertChromeCoreAuthFixtureContracts() {
   const uniqueQueries: Array<{ sql: string; params: unknown[] }> = []
   const uniqueQuery: QueryFn = async (sql, params = []) => {
     uniqueQueries.push({ sql, params })
-    if (sql.includes("select auth_identity_id")) {
+    if (sql.includes("select distinct a.id as auth_identity_id")) {
       return [{ auth_identity_id: "auth_identity_unique" }]
     }
     if (sql.startsWith("update auth_verification")) return []
