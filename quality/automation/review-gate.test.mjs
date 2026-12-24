@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -2234,4 +2234,65 @@ test('live ruleset metadata preserves required check publisher IDs', () => {
   assert.equal(normalizeRequiredStatusChecks([{ rules: [{ type: 'required_status_checks',
     parameters: { required_status_checks: [{ context: 'broken', integration_id: -1 }] } }] }]), null)
   assert.equal(normalizeRequiredStatusChecks([{ rules: [] }]), null)
+})
+
+
+// Pre-publication report/assessment validation: catch formatting and schema errors
+// before immutable comments or workflow dispatches are created.
+test('review report validator rejects empty first-line fields and field aliases', () => {
+  const s = snapshot()
+  const body = review({}, 99, late).body
+  const valid = validateReviewReportBody(s, body, late)
+  assert.equal(valid.valid, true, JSON.stringify(valid.errors))
+
+  const emptyCoverage = body.replace('coverage: tested scenarios', 'coverage:\\n  acceptance: tested scenarios')
+  const emptyResult = validateReviewReportBody(s, emptyCoverage, late)
+  assert.equal(emptyResult.valid, false)
+  assert.ok(emptyResult.errors.includes('FIELD_VALUE_MUST_BE_ON_FIRST_LINE:coverage'))
+
+  const wrongAlias = body.replace('reviewFingerprint:', 'fingerprint:')
+  const aliasResult = validateReviewReportBody(s, wrongAlias, late)
+  assert.equal(aliasResult.valid, false)
+  assert.ok(aliasResult.errors.includes('FIELD_MUST_APPEAR_EXACTLY_ONCE:reviewFingerprint'))
+})
+
+test('review and GAP report parsers accept comma-space separated immutable versions', () => {
+  const resolves = '101:' + 'a'.repeat(64) + ', 102:' + 'b'.repeat(64)
+  const reviewBody = review({ resolves }, 101, late).body
+  assert.notEqual(parseReviewV2(comment(reviewBody, 101, late)), null)
+
+  const gapBody = gap({ resolves }, 102, late).body
+  assert.notEqual(parseGapReportV3(comment(gapBody, 102, late)), null)
+})
+
+test('assessment validation contract uses status, not learning disposition', () => {
+  const s = snapshot()
+  const inventory = feedbackInventory(s)
+  const assessment = {
+    pr: s.pr, head: s.head, base: s.base, feedbackVersion: inventory.feedbackVersion,
+    mode: 'normal',
+    dispositions: inventory.items.map(item => ({
+      key: item.key, version: item.version, status: 'not-a-defect',
+      evidence: 'Current source and feedback were inspected; no open finding remains.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(s, 'pre-review', assessment).failures, [])
+
+  const wrongField = {
+    ...assessment,
+    dispositions: assessment.dispositions.map(({ status, ...item }) => ({
+      ...item, disposition: status
+    }))
+  }
+  assert.ok(evaluateStage(s, 'pre-review', wrongField).failures.some(x =>
+    x.startsWith('PR-FEEDBACK-OPEN-OR-UNVERIFIED:')))
+})
+
+test('GAP report validator rejects empty first-line evidence before publication', () => {
+  const s = snapshot()
+  const body = gap({}, 102, late).body
+  const malformed = body.replace('evidence: executed tests and CI', 'evidence:\\n  tests: executed')
+  const result = validateGapReportBody(s, malformed, late)
+  assert.equal(result.valid, false)
+  assert.ok(result.errors.includes('FIELD_VALUE_MUST_BE_ON_FIRST_LINE:evidence'))
 })
