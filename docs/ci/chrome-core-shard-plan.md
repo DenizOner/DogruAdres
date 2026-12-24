@@ -11,7 +11,7 @@ Because subsequent sections reuse in-memory state (`A`, `B`, `browser`, `staff`,
 | `chrome-store-onboarding` | `1–4500` | Primary identity/MFA/R1 activation, org & store applications, scheduled seller window |
 | `chrome-buyer-cart-orders` | `4500–5700` | Name transfer, staff race, buyer cart, order history, native seller order attribution |
 | `chrome-platform-closing-appeal` | `5700–7000` | Platform closing appeal, independent staff closing decision, co-owner member notice |
-| `chrome-document-scanner` | `7000–11045` | MFA policy transitions, foreign draft, reviewer approval, document scanner (ClamAV), day-31 seller |
+| `chrome-document-scanner` | `7000–11172` | MFA policy transitions, foreign draft, reviewer approval, document scanner (ClamAV), day-31 seller, real-TLS visitor-quota & forged-header checks |
 
 ## Contract Files to Update per Extracted Shard
 

@@ -28,8 +28,8 @@ export async function verifyAndFinalizePersonRegistration(
   if (authRows.length !== 1) return false
 
   const updated = await q(
-    "update auth_verification set verified_at=coalesce(verified_at,now()) where entity_id=$1 and entity_type='email' and deleted_at is null returning id",
-    [input.email],
+    "update auth_verification set verified_at=coalesce(verified_at,now()) where entity_id=$1 and auth_identity_id=$2 and entity_type='email' and deleted_at is null returning id",
+    [input.email, authRows[0].auth_identity_id],
   )
   if (updated.length === 0) {
     await q(
