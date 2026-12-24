@@ -1129,6 +1129,39 @@ async function assertChromeCoreAuthFixtureContracts() {
   assert.equal(uniqueQueries[2].params[1], "auth_identity_unique",
     "fallback verification insert must retain the selected identity")
   assert.deepEqual(uniqueBrowserPayload, input)
+
+  // If the same identity already has a live proof row, update it but do not
+  // create a duplicate verification record.
+  const existingQueries: Array<{ sql: string; params: unknown[] }> = []
+  const existingQuery: QueryFn = async (sql, params = []) => {
+    existingQueries.push({ sql, params })
+    if (sql.includes("select distinct a.id as auth_identity_id")) {
+      return [{ auth_identity_id: "auth_identity_existing_proof" }]
+    }
+    if (sql.startsWith("update auth_verification")) {
+      return [{ id: "existing-proof-row" }]
+    }
+    return []
+  }
+  let existingBrowserCalls = 0
+  const existingBrowser = {
+    async callFunction(_functionDeclaration: string, raw: string) {
+      existingBrowserCalls++
+      assert.deepEqual(JSON.parse(raw), input)
+      return 200
+    },
+  } as unknown as B06Chrome
+  const existingResult = await verifyAndFinalizePersonRegistration(
+    existingQuery, existingBrowser, input
+  )
+  assert.equal(existingResult, 200,
+    "An existing proof row should still finalize registration")
+  assert.equal(existingQueries.length, 2,
+    "An existing proof row must be updated without a fallback insert")
+  assert.match(existingQueries[1].sql, /auth_identity_id=\$2/,
+    "Existing proof update must remain identity-scoped")
+  assert.equal(existingQueries[1].params[1], "auth_identity_existing_proof")
+  assert.equal(existingBrowserCalls, 1)
 }
 
 export default async function({container}:ExecArgs) {
