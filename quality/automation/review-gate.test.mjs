@@ -2208,7 +2208,16 @@ test('remote review-gate workflow accepts only owner-dispatched, default-branch,
   assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, ref: 'refs/heads/feature' }), /default branch/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, repository: { ...event.repository, full_name: 'other/repo' } }, context), /repository mismatch/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, pr_number: '840' } }, context), /identity or shape/)
-  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'snapshot' } }, context), /stage/)
+  const snapshotEvent = { ...event, inputs: { stage: 'snapshot', pr_number: '839', assessment_json: '' } }
+  assert.deepEqual(parseReviewGateDispatchEvent(snapshotEvent, context),
+    { stage: 'snapshot', pr: 839, assessment: null }, 'snapshot needs no assessment JSON')
+  assert.throws(() => parseReviewGateDispatchEvent({ ...snapshotEvent,
+    inputs: { ...snapshotEvent.inputs, assessment_json: '{}' } }, context), /does not accept/)
+  const fence = String.fromCharCode(96).repeat(3)
+  const fencedEvent = { ...event, inputs: { ...event.inputs,
+    assessment_json: fence + 'json\n' + JSON.stringify(assessment, null, 2) + '\n' + fence } }
+  assert.deepEqual(parseReviewGateDispatchEvent(fencedEvent, context),
+    { stage: 'pre-review', pr: 839, assessment }, 'copied Markdown JSON fences are tolerated')
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, assessment_json: '{broken' } }, context), /valid JSON/)
   assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'check' } }, context), /only for pre-review/)
   assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, checkoutSha: base }), /checkout.*workflow source SHA/)

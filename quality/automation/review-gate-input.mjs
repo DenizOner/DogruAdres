@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 
 const SHA40 = /^[a-f0-9]{40}$/
 const SHA64 = /^[a-f0-9]{64}$/
-const STAGES = new Set(['pre-review', 'pre-ready', 'pre-ci', 'check'])
+const STAGES = new Set(['snapshot', 'pre-review', 'pre-ready', 'pre-ci', 'check'])
 
 export function parseReviewGateDispatchEvent(event, context = {}) {
   const repository = context.repository
@@ -30,17 +30,39 @@ export function parseReviewGateDispatchEvent(event, context = {}) {
   const pr = Number(inputs.pr_number)
   if (!Number.isSafeInteger(pr) || pr < 1 || String(pr) !== String(inputs.pr_number).trim()) throw Error('Invalid PR number')
 
-  if (typeof inputs.assessment_json !== 'string' || !inputs.assessment_json.trim()) throw Error('Missing assessment_json input')
-  let assessment
-  try { assessment = JSON.parse(inputs.assessment_json) }
-  catch { throw Error('assessment_json is not valid JSON') }
-  if (!assessment || typeof assessment !== 'object' || Array.isArray(assessment)) throw Error('Assessment must be a JSON object')
-  if (assessment.pr !== pr || !SHA40.test(assessment.head ?? '') || !SHA40.test(assessment.base ?? '') ||
-      !SHA64.test(assessment.feedbackVersion ?? '') ||
-      !['normal', 'reconcile'].includes(assessment.mode) || !Array.isArray(assessment.dispositions))
-    throw Error('Assessment identity or shape is invalid')
-  if (stage !== 'pre-review' && assessment.mode !== 'normal')
-    throw Error('Reconciliation mode is allowed only for pre-review')
+  let assessment = null
+  if (stage === 'snapshot') {
+    // Snapshot is a read-only live inventory; it deliberately needs no
+    // owner-authored disposition JSON.
+    if (typeof inputs.assessment_json === 'string' && inputs.assessment_json.trim())
+      throw Error('Snapshot stage does not accept assessment_json; leave that field blank')
+  } else {
+    if (typeof inputs.assessment_json !== 'string' || !inputs.assessment_json.trim())
+      throw Error('Missing assessment_json input')
+    // GitHub's manual string field is effectively a single-line transport.
+    // Accept a copied Markdown fence when it survives intact; raw JSON is preferred.
+    const rawAssessment = inputs.assessment_json.trim()
+    const lines = rawAssessment.split(/\r?\n/)
+    let assessmentText = rawAssessment
+    const fence = String.fromCharCode(96).repeat(3)
+    const openingFence = lines[0]?.trim().toLowerCase()
+    if ((openingFence === fence || openingFence === fence + 'json') &&
+        lines.length >= 3 && lines[lines.length - 1].trim() === fence) {
+      assessmentText = lines.slice(1, -1).join('\n').trim()
+    }
+    try { assessment = JSON.parse(assessmentText) }
+    catch {
+      throw Error('assessment_json is not valid JSON; paste the complete raw JSON contents, not a filename or download link')
+    }
+    if (!assessment || typeof assessment !== 'object' || Array.isArray(assessment))
+      throw Error('Assessment must be a JSON object')
+    if (assessment.pr !== pr || !SHA40.test(assessment.head ?? '') || !SHA40.test(assessment.base ?? '') ||
+        !SHA64.test(assessment.feedbackVersion ?? '') ||
+        !['normal', 'reconcile'].includes(assessment.mode) || !Array.isArray(assessment.dispositions))
+      throw Error('Assessment identity or shape is invalid')
+    if (stage !== 'pre-review' && assessment.mode !== 'normal')
+      throw Error('Reconciliation mode is allowed only for pre-review')
+  }
 
   return { stage, pr, assessment }
 }
@@ -60,7 +82,7 @@ function main() {
     checkoutSha: process.env.GITHUB_CHECKOUT_SHA
   })
   mkdirSync(dirname(outputPath), { recursive: true })
-  writeFileSync(outputPath, JSON.stringify(request.assessment, null, 2) + '\n', { flag: 'wx' })
+  if (request.assessment !== null) writeFileSync(outputPath, JSON.stringify(request.assessment, null, 2) + '\n', { flag: 'wx' })
   const manifest = {
     schema: 'PR-FEEDBACK-PREFLIGHT-v1',
     pr: request.pr,

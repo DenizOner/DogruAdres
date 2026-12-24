@@ -1,6 +1,6 @@
 name: PR Feedback Preflight
 
-run-name: PR Feedback Preflight #${{ inputs.pr_number }} stage=${{ inputs.stage }} head=${{ fromJSON(inputs.assessment_json).head }} base=${{ fromJSON(inputs.assessment_json).base }} feedback=${{ fromJSON(inputs.assessment_json).feedbackVersion }}
+run-name: PR Feedback Preflight #${{ inputs.pr_number }} stage=${{ inputs.stage }}
 
 on:
   workflow_dispatch:
@@ -9,14 +9,14 @@ on:
         description: Exact delivery gate to evaluate against live GitHub state
         required: true
         type: choice
-        options: [pre-review, pre-ready, pre-ci, check]
+        options: [snapshot, pre-review, pre-ready, pre-ci, check]
       pr_number:
         description: Pull request number
         required: true
         type: string
       assessment_json:
-        description: Paste the complete sanitized feedback assessment JSON object
-        required: true
+        description: Required for gate stages; leave blank for the read-only snapshot stage. Paste complete raw JSON, preferably one line.
+        required: false
         type: string
 
 permissions:
@@ -80,6 +80,7 @@ jobs:
         run: node quality/automation/review-gate-input.mjs "${{ runner.temp }}/pr-review-preflight/assessment.json"
 
       - name: Wait for this run's exact App freshness status when required
+        if: ${{ inputs.stage != 'snapshot' }}
         id: app_freshness
         env:
           GH_TOKEN: ${{ github.token }}
@@ -106,16 +107,55 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          set +e
-          node quality/automation/review-gate.mjs "$STAGE" "$PR_NUMBER" "$ASSESSMENT_PATH" > "$OUTPUT_PATH" 2>&1
-          result=$?
-          set -e
+          mkdir -p "$(dirname "$OUTPUT_PATH")"
+          result=0
+          if [[ "$STAGE" == "snapshot" ]]; then
+            SNAPSHOT_PATH="${{ runner.temp }}/pr-review-preflight/snapshot.json"
+            INVENTORY_PATH="${{ runner.temp }}/pr-review-preflight/pre-resume.json"
+            set +e
+            node quality/automation/review-gate.mjs snapshot "$PR_NUMBER" > "$SNAPSHOT_PATH" 2>&1
+            result=$?
+            if [ "$result" -eq 0 ]; then
+              node quality/automation/review-gate.mjs pre-resume "$PR_NUMBER" > "$INVENTORY_PATH" 2>&1
+              result=$?
+            fi
+            if [ "$result" -eq 0 ]; then
+              node --input-type=module - "$SNAPSHOT_PATH" "$INVENTORY_PATH" > "$OUTPUT_PATH" <<'NODE'
+          import { readFileSync } from 'node:fs'
+          const snapshot = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+          const inventory = JSON.parse(readFileSync(process.argv[3], 'utf8'))
+          process.stdout.write(JSON.stringify({
+            schema: 'PR-FEEDBACK-SNAPSHOT-v1',
+            pr: inventory.pr,
+            head: snapshot.head,
+            base: snapshot.base,
+            feedbackVersion: inventory.feedbackVersion,
+            evidenceVersion: snapshot.evidenceVersion,
+            gapFeedbackVersion: snapshot.gapFeedbackVersion,
+            ciEvidenceFingerprint: snapshot.ciEvidenceFingerprint,
+            learningCheckpointVersion: snapshot.learningCheckpointVersion,
+            reviewFingerprint: snapshot.reviewFingerprint,
+            failures: snapshot.failures
+          }, null, 2) + '\n')
+          NODE
+              result=$?
+            fi
+            set -e
+            if [ "$result" -ne 0 ]; then
+              { echo "Snapshot generation failed."; cat "$SNAPSHOT_PATH" "$INVENTORY_PATH" 2>/dev/null || true; } > "$OUTPUT_PATH"
+            fi
+          else
+            set +e
+            node quality/automation/review-gate.mjs "$STAGE" "$PR_NUMBER" "$ASSESSMENT_PATH" > "$OUTPUT_PATH" 2>&1
+            result=$?
+            set -e
+          fi
           cat "$OUTPUT_PATH"
           echo "exit_code=$result" >> "$GITHUB_OUTPUT"
           printf '{"exit_code":%s}\n' "$result" > "${{ runner.temp }}/pr-review-preflight/gate-result.json"
 
       - name: Upload exact gate output
-        if: ${{ always() && steps.gate.outputs.exit_code != '' }}
+        if: ${{ always() && steps.gate.outputs.exit_code != '' && inputs.stage != 'snapshot' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: pr-review-gate-${{ inputs.pr_number }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -125,6 +165,20 @@ jobs:
             ${{ runner.temp }}/pr-review-preflight/manifest.json
             ${{ runner.temp }}/pr-review-preflight/gate-result.json
           if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload exact live snapshot and feedback inventory
+        if: ${{ always() && steps.gate.outputs.exit_code != '' && inputs.stage == 'snapshot' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-review-snapshot-${{ inputs.pr_number }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/pr-review-preflight/snapshot.json
+            ${{ runner.temp }}/pr-review-preflight/pre-resume.json
+            ${{ runner.temp }}/pr-review-preflight/gate-output.txt
+            ${{ runner.temp }}/pr-review-preflight/manifest.json
+            ${{ runner.temp }}/pr-review-preflight/gate-result.json
+          if-no-files-found: warn
           retention-days: 3
 
       - name: Publish exact-HEAD final delivery check
