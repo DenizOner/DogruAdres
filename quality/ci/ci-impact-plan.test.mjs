@@ -721,7 +721,9 @@ test("browser build artifacts are still produced after an earlier static contrac
     "Cache Bun package store",
     "Install locked dependencies",
   ]) {
-    const at = dependencyBlock.indexOf("name: " + step);
+    // Match the complete YAML step name; "Setup Bun" must not match
+    // the separate "Setup Bun for coverage AST contracts" step.
+    const at = dependencyBlock.indexOf("      - name: " + step + "\n");
     assert.ok(at >= 0, "Missing dependency step: " + step);
     const end = dependencyBlock.indexOf("\n      - name:", at + 1);
     const stepBlock = dependencyBlock.slice(at, end < 0 ? dependencyBlock.length : end);
