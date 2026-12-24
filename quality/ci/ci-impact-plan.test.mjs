@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import * as planner from "./ci-impact-plan.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
   classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY, REUSABLE_JOB_KEYS,
-  RULESET_REQUIRED_CONTEXTS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
+  RULESET_REQUIRED_CONTEXTS, requiresApplicationUnitTests, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
   TARGET_JOB_NAME_BY_KEY } from "./ci-impact-plan.mjs";
 
 const HEAD = "b".repeat(40), BASE = "a".repeat(40), MAIN = BASE, MERGE = "e".repeat(40);
@@ -266,6 +266,46 @@ test("path tags cover the main surfaces", () => {
 
 
 
+test("application unit suites are skipped only for fully classified non-product changes", () => {
+  for (const categories of [
+    ["docs"], ["governance-tooling"], ["docs", "governance-tooling"],
+    ["ci-tooling"], ["security-policy"],
+  ]) assert.equal(requiresApplicationUnitTests(categories), false, categories.join(","));
+
+  for (const categories of [
+    ["api-src"], ["auth-sec"], ["db-migration"], ["manifest"], ["workflow"],
+    ["test-config"], ["pg-test"], ["api-integration-test"], ["browser-test"],
+    ["ui-admin"], ["ui-vendor"], ["ui-storefront"], ["ui-other"],
+  ]) assert.equal(requiresApplicationUnitTests(categories), true, categories.join(","));
+
+  assert.equal(requiresApplicationUnitTests(["unknown"]), true);
+  assert.equal(requiresApplicationUnitTests([], "impact-scoped"), true, "empty input fails closed");
+  assert.equal(requiresApplicationUnitTests(["governance-tooling"], "full-fallback"), true,
+    "fallback must never skip application test suites");
+});
+
+test("Foundation product suites are conditional on trusted protected-base application scope", () => {
+  const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
+  assert.match(workflow, /application_tests=/, "trusted classifier must emit an explicit application-test decision");
+  for (const stepName of [
+    "Admin DogruAdres unit coverage (first CI execution)",
+    "Vendor DogruAdres unit coverage (first CI execution)",
+    "Storefront full unit coverage (all DogruAdres suites)",
+    "Focused security and authorization unit tests",
+    "API TypeScript check",
+    "Admin dashboard TypeScript and Vite build",
+    "Vendor dashboard TypeScript and Vite build",
+    "Full API unit coverage - all DogruAdres suites",
+    "Buyer OrderGroup source isolation regression (#377)",
+  ]) {
+    const at = workflow.indexOf("      - name: " + stepName + "\n");
+    assert.ok(at >= 0, "missing Foundation step: " + stepName);
+    const end = workflow.indexOf("\n      - name:", at + 1);
+    const block = workflow.slice(at, end < 0 ? workflow.length : end);
+    assert.match(block, /application_tests == 'true'/, stepName + " must follow the trusted impact decision");
+  }
+  assert.match(workflow, /application_tests=true/, "missing/old classifier must default to the full test suite");
+});
 test("governance-only changes keep static and CodeQL checks but skip unrelated product acceptance", () => {
   const p = plan([F("AGENTS.md"), F("quality/automation/review-gate.mjs")]);
   assert.equal(dec(p, "foundation_static"), "RUN");

@@ -408,6 +408,20 @@ function fullFallbackPlan(ctx, reason, extra = {}) {
   }
   return basePlan(ctx, "full-fallback", reason, jobs, extra);
 }
+// Application unit/build suites are relevant only when the changed tree can
+// alter product/runtime behavior or its integration/test configuration.
+// Governance, CI tooling, security policy and docs retain their focused
+// contract/CodeQL checks without repeating unrelated product suites.
+const APPLICATION_TEST_TAGS = new Set([
+  'api-src', 'auth-sec', 'db-migration', 'manifest', 'workflow', 'test-config',
+  'pg-test', 'api-integration-test', 'browser-test',
+  'ui-admin', 'ui-vendor', 'ui-storefront', 'ui-other', 'unknown'
+])
+export function requiresApplicationUnitTests(categories, mode = 'impact-scoped') {
+  // Ambiguous/failed classification always preserves the full safety net.
+  if (mode !== 'impact-scoped' || !Array.isArray(categories) || categories.length === 0) return true
+  return categories.some(tag => APPLICATION_TEST_TAGS.has(tag))
+}
 function basePlan(ctx, mode, reason, jobs, extra = {}) {
   return {
     schema: PLAN_SCHEMA, repository: REPOSITORY,
@@ -415,7 +429,9 @@ function basePlan(ctx, mode, reason, jobs, extra = {}) {
     mainSha: ctx.mainSha ?? null, mergeTreeId: ctx.mergeTreeId ?? null,
     mode, reason, docsOnly: Boolean(extra.docsOnly),
     changedFiles: extra.changedFiles ?? [], mainDeltaFiles: extra.mainDeltaFiles ?? [],
-    categories: extra.categories ?? [], jobs, manualChecks: MANUAL_CHECKS
+    categories: extra.categories ?? [],
+    applicationTests: extra.applicationTests !== undefined ? extra.applicationTests : true,
+    jobs, manualChecks: MANUAL_CHECKS
   };
 }
 
@@ -480,7 +496,8 @@ export function classifyImpact(input = {}) {
       : { context: rc.context, decision: "RUN", reason: "relevant_impact", fingerprint };
   }
   return basePlan(ctx, "impact-scoped", docsOnly ? "strict_docs_only" : "impact_classified", jobs, {
-    changedFiles: files.map(f => f.filename), mainDeltaFiles: delta.map(f => f.filename), categories, docsOnly });
+    changedFiles: files.map(f => f.filename), mainDeltaFiles: delta.map(f => f.filename), categories, docsOnly,
+    applicationTests: requiresApplicationUnitTests(categories) });
 }
 
 // --- GitHub read-only context fetch (shared by planner + docs wrapper) -----
@@ -641,6 +658,7 @@ async function main() {
     "classification=" + (plan.docsOnly ? "docs-only" : "full"),
     "plan_schema=" + PLAN_SCHEMA,
     "plan_mode=" + plan.mode,
+    "application_tests=" + String(plan.applicationTests !== false),
     ...REQUIRED_CHECKS.filter(r => r.controllable).map(r => keyOf(r.key) + "=" + plan.jobs[r.key].decision)
   ];
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, lines.join("\n") + "\n");

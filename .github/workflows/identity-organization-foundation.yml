@@ -363,9 +363,15 @@ jobs:
               echo 'classification=full'
               echo 'plan_mode=full-fallback'
               echo 'plan_schema=CI-IMPACT-PLAN-v1-bootstrap'
+              echo 'application_tests=true'
               for k in foundation_static api_build codeql_js_ts r1_windows mfa_postgres b22_browser; do echo "decision_${k}=FULL_FALLBACK"; done
             } >> "$GITHUB_OUTPUT"
             echo 'Trusted base has no approved classifier; full checks remain mandatory.'
+          fi
+          # Older protected-base planners may not emit application_tests yet.
+          # Missing metadata is deliberately treated as full application scope.
+          if ! grep -q '^application_tests=' "$GITHUB_OUTPUT"; then
+            echo 'application_tests=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Preserve CI impact plan
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -518,7 +524,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       - name: Setup Bun
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' }}
+        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
         id: setup_bun
         continue-on-error: true
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -527,7 +533,7 @@ jobs:
           no-cache: true
       # Fallback is only for GitHub release download errors. Never skip tests.
       - name: Fallback to official pinned Bun from npm
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.setup_bun.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' && steps.setup_bun.outcome == 'failure' }}
         run: npm install -g --no-audit --no-fund bun@1.4.2
       - name: Verify exact Bun runtime
         if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' }}
@@ -548,7 +554,7 @@ jobs:
       # repair and #309 Next.js security patch branches only.
       # Never skip or suppress TypeScript, ESLint or Next production failures.
       - name: Storefront #159 type, lint and production build diagnostics
-        if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'fix/storefront-build-eslint-types-159' || github.head_ref == 'fix/security-next-15528-309' || github.head_ref == 'fix/storefront-image-allowlist-175') && steps.install.outcome == 'success' }}
+        if: ${{ github.event_name == 'pull_request' && (github.head_ref == 'fix/storefront-build-eslint-types-159' || github.head_ref == 'fix/security-next-15528-309' || github.head_ref == 'fix/storefront-image-allowlist-175') && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         timeout-minutes: 8
         working-directory: apps/storefront
         shell: bash
@@ -637,30 +643,30 @@ jobs:
             node scripts/verify-image-dev.mjs
           fi
       - name: Admin DogruAdres unit coverage (first CI execution)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: apps/admin
         run: bun test src/routes/organizations/__tests__/organizations-confirm.unit.spec.tsx src/routes/organizations/__tests__/organizations-tabs.unit.spec.tsx src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-admin
       - name: Vendor DogruAdres unit coverage (first CI execution)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: apps/vendor
         run: bun test src/routes/returns/__tests__/returns-page.unit.spec.ts src/routes/vehicles/__tests__/vehicles-interactions.unit.spec.ts src/routes/vehicles/__tests__/vehicles-page.unit.spec.ts src/i18n/__tests__/resource-parity.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-vendor
       - name: Storefront full unit coverage (all DogruAdres suites)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: apps/storefront
         run: bun test next.config.headers.test.ts next.config.image.test.ts 'src/app/[locale]/(auth)/register/__tests__/password-strength.unit.spec.ts' 'src/app/[locale]/(auth)/register/__tests__/registration-flow.unit.spec.tsx' 'src/app/[locale]/(auth)/lock-screen/__tests__/lock-screen.unit.spec.tsx' src/app/api/revalidate/__tests__/revalidate-utils.unit.spec.ts src/components/cells/OrderCancel/__tests__/order-cancel.unit.spec.ts src/components/sections/CartReview/__tests__/stripe-payment-utils.unit.spec.ts src/components/sections/OrderReturnSection/__tests__/order-return.unit.spec.ts src/components/sections/WelcomePage/__tests__/welcome-page.unit.spec.tsx src/lib/auth/safe-workspace-return.test.ts src/lib/data/__tests__/cache-tags.unit.spec.ts src/lib/data/__tests__/cart-address-utils.unit.spec.ts src/lib/helpers/__tests__/compare-addresses.unit.spec.ts src/lib/helpers/__tests__/hreflang.unit.spec.ts src/lib/helpers/__tests__/payment-session-utils.unit.spec.ts src/lib/helpers/__tests__/tracking-url.unit.spec.ts src/lib/helpers/get-product-price.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-storefront-all
       - name: Storefront LoginForm navigation unit test (node)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: apps/storefront
         run: node --test src/components/molecules/LoginForm/LoginForm.navigation.unit.test.mjs
       - name: Recovered orphan governance/e2e unit contracts (inventory guard)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         run: node --test quality/governance/review-freshness-audit.test.mjs quality/e2e/foundation-enroll-exit.unit.test.mjs quality/e2e/foundation-divergence.unit.test.mjs quality/e2e/foundation-generated-crud.unit.test.mjs quality/e2e/foundation-proof.unit.test.mjs quality/e2e/mfa-admin-contract.test.mjs quality/e2e/person-mfa-ui-negative.unit.test.mjs quality/e2e/returns-empty-line-negative.unit.test.mjs
       - name: Dashboard CSP unit contract (inventory guard direct execution)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         run: node --test packages/api/scripts/dashboard-csp.unit.test.mjs
       - name: Native SMTP HTTPS privacy negative regressions
         id: asvs_smtp_http
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
         run: |
           node --test integration-tests/postgres/smtp-response-privacy-guard.test.mjs integration-tests/postgres/diagnostic-output.test.mjs integration-tests/postgres/marker-lines.test.mjs
@@ -669,24 +675,24 @@ jobs:
       # The full Jest unit suite still runs later; both executions are intentional.
       - name: Focused security and authorization unit tests
         id: asvs_authz_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
         run: bun test src/modules/dogruadres-access/__tests__/security.unit.spec.ts src/modules/dogruadres-access/__tests__/appearance-preferences.unit.spec.ts src/modules/dogruadres-access/__tests__/account-lifecycle.unit.spec.ts src/modules/dogruadres-access/authorization/__tests__/actor-email.unit.spec.ts src/infrastructure/http/__tests__/organization-authorization.unit.spec.ts src/scripts/__tests__/task-mfa-bootstrap.unit.spec.ts src/scripts/__tests__/reviewer-execution-grant.unit.spec.ts src/scripts/__tests__/native-fixture-runtime.unit.spec.ts src/scripts/__tests__/r1-readiness.unit.spec.ts src/scripts/__tests__/r1-readback.unit.spec.ts src/scripts/__tests__/r1-activation.unit.spec.ts src/scripts/__tests__/seed-security.unit.spec.ts src/scripts/__tests__/realapp-seed.guard.unit.spec.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-security
       - name: Production HTTP secret guard regressions
         id: asvs_secrets_unit
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
         run: bun test src/infrastructure/config/__tests__/production-secrets.unit.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-secrets
       - name: API TypeScript check
         # Runtime/PostgreSQL/browser evidence is collected separately; this is unit-only.
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
         # Keep every TypeScript diagnostic active. This project-wide Medusa
         # typecheck exceeds Node's default V8 call stack (RangeError) on
         # current B22 source; provide bounded stack headroom, not --skipCheck.
         run: node --stack-size=4096 ../../node_modules/typescript/bin/tsc --noEmit --incremental false -p tsconfig.json
       - name: Admin dashboard TypeScript and Vite build
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: apps/admin
         run: |
           bun run build
@@ -694,7 +700,7 @@ jobs:
           grep -Fq '/dashboard/assets/' dist/index.html
           test -n "$(find dist/assets -maxdepth 1 -type f -print -quit)"
       - name: Vendor dashboard TypeScript and Vite build
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: apps/vendor
         run: |
           bun run build
@@ -702,7 +708,7 @@ jobs:
           grep -Fq '/assets/' dist/index.html
           test -n "$(find dist/assets -maxdepth 1 -type f -print -quit)"
       - name: Preserve exact-SHA Admin and Vendor dashboard assets
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: foundation-dashboards-${{ github.sha }}
@@ -712,7 +718,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
       - name: Closed public front door unit contract
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
         run: node --test integration-tests/session-vertical/frontdoor.unit.test.mjs
       # This one TEST_TYPE=unit full-glob run executes every suite matched by
@@ -723,31 +729,31 @@ jobs:
       # full Jest glob; do not execute or upload parallel Bun subsets again.
       - name: Full API unit coverage - all DogruAdres suites
         id: api_unit_all
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
         env:
           TEST_TYPE: unit
         run: bun run jest --runInBand --coverage --coverageReporters=lcov --coverageDirectory=coverage/unit-all --collectCoverageFrom='src/**/*.{ts,tsx}' --collectCoverageFrom='!src/**/__tests__/**' --collectCoverageFrom='medusa-config.ts'
       - name: Measured-observation fence regressions (#686/#687/#614/#764 locks, #780 KM-14, #761 P-14/P-15 + GAP-03 guards)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: .
         run: node --test quality/e2e/foundation-measured-observation.unit.test.mjs quality/e2e/foundation-ambiguous-mfa.unit.test.mjs quality/e2e/foundation-gap-packet.unit.test.mjs quality/e2e/foundation-proof.unit.test.mjs quality/e2e/foundation-backup-guards.unit.test.mjs
       - name: Buyer OrderGroup source isolation regression (#377)
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: .
         run: node --test quality/e2e/commerce-same-person-two-org-order.unit.test.mjs
       - name: Native HTTP test syntax only
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
         run: node --check integration-tests/http/dogruadres-foundation.native.test.mjs
       - name: CI timing, CDP lifecycle, diagnostics, and acceptance gate contracts
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         working-directory: packages/api
         run: |
           bun test integration-tests/helpers/__tests__/timing.test.ts integration-tests/helpers/__tests__/chrome-cdp.test.ts integration-tests/helpers/__tests__/wait-regression.test.ts --coverage --coverage-reporter=lcov --coverage-dir=../../coverage/bun-api-helpers
           node --test ../../quality/ci/acceptance-gate.test.mjs
       - name: Coverage inventory guard - no orphan DogruAdres unit suites
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         run: node --test quality/ci/coverage-inventory.test.mjs
       # DogruAdres coverage: Jest reports (api, full src denominator) plus Bun
       # reports (api + admin/vendor/storefront executed files) are normalized
@@ -765,7 +771,7 @@ jobs:
       # bun-storefront-all, so that report is optional but included when present.
       - name: Collect DogruAdres coverage reports for Codecov
         id: coverage_reports
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success'  && steps.docs_classify.outputs.application_tests == 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -819,7 +825,7 @@ jobs:
       # Short-lived diagnostic copy of the exact normalized LCOV payload.
       # This is non-gating and contains coverage paths/counts, not source code.
       - name: Preserve normalized LCOV diagnostics (5 days)
-        if: ${{ always() && github.event_name == 'pull_request' && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' }}
+        if: ${{ always() && github.event_name == 'pull_request' && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0'  && steps.docs_classify.outputs.application_tests == 'true' }}
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -835,7 +841,7 @@ jobs:
       # executable lines fail this job, preventing a silent partial upload.
       # Runs on pull_request events where base/head SHAs are available.
       - name: Verify coverage completeness for changed production files
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && steps.coverage_reports.outputs.count != '0' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name == 'pull_request' && steps.coverage_reports.outputs.count != '0'  && steps.docs_classify.outputs.application_tests == 'true' }}
         shell: bash
         run: |
           # Fetch base and head SHAs so git diff can resolve merge-base in CI.
@@ -845,7 +851,7 @@ jobs:
             --head-sha ${{ github.event.pull_request.head.sha }} \
             --lcov-reports ${{ steps.coverage_reports.outputs.files }}
       - name: Upload coverage reports to Codecov
-        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0' }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.coverage_reports.outputs.count != '0'  && steps.docs_classify.outputs.application_tests == 'true' }}
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
@@ -858,7 +864,7 @@ jobs:
       # Reuse executed suites. The summary identifies evidence candidates, NOT full ASVS compliance.
       # An unsuccessful/skipped step remains visible; this step never overrides a failed job.
       - name: Publish ASVS 5.0 existing-test evidence index (no extra scans)
-        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' }}
+        if: ${{ !cancelled() && steps.docs_classify.outputs.docs_only != 'true' && steps.docs_classify.outputs.application_tests == 'true' }}
         env:
           ASVS_SMTP_HTTP: ${{ steps.asvs_smtp_http.outcome }}
           ASVS_AUTHZ_UNIT: ${{ steps.api_unit_all.outcome }}
