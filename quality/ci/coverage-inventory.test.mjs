@@ -125,7 +125,7 @@ describe("workflow glob inventory evidence", () => {
       for (const path of [selected, nested, unrelated]) {
         const full = join(root, path)
         mkdirSync(dirname(full), { recursive: true })
-        writeFileSync(full, "test('fixture', () => {})\\n")
+        writeFileSync(full, "test('fixture', () => {})\n")
       }
       mkdirSync(join(root, ".github/workflows"), { recursive: true })
       writeFileSync(join(root, ".github/workflows/governance.yml"), [
@@ -135,7 +135,7 @@ describe("workflow glob inventory evidence", () => {
         "    steps:",
         "      - name: Run automation contracts",
         "        run: node --test quality/automation/*.test.mjs",
-      ].join("\\n"))
+      ].join("\n"))
 
       const executed = collectExecutedPaths(root)
       assert.ok(executed.has(selected), "matching root-level suite must be credited")
