@@ -679,6 +679,27 @@ test("API compilation remains independent when static contract checks fail", () 
   const block = lines.slice(start, next < 0 ? lines.length : next).join("\n");
   assert.match(block, /needs: static/);
   assert.match(block, /if: \$\{\{ always\(\) && !cancelled\(\) && github\.event_name != 'workflow_dispatch' \}\}/);
+  const stepBlock = (name) => {
+    const at = block.indexOf("name: " + name);
+    assert.ok(at >= 0, "Missing API build step: " + name);
+    const nextStep = block.indexOf("\\n      - name:", at + 1);
+    return block.slice(at, nextStep < 0 ? block.length : nextStep);
+  };
+  for (const name of [
+    "Checkout PR merge ref",
+    "Setup Node",
+    "Setup Bun",
+    "Install locked dependencies",
+    "Build API backend under test configuration",
+    "Type-check Storefront production imports after API route generation",
+  ]) {
+    assert.match(stepBlock(name), /if:.*needs\\.static\\.result != 'success'.*decision_api_build/);
+  }
+  assert.match(
+    stepBlock("Emit reusable CI proof (api_build)"),
+    /needs\\.static\\.result == 'success'.*decision_api_build/,
+    "A failed planner may trigger a conservative build, but must never mint reusable proof"
+  );
 });
 
 test("browser build artifacts are still produced after an earlier static contract fails", () => {
