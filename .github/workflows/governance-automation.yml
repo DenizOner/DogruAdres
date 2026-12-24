@@ -65,7 +65,13 @@ jobs:
           browser_page = re.compile(
               r"apps/storefront/src/app/[^/]+/\(main\)/(?:page|categories/page|categories/[^/]+/page)\.tsx$"
           )
+          # Exact source dependencies of the real component/filter/JSON-LD browser bundles.
           browser_exact = {
+              "apps/storefront/src/components/atoms/Chip/Chip.tsx",
+              "apps/storefront/src/components/cells/ActiveFilterElement/ActiveFilterElement.tsx",
+              "apps/storefront/src/hooks/useFilters.tsx",
+              "apps/storefront/src/hooks/useUpdateSearchParams.ts",
+              "apps/storefront/src/lib/helpers/hreflang.ts",
               "apps/storefront/src/lib/helpers/sanitize-rich-text.ts",
               "apps/storefront/src/lib/helpers/serialize-json-ld.ts",
           }
