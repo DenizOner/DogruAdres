@@ -1066,7 +1066,7 @@ async function assertChromeCoreAuthFixtureContracts() {
   const ambiguousQueries: Array<{ sql: string; params: unknown[] }> = []
   const ambiguousQuery: QueryFn = async (sql, params = []) => {
     ambiguousQueries.push({ sql, params })
-    if (sql.includes("select auth_identity_id")) {
+    if (sql.includes("select distinct a.id as auth_identity_id")) {
       return [
         { auth_identity_id: "auth_identity_a" },
         { auth_identity_id: "auth_identity_b" },
@@ -1088,6 +1088,12 @@ async function assertChromeCoreAuthFixtureContracts() {
     "ambiguous emailpass identity lookup must be rejected")
   assert.match(ambiguousQueries[0].sql, /limit 2/i,
     "identity lookup must request two rows so ambiguity is observable")
+  assert.match(ambiguousQueries[0].sql, /join auth_identity a on a\.id=p\.auth_identity_id/i,
+    "identity lookup must join the native auth identity row")
+  assert.match(ambiguousQueries[0].sql, /a\.deleted_at is null/i,
+    "deleted auth identities must not be selected")
+  assert.match(ambiguousQueries[0].sql, /select distinct/i,
+    "duplicate provider rows for one identity must not look like two identities")
   assert.equal(ambiguousQueries.length, 1,
     "ambiguous lookup must not update or insert email verification")
   assert.equal(ambiguousBrowserCalls, 0,
