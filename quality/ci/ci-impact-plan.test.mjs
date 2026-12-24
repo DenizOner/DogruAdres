@@ -699,9 +699,9 @@ test("browser build artifacts are still produced after an earlier static contrac
     assert.ok(at >= 0, "Missing dependency step: " + step);
     const end = block.indexOf("\n      - name:", at + 1);
     const stepBlock = block.slice(at, end < 0 ? block.length : end);
-    assert.match(stepBlock, /if:.*!cancelled\\(\\)/);
+    assert.match(stepBlock, /if:.*!cancelled\(\)/);
   }
   const artifactAt = block.indexOf("name: Preserve exact-SHA Admin and Vendor dashboard assets");
   assert.ok(artifactAt >= 0, "Exact-SHA dashboard artifact producer must exist");
-  assert.match(block.slice(artifactAt, artifactAt + 500), /if:.*!cancelled\\(\\).*steps\\.install\\.outcome == 'success'/);
+  assert.match(block.slice(artifactAt, artifactAt + 500), /if:.*!cancelled\(\).*steps\.install\.outcome == 'success'/);
 });
