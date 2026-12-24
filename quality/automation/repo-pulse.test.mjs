@@ -120,7 +120,7 @@ test("governance PRs do not install Chromium unless browser inputs change", () =
   const y = readFileSync(new URL("../../.github/workflows/governance-automation.yml", import.meta.url), "utf8");
   assert.match(y, /Detect changed governance and browser inputs/);
   assert.match(y, /path\.startswith\("quality\/automation\/"\)/);
-  assert.match(y, /path\.startsWith\("quality\/e2e\/"\)/);
+  assert.match(y, /path\.startswith\("quality\/e2e\/"\)/);
   assert.match(y, /browser_page\.fullmatch\(path\)/);
   assert.match(y, /Pure Node status renderer tests\n\s+if:.*steps\.scope\.outputs\.automation/);
   for (const step of [
