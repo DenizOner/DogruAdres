@@ -2203,6 +2203,29 @@ test('snapshot artifact pairs only matching PR, HEAD, base, and feedback version
 })
 
 
+test('snapshot workflow publishes only a validated pair and never exposes raw mismatched input', () => {
+  const workflow = readFileSync(new URL('../../.github/workflows/pr-feedback-preflight.yml', import.meta.url), 'utf8')
+  assert.match(workflow, /^run-name: PR Feedback Preflight #\\$\\{\\{ inputs\\.pr_number \\}\\} stage=\\$\\{\\{ inputs\\.stage \\}\\}$/m)
+  assert.doesNotMatch(workflow, /fromJSON\\(inputs\\.assessment_json\\)/,
+    'malformed assessment JSON must reach the explicit input validator')
+
+  const at = workflow.indexOf('name: Upload exact live snapshot and feedback inventory')
+  assert.ok(at >= 0, 'validated snapshot artifact upload must exist')
+  const start = workflow.lastIndexOf('      - name:', at)
+  const end = workflow.indexOf('\\n      - name:', at + 1)
+  const block = workflow.slice(start, end < 0 ? workflow.length : end)
+  assert.match(block, /exit_code == '0'/,
+    'only a successful pair validation may publish snapshot files')
+  assert.match(block, /if-no-files-found: error/,
+    'a successful snapshot must contain every canonical artifact file')
+  assert.doesNotMatch(workflow, /cat "\\$SNAPSHOT_PATH" "\\$INVENTORY_PATH"/,
+    'a rejected pair must never be printed into the workflow summary')
+  assert.match(workflow, /no snapshot pair was published/)
+  assert.match(workflow, /SNAPSHOT_ERROR_PATH/)
+  assert.match(workflow, /VALIDATION_ERROR_PATH/)
+})
+
+
 test('remote review-gate workflow accepts only owner-dispatched, default-branch, exact-PR assessment inputs', () => {
   const assessment = { pr: 839, head, base, feedbackVersion: 'c'.repeat(64), mode: 'reconcile', dispositions: [] }
   const event = {
