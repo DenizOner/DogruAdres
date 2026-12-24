@@ -2296,3 +2296,20 @@ test('GAP report validator rejects empty first-line evidence before publication'
   assert.equal(result.valid, false)
   assert.ok(result.errors.includes('FIELD_VALUE_MUST_BE_ON_FIRST_LINE:evidence'))
 })
+
+
+test('GAP report validator accepts a fully bound current GAP PASS', () => {
+  const s = snapshot()
+  const finalRecord = makeRecord(s, analyzed(s), 'final')
+  s.body = writeSlot(s.body, finalRecord)
+  const priorGapVersion = version(s.comments[1])
+  const body = gap({
+    feedbackVersion: gapFeedbackVersion(s),
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    learning_checkpoint_version: learningCheckpointVersion(s.body),
+    resolves: priorGapVersion
+  }, 10, late).body
+  const result = validateGapReportBody(s, body, late)
+  assert.equal(result.valid, true, JSON.stringify(result.errors))
+  assert.equal(result.parsed.verdict, 'GAP PASS')
+})
