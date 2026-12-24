@@ -678,5 +678,5 @@ test("API compilation remains independent when static contract checks fail", () 
   const next = lines.findIndex((line, index) => index > start && /^  [a-z0-9_-]+:$/.test(line));
   const block = lines.slice(start, next < 0 ? lines.length : next).join("\n");
   assert.match(block, /needs: static/);
-  assert.match(block, /if: \\$\\{\\{ always\\(\\) && !cancelled\\(\\) && github\\.event_name != 'workflow_dispatch' \\}\\}/);
+  assert.match(block, /if: \$\{\{ always\(\) && !cancelled\(\) && github\.event_name != 'workflow_dispatch' \}\}/);
 });
