@@ -126,11 +126,15 @@ test("governance PRs do not install Chromium unless browser inputs change", () =
   assert.match(y, /path\.startswith\("quality\/automation\/"\)/);
   assert.match(y, /path\.startswith\("quality\/e2e\/"\)/);
   for (const source of [
+    "bun.lock",
+    "package.json",
+    "apps/storefront/package.json",
     "apps/storefront/src/components/atoms/Chip/Chip.tsx",
     "apps/storefront/src/components/cells/ActiveFilterElement/ActiveFilterElement.tsx",
     "apps/storefront/src/hooks/useFilters.tsx",
     "apps/storefront/src/hooks/useUpdateSearchParams.ts",
     "apps/storefront/src/lib/helpers/hreflang.ts",
+    "apps/storefront/src/lib/utils.ts",
     "apps/storefront/src/lib/helpers/sanitize-rich-text.ts",
     "apps/storefront/src/lib/helpers/serialize-json-ld.ts",
   ]) {
