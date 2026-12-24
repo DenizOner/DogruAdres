@@ -119,6 +119,10 @@ test("privileged workflow source is explicitly locked to main", () => {
 test("governance PRs do not install Chromium unless browser inputs change", () => {
   const y = readFileSync(new URL("../../.github/workflows/governance-automation.yml", import.meta.url), "utf8");
   assert.match(y, /Detect changed governance and browser inputs/);
+  assert.match(y, /git diff --name-only -z/);
+  assert.match(y, /GITHUB_SHA/);
+  assert.match(y, /governance-changed-files\\.bin/);
+  assert.match(y, /decode\\(\"utf-8\"\\)\\.split\\(\"\\\\0\"\\)/);
   assert.match(y, /path\.startswith\("quality\/automation\/"\)/);
   assert.match(y, /path\.startswith\("quality\/e2e\/"\)/);
   assert.match(y, /browser_page\.fullmatch\(path\)/);
