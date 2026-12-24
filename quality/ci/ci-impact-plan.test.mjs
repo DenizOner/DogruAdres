@@ -688,6 +688,11 @@ test("browser build artifacts are still produced after an earlier static contrac
   assert.ok(start >= 0, "Foundation static job must exist");
   const next = lines.findIndex((line, index) => index > start && /^  [a-z0-9_-]+:$/.test(line));
   const block = lines.slice(start, next < 0 ? lines.length : next).join("\n");
+  // Earlier "Setup Bun" exists for isolated AST contracts. Scope this assertion
+  // to the later application dependency/build lane, not the first same-name step.
+  const dependencyStart = block.indexOf("name: Upload canonical PR review preflight evidence");
+  assert.ok(dependencyStart >= 0, "Canonical PR preflight artifact step must exist");
+  const dependencyBlock = block.slice(dependencyStart);
   for (const step of [
     "Setup Bun",
     "Fallback to official pinned Bun from npm",
@@ -695,13 +700,13 @@ test("browser build artifacts are still produced after an earlier static contrac
     "Cache Bun package store",
     "Install locked dependencies",
   ]) {
-    const at = block.indexOf("name: " + step);
+    const at = dependencyBlock.indexOf("name: " + step);
     assert.ok(at >= 0, "Missing dependency step: " + step);
-    const end = block.indexOf("\n      - name:", at + 1);
-    const stepBlock = block.slice(at, end < 0 ? block.length : end);
+    const end = dependencyBlock.indexOf("\n      - name:", at + 1);
+    const stepBlock = dependencyBlock.slice(at, end < 0 ? dependencyBlock.length : end);
     assert.match(stepBlock, /if:.*!cancelled\(\)/);
   }
-  const artifactAt = block.indexOf("name: Preserve exact-SHA Admin and Vendor dashboard assets");
+  const artifactAt = dependencyBlock.indexOf("name: Preserve exact-SHA Admin and Vendor dashboard assets");
   assert.ok(artifactAt >= 0, "Exact-SHA dashboard artifact producer must exist");
-  assert.match(block.slice(artifactAt, artifactAt + 500), /if:.*!cancelled\(\).*steps\.install\.outcome == 'success'/);
+  assert.match(dependencyBlock.slice(artifactAt, artifactAt + 500), /if:.*!cancelled\(\).*steps\.install\.outcome == 'success'/);
 });
