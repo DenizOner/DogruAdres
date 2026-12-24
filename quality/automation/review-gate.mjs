@@ -633,7 +633,17 @@ export function analysisContext(s) {
   return { head: s.head, base: s.base, evidenceVersion: evidenceVersion(s) }
 }
 export function snapshotTarget(s) {
-  return { pr: s.pr, head: s.head, base: s.base, main: s.main, draft: s.draft }
+  return {
+    pr: s.pr,
+    head: s.head,
+    base: s.base,
+    baseRef: s.baseRef,
+    main: s.main,
+    behind: s.behind,
+    state: s.state,
+    mergeable: s.mergeable,
+    draft: s.draft
+  }
 }
 function latestBy(items, key, when) {
   const result = new Map()

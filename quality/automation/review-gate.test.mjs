@@ -2237,7 +2237,8 @@ test('F4: pagination completeness and duplicate job across pages', () => {
 test('snapshot artifact pairs bind the exact PR and validate every canonical evidence field', () => {
   const fingerprint = 'f'.repeat(64)
   const snapshot = {
-    ...snapshotTarget({ pr: 839, head, base, main: base, draft: false }),
+    ...snapshotTarget({ pr: 839, head, base, baseRef: 'main', main: base,
+      behind: 0, state: 'OPEN', mergeable: 'MERGEABLE', draft: false }),
     evidenceVersion: 'e'.repeat(64),
     gapFeedbackVersion: 'c'.repeat(64),
     feedbackVersion: 'b'.repeat(64),
@@ -2249,7 +2250,8 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     ci: { checks: [], runs: [{}], statuses: [] },
     failures: [],
   }
-  const inventory = { pr: 839, head, base, main: base, draft: false,
+  const inventory = { pr: 839, head, base, baseRef: 'main', main: base,
+    behind: 0, state: 'OPEN', mergeable: 'MERGEABLE', draft: false,
     feedbackVersion: 'b'.repeat(64), items: [] }
   assert.equal(snapshot.pr, 839, 'the canonical snapshot producer must expose its PR number')
   assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
@@ -2260,8 +2262,16 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     { inventory: { ...inventory, pr: 840 } },
     { snapshot: { ...snapshot, main: 'e'.repeat(40) } },
     { snapshot: { ...snapshot, draft: true } },
+    { snapshot: { ...snapshot, baseRef: 'release' } },
+    { snapshot: { ...snapshot, behind: 1 } },
+    { snapshot: { ...snapshot, state: 'CLOSED' } },
+    { snapshot: { ...snapshot, mergeable: 'CONFLICTING' } },
     { inventory: { ...inventory, main: 'e'.repeat(40) } },
     { inventory: { ...inventory, draft: true } },
+    { inventory: { ...inventory, baseRef: 'release' } },
+    { inventory: { ...inventory, behind: 1 } },
+    { inventory: { ...inventory, state: 'CLOSED' } },
+    { inventory: { ...inventory, mergeable: 'CONFLICTING' } },
     { inventory: { ...inventory, head: 'd'.repeat(40) } },
     { inventory: { ...inventory, base: 'e'.repeat(40) } },
     { snapshot: { ...snapshot, feedbackVersion: 'f'.repeat(64) } },
@@ -2312,6 +2322,14 @@ test('snapshot workflow publishes only a validated pair and never exposes raw mi
   assert.match(workflow, /no snapshot pair was published/)
   assert.match(workflow, /SNAPSHOT_ERROR_PATH/)
   assert.match(workflow, /VALIDATION_ERROR_PATH/)
+
+  const summaryAt = workflow.indexOf('name: Publish run summary and enforce gate result')
+  assert.ok(summaryAt >= 0, 'final workflow status must be enforced')
+  const summary = workflow.slice(summaryAt)
+  assert.match(summary, /test "\$INPUT_OUTCOME" = "success"/)
+  assert.match(summary, /test -n "\$GATE_EXIT_CODE"/)
+  assert.match(summary, /\[ "\$GATE_EXIT_CODE" != "0" \]/)
+  assert.match(summary, /exit 1/)
 })
 
 

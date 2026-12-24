@@ -16,16 +16,28 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr) {
       !SHA40.test(snapshot.base ?? '') ||
       !SHA40.test(snapshot.main ?? '') ||
       typeof snapshot.draft !== 'boolean' ||
+      typeof snapshot.baseRef !== 'string' || !snapshot.baseRef ||
+      !Number.isSafeInteger(snapshot.behind) || snapshot.behind < 0 ||
+      !['OPEN', 'CLOSED'].includes(snapshot.state) ||
+      !['MERGEABLE', 'CONFLICTING', 'UNKNOWN'].includes(snapshot.mergeable) ||
       !SHA40.test(inventory.head ?? '') ||
       !SHA40.test(inventory.base ?? '') ||
       !SHA40.test(inventory.main ?? '') ||
       typeof inventory.draft !== 'boolean' ||
+      typeof inventory.baseRef !== 'string' || !inventory.baseRef ||
+      !Number.isSafeInteger(inventory.behind) || inventory.behind < 0 ||
+      !['OPEN', 'CLOSED'].includes(inventory.state) ||
+      !['MERGEABLE', 'CONFLICTING', 'UNKNOWN'].includes(inventory.mergeable) ||
       !SHA64.test(snapshot.gapFeedbackVersion ?? '') ||
       !SHA64.test(snapshot.feedbackVersion ?? '') ||
       !SHA64.test(inventory.feedbackVersion ?? '') ||
       snapshot.head !== inventory.head ||
       snapshot.base !== inventory.base ||
       snapshot.main !== inventory.main ||
+      snapshot.baseRef !== inventory.baseRef ||
+      snapshot.behind !== inventory.behind ||
+      snapshot.state !== inventory.state ||
+      snapshot.mergeable !== inventory.mergeable ||
       snapshot.draft !== inventory.draft ||
       snapshot.feedbackVersion !== inventory.feedbackVersion) {
     throw Error('Snapshot and feedback inventory do not describe the same PR/HEAD/base/feedback version; rerun snapshot')

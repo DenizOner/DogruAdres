@@ -238,4 +238,9 @@ jobs:
             if [ -s "$OUTPUT_PATH" ]; then cat "$OUTPUT_PATH"; else echo "No gate output was produced."; fi
           } >> "$GITHUB_STEP_SUMMARY"
           test "$INPUT_OUTCOME" = "success"
+          test -n "$GATE_EXIT_CODE"
+          if [ "$GATE_EXIT_CODE" != "0" ]; then
+            echo "::error::PR feedback preflight gate failed with exit code $GATE_EXIT_CODE."
+            exit 1
+          fi
           test "$GATE_EXIT_CODE" = "0"
