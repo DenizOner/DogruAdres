@@ -1367,6 +1367,41 @@ export function withRecordLock(pr, action, root = tmpdir()) {
   try { mkdirSync(lock) } catch { throw Error('Learning writer lock unavailable; verify no active writer before removing a stale lock') }
   try { return action() } finally { rmdirSync(lock) }
 }
+export function snapshotTarget(s) {
+  return {
+    pr: s.pr,
+    head: s.head,
+    base: s.base,
+    baseRef: s.baseRef,
+    main: s.main,
+    behind: s.behind,
+    state: s.state,
+    mergeable: s.mergeable,
+    draft: s.draft
+  }
+}
+
+// Keep the command output as the single canonical source for both consumers:
+// the snapshot carries analysis/CI evidence, while pre-resume carries the
+// feedback inventory. validateSnapshotPair() checks their shared identity and
+// feedbackVersion before the workflow publishes either file.
+export function snapshotPayload(s) {
+  return {
+    ...snapshotTarget(s),
+    ...analysisContext(s),
+    feedbackVersion: feedbackInventory(s).feedbackVersion,
+    gapFeedbackVersion: gapFeedbackVersion(s),
+    learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    reviewFingerprint: reviewDiffFingerprint(s),
+    reviewDiffFileCount: s.prFiles.length,
+    reviewDiagnostics: reviewStateDiagnostics(s),
+    ci: s.ci,
+    reports: reviewState(s),
+    failures: evaluate(s).failures
+  }
+}
+
 function main() {
   const [command, rawPr, phase, file, ...extra] = process.argv.slice(2), pr = Number(rawPr)
   const stages = ['pre-review', 'pre-ready', 'pre-ci', 'check']
@@ -1418,11 +1453,7 @@ function main() {
     return
   }
   if (command === 'snapshot') {
-    console.log(JSON.stringify({ ...analysisContext(s), gapFeedbackVersion: gapFeedbackVersion(s),
-      learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
-      ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci), reviewFingerprint: reviewDiffFingerprint(s),
-      reviewDiffFileCount: s.prFiles.length, reviewDiagnostics: reviewStateDiagnostics(s),
-      ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures }))
+    console.log(JSON.stringify(snapshotPayload(s)))
     return
   }
   if (command === 'pre-resume') {

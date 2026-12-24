@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, feedbackInventory, snapshotPayload, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -2389,6 +2389,32 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
   }
   assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, items: null }, 839),
     /evidence metadata is incomplete/)
+})
+
+test('snapshot command payload preserves the complete pair contract', () => {
+  const s = snapshot()
+  // The production snapshot requires at least one changed file so reviewers
+  // can bind the metadata to a real PR diff.
+  s.prFiles = [{
+    filename: 'quality/automation/review-gate.mjs',
+    status: 'modified',
+    sha: 'c'.repeat(40),
+  }]
+
+  const payload = snapshotPayload(s)
+  const inventory = feedbackInventory(s)
+
+  assert.equal(payload.pr, s.pr)
+  assert.equal(payload.head, s.head)
+  assert.equal(payload.base, s.base)
+  assert.equal(payload.main, s.main)
+  assert.equal(payload.baseRef, s.baseRef)
+  assert.equal(payload.behind, s.behind)
+  assert.equal(payload.state, s.state)
+  assert.equal(payload.mergeable, s.mergeable)
+  assert.equal(payload.draft, s.draft)
+  assert.equal(payload.feedbackVersion, inventory.feedbackVersion)
+  assert.equal(validateSnapshotPair(payload, inventory, s.pr), true)
 })
 
 test('snapshot workflow publishes only a validated pair and never exposes raw mismatched input', () => {
