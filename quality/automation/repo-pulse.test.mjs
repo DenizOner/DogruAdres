@@ -66,7 +66,7 @@ test("Foundation captures snapshot and feedback inventory as one bounded matchin
   const workflow = readFileSync(new URL("../../.github/workflows/identity-organization-foundation.yml", import.meta.url), "utf8");
   const at = workflow.indexOf("name: Live read-only review metadata contract");
   assert.ok(at >= 0, "the read-only live evidence step must exist");
-  const end = workflow.indexOf("\\n      - name:", at + 1);
+  const end = workflow.indexOf("\n      - name:", at + 1);
   const block = workflow.slice(at, end < 0 ? workflow.length : end);
 
   assert.match(block, /for attempt in 1 2 3/);
@@ -83,8 +83,8 @@ test("Foundation captures snapshot and feedback inventory as one bounded matchin
     "neither file may be published before pair validation");
   assert.equal((block.match(/grep -Fq 'PR evidence changed during check'/g) ?? []).length, 2,
     "both live-read failure points must retry only the known transient condition");
-  assert.match(block, /test -s "\\$snapshot_path"/);
-  assert.match(block, /test -s "\\$feedback_path"/);
+  assert.ok(block.includes('test -s "$snapshot_path"'));
+  assert.ok(block.includes('test -s "$feedback_path"'));
 });
 
 test("fingerprint hashes only meaningfully visible report", () => {
