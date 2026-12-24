@@ -215,11 +215,14 @@ GitHub `DenizOner` credentials identify the shared **transport/account**, **not*
 
 ## Direct local execution and safe Agent execution
 
-- **Watch, do not poll:** While a CI run is active, do not block on it with a sleep/wait loop or repeatedly poll its status. When a real watch/notification facility is available, start it for the exact run and continue independent work. Resume CI-dependent decisions when the watch reports a change, or make one fresh status read when the next required decision is ready. A notification is not proof of success: verify the required checks and exact HEAD before acting. This rule governs Task Lead monitoring; it does not remove bounded, workflow-internal coordination needed for correctness or security.
 
 **Direct execution is the standard operating model.** The Task Lead and helpers execute directly on the local workspace (`d:\DogruAdres`) using native filesystem, terminal, test, and git tools. GitHub remote refs and reviewed PRs remain the canonical record of committed work and shared milestones.
 
 ### CI observation discipline
+
+- **Watch, do not poll:** While a CI run is active, do not block on it with a sleep/wait loop or repeatedly poll its status. When a real watch/notification facility is available, start it for the exact run and continue independent work. Resume CI-dependent decisions when the watch reports a change, or make one fresh status read when the next required decision is ready. A notification is not proof of success: verify the required checks and exact HEAD before acting. This rule governs Task Lead monitoring; it does not remove bounded, workflow-internal coordination needed for correctness or security.
+
+
 
 
 ### Subagent task delegation contract
