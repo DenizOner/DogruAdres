@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
-import { parseReviewGateDispatchEvent } from './review-gate-input.mjs'
+import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
 import { validateDispatchEnvelope, buildCheckRunPayload } from './publish-pr-feedback-check.mjs'
 import { REQUIRED_CHECKS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME } from '../ci/ci-impact-plan.mjs'
@@ -2189,6 +2189,18 @@ test('F4: pagination completeness and duplicate job across pages', () => {
   assert.equal(dupOut['b22-browser-core'].verified, false)
 })
 
+
+
+test('snapshot artifact pairs only matching PR, HEAD, base, and feedback versions', () => {
+  const snapshot = { head, base, gapFeedbackVersion: 'c'.repeat(64) }
+  const inventory = { pr: 839, head, base, feedbackVersion: 'c'.repeat(64) }
+  assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
+  assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, pr: 840 }, 839), /same PR\/HEAD\/base\/feedback/)
+  assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, head: 'd'.repeat(40) }, 839), /same PR\/HEAD\/base\/feedback/)
+  assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, base: 'e'.repeat(40) }, 839), /same PR\/HEAD\/base\/feedback/)
+  assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, feedbackVersion: 'f'.repeat(64) }, 839), /same PR\/HEAD\/base\/feedback/)
+  assert.throws(() => validateSnapshotPair(snapshot, inventory, 0), /same PR\/HEAD\/base\/feedback/)
+})
 
 
 test('remote review-gate workflow accepts only owner-dispatched, default-branch, exact-PR assessment inputs', () => {

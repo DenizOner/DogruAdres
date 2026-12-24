@@ -123,10 +123,13 @@ jobs:
             if [ "$result" -eq 0 ]; then
               node --input-type=module - "$SNAPSHOT_PATH" "$INVENTORY_PATH" > "$OUTPUT_PATH" <<'NODE'
           import { readFileSync } from 'node:fs'
+          import { validateSnapshotPair } from './quality/automation/review-gate-input.mjs'
           const snapshot = JSON.parse(readFileSync(process.argv[2], 'utf8'))
           const inventory = JSON.parse(readFileSync(process.argv[3], 'utf8'))
+          validateSnapshotPair(snapshot, inventory, Number(process.env.PR_NUMBER))
           process.stdout.write(JSON.stringify({
             schema: 'PR-FEEDBACK-SNAPSHOT-v1',
+          pairValidated: true,
             pr: inventory.pr,
             head: snapshot.head,
             base: snapshot.base,

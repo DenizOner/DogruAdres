@@ -6,6 +6,25 @@ const SHA40 = /^[a-f0-9]{40}$/
 const SHA64 = /^[a-f0-9]{64}$/
 const STAGES = new Set(['snapshot', 'pre-review', 'pre-ready', 'pre-ci', 'check'])
 
+export function validateSnapshotPair(snapshot, inventory, expectedPr) {
+  if (!Number.isSafeInteger(expectedPr) || expectedPr < 1 ||
+      !snapshot || typeof snapshot !== 'object' ||
+      !inventory || typeof inventory !== 'object' ||
+      inventory.pr !== expectedPr ||
+      !SHA40.test(snapshot.head ?? '') ||
+      !SHA40.test(snapshot.base ?? '') ||
+      !SHA40.test(inventory.head ?? '') ||
+      !SHA40.test(inventory.base ?? '') ||
+      !SHA64.test(snapshot.gapFeedbackVersion ?? '') ||
+      !SHA64.test(inventory.feedbackVersion ?? '') ||
+      snapshot.head !== inventory.head ||
+      snapshot.base !== inventory.base ||
+      snapshot.gapFeedbackVersion !== inventory.feedbackVersion) {
+    throw Error('Snapshot and feedback inventory do not describe the same PR/HEAD/base/feedback version; rerun snapshot')
+  }
+  return true
+}
+
 export function parseReviewGateDispatchEvent(event, context = {}) {
   const repository = context.repository
   const actor = context.actor
