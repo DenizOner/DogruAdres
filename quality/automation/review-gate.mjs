@@ -1262,6 +1262,26 @@ export function withRecordLock(pr, action, root = tmpdir()) {
   try { mkdirSync(lock) } catch { throw Error('Learning writer lock unavailable; verify no active writer before removing a stale lock') }
   try { return action() } finally { rmdirSync(lock) }
 }
+export function snapshotPayload(s) {
+  // Keep the canonical live feedback version beside the evidence snapshot.
+  // Foundation and owner-dispatched consumers pair this with pre-resume.json;
+  // both must describe the same PR/HEAD/base and feedback inventory.
+  const inventory = feedbackInventory(s)
+  return {
+    ...analysisContext(s),
+    feedbackVersion: inventory.feedbackVersion,
+    gapFeedbackVersion: gapFeedbackVersion(s),
+    learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    reviewFingerprint: reviewDiffFingerprint(s),
+    reviewDiffFileCount: s.prFiles.length,
+    reviewDiagnostics: reviewStateDiagnostics(s),
+    ci: s.ci,
+    reports: reviewState(s),
+    failures: evaluate(s).failures
+  }
+}
+
 function main() {
   const [command, rawPr, phase, file, ...extra] = process.argv.slice(2), pr = Number(rawPr)
   const stages = ['pre-review', 'pre-ready', 'pre-ci', 'check']
@@ -1277,11 +1297,7 @@ function main() {
   }
   const s = c.load(pr)
   if (command === 'snapshot') {
-    console.log(JSON.stringify({ ...analysisContext(s), gapFeedbackVersion: gapFeedbackVersion(s),
-      learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
-      ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci), reviewFingerprint: reviewDiffFingerprint(s),
-      reviewDiffFileCount: s.prFiles.length, reviewDiagnostics: reviewStateDiagnostics(s),
-      ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures }))
+    console.log(JSON.stringify(snapshotPayload(s)))
     return
   }
   if (command === 'pre-resume') {
