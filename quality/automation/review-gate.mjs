@@ -871,7 +871,7 @@ export function writeSlot(body, value) {
 export function isLowRiskDocumentationChange(s) {
   const plan = s?.ci?.plan
   const files = s?.prFiles
-  if (!plan || plan.docsOnly !== true || plan.mode !== 'docs-only' ||
+  if (!plan || plan.docsOnly !== true || plan.mode !== 'impact-scoped' || plan.reason !== 'strict_docs_only' ||
       plan.pr !== s.pr || plan.headSha !== s.head || plan.baseSha !== s.base ||
       plan.mainSha !== s.main || !Array.isArray(files) || files.length === 0 ||
       !Array.isArray(plan.changedFiles) || plan.changedFiles.length !== files.length) return false

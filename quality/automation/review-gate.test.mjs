@@ -2618,7 +2618,8 @@ test('strict low-risk documentation PRs reuse the scoped review instead of requi
   s.ci.plan = {
     ...s.ci.plan,
     docsOnly: true,
-    mode: 'docs-only',
+    mode: 'impact-scoped',
+    reason: 'strict_docs_only',
     changedFiles: ['docs/user-guides/account-setup.md']
   }
   s.comments = [review({ reviewFingerprint: reviewDiffFingerprint(s) })]
