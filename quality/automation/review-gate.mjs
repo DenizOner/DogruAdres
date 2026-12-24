@@ -567,11 +567,14 @@ function currentLearningCheckpointVersion(s) {
 }
 export function evidenceVersion(s) {
   // GAP reports are excluded to avoid a circular dependency: GAP independently binds the exact learning digest.
+  // CI is represented by its canonical evidence fingerprint. That fingerprint excludes the derived
+  // final preflight check and its freshness status, which are published after this checkpoint is created;
+  // hashing raw s.ci here would make every preflight attempt invalidate the checkpoint it is checking.
   return digest({ head: s.head, base: s.base, body: readSlot(s.body).prefix.trimEnd(),
     comments: s.comments.filter(c => !gapLike(c) && (trusted(c) || bot(c) || trigger(c))).map(version).sort(),
     threads: s.threads, reviews: s.reviews, inline: s.inline,
     submitted: s.submitted.filter(c => !gapLike(c)), reactions: s.reactions,
-    timeline: triggerEvents(s), ci: s.ci })
+    timeline: triggerEvents(s), ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci) })
 }
 // Feedback identity for GAP binding: everything feedbackInventory sees, minus
 // the GAP reports themselves and events caused solely by posting them, and
