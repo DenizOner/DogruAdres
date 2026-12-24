@@ -2237,7 +2237,7 @@ test('F4: pagination completeness and duplicate job across pages', () => {
 test('snapshot artifact pairs bind the exact PR and validate every canonical evidence field', () => {
   const fingerprint = 'f'.repeat(64)
   const snapshot = {
-    ...snapshotTarget({ pr: 839, head, base }),
+    ...snapshotTarget({ pr: 839, head, base, main: base, draft: false }),
     evidenceVersion: 'e'.repeat(64),
     gapFeedbackVersion: 'c'.repeat(64),
     feedbackVersion: 'b'.repeat(64),
@@ -2258,6 +2258,10 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     { snapshot: { ...snapshot, pr: 840 } },
     { snapshot: { ...snapshot, pr: undefined } },
     { inventory: { ...inventory, pr: 840 } },
+    { snapshot: { ...snapshot, main: 'e'.repeat(40) } },
+    { snapshot: { ...snapshot, draft: true } },
+    { inventory: { ...inventory, main: 'e'.repeat(40) } },
+    { inventory: { ...inventory, draft: true } },
     { inventory: { ...inventory, head: 'd'.repeat(40) } },
     { inventory: { ...inventory, base: 'e'.repeat(40) } },
     { snapshot: { ...snapshot, feedbackVersion: 'f'.repeat(64) } },

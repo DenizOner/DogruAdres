@@ -14,6 +14,8 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr) {
       inventory.pr !== expectedPr ||
       !SHA40.test(snapshot.head ?? '') ||
       !SHA40.test(snapshot.base ?? '') ||
+      !SHA40.test(snapshot.main ?? '') ||
+      typeof snapshot.draft !== 'boolean' ||
       !SHA40.test(inventory.head ?? '') ||
       !SHA40.test(inventory.base ?? '') ||
       !SHA40.test(inventory.main ?? '') ||
@@ -23,6 +25,8 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr) {
       !SHA64.test(inventory.feedbackVersion ?? '') ||
       snapshot.head !== inventory.head ||
       snapshot.base !== inventory.base ||
+      snapshot.main !== inventory.main ||
+      snapshot.draft !== inventory.draft ||
       snapshot.feedbackVersion !== inventory.feedbackVersion) {
     throw Error('Snapshot and feedback inventory do not describe the same PR/HEAD/base/feedback version; rerun snapshot')
   }

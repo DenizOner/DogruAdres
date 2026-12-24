@@ -136,6 +136,8 @@ jobs:
             pr: inventory.pr,
             head: snapshot.head,
             base: snapshot.base,
+            main: snapshot.main,
+            draft: snapshot.draft,
             feedbackVersion: inventory.feedbackVersion,
             evidenceVersion: snapshot.evidenceVersion,
             gapFeedbackVersion: snapshot.gapFeedbackVersion,
