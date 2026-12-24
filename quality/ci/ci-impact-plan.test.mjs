@@ -225,7 +225,7 @@ test("governance-only changes keep static and CodeQL checks but skip unrelated p
   assert.equal(dec(p, "b22_browser"), "NOT_APPLICABLE");
 });
 
-test("a Chrome Core Postgres-folder browser helper selects B22, not the standalone MFA database suite", () => {
+test("a Postgres-folder browser helper selects browser acceptance, not the standalone MFA database suite", () => {
   const p = plan([F("packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts")]);
   assert.equal(dec(p, "b22_browser"), "RUN");
   assert.equal(dec(p, "mfa_postgres"), "NOT_APPLICABLE");
