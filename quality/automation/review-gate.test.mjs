@@ -2244,6 +2244,7 @@ test('review report validator rejects empty first-line fields and field aliases'
   const body = review({}, 99, late).body
   const valid = validateReviewReportBody(s, body, late)
   assert.equal(valid.valid, true, JSON.stringify(valid.errors))
+  assert.equal(valid.gateReady, true)
 
   const emptyCoverage = body.replace('coverage: tested scenarios', 'coverage:\n  acceptance: tested scenarios')
   const emptyResult = validateReviewReportBody(s, emptyCoverage, late)
@@ -2302,6 +2303,21 @@ test('GAP validator accepts truthful findings about a missing checkpoint but kee
   assert.equal(result.gateReady, false)
   assert.equal(result.parsed.verdict, 'GAP BLOCKED')
 })
+test('report validator output separates publishable evidence from merge readiness', () => {
+  const source = readFileSync(new URL('./review-gate.mjs', import.meta.url), 'utf8')
+  const reviewStart = source.indexOf("if (command === 'validate-review-report')")
+  const gapStart = source.indexOf("if (command === 'validate-gap-report')")
+  const learningStart = source.indexOf("if (command === 'validate-learning')")
+  assert.ok(reviewStart >= 0 && gapStart > reviewStart && learningStart > gapStart)
+  const reviewCommand = source.slice(reviewStart, gapStart)
+  const gapCommand = source.slice(gapStart, learningStart)
+  assert.match(reviewCommand, /publishable: true/)
+  assert.match(reviewCommand, /mergeGateReady: result\.gateReady/)
+  assert.match(reviewCommand, /verdict: result\.parsed\.verdict/)
+  assert.match(gapCommand, /publishable: true/)
+  assert.match(gapCommand, /mergeGateReady: result\.gateReady/)
+  assert.match(gapCommand, /gapPassAccepted: result\.gateReady/)
+})
 test('review and GAP report parsers accept comma-space separated immutable versions', () => {
   const resolves = '101:' + 'a'.repeat(64) + ', 102:' + 'b'.repeat(64)
   const reviewBody = review({ resolves }, 101, late).body
@@ -2358,4 +2374,5 @@ test('GAP report validator accepts a fully bound current GAP PASS', () => {
   const result = validateGapReportBody(s, body, late)
   assert.equal(result.valid, true, JSON.stringify(result.errors))
   assert.equal(result.parsed.verdict, 'GAP PASS')
+  assert.equal(result.gateReady, true)
 })

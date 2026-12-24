@@ -1386,16 +1386,19 @@ function main() {
   if (command === 'validate-review-report') {
     const result = validateReviewReportBody(s, readFileSync(phase, 'utf8'))
     if (!result.valid) throw Error(result.errors.join(', '))
-    console.log(JSON.stringify({ validation: 'PASS', type: 'REVIEW-PROVENANCE-v2',
-      pr, head: s.head, base: s.base, reviewFingerprint: result.parsed.reviewFingerprint }))
+    console.log(JSON.stringify({ validation: 'PASS', publishable: true,
+      mergeGateReady: result.gateReady, type: 'REVIEW-PROVENANCE-v2',
+      verdict: result.parsed.verdict, pr, head: s.head, base: s.base,
+      reviewFingerprint: result.parsed.reviewFingerprint }))
     return
   }
   if (command === 'validate-gap-report') {
     const result = validateGapReportBody(s, readFileSync(phase, 'utf8'))
     if (!result.valid) throw Error(result.errors.join(', '))
-    console.log(JSON.stringify({ validation: 'PASS', type: 'TASK-GAP-AUDIT-v3',
+    console.log(JSON.stringify({ validation: 'PASS', publishable: true,
+      mergeGateReady: result.gateReady, type: 'TASK-GAP-AUDIT-v3',
       pr, head: s.head, base: s.base, verdict: result.parsed.verdict,
-      gapPassAccepted: result.parsed.verdict === 'GAP PASS' }))
+      gapPassAccepted: result.gateReady }))
     return
   }
   if (command === 'validate-learning') {
