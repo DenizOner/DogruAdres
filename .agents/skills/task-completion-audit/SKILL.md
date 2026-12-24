@@ -40,6 +40,16 @@ resolves: none | <comma-separated adverse report versions this PASS reconciles>
 verdict: GAP PASS | GAP FINDINGS | GAP BLOCKED
 ```
 
+
+Before publishing a candidate GAP receipt, validate its exact raw body against the live PR and the gate parser:
+
+```bash
+node quality/automation/review-gate.mjs validate-gap-report <PR> <gap-report.txt>
+```
+
+A new v3 receipt must begin with the literal `TASK-GAP-AUDIT-v3`. Every required field must appear exactly once and have a non-empty value on its first physical line; indented continuation text is supplemental only. In particular, do not emit empty `coverage:` or `evidence:` headers. The validator checks the exact HEAD/base, feedback version, settled-CI fingerprint, final learning-checkpoint digest, parser schema and whether a proposed `GAP PASS` is accepted by the current gate. Publish only after `validation: PASS`; then re-read live state and confirm the published comment is recognized by a fresh snapshot. If the live target changes, regenerate the receipt rather than reusing the prior hashes.
+
+
 Execution identity annotation (same semantics as root AGENTS.md and independent-pr-review):
 - Record native or already-available execution IDs when present; writer and reviewer identity fields may be omitted when unavailable.
 - Never fabricate historical IDs, mint retrospective tokens, or request Product Owner attestation.
