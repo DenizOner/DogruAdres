@@ -11,9 +11,20 @@ export const PLAN_SCHEMA = "CI-IMPACT-PLAN-v1";
 export const TOOLCHAIN_FINGERPRINT = "node24.22.1-bun1.4.2-pg16.15-ubuntu24.04";
 export const DECISIONS = ["RUN", "REUSED", "NOT_APPLICABLE", "FULL_FALLBACK"];
 
-// Required status-check contexts (ruleset). Names are contractual; the four
-// GitHub default CodeQL checks cannot be job-if skipped from this repository,
-// so they always RUN and are never relabelled.
+// CI plan check catalog. This intentionally includes risk-gated producer
+// jobs and observable provider statuses; it is broader than the branch ruleset.
+// Only RULESET_REQUIRED_CONTEXTS below are hard merge-blocking branch checks.
+export const RULESET_REQUIRED_CONTEXTS = Object.freeze([
+  "Foundation static checks",
+  "API backend build — test configuration",
+  "B22 browser acceptance and document scanner — Chrome and ClamAV",
+  "Analyze (javascript-typescript)",
+  "Analyze (actions)",
+  "PR Feedback Preflight — exact HEAD review, GAP & learning"
+]);
+
+// The four GitHub default CodeQL checks cannot be job-if skipped from this
+// repository, so the provider may report them independently of our planner.
 export const REQUIRED_CHECKS = [
   { key: "foundation_static", context: "Foundation static checks", controllable: true },
   { key: "api_build", context: "API backend build — test configuration", controllable: true },
@@ -35,7 +46,8 @@ export const FOUNDATION_WORKFLOW_ID = 387945085;
 export const FOUNDATION_WORKFLOW_PATH = ".github/workflows/identity-organization-foundation.yml";
 export const FOUNDATION_WORKFLOW_NAME = "Identity Organization Foundation";
 // Planner job key -> exact target job/check name in the Foundation workflow.
-// The context string is the ruleset check name and the Actions job name.
+// The context string is the exact Actions job/check name used for proof
+// binding. It is not necessarily a branch-ruleset-required status context.
 // b22_browser is deliberately ABSENT: its required context names the
 // AGGREGATE acceptance job, not either actual browser producer job
 // (b22-browser-core / b22-browser-admin-vehicle-verify). Aggregate success

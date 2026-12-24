@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import * as planner from "./ci-impact-plan.mjs";
 import { REQUIRED_CHECKS, classifyImpact, classifyGithubPullRequest, buildProofCandidate,
   classifyPathTags, fingerprintForJob, relevantFilesForJob, REPOSITORY, REUSABLE_JOB_KEYS,
-  FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
+  RULESET_REQUIRED_CONTEXTS, FOUNDATION_WORKFLOW_ID, FOUNDATION_WORKFLOW_PATH, FOUNDATION_WORKFLOW_NAME,
   TARGET_JOB_NAME_BY_KEY } from "./ci-impact-plan.mjs";
 
 const HEAD = "b".repeat(40), BASE = "a".repeat(40), MAIN = BASE, MERGE = "e".repeat(40);
@@ -23,7 +23,7 @@ const dec = (p, k) => p.jobs[k].decision;
 // flow inside classifyGithubPullRequest with globalThis.fetch mocked.
 function installFetch(t, fn) { t.mock.restoreAll(); t.mock.method(globalThis, "fetch", fn); }
 
-test("required check contexts are exactly the 11 ruleset names", () => {
+test("CI plan catalog contains the exact 11 producer and observable contexts", () => {
   assert.deepEqual(REQUIRED_CHECKS.map(r => r.context), [
     "Foundation static checks", "API backend build — test configuration",
     "CodeQL — JavaScript/TypeScript (local SARIF)",
@@ -33,6 +33,17 @@ test("required check contexts are exactly the 11 ruleset names", () => {
     "Analyze (javascript-typescript)", "Analyze (actions)",
     "Analyze (csharp)", "Analyze (python)",
     "codecov/patch"]);
+});
+
+test("branch ruleset contract lists exactly its six merge-blocking contexts", () => {
+  assert.deepEqual(RULESET_REQUIRED_CONTEXTS, [
+    "Foundation static checks",
+    "API backend build — test configuration",
+    "B22 browser acceptance and document scanner — Chrome and ClamAV",
+    "Analyze (javascript-typescript)",
+    "Analyze (actions)",
+    "PR Feedback Preflight — exact HEAD review, GAP & learning",
+  ]);
 });
 
 test("manifest + lockfile change runs dependency-sensitive jobs", () => {
