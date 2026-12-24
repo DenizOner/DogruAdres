@@ -718,6 +718,38 @@ function proofVerified(ci, context, job) {
 export function analysisContext(s) {
   return { head: s.head, base: s.base, evidenceVersion: evidenceVersion(s) }
 }
+export function snapshotTarget(s) {
+  return {
+    pr: s.pr,
+    head: s.head,
+    base: s.base,
+    baseRef: s.baseRef,
+    main: s.main,
+    behind: s.behind,
+    state: s.state,
+    mergeable: s.mergeable,
+    draft: s.draft
+  }
+}
+export function snapshotPayload(s) {
+  // Keep one canonical live feedback version beside the evidence snapshot.
+  // Foundation and owner-dispatched consumers pair this with pre-resume.json;
+  // both must describe the same PR/HEAD/base and feedback inventory.
+  const inventory = feedbackInventory(s)
+  return {
+    pr: s.pr, head: s.head, base: s.base, baseRef: s.baseRef,
+    main: s.main, behind: s.behind, state: s.state, mergeable: s.mergeable, draft: s.draft,
+    evidenceVersion: evidenceVersion(s),
+    feedbackVersion: inventory.feedbackVersion,
+    gapFeedbackVersion: gapFeedbackVersion(s),
+    learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    reviewFingerprint: reviewDiffFingerprint(s),
+    reviewDiffFileCount: s.prFiles.length,
+    reviewDiagnostics: reviewStateDiagnostics(s),
+    ci: s.ci, reports: reviewState(s), failures: evaluate(s).failures
+  }
+}
 function latestBy(items, key, when) {
   const result = new Map()
   for (const item of [...items].sort((a,b) => Date.parse(when(a)) - Date.parse(when(b)) || a.id - b.id)) result.set(key(item), item)
@@ -1367,41 +1399,6 @@ export function withRecordLock(pr, action, root = tmpdir()) {
   try { mkdirSync(lock) } catch { throw Error('Learning writer lock unavailable; verify no active writer before removing a stale lock') }
   try { return action() } finally { rmdirSync(lock) }
 }
-export function snapshotTarget(s) {
-  return {
-    pr: s.pr,
-    head: s.head,
-    base: s.base,
-    baseRef: s.baseRef,
-    main: s.main,
-    behind: s.behind,
-    state: s.state,
-    mergeable: s.mergeable,
-    draft: s.draft
-  }
-}
-
-// Keep the command output as the single canonical source for both consumers:
-// the snapshot carries analysis/CI evidence, while pre-resume carries the
-// feedback inventory. validateSnapshotPair() checks their shared identity and
-// feedbackVersion before the workflow publishes either file.
-export function snapshotPayload(s) {
-  return {
-    ...snapshotTarget(s),
-    ...analysisContext(s),
-    feedbackVersion: feedbackInventory(s).feedbackVersion,
-    gapFeedbackVersion: gapFeedbackVersion(s),
-    learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
-    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
-    reviewFingerprint: reviewDiffFingerprint(s),
-    reviewDiffFileCount: s.prFiles.length,
-    reviewDiagnostics: reviewStateDiagnostics(s),
-    ci: s.ci,
-    reports: reviewState(s),
-    failures: evaluate(s).failures
-  }
-}
-
 function main() {
   const [command, rawPr, phase, file, ...extra] = process.argv.slice(2), pr = Number(rawPr)
   const stages = ['pre-review', 'pre-ready', 'pre-ci', 'check']
