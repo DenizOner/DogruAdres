@@ -469,6 +469,7 @@ jobs:
             if ! printf '%s\n' "$snapshot" | jq -e --arg head "$EXPECTED_HEAD" --arg base "$EXPECTED_BASE" --arg draft "$IS_DRAFT" '
               .head == $head and .base == $base and
               (.evidenceVersion | test("^[a-f0-9]{64}$")) and
+              (.feedbackVersion | test("^[a-f0-9]{64}$")) and
               (.reviewFingerprint | test("^[a-f0-9]{64}$")) and
               (.reviewDiagnostics.expectedFingerprint == .reviewFingerprint) and
               (.reviewDiffFileCount | type == "number" and . > 0) and
@@ -496,7 +497,7 @@ jobs:
             fi
 
             feedback_version=$(printf '%s\n' "$feedback" | jq -r '.feedbackVersion')
-            if ! printf '%s\n' "$snapshot" | jq -e --arg version "$feedback_version" '.gapFeedbackVersion == $version' >/dev/null; then
+            if ! printf '%s\n' "$snapshot" | jq -e --arg version "$feedback_version" '.feedbackVersion == $version' >/dev/null; then
               echo "Snapshot and feedback inventory versions differ; retrying the complete pair ($attempt/3)." >&2
               continue
             fi
