@@ -2405,6 +2405,17 @@ test('snapshot command payload preserves the complete pair contract', () => {
   const payload = snapshotPayload(s)
   const inventory = feedbackInventory(s)
 
+  assert.deepEqual(snapshotTarget(s), {
+    pr: s.pr,
+    head: s.head,
+    base: s.base,
+    baseRef: s.baseRef,
+    main: s.main,
+    behind: s.behind,
+    state: s.state,
+    mergeable: s.mergeable,
+    draft: s.draft,
+  })
   assert.equal(payload.pr, s.pr)
   assert.equal(payload.head, s.head)
   assert.equal(payload.base, s.base)
