@@ -269,12 +269,12 @@ test("path tags cover the main surfaces", () => {
 test("application unit suites are skipped only for fully classified non-product changes", () => {
   for (const categories of [
     ["docs"], ["governance-tooling"], ["docs", "governance-tooling"],
-    ["ci-tooling"], ["security-policy"],
+    ["security-policy"],
   ]) assert.equal(requiresApplicationUnitTests(categories), false, categories.join(","));
 
   for (const categories of [
     ["api-src"], ["auth-sec"], ["db-migration"], ["manifest"], ["workflow"],
-    ["test-config"], ["pg-test"], ["api-integration-test"], ["browser-test"],
+    ["ci-tooling"], ["test-config"], ["pg-test"], ["api-integration-test"], ["browser-test"],
     ["ui-admin"], ["ui-vendor"], ["ui-storefront"], ["ui-other"],
   ]) assert.equal(requiresApplicationUnitTests(categories), true, categories.join(","));
 
