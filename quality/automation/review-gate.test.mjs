@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, snapshotTarget, feedbackInventory, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -2234,19 +2234,55 @@ test('F4: pagination completeness and duplicate job across pages', () => {
 
 
 
-test('snapshot artifact pairs only matching PR, HEAD, base, and feedback versions', () => {
-  const snapshot = { pr: 839, head, base, gapFeedbackVersion: 'c'.repeat(64) }
-  const inventory = { pr: 839, head, base, feedbackVersion: 'c'.repeat(64) }
+test('snapshot artifact pairs bind the exact PR and validate every canonical evidence field', () => {
+  const fingerprint = 'f'.repeat(64)
+  const snapshot = {
+    ...snapshotTarget({ pr: 839, head, base }),
+    evidenceVersion: 'e'.repeat(64),
+    gapFeedbackVersion: 'c'.repeat(64),
+    ciEvidenceFingerprint: 'd'.repeat(64),
+    learningCheckpointVersion: 'NONE',
+    reviewFingerprint: fingerprint,
+    reviewDiffFileCount: 2,
+    reviewDiagnostics: { expectedFingerprint: fingerprint },
+    ci: { checks: [], runs: [{}], statuses: [] },
+    failures: [],
+  }
+  const inventory = { pr: 839, head, base, main: base, draft: false,
+    feedbackVersion: 'c'.repeat(64), items: [] }
+  assert.equal(snapshot.pr, 839, 'the canonical snapshot producer must expose its PR number')
   assert.equal(validateSnapshotPair(snapshot, inventory, 839), true)
-  assert.throws(() => validateSnapshotPair({ ...snapshot, pr: 840 }, inventory, 839), /same PR\/HEAD\/base\/feedback/)
-  assert.throws(() => validateSnapshotPair({ ...snapshot, pr: undefined }, inventory, 839), /same PR\/HEAD\/base\/feedback/)
-  assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, pr: 840 }, 839), /same PR\/HEAD\/base\/feedback/)
-  assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, head: 'd'.repeat(40) }, 839), /same PR\/HEAD\/base\/feedback/)
-  assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, base: 'e'.repeat(40) }, 839), /same PR\/HEAD\/base\/feedback/)
-  assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, feedbackVersion: 'f'.repeat(64) }, 839), /same PR\/HEAD\/base\/feedback/)
-  assert.throws(() => validateSnapshotPair(snapshot, inventory, 0), /same PR\/HEAD\/base\/feedback/)
-})
 
+  for (const invalid of [
+    { snapshot: { ...snapshot, pr: 840 } },
+    { snapshot: { ...snapshot, pr: undefined } },
+    { inventory: { ...inventory, pr: 840 } },
+    { inventory: { ...inventory, head: 'd'.repeat(40) } },
+    { inventory: { ...inventory, base: 'e'.repeat(40) } },
+    { inventory: { ...inventory, feedbackVersion: 'f'.repeat(64) } },
+  ]) {
+    assert.throws(() => validateSnapshotPair(invalid.snapshot ?? snapshot,
+      invalid.inventory ?? inventory, 839), /same PR\\/HEAD\\/base\\/feedback/)
+  }
+  assert.throws(() => validateSnapshotPair(snapshot, inventory, 0), /same PR\\/HEAD\\/base\\/feedback/)
+
+  for (const invalid of [
+    { evidenceVersion: 'bad' },
+    { ciEvidenceFingerprint: null },
+    { reviewFingerprint: 'bad' },
+    { reviewDiagnostics: { expectedFingerprint: '0'.repeat(64) } },
+    { reviewDiffFileCount: 0 },
+    { ci: { checks: [], runs: [], statuses: [] } },
+    { ci: { checks: [], runs: [{}], statuses: null } },
+    { failures: null },
+    { learningCheckpointVersion: 'bad' },
+  ]) {
+    assert.throws(() => validateSnapshotPair({ ...snapshot, ...invalid }, inventory, 839),
+      /evidence metadata is incomplete/)
+  }
+  assert.throws(() => validateSnapshotPair(snapshot, { ...inventory, items: null }, 839),
+    /evidence metadata is incomplete/)
+})
 
 test('snapshot workflow publishes only a validated pair and never exposes raw mismatched input', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/pr-feedback-preflight.yml', import.meta.url), 'utf8')

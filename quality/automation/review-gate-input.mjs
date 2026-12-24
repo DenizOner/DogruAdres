@@ -16,6 +16,8 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr) {
       !SHA40.test(snapshot.base ?? '') ||
       !SHA40.test(inventory.head ?? '') ||
       !SHA40.test(inventory.base ?? '') ||
+      !SHA40.test(inventory.main ?? '') ||
+      typeof inventory.draft !== 'boolean' ||
       !SHA64.test(snapshot.gapFeedbackVersion ?? '') ||
       !SHA64.test(inventory.feedbackVersion ?? '') ||
       snapshot.head !== inventory.head ||
@@ -23,9 +25,23 @@ export function validateSnapshotPair(snapshot, inventory, expectedPr) {
       snapshot.gapFeedbackVersion !== inventory.feedbackVersion) {
     throw Error('Snapshot and feedback inventory do not describe the same PR/HEAD/base/feedback version; rerun snapshot')
   }
+
+  const ci = snapshot.ci
+  const learningVersion = snapshot.learningCheckpointVersion
+  if (!SHA64.test(snapshot.evidenceVersion ?? '') ||
+      !SHA64.test(snapshot.ciEvidenceFingerprint ?? '') ||
+      !SHA64.test(snapshot.reviewFingerprint ?? '') ||
+      snapshot.reviewDiagnostics?.expectedFingerprint !== snapshot.reviewFingerprint ||
+      !Number.isSafeInteger(snapshot.reviewDiffFileCount) || snapshot.reviewDiffFileCount < 1 ||
+      !ci || !Array.isArray(ci.checks) || !Array.isArray(ci.runs) || ci.runs.length < 1 ||
+      !Array.isArray(ci.statuses) ||
+      !Array.isArray(inventory.items) ||
+      !Array.isArray(snapshot.failures) ||
+      !(learningVersion === 'NONE' || SHA64.test(learningVersion ?? ''))) {
+    throw Error('Snapshot evidence metadata is incomplete or malformed; rerun snapshot')
+  }
   return true
 }
-
 export function parseReviewGateDispatchEvent(event, context = {}) {
   const repository = context.repository
   const actor = context.actor

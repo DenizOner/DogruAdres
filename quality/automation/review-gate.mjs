@@ -632,6 +632,9 @@ function proofVerified(ci, context, job) {
 export function analysisContext(s) {
   return { head: s.head, base: s.base, evidenceVersion: evidenceVersion(s) }
 }
+export function snapshotTarget(s) {
+  return { pr: s.pr, head: s.head, base: s.base }
+}
 function latestBy(items, key, when) {
   const result = new Map()
   for (const item of [...items].sort((a,b) => Date.parse(when(a)) - Date.parse(when(b)) || a.id - b.id)) result.set(key(item), item)
@@ -1296,7 +1299,7 @@ function main() {
   }
   const s = c.load(pr)
   if (command === 'snapshot') {
-    console.log(JSON.stringify({ ...analysisContext(s), gapFeedbackVersion: gapFeedbackVersion(s),
+    console.log(JSON.stringify({ ...snapshotTarget(s), ...analysisContext(s), gapFeedbackVersion: gapFeedbackVersion(s),
       learningCheckpointVersion: learningCheckpointVersion(s.body) ?? 'NONE',
       ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci), reviewFingerprint: reviewDiffFingerprint(s),
       reviewDiffFileCount: s.prFiles.length, reviewDiagnostics: reviewStateDiagnostics(s),
