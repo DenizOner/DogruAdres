@@ -410,11 +410,12 @@ function fullFallbackPlan(ctx, reason, extra = {}) {
 }
 // Application unit/build suites are relevant only when the changed tree can
 // alter product/runtime behavior or its integration/test configuration.
-// Docs and governance have dedicated validation lanes. Security policy,
-// general CI tooling, application code and unknown categories stay fail-closed
-// until every specialized test is wired into the always-running static lane.
+// Docs, governance tooling and security policy have dedicated validation lanes:
+// security-policy changes run the separate Security Deep Audit workflow (Semgrep
+// positive/negative rule tests plus a source scan) and CodeQL, not product tests.
+// Unknown categories and full fallback remain fail-closed.
 const NON_APPLICATION_TEST_TAGS = new Set([
-  'docs', 'governance-tooling'
+  'docs', 'governance-tooling', 'security-policy'
 ])
 export function requiresApplicationUnitTests(categories, mode = 'impact-scoped') {
   // Skip only when every category is explicitly known to be non-product.

@@ -268,12 +268,13 @@ test("path tags cover the main surfaces", () => {
 
 test("application unit suites are skipped only for fully classified non-product changes", () => {
   for (const categories of [
-    ["docs"], ["governance-tooling"], ["docs", "governance-tooling"],
+    ["docs"], ["governance-tooling"], ["security-policy"],
+    ["docs", "governance-tooling"], ["docs", "security-policy"],
   ]) assert.equal(requiresApplicationUnitTests(categories), false, categories.join(","));
 
   for (const categories of [
     ["api-src"], ["auth-sec"], ["db-migration"], ["manifest"], ["workflow"],
-    ["ci-tooling"], ["security-policy"], ["test-config"], ["pg-test"], ["api-integration-test"], ["browser-test"],
+    ["ci-tooling"], ["test-config"], ["pg-test"], ["api-integration-test"], ["browser-test"],
     ["ui-admin"], ["ui-vendor"], ["ui-storefront"], ["ui-other"],
   ]) assert.equal(requiresApplicationUnitTests(categories), true, categories.join(","));
 
@@ -281,8 +282,21 @@ test("application unit suites are skipped only for fully classified non-product 
   assert.equal(requiresApplicationUnitTests(["future-planner-category"]), true,
     "a newly added category must not silently skip product tests");
   assert.equal(requiresApplicationUnitTests([], "impact-scoped"), true, "empty input fails closed");
-  assert.equal(requiresApplicationUnitTests(["governance-tooling"], "full-fallback"), true,
-    "fallback must never skip application test suites");
+  assert.equal(requiresApplicationUnitTests(["security-policy"], "full-fallback"), true,
+    "a failed/untrusted planner must never skip product test suites");
+});
+
+test("security-policy changes retain dedicated Semgrep rule tests and CodeQL without product test duplication", () => {
+  const p = plan([F("quality/security/semgrep-rules.yml")]);
+  assert.equal(p.applicationTests, false);
+  assert.equal(dec(p, "codeql_js_ts"), "RUN");
+  for (const key of ["api_build", "r1_windows", "mfa_postgres", "b22_browser"])
+    assert.equal(dec(p, key), "NOT_APPLICABLE", key);
+
+  const workflow = readFileSync(new URL("../../.github/workflows/security-deep-audit.yml", import.meta.url), "utf8");
+  assert.match(workflow, /quality\/security\/\*\*/);
+  assert.match(workflow, /semgrep --test --config quality\/security\/semgrep-rules\.yml quality\/security\/semgrep-rules\.test\.tsx/);
+  assert.match(workflow, /semgrep scan/);
 });
 
 test("Foundation product suites are conditional on trusted protected-base application scope", () => {
