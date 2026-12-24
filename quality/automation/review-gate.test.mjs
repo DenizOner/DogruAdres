@@ -1026,10 +1026,10 @@ test('presentation-only status comments do not churn feedback/evidence; substant
 test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
   const s = good()
   const gapComment = s.comments[1]
-  gapComment.body = gapComment.body.split('\\n')
+  gapComment.body = gapComment.body.split('\n')
     .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:']
       .some(prefix => line.startsWith(prefix)))
-    .join('\\n')
+    .join('\n')
 
   const parsed = parseGapReportV3(gapComment)
   assert.equal(parsed.independence, 'UNVERIFIED')
