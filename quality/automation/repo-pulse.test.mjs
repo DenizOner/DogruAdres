@@ -125,6 +125,17 @@ test("governance PRs do not install Chromium unless browser inputs change", () =
   assert.match(y, /decode\("utf-8"\)\.split\("\\0"\)/);
   assert.match(y, /path\.startswith\("quality\/automation\/"\)/);
   assert.match(y, /path\.startswith\("quality\/e2e\/"\)/);
+  for (const source of [
+    "apps/storefront/src/components/atoms/Chip/Chip.tsx",
+    "apps/storefront/src/components/cells/ActiveFilterElement/ActiveFilterElement.tsx",
+    "apps/storefront/src/hooks/useFilters.tsx",
+    "apps/storefront/src/hooks/useUpdateSearchParams.ts",
+    "apps/storefront/src/lib/helpers/hreflang.ts",
+    "apps/storefront/src/lib/helpers/sanitize-rich-text.ts",
+    "apps/storefront/src/lib/helpers/serialize-json-ld.ts",
+  ]) {
+    assert.ok(y.includes('"' + source + '"'), "Chromium scope is missing a real bundle dependency: " + source);
+  }
   assert.match(y, /browser_page\.fullmatch\(path\)/);
   assert.match(y, /Pure Node status renderer tests\n\s+if:.*steps\.scope\.outputs\.automation/);
   for (const step of [
