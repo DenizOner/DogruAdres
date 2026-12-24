@@ -848,7 +848,8 @@ jobs:
 
   build:
     # Required checks must execute even for drafts; a skipped required check can count as success.
-    if: github.event_name != 'workflow_dispatch'
+    # Keep this independent build alive when static checks fail: downstream browser tests consume its exact-SHA dashboard artifacts.
+    if: ${{ always() && !cancelled() && github.event_name != 'workflow_dispatch' }}
     name: API backend build — test configuration
     needs: static
     runs-on: ubuntu-24.04
