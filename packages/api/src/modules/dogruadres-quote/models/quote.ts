@@ -45,6 +45,11 @@ export const Quote = model.define("da_quote", {
     where: "deleted_at IS NULL",
   },
   {
+    name: "IDX_da_quote_org_vehicle_created_live",
+    on: ["organization_id", "vehicle_id", "created_at", "id"],
+    where: "deleted_at IS NULL",
+  },
+  {
     name: "IDX_da_quote_org_target_created_live",
     on: ["organization_id", "target_contact_id", "created_at", "id"],
     where: "deleted_at IS NULL",
