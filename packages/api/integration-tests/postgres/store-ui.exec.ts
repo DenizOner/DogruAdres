@@ -30,14 +30,12 @@ import {verifyB22TransferredRecovery,verifyAssignedRecipientUse,createB22Complet
 import {verifyB22ScheduledSellerWindow} from "./scheduled-seller-window.accept"
 import {verifyRepeatedApprovedStoreRenameHistory} from "./repeated-rename-history.accept"
 import {prepareRenameBeforeStoreReactivation,verifyReactivationClaimFreezesRenames} from "./reactivation-rename-claim.accept"
-import {verifyB22PlatformClosingAppeal,
-  verifyB22PlatformClosingSecondStageRequest,
-  verifyB22RealOrderedSellerDay31WithGrant,
-  verifyB22IndependentStaffClosingDecision} from "./platform-closing-appeal.accept"
+import { runPlatformClosingAppealSuite } from "./fixtures/platform-closing-appeal-suite"
+import {verifyB22RealOrderedSellerDay31WithGrant} from "./platform-closing-appeal.accept"
 import {verifyTwoIndependentStaffNameRightRace} from "./store-name-transfer-staff-race.accept"
 import {verifyB22OwnedHistoricalOrder,verifyB22ForeignHistoricalOrder,verifyB22AuthorizedForeignHistoricalOrder} from "./order-history.accept"
 import {verifyB22NativeOwnerMailRetry} from "./native-owner-mail-retry.accept"
-import {verifyB22CoownerNativeMemberReadback,verifyB22LateProtectedOwnerClosingNotice} from "./native-member-private-notice.accept"
+import { runCoownerClosingNoticeSuite } from "./fixtures/coowner-closing-notice-suite"
 import type {SmtpResponsePrivacyGuard} from "./smtp-response-privacy-guard.mjs" with { "resolution-mode": "import" }
 import {assertWcag22AxeInChrome} from "./wcag22-axe-chrome"
 import {getFreePort,until as waitForLoopback,killProcess} from "./native-verification-browser"
@@ -5806,34 +5804,37 @@ export default async function({container}:any){
     // intentionally revokes that Customer binding. All initial foreign Staff
     // checks run before the helper adds B as the second protected Gamma Owner.
     // Reuse that same Owner membership in the later native Owner race.
-    const secondGammaOwnerId=await withLegacyPlatformClosingOrigin({
-      q,organizationId:sellerGamma.id,sellerId:gammaSellerId,
-      actorPersonId:B.person,actorId:B.actor,
-      run:()=>verifyB22PlatformClosingAppeal({
-      browser,staff:reviewer,q,foundation,
-      ownerPersonId:A.person,staffPersonId:B.person,
-      ownerOrgId:sellerGamma.id,ownerOrgName:sellerGamma.name,
-      sellerId:gammaSellerId,buyer:reviewer,
-      buyerScopePath:betaScopeUrl,buyerOrganizationId:organizations[1].id,
-      checkoutCartId:hookProbeCart.id,customerId:nativeCustomer.id,query,
-      auth,ownerEmail:A.email,ownerPassword:A.password,
-      foreignEmail:B.email,foreignPassword:B.password,
-      foreignPersonId:B.person,foreignOrgName:organizations[1].name,
-      pgUrl:u.toString(),container
-    })
-    })
-    await verifyB22PlatformClosingSecondStageRequest({
-      browser,staff:reviewer,q,foundation,sourceSellerId:gammaSellerId,
-      reviewSellerId:secondOwnerStoreId,
-      ownerPersonId:A.person,staffPersonId:B.person,
-      organizationId:organizations[0].id,
-      organizationName:organizations[0].name
-    })
-    await verifyB22IndependentStaffClosingDecision({
-      host,crt,browsers,ownerBrowser:browser,initialStaff:reviewer,
-      q,foundation,organizationId:organizations[0].id,
-      reviewSellerId:secondOwnerStoreId,initialSellerId:gammaSellerId,
-      ownerPersonId:A.person,originalStaffPersonId:B.person
+    const { secondGammaOwnerId } = await runPlatformClosingAppealSuite({
+      host,
+      crt,
+      browsers,
+      ownerBrowser: browser,
+      staffBrowser: reviewer,
+      q,
+      foundation,
+      ownerPersonId: A.person,
+      staffPersonId: B.person,
+      staffActorId: B.actor,
+      ownerEmail: A.email,
+      ownerPassword: A.password,
+      foreignEmail: B.email,
+      foreignPassword: B.password,
+      foreignPersonId: B.person,
+      ownerOrgId: sellerGamma.id,
+      ownerOrgName: sellerGamma.name,
+      alphaOrganizationId: organizations[0].id,
+      alphaOrganizationName: organizations[0].name,
+      foreignOrgId: organizations[1].id,
+      foreignOrgName: organizations[1].name,
+      sellerId: gammaSellerId,
+      secondOwnerStoreId,
+      buyerScopePath: betaScopeUrl,
+      checkoutCartId: hookProbeCart.id,
+      customerId: nativeCustomer.id,
+      query,
+      auth,
+      pgUrl: u.toString(),
+      container,
     })
     // Continue the Alpha Buyer/permission tests from the real Owner workspace.
     await browser.send("Page.bringToFront")
@@ -6920,16 +6921,20 @@ export default async function({container}:any){
         [organizations[0].id,ownerStoreId,B.person]))[0].n,1,
         "Idempotent native link must not duplicate canonical audit")
       process.stdout.write("PASS B22 Chrome: native Store member connection via Owner UI persisted one SellerMember and one canonical audit; replay unchanged\n")
-      await verifyB22CoownerNativeMemberReadback({
-        browser,reviewer,container,q,personA:A.person,personB:B.person,
-        memberMembershipId:alphaMember.id,orgA:organizations[0].id,
-        orgB:organizations[1].id,orgName:organizations[0].name,
-        ownerStoreId,emailA:A.email,emailB:B.email
-      })
-      await verifyB22LateProtectedOwnerClosingNotice({
-        browser,reviewer,container,q,personA:A.person,personB:B.person,
-        memberMembershipId:alphaMember.id,
-        organizationId:organizations[0].id,sellerId:ownerStoreId
+      await runCoownerClosingNoticeSuite({
+        browser,
+        reviewer,
+        container,
+        q,
+        personA: A.person,
+        personB: B.person,
+        memberMembershipId: alphaMember.id,
+        orgA: organizations[0].id,
+        orgB: organizations[1].id,
+        orgName: organizations[0].name,
+        ownerStoreId,
+        emailA: A.email,
+        emailB: B.email,
       })
       await reviewer.send("Page.bringToFront")
       await reviewer.wait("document.visibilityState==='visible'")
