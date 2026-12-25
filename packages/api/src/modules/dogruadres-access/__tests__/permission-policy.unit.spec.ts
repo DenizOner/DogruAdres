@@ -105,7 +105,6 @@ describe("effectiveGroupOrPersonalAllowed (KM-02/KM-03)", () => {
     expect(organizationActionAllowed("admin", "vehicle.read", false, false)).toBe(true)
   })
 
-import { PermissionGroupOperations } from "../authorization/permission-groups"
 
 describe("PermissionGroupOperations.personalEffectivePermission", () => {
   const membershipId = "damem_vehicle_test"
