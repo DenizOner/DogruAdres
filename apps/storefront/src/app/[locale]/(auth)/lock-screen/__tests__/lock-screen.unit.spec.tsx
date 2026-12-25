@@ -9,7 +9,7 @@ mock.module("next/link", () => ({
 mock.module("next/navigation", () => ({
   useRouter: () => ({ push: () => {}, replace: () => {} }),
   usePathname: () => "/tr/lock-screen",
-  useParams: () => ({ locale: "tr" }),
+  useParams: () => ({ locale: activeLocale }),
   redirect: () => {},
 }))
 
@@ -31,6 +31,27 @@ describe("canonical lock screen (password-only, no username)", () => {
     const { readFileSync } = await import("node:fs")
     const { join } = await import("node:path")
     source = readFileSync(join(__dirname, "..", "LockScreenClient.tsx"), "utf8")
+  })
+
+  it("keeps the lock-screen home link under the selected locale", () => {
+    for (const locale of ["tr", "en", "ar"] as const) {
+      activeLocale = locale
+      const html = renderToString(<LockScreenClient />)
+      expect(html).toContain(`href="/${locale}"`)
+      expect(html).not.toContain('href="/"')
+    }
+    activeLocale = "tr"
+  })
+
+  it("uses a normalized locale for login redirects and keeps the workspace return canonical", () => {
+    expect(source).toContain('const loginPath = `/${normalizeLocale(params?.locale)}/login`')
+    expect(source).toContain('window.location.replace(loginPath)')
+    expect(source).not.toContain('window.location.replace("/login")')
+    // The workspace is a canonical, non-locale protected route by design.
+    expect(source).toContain('window.location.replace("/personal")')
+    expect(source).toContain('href="/forgot-password"')
+    expect(source).toContain("<LocalizedClientLink")
+    expect(source).not.toContain('href="/"')
   })
 
   it("paints no credential input before the lock state settles", () => {
