@@ -11,6 +11,7 @@ interface VehiclesTableProps {
   vehicles: VehicleItem[]
   filteredVehicles: VehicleItem[]
   searchQuery: string
+  canUpdate: boolean
   canDelete: boolean
   openDetailModal: (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => void
   openEditModal: (vehicle: VehicleItem, e: React.MouseEvent<HTMLElement>) => void
@@ -24,6 +25,7 @@ export function VehiclesTable({
   vehicles,
   filteredVehicles,
   searchQuery,
+  canUpdate,
   canDelete,
   openDetailModal,
   openEditModal,
@@ -102,6 +104,7 @@ export function VehiclesTable({
                           <span className="sr-only">{t("vehicles.detailBtn")}</span>
                         </Button>
 
+                        {canUpdate && (
                         <Button
                           variant="secondary"
                           size="small"
@@ -112,6 +115,7 @@ export function VehiclesTable({
                           <PencilSquare className="w-4 h-4" aria-hidden="true" />
                           <span className="sr-only">{t("vehicles.editBtn")}</span>
                         </Button>
+                        )}
 
                         <Button
                           variant="danger"
