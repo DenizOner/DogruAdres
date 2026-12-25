@@ -439,6 +439,10 @@ mock.module("react/jsx-runtime", () => ({
   jsxs: makeVehiclePageElement,
   Fragment: Symbol.for("react.fragment"),
 }))
+mock.module("react/jsx-dev-runtime", () => ({
+  jsxDEV: makeVehiclePageElement,
+  Fragment: Symbol.for("react.fragment"),
+}))
 mock.module("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
