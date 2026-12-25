@@ -48,6 +48,8 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     let currentOrg = "daorg_1"
     let organizationRequest = 1
     const apiCalls: Array<{ path: string; method?: string }> = []
+    let createAllowed = false
+    let updateAllowed = false
     let deleteAllowed = false
     const vehiclesByOrg: Record<string, any[]> = {
       daorg_1: [
@@ -92,7 +94,14 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
         apiCalls.push({ path, method: opts?.method })
         if (path.startsWith("/organization/vehicles?organization=")) {
           const orgId = decodeURIComponent(path.split("=")[1])
-          return { vehicles: vehiclesByOrg[orgId] || [], permissions: { vehicle_delete: deleteAllowed } }
+          return {
+            vehicles: vehiclesByOrg[orgId] || [],
+            permissions: {
+              vehicle_create: createAllowed,
+              vehicle_update: updateAllowed,
+              vehicle_delete: deleteAllowed,
+            },
+          }
         }
         return {}
       },
@@ -130,10 +139,13 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     expect(getEl("company-vehicle-detail-card").hidden).toBe(false)
     expect(getEl("company-vehicle-detail-delete").hidden).toBe(true)
 
-    // A Member with an effective group permission receives the archive affordance.
+    // Server capability projections independently drive create, edit and archive.
+    createAllowed = true
+    updateAllowed = true
     deleteAllowed = true
     await vmCtx.__test.loadCompanyVehicles("daorg_1", 1, "member")
     vmCtx.__test.openVehicleDetail(vehiclesByOrg.daorg_1[0])
+    expect(getEl("company-vehicle-detail-edit").hidden).toBe(false)
     expect(getEl("company-vehicle-detail-delete").hidden).toBe(false)
 
     // Switching org clears previous vehicle list and detail card immediately
@@ -218,9 +230,11 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
 
     const vmCtx = vm.createContext(context)
     vm.runInContext(
-      `${scriptApiClient}\n${scriptVehicles}\nthis.__test = { archiveCompanyVehicle, openVehicleForm, setSubmitting: (v) => { vehicleSubmitting = v } };`,
+      `${scriptApiClient}\n${scriptVehicles}\nthis.__test = { archiveCompanyVehicle, openVehicleForm, setSubmitting: (v) => { vehicleSubmitting = v }, setPermissions: (v) => { vehicleCanCreate = v.create === true; vehicleCanUpdate = v.update === true; vehicleCanDelete = v.delete === true; } };`,
       vmCtx
     )
+
+    vmCtx.__test.setPermissions({ create: true, update: true, delete: true })
 
     // F-01: 204 No Content empty body must NOT throw JSON SyntaxError
     await vmCtx.__test.archiveCompanyVehicle({ id: "daveh_1", plate: "34 ABC 123" })
