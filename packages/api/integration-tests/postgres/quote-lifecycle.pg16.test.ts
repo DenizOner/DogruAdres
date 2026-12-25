@@ -1292,6 +1292,18 @@ async function run() {
       ctx as any
     )
 
+    // Make the pre-insert ordering deterministic inside this transaction:
+    // targetHistoryQuote is first, the original quote is second.
+    await tx.unsafe(
+      `UPDATE da_quote SET created_at = CASE
+         WHEN id = $1 THEN now() + interval '2 seconds'
+         WHEN id = $2 THEN now() + interval '1 second'
+         ELSE created_at
+       END
+       WHERE organization_id = $3 AND id IN ($1, $2)`,
+      [targetHistoryQuote.id, quoteId, orgId]
+    )
+
     // Real PostgreSQL 16 keyset pagination for the main quote list.
     const liveQuotePage1 = await svc.listLiveQuotes(orgId, null, { limit: 1, useCursor: true })
     assert.equal(liveQuotePage1.quotes.length, 1)
@@ -1311,6 +1323,10 @@ async function run() {
       },
       allowOwner,
       ctx as any
+    )
+    await tx.unsafe(
+      `UPDATE da_quote SET created_at = now() + interval '3 seconds' WHERE id = $1 AND organization_id = $2`,
+      [insertedAfterCursor.id, orgId]
     )
     const liveQuotePage2 = await svc.listLiveQuotes(orgId, null, {
       limit: 1,
