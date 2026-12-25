@@ -568,16 +568,35 @@ export const scriptQuotes: string = `  let quoteReq=0,vehicleQuotesReq=0,quoteTa
         if(data.has_more){
           const moreBtn=document.createElement('button');moreBtn.type='button';moreBtn.className='da-btn da-btn-sm';
           moreBtn.textContent='Tümünü Göster ('+(data.total||0)+')';
+          // Keep the cursor outside the click callback so a failed later page
+          // can be retried without re-rendering already appended quotes.
+          let nextCursor=data.next_cursor||null;
           moreBtn.onclick=async()=>{
-            let nextOff=(data.quotes||[]).length;
-            while(nextOff<(data.total||0)){
-              const page=await api('/organization/quotes?organization='+encodeURIComponent(orgId)+'&limit=100&offset='+nextOff);
-              if(epoch!==quoteEpoch()||req!==quoteReq||orgReq!==quoteOrgReq()||orgId!==currentOrg)return;
-              for(const q of (page.quotes||[]))renderQuoteRow(q,list,refreshAll,false);
-              nextOff+=(page.quotes||[]).length;
-              if(!page.has_more||!(page.quotes||[]).length)break;
+            if(!nextCursor){
+              moreBtn.textContent='Sayfa imleci alınamadı';
+              moreBtn.disabled=true;
+              return;
             }
-            moreBtn.remove();
+            moreBtn.disabled=true;
+            moreBtn.textContent='Yükleniyor…';
+            try{
+              while(nextCursor){
+                const page=await api('/organization/quotes?organization='+encodeURIComponent(orgId)+'&limit=100&cursor='+encodeURIComponent(nextCursor));
+                if(epoch!==quoteEpoch()||req!==quoteReq||orgReq!==quoteOrgReq()||orgId!==currentOrg)return;
+                for(const q of (page.quotes||[]))renderQuoteRow(q,list,refreshAll,false);
+                if(page.has_more&&!page.next_cursor)throw new Error('Teklif sayfalaması devam imlecini döndürmedi.');
+                nextCursor=page.next_cursor||null;
+                if(!page.has_more)break;
+              }
+              moreBtn.remove();
+            }catch(err){
+              if(epoch===quoteEpoch()&&req===quoteReq&&orgReq===quoteOrgReq()&&orgId===currentOrg){
+                const status=el('company-quotes-status');
+                if(status)status.textContent=err.message||'Tekliflerin devamı yüklenemedi.';
+                moreBtn.disabled=false;
+                moreBtn.textContent='Tekrar Dene';
+              }
+            }
           };
           list.append(moreBtn);
         }
