@@ -423,6 +423,87 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(recorded.payload_hash).toBe(payloadHash)
   })
 
+  test("createQuote replays a matching idempotency key before reserving a new sequence", async () => {
+    const svc = new QuoteModuleService({} as any)
+    const replay = { id: "daqt_replayed", status: "draft", active_version: 1 }
+    const calls: any[][] = []
+    const adapter = async () => ({
+      organizationId: "daorg_01",
+      personId: "p_owner",
+      actorType: "customer" as const,
+      actorId: "c1",
+      role: "owner" as const,
+    })
+    ;(svc as any).findIdempotentQuote_ = async (...args: any[]) => {
+      calls.push(args)
+      return replay
+    }
+    ;(svc as any).listQuoteOrgSettings = async () => {
+      throw new Error("Replay must not reserve a new quote sequence")
+    }
+    const result = await svc.createQuote(
+      "daorg_01",
+      {
+        recipient_contact_id: "dact_1234",
+        title: "Tekrar İstek",
+        items: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000 }],
+        idempotency_key: "create-key-01",
+      },
+      adapter,
+      { transactionManager: { execute: async () => [] } } as any,
+      {},
+      {}
+    )
+    expect(result).toBe(replay)
+    expect(calls).toHaveLength(1)
+    expect(calls[0][2]).toBe("create")
+    expect(calls[0][3]).toBe("create-key-01")
+    expect(typeof calls[0][4]).toBe("string")
+  })
+
+  test("cloneQuote locks the idempotency key and replays before creating another clone", async () => {
+    const svc = new QuoteModuleService({} as any)
+    const replay = { id: "daqt_clone_replayed", status: "draft" }
+    const sqlCalls: Array<{ sql: string; params: unknown[] }> = []
+    const lookupCalls: any[][] = []
+    ;(svc as any).listQuotes = async () => [{
+      id: "daqt_source",
+      title: "Kaynak teklif",
+      deleted_at: null,
+    }]
+    ;(svc as any).findIdempotentQuote_ = async (...args: any[]) => {
+      lookupCalls.push(args)
+      return replay
+    }
+    const adapter = async () => ({
+      organizationId: "daorg_01",
+      personId: "p_owner",
+      actorType: "customer" as const,
+      actorId: "c1",
+      role: "owner" as const,
+    })
+    const result = await svc.cloneQuote(
+      "daorg_01",
+      "daqt_source",
+      adapter,
+      {
+        transactionManager: {
+          execute: async (sql: string, params: unknown[]) => {
+            sqlCalls.push({ sql, params })
+            return []
+          },
+        },
+      } as any,
+      { idempotencyKey: "clone-key-01" }
+    )
+    expect(result).toBe(replay)
+    expect(sqlCalls.some((call) => call.sql.includes("pg_advisory_xact_lock"))).toBe(true)
+    expect(lookupCalls).toHaveLength(1)
+    expect(lookupCalls[0][2]).toBe("clone")
+    expect(lookupCalls[0][3]).toBe("clone-key-01")
+    expect(typeof lookupCalls[0][4]).toBe("string")
+  })
+
   test("QuoteModuleService fails closed when Policy A adapter rejects, bounds cloned titles, and paginates >100 quotes", async () => {
     const svc = new QuoteModuleService({} as any)
     await expect(
