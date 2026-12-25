@@ -1394,7 +1394,7 @@ jobs:
           restore-keys: |
             clamav-signatures-${{ runner.os }}-
       - name: Existing Chrome task CA support for B22 scoped browser acceptance
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' || inputs.scope == 'b22-ui'
         run: |
           if ! command -v certutil >/dev/null; then
             sudo apt-get update -qq
@@ -1404,7 +1404,7 @@ jobs:
           command -v certutil
           command -v google-chrome
       - name: B22 free ClamAV signature database and isolated renderer — task-only PR
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' || inputs.scope == 'b22-ui'
         timeout-minutes: 8
         shell: bash
         run: |
@@ -1421,7 +1421,7 @@ jobs:
           sudo cp -f /var/lib/clamav/* /home/runner/.clamav-cache/ 2>/dev/null || true
           sudo chown -R runner:docker /home/runner/.clamav-cache 2>/dev/null || true
       - name: B22 ClamAV acceptance probe (clean PNG, EICAR, isolated raster and PDF previews)
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' || inputs.scope == 'b22-ui'
         timeout-minutes: 5
         shell: bash
         env:
@@ -1469,6 +1469,7 @@ jobs:
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
           PG_MFA_TEST_SCOPE: b22-ui
           B22_UI_AUTO_SCOPE: b22-ui
+          B22_UI_DISPATCH_SCOPE: b22-ui
           CHROME_CORE_SHARD: ${{ inputs.chrome_core_shard || 'all' }}
         run: |
           set -o pipefail
