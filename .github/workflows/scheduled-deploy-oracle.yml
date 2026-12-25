@@ -1,0 +1,59 @@
+name: Scheduled Deploy to Oracle
+
+on:
+  schedule:
+    # 23:59 in Istanbul, every day.
+    - cron: "59 23 * * *"
+      timezone: "Europe/Istanbul"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: scheduled-deploy-to-oracle
+  cancel-in-progress: false
+
+jobs:
+  dispatch-deploy:
+    name: Dispatch Deploy to Oracle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (
+        (
+          github.event_name == 'schedule' &&
+          vars.ORACLE_SCHEDULE_ENABLED != 'false'
+        ) ||
+        (
+          github.event_name == 'workflow_dispatch' &&
+          github.actor == github.repository_owner &&
+          github.triggering_actor == github.repository_owner
+        )
+      )
+    steps:
+      - name: Dispatch the production deployment workflow
+        env:
+          GH_TOKEN: \${{ github.token }}
+          GH_REPOSITORY: \${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh api \\
+            --method POST \\
+            -H "Accept: application/vnd.github+json" \\
+            -H "X-GitHub-Api-Version: 2022-11-28" \\
+            "repos/\${GH_REPOSITORY}/actions/workflows/deploy-oracle.yml/dispatches" \\
+            -f ref=main \\
+            -f "inputs[force_deploy]=false" \\
+            -f "inputs[scheduled_run]=true"
+
+          {
+            echo "## Scheduled Oracle deployment"
+            echo
+            echo "A separate **Deploy to Oracle** workflow run was dispatched for \`main\`."
+            echo
+            echo "- Scheduled time: 23:59 Europe/Istanbul"
+            echo "- Force deploy: false (unchanged SHA is safely skipped)"
+          } >> "$GITHUB_STEP_SUMMARY"
