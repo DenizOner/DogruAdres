@@ -728,6 +728,33 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(capturedCursorParams[5]).toBe("2026-12-25T11:58:21.000001Z")
     expect(capturedCursorParams[7]).toBe("daqt_cur_099")
 
+    // Null from a connection adapter uses the documented empty-page
+    // fallback instead of throwing while applying the row filter.
+    ;(svc as any).quoteListPgExecute_ = async () => null
+    const emptyCursorPage = await svc.listLiveQuotes("daorg_01", null, { limit: 10, useCursor: true })
+    expect(emptyCursorPage.quotes).toEqual([])
+    expect(emptyCursorPage.has_more).toBe(false)
+    expect(emptyCursorPage.next_cursor).toBeNull()
+
+    // Older offset clients may receive MikroORM's nested [rows] result.
+    let offsetPageCall = 0
+    ;(svc as any).listQuotes = async (_filters: any, config: any) => {
+      offsetPageCall++
+      if (config.take === 0) return [[], 1]
+      return [[{
+        id: "daqt_offset_nested",
+        status: "draft",
+        valid_until: new Date(Date.now() + 86400000),
+        created_at: new Date("2026-12-25T12:00:00.000Z"),
+        deleted_at: null,
+      }], 1]
+    }
+    ;(svc as any).quoteListPgExecute_ = async () => []
+    const nestedOffsetPage = await svc.listLiveQuotes("daorg_01", null, { limit: 1, offset: 0 })
+    expect(offsetPageCall).toBe(2)
+    expect(nestedOffsetPage.quotes.map((quote: any) => quote.id)).toEqual(["daqt_offset_nested"])
+    expect(nestedOffsetPage.has_more).toBe(false)
+
     // Cursor mode fails closed rather than falling back to millisecond Date
     // serialization when PostgreSQL omits the precise ordering projection.
     ;(svc as any).quoteListPgExecute_ = async () => [

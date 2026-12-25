@@ -1008,6 +1008,11 @@ describe("RehberModuleService", () => {
     expect(await resolveRehberPageExecutor_({}, { raw }, undefined).execute("select 2", [])).toEqual([{ id: "raw" }])
     expect(raw).toHaveBeenCalledWith("select 2", [])
 
+    // Some supported connection adapters return a row array directly instead
+    // of wrapping it in { rows }. Cover the fallback side of rows ?? result.
+    const rawDirect = jest.fn(async () => [{ id: "raw-direct" }])
+    expect(await resolveRehberPageExecutor_({}, { raw: rawDirect }, undefined).execute("select 2b", [])).toEqual([{ id: "raw-direct" }])
+
     const entityExecute = jest.fn(async () => [{ id: "entity" }])
     const entityConn = { execute: entityExecute }
     expect(await resolveRehberPageExecutor_({}, undefined, { __em__: { getConnection: () => entityConn } }).execute("select 3", [])).toEqual([{ id: "entity" }])
@@ -1114,6 +1119,57 @@ describe("RehberModuleService", () => {
     await expect(svc.listContactsPage("daorg_1", { cursor: "not-a-cursor!!" }, {} as any)).rejects.toThrow(
       "REHBER_CURSOR_INVALID"
     )
+  })
+
+  it("REH-049 normalizes each PostgreSQL row-result shape and empty model lookups", async () => {
+    const { svc } = makeService()
+    const cursorRow = {
+      id: "dacnt_raw_page",
+      _cursor_created_at: "2026-12-25T12:00:00.123456Z",
+    }
+    const contact = {
+      id: "dacnt_raw_page",
+      organization_id: "daorg_1",
+      display_name: "Raw Pagination Contact",
+      contact_type: "customer",
+      status: "active",
+      deleted_at: null,
+      created_at: new Date("2026-12-25T12:00:00.123Z"),
+    }
+
+    // Exercise the three supported PG driver result envelopes:
+    // { rows }, [[rows]], and a direct row array.
+    const rowResults = [
+      { rows: [cursorRow] },
+      [[cursorRow]],
+      [cursorRow],
+    ]
+    for (const result of rowResults) {
+      svc.rehberPageExecute_ = async () => result
+      svc.listOrgContacts = jest.fn(async () => [contact])
+      const page = await svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)
+      expect(page.contacts.map((row: any) => row.id)).toEqual(["dacnt_raw_page"])
+      expect(page.has_more).toBe(false)
+    }
+
+    // A non-array driver result must fail closed to an empty page, not throw.
+    svc.rehberPageExecute_ = async () => null
+    const emptySqlPage = await svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)
+    expect(emptySqlPage.contacts).toEqual([])
+    expect(emptySqlPage.has_more).toBe(false)
+
+    // A raw SQL key can exist while the generated model lookup returns no
+    // row (e.g. concurrent archival). The response must not fabricate a card.
+    svc.rehberPageExecute_ = async () => [cursorRow]
+    svc.listOrgContacts = jest.fn(async () => undefined)
+    const missingModelPage = await svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)
+    expect(missingModelPage.contacts).toEqual([])
+    expect(missingModelPage.has_more).toBe(false)
+
+    // Exercise MikroORM's nested [rows] result shape from generated CRUD.
+    svc.listOrgContacts = jest.fn(async () => [[contact]])
+    const nestedModelPage = await svc.listContactsPage("daorg_1", { limit: 1 }, {} as any)
+    expect(nestedModelPage.contacts.map((row: any) => row.id)).toEqual(["dacnt_raw_page"])
   })
 
   it("S6a/A2-residual: upsertContactChannels rejects duplicate defaults", async () => {

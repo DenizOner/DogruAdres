@@ -760,7 +760,7 @@ describe("#779 G03/G04 route surfaces", () => {
       id: "daqt_cursor_01",
     }), "utf8").toString("base64url")
     const calls: any[] = []
-    const makeRequest = (query: Record<string, unknown>, listError?: Error) => ({
+    const makeRequest = (query: Record<string, unknown>, listError?: any) => ({
       query: { organization: ORG, ...query },
       headers: { cookie: "da_session=tok_valid" },
       scope: {
@@ -844,6 +844,13 @@ describe("#779 G03/G04 route surfaces", () => {
     await expect(
       quoteGet(makeRequest({ cursor }, new Error("unexpected quote query failure")) as any, makeRes())
     ).rejects.toThrow("unexpected quote query failure")
+
+    // A driver may reject with a non-Error value. Optional message access must
+    // stay safe, and the route must propagate rather than mask that failure.
+    const noMessageError = Object.create(null)
+    await expect(
+      quoteGet(makeRequest({ cursor }, noMessageError) as any, makeRes())
+    ).rejects.toBe(noMessageError)
   })
 
   test("contact detail: quote history failure surfaces 502 instead of empty history; success maps relations without person ids", async () => {
