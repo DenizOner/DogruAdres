@@ -1599,5 +1599,13 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(clearBlock).toContain("quoteSubmitting=false")
     const loadVehBlock = quotesScript.slice(quotesScript.indexOf("async function loadVehicleQuotes("), quotesScript.indexOf("async function loadVehicleQuotes(") + 220)
     expect(loadVehBlock).toContain("if(!vehicleId||vehicleId!==detailVehicleId)return;")
+
+    // Rehber writes that can archive, replace or add target cards must
+    // invalidate the quote selector cache, including CSV/XLSX and merge flows.
+    const contactsScript = readFileSync(join(__dirname, "../../../workspaces/features/contacts/script.ts"), "utf8")
+    const mergeBlock = contactsScript.slice(contactsScript.indexOf("const unmergeBtn"), contactsScript.indexOf("// CSV/XLSX import flow"))
+    expect(mergeBlock).toContain("refreshQuoteTargets(orgId,orgReq)")
+    const importBlock = contactsScript.slice(contactsScript.indexOf("// CSV/XLSX import flow"), contactsScript.length)
+    expect(importBlock).toContain("refreshQuoteTargets(orgId,organizationRequest)")
   })
 })
