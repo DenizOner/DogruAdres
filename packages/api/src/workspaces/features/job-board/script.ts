@@ -17,6 +17,10 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
   function jobBoardStatus(id,message){
     const node=el(id);if(node)node.textContent=String(message||'');
   }
+  function jobBoardListen(id,event,handler){
+    const node=el(id);
+    if(node&&typeof node.addEventListener==='function')node.addEventListener(event,handler);
+  }
   function jobBoardNode(tag,className,text){
     const node=document.createElement(tag);
     if(className)node.className=className;
@@ -501,20 +505,22 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
     }catch(error){jobBoardStatus('platform-job-board-status',jobBoardMessage(error,'Moderasyon kararı kaydedilemedi.'));}
   }
 
-  if(el('personal-job-search-form'))el('personal-job-search-form').addEventListener('submit',event=>{event.preventDefault();void searchPersonalJobListings();});
+  jobBoardListen('personal-job-search-form','submit',event=>{event.preventDefault();void searchPersonalJobListings();});
   if(el('personal-job-search-refresh'))el('personal-job-search-refresh').onclick=()=>void searchPersonalJobListings();
   if(el('personal-job-employment-add'))el('personal-job-employment-add').onclick=()=>el('personal-job-employment-rows').append(createJobEmploymentRow());
-  if(el('personal-job-profile-form'))el('personal-job-profile-form').addEventListener('submit',savePersonalJobProfile);
-  if(el('personal-job-profile-form')?.elements?.no_prior_experience)el('personal-job-profile-form').elements.no_prior_experience.addEventListener('change',event=>{
+  jobBoardListen('personal-job-profile-form','submit',savePersonalJobProfile);
+  const jobBoardProfileForm=el('personal-job-profile-form');
+  const jobBoardNoPriorExperience=jobBoardProfileForm?.elements?.no_prior_experience;
+  if(jobBoardNoPriorExperience&&typeof jobBoardNoPriorExperience.addEventListener==='function')jobBoardNoPriorExperience.addEventListener('change',event=>{
     const rows=el('personal-job-employment-rows');
     rows.hidden=event.target.checked;
     if(event.target.checked)rows.replaceChildren();
   });
   if(el('personal-job-apply'))el('personal-job-apply').onclick=()=>personalJobBoardListingId&&void applyPersonalJob(personalJobBoardListingId);
-  if(el('company-job-listing-form'))el('company-job-listing-form').addEventListener('submit',saveCompanyJobListing);
-  if(el('company-job-permission-create'))el('company-job-permission-create').addEventListener('submit',createJobPermissionGroup);
-  if(el('company-job-permission-edit'))el('company-job-permission-edit').addEventListener('submit',updateJobPermissionGroup);
-  if(el('company-job-permission-member'))el('company-job-permission-member').addEventListener('submit',changeJobPermissionMembership);
+  jobBoardListen('company-job-listing-form','submit',saveCompanyJobListing);
+  jobBoardListen('company-job-permission-create','submit',createJobPermissionGroup);
+  jobBoardListen('company-job-permission-edit','submit',updateJobPermissionGroup);
+  jobBoardListen('company-job-permission-member','submit',changeJobPermissionMembership);
   if(el('company-job-listing-refresh'))el('company-job-listing-refresh').onclick=()=>currentOrg&&void loadJobBoardOrganization(currentOrg,organizationRequest);
   if(el('company-job-listing-cancel'))el('company-job-listing-cancel').onclick=cancelCompanyJobListingEdit;
   if(el('platform-job-board-refresh'))el('platform-job-board-refresh').onclick=()=>void loadPlatformJobBoard();
