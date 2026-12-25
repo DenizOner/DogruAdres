@@ -41,7 +41,31 @@ const PROFILE_INPUT = {
 
 function makeDb(responses: unknown[][] = []) {
   const queue = [...responses]
-  const execute = jest.fn(async (_sql: string, _params?: unknown[]) => queue.shift() ?? [])
+  const execute = jest.fn(async (sql: string, params?: unknown[]) => {
+    const next = queue.shift() ?? []
+    // The service's audit INSERT uses RETURNING *. Reconstruct that persisted
+    // row from the real bound parameters so the canonical envelope projector
+    // receives a valid source record, not an ID-only placeholder.
+    if (sql.includes("insert into da_job_board_audit_event") && next.length > 0) {
+      const values = params ?? []
+      return [{
+        id: values[0],
+        module: values[1],
+        organization_id: values[2],
+        actor_person_id: values[3],
+        actor_type: values[4],
+        actor_id: values[5],
+        role_context: values[6],
+        action: values[7],
+        resource: values[8],
+        target_id: values[9],
+        occurred_at: new Date("2026-12-25T12:00:00.000Z"),
+        deleted_at: null,
+        changed_fields: JSON.parse(String(values[10] ?? "{}")),
+      }]
+    }
+    return next
+  })
   return { execute }
 }
 function context(db: ReturnType<typeof makeDb>) {
