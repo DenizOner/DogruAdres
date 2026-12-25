@@ -195,13 +195,18 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
       employment_history,
       expected_version:personalJobBoardProfileVersion
     };
+    const profileRequest=personalJobProfileRequest,person=currentPersonId;
     jobBoardStatus('personal-job-profile-status','Profil kaydediliyor…');
     try{
       const result=await api('/personal/job-profile',{method:'POST',body:JSON.stringify(body)});
+      if(profileRequest!==personalJobProfileRequest||person!==currentPersonId)return;
       if(!result||result.profile_completed!==true||!Number.isSafeInteger(result.version))throw new Error('Invalid profile response');
       personalJobBoardProfileVersion=result.version;
       jobBoardStatus('personal-job-profile-status','Aday profiliniz kaydedildi. Başvuru öncesinde cep telefonu ekleyin ve gerçek kişi kimliğinizi doğrulayın.');
-    }catch(error){jobBoardStatus('personal-job-profile-status',jobBoardMessage(error,'Aday profili kaydedilemedi.'));}
+    }catch(error){
+      if(profileRequest!==personalJobProfileRequest||person!==currentPersonId)return;
+      jobBoardStatus('personal-job-profile-status',jobBoardMessage(error,'Aday profili kaydedilemedi.'));
+    }
   }
 
   function checkedJobActions(form){
@@ -470,17 +475,17 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
         if(data.can_manage_applications===true){
           const actions=jobBoardNode('div','da-action-row');
           if(a.status==='submitted'){
-          for(const status of ['reviewing','accepted','rejected']){
-            const btn=jobBoardNode('button','da-btn da-btn-sm',status==='reviewing'?'İncelemede':status==='accepted'?'Kabul et':'Reddet');
-            btn.type='button';btn.onclick=()=>void updateCompanyJobApplication(a,status);actions.append(btn);
+            for(const status of ['reviewing','accepted','rejected']){
+              const btn=jobBoardNode('button','da-btn da-btn-sm',status==='reviewing'?'İncelemede':status==='accepted'?'Kabul et':'Reddet');
+              btn.type='button';btn.onclick=()=>void updateCompanyJobApplication(a,status);actions.append(btn);
+            }
+          }else if(a.status==='reviewing'){
+            for(const status of ['accepted','rejected']){
+              const btn=jobBoardNode('button','da-btn da-btn-sm',status==='accepted'?'Kabul et':'Reddet');btn.type='button';
+              btn.onclick=()=>void updateCompanyJobApplication(a,status);actions.append(btn);
+            }
           }
-        }else if(a.status==='reviewing'){
-          for(const status of ['accepted','rejected']){
-            const btn=jobBoardNode('button','da-btn da-btn-sm',status==='accepted'?'Kabul et':'Reddet');btn.type='button';
-            btn.onclick=()=>void updateCompanyJobApplication(a,status);actions.append(btn);
-          }
-        }
-          card.append(actions);
+          if(actions.childElementCount)card.append(actions);
         }
         host.append(card);
       }
