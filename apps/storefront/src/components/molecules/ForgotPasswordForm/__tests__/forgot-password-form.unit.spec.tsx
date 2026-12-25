@@ -19,7 +19,11 @@ mock.module("next/navigation", () => ({
   notFound: () => undefined,
 }))
 
-// Isolate the server-only request action. The contract test only renders links.
+// This isolated render test never invokes customer/session server actions.
+// The Next server-only marker package is not installed in the Storefront test runtime.
+mock.module("server-only", () => ({}))
+
+// Isolate the data action as an additional boundary; only link rendering is under test.
 mock.module("@/lib/data/customer", () => ({
   sendResetPasswordEmail: async () => ({ success: true }),
 }))
