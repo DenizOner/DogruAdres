@@ -36,10 +36,15 @@ export default class VehicleModuleService extends VehicleBaseService {
   // container (medusa-app-loader: asValue). The former setAuthorizationAdapter() pattern
   // stored request-scoped identity on a shared instance field — a concurrency hazard.
   // The adapter is now passed explicitly as a call parameter; no instance state is mutated.
-  private assertVehicleActor_(actor: VerifiedMutation, organizationId: string, operation?: string) {
+  private assertVehicleActor_(actor: VerifiedMutation, organizationId: string) {
+    // The request-scoped Policy A adapter is the sole authority for the action.
+    // Do not re-apply a legacy role shortcut here: current permission groups may
+    // explicitly grant vehicle.delete to a Member/Admin, and the L-point has
+    // already revalidated that grant while the vehicle row is locked.
     if (actor.organizationId !== organizationId || !actor.personId || !actor.actorId ||
-      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role) ||
-      (operation === "delete" && actor.role === "member")) throw new Error("VEHICLE_ACCESS_DENIED")
+      !["user", "member", "customer"].includes(actor.actorType) || !["owner", "admin", "member"].includes(actor.role)) {
+      throw new Error("VEHICLE_ACCESS_DENIED")
+    }
   }
 
   private async authorizeMutation_(operation: Operation, organizationId: string, adapter?: VehicleAuthorizationAdapter, context?: VehicleMutationContext): Promise<VerifiedMutation> {
@@ -74,7 +79,7 @@ export default class VehicleModuleService extends VehicleBaseService {
     // Final current-permission check AFTER lock/validation, BEFORE domain write.
     // ADR-0007 Policy A: adapter() is the L-point — called here, after FOR UPDATE, before write.
     const actor = await this.authorizeMutation_(operation, organizationId, adapter, sharedContext)
-    this.assertVehicleActor_(actor, organizationId, operation)
+    this.assertVehicleActor_(actor, organizationId)
     let vehicle: any
     if (operation === "create") vehicle = await this.createVehicles({ ...values!, organization_id: organizationId }, sharedContext)
     else if (operation === "update") vehicle = await this.updateVehicles({ id: existing.id, ...values! }, sharedContext)
@@ -114,6 +119,24 @@ export default class VehicleModuleService extends VehicleBaseService {
       const batch = await this.listVehicles(
         { organization_id: organizationId, deleted_at: null },
         { take: 100, skip },
+        sharedContext
+      )
+      if (!Array.isArray(batch) || batch.length === 0) break
+      all.push(...batch)
+      if (batch.length < 100) break
+      skip += batch.length
+    }
+    return all
+  }
+
+  /** Read every live and archived vehicle without relying on generated API defaults. */
+  async listAllVehicles(organizationId: string, @MedusaContext() sharedContext: Context = {}) {
+    const all: any[] = []
+    let skip = 0
+    while (true) {
+      const batch = await this.listVehicles(
+        { organization_id: organizationId },
+        { withDeleted: true, order: { created_at: "DESC" }, take: 100, skip },
         sharedContext
       )
       if (!Array.isArray(batch) || batch.length === 0) break
@@ -425,8 +448,14 @@ export default class VehicleModuleService extends VehicleBaseService {
     await manager.execute('SELECT id FROM da_vehicle WHERE id = ? AND organization_id = ? FOR UPDATE', [vehicleId, organizationId])
     const actor = await this.authorizeMutation_("update", organizationId, adapter, sharedContext)
     this.assertVehicleActor_(actor, organizationId, "update")
-    const vehicles = await this.listVehicles({ id: vehicleId, organization_id: organizationId }, { withDeleted: true, take: 2 }, sharedContext)
-    if (vehicles.length !== 1) throw new Error("VEHICLE_NOT_FOUND")
+    // Normal user mutations must not alter historical assignments once a
+    // vehicle has been archived. System compensation uses a separate path.
+    const vehicles = await this.listVehicles(
+      { id: vehicleId, organization_id: organizationId, deleted_at: null },
+      { take: 2 },
+      sharedContext
+    )
+    if (vehicles.length !== 1 || vehicles[0].deleted_at) throw new Error("VEHICLE_NOT_FOUND")
     const existing = await this.listVehicleOrderAssignments_(
       { organization_id: organizationId, vehicle_id: vehicleId, order_item_id: orderItemId, unassigned_at: null, deleted_at: null },
       sharedContext
