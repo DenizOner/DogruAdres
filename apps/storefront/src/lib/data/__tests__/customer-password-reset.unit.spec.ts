@@ -55,7 +55,8 @@ describe("public password-reset email server action", () => {
 
     const result = await sendResetPasswordEmail("synthetic@example.invalid")
 
-    const actualInput = receivedInput as ResetPasswordInput
+    const actualInput = receivedInput
+    if (!actualInput) throw new Error("Customer password-reset SDK action was not called")
     expect(actualInput.$actorType).toBe("customer")
     expect(actualInput.$authProvider).toBe("emailpass")
     expect(actualInput.identifier).toBe("synthetic@example.invalid")
@@ -68,7 +69,8 @@ describe("public password-reset email server action", () => {
 
     const result = await customerModule.sendResetPasswordEmail("profile@example.invalid")
 
-    const actualInput = receivedInput as ResetPasswordInput
+    const actualInput = receivedInput
+    if (!actualInput) throw new Error("Customer compatibility wrapper did not call the SDK action")
     expect(actualInput.identifier).toBe("profile@example.invalid")
     expect(result).toEqual({ success: true, error: null })
   })
