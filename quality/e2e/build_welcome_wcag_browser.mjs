@@ -3,6 +3,7 @@
 // Only next/link and next/navigation are isolated for browser mounting.
 // This is a component accessibility regression, not full Next.js SSR or AT acceptance.
 import { build } from "esbuild";
+import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -109,9 +110,23 @@ const isolatedNext = {
       loader: "js",
       resolveDir: storefront,
     }));
-    plugin.onResolve({ filter: /^@\// }, (args) => ({
-      path: resolve(storefront, "src", args.path.slice(2)),
-    }));
+    plugin.onResolve({ filter: /^@\// }, (args) => {
+      // Plugin onResolve results are final paths; esbuild does not apply its
+      // normal extension/index probing after this callback. Resolve the same
+      // TypeScript candidates the application import convention expects.
+      const target = resolve(storefront, "src", args.path.slice(2));
+      const extensions = [".ts", ".tsx", ".js", ".jsx", ".mjs", ".json"];
+      const candidates = [
+        target,
+        ...extensions.map((extension) => target + extension),
+        ...extensions.map((extension) => join(target, "index" + extension)),
+      ];
+      const resolvedPath = candidates.find((candidate) => existsSync(candidate));
+      if (!resolvedPath) {
+        return { errors: [{ text: "Unable to resolve Storefront alias: " + args.path }] };
+      }
+      return { path: resolvedPath };
+    });
     plugin.onResolve({ filter: /^next\/navigation$/ }, () => ({
       path: "next-navigation-stub",
       namespace: "welcome-next-stub",
