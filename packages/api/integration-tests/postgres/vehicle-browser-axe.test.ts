@@ -188,7 +188,14 @@ async function run() {
         const out = incDel && orgId === "daorg_alpha"
           ? [...list, { id: "daveh_arch_1", organization_id: orgId, plate: "35 ARCH 99", plate_key: "35ARCH99", make: "Ford", model: "Transit", deleted_at: "2026-12-04T10:00:00.000Z" }]
           : list
-        res.end(JSON.stringify({ vehicles: out }))
+        // The vehicle console now consumes the server-owned Policy A
+        // capability projection rather than inferring delete rights from
+        // the role label. Alpha models an Owner grant; Beta models a Member
+        // without a vehicle.delete grant.
+        res.end(JSON.stringify({
+          permissions: { vehicle_delete: orgId === "daorg_alpha" },
+          vehicles: out,
+        }))
         return
       }
       if (req.method === "POST") vehiclePostRequests++
@@ -317,6 +324,9 @@ async function run() {
       alphaBtn.click();
 
       await waitFor(() => !document.getElementById('company-vehicles-panel').hidden && document.querySelectorAll('#company-vehicles-list li').length === 1 && document.querySelector('#company-vehicles-list li').textContent.includes('34 abc 123') && !!document.querySelector('#company-vehicles-list button'), 'Alpha seeded vehicle loaded');
+      if (![...document.querySelectorAll('#company-vehicles-list button')].some(b => b.textContent === 'Arşivle')) {
+        throw new Error('Alpha Owner vehicle.delete capability must expose the archive affordance');
+      }
 
       // VEH-01: equivalent P1 plate search
       const search = document.getElementById('company-vehicles-search');
