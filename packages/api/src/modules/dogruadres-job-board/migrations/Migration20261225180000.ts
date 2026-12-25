@@ -84,10 +84,8 @@ export class Migration20261225180000 extends Migration {
     this.addSql(`create unique index if not exists "IDX_da_job_application_listing_person_unique" on "da_job_application"("listing_id","person_id") where deleted_at is null;`)
   }
   override async down(): Promise<void> {
-    this.addSql(`drop table if exists "da_job_application" cascade;`)
-    this.addSql(`drop table if exists "da_job_real_person_proof" cascade;`)
-    this.addSql(`drop table if exists "da_job_candidate_employment" cascade;`)
-    this.addSql(`drop table if exists "da_job_candidate_profile" cascade;`)
-    this.addSql(`drop table if exists "da_job_listing" cascade;`)
+    // Candidate profiles, employment history and applications are personal
+    // records. Do not turn a deployment rollback into unapproved erasure.
+    throw new Error("Job Board personal records require the approved #589 retention and erasure process before schema removal")
   }
 }
