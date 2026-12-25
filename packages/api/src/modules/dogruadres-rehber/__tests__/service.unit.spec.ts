@@ -1121,6 +1121,47 @@ describe("RehberModuleService", () => {
     )
   })
 
+  it("REH-049 forwards optional contact type and lifecycle status into the canonical model lookup", async () => {
+    const { svc } = makeService()
+    const row = {
+      id: "dacnt_filtered_page",
+      _cursor_created_at: "2026-12-25T12:00:00.123456Z",
+    }
+    const contact = {
+      id: "dacnt_filtered_page",
+      organization_id: "daorg_1",
+      display_name: "Filtered Contact",
+      contact_type: "customer",
+      status: "active",
+      deleted_at: null,
+    }
+    const modelLookup = jest.fn(async () => [contact])
+    svc.rehberPageExecute_ = jest.fn(async (query: string) => {
+      expect(query).toContain('c."contact_type" = ?::text')
+      expect(query).toContain('c."status" = ?::text')
+      return [row]
+    })
+    svc.listOrgContacts = modelLookup
+
+    const page = await svc.listContactsPage(
+      "daorg_1",
+      { limit: 10, contact_type: "customer", status: "active" },
+      {} as any
+    )
+    expect(page.contacts.map((item: any) => item.id)).toEqual(["dacnt_filtered_page"])
+    expect(modelLookup).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organization_id: "daorg_1",
+        deleted_at: null,
+        id: { $in: ["dacnt_filtered_page"] },
+        contact_type: "customer",
+        status: "active",
+      }),
+      { take: 1 },
+      {}
+    )
+  })
+
   it("REH-049 normalizes each PostgreSQL row-result shape and empty model lookups", async () => {
     const { svc } = makeService()
     const cursorRow = {

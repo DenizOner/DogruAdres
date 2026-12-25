@@ -755,6 +755,22 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     expect(nestedOffsetPage.quotes.map((quote: any) => quote.id)).toEqual(["daqt_offset_nested"])
     expect(nestedOffsetPage.has_more).toBe(false)
 
+    // Also cover the legacy generated-service path that returns a flat row
+    // array (rather than MikroORM's nested [rows, count] shape).
+    ;(svc as any).listQuotes = async (_filters: any, config: any) => {
+      if (config.take === 0) return [[], 1]
+      return [{
+        id: "daqt_offset_flat",
+        status: "draft",
+        valid_until: new Date(Date.now() + 86400000),
+        created_at: new Date("2026-12-25T12:00:00.000Z"),
+        deleted_at: null,
+      }]
+    }
+    const flatOffsetPage = await svc.listLiveQuotes("daorg_01", null, { limit: 1, offset: 0 })
+    expect(flatOffsetPage.quotes.map((quote: any) => quote.id)).toEqual(["daqt_offset_flat"])
+    expect(flatOffsetPage.has_more).toBe(false)
+
     // Cursor mode fails closed rather than falling back to millisecond Date
     // serialization when PostgreSQL omits the precise ordering projection.
     ;(svc as any).quoteListPgExecute_ = async () => [

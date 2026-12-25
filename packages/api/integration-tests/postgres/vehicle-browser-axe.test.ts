@@ -93,6 +93,9 @@ async function run() {
       }
       res.end(JSON.stringify({
         contacts: [{ id: "dacnt_1", display_name: "Ali Kaya", contact_type: "person", status: "active" }],
+        // Match the real Rehber cursor contract; the quote selector refuses
+        // to use a first page that lacks an explicit continuation boundary.
+        page: { limit: 50, has_more: false, next_cursor: null },
       }))
       return
     }
