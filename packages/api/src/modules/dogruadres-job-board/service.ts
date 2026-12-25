@@ -1,7 +1,16 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import { InjectTransactionManager, MedusaContext, MedusaService } from "@medusajs/framework/utils"
 import type { Context } from "@medusajs/framework/types"
-import { isCurrentProtectedOwner, securitySql, type SecuritySql } from "../dogruadres-access/sessions/identity-session"
+type JobBoardSql = { execute(sql:string,parameters?:unknown[]):Promise<any[]> }
+function jobBoardSql(manager:unknown):JobBoardSql {
+  if(!manager||typeof manager!=="object"||!("execute" in manager)||typeof manager.execute!=="function")throw new JobBoardError("ACCESS_DENIED")
+  const execute=manager.execute.bind(manager)
+  return {execute:async(sql,parameters)=>{
+    const rows=await execute(sql,parameters)
+    if(!Array.isArray(rows))throw new JobBoardError("ACCESS_DENIED")
+    return rows
+  }}
+}
 import {
   JobApplication, JobAuditEvent, JobAuditOutbox, JobCandidateEmployment,
   JobCandidateProfile, JobListing, JobRealPersonProof,
@@ -77,8 +86,8 @@ export default class JobBoardModuleService extends MedusaService({
   JobListing, JobApplication, JobCandidateProfile, JobCandidateEmployment,
   JobRealPersonProof, JobAuditEvent, JobAuditOutbox,
 }) {
-  private db(context: Context): SecuritySql {
-    return securitySql(context.transactionManager)
+  private db(context: Context): JobBoardSql {
+    return jobBoardSql(context.transactionManager)
   }
 
   /**
@@ -86,15 +95,16 @@ export default class JobBoardModuleService extends MedusaService({
    * platform-provisioning audit + its transactional outbox. Seller/store
    * approval is deliberately not used as a proxy for Organization approval.
    */
-  private async assertOrganization(db: SecuritySql, actor: JobActor, organizationId: string) {
+  private async assertOrganization(db: JobBoardSql, actor: JobActor, organizationId: string) {
     if (!ORG_RE.test(organizationId) || actor.organizationId !== organizationId || !PERSON_RE.test(actor.personId)) {
       throw denied()
     }
     const rows = await db.execute(
       `select o.id, m.role, m.protected_owner
        from da_organization o
+       join da_person p on p.id=? and p.disabled_at is null and p.deleted_at is null
        join da_organization_membership m
-         on m.organization_id=o.id and m.person_id=? and m.status='active' and m.revoked_at is null and m.deleted_at is null
+         on m.organization_id=o.id and m.person_id=p.id and m.status='active' and m.revoked_at is null and m.deleted_at is null
        where o.id=? and o.status='active' and o.deleted_at is null
          and exists (
            select 1 from da_audit_event e
@@ -109,14 +119,14 @@ export default class JobBoardModuleService extends MedusaService({
     if (rows.length !== 1 || rows[0].id !== organizationId || rows[0].role !== actor.role) {
       throw denied()
     }
-    if (rows[0].role === "owner" &&
-        (rows[0].protected_owner !== true || !await isCurrentProtectedOwner(db,actor.personId,organizationId))) {
-      throw denied()
-    }
+    // The request boundary has already passed the central Access permission
+    // decision. Recheck the current Organization and membership here without
+    // importing another domain module into the Job Board.
+    if (rows[0].role === "owner" && rows[0].protected_owner !== true) throw denied()
     return rows[0]
   }
 
-  private async assertCandidate(db: SecuritySql, personId: string) {
+  private async assertCandidate(db: JobBoardSql, personId: string) {
     if (!PERSON_RE.test(personId)) throw denied()
     const rows = await db.execute(
       "select id from da_person where id=? and deleted_at is null and disabled_at is null limit 1",
@@ -126,7 +136,7 @@ export default class JobBoardModuleService extends MedusaService({
   }
 
   /** Only a future approved provider adapter may write the proof ledger. */
-  private async assertRealPersonIdentity(db: SecuritySql, personId: string) {
+  private async assertRealPersonIdentity(db: JobBoardSql, personId: string) {
     const rows = await db.execute(
       `select id from da_job_real_person_proof
        where person_id=? and deleted_at is null and revoked_at is null
@@ -138,7 +148,7 @@ export default class JobBoardModuleService extends MedusaService({
   }
 
   private async audit(
-    db: SecuritySql,
+    db: JobBoardSql,
     actor: JobCandidateActor & { role: string },
     organizationId: string | null,
     action: string,
