@@ -20,6 +20,13 @@ Because subsequent sections reuse in-memory state (`A`, `B`, `browser`, `staff`,
 3. **PR #924:** `packages/api/integration-tests/postgres/fixtures/coowner-closing-notice-suite.ts` (`runCoownerClosingNoticeSuite`)
 4. **PR #925:** `packages/api/integration-tests/postgres/fixtures/buyer-order-history-suite.ts` (`runBuyerOrderHistorySuite`)
 5. **PR #926:** `packages/api/integration-tests/postgres/fixtures/seller-day31-approval-suite.ts` (`runSellerDay31ApprovalSuite`, preserving the `chrome-scenario-manifest.json` marker via `onDay31Verified`)
+6. **PR #929:** `packages/api/integration-tests/postgres/fixtures/store-name-transfer-suite.ts` (`runStoreNameTransferSuite`)
+7. **Batch PR (current):**
+   - `packages/api/integration-tests/postgres/fixtures/store-name-race-suite.ts` (`runStoreNameRaceSuite`)
+   - `packages/api/integration-tests/postgres/fixtures/foreign-order-history-suite.ts` (`runForeignHistoricalOrderCheck`, `runAuthorizedForeignHistoricalOrderCheck`)
+   - `packages/api/integration-tests/postgres/fixtures/scheduled-seller-window-suite.ts` (`runScheduledSellerWindowSuite`)
+
+All major suite-level calls inside `store-ui.exec.ts` are now extracted into reusable orchestrators under `packages/api/integration-tests/postgres/fixtures/`.
 
 ## Remaining Prerequisite Before Workflow Splitting
 
@@ -39,6 +46,13 @@ The remaining inline sections of `store-ui.exec.ts` still share live in-memory b
   3. `64.2s` (`#193`) — `PASS B22 Store price group F-01/F-02`
   4. `56.4s` (`#107`) — `PASS B22 Chrome/HTTPS/PG16: two independent strong Staff Persons race`
   5. `51.4s` (`#23`) — `PASS B22 Chrome: same-name active Members`
+
+## Measured 50% Split Boundary (`CHROME_CORE_SHARD`)
+
+- **Midpoint marker:** `PASS B22 official Redis provider: independent process exit, live-lock denial, automatic TTL recovery; native Mercur Cart checkout NOT TESTED on Redis` (`store-ui.exec.ts` line `5553`, `~11.0 min / 21.8 min`).
+- **Shard selector helper:** `packages/api/integration-tests/postgres/fixtures/chrome-core-shard.ts` (`resolveChromeCoreShard`), defaulting to `"all"` and failing closed on unknown values. Valid values: `all`, `q1-q2`, `q3-q4`.
+- **Runtime wiring:** `store-ui.exec.ts` validates `process.env.CHROME_CORE_SHARD` at startup via `resolveChromeCoreShard(...)` and returns cleanly (running full `finally` cleanup) right after the midpoint marker when `CHROME_CORE_SHARD=q1-q2`.
+- **Contract tests:** `quality/ci/chrome-core-shard.test.mjs` (`3/3 PASS`).
 
 ## Contract Files to Update per Extracted Shard
 
