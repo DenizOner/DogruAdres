@@ -535,9 +535,14 @@ export default class QuoteModuleService extends QuoteBaseService {
       const lastCursorTime = last && typeof last._cursor_created_at === "string" &&
         Number.isFinite(Date.parse(last._cursor_created_at))
         ? last._cursor_created_at
-        : last ? cursorTimeOf(last.created_at) : null
-      nextCursor = hasMore && last && lastCursorTime
-        ? encodeQuoteCursor({ t: lastCursorTime, id: String(last.id) })
+        : null
+      // Never downgrade cursor precision to JavaScript Date milliseconds:
+      // the SQL projection is the ordering authority for this page.
+      if (hasMore && (!last || !lastCursorTime || !last.id)) {
+        throw new Error("QUOTE_CURSOR_ROW_INVALID")
+      }
+      nextCursor = hasMore && last
+        ? encodeQuoteCursor({ t: lastCursorTime!, id: String(last.id) })
         : null
     } else {
       // Backward-compatible offset path for older clients. New workspace
