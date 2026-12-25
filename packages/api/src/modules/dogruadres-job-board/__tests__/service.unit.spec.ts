@@ -248,9 +248,23 @@ describe("Job Board durable audit outbox API", () => {
       .toEqual({ state: "valid", event })
     expect(await instance.readClaimedJobBoardAudit({ id: "outbox", leaseToken: "bad" }, context(makeDb([]))))
       .toEqual({ state: "lost" })
-    expect(await instance.acknowledgeJobBoardAudit({ id: "outbox", leaseToken: "lease" }, context(makeDb([[{ id: "outbox" }])))).toBe(true)
-    expect(await instance.deferJobBoardAudit({ id: "outbox", leaseToken: "lease", attempt: 1 }, "INDEX_UNAVAILABLE", context(makeDb([[{ id: "outbox" }])))).toBe(true)
-    expect(await instance.quarantineJobBoardAudit({ id: "outbox", leaseToken: "lease" }, "SOURCE_INVALID", context(makeDb([[{ id: "outbox" }])))).toBe(true)
+    const ack = await instance.acknowledgeJobBoardAudit(
+      { id: "outbox", leaseToken: "lease" },
+      context(makeDb([[{ id: "outbox" }]])),
+    )
+    const deferred = await instance.deferJobBoardAudit(
+      { id: "outbox", leaseToken: "lease", attempt: 1 },
+      "INDEX_UNAVAILABLE",
+      context(makeDb([[{ id: "outbox" }]])),
+    )
+    const quarantined = await instance.quarantineJobBoardAudit(
+      { id: "outbox", leaseToken: "lease" },
+      "SOURCE_INVALID",
+      context(makeDb([[{ id: "outbox" }]])),
+    )
+    expect(ack).toBe(true)
+    expect(deferred).toBe(true)
+    expect(quarantined).toBe(true)
     expect(await instance.claimJobBoardAuditOutbox(context(makeDb([])))).toBeNull()
   })
 
