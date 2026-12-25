@@ -8,13 +8,13 @@ import { Migration } from "@medusajs/framework/mikro-orm/migrations"
 export class Migration20261225000002 extends Migration {
   override async up(): Promise<void> {
     this.addSql(`CREATE INDEX IF NOT EXISTS "IDX_da_quote_org_created_live"
-      ON "da_quote" ("organization_id", "created_at" DESC, "id" DESC)
+      ON "da_quote" ("organization_id", "created_at", "id")
       WHERE "deleted_at" IS NULL;`)
     this.addSql(`CREATE INDEX IF NOT EXISTS "IDX_da_quote_org_vehicle_created_live"
-      ON "da_quote" ("organization_id", "vehicle_id", "created_at" DESC, "id" DESC)
+      ON "da_quote" ("organization_id", "vehicle_id", "created_at", "id")
       WHERE "deleted_at" IS NULL;`)
     this.addSql(`CREATE INDEX IF NOT EXISTS "IDX_da_quote_org_target_created_live"
-      ON "da_quote" ("organization_id", "target_contact_id", "created_at" DESC, "id" DESC)
+      ON "da_quote" ("organization_id", "target_contact_id", "created_at", "id")
       WHERE "deleted_at" IS NULL;`)
   }
 
