@@ -287,9 +287,11 @@ export const PATCH = async (req: MedusaRequest, res: MedusaResponse) => {
 /**
  * DELETE /organization/vehicles — Foundation Policy A entegrasyonu (ADR-0007, #35, #221)
  *
- * Flow: same as PATCH, then deleteVehicle → 204
- * Only Owner role may delete; member deletion is rejected by the service layer (VEHICLE_ACCESS_DENIED).
- * See POST for two-call L-point flow and concurrency notes.
+ * Flow: same as PATCH, then deleteVehicle → 204.
+ * The Policy A L-point allows a protected Owner or a current explicit
+ * permission-group grant; role labels alone never authorize deletion.
+ * The domain service trusts this verified decision and does not re-apply
+ * legacy role-only restrictions.
  */
 export const DELETE = async (req: MedusaRequest, res: MedusaResponse) => {
   res.setHeader("Cache-Control", "no-store")
