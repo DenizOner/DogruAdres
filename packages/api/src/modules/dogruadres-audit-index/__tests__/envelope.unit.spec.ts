@@ -1,4 +1,4 @@
-import { envelopeFingerprint, projectFoundationAuditEvent, projectHrAuditEvent, validateAuditIndexEnvelope } from "../envelope"
+import { envelopeFingerprint, projectFoundationAuditEvent, projectHrAuditEvent, projectJobBoardAuditEvent, validateAuditIndexEnvelope } from "../envelope"
 
 export const source = () => ({
   id: "daaud_example", module: "dogruadres-access", organization_id: "daorg_example",
@@ -8,6 +8,41 @@ export const source = () => ({
 })
 
 describe("Audit Index version 1 validation and redaction", () => {
+  it("projects candidate-profile audits without copying employment or contact data into the Index", () => {
+    const event={
+      id:"dajev_candidate_private",module:"dogruadres-job-board",organization_id:null,
+      actor_person_id:"daprs_candidate",actor_type:"user",actor_id:"user_candidate",
+      role_context:"candidate",action:"job.candidate_profile_updated",
+      resource:"candidate-profile",target_id:"dajcp_candidate",
+      occurred_at:new Date("2026-12-25T10:00:00.000Z"),deleted_at:null,
+      changed_fields:["summary","employment_history"],
+      summary:"private summary",employer_name:"private employer",
+      mobile_phone:"+905551112233",email:"private@example.invalid",
+    }
+    const projected=projectJobBoardAuditEvent(event)
+    expect(projected.source_module).toBe("dogruadres-job-board")
+    expect(projected.organization_id).toBe("personal")
+    expect(projected.actor.role_context).toBe("candidate")
+    expect(validateAuditIndexEnvelope(projected)).toEqual(projected)
+    const wire=JSON.stringify(projected)
+    for(const secret of ["private summary","private employer","+905551112233","private@example.invalid"]) {
+      expect(wire).not.toContain(secret)
+    }
+  })
+
+  it("accepts moderator decisions only from platform_staff and rejects unregistered Job actions", () => {
+    const event={
+      id:"dajev_moderation",module:"dogruadres-job-board",organization_id:"daorg_company",
+      actor_person_id:"daprs_staff",actor_type:"user",actor_id:"user_staff",
+      role_context:"platform_staff",action:"job.listing_approve",resource:"listing",
+      target_id:"dajob_listing",occurred_at:new Date("2026-12-25T10:00:00.000Z"),deleted_at:null,
+    }
+    expect(projectJobBoardAuditEvent(event).actor.role_context).toBe("platform_staff")
+    expect(()=>projectJobBoardAuditEvent({...event,role_context:"member"})).toThrow()
+    expect(()=>projectJobBoardAuditEvent({...event,action:"job.secret_export"})).toThrow()
+    expect(()=>projectJobBoardAuditEvent({...event,deleted_at:new Date()})).toThrow()
+  })
+
   it("preserves canonical source identity and normalizes a Date timestamp", () => {
     const e = projectFoundationAuditEvent(source())
     expect(e.source_event_id).toBe("daaud_example")

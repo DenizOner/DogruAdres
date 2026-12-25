@@ -24,6 +24,7 @@ import { BuyerOperations } from './commerce/buyer/buyer-operations'
 import { RehberPermissionOperations } from './commerce/rehber/rehber-permission-operations'
 import { authorizedRehberOrganizationDecision } from './commerce/rehber/rehber-permission'
 import { authorizedHrOrganizationDecision, resolveHrTargetMembership, verifiedActiveHrMembership, type HrPermission } from './commerce/hr/hr-permission'
+import { authorizedJobOrganizationDecision, type JobPermission } from "./commerce/job/job-permission"
 import { ProductDraftOperations } from './commerce/products/product-draft-operations'
 import { LauncherOperations } from './launchers/launcher-operations'
 import { NativeMfaOperations } from './mfa/native-mfa-operations'
@@ -401,6 +402,10 @@ export default class DogruAdresAccessModuleService extends MedusaService({ Perso
   async personalAuthorizedRehberDecision( token:string,organizationId:string,action:"contacts.read"|"contacts.manage"|"contacts.create"|"contacts.update"|"contacts.archive"|"contacts.delete"|"contacts.merge"|"contacts.identity.link"|"contacts.sensitive.read"|"contacts.sensitive.manage"|"contacts.import", @MedusaContext() context:Context={} ) { return authorizedRehberOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
   @InjectTransactionManager()
   async personalAuthorizedHrDecision( token:string,organizationId:string,action:HrPermission, @MedusaContext() context:Context={} ) { return authorizedHrOrganizationDecision(securitySql(context.transactionManager), token, organizationId, action) }
+  @InjectTransactionManager()
+  async personalAuthorizedJobDecision(token:string,organizationId:string,action:JobPermission,@MedusaContext() context:Context={}) {
+    return authorizedJobOrganizationDecision(securitySql(context.transactionManager),token,organizationId,action)
+  }
   @InjectTransactionManager()
   async personalVerifiedHrMembership( token:string,organizationId:string, @MedusaContext() context:Context={} ) { return verifiedActiveHrMembership(securitySql(context.transactionManager), token, organizationId) }
   @InjectTransactionManager()

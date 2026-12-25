@@ -92,7 +92,8 @@ export const scriptInvitations: string = `  async function links(){
     'org-stores':{label:'Mağazalar',target:'org-stores-panel'},
     'product-drafts':{label:'Ürün taslakları',target:'product-draft-panel'},
     buyer:{label:'Satın alma',target:'buyer-context-panel'},
-    'audit-timeline':{label:'Denetim zaman çizelgesi',target:'audit-timeline-section'}
+    'audit-timeline':{label:'Denetim zaman çizelgesi',target:'audit-timeline-section'},
+    'job-board':{label:'İş ilanları',target:'job-organization-panel'}
   };
   if(el('accept-invitation-btn'))el('accept-invitation-btn').onclick=async()=>{
     const token=invitationToken;

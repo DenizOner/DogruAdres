@@ -12,7 +12,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
     return data && data.organization_id===org &&
       Number.isSafeInteger(data.version) && data.version>=0 &&
       Array.isArray(data.available_ids) && data.available_ids.length>=1 &&
-      data.available_ids.length<=8 &&
+      data.available_ids.length<=9 &&
       Array.isArray(data.app_ids) &&
       data.app_ids.length===data.available_ids.length &&
       Array.isArray(data.collapsed_ids) &&
@@ -324,9 +324,18 @@ export const scriptLaunchers: string = `  let companyMove=null;
       link.type='button';link.dataset.companyAction='open';
       link.textContent=meta.label+' bölümüne git';
       link.hidden=hidden;link.disabled=companyLauncherBusy;
-      link.onclick=()=>{
+      link.onclick=async()=>{
         if(companyLauncherData!==data||companyLauncherBusy||!currentPersonId||!currentOrg||
            document.hidden||el('workspace').hidden||el('company-launcher-panel').hidden||link.hidden||link.disabled)return;
+        const org=currentOrg,orgRequest=organizationRequest,person=currentPersonId;
+        const epoch=viewEpoch,seq=companyLauncherRequest;
+        if(id==='job-board'){
+          if(typeof loadOrganizationJobs!=='function')return;
+          const opened=await loadOrganizationJobs(org,orgRequest);
+          if(!opened||companyLauncherData!==data||seq!==companyLauncherRequest||
+             epoch!==viewEpoch||person!==currentPersonId||currentOrg!==org||
+             orgRequest!==organizationRequest||document.hidden||el('workspace').hidden)return;
+        }
         const target=document.getElementById(meta.target);
         if(!target||target.hidden||target.closest('[hidden]')||target.classList.contains('da-collapsed-section')){
           el('company-launcher-status').textContent=
@@ -372,7 +381,8 @@ export const scriptLaunchers: string = `  let companyMove=null;
     'session-policy':{label:'Oturum zaman aşımı politikası',target:'platform-session-policy-panel'},
     'platform-smtp':{label:'Platform SMTP ve bildirim ayarları',target:'smtp-platform'},
     'store-policy':{label:'Şirket mağaza başvuru hakkı yönetimi',target:'platform-store-policy-panel'},
-    'catalog-merges':{label:'Kanonik ürün eşleme',target:'catalog-merges-panel',href:'/dashboard/catalog-merges'}
+    'catalog-merges':{label:'Kanonik ürün eşleme',target:'catalog-merges-panel',href:'/dashboard/catalog-merges'},
+    'job-moderation':{label:'İş ilanları moderasyonu',target:'job-moderation-panel'}
   };
   function clearPlatformLauncher(){
     if(typeof clearNameTransfer==='function')clearNameTransfer();
@@ -388,7 +398,7 @@ export const scriptLaunchers: string = `  let companyMove=null;
     return data &&
       Number.isSafeInteger(data.version) && data.version>=0 &&
       Array.isArray(data.available_ids) && data.available_ids.length>=1 &&
-      data.available_ids.length<=12 &&
+      data.available_ids.length<=13 &&
       Array.isArray(data.app_ids) &&
       data.app_ids.length===data.available_ids.length &&
       Array.isArray(data.collapsed_ids) &&
@@ -574,6 +584,11 @@ export const scriptLaunchers: string = `  let companyMove=null;
         }
         if(id==='store-policy'&&el('platform-store-policy-panel')?.hidden){
           el('platform-store-policy-open')?.click();
+        }
+        if(id==='job-moderation'){
+          if(typeof loadPlatformJobModeration!=='function')return;
+          const opened=await loadPlatformJobModeration();
+          if(!opened||!live())return;
         }
         const target=document.getElementById(meta.target);
         if(!target||target.hidden){

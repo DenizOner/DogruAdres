@@ -2,6 +2,7 @@ import { renderShellHeader, htmlShellHeader } from "../shell/header";
 import { htmlAuth } from "../../features/identity/auth-html";
 import { htmlProfileSecurity, htmlPlatformSecurity } from "../../features/identity/profile-security-html";
 import { htmlInvitations } from "../../features/invitations/html";
+import { htmlPersonalJobs, htmlOrganizationJobs, htmlPlatformJobs } from "../../features/jobs/html";
 import {
   htmlPersonalOrgDrafts,
   htmlClosingEmailRecipient,
@@ -10,6 +11,7 @@ import {
   htmlOrganizationLauncherAndDetail,
   htmlPlatformClosingPanels,
   htmlCompanyModules,
+  htmlOrganizationJobs,
   htmlOrganizationsLaunchers,
 } from "./organizations-launchers";
 import { htmlOrgMemberships, htmlPlatformMemberships, htmlMemberships } from "../../features/memberships/html";
@@ -30,6 +32,7 @@ export const personalConsoleHtml: string = [
   renderShellHeader("Kişisel çalışma alanı", false),
   htmlAuth,
   htmlProfileSecurity,
+  htmlPersonalJobs,
   htmlInvitations,
   htmlClosingEmailRecipient,
   htmlPersonalOrgDrafts,
@@ -65,6 +68,7 @@ export const platformConsoleHtml: string = [
   htmlPlatformStores,
   htmlPlatformMemberships,
   htmlPlatformExtras,
+  htmlPlatformJobs,
   htmlPlatformProvision,
   htmlShellLogoutClose,
 ].join("\n");

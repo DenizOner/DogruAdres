@@ -103,14 +103,14 @@ export async function verifyB20CompanyLauncher(input:{
       if(body)req.write(body)
       req.end()
     })
-  const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
-  const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
+  const defaults=["organization","vehicles","memberships","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
+  const reordered=["organization","memberships","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline","job-board"]
   const otherOrder=["memberships","organization","vehicles","store-applications","org-stores","product-drafts","buyer","audit-timeline"]
   try{
     const xGamma=await get(owner,organizationId)
     const xSecond=await get(owner,secondOrg.id)
     const yGamma=await get(other,organizationId)
-    const ordinaryDefaults=defaults.filter(id=>id!=="memberships"&&id!=="audit-timeline")
+    const ordinaryDefaults=defaults.filter(id=>id!=="memberships"&&id!=="audit-timeline"&&id!=="job-board")
     assert.equal(ordinaryDefaults.length,6)
     const nonOwner=await get(owner,ordinaryOrg.id)
     assert.equal(nonOwner.status,200)
@@ -216,20 +216,25 @@ export async function verifyB20CompanyLauncher(input:{
     const targetIds:Record<string,string>={
       organization:"detail",vehicles:"company-vehicles-panel",memberships:"memberships",
       "store-applications":"store-application-panel","org-stores":"org-stores-panel",
-      "product-drafts":"product-draft-panel",buyer:"buyer-context-panel","audit-timeline":"audit-timeline-section"
+      "product-drafts":"product-draft-panel",buyer:"buyer-context-panel","audit-timeline":"audit-timeline-section",
+      "job-board":"job-organization-panel"
     }
     // Independent expected targets; never read the mapping under test.
     const verifyOpenTargets=async(org:string,ids:string[],role:string)=>{
       const before=owner.companyLauncherPosts
       const buyerStatus=await owner.callFunction(
         "async function(org){const r=await fetch('/organization/buyer-context?organization_id='+encodeURIComponent(org));return r.status}",org)
+      const jobStatus=await owner.callFunction(
+        "async function(org){const r=await fetch('/organization/jobs?organization_id='+encodeURIComponent(org));return r.status}",org)
       assert.ok([200,403].includes(buyerStatus),"Real Buyer permission must be a definite allow/deny")
+      assert.ok([200,403].includes(jobStatus),"Real Job Board permission must be a definite allow/deny")
       if(role==="owner")assert.equal(buyerStatus,200,"Protected Owner has the approved Buyer action")
+      if(role==="owner")assert.equal(jobStatus,200,"Protected Owner has the approved Job Board actions")
       for(const id of ids){
         const target=targetIds[id]
         assert.ok(target,"Approved launcher ID needs a concrete target")
         const selector="#company-launcher-list > li[data-company-app="+id+"] button[data-company-action=open]"
-        const allowed=!(id==="buyer"&&buyerStatus===403)&&!(id==="store-applications"&&role==="admin")
+        const allowed=!(id==="buyer"&&buyerStatus===403)&&!(id==="store-applications"&&role==="admin")&&!(id==="job-board"&&jobStatus===403)
         const state=await owner.callFunction(
           "function(id){const t=document.getElementById(id);return {exists:!!t,hidden:t?.hidden===true}}",target)
         assert.equal(state.exists,true,"Target must be in the actual Organization document")
@@ -359,10 +364,10 @@ export async function verifyB20CompanyLauncher(input:{
       "return {list:!!list,role:p.getAttribute('role'),"+
       "handles:list.querySelectorAll('button[data-company-action=move][aria-pressed=false][aria-describedby=company-launcher-move-help]').length,"+
       "separate:list.querySelectorAll('button[data-company-action=up],button[data-company-action=down]').length}})()")
-    assert.deepEqual(accessible,{list:true,role:"status",handles:8,separate:0})
-    assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list button[data-company-action=position][aria-expanded=false]').length"),8)
+    assert.deepEqual(accessible,{list:true,role:"status",handles:9,separate:0})
+    assert.equal(await owner.eval("document.querySelectorAll('#company-launcher-list button[data-company-action=position][aria-expanded=false]').length"),9)
     await verifyOpenTargets(organizationId,defaults,"owner")
-    assert.equal((await get(owner,organizationId)).body.version,0,"All eight target activations are read-only")
+    assert.equal((await get(owner,organizationId)).body.version,0,"All nine target activations are read-only")
     const moveHandle="#company-launcher-list > li[data-company-app=memberships] button[data-company-action=move]"
     const launcherPostCount=()=>owner.companyLauncherPosts
     const beforeCancel=launcherPostCount()

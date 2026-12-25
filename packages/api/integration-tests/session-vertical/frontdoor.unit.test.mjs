@@ -6,6 +6,31 @@ import {once} from 'node:events'
 import {allowedPublicRequest,startFrontdoor} from '../../scripts/personal-frontdoor.mjs'
 import contracts from './public-route-contract.js'
 
+test("Job Board routes relay only exact methods and canonical identifiers",()=>{
+  assert.equal(allowedPublicRequest("GET","/personal/jobs"),true)
+  assert.equal(allowedPublicRequest("POST","/personal/jobs"),false)
+  assert.equal(allowedPublicRequest("GET","/personal/job-profile"),true)
+  assert.equal(allowedPublicRequest("POST","/personal/job-profile"),true)
+  for(const method of ["GET","POST"]){
+    assert.equal(allowedPublicRequest(method,"/personal/jobs/dajob_listing_1"),true)
+    assert.equal(allowedPublicRequest(method,"/organization/jobs"),true)
+    assert.equal(allowedPublicRequest(method,"/platform/jobs"),true)
+  }
+  for(const method of ["HEAD","OPTIONS","PUT","PATCH","DELETE"]){
+    assert.equal(allowedPublicRequest(method,"/personal/jobs/dajob_listing_1"),false)
+    assert.equal(allowedPublicRequest(method,"/personal/job-profile"),false)
+    assert.equal(allowedPublicRequest(method,"/organization/jobs"),false)
+    assert.equal(allowedPublicRequest(method,"/platform/jobs"),false)
+  }
+  for(const path of [
+    "/personal/jobs/unknown_1","/personal/jobs/dajob_listing_1/",
+    "/organization/jobs/","/platform/jobs/","/personal/job-profile/",
+  ]){
+    assert.equal(allowedPublicRequest("GET",path),false)
+    assert.equal(allowedPublicRequest("POST",path),false)
+  }
+})
+
 test("Owner temporary pause permits only exact GET/POST first-party relay",()=>{
   for(const method of ["GET","POST"])
     assert.equal(allowedPublicRequest(method,"/organization/store-owner-pause"),true)

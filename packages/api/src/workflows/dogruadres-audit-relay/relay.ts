@@ -1,7 +1,19 @@
 import type { OutboxClaim, DeliveryErrorCode } from "../../modules/dogruadres-audit-index/delivery-policy"
-import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, projectQuoteAuditEvent, projectCatalogMergeAuditEvent, projectHrAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
+import { projectFoundationAuditEvent, projectVehicleAuditEvent, projectRehberAuditEvent, projectInventoryAuditEvent, projectQuoteAuditEvent, projectCatalogMergeAuditEvent, projectHrAuditEvent, projectJobBoardAuditEvent, type AuditIndexEnvelopeV1 } from "../../modules/dogruadres-audit-index/envelope"
 
 // Narrow module ports intentionally have NO Context/EntityManager parameter.
+export interface JobBoardAuditRelaySource {
+  claimJobBoardAuditOutbox(): Promise<OutboxClaim | null>
+  readClaimedJobBoardAudit(claim: OutboxClaim): Promise<{state:"lost"|"invalid"}|{state:"valid";event:Record<string,unknown>}>
+  acknowledgeJobBoardAudit(claim: OutboxClaim): Promise<boolean>
+  deferJobBoardAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+  quarantineJobBoardAudit(claim: OutboxClaim, code: DeliveryErrorCode): Promise<boolean>
+}
+export interface JobBoardAuditRelayIndex {
+  inspectJobBoardAuditEvent(event: unknown): Promise<"missing"|"matching"|"conflict">
+  indexJobBoardAuditEvent(event: unknown): Promise<unknown>
+}
+
 export interface FoundationAuditRelaySource {
   claimFoundationAuditOutbox(): Promise<OutboxClaim | null>
   readClaimedFoundationAudit(claim: OutboxClaim): Promise<{ state: "lost" | "invalid" } | { state: "valid"; event: Record<string, unknown> }>
@@ -267,5 +279,23 @@ export async function relayOneCatalogMergeAudit(source: CatalogMergeAuditRelaySo
       indexFoundationAuditEvent: (event) => index.indexCatalogMergeAuditEvent(event),
     },
     projectCatalogMergeAuditEvent
+  )
+}
+
+
+export async function relayOneJobBoardAudit(source: JobBoardAuditRelaySource, index: JobBoardAuditRelayIndex): Promise<RelayOutcome> {
+  return relayOneAudit(
+    {
+      claim: () => source.claimJobBoardAuditOutbox(),
+      readClaimed: (c) => source.readClaimedJobBoardAudit(c),
+      acknowledge: (c) => source.acknowledgeJobBoardAudit(c),
+      defer: (c, code) => source.deferJobBoardAudit(c, code),
+      quarantine: (c, code) => source.quarantineJobBoardAudit(c, code),
+    },
+    {
+      inspectFoundationAuditEvent: (event) => index.inspectJobBoardAuditEvent(event),
+      indexFoundationAuditEvent: (event) => index.indexJobBoardAuditEvent(event),
+    },
+    projectJobBoardAuditEvent
   )
 }

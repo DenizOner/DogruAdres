@@ -24,6 +24,11 @@ describe("B20 live-only Person x Organization launcher preference contract", () 
     expect(owner).not.toContain("vendor")
     expect(owner).not.toContain("storefront")
   })
+  it("exposes Job Board only after an independent live permission", () => {
+    expect(companyLauncherAvailable("owner")).toContain("job-board")
+    expect(companyLauncherAvailable("member")).not.toContain("job-board")
+    expect(companyLauncherAvailable("member",true)).toContain("job-board")
+  })
   it("uses only current permitted functions for an untouched Person x Organization pair", () => {
     expect(companyLauncherProject(null, owner)).toEqual({
       app_ids: owner, collapsed_ids: [], available_ids: owner, version: 0,

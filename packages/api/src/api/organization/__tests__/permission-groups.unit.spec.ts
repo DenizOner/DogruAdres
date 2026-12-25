@@ -78,10 +78,10 @@ describe("KM permission-groups route contract (mock-only)", () => {
   })
 
   it("POST create_group delegates with cataloged actions only", async () => {
-    req.body = { action: "create_group", organization_id: org, name: "Satış", actions: ["vehicle.create", "quote.export"] }
+    req.body = { action: "create_group", organization_id: org, name: "İlan Yetkileri", actions: ["vehicle.create", "quote.export", "job.listings.manage", "job.applications.read"] }
     await POST(req, res)
     expect(service.personalCreatePermissionGroup).toHaveBeenCalledWith("synthetic-token", {
-      organization_id: org, name: "Satış", actions: ["vehicle.create", "quote.export"],
+      organization_id: org, name: "İlan Yetkileri", actions: ["vehicle.create", "quote.export", "job.listings.manage", "job.applications.read"],
     })
     expect(res.status).toHaveBeenCalledWith(201)
   })
