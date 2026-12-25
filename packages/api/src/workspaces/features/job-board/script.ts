@@ -390,7 +390,7 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
       if(capabilities.can_manage_listings===true&&item.status==='published'){
         const close=jobBoardNode('button','da-btn da-btn-sm','İlanı kapat');close.type='button';close.onclick=()=>void closeCompanyJobListing(item);actions.append(close);
       }
-      if(capabilities.can_read_applications===true&&(item.status==='published'||item.status==='closed')){
+      if(capabilities.can_read_applications===true&&['published','closed','suspended','removed'].includes(item.status)){
         const applications=jobBoardNode('button','da-btn da-btn-sm','Başvuruları görüntüle');applications.type='button';
         applications.onclick=()=>void loadCompanyJobApplications(item);actions.append(applications);
       }
