@@ -20,6 +20,13 @@ Because subsequent sections reuse in-memory state (`A`, `B`, `browser`, `staff`,
 3. **PR #924:** `packages/api/integration-tests/postgres/fixtures/coowner-closing-notice-suite.ts` (`runCoownerClosingNoticeSuite`)
 4. **PR #925:** `packages/api/integration-tests/postgres/fixtures/buyer-order-history-suite.ts` (`runBuyerOrderHistorySuite`)
 5. **PR #926:** `packages/api/integration-tests/postgres/fixtures/seller-day31-approval-suite.ts` (`runSellerDay31ApprovalSuite`, preserving the `chrome-scenario-manifest.json` marker via `onDay31Verified`)
+6. **PR #929:** `packages/api/integration-tests/postgres/fixtures/store-name-transfer-suite.ts` (`runStoreNameTransferSuite`)
+7. **Batch PR (current):**
+   - `packages/api/integration-tests/postgres/fixtures/store-name-race-suite.ts` (`runStoreNameRaceSuite`)
+   - `packages/api/integration-tests/postgres/fixtures/foreign-order-history-suite.ts` (`runForeignHistoricalOrderCheck`, `runAuthorizedForeignHistoricalOrderCheck`)
+   - `packages/api/integration-tests/postgres/fixtures/scheduled-seller-window-suite.ts` (`runScheduledSellerWindowSuite`)
+
+All major suite-level calls inside `store-ui.exec.ts` are now extracted into reusable orchestrators under `packages/api/integration-tests/postgres/fixtures/`.
 
 ## Remaining Prerequisite Before Workflow Splitting
 
