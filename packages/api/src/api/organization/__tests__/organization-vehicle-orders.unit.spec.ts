@@ -350,12 +350,12 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     // distinct from a missing cart/ownership proof and returns 404.
     querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
       if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
-      return [{
+      return { data: [{
         id: orderGroupId,
         cart_id: "cart_01",
         customer_id: "cus_01",
         orders: [],
-      }]
+      }] }
     })
     const missingOrderRes = makeRes()
     await POST(req, missingOrderRes)

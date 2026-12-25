@@ -819,4 +819,47 @@ describe("Vehicle Policy A adapter failure paths", () => {
   })
 })
 
+
+  it("returns 403 when Vehicle read permission is explicitly denied", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_read_denied")
+    const permission = jest.fn().mockResolvedValue(false)
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "mem_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "member" }],
+      }),
+      personalEffectivePermission: permission,
+    })
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      scope: { resolve: jest.fn() },
+    })
+    const res = makeRes()
+    await GET(req, res)
+    expect(permission).toHaveBeenCalledWith("damem_1", "vehicle.read")
+    expect(res._status).toBe(403)
+  })
+
+  it("returns 403 when the Vehicle read permission evaluator is unavailable", async () => {
+    ;(sessionToken as jest.Mock).mockReturnValue("tok_read_unavailable")
+    ;(access as jest.Mock).mockReturnValue({
+      personalOrganizations: jest.fn().mockResolvedValue({
+        person_id: "daprs_person1",
+        actor_type: "member",
+        actor_id: "mem_1",
+        organizations: [{ id: "daorg_01JBMX1234567890ABCDEFGH0", membership_id: "damem_1", role: "member" }],
+      }),
+      personalEffectivePermission: jest.fn().mockRejectedValue(new Error("permission store unavailable")),
+    })
+    const req = makeReq({
+      query: { organization: "daorg_01JBMX1234567890ABCDEFGH0" },
+      scope: { resolve: jest.fn() },
+    })
+    const res = makeRes()
+    await GET(req, res)
+    expect(res._status).toBe(403)
+  })
+
 })
