@@ -9,7 +9,7 @@ Root [AGENTS.md](../../../AGENTS.md) controls policy. This skill owns the task-l
 
 ## 0. Per-PR final GAP (mandatory before every merge)
 
-Before any PR merge, after normal independent source review (`REVIEW-PROVENANCE`) findings are adjudicated and applicable CI settles, the Task Lead writes the `da-learning-checkpoint` final record in the existing PR body. A genuinely separate read-only execution then performs the final GAP audit on exact HEAD/base and emits `TASK-GAP-AUDIT` bound to current feedbackVersion, ciEvidenceFingerprint and exact `learningCheckpointVersion` (from `review-gate.mjs snapshot`) in the canonical PR/Issue record. It independently re-derives original scope and acceptance criteria, traces changed files plus affected unchanged producers/consumers and callers/callees, backend/frontend/API/data/authorization/error-negative paths, actual test proof, prior reviewer finding closure, new debt/security risk and planned-but-unimplemented work. Reading only the diff is insufficient. The auditor is strictly read-only and never acts as a test runner.
+Before any PR merge, after normal independent source review (`REVIEW-PROVENANCE`) findings are adjudicated and applicable CI settles, the Task Lead writes the `da-learning-checkpoint` final record in the existing PR body. A separately tasked, strictly read-only reviewer execution then performs the final GAP audit on exact HEAD/base and emits `TASK-GAP-AUDIT` bound to current feedbackVersion, ciEvidenceFingerprint and exact `learningCheckpointVersion` (from `review-gate.mjs snapshot`) in the canonical PR/Issue record. If execution separation cannot be authenticated from available identity evidence, the report uses `independence: UNVERIFIED`; that annotation alone does not invalidate GAP PASS or block merge. A positively identified same-execution collision remains `NOT_INDEPENDENT` and cannot pass. It independently re-derives original scope and acceptance criteria, traces changed files plus affected unchanged producers/consumers and callers/callees, backend/frontend/API/data/authorization/error-negative paths, actual test proof, prior reviewer finding closure, new debt/security risk and planned-but-unimplemented work. Reading only the diff is insufficient. The auditor is strictly read-only and never acts as a test runner. The only per-PR exception is the strict low-risk documentation profile in root AGENTS.md: a full scoped independent document review plus applicable CI replaces the duplicate per-PR GAP and learning checkpoint. This does not waive any parent-task/integrated GAP, and all policy, architecture, CI, security, code, tests, operations and unknown changes remain on the full GAP path.
 
 The final GAP auditor must independently assess the PR-body learning checkpoint against source, original scope, all review/feedback findings and real test/CI evidence. For `no-material-learning`, verify that the rationale and deduplication search credibly explain why no durable lesson exists and do not omit material friction. For material outcomes, verify the observation, cause status and uncertainty, control gap, corrective action, prevention mechanism, verification status and evidence; distinguish a diagnosed root cause from a hypothesis and a proposed safeguard from an implemented/tested one. `dedupChecked`, field presence and `PR-READY-08` are structural signals, not semantic proof. The report may set `learning_checkpoint: VERIFIED` only when the exact parsed checkpoint is substantively supported; otherwise use `FINDINGS` or `INCOMPLETE` and do not issue `GAP PASS`. A valuable lesson need not produce an AGENTS.md proposal when a test, code or skill change is the appropriate remedy. The independent reviewer does not rewrite the checkpoint.
 
@@ -39,6 +39,16 @@ read_only: true
 resolves: none | <comma-separated adverse report versions this PASS reconciles>
 verdict: GAP PASS | GAP FINDINGS | GAP BLOCKED
 ```
+
+
+When a local repository shell is available, the auditor should validate the exact raw receipt body before publishing:
+
+```bash
+node quality/automation/review-gate.mjs validate-gap-report <PR> <gap-report.txt>
+```
+
+This optional local helper catches formatting and target-binding mistakes early. A GitHub Actions/connector-only auditor is not required to create a local temporary file: use the live snapshot and final gate as the authoritative checks instead. A correctly bound `GAP FINDINGS` or `GAP BLOCKED` receipt is valid evidence to publish even though it does not clear the merge gate; only `GAP PASS` can do that, and it still requires the current verified learning digest and settled CI. Skipping local prevalidation is not a PASS, and any malformed/stale report remains blocking.
+
 
 Execution identity annotation (same semantics as root AGENTS.md and independent-pr-review):
 - Record native or already-available execution IDs when present; writer and reviewer identity fields may be omitted when unavailable.

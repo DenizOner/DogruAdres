@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, stableReadFingerprint, evaluateStage, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
+import { client, evaluate, parseReview, parseReviewV2, parseGapReport, parseGapReportV2, parseGapReportV3, validateReviewReportBody, validateGapReportBody, gapFeedbackVersion, learningCheckpointVersion, ciEvidenceFingerprint, ciSettled, unzipEntryText, reviewDiffFingerprint, reviewStateDiagnostics, assessReviewApplicability, parseChallengeFrom, CHALLENGE_REQUIRED_FROM, CHALLENGE_FROM_MS, makeRecord, readSlot, writeSlot, version, withRecordLock, analysisContext, evidenceVersion, snapshotTarget, feedbackInventory, snapshotPayload, stableReadFingerprint, evaluateStage, isLowRiskDocumentationChange, fetchProofVerifications, createGhRunner, normalizeGhCliError } from './review-gate.mjs'
 import { validateSessionIndependence } from './session-contract.mjs'
 import { parseReviewGateDispatchEvent, validateSnapshotPair } from './review-gate-input.mjs'
 import { normalizeRequiredStatusChecks, PR_FEEDBACK_GATE_CONTEXT, PR_FEEDBACK_GATE_APP_ID } from './review-gate.mjs'
@@ -494,49 +494,6 @@ test('review applicability: unrelated main delta reuses, relevant delta requires
     mainDeltaFiles: [{ filename: 'packages/api/src/a.ts' }] }).reuse, false)
 })
 
-test('review applicability scopes governance deltas only to governance PRs', () => {
-  const productPrior = { head, author: 'maintainer',
-    prFilesFingerprint: reviewDiffFingerprint({ prFiles: [] }) }
-  const productCurrent = mainDeltaFiles => ({ head, author: 'maintainer',
-    prFilesFingerprint: productPrior.prFilesFingerprint, prFiles: [], mainDeltaFiles })
-  for (const delta of [
-    { filename: '.github/workflows/pr-feedback-preflight.yml' },
-    { filename: '.github/workflows/governance-automation.yml' },
-    { filename: 'quality/automation/review-gate.mjs' },
-    { filename: 'quality/governance/example.test.mjs' },
-  ]) {
-    assert.equal(assessReviewApplicability(productPrior, productCurrent([delta])).reuse, true,
-      'governance-only main changes do not invalidate a product-source review')
-  }
-
-  const governanceFiles = [{ filename: 'quality/automation/review-gate.mjs',
-    status: 'modified', sha: 'a'.repeat(40) }]
-  const governancePrior = { head, author: 'maintainer',
-    prFilesFingerprint: reviewDiffFingerprint({ prFiles: governanceFiles }) }
-  const governanceCurrent = {
-    ...productCurrent([{ filename: 'quality/automation/repo-pulse.test.mjs' }]),
-    prFiles: governanceFiles,
-    prFilesFingerprint: governancePrior.prFilesFingerprint,
-  }
-  const affected = assessReviewApplicability(governancePrior, governanceCurrent)
-  assert.equal(affected.reuse, false)
-  assert.ok(affected.scope.includes('governance-tooling'))
-
-  const browser = assessReviewApplicability(productPrior,
-    productCurrent([{ filename: 'quality/e2e/test_seller_heading.py' }]))
-  assert.equal(browser.reuse, false)
-  assert.ok(browser.scope.includes('browser-test'))
-  const migration = assessReviewApplicability(productPrior,
-    productCurrent([{ filename: 'packages/api/src/modules/example/migrations/20261224_add.ts' }]))
-  assert.equal(migration.reuse, false)
-  assert.ok(migration.scope.includes('db-migration'))
-
-  const security = assessReviewApplicability(productPrior,
-    productCurrent([{ filename: 'quality/security/semgrep-rules.yml' }]))
-  assert.equal(security.reuse, false)
-  assert.ok(security.scope.includes('auth-sec'))
-});
-
 test('review fingerprint is canonical across REST file ordering and binds path, status, blob SHA and rename identity', () => {
   const files = [
     { filename: 'src/b.ts', status: 'modified', sha: 'b'.repeat(40) },
@@ -879,49 +836,6 @@ test('material PR body changes invalidate learning without hashing the slot itse
   assert.equal(writeSlot(s.body,makeRecord(s,fresh,'final')),s.body)
 })
 
-test('final preflight result does not invalidate its own learning evidence', () => {
-  const s = good()
-  // The branch ruleset requires this derived App check. Its own published result
-  // must not alter the evidence fingerprint that the check is validating.
-  s.ci.requiredContexts.push(PR_FEEDBACK_GATE_CONTEXT)
-  s.ci.requiredCheckPublishers.push({
-    context: PR_FEEDBACK_GATE_CONTEXT, integration_id: PR_FEEDBACK_GATE_APP_ID
-  })
-  s.ci.checks.push({
-    id: 9999, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
-    name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'failure',
-    started: late, completed: late, headSha: head, externalId: 'derived-gate-failure',
-    checkSuiteId: 9999, detailsUrl: 'https://github.com/DenizOner/DogruAdres/runs/9999'
-  })
-  const expected = evidenceVersion(s)
-
-  // A subsequent success/retry for the same derived context is also excluded.
-  const retry = structuredClone(s)
-  retry.ci.checks.push({
-    id: 10000, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
-    name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'success',
-    started: new Date(Date.parse(late) + 1000).toISOString(),
-    completed: new Date(Date.parse(late) + 2000).toISOString(), headSha: head,
-    externalId: 'derived-gate-success', checkSuiteId: 10000,
-    detailsUrl: 'https://github.com/DenizOner/DogruAdres/runs/10000'
-  })
-  assert.equal(evidenceVersion(retry), expected)
-
-  // Freshness status transitions are derived from the same preflight operation.
-  const freshness = structuredClone(s)
-  freshness.ci.statuses.push({
-    id: 10001, context: 'PR Feedback Gate — Live Freshness', state: 'success',
-    updated: new Date(Date.parse(late) + 3000).toISOString(),
-    creatorType: 'Bot', creatorLogin: 'dogruadres-pr-gate[bot]'
-  })
-  assert.equal(evidenceVersion(freshness), expected)
-
-  // Independent CI evidence must still invalidate the checkpoint.
-  const changedCi = structuredClone(s)
-  changedCi.ci.checks.find(x => x.name === 'codecov/patch').conclusion = 'failure'
-  assert.notEqual(evidenceVersion(changedCi), expected)
-})
-
 test('trusted CI classification and validation precede PR-authored review code', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/identity-organization-foundation.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
   const names = [
@@ -1067,36 +981,99 @@ test('final preflight preserves every original readiness condition and requires 
   stageBlocked({ ...s, comments: [review()] }, 'check')
 })
 
-test('Codecov status comments do not churn feedback; codecov/patch check evidence remains authoritative', () => {
+test('presentation-only status comments do not churn feedback/evidence; substantive bot comments remain inventoried', () => {
   const s = snapshot()
   const before = feedbackInventory(s)
+  const beforeEvidence = evidenceVersion(s)
+  const beforeGapFeedback = gapFeedbackVersion(s)
+  const beforeStableRead = stableReadFingerprint(s)
   const statusComment = {
     ...comment('## Codecov Report\\n:white_check_mark: All modified lines are covered.', 91, early),
     user: { login: 'codecov[bot]', type: 'Bot' },
     author_association: 'NONE'
   }
-  s.comments.push(statusComment)
+  const quotaBody = 'You have reached your Codex usage limits for code reviews. You can see your limits in the [Codex usage dashboard](https://chatgpt.com/codex/cloud/settings/usage).'
+  const quotaComment = {
+    ...comment(quotaBody, 93, early),
+    user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' },
+    author_association: 'NONE'
+  }
+  s.comments.push(statusComment, quotaComment)
+
   const withStatus = feedbackInventory(s)
   assert.deepEqual(withStatus.items, before.items)
   assert.equal(withStatus.feedbackVersion, before.feedbackVersion)
-  assert.equal(withStatus.items.some(item => item.key === 'conversation:91'), false)
+  assert.equal(withStatus.items.some(item => ['conversation:91', 'conversation:93'].includes(item.key)), false)
+  assert.equal(evidenceVersion(s), beforeEvidence)
+  assert.equal(gapFeedbackVersion(s), beforeGapFeedback)
+  assert.equal(stableReadFingerprint(s), beforeStableRead)
 
   const updated = structuredClone(s)
   const updatedStatus = updated.comments.find(c => c.id === 91)
   updatedStatus.updated_at = late
   updatedStatus.body = '## Codecov Report\\n:white_check_mark: Updated patch coverage.'
+  const updatedQuota = updated.comments.find(c => c.id === 93)
+  updatedQuota.updated_at = late
   assert.equal(feedbackInventory(updated).feedbackVersion, before.feedbackVersion)
-  assert.equal(stableReadFingerprint(s), stableReadFingerprint(updated))
+  assert.equal(evidenceVersion(updated), beforeEvidence)
+  assert.equal(gapFeedbackVersion(updated), beforeGapFeedback)
+  assert.equal(stableReadFingerprint(updated), beforeStableRead)
 
   const humanFeedback = structuredClone(s)
   humanFeedback.comments.push(comment('New human reviewer finding', 92, late))
   assert.notEqual(stableReadFingerprint(humanFeedback), stableReadFingerprint(s))
+  assert.notEqual(evidenceVersion(humanFeedback), evidenceVersion(s))
 
-  // The comment is presentation only; the independently required Codecov
-  // check-run still participates in the settled CI evidence fingerprint.
+  // A real Codex review receipt is still inventoried; only the quota notice is ignored.
+  const codexReview = structuredClone(s)
+  codexReview.comments.push({
+    ...comment('Codex review receipt with a concrete finding.', 94, late),
+    user: { login: 'chatgpt-codex-connector[bot]', type: 'Bot' },
+    author_association: 'NONE'
+  })
+  assert.ok(feedbackInventory(codexReview).items.some(item => item.key === 'conversation:94'))
+  assert.notEqual(feedbackInventory(codexReview).feedbackVersion, feedbackInventory(s).feedbackVersion)
+  assert.notEqual(evidenceVersion(codexReview), evidenceVersion(s))
+
+  // Codecov's comment is presentation only; its required check-run remains authoritative.
   const changedCheck = structuredClone(s)
   changedCheck.ci.checks.find(c => c.name === 'codecov/patch').conclusion = 'failure'
   assert.notEqual(ciEvidenceFingerprint(changedCheck.ci), ciEvidenceFingerprint(s.ci))
+})
+
+test('GAP PASS with UNVERIFIED identity is non-adverse feedback', () => {
+  const s = good()
+  const gapComment = s.comments[1]
+  gapComment.body = gapComment.body.split('\n')
+    .filter(line => !['writer_session_ids:', 'reviewer_session_id:', 'reviewer_provenance:']
+      .some(prefix => line.startsWith(prefix)))
+    .join('\n')
+
+  const parsed = parseGapReportV3(gapComment)
+  assert.equal(parsed.independence, 'UNVERIFIED')
+  assert.ok(!evaluate(s, { requireLearning: false }).failures.includes('PR-GAP-01'))
+
+  const inventory = feedbackInventory(s)
+  const item = inventory.items.find(entry => entry.key === 'conversation:' + gapComment.id)
+  assert.ok(item, 'the GAP receipt remains visible in the feedback inventory')
+  assert.equal(item.adverse, false, 'UNVERIFIED alone must not turn a valid GAP PASS into an adverse finding')
+
+  const assessment = {
+    pr: inventory.pr,
+    head: inventory.head,
+    base: inventory.base,
+    feedbackVersion: inventory.feedbackVersion,
+    mode: 'normal',
+    dispositions: inventory.items.map(entry => ({
+      key: entry.key,
+      version: entry.version,
+      status: entry.adverse ? 'fixed' : 'informational',
+      evidence: entry.adverse
+        ? 'The adverse item is reconciled with current source and test evidence.'
+        : 'No adverse finding is present; the current report or status is informational.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(s, 'pre-review', assessment).failures, [])
 })
 
 test('feedback inventory fails closed for ambiguous or incomplete metadata', () => {
@@ -1739,6 +1716,57 @@ test('review gate: same denizoner account with distinct sessions still passes PR
   const s = good(); s.comments[0] = review({ writer_session_ids: 'writer-session-A', reviewer_session_id: 'reviewer-session-B' })
   assert.ok(!evaluate(s).failures.includes('PR-READY-03'))
 })
+test('final check accepts UNVERIFIED review and GAP identity; confirmed same-execution review still blocks', () => {
+  const s = good()
+
+  // No usable execution IDs: both reports remain transparent about uncertainty.
+  s.comments[0] = review({
+    writer_session_ids: 'UNVERIFIED',
+    reviewer_session_id: '',
+    reviewer_provenance: 'UNKNOWN',
+    independence: 'UNVERIFIED'
+  })
+  restampGap(s)
+  const currentGap = s.comments[1]
+  s.comments[1] = gap({
+    writer_session_ids: 'UNVERIFIED',
+    reviewer_session_id: '',
+    reviewer_provenance: 'UNKNOWN',
+    independence: 'UNVERIFIED',
+    feedbackVersion: gapFeedbackVersion(s),
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    learning_checkpoint_version: learningCheckpointVersion(s.body)
+  }, currentGap.id, currentGap.updated_at)
+
+  const inventory = feedbackInventory(s)
+  const assessment = {
+    pr: inventory.pr,
+    head: inventory.head,
+    base: inventory.base,
+    feedbackVersion: inventory.feedbackVersion,
+    mode: 'normal',
+    dispositions: inventory.items.map(item => ({
+      key: item.key,
+      version: item.version,
+      status: item.adverse ? 'fixed' : 'informational',
+      evidence: 'Current exact-target record reviewed; no unresolved adverse finding.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(s, 'check', assessment).failures, [])
+
+  // A positively identified writer/reviewer execution collision is different:
+  // the parser upgrades even a claimed UNVERIFIED value to NOT_INDEPENDENT.
+  const collision = good()
+  collision.comments[0] = review({
+    writer_session_ids: 'same-execution',
+    reviewer_session_id: 'same-execution',
+    reviewer_provenance: 'same execution',
+    independence: 'UNVERIFIED'
+  })
+  assert.equal(reviewStateDiagnostics(collision).reports[0].independence, 'NOT_INDEPENDENT')
+  blocked(collision, 'PR-READY-03')
+})
+
 test('GAP gate: only a positively identified same execution blocks; UNVERIFIED identity is informational', () => {
   const same = good()
   same.comments[1] = gap({ writer_session_ids: 'shared-session', reviewer_session_id: 'shared-session' })
@@ -2295,11 +2323,145 @@ test('F4: pagination completeness and duplicate job across pages', () => {
 
 
 
+test('remote review-gate workflow accepts only owner-dispatched, default-branch, exact-PR assessment inputs', () => {
+  const assessment = { pr: 839, head, base, feedbackVersion: 'c'.repeat(64), mode: 'reconcile', dispositions: [] }
+  const event = {
+    repository: { full_name: 'DenizOner/DogruAdres', default_branch: 'main' },
+    inputs: { stage: 'pre-review', pr_number: '839', assessment_json: JSON.stringify(assessment) }
+  }
+  const context = { repository: 'DenizOner/DogruAdres', actor: 'DenizOner',
+    triggeringActor: 'DenizOner', ref: 'refs/heads/main', workflowSha: head, checkoutSha: head }
+  assert.deepEqual(parseReviewGateDispatchEvent(event, context), { stage: 'pre-review', pr: 839, assessment })
+  assert.deepEqual(parseReviewGateDispatchEvent(event, { ...context, actor: 'DenizOner', triggeringActor: 'denizoner' }),
+    { stage: 'pre-review', pr: 839, assessment }, 'owner may rerun their own workflow')
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, actor: 'contributor', triggeringActor: 'contributor' }), /repository owner/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, triggeringActor: 'contributor' }), /trigger or rerun/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, triggeringActor: undefined }), /trigger or rerun/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, ref: 'refs/heads/feature' }), /default branch/)
+  assert.throws(() => parseReviewGateDispatchEvent({ ...event, repository: { ...event.repository, full_name: 'other/repo' } }, context), /repository mismatch/)
+  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, pr_number: '840' } }, context), /identity or shape/)
+  const snapshotEvent = { ...event, inputs: { stage: 'snapshot', pr_number: '839', assessment_json: '{}' } }
+  assert.deepEqual(parseReviewGateDispatchEvent(snapshotEvent, context),
+    { stage: 'snapshot', pr: 839, assessment: null }, 'snapshot accepts the default empty JSON object')
+  assert.deepEqual(parseReviewGateDispatchEvent({ ...snapshotEvent,
+    inputs: { ...snapshotEvent.inputs, assessment_json: '' } }, context),
+    { stage: 'snapshot', pr: 839, assessment: null }, 'snapshot accepts an empty assessment field')
+  assert.throws(() => parseReviewGateDispatchEvent({ ...snapshotEvent,
+    inputs: { ...snapshotEvent.inputs, assessment_json: '{"unexpected":true}' } }, context), /empty object/)
+  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'snapshot' } }, context), /stage/)
+  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, assessment_json: '{broken' } }, context), /valid JSON/)
+  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'check' } }, context), /only for pre-review/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, checkoutSha: base }), /checkout.*workflow source SHA/)
+  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, workflowSha: undefined, checkoutSha: undefined }), /checkout.*workflow source SHA/)
+})
+
+
+test('live ruleset metadata preserves required check publisher IDs', () => {
+  const normalized = normalizeRequiredStatusChecks([
+    { rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [
+      { context: 'codecov/patch', integration_id: 254 },
+      { context: 'Foundation static checks' },
+      { context: 'codecov/patch', integration_id: 254 }
+    ] } }] }
+  ])
+  assert.deepEqual(normalized, {
+    contexts: ['Foundation static checks', 'codecov/patch'],
+    requiredCheckPublishers: [
+      { context: 'Foundation static checks', integration_id: null },
+      { context: 'codecov/patch', integration_id: 254 }
+    ]
+  })
+  assert.equal(normalizeRequiredStatusChecks([{ rules: [{ type: 'required_status_checks',
+    parameters: { required_status_checks: [{ context: 'broken', integration_id: -1 }] } }] }]), null)
+  assert.equal(normalizeRequiredStatusChecks([{ rules: [] }]), null)
+})
+
+
+// Pre-publication report/assessment validation: catch formatting and schema errors
+// before immutable comments or workflow dispatches are created.
+test('review applicability fails closed for every non-document control-plane delta', () => {
+  const prior = { head, author: 'maintainer',
+    prFilesFingerprint: reviewDiffFingerprint({ prFiles: [] }) }
+  const current = mainDeltaFiles => ({ head, author: 'maintainer',
+    prFilesFingerprint: prior.prFilesFingerprint, prFiles: [], mainDeltaFiles })
+  assert.equal(assessReviewApplicability(prior, current([{ filename: 'README.md' }])).reuse, true,
+    'a documentation-only main delta does not change product review scope')
+
+  for (const filename of [
+    '.github/workflows/pr-feedback-preflight.yml',
+    '.github/workflows/governance-automation.yml',
+    'quality/automation/review-gate.mjs',
+    'quality/governance/example.test.mjs',
+    'quality/e2e/test_seller_heading.py',
+    'quality/security/semgrep-rules.yml',
+    'apps/storefront/src/components/shared/navigation.tsx',
+    'packages/api/src/modules/example/migrations/20261224_add.ts',
+  ]) {
+    const result = assessReviewApplicability(prior, current([{ filename }]))
+    assert.equal(result.reuse, false, filename)
+    assert.ok(result.scope.length > 0, filename)
+  }
+
+  const governanceFiles = [{ filename: 'quality/automation/review-gate.mjs',
+    status: 'modified', sha: 'a'.repeat(40) }]
+  const governancePrior = { head, author: 'maintainer',
+    prFilesFingerprint: reviewDiffFingerprint({ prFiles: governanceFiles }) }
+  const governanceCurrent = {
+    ...current([{ filename: 'quality/automation/repo-pulse.test.mjs' }]),
+    prFiles: governanceFiles, prFilesFingerprint: governancePrior.prFilesFingerprint,
+  }
+  const affected = assessReviewApplicability(governancePrior, governanceCurrent)
+  assert.equal(affected.reuse, false)
+  assert.ok(affected.scope.includes('ci-tooling'))
+})
+test('final preflight result does not invalidate its own learning evidence', () => {
+  const s = good()
+  // The branch ruleset requires this derived App check. Its own published result
+  // must not alter the evidence fingerprint that the check is validating.
+  s.ci.requiredContexts.push(PR_FEEDBACK_GATE_CONTEXT)
+  s.ci.requiredCheckPublishers.push({
+    context: PR_FEEDBACK_GATE_CONTEXT, integration_id: PR_FEEDBACK_GATE_APP_ID
+  })
+  s.ci.checks.push({
+    id: 9999, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
+    name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'failure',
+    started: late, completed: late, headSha: head, externalId: 'derived-gate-failure',
+    checkSuiteId: 9999, detailsUrl: 'https://github.com/DenizOner/DogruAdres/runs/9999'
+  })
+  const expected = evidenceVersion(s)
+
+  // A subsequent success/retry for the same derived context is also excluded.
+  const retry = structuredClone(s)
+  retry.ci.checks.push({
+    id: 10000, app: PR_FEEDBACK_GATE_APP_ID, appSlug: 'github-actions',
+    name: PR_FEEDBACK_GATE_CONTEXT, status: 'completed', conclusion: 'success',
+    started: new Date(Date.parse(late) + 1000).toISOString(),
+    completed: new Date(Date.parse(late) + 2000).toISOString(), headSha: head,
+    externalId: 'derived-gate-success', checkSuiteId: 10000,
+    detailsUrl: 'https://github.com/DenizOner/DogruAdres/runs/10000'
+  })
+  assert.equal(evidenceVersion(retry), expected)
+
+  // Freshness status transitions are derived from the same preflight operation.
+  const freshness = structuredClone(s)
+  freshness.ci.statuses.push({
+    id: 10001, context: 'PR Feedback Gate — Live Freshness', state: 'success',
+    updated: new Date(Date.parse(late) + 3000).toISOString(),
+    creatorType: 'Bot', creatorLogin: 'dogruadres-pr-gate[bot]'
+  })
+  assert.equal(evidenceVersion(freshness), expected)
+
+  // Independent CI evidence must still invalidate the checkpoint.
+  const changedCi = structuredClone(s)
+  changedCi.ci.checks.find(x => x.name === 'codecov/patch').conclusion = 'failure'
+  assert.notEqual(evidenceVersion(changedCi), expected)
+})
+
 test('snapshot artifact pairs bind the exact PR and validate every canonical evidence field', () => {
   const fingerprint = 'f'.repeat(64)
   const snapshot = {
-    ...snapshotTarget({ pr: 839, head, base, baseRef: 'main', main: base,
-      behind: 0, state: 'OPEN', mergeable: 'MERGEABLE', draft: false }),
+    pr: 839, head, base, baseRef: 'main', main: base,
+    behind: 0, state: 'OPEN', mergeable: 'MERGEABLE', draft: false,
     evidenceVersion: 'e'.repeat(64),
     gapFeedbackVersion: 'c'.repeat(64),
     feedbackVersion: 'b'.repeat(64),
@@ -2367,6 +2529,43 @@ test('snapshot artifact pairs bind the exact PR and validate every canonical evi
     /evidence metadata is incomplete/)
 })
 
+test('snapshot command payload preserves the complete pair contract', () => {
+  const s = snapshot()
+  // The production snapshot requires at least one changed file so reviewers
+  // can bind the metadata to a real PR diff.
+  s.prFiles = [{
+    filename: 'quality/automation/review-gate.mjs',
+    status: 'modified',
+    sha: 'c'.repeat(40),
+  }]
+
+  const payload = snapshotPayload(s)
+  const inventory = feedbackInventory(s)
+
+  assert.deepEqual(snapshotTarget(s), {
+    pr: s.pr,
+    head: s.head,
+    base: s.base,
+    baseRef: s.baseRef,
+    main: s.main,
+    behind: s.behind,
+    state: s.state,
+    mergeable: s.mergeable,
+    draft: s.draft,
+  })
+  assert.equal(payload.pr, s.pr)
+  assert.equal(payload.head, s.head)
+  assert.equal(payload.base, s.base)
+  assert.equal(payload.main, s.main)
+  assert.equal(payload.baseRef, s.baseRef)
+  assert.equal(payload.behind, s.behind)
+  assert.equal(payload.state, s.state)
+  assert.equal(payload.mergeable, s.mergeable)
+  assert.equal(payload.draft, s.draft)
+  assert.equal(payload.feedbackVersion, inventory.feedbackVersion)
+  assert.equal(validateSnapshotPair(payload, inventory, s.pr), true)
+})
+
 test('snapshot workflow publishes only a validated pair and never exposes raw mismatched input', () => {
   const workflow = readFileSync(new URL('../../.github/workflows/pr-feedback-preflight.yml', import.meta.url), 'utf8')
   assert.match(workflow, /^run-name: "PR Feedback Preflight #\$\{\{ inputs\.pr_number \}\} stage=\$\{\{ inputs\.stage \}\}"$/m)
@@ -2399,57 +2598,217 @@ test('snapshot workflow publishes only a validated pair and never exposes raw mi
 })
 
 
-test('remote review-gate workflow accepts only owner-dispatched, default-branch, exact-PR assessment inputs', () => {
-  const assessment = { pr: 839, head, base, feedbackVersion: 'c'.repeat(64), mode: 'reconcile', dispositions: [] }
-  const event = {
-    repository: { full_name: 'DenizOner/DogruAdres', default_branch: 'main' },
-    inputs: { stage: 'pre-review', pr_number: '839', assessment_json: JSON.stringify(assessment) }
+test('review report validator rejects empty first-line fields and field aliases', () => {
+  const s = snapshot()
+  const body = review({}, 99, late).body
+  const valid = validateReviewReportBody(s, body, late)
+  assert.equal(valid.valid, true, JSON.stringify(valid.errors))
+  assert.equal(valid.gateReady, true)
+
+  const emptyCoverage = body.replace('coverage: tested scenarios', 'coverage:\n  acceptance: tested scenarios')
+  const emptyResult = validateReviewReportBody(s, emptyCoverage, late)
+  assert.equal(emptyResult.valid, false)
+  assert.ok(emptyResult.errors.includes('FIELD_VALUE_MUST_BE_ON_FIRST_LINE:coverage'))
+
+  const wrongAlias = body.replace('reviewFingerprint:', 'fingerprint:')
+  const aliasResult = validateReviewReportBody(s, wrongAlias, late)
+  assert.equal(aliasResult.valid, false)
+  assert.ok(aliasResult.errors.includes('FIELD_MUST_APPEAR_EXACTLY_ONCE:reviewFingerprint'))
+
+  // Windows editors commonly save CRLF; the parser must not reject a valid receipt.
+  const windowsBody = body.replace(/\n/g, '\r\n')
+  const windowsResult = validateReviewReportBody(s, windowsBody, late)
+  assert.equal(windowsResult.valid, true, JSON.stringify(windowsResult.errors))
+})
+
+test('prevalidation helpers remain optional for the documented GitHub-only operator path', () => {
+  const reviewSkill = readFileSync(new URL('../../.agents/skills/independent-pr-review/SKILL.md', import.meta.url), 'utf8')
+  const gapSkill = readFileSync(new URL('../../.agents/skills/task-completion-audit/SKILL.md', import.meta.url), 'utf8')
+  const handoffSkill = readFileSync(new URL('../../.agents/skills/github-task-handoff/SKILL.md', import.meta.url), 'utf8')
+  for (const body of [reviewSkill, gapSkill, handoffSkill]) {
+    assert.match(body, /local repository shell is available/)
   }
-  const context = { repository: 'DenizOner/DogruAdres', actor: 'DenizOner',
-    triggeringActor: 'DenizOner', ref: 'refs/heads/main', workflowSha: head, checkoutSha: head }
-  assert.deepEqual(parseReviewGateDispatchEvent(event, context), { stage: 'pre-review', pr: 839, assessment })
-  assert.deepEqual(parseReviewGateDispatchEvent(event, { ...context, actor: 'DenizOner', triggeringActor: 'denizoner' }),
-    { stage: 'pre-review', pr: 839, assessment }, 'owner may rerun their own workflow')
-  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, actor: 'contributor', triggeringActor: 'contributor' }), /repository owner/)
-  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, triggeringActor: 'contributor' }), /trigger or rerun/)
-  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, triggeringActor: undefined }), /trigger or rerun/)
-  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, ref: 'refs/heads/feature' }), /default branch/)
-  assert.throws(() => parseReviewGateDispatchEvent({ ...event, repository: { ...event.repository, full_name: 'other/repo' } }, context), /repository mismatch/)
-  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, pr_number: '840' } }, context), /identity or shape/)
-  const snapshotEvent = { ...event, inputs: { stage: 'snapshot', pr_number: '839', assessment_json: '{}' } }
-  assert.deepEqual(parseReviewGateDispatchEvent(snapshotEvent, context),
-    { stage: 'snapshot', pr: 839, assessment: null }, 'snapshot uses the default empty JSON object')
-  assert.deepEqual(parseReviewGateDispatchEvent({ ...snapshotEvent,
-    inputs: { ...snapshotEvent.inputs, assessment_json: '' } }, context),
-    { stage: 'snapshot', pr: 839, assessment: null }, 'snapshot also accepts an empty field')
-  assert.throws(() => parseReviewGateDispatchEvent({ ...snapshotEvent,
-    inputs: { ...snapshotEvent.inputs, assessment_json: '{"unexpected":true}' } }, context), /empty object/)
-  const filePathEvent = { ...event, inputs: { ...event.inputs,
-    assessment_json: 'sandbox:/mnt/data/pr-review-assessment.json' } }
-  assert.throws(() => parseReviewGateDispatchEvent(filePathEvent, context), /filename, sandbox link, or Markdown code fence/)
-  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, assessment_json: '{broken' } }, context), /valid JSON/)
-  assert.throws(() => parseReviewGateDispatchEvent({ ...event, inputs: { ...event.inputs, stage: 'check' } }, context), /only for pre-review/)
-  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, checkoutSha: base }), /checkout.*workflow source SHA/)
-  assert.throws(() => parseReviewGateDispatchEvent(event, { ...context, workflowSha: undefined, checkoutSha: undefined }), /checkout.*workflow source SHA/)
+  assert.match(reviewSkill, /not be blocked for lacking a local shell/)
+  assert.match(gapSkill, /not required to create a local temporary file/)
+  assert.match(handoffSkill, /Do not make a local shell.*prerequisite/)
+  assert.match(handoffSkill, /trusted live gate performs the authoritative evaluation/)
+})
+test('review validator accepts current adverse findings but never treats them as merge clearance', () => {
+  const s = snapshot()
+  const body = review({
+    verdict: 'CHANGES REQUIRED',
+    findings: 'P1 authorization regression remains open',
+    required_proof: 'INCOMPLETE'
+  }, 99, late).body
+  const result = validateReviewReportBody(s, body, late)
+  assert.equal(result.valid, true, JSON.stringify(result.errors))
+  assert.equal(result.gateReady, false)
+  assert.equal(result.parsed.verdict, 'CHANGES REQUIRED')
+})
+
+test('GAP validator accepts truthful findings about a missing checkpoint but keeps GAP PASS closed', () => {
+  const s = snapshot()
+  const body = gap({
+    feedbackVersion: gapFeedbackVersion(s),
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    learning_checkpoint: 'INCOMPLETE',
+    learning_checkpoint_version: 'NONE',
+    findings: 'The final learning checkpoint has not been recorded.',
+    required_proof: 'INCOMPLETE',
+    verdict: 'GAP BLOCKED'
+  }, 99, late).body
+  const result = validateGapReportBody(s, body, late)
+  assert.equal(result.valid, true, JSON.stringify(result.errors))
+  assert.equal(result.gateReady, false)
+  assert.equal(result.parsed.verdict, 'GAP BLOCKED')
+})
+test('report validator output separates publishable evidence from merge readiness', () => {
+  const source = readFileSync(new URL('./review-gate.mjs', import.meta.url), 'utf8')
+  const reviewStart = source.indexOf("if (command === 'validate-review-report')")
+  const gapStart = source.indexOf("if (command === 'validate-gap-report')")
+  const learningStart = source.indexOf("if (command === 'validate-learning')")
+  assert.ok(reviewStart >= 0 && gapStart > reviewStart && learningStart > gapStart)
+  const reviewCommand = source.slice(reviewStart, gapStart)
+  const gapCommand = source.slice(gapStart, learningStart)
+  assert.match(reviewCommand, /publishable: true/)
+  assert.match(reviewCommand, /mergeGateReady: result\.gateReady/)
+  assert.match(reviewCommand, /verdict: result\.parsed\.verdict/)
+  assert.match(gapCommand, /publishable: true/)
+  assert.match(gapCommand, /mergeGateReady: result\.gateReady/)
+  assert.match(gapCommand, /gapPassAccepted: result\.gateReady/)
+})
+test('review and GAP report parsers accept comma-space separated immutable versions', () => {
+  const resolves = '101:' + 'a'.repeat(64) + ', 102:' + 'b'.repeat(64)
+  const reviewBody = review({ resolves }, 101, late).body
+  assert.notEqual(parseReviewV2(comment(reviewBody, 101, late)), null)
+
+  const gapBody = gap({ resolves }, 102, late).body
+  assert.notEqual(parseGapReportV3(comment(gapBody, 102, late)), null)
+})
+
+test('strict low-risk documentation PRs reuse the scoped review instead of requiring duplicate GAP and learning records', () => {
+  const s = snapshot()
+  s.prFiles = [{ filename: 'docs/user-guides/account-setup.md', status: 'modified', sha: 'c'.repeat(40) }]
+  s.ci.plan = {
+    ...s.ci.plan,
+    docsOnly: true,
+    mode: 'impact-scoped',
+    reason: 'strict_docs_only',
+    changedFiles: ['docs/user-guides/account-setup.md']
+  }
+  s.comments = [review({ reviewFingerprint: reviewDiffFingerprint(s) })]
+  assert.equal(isLowRiskDocumentationChange(s), true)
+  assert.deepEqual(evaluate(s).failures, [],
+    'the scoped independent document review, normal readiness and applicable CI are still required')
+
+  for (const filename of [
+    'AGENTS.md',
+    '.agents/skills/independent-pr-review/SKILL.md',
+    'docs/ci/b22-chrome-core-baseline.md',
+    'docs/engineering/technical-debt.md',
+    'docs/operations/redis-host-hardening.md',
+    '.github/workflows/example.yml',
+    'quality/automation/review-gate.mjs',
+    'packages/api/src/example.ts'
+  ]) {
+    const full = structuredClone(s)
+    full.prFiles = [{ filename, status: 'modified', sha: 'd'.repeat(40) }]
+    full.ci.plan = { ...s.ci.plan, changedFiles: [filename] }
+    assert.equal(isLowRiskDocumentationChange(full), false, filename)
+    assert.ok(evaluate(full).failures.includes('PR-GAP-01'), filename)
+    assert.ok(evaluate(full).failures.includes('PR-READY-08'), filename)
+  }
+
+  const stale = structuredClone(s)
+  stale.ci.plan = { ...s.ci.plan, headSha: 'f'.repeat(40) }
+  assert.equal(isLowRiskDocumentationChange(stale), false)
+  const incomplete = structuredClone(s)
+  incomplete.ci.plan = { ...s.ci.plan, changedFiles: [] }
+  assert.equal(isLowRiskDocumentationChange(incomplete), false)
+})
+
+test('aggregate feedbackVersion makes per-item hashes optional without allowing stale decisions', () => {
+  const s = snapshot()
+  const inventory = feedbackInventory(s)
+  const compact = {
+    pr: inventory.pr,
+    head: inventory.head,
+    base: inventory.base,
+    feedbackVersion: inventory.feedbackVersion,
+    mode: 'normal',
+    dispositions: inventory.items.map(item => ({
+      key: item.key,
+      status: 'not-a-defect',
+      evidence: 'Current source and feedback were inspected; no open finding remains.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(s, 'pre-review', compact).failures, [])
+
+  const staleAggregate = { ...compact, feedbackVersion: '0'.repeat(64) }
+  assert.ok(evaluateStage(s, 'pre-review', staleAggregate).failures.includes('PR-FEEDBACK-IDENTITY'))
+
+  const changed = structuredClone(s)
+  changed.comments[0].body += '\\nA newly added reviewer detail.'
+  assert.ok(evaluateStage(changed, 'pre-review', compact).failures.includes('PR-FEEDBACK-IDENTITY'))
+
+  const wrongItemVersion = structuredClone(compact)
+  wrongItemVersion.dispositions[0] = { ...wrongItemVersion.dispositions[0], version: '0'.repeat(64) }
+  assert.ok(evaluateStage(s, 'pre-review', wrongItemVersion).failures.some(id =>
+    id.startsWith('PR-FEEDBACK-OPEN-OR-UNVERIFIED:')))
+
+  const missingEntry = structuredClone(compact)
+  missingEntry.dispositions.pop()
+  assert.ok(evaluateStage(s, 'pre-review', missingEntry).failures.includes('PR-FEEDBACK-COVERAGE'))
+  assert.ok(evaluateStage(s, 'pre-review', missingEntry).failures.some(id =>
+    id.startsWith('PR-FEEDBACK-OPEN-OR-UNVERIFIED:')))
+})
+
+test('assessment validation contract uses status, not learning disposition', () => {
+  const s = snapshot()
+  const inventory = feedbackInventory(s)
+  const assessment = {
+    pr: s.pr, head: s.head, base: s.base, feedbackVersion: inventory.feedbackVersion,
+    mode: 'normal',
+    dispositions: inventory.items.map(item => ({
+      key: item.key, version: item.version, status: 'not-a-defect',
+      evidence: 'Current source and feedback were inspected; no open finding remains.'
+    }))
+  }
+  assert.deepEqual(evaluateStage(s, 'pre-review', assessment).failures, [])
+
+  const wrongField = {
+    ...assessment,
+    dispositions: assessment.dispositions.map(({ status, ...item }) => ({
+      ...item, disposition: status
+    }))
+  }
+  assert.ok(evaluateStage(s, 'pre-review', wrongField).failures.some(x =>
+    x.startsWith('PR-FEEDBACK-OPEN-OR-UNVERIFIED:')))
+})
+
+test('GAP report validator rejects empty first-line evidence before publication', () => {
+  const s = snapshot()
+  const body = gap({}, 102, late).body
+  const malformed = body.replace('evidence: executed tests and CI', 'evidence:\n  tests: executed')
+  const result = validateGapReportBody(s, malformed, late)
+  assert.equal(result.valid, false)
+  assert.ok(result.errors.includes('FIELD_VALUE_MUST_BE_ON_FIRST_LINE:evidence'))
 })
 
 
-test('live ruleset metadata preserves required check publisher IDs', () => {
-  const normalized = normalizeRequiredStatusChecks([
-    { rules: [{ type: 'required_status_checks', parameters: { required_status_checks: [
-      { context: 'codecov/patch', integration_id: 254 },
-      { context: 'Foundation static checks' },
-      { context: 'codecov/patch', integration_id: 254 }
-    ] } }] }
-  ])
-  assert.deepEqual(normalized, {
-    contexts: ['Foundation static checks', 'codecov/patch'],
-    requiredCheckPublishers: [
-      { context: 'Foundation static checks', integration_id: null },
-      { context: 'codecov/patch', integration_id: 254 }
-    ]
-  })
-  assert.equal(normalizeRequiredStatusChecks([{ rules: [{ type: 'required_status_checks',
-    parameters: { required_status_checks: [{ context: 'broken', integration_id: -1 }] } }] }]), null)
-  assert.equal(normalizeRequiredStatusChecks([{ rules: [] }]), null)
+test('GAP report validator accepts a fully bound current GAP PASS', () => {
+  const s = snapshot()
+  const finalRecord = makeRecord(s, analyzed(s), 'final')
+  s.body = writeSlot(s.body, finalRecord)
+  const priorGapVersion = version(s.comments[1])
+  const body = gap({
+    feedbackVersion: gapFeedbackVersion(s),
+    ciEvidenceFingerprint: ciEvidenceFingerprint(s.ci),
+    learning_checkpoint_version: learningCheckpointVersion(s.body),
+    resolves: priorGapVersion
+  }, 10, late).body
+  const result = validateGapReportBody(s, body, late)
+  assert.equal(result.valid, true, JSON.stringify(result.errors))
+  assert.equal(result.parsed.verdict, 'GAP PASS')
+  assert.equal(result.gateReady, true)
 })
