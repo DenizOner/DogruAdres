@@ -858,6 +858,71 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     }
   })
 
+  test("POST /organization/quotes rejects non-string clone idempotency keys instead of silently disabling idempotency", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    let sourceLookupCalled = false
+    const baseReq: any = {
+      headers: {
+        cookie: "da_session=tok_valid",
+        "x-csrf-token": csrfToken,
+        origin: "https://example.com",
+      },
+      query: { organization: "daorg_01" },
+      body: {
+        action: "clone",
+        source_quote_id: "daqt_source",
+        idempotency_key: 12345,
+      },
+      scope: {
+        resolve: (key: string) => {
+          if (key === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{ id: "daorg_01", role: "owner", membership_id: "mem_01", person_id: "p_01" }],
+              }),
+              personalSession: async () => ({ csrf_hash: csrfHash }),
+              personalEffectivePermission: async () => true,
+            }
+          }
+          if (key === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              listQuotes: async () => {
+                sourceLookupCalled = true
+                return []
+              },
+            }
+          }
+          return {}
+        },
+      },
+    }
+    const res: any = {
+      statusCode: 0,
+      body: null,
+      setHeader: () => res,
+      status: (c: number) => { res.statusCode = c; return res },
+      json: (b: any) => { res.body = b; return res },
+    }
+
+    try {
+      await quotePost(baseReq, res)
+      expect(res.statusCode).toBe(400)
+      expect(res.body.message).toBe("Geçerli işlem anahtarı gerekli")
+      expect(sourceLookupCalled).toBe(false)
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
   test("POST /organization/quotes maps idempotency conflicts to HTTP 409", async () => {
     const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
     const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED

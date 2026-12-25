@@ -12,7 +12,7 @@ import { DOGRUADRES_VEHICLE_MODULE } from "../../../modules/dogruadres-vehicle"
 import type VehicleModuleService from "../../../modules/dogruadres-vehicle/service"
 import { DOGRUADRES_REHBER_MODULE } from "../../../modules/dogruadres-rehber"
 import type RehberModuleService from "../../../modules/dogruadres-rehber/service"
-import { missingQuoteCompanyFields, type QuoteCompanyField } from "../../../modules/dogruadres-quote/validation"
+import { idempotencyKeySchema, missingQuoteCompanyFields, type QuoteCompanyField } from "../../../modules/dogruadres-quote/validation"
 
 export const QUOTE_COMPANY_FIELD_LABELS: Record<QuoteCompanyField, string> = {
   legal_name: "Resmî ticari unvan",
@@ -382,6 +382,14 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
     if (body.action === "clone") {
       const parsedSource = quoteIdSchema.safeParse(body.source_quote_id)
       if (!parsedSource.success) return res.status(400).json({ message: "Geçerli kaynak teklif kimliği gerekli" })
+      let cloneIdempotencyKey: string | undefined
+      if (body.idempotency_key !== undefined) {
+        const parsedIdempotencyKey = idempotencyKeySchema.safeParse(body.idempotency_key)
+        if (!parsedIdempotencyKey.success) {
+          return res.status(400).json({ message: "Geçerli işlem anahtarı gerekli" })
+        }
+        cloneIdempotencyKey = parsedIdempotencyKey.data
+      }
       const srcRows = await quoteSvc.listQuotes({ id: parsedSource.data, organization_id: orgParam }, { take: 1 })
       const src = (srcRows || []).find((r: any) => !r.deleted_at)
       if (!src) return res.status(404).json({ message: "Teklif bulunamadı" })
@@ -398,7 +406,7 @@ export async function POST(req: MedusaRequest, res: MedusaResponse) {
       if (srcTarget.error) return res.status(srcTarget.error.status).json({ message: srcTarget.error.message })
       const [quote, names] = await Promise.all([
         quoteSvc.cloneQuote(orgParam, parsedSource.data, adapter, {}, {
-          idempotencyKey: typeof body.idempotency_key === "string" ? body.idempotency_key : undefined,
+          idempotencyKey: cloneIdempotencyKey,
           companySnapshot: await resolveCompanySnapshot(req, orgParam),
         }),
         resolveDisplayNames(req, orgParam),
