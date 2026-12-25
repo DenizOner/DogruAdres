@@ -30,14 +30,12 @@ function buildPolicyAAdapter(
   orgParam: string
 ): VehicleAuthorizationAdapter {
   return async (_operation, orgId) => {
-    let decision: Awaited<ReturnType<typeof accessSvc.personalAuthorizedRehberDecision>>
-    let vehicleDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
-    try {
-      decision = await accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.update")
-      vehicleDecision = await accessSvc.personalOrganizations(token, orgParam)
-    } catch {
+    const [decision, vehicleDecision] = await Promise.all([
+      accessSvc.personalAuthorizedRehberDecision(token, orgParam, "contacts.update"),
+      accessSvc.personalOrganizations(token, orgParam),
+    ]).catch(() => {
       throw new Error("VEHICLE_ACCESS_DENIED")
-    }
+    })
     const activeOrg = vehicleDecision?.organizations?.[0]
     if (!decision || !vehicleDecision || !vehicleDecision.organizations ||
         vehicleDecision.organizations.length !== 1 ||
@@ -90,13 +88,9 @@ export const GET = async (req: MedusaRequest, res: MedusaResponse) => {
   if (!rehberDecision) {
     return res.status(403).json({ message: "Access denied" })
   }
-  let vehicleDecision: Awaited<ReturnType<typeof svc.personalOrganizations>>
-  try {
-    vehicleDecision = await svc.personalOrganizations(token, orgParam)
-  } catch {
-    return res.status(403).json({ message: "Access denied" })
-  }
-  const vehicleOrg = vehicleDecision?.organizations?.[0]
+  const vehicleDecision = await svc.personalOrganizations(token, orgParam).catch(() => null)
+  if (!vehicleDecision) return res.status(403).json({ message: "Access denied" })
+  const vehicleOrg = vehicleDecision.organizations?.[0]
   const membershipId = (vehicleOrg as any)?.membership_id
   if (!vehicleDecision || !vehicleDecision.organizations ||
       vehicleDecision.organizations.length !== 1 ||

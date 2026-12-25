@@ -39,14 +39,12 @@ function buildPolicyAAdapter(
   _orgParam: string
 ): VehicleAuthorizationAdapter {
   return async (_operation, orgId) => {
-    let buyer: Awaited<ReturnType<typeof accessSvc.personalBuyerOrganizationDecision>>
-    let orgDecision: Awaited<ReturnType<typeof accessSvc.personalOrganizations>>
-    try {
-      buyer = await accessSvc.personalBuyerOrganizationDecision(token, orgId)
-      orgDecision = await accessSvc.personalOrganizations(token, orgId)
-    } catch {
+    const [buyer, orgDecision] = await Promise.all([
+      accessSvc.personalBuyerOrganizationDecision(token, orgId),
+      accessSvc.personalOrganizations(token, orgId),
+    ]).catch(() => {
       throw new Error("VEHICLE_ACCESS_DENIED")
-    }
+    })
     const activeOrg = orgDecision?.organizations?.[0]
     if (!buyer || buyer.organization_id !== orgId || !buyer.person_id ||
         !orgDecision || !orgDecision.organizations || orgDecision.organizations.length !== 1 ||
