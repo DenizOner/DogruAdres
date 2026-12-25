@@ -1328,7 +1328,7 @@ export default class RehberModuleService extends RehberBaseService {
     }
 
     const query = [
-      'SELECT c."id", to_char(c."created_at" AT TIME ZONE \\'UTC\\', \\'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\\') AS "_cursor_created_at"',
+      `SELECT c."id", to_char(c."created_at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "_cursor_created_at"`,
       'FROM "da_org_contact" c',
       "WHERE" + where.join(" AND "),
       'ORDER BY c."created_at" ASC, c."id" ASC',
@@ -1379,7 +1379,7 @@ export default class RehberModuleService extends RehberBaseService {
     const lastTime = last?._cursor_created_at
     if (hasMore && (
       typeof lastTime !== "string" ||
-      !/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{6}Z$/.test(lastTime) ||
+      !/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$/.test(lastTime) ||
       !Number.isFinite(Date.parse(lastTime)) ||
       !last?.id
     )) {

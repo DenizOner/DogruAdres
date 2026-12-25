@@ -1,4 +1,4 @@
-import RehberModuleService from "../service"
+import RehberModuleService, { decodeRehberCursor, encodeRehberCursor } from "../service"
 
 describe("RehberModuleService", () => {
   const makeService = () => {
@@ -143,6 +143,47 @@ describe("RehberModuleService", () => {
       const idx = merges.findIndex((m) => m.id === data.id)
       merges[idx] = { ...merges[idx], ...data }
       return merges[idx]
+    })
+
+
+    // Deterministic adapter for the production raw keyset page query. Keep
+    // timestamp text at PostgreSQL's six-digit precision for regression tests.
+    svc.rehberPageExecute_ = jest.fn(async (_query: string, params: unknown[]) => {
+      const cursorTime = params[1] == null ? null : String(params[1])
+      const cursorId = params[3] == null ? null : String(params[3])
+      const contactType = params[4] == null ? null : String(params[4])
+      const status = params[6] == null ? null : String(params[6])
+      const hasSearch = _query.includes("ILIKE")
+      const pattern = hasSearch ? String(params[8] ?? "") : ""
+      const needle = pattern.slice(1, -1).replace(/\\([%_\\])/g, "$1").toLowerCase()
+      const matchedIds = hasSearch ? params.slice(13, -1).map(String) : []
+      const pageLimit = Number(params[params.length - 1])
+      const timeText = (value: any) => {
+        if (typeof value === "string") return value
+        const iso = new Date(value ?? 0).toISOString()
+        return iso.replace(/(\.\d{3})Z$/, (_match, ms) => ms + "000Z")
+      }
+      return store
+        .filter((row) => {
+          if (row.organization_id !== params[0] || row.deleted_at != null) return false
+          if (contactType && row.contact_type !== contactType) return false
+          if (status && row.status !== status) return false
+          if (cursorTime) {
+            const stamp = timeText(row.created_at)
+            if (!(stamp > cursorTime || (stamp === cursorTime && String(row.id) > String(cursorId)))) return false
+          }
+          if (hasSearch) {
+            const fields = [row.display_name, row.legal_name, row.company_alias, row.business_email, row.business_phone]
+            if (!fields.some((value) => String(value ?? "").toLowerCase().includes(needle)) && !matchedIds.includes(String(row.id))) return false
+          }
+          return true
+        })
+        .sort((a, b) => {
+          const left = timeText(a.created_at), right = timeText(b.created_at)
+          return left === right ? String(a.id).localeCompare(String(b.id)) : left.localeCompare(right)
+        })
+        .slice(0, pageLimit)
+        .map((row) => ({ id: String(row.id), _cursor_created_at: timeText(row.created_at) }))
     })
 
     return { svc, txManager, calls, store, audits, outboxes, relationships, channels, merges }
@@ -958,6 +999,12 @@ describe("RehberModuleService", () => {
     expect(outboxes).toHaveLength(0)
   })
 
+  it("REH-049 preserves PostgreSQL microseconds when decoding an opaque cursor", () => {
+    const timestamp = "2026-12-25T12:00:00.123456Z"
+    const cursor = encodeRehberCursor({ t: timestamp, id: "dacnt_micro_01" })
+    expect(decodeRehberCursor(cursor)).toEqual({ t: timestamp, id: "dacnt_micro_01" })
+  })
+
   it("REH-049: keyset pagination walks pages without overlap, clamps limit, rejects bad cursor", async () => {
     const { svc, txManager, store } = makeService()
     const adapter = async () => ({
@@ -1005,6 +1052,28 @@ describe("RehberModuleService", () => {
     expect(pageCount).toBe(3)
     expect(seen).toEqual(ids)
     expect(seen).not.toContain(foreign.id)
+
+    // Multiple committed rows inside one millisecond must remain reachable.
+    const microIds = ["dacnt_micro_a", "dacnt_micro_b", "dacnt_micro_c"]
+    const microTimes = [
+      "2026-12-25T12:00:00.123456Z",
+      "2026-12-25T12:00:00.123789Z",
+      "2026-12-25T12:00:00.124000Z",
+    ]
+    microIds.forEach((id, index) => store.push({
+      id, organization_id: "daorg_1", display_name: "Mikrosaniye Fixture " + index,
+      contact_type: "customer", status: "active", deleted_at: null, created_at: microTimes[index],
+    }))
+    const microSeen: string[] = []
+    let microCursor: string | null = null
+    for (let pageNo = 0; pageNo < 5; pageNo++) {
+      const page = await svc.listContactsPage("daorg_1", { limit: 1, q: "mikrosaniye fixture", cursor: microCursor }, {} as any)
+      microSeen.push(...page.contacts.map((row: any) => row.id))
+      if (!page.has_more) break
+      microCursor = page.next_cursor
+    }
+    expect(microSeen).toEqual(microIds)
+    expect(microCursor).toBeNull()
 
     const clamped = await svc.listContactsPage("daorg_1", { limit: 500 }, {} as any)
     expect(clamped.limit).toBe(100)
