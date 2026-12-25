@@ -237,26 +237,23 @@ async function main() {
       for (const key of ["listing","profile","application","audit","outbox"]) assert.ok(rows[0][key], key+" table exists")
       // Referential constraints must protect the ownership and tenant boundary
       // even if a future handler accidentally omits its application-level guard.
-      const constraints = await db.unsafe(
-        "select conname from pg_constraint where conname = any($1::text[])",
-        [[
-          "da_job_listing_org_fk","da_job_listing_created_by_person_fk","da_job_listing_updated_by_person_fk",
-          "da_job_listing_moderated_by_person_fk","da_job_listing_id_org_unique",
-          "da_job_candidate_profile_person_fk","da_job_candidate_profile_id_person_unique",
-          "da_job_candidate_employment_profile_person_fk","da_job_real_person_proof_person_fk",
-          "da_job_application_listing_org_fk","da_job_application_org_fk","da_job_application_person_fk",
-          "da_job_board_audit_event_actor_person_fk",
-        ]],
-      )
-      const names = new Set(constraints.map((row:any)=>row.conname))
-      for (const name of [
+      const requiredConstraints = [
         "da_job_listing_org_fk","da_job_listing_created_by_person_fk","da_job_listing_updated_by_person_fk",
         "da_job_listing_moderated_by_person_fk","da_job_listing_id_org_unique",
         "da_job_candidate_profile_person_fk","da_job_candidate_profile_id_person_unique",
         "da_job_candidate_employment_profile_person_fk","da_job_real_person_proof_person_fk",
         "da_job_application_listing_org_fk","da_job_application_org_fk","da_job_application_person_fk",
         "da_job_board_audit_event_actor_person_fk",
-      ]) assert.ok(names.has(name),"Missing database constraint "+name)
+      ]
+      // Bun.SQL binds scalar parameters natively; do not pass a JavaScript
+      // array as a raw PostgreSQL text[] literal.
+      const placeholders = requiredConstraints.map((_,index)=>"$"+(index+1)).join(",")
+      const constraints = await db.unsafe(
+        "select conname from pg_constraint where conname in ("+placeholders+")",
+        requiredConstraints,
+      )
+      const names = new Set(constraints.map((row:any)=>row.conname))
+      for (const name of requiredConstraints) assert.ok(names.has(name),"Missing database constraint "+name)
       await assert.rejects(
         db.unsafe("update da_job_board_audit_event set changed_fields='{}'::jsonb"),
         /Job Board audit evidence is append-only/,
