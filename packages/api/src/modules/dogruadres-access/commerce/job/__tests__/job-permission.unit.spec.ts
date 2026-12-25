@@ -117,8 +117,14 @@ describe("Job Board single Organization authorization decision", () => {
 
 
 describe("Job Board Access module service adapter", () => {
+  const adapterActor = {
+    person_id:"daprs_adapter",organization_id:"daorg_company",
+    actor_type:"user",actor_id:"usr_adapter",role:"member",
+    membership_id:"daomem_adapter",protected_owner:false,
+  }
+
   it("passes the module transaction into the canonical Job Board decision", async () => {
-    ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue(current)
+    ;(verifiedActiveHrMembership as jest.Mock).mockResolvedValue(adapterActor)
     const db = { execute: jest.fn()
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ actions: ["job.applications.read"] }]) }
@@ -127,8 +133,8 @@ describe("Job Board Access module service adapter", () => {
       "token","daorg_company","job.applications.read",{ transactionManager: db },
     )
     expect(result).toMatchObject({
-      person_id:current.person_id,organization_id:"daorg_company",
-      membership_id:current.membership_id,role:"member",
+      person_id:adapterActor.person_id,organization_id:"daorg_company",
+      membership_id:adapterActor.membership_id,role:"member",
     })
     expect(db.execute).toHaveBeenCalledTimes(2)
   })
