@@ -639,12 +639,29 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
       deleted_at: null,
     }))
     ;(svc as any).listQuotes = async (_f: any, cfg: any) => all120.slice(cfg.skip ?? 0, (cfg.skip ?? 0) + (cfg.take ?? 100))
-    ;(svc as any).listQuoteVersions = async () => []
+    ;(svc as any).listQuoteVersions = async () => [
+      {
+        quote_id: "daqt_0",
+        version_number: 1,
+        status: "sent",
+        valid_until: new Date(Date.now() - 1000),
+        deleted_at: null,
+      },
+      {
+        quote_id: "daqt_1",
+        version_number: 1,
+        status: "accepted",
+        valid_until: new Date(Date.now() - 1000),
+        deleted_at: null,
+      },
+    ]
     const page1 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 0 })
     expect(page1.total).toBe(120)
     expect(page1.quotes.length).toBe(100)
     expect(page1.quotes[0].effective_status).toBe("expired")
+    expect(page1.quotes[0].versions[0].effective_status).toBe("expired")
     expect(page1.quotes[1].effective_status).toBe("draft")
+    expect(page1.quotes[1].versions[0].effective_status).toBe("accepted")
     expect(page1.has_more).toBe(true)
     const page2 = await svc.listLiveQuotes("daorg_01", null, { limit: 100, offset: 100 })
     expect(page2.quotes.length).toBe(20)
