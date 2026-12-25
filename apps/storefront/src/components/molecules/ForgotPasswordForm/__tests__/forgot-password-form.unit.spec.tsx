@@ -19,12 +19,11 @@ mock.module("next/navigation", () => ({
   notFound: () => undefined,
 }))
 
-// This isolated render test never invokes customer/session server actions.
-// The Next server-only marker package is not installed in the Storefront test runtime.
-mock.module("server-only", () => ({}))
-
-// Isolate the data action as an additional boundary; only link rendering is under test.
-mock.module("@/lib/data/customer", () => ({
+// Replace the exact server-action module before the component is imported.
+// Use a test-file-relative path so Bun resolves the mock to the same physical
+// module as the aliased production import. Its cookies/server-only dependency
+// must never be evaluated by this render-only navigation contract.
+mock.module("../../../../lib/data/customer.ts", () => ({
   sendResetPasswordEmail: async () => ({ success: true }),
 }))
 
