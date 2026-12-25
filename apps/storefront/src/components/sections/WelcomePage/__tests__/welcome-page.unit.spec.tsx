@@ -6,6 +6,23 @@ mock.module("next/image", () => ({
     React.createElement("img", { src: String(src), alt: String(alt), ...props }),
 }))
 
+mock.module("next/headers", () => ({
+  headers: async () => ({
+    get: (name: string) =>
+      name === "host" ? "store.example.invalid" :
+      name === "x-forwarded-proto" ? "https" : null,
+  }),
+}))
+
+mock.module("next/script", () => ({
+  default: ({ id, type, dangerouslySetInnerHTML }: Record<string, unknown>) =>
+    React.createElement("script", { id, type, dangerouslySetInnerHTML }),
+}))
+
+mock.module("@/lib/data/regions", () => ({
+  listRegions: async () => [],
+}))
+
 mock.module("next/link", () => ({
   default: ({ href, children, ...props }: Record<string, unknown>) =>
     React.createElement("a", { href: String(href), ...props }, children as React.ReactNode),
@@ -28,6 +45,8 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
   let HowItWorksSection: React.ComponentType
   let TrustAndFaqSection: React.ComponentType
   let Footer: React.ComponentType
+  let generateMetadata: (args: { params: Promise<{ locale: string }> }) => Promise<any>
+  let Home: (args: { params: Promise<{ locale: string }> }) => Promise<React.ReactElement>
 
   beforeAll(async () => {
     const mod = await import("../index")
@@ -39,6 +58,9 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
     TrustAndFaqSection = mod.TrustAndFaqSection
     const footerMod = await import("../../../organisms/Footer/Footer")
     Footer = footerMod.Footer
+    const pageMod = await import("../../../../app/[locale]/(main)/page")
+    generateMetadata = pageMod.generateMetadata
+    Home = pageMod.default
   })
 
   describe("Bölüm 1: Kurumsal Gezinme Bağlantıları (CORPORATE_NAV_LINKS)", () => {
@@ -217,6 +239,92 @@ describe("DoğruAdres Kurumsal Karşılama Sayfası (Issue #255)", () => {
       expect(html).toContain('data-testid="register-to-login-link"')
       expect(html).toContain('href="/login"')
       expect(html).not.toContain('data-testid="login-form"')
+    })
+  })
+
+  describe("SEO metadata and JSON-LD brand contract (#638)", () => {
+    it("uses the approved DoğruAdres brand and real 188x40 SVG dimensions", async () => {
+      const originalBase = process.env.NEXT_PUBLIC_BASE_URL
+      const originalName = process.env.NEXT_PUBLIC_SITE_NAME
+      const originalDescription = process.env.NEXT_PUBLIC_SITE_DESCRIPTION
+      try {
+        process.env.NEXT_PUBLIC_BASE_URL = "https://store.example.invalid/"
+        process.env.NEXT_PUBLIC_SITE_NAME = "LegacyBrand"
+        process.env.NEXT_PUBLIC_SITE_DESCRIPTION = "Unapproved environment description"
+
+        const overridden = await generateMetadata({
+          params: Promise.resolve({ locale: "tr" }),
+        })
+        expect(overridden.title).toBe("DoğruAdres | Kurumsal Otomotiv AI4B Platformu")
+        expect(overridden.description).toContain("Doğru müşteriye")
+        expect(overridden.openGraph.siteName).toBe("DoğruAdres")
+        expect(overridden.openGraph.title).toBe(overridden.title)
+        expect(overridden.openGraph.images[0]).toEqual(
+          expect.objectContaining({
+            url: "https://store.example.invalid/Logo.svg",
+            width: 188,
+            height: 40,
+            alt: "DoğruAdres Kurumsal Logo",
+          }),
+        )
+        expect(overridden.twitter.card).toBe("summary")
+        expect(overridden.twitter.images).toEqual([
+          "https://store.example.invalid/Logo.svg",
+        ])
+
+        delete process.env.NEXT_PUBLIC_SITE_NAME
+        delete process.env.NEXT_PUBLIC_SITE_DESCRIPTION
+        const withoutOverrides = await generateMetadata({
+          params: Promise.resolve({ locale: "ar" }),
+        })
+        expect(withoutOverrides.openGraph.siteName).toBe("DoğruAdres")
+        expect(withoutOverrides.openGraph.images[0].width).toBe(188)
+        expect(withoutOverrides.openGraph.images[0].height).toBe(40)
+      } finally {
+        if (originalBase === undefined) delete process.env.NEXT_PUBLIC_BASE_URL
+        else process.env.NEXT_PUBLIC_BASE_URL = originalBase
+        if (originalName === undefined) delete process.env.NEXT_PUBLIC_SITE_NAME
+        else process.env.NEXT_PUBLIC_SITE_NAME = originalName
+        if (originalDescription === undefined) delete process.env.NEXT_PUBLIC_SITE_DESCRIPTION
+        else process.env.NEXT_PUBLIC_SITE_DESCRIPTION = originalDescription
+      }
+    })
+
+    it("emits the approved brand, URL, logo, and description in the rendered JSON-LD", async () => {
+      const originalBase = process.env.NEXT_PUBLIC_BASE_URL
+      const originalName = process.env.NEXT_PUBLIC_SITE_NAME
+      try {
+        process.env.NEXT_PUBLIC_BASE_URL = "https://store.example.invalid"
+        process.env.NEXT_PUBLIC_SITE_NAME = "LegacyBrand"
+
+        const element = await Home({
+          params: Promise.resolve({ locale: "ar" }),
+        })
+        const html = renderToString(element)
+        const scriptJson = (id: string) => {
+          const start = html.indexOf(`<script id="${id}"`)
+          const contentStart = html.indexOf(">", start) + 1
+          const contentEnd = html.indexOf("</script>", contentStart)
+          if (start < 0 || contentStart <= 0 || contentEnd < 0) return null
+          return JSON.parse(html.slice(contentStart, contentEnd))
+        }
+        const organization = scriptJson("ld-org")
+        const website = scriptJson("ld-website")
+        expect(organization).not.toBeNull()
+        expect(website).not.toBeNull()
+        expect(organization.name).toBe("DoğruAdres")
+        expect(organization.url).toBe("https://store.example.invalid/ar")
+        expect(organization.logo).toBe("https://store.example.invalid/Logo.svg")
+        expect(organization.description).toContain("Doğru müşteriye")
+        expect(website.name).toBe("DoğruAdres")
+        expect(website.url).toBe("https://store.example.invalid/ar")
+        expect(html).not.toContain("LegacyBrand")
+      } finally {
+        if (originalBase === undefined) delete process.env.NEXT_PUBLIC_BASE_URL
+        else process.env.NEXT_PUBLIC_BASE_URL = originalBase
+        if (originalName === undefined) delete process.env.NEXT_PUBLIC_SITE_NAME
+        else process.env.NEXT_PUBLIC_SITE_NAME = originalName
+      }
     })
   })
 

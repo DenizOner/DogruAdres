@@ -16,6 +16,16 @@ import {
   getStorefrontLocales,
   toHreflang,
 } from "@/lib/helpers/hreflang"
+import {
+  APPROVED_SITE_DESCRIPTION,
+  APPROVED_SITE_LOGO_DIMENSIONS,
+  APPROVED_SITE_NAME,
+  getApprovedSiteLogoUrl,
+} from "@/lib/helpers/brand-metadata"
+import {
+  buildOrganizationStructuredData,
+  buildWebsiteStructuredData,
+} from "@/lib/helpers/brand-structured-data"
 
 export async function generateMetadata({
   params,
@@ -43,11 +53,12 @@ export async function generateMetadata({
     locales,
   })
 
-  const title = "DoğruAdres | Kurumsal Otomotiv AI4B Platformu"
-  const description =
-    "Doğru müşteriye, doğru tedarikçiye, doğru fiyatla DoğruAdres’te ulaşın. Otomotiv sektöründeki profesyonel işletmeler için kapalı AI4B ticaret, tedarik ve entegre çözüm platformu."
-  const ogImage = "/Logo.svg"
-  const siteName = process.env.NEXT_PUBLIC_SITE_NAME || "DoğruAdres"
+  // Public identity is fixed by the approved #255 brand decision. Deployment
+  // environment variables may change the host, but not the public brand.
+  const title = `${APPROVED_SITE_NAME} | Kurumsal Otomotiv AI4B Platformu`
+  const description = APPROVED_SITE_DESCRIPTION
+  const ogImage = getApprovedSiteLogoUrl(baseUrl)
+  const siteName = APPROVED_SITE_NAME
 
   return {
     title,
@@ -68,25 +79,27 @@ export async function generateMetadata({
       languages,
     },
     openGraph: {
-      title: `${title} | ${siteName}`,
+      // The selected asset is the real 188x40 logo, not a 1200x630 banner.
+      title,
       description,
       url: canonical,
       siteName,
       type: "website",
       images: [
         {
-          url: ogImage.startsWith("http") ? ogImage : `${baseUrl}${ogImage}`,
-          width: 1200,
-          height: 630,
-          alt: `${siteName} Kurumsal Tanıtım`,
+          url: ogImage,
+          width: APPROVED_SITE_LOGO_DIMENSIONS.width,
+          height: APPROVED_SITE_LOGO_DIMENSIONS.height,
+          alt: `${siteName} Kurumsal Logo`,
         },
       ],
     },
     twitter: {
-      card: "summary_large_image",
+      // A compact summary card matches the actual logo's wide 188x40 ratio.
+      card: "summary",
       title,
       description,
-      images: [ogImage.startsWith("http") ? ogImage : `${baseUrl}${ogImage}`],
+      images: [ogImage],
     },
   }
 }
@@ -103,7 +116,7 @@ export default async function Home({
   const protocol = headersList.get("x-forwarded-proto") || "https"
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL || `${protocol}://${host}`
 
-  const siteName = process.env.NEXT_PUBLIC_SITE_NAME || "DoğruAdres"
+  const siteName = APPROVED_SITE_NAME
 
   return (
     <main
@@ -114,28 +127,22 @@ export default async function Home({
         id="ld-org"
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: serializeJsonLd({
-            "@context": "https://schema.org",
-            "@type": "Organization",
-            name: siteName,
-            url: `${baseUrl}/${locale}`,
-            logo: `${baseUrl}/Logo.svg`,
-            description:
-              "Otomotiv sektöründeki profesyonel işletmeler için kapalı AI4B ticaret, tedarik ve entegre çözüm platformu.",
-          }),
+          __html: serializeJsonLd(
+            buildOrganizationStructuredData({ baseUrl, locale })
+          ),
         }}
       />
       <Script
         id="ld-website"
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: serializeJsonLd({
-            "@context": "https://schema.org",
-            "@type": "WebSite",
-            name: siteName,
-            url: `${baseUrl}/${locale}`,
-            inLanguage: toHreflang(locale),
-          }),
+          __html: serializeJsonLd(
+            buildWebsiteStructuredData({
+              baseUrl,
+              locale,
+              inLanguage: toHreflang(locale),
+            })
+          ),
         }}
       />
 
