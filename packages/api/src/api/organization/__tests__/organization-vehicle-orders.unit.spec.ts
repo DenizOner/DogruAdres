@@ -410,6 +410,17 @@ describe("Organization Vehicle–Order Assignments (/organization/vehicles/order
     expect(missingOrderRes.statusCode).toBe(404)
     expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
 
+    // A linked cart with an unavailable OrderGroup response must not
+    // be mistaken for a valid purchase source.
+    querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
+      if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
+      return { data: [] }
+    })
+    const missingOrderGroupRes = makeRes()
+    await POST(req, missingOrderGroupRes)
+    expect(missingOrderGroupRes.statusCode).toBe(403)
+    expect(vehicleSvc.assignOrderItemToVehicle).toHaveBeenCalledTimes(1)
+
     // A present order with no matching line item must also fail closed.
     querySvc.graph.mockImplementation(async ({ entity }: { entity: string }) => {
       if (entity === "order_cart") return { data: [{ cart_id: "cart_01", order_id: orderId }] }
