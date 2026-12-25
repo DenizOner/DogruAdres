@@ -220,6 +220,24 @@ async function main() {
       )
       assert.equal(rows.length, 1)
       for (const key of ["listing","profile","application","audit","outbox"]) assert.ok(rows[0][key], key+" table exists")
+      // Referential constraints must protect the ownership and tenant boundary
+      // even if a future handler accidentally omits its application-level guard.
+      const constraints = await db.unsafe(
+        "select conname from pg_constraint where conname = any($1::text[])",
+        [[
+          "da_job_listing_org_fk","da_job_listing_created_by_person_fk","da_job_listing_id_org_unique",
+          "da_job_candidate_profile_person_fk","da_job_candidate_profile_id_person_unique",
+          "da_job_candidate_employment_profile_person_fk","da_job_real_person_proof_person_fk",
+          "da_job_application_listing_org_fk","da_job_application_org_fk","da_job_application_person_fk",
+        ]],
+      )
+      const names = new Set(constraints.map((row:any)=>row.conname))
+      for (const name of [
+        "da_job_listing_org_fk","da_job_listing_created_by_person_fk","da_job_listing_id_org_unique",
+        "da_job_candidate_profile_person_fk","da_job_candidate_profile_id_person_unique",
+        "da_job_candidate_employment_profile_person_fk","da_job_real_person_proof_person_fk",
+        "da_job_application_listing_org_fk","da_job_application_org_fk","da_job_application_person_fk",
+      ]) assert.ok(names.has(name),"Missing database constraint "+name)
       const hrRows = await db.unsafe("select to_regclass('da_hr_employee') as hr_employee")
       assert.equal(hrRows[0].hr_employee, null, "Job Board migration must not create or activate HR tables")
     })
