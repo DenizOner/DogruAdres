@@ -846,6 +846,82 @@ describe("dogruadres-quote unit contracts (Slice 4)", () => {
     }
   })
 
+  test("POST /organization/quotes maps idempotency conflicts to HTTP 409", async () => {
+    const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
+    const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
+    process.env.DOGRUADRES_PUBLIC_ORIGIN = "https://example.com"
+    process.env.DOGRUADRES_IDENTITY_ENABLED = "true"
+
+    const csrfToken = "a".repeat(43)
+    const csrfHash = digest(csrfToken)
+    const baseReq: any = {
+      headers: {
+        cookie: "da_session=tok_valid",
+        "x-csrf-token": csrfToken,
+        origin: "https://example.com",
+      },
+      query: { organization: "daorg_01" },
+      body: {
+        vehicle_id: "daveh_01",
+        title: "Aynı anahtar farklı içerik",
+        items: [{ description: "Kalem", quantity: 1, unit_price_kurus: 1000 }],
+        idempotency_key: "create-key-01",
+      },
+      scope: {
+        resolve: (key: string) => {
+          if (key === "dogruadresAccess") {
+            return {
+              personalOrganizations: async () => ({
+                organizations: [{ id: "daorg_01", role: "owner", membership_id: "mem_01", person_id: "p_01" }],
+              }),
+              personalSession: async () => ({ csrf_hash: csrfHash }),
+              personalEffectivePermission: async () => true,
+            }
+          }
+          if (key === DOGRUADRES_QUOTE_MODULE) {
+            return {
+              createQuote: async () => {
+                throw new Error("QUOTE_IDEMPOTENCY_CONFLICT")
+              },
+            }
+          }
+          if (key === DOGRUADRES_VEHICLE_MODULE) {
+            return {
+              listVehicles: async () => [{
+                id: "daveh_01",
+                plate: "34TEST01",
+                make: "Volkswagen",
+                model: "Golf",
+                deleted_at: null,
+              }],
+            }
+          }
+          if (key === "__pg_connection__") return { raw: async () => ({ rows: [] }) }
+          return {}
+        },
+      },
+    }
+
+    const res: any = {
+      statusCode: 0,
+      body: null,
+      setHeader: () => res,
+      status: (c: number) => { res.statusCode = c; return res },
+      json: (b: any) => { res.body = b; return res },
+    }
+
+    try {
+      await quotePost(baseReq, res)
+      expect(res.statusCode).toBe(409)
+      expect(res.body.code).toBe("QUOTE_IDEMPOTENCY_CONFLICT")
+    } finally {
+      if (prevOrigin === undefined) delete process.env.DOGRUADRES_PUBLIC_ORIGIN
+      else process.env.DOGRUADRES_PUBLIC_ORIGIN = prevOrigin
+      if (prevEnabled === undefined) delete process.env.DOGRUADRES_IDENTITY_ENABLED
+      else process.env.DOGRUADRES_IDENTITY_ENABLED = prevEnabled
+    }
+  })
+
   test("POST /organization/quotes clone with vehicle_id source covers legacy target path", async () => {
     const prevOrigin = process.env.DOGRUADRES_PUBLIC_ORIGIN
     const prevEnabled = process.env.DOGRUADRES_IDENTITY_ENABLED
