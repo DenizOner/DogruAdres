@@ -8,6 +8,12 @@ on:
         required: true
         type: choice
         options: [b02, b04, b04-ui, b05-ui, b06-ui, b07-ui, b08-ui, b19-ui, b22-audit, closure-20x]
+      chrome_core_shard:
+        description: Chrome Core execution shard (all, q1-q2, q3-q4)
+        required: false
+        type: choice
+        default: all
+        options: [all, q1-q2, q3-q4]
   pull_request:
     branches: [main]
     # Draft changes use targeted local checks; complete CI starts when ready.
@@ -1463,6 +1469,7 @@ jobs:
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
           PG_MFA_TEST_SCOPE: b22-ui
           B22_UI_AUTO_SCOPE: b22-ui
+          CHROME_CORE_SHARD: ${{ inputs.chrome_core_shard || 'all' }}
         run: |
           set -o pipefail
           mkdir -p "$RUNNER_TEMP/b22-core-provenance"
@@ -1845,6 +1852,7 @@ jobs:
           PG_MFA_TEST_URL: postgres://mfa_test:ci-disposable-only-not-a-real-secret@127.0.0.1:5432/mfa_ci_ephemeral
           PG_MFA_TEST_SCOPE: b22-ui
           B22_UI_AUTO_SCOPE: b22-ui
+          CHROME_CORE_SHARD: ${{ inputs.chrome_core_shard || 'all' }}
           B22_ADMIN_SMTP: 'true'
         run: |
           set -o pipefail
