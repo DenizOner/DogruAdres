@@ -136,7 +136,7 @@
     },
     {
       "path": "packages/api/integration-tests/postgres/vehicle-quote-e2e.accept.ts",
-      "gitBlobSha": "caa7c54e3627d71b8722c98531f78cbd175be548",
+      "gitBlobSha": "22f76e1e307e5836e33c20d6c1a7a3fdb32f5a99",
       "markerCount": 1,
       "role": "local-acceptance-helper"
     }
