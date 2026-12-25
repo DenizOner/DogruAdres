@@ -7,13 +7,23 @@ on:
     paths:
       - '.github/workflows/governance-automation.yml'
       - 'quality/automation/**'
+      - 'quality/governance/**'
       - 'quality/e2e/**'
       - 'apps/storefront/src/components/organisms/SellerHeading/**'
+      - 'bun.lock'
+      - 'package.json'
+      - 'apps/storefront/package.json'
+      - 'apps/storefront/src/components/atoms/Chip/Chip.tsx'
+      - 'apps/storefront/src/components/cells/ActiveFilterElement/ActiveFilterElement.tsx'
+      - 'apps/storefront/src/hooks/useFilters.tsx'
+      - 'apps/storefront/src/hooks/useUpdateSearchParams.ts'
+      - 'apps/storefront/src/lib/helpers/hreflang.ts'
+      - 'apps/storefront/src/lib/utils.ts'
       - 'apps/storefront/src/lib/helpers/sanitize-rich-text.ts'
+      - 'apps/storefront/src/lib/helpers/serialize-json-ld.ts'
       - 'apps/storefront/src/app/*/(main)/page.tsx'
       - 'apps/storefront/src/app/*/(main)/categories/page.tsx'
       - 'apps/storefront/src/app/*/(main)/categories/*/page.tsx'
-      - 'apps/storefront/src/lib/helpers/serialize-json-ld.ts'
   workflow_dispatch:
   schedule:
     - cron: '17 7 * * 1'
@@ -38,27 +48,91 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Detect changed governance and browser inputs
+        id: scope
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth=1 origin "$PR_BASE_SHA"
+          # Disable rename detection so both the deleted source path and new
+          # destination path reach the browser classifier. Otherwise a moved
+          # tracked input can disappear from browser_exact matching.
+          git diff --no-renames --name-only -z "$PR_BASE_SHA" "$GITHUB_SHA" > "$RUNNER_TEMP/governance-changed-files.bin"
+          python3 - "$RUNNER_TEMP/governance-changed-files.bin" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          paths = [
+              path for path in Path(sys.argv[1]).read_bytes().decode("utf-8").split("\0")
+              if path
+          ]
+          automation = any(
+              path == ".github/workflows/governance-automation.yml"
+              or path.startswith("quality/automation/")
+              or path.startswith("quality/governance/")
+              for path in paths
+          )
+          browser_page = re.compile(
+              r"apps/storefront/src/app/[^/]+/\(main\)/(?:page|categories/page|categories/[^/]+/page)\.tsx$"
+          )
+          # Exact source dependencies of the real component/filter/JSON-LD browser bundles.
+          browser_exact = {
+              "bun.lock",
+              "package.json",
+              "apps/storefront/package.json",
+              "apps/storefront/src/components/atoms/Chip/Chip.tsx",
+              "apps/storefront/src/components/cells/ActiveFilterElement/ActiveFilterElement.tsx",
+              "apps/storefront/src/hooks/useFilters.tsx",
+              "apps/storefront/src/hooks/useUpdateSearchParams.ts",
+              "apps/storefront/src/lib/helpers/hreflang.ts",
+              "apps/storefront/src/lib/utils.ts",
+              "apps/storefront/src/lib/helpers/sanitize-rich-text.ts",
+              "apps/storefront/src/lib/helpers/serialize-json-ld.ts",
+          }
+          browser = any(
+              path.startswith("quality/e2e/")
+              or path.startswith("apps/storefront/src/components/organisms/SellerHeading/")
+              or path in browser_exact
+              or browser_page.fullmatch(path)
+              for path in paths
+          )
+          with open(__import__("os").environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write("automation=" + ("true" if automation else "false") + "\n")
+              output.write("browser=" + ("true" if browser else "false") + "\n")
+          print("Governance Node tests: " + ("RUN" if automation else "SKIP"))
+          print("Storefront Chromium checks: " + ("RUN" if browser else "SKIP"))
+          PY
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.22.1'
           package-manager-cache: false
-      - name: Pure Node status renderer tests
-        run: node --test quality/automation/repo-pulse.test.mjs
+      - name: Governance unit and contract tests
+        if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.automation == 'true' }}
+        run: node --test quality/automation/*.test.mjs quality/governance/*.test.mjs
       - name: Setup Bun for locked storefront component dependencies
+        if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.browser == 'true' }}
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: '1.4.2'
       - name: Install existing locked dependencies
+        if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.browser == 'true' }}
         run: bun install --frozen-lockfile
       - name: Bundle actual SellerHeading with synthetic child widgets
+        if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.browser == 'true' }}
         run: node quality/e2e/build_seller_heading_browser.mjs
       - name: Install isolated free Playwright tooling
+        if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.browser == 'true' }}
         run: |
           python3 -m venv /tmp/da-playwright-venv
           /tmp/da-playwright-venv/bin/python -m pip install --disable-pip-version-check --no-cache-dir playwright==1.56.0
           /tmp/da-playwright-venv/bin/python -m playwright install --with-deps chromium
       - name: Chromium tooling, SellerHeading and JSON-LD security checks
+        if: ${{ github.event_name == 'workflow_dispatch' || steps.scope.outputs.browser == 'true' }}
         env:
           PYTHONDONTWRITEBYTECODE: '1'
           BROWSER_TEST_BUNDLE: ${{ runner.temp }}/da-seller-heading-browser.js

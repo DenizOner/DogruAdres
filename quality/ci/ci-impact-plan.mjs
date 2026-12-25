@@ -11,9 +11,20 @@ export const PLAN_SCHEMA = "CI-IMPACT-PLAN-v1";
 export const TOOLCHAIN_FINGERPRINT = "node24.22.1-bun1.4.2-pg16.15-ubuntu24.04";
 export const DECISIONS = ["RUN", "REUSED", "NOT_APPLICABLE", "FULL_FALLBACK"];
 
-// Required status-check contexts (ruleset). Names are contractual; the four
-// GitHub default CodeQL checks cannot be job-if skipped from this repository,
-// so they always RUN and are never relabelled.
+// CI plan check catalog. This intentionally includes risk-gated producer
+// jobs and observable provider statuses; it is broader than the branch ruleset.
+// Only RULESET_REQUIRED_CONTEXTS below are hard merge-blocking branch checks.
+export const RULESET_REQUIRED_CONTEXTS = Object.freeze([
+  "Foundation static checks",
+  "API backend build — test configuration",
+  "B22 browser acceptance and document scanner — Chrome and ClamAV",
+  "Analyze (javascript-typescript)",
+  "Analyze (actions)",
+  "PR Feedback Preflight — exact HEAD review, GAP & learning"
+]);
+
+// The four GitHub default CodeQL checks cannot be job-if skipped from this
+// repository, so the provider may report them independently of our planner.
 export const REQUIRED_CHECKS = [
   { key: "foundation_static", context: "Foundation static checks", controllable: true },
   { key: "api_build", context: "API backend build — test configuration", controllable: true },
@@ -35,7 +46,8 @@ export const FOUNDATION_WORKFLOW_ID = 387945085;
 export const FOUNDATION_WORKFLOW_PATH = ".github/workflows/identity-organization-foundation.yml";
 export const FOUNDATION_WORKFLOW_NAME = "Identity Organization Foundation";
 // Planner job key -> exact target job/check name in the Foundation workflow.
-// The context string is the ruleset check name and the Actions job name.
+// The context string is the exact Actions job/check name used for proof
+// binding. It is not necessarily a branch-ruleset-required status context.
 // b22_browser is deliberately ABSENT: its required context names the
 // AGGREGATE acceptance job, not either actual browser producer job
 // (b22-browser-core / b22-browser-admin-vehicle-verify). Aggregate success
@@ -144,15 +156,21 @@ export function classifyPathTags(filename) {
   if (isAllowedDocumentPath(filename)) add("docs");
   else if (filename === "bun.lock" || base === "package.json" ||
            filename === ".npmrc" || filename === ".yarnrc.yml") add("manifest");
+  // These two workflows govern CI/feedback orchestration, not application
+  // runtime. Their own actionlint/zizmor, static, CodeQL and governance tests
+  // are required, but unrelated API/DB/Windows/Chrome acceptance is not.
+  else if (filename === ".github/workflows/governance-automation.yml" ||
+           filename === ".github/workflows/pr-feedback-preflight.yml") add("governance-tooling");
   else if (filename.startsWith(".github/workflows/") || filename.startsWith(".github/actions/") ||
            filename.startsWith(".github/scripts/")) add("workflow");
   else if (filename.startsWith("quality/security/")) add("security-policy");
-  else if (filename.startsWith("quality/ci/") || filename.startsWith("quality/automation/") ||
-           filename.startsWith("quality/governance/") || filename.startsWith("quality/architecture/") ||
+  else if (filename.startsWith("quality/automation/") || filename.startsWith("quality/governance/")) add("governance-tooling");
+  else if (filename.startsWith("quality/ci/") || filename.startsWith("quality/architecture/") ||
            filename.startsWith("quality/ast-grep/") || filename.startsWith("quality/jscpd/") ||
            filename.startsWith("quality/knip/") || filename.startsWith("quality/mutation/") ||
            filename.startsWith("quality/performance/")) add("ci-tooling");
   else if (filename.startsWith("quality/e2e/")) add("browser-test");
+  else if (filename === "packages/api/integration-tests/postgres/verify-independent-staff-closing-decision.ts") add("browser-test");
   else if (filename.startsWith("packages/api/integration-tests/postgres/")) add("pg-test");
   else if (filename.startsWith("packages/api/integration-tests/")) add("api-integration-test");
   else if (filename.startsWith("packages/api/")) add("api-src");
@@ -165,6 +183,7 @@ export function classifyPathTags(filename) {
   else if (filename.includes("/migrations/") || filename.startsWith("migrations/")) add("db-migration");
   else add("unknown");
   if (filename.includes("/migrations/") && !tags.includes("db-migration")) add("db-migration");
+  if (filename === "packages/api/integration-tests/postgres/fixtures/chrome-core-auth.ts") add("browser-test");
   if ((filename.startsWith("packages/api/src/") || filename.startsWith("quality/security/")) && AUTH_RE.test(filename))
     add("auth-sec");
   return tags;
@@ -179,7 +198,11 @@ function tagsForFile(file) {
 // Jobs whose RUN is triggered by a tag set (initial §7.3 mapping, fail-closed).
 const JOB_TRIGGERS = {
   foundation_static: null, // always RUN (planner host)
-  api_build: "not-docs-only",
+  // The API build job also generates API routes before Storefront type-checking.
+  // Admin/Vendor have their own build checks; an isolated UI edit there does not
+  // justify compiling the unrelated API backend. Unknown/mixed changes stay broad.
+  api_build: ["api-src", "auth-sec", "manifest", "workflow", "ci-tooling",
+    "test-config", "db-migration", "unknown", "ui-storefront", "ui-other"],
   codeql_js_ts: "not-docs-only",
   r1_windows: ["api-src", "auth-sec", "manifest", "workflow", "ci-tooling", "test-config", "db-migration", "unknown"],
   mfa_postgres: ["api-src", "auth-sec", "pg-test", "api-integration-test", "db-migration", "manifest", "workflow", "ci-tooling", "test-config", "unknown"],
@@ -190,6 +213,7 @@ export function relevantFilesForJob(jobKey, taggedFiles) {
   const trigger = JOB_TRIGGERS[jobKey];
   if (trigger === null || trigger === undefined) return [];
   if (trigger === "not-docs-only") return taggedFiles.filter(f => f.tags.some(t => t !== "docs"));
+  if (trigger === "not-docs-or-governance") return taggedFiles.filter(f => f.tags.some(t => t !== "docs" && t !== "governance-tooling"));
   return taggedFiles.filter(f => f.tags.some(t => trigger.includes(t)));
 }
 
@@ -384,6 +408,21 @@ function fullFallbackPlan(ctx, reason, extra = {}) {
   }
   return basePlan(ctx, "full-fallback", reason, jobs, extra);
 }
+// Application unit/build suites are relevant only when the changed tree can
+// alter product/runtime behavior or its integration/test configuration.
+// Docs, governance tooling and security policy have dedicated validation lanes:
+// security-policy changes run the separate Security Deep Audit workflow (Semgrep
+// positive/negative rule tests plus a source scan) and CodeQL, not product tests.
+// Unknown categories and full fallback remain fail-closed.
+const NON_APPLICATION_TEST_TAGS = new Set([
+  'docs', 'governance-tooling', 'security-policy'
+])
+export function requiresApplicationUnitTests(categories, mode = 'impact-scoped') {
+  // Skip only when every category is explicitly known to be non-product.
+  // Unknown or newly introduced planner categories must run the full suite.
+  if (mode !== 'impact-scoped' || !Array.isArray(categories) || categories.length === 0) return true
+  return categories.some(tag => !NON_APPLICATION_TEST_TAGS.has(tag))
+}
 function basePlan(ctx, mode, reason, jobs, extra = {}) {
   return {
     schema: PLAN_SCHEMA, repository: REPOSITORY,
@@ -391,7 +430,9 @@ function basePlan(ctx, mode, reason, jobs, extra = {}) {
     mainSha: ctx.mainSha ?? null, mergeTreeId: ctx.mergeTreeId ?? null,
     mode, reason, docsOnly: Boolean(extra.docsOnly),
     changedFiles: extra.changedFiles ?? [], mainDeltaFiles: extra.mainDeltaFiles ?? [],
-    categories: extra.categories ?? [], jobs, manualChecks: MANUAL_CHECKS
+    categories: extra.categories ?? [],
+    applicationTests: extra.applicationTests !== undefined ? extra.applicationTests : true,
+    jobs, manualChecks: MANUAL_CHECKS
   };
 }
 
@@ -456,7 +497,8 @@ export function classifyImpact(input = {}) {
       : { context: rc.context, decision: "RUN", reason: "relevant_impact", fingerprint };
   }
   return basePlan(ctx, "impact-scoped", docsOnly ? "strict_docs_only" : "impact_classified", jobs, {
-    changedFiles: files.map(f => f.filename), mainDeltaFiles: delta.map(f => f.filename), categories, docsOnly });
+    changedFiles: files.map(f => f.filename), mainDeltaFiles: delta.map(f => f.filename), categories, docsOnly,
+    applicationTests: requiresApplicationUnitTests(categories) });
 }
 
 // --- GitHub read-only context fetch (shared by planner + docs wrapper) -----
@@ -617,6 +659,7 @@ async function main() {
     "classification=" + (plan.docsOnly ? "docs-only" : "full"),
     "plan_schema=" + PLAN_SCHEMA,
     "plan_mode=" + plan.mode,
+    "application_tests=" + String(plan.applicationTests !== false),
     ...REQUIRED_CHECKS.filter(r => r.controllable).map(r => keyOf(r.key) + "=" + plan.jobs[r.key].decision)
   ];
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, lines.join("\n") + "\n");

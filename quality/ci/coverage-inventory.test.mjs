@@ -12,6 +12,7 @@ import {
   runTextOf,
   findOrphans,
   collectInventory,
+  collectExecutedPaths,
 } from "./coverage-inventory.mjs"
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..")
@@ -111,6 +112,42 @@ describe("workflow token resolution", () => {
     assert.ok(runText.includes("src/dash-a.unit.spec.ts"))
     assert.ok(runText.includes("src/dash-b.unit.spec.ts"))
     assert.ok(!runText.includes("env-not-run"))
+  })
+})
+
+describe("workflow glob inventory evidence", () => {
+  it("expands shell globs only to real inventoried suites that match", () => {
+    const root = mkdtempSync(join(tmpdir(), "coverage-workflow-glob-"))
+    try {
+      const selected = "quality/automation/repo-pulse.test.mjs"
+      const nested = "quality/automation/nested/not-selected.test.mjs"
+      const unrelated = "quality/ci/orphan.test.mjs"
+      for (const path of [selected, nested, unrelated]) {
+        const full = join(root, path)
+        mkdirSync(dirname(full), { recursive: true })
+        writeFileSync(full, "test('fixture', () => {})\n")
+      }
+      mkdirSync(join(root, ".github/workflows"), { recursive: true })
+      writeFileSync(join(root, ".github/workflows/governance.yml"), [
+        "name: Governance",
+        "jobs:",
+        "  tests:",
+        "    steps:",
+        "      - name: Run automation contracts",
+        "        run: node --test quality/automation/*.test.mjs",
+      ].join("\n"))
+
+      const executed = collectExecutedPaths(root)
+      assert.ok(executed.has(selected), "matching root-level suite must be credited")
+      assert.ok(!executed.has(nested), "single-star glob must not cross a directory")
+      assert.ok(!executed.has(unrelated), "unrelated suite must not be credited")
+      const { orphans } = findOrphans(root)
+      assert.ok(!orphans.includes(selected))
+      assert.ok(orphans.includes(nested))
+      assert.ok(orphans.includes(unrelated))
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

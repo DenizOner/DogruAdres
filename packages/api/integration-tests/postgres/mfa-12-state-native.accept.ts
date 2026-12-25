@@ -28,6 +28,8 @@ import type { ExecArgs, IAuthModuleService, IUserModuleService } from "@medusajs
 import Foundation from "../../src/modules/dogruadres-access/service"
 import { resolveMfaPolicy } from "../../src/modules/dogruadres-access/mfa/mfa-policy"
 import { createPersonalHttpApp } from "../../src/scripts/personal-http-runtime"
+import { verifyAndFinalizePersonRegistration, type QueryFn } from "./fixtures/chrome-core-auth"
+import type { B06Chrome } from "./mfa-enrollment-ui-browser"
 
 const STAMP = "mfa-pg16-disposable-ci-v1"
 const BASE_DB = "mfa_ci_ephemeral"
@@ -527,20 +529,27 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
     // Reset DB platform/person MFA state before each case
     const resetState = async () => {
       // Clear rate limiter so 12 successive logins don't hit 429
-      await db.query("delete from da_login_attempt").catch(()=>{})
+      await db.query("delete from da_login_attempt")
       // Remove all factors and recovery codes for person A
       await db.query("delete from auth_mfa_recovery_code where auth_identity_id=$1",
-        [creds.authIdentityIds[0]]).catch(()=>{})
+        [creds.authIdentityIds[0]])
       await db.query("delete from auth_mfa_factor where auth_identity_id=$1",
-        [creds.authIdentityIds[0]]).catch(()=>{})
+        [creds.authIdentityIds[0]])
       // Remove platform policy row
-      await db.query("delete from da_mfa_policy where id='current'").catch(()=>{})
+      await db.query("delete from da_mfa_policy where id='current'")
       // Remove person A preference
       await db.query("delete from da_person_mfa_preference where person_id=$1",
-        [creds.persons[0]]).catch(()=>{})
-      // Close open sessions for person A only (keep Person B reference session alive)
-      await db.query("delete from da_browser_session where auth_identity_id=$1",
-        [creds.authIdentityIds[0]]).catch(()=>{})
+        [creds.persons[0]])
+      // Revoke open/locked sessions for person A only (match IdentitySessions.logout(); preserve credential/session history and FK integrity; keep Person B alive)
+      await db.query(
+        "update da_browser_session set status='revoked' where status in ('active','locked') and auth_identity_id=$1",
+        [creds.authIdentityIds[0]]
+      )
+      const remaining = await db.query(
+        "select count(*)::int as n from da_browser_session where status in ('active','locked') and auth_identity_id=$1",
+        [creds.authIdentityIds[0]]
+      )
+      assert.equal(Number(remaining.rows[0].n), 0, "Target auth identity must have no active or locked sessions after resetState")
     }
     // Set platform mode directly (without HTTP — test driver privilege)
     const setPlatformMode = async (mode: string) => {
@@ -1038,6 +1047,123 @@ async function realProbe(container: ExecArgs["container"], db: Client) {
   }
 }
 
+
+/**
+ * Test the reusable Chrome Core auth helper against ambiguity and success.
+ * These fakes exercise the helper's control flow without a real user, browser
+ * or shared database. The full acceptance job separately proves real PG/HTTP.
+ */
+async function assertChromeCoreAuthFixtureContracts() {
+  const input = {
+    first_name: "Synthetic",
+    last_name: "Fixture",
+    email: "chrome-core-fixture@example.invalid",
+    mobile_phone: "+900000000000",
+    password: "Synthetic-Only-Password-2026!",
+  }
+
+  // An ambiguous provider lookup must stop before any proof mutation.
+  const ambiguousQueries: Array<{ sql: string; params: unknown[] }> = []
+  const ambiguousQuery: QueryFn = async (sql, params = []) => {
+    ambiguousQueries.push({ sql, params })
+    if (sql.includes("select distinct a.id as auth_identity_id")) {
+      return [
+        { auth_identity_id: "auth_identity_a" },
+        { auth_identity_id: "auth_identity_b" },
+      ]
+    }
+    return []
+  }
+  let ambiguousBrowserCalls = 0
+  const ambiguousBrowser = {
+    async callFunction() {
+      ambiguousBrowserCalls++
+      return 201
+    },
+  } as unknown as B06Chrome
+  const ambiguousResult = await verifyAndFinalizePersonRegistration(
+    ambiguousQuery, ambiguousBrowser, input
+  )
+  assert.equal(ambiguousResult, null,
+    "ambiguous emailpass identity lookup must be rejected")
+  assert.match(ambiguousQueries[0].sql, /limit 2/i,
+    "identity lookup must request two rows so ambiguity is observable")
+  assert.match(ambiguousQueries[0].sql, /join auth_identity a on a\.id=p\.auth_identity_id/i,
+    "identity lookup must join the native auth identity row")
+  assert.match(ambiguousQueries[0].sql, /a\.deleted_at is null/i,
+    "deleted auth identities must not be selected")
+  assert.match(ambiguousQueries[0].sql, /select distinct/i,
+    "duplicate provider rows for one identity must not look like two identities")
+  assert.equal(ambiguousQueries.length, 1,
+    "ambiguous lookup must not update or insert email verification")
+  assert.equal(ambiguousBrowserCalls, 0,
+    "ambiguous lookup must not attempt browser registration")
+
+  // A unique identity may be finalized, and its ID must be used by both
+  // the update and fallback insert when the proof row does not yet exist.
+  const uniqueQueries: Array<{ sql: string; params: unknown[] }> = []
+  const uniqueQuery: QueryFn = async (sql, params = []) => {
+    uniqueQueries.push({ sql, params })
+    if (sql.includes("select distinct a.id as auth_identity_id")) {
+      return [{ auth_identity_id: "auth_identity_unique" }]
+    }
+    if (sql.startsWith("update auth_verification")) return []
+    return []
+  }
+  let uniqueBrowserPayload: Record<string, unknown> | null = null
+  const uniqueBrowser = {
+    async callFunction(_functionDeclaration: string, raw: string) {
+      uniqueBrowserPayload = JSON.parse(raw)
+      return 201
+    },
+  } as unknown as B06Chrome
+  const uniqueResult = await verifyAndFinalizePersonRegistration(
+    uniqueQuery, uniqueBrowser, input
+  )
+  assert.equal(uniqueResult, 201, "unique identity registration should return HTTP 201")
+  assert.equal(uniqueQueries.length, 3,
+    "unique identity should perform lookup, scoped update and fallback insert")
+  assert.match(uniqueQueries[1].sql, /auth_identity_id=\$2/,
+    "verification update must be identity-scoped")
+  assert.equal(uniqueQueries[1].params[1], "auth_identity_unique")
+  assert.equal(uniqueQueries[2].params[1], "auth_identity_unique",
+    "fallback verification insert must retain the selected identity")
+  assert.deepEqual(uniqueBrowserPayload, input)
+
+  // If the same identity already has a live proof row, update it but do not
+  // create a duplicate verification record.
+  const existingQueries: Array<{ sql: string; params: unknown[] }> = []
+  const existingQuery: QueryFn = async (sql, params = []) => {
+    existingQueries.push({ sql, params })
+    if (sql.includes("select distinct a.id as auth_identity_id")) {
+      return [{ auth_identity_id: "auth_identity_existing_proof" }]
+    }
+    if (sql.startsWith("update auth_verification")) {
+      return [{ id: "existing-proof-row" }]
+    }
+    return []
+  }
+  let existingBrowserCalls = 0
+  const existingBrowser = {
+    async callFunction(_functionDeclaration: string, raw: string) {
+      existingBrowserCalls++
+      assert.deepEqual(JSON.parse(raw), input)
+      return 200
+    },
+  } as unknown as B06Chrome
+  const existingResult = await verifyAndFinalizePersonRegistration(
+    existingQuery, existingBrowser, input
+  )
+  assert.equal(existingResult, 200,
+    "An existing proof row should still finalize registration")
+  assert.equal(existingQueries.length, 2,
+    "An existing proof row must be updated without a fallback insert")
+  assert.match(existingQueries[1].sql, /auth_identity_id=\$2/,
+    "Existing proof update must remain identity-scoped")
+  assert.equal(existingQueries[1].params[1], "auth_identity_existing_proof")
+  assert.equal(existingBrowserCalls, 1)
+}
+
 export default async function({container}:ExecArgs) {
   const target=childEnv()
   process.stdout.write("MFA_ACCEPTANCE_STAGE CHILD_ENV_ACCEPTED\n")
@@ -1052,6 +1178,8 @@ export default async function({container}:ExecArgs) {
 }
 
 async function parent(){
+  await assertChromeCoreAuthFixtureContracts()
+  process.stdout.write("CHROME_CORE_AUTH_FIXTURE_CONTRACTS PASS\n")
   assert.equal(process.env.EMRE370_CHILD,undefined)
   assert.equal(process.env.CI,"true")
   assert.equal(process.env.GITHUB_ACTIONS,"true")
