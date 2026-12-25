@@ -207,6 +207,20 @@ describe("Organization Vehicle-Rehber Contact Linking (#591, #633)", () => {
     expect(res.status).toHaveBeenCalledWith(200)
     expect(res.json.mock.calls[0][0].contacts).toEqual([])
     expect(res.json.mock.calls[0][0].permissions).toEqual({ contacts_update: false })
+
+    // A Rehber permission-store failure must not break history reads or
+    // accidentally project a writable contact capability.
+    permissionDecision.mockImplementation(async (_token: string, _org: string, action: string) => {
+      if (action === "contacts.read") return readDecision
+      throw new Error("Rehber permission store unavailable")
+    })
+    const unavailableRes = makeRes()
+    await GET({
+      query: { organization: "daorg_1", vehicle_id: "daveh_1" },
+      scope,
+    } as any, unavailableRes)
+    expect(unavailableRes.status).toHaveBeenCalledWith(200)
+    expect(unavailableRes.json.mock.calls[0][0].permissions).toEqual({ contacts_update: false })
   })
 
   it("rejects POST without valid CSRF token (403)", async () => {
