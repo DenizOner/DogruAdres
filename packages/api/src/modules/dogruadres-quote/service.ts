@@ -36,9 +36,9 @@ export type VerifiedQuoteMutation = {
   actorType: "user" | "member" | "customer"
   actorId: string
   role: "owner" | "admin" | "member"
-  /** F3 (#780): set ONLY by the Policy-A route adapter after a fresh
-   * KM-02/KM-03 effective-permission read proved a group/personal grant
-   * for quote.delete/quote.settings. Never client-supplied. */
+  /** Set ONLY by the Policy-A route adapter after a fresh KM-02/KM-03
+   * effective-permission read proved a group/personal grant for
+   * quote.approve/quote.delete/quote.settings. Never client-supplied. */
   grantedViaPermissionGroups?: boolean
 }
 export type QuoteOperation =
