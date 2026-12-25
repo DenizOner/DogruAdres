@@ -578,13 +578,21 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
 
     const vmCtx = vm.createContext(context)
     vm.runInContext(
-      `${scriptVehicles}\nthis.__test = { openVehicleDetail, closeVehicleDetail };`,
+      `${scriptVehicles}\nthis.__test = {
+        openVehicleDetail,
+        closeVehicleDetail,
+        setVehiclePermissions: () => { vehicleCanUpdate = true },
+      };`,
       vmCtx
     )
 
+    // Simulate an actor who has Vehicle.update and contacts.update; the API
+    // explicitly projects the Rehber permission in each successful GET response.
+    vmCtx.__test.setVehiclePermissions()
+
     // A. Rehber GET 403 error must NOT be treated as empty contacts; form stays disabled & error is shown
     vmCtx.__test.openVehicleDetail({ id: "daveh_1", plate: "34 ABC 123" })
-    pendingLinksResolvers.shift()!({ contacts: [] })
+    pendingLinksResolvers.shift()!({ contacts: [], permissions: { contacts_update: true } })
     await new Promise((r) => setTimeout(r, 0))
     expect(getEl("company-vehicle-contact-link-form").disabled).toBe(true)
     expect(getEl("company-vehicle-contacts-status").textContent).toBe("Rehber erişim reddedildi")
@@ -595,11 +603,14 @@ describe("Organization Console — Company Vehicles Panel & Detail Card (#631, #
     const staleResolver = pendingLinksResolvers.shift()!
     vmCtx.__test.openVehicleDetail({ id: "daveh_1", plate: "34 ABC 123" })
     const freshResolver = pendingLinksResolvers.shift()!
-    staleResolver({ contacts: [{ link_id: "stale", contact_id: "dacnt_stale", role_label: "driver", contact: { display_name: "Eski Kişi", status: "active" } }] })
+    staleResolver({
+      contacts: [{ link_id: "stale", contact_id: "dacnt_stale", role_label: "driver", contact: { display_name: "Eski Kişi", status: "active" } }],
+      permissions: { contacts_update: true },
+    })
     await new Promise((r) => setTimeout(r, 0))
     expect(getEl("company-vehicle-contacts-list").children).toHaveLength(0)
 
-    freshResolver({ contacts: [] })
+    freshResolver({ contacts: [], permissions: { contacts_update: true } })
     await new Promise((r) => setTimeout(r, 0))
     expect(getEl("company-vehicle-contact-link-form").disabled).toBe(false)
 
