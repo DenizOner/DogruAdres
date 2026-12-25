@@ -1129,8 +1129,11 @@ async function run() {
   const quoteListIndexes = await db.unsafe(
     `SELECT indexname FROM pg_indexes
      WHERE schemaname = current_schema() AND tablename = 'da_quote'
-       AND indexname = ANY($1::text[])`,
-    [["IDX_da_quote_org_created_live", "IDX_da_quote_org_vehicle_created_live", "IDX_da_quote_org_target_created_live"]]
+       AND indexname IN (
+         'IDX_da_quote_org_created_live',
+         'IDX_da_quote_org_vehicle_created_live',
+         'IDX_da_quote_org_target_created_live'
+       )`
   )
   assert.deepEqual(
     new Set(quoteListIndexes.map((row: any) => row.indexname)),
