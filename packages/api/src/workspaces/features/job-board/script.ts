@@ -319,17 +319,19 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
   async function loadJobBoardOrganization(org,request){
     const panel=el('company-job-board-panel');if(!panel)return;
     const seq=++companyJobBoardRequest;
-    panel.hidden=false;
+    panel.hidden=true;
     if(!org||request!==organizationRequest||currentOrg!==org)return;
     void loadJobBoardPermissions(org,request);
     jobBoardStatus('company-job-board-status','Şirket ilan panosu izni doğrulanıyor…');
     try{
       const data=await api('/organization/jobs?organization_id='+encodeURIComponent(org));
       if(seq!==companyJobBoardRequest||request!==organizationRequest||currentOrg!==org)return;
+      panel.hidden=false;
       renderCompanyJobListings(data.listings||[]);
       jobBoardStatus('company-job-board-status','Şirket ilanları yüklendi.');
     }catch(error){
       if(seq!==companyJobBoardRequest||request!==organizationRequest||currentOrg!==org)return;
+      panel.hidden=true;
       jobBoardStatus('company-job-board-status',jobBoardMessage(error,'Bu şirket için ilan panosu erişimi doğrulanamadı.'));
       el('company-job-listings').replaceChildren();
     }
@@ -452,12 +454,13 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
 
   async function loadPlatformJobBoard(){
     const panel=el('platform-job-board-panel');if(!panel||!currentPersonId||document.hidden||el('workspace').hidden)return;
-    panel.hidden=false;const seq=++platformJobBoardRequest;
+    panel.hidden=true;const seq=++platformJobBoardRequest;
     const host=el('platform-job-board-queue');host.replaceChildren();
     jobBoardStatus('platform-job-board-status','Moderasyon kuyruğu yükleniyor…');
     try{
       const data=await api('/platform/jobs');
       if(seq!==platformJobBoardRequest||document.hidden||el('workspace').hidden)return;
+      panel.hidden=false;
       for(const item of data.listings||[]){
         const card=jobBoardNode('article','da-card da-card-inset');
         card.append(jobBoardNode('h3','',item.title||'İlan'),jobBoardNode('p','da-muted-note',item.organization_name||item.organization_id));
@@ -476,7 +479,7 @@ export const scriptJobBoard: string = `  let personalJobBoardListingId=null;
       jobBoardStatus('platform-job-board-status','Moderasyon kuyruğu güncel.');
     }catch(error){
       if(seq!==platformJobBoardRequest)return;
-      host.replaceChildren();jobBoardStatus('platform-job-board-status',jobBoardMessage(error,'Platform moderasyon kuyruğu yüklenemedi.'));
+      panel.hidden=true;host.replaceChildren();jobBoardStatus('platform-job-board-status',jobBoardMessage(error,'Platform moderasyon kuyruğu yüklenemedi.'));
     }
   }
   async function moderatePlatformJobListing(item,action,reason){
