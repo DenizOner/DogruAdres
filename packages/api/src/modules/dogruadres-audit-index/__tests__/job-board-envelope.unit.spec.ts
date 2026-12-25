@@ -1,4 +1,5 @@
 import { projectJobBoardAuditEvent } from "../envelope"
+import AuditIndexModuleService from "../service"
 
 const source = {
   id: "dajbe_test",
@@ -56,5 +57,25 @@ describe("Job Board audit-index contract", () => {
   it("rejects deleted or foreign-module source rows", () => {
     expect(() => projectJobBoardAuditEvent({ ...source, deleted_at: new Date() })).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
     expect(() => projectJobBoardAuditEvent({ ...source, module: "dogruadres-access" })).toThrow("INVALID_JOB_BOARD_AUDIT_SOURCE")
+  })
+})
+
+
+describe("Job Board Audit Index service adapters", () => {
+  it("routes Job Board inspection through the shared projection comparator", async () => {
+    const service: any = Object.create(AuditIndexModuleService.prototype)
+    const inspect = jest.spyOn(service, "inspectEnvelope_").mockResolvedValue("missing")
+    const result = await service.inspectJobBoardAuditEvent(source, { transactionManager: {} })
+    expect(result).toBe("missing")
+    expect(inspect).toHaveBeenCalledWith(projectJobBoardAuditEvent(source), { transactionManager: {} })
+  })
+
+  it("routes Job Board persistence through the shared idempotent index writer", async () => {
+    const service: any = Object.create(AuditIndexModuleService.prototype)
+    const entry = { id: "daai_job_board" }
+    const index = jest.spyOn(service, "indexEnvelope_").mockResolvedValue({ entry, created: true })
+    const result = await service.indexJobBoardAuditEvent(source, { transactionManager: {} })
+    expect(result).toEqual({ entry, created: true })
+    expect(index).toHaveBeenCalledWith(projectJobBoardAuditEvent(source), { transactionManager: {} })
   })
 })
