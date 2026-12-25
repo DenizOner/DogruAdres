@@ -19,7 +19,8 @@ jest.mock("@medusajs/framework/workflows-sdk", () => {
       run: async () => {
         mockWorkflowContainer = container
         const result = handler()
-        return { result: result.result?.result ?? result.result }
+        const stepResponse = await result.result
+        return { result: stepResponse?.result }
       },
     }),
     StepResponse,
